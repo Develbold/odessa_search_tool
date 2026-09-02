@@ -30,6 +30,58 @@ def _absolutize(href: str) -> str:
     return ODESSA_BASE_URL + "/" + href.lstrip("/")
 
 
+def _build_hit(
+    text: str,
+    title: str,
+    doc_url: str,
+    search_name: str,
+    category_display: str,
+    source_url: str,
+    now: str,
+) -> SearchHit:
+    years_found = ", ".join(sorted(set(_YEAR_RE.findall(text))))
+    places_found = ", ".join(sorted(set(_PLACE_RE.findall(text))))
+    names_found_list = (
+        re.findall(rf"\b\w*{re.escape(search_name[:4])}\w*\b", text, re.IGNORECASE)
+        if len(search_name) >= 4
+        else []
+    )
+    names_found = ", ".join(sorted(set(names_found_list)))
+
+    return SearchHit(
+        search_name=search_name,
+        category=category_display,
+        title=title,
+        snippet=text[:1500],
+        document_url=doc_url,
+        places_found=places_found,
+        dates_found=years_found,
+        names_found=names_found,
+        source_query=source_url,
+        retrieved_at=now,
+    )
+
+
+def _parse_h3_pre_results(soup: BeautifulSoup) -> list[tuple[str, str, str]]:
+    """The real ODESSA CGI search result format: each hit is an
+    ``<h3>File: ... <a href=...>title</a></h3>`` header immediately
+    followed by a ``<pre>`` block holding the matched record's raw text
+    (often a fixed-width genealogy table). Returns (title, doc_url, text)
+    tuples; text keeps original newlines since the table structure is
+    meaningful."""
+    found: list[tuple[str, str, str]] = []
+    for h3 in soup.find_all("h3"):
+        pre = h3.find_next_sibling("pre")
+        if pre is None:
+            continue
+        anchor = h3.find("a", href=True)
+        doc_url = _absolutize(anchor["href"]) if anchor else ""
+        title = anchor.get_text(strip=True) if anchor else h3.get_text(strip=True)
+        text = h3.get_text(" ", strip=True) + "\n" + pre.get_text()
+        found.append((title, doc_url, text))
+    return found
+
+
 def parse_results(
     html: str,
     search_name: str,
@@ -38,8 +90,14 @@ def parse_results(
 ) -> list[SearchHit]:
     """Parse an ODESSA results page into a list of SearchHit objects."""
     soup = BeautifulSoup(html, "lxml")
-    hits: list[SearchHit] = []
     now = datetime.now().isoformat(timespec="seconds")
+
+    h3_pre_hits = _parse_h3_pre_results(soup)
+    if h3_pre_hits:
+        return [
+            _build_hit(text, title, doc_url, search_name, category_display, source_url, now)
+            for title, doc_url, text in h3_pre_hits
+        ]
 
     result_blocks = (
         soup.select("dt")
@@ -50,36 +108,15 @@ def parse_results(
         or soup.select("p")
     )
 
+    hits: list[SearchHit] = []
     for block in result_blocks:
         text = block.get_text(separator=" ", strip=True)
         if not text or len(text) < 20:
             continue
-
         anchor = block.find("a", href=True)
         doc_url = _absolutize(anchor["href"]) if anchor else ""
-
-        years_found = ", ".join(sorted(set(_YEAR_RE.findall(text))))
-        places_found = ", ".join(sorted(set(_PLACE_RE.findall(text))))
-
-        names_found_list = re.findall(
-            rf"\b\w*{re.escape(search_name[:4])}\w*\b", text, re.IGNORECASE
-        ) if len(search_name) >= 4 else []
-        names_found = ", ".join(sorted(set(names_found_list)))
-
-        hits.append(
-            SearchHit(
-                search_name=search_name,
-                category=category_display,
-                title=(anchor.get_text(strip=True) if anchor else text[:80]),
-                snippet=text[:500],
-                document_url=doc_url,
-                places_found=places_found,
-                dates_found=years_found,
-                names_found=names_found,
-                source_query=source_url,
-                retrieved_at=now,
-            )
-        )
+        title = anchor.get_text(strip=True) if anchor else text[:80]
+        hits.append(_build_hit(text, title, doc_url, search_name, category_display, source_url, now))
 
     return hits
 

@@ -143,6 +143,37 @@ PATTERNS: list[RelationPattern] = [
 
 _LIST_SPLIT_RE = re.compile(r"\s*(?:,|;|\band\b|\bund\b|&)\s*")
 
+_MAX_NAME_WORDS = 5
+_MAX_NAME_LEN = 60
+_NOT_A_NAME = {"no entry", "unknown", "n/a", "none", "?"}
+
+
+def _looks_like_name(raw: str) -> bool:
+    """Reject captures that aren't plausibly just a person's name.
+
+    Structured labels like ``FATHER:``/``CHILDREN:`` are high-confidence
+    when the source is a clean one-name-per-line sheet, but some ODESSA
+    categories (e.g. Koblenz-extraction family tables) reuse the same
+    words ("husband:", "wife:", "children:") as row labels in a
+    fixed-width table, where everything after the label is a whole data
+    row (dates, places, remarks) rather than a name. Multiple consecutive
+    spaces are a reliable tell for leftover table columns; digits are a
+    tell for a date/film-number having been swept in. Rejecting these
+    trades recall on that table format for not queuing up garbage
+    "people" built from misparsed rows.
+    """
+    raw = raw.strip()
+    if not raw or len(raw) > _MAX_NAME_LEN:
+        return False
+    if raw.lower() in _NOT_A_NAME:
+        return False
+    if re.search(r"\d", raw):
+        return False
+    if "  " in raw:
+        return False
+    words = raw.split()
+    return 1 <= len(words) <= _MAX_NAME_WORDS
+
 
 def _split_name_list(raw: str) -> list[str]:
     parts = [p.strip(" .") for p in _LIST_SPLIT_RE.split(raw)]
@@ -235,12 +266,14 @@ def extract_relatives(
                     continue
 
                 if pattern.kind == "self_alias":
-                    if raw not in result.self_surname_aliases:
+                    if _looks_like_name(raw) and raw not in result.self_surname_aliases:
                         result.self_surname_aliases.append(raw)
                     continue
 
                 names = _split_name_list(raw) if pattern.is_list else [raw]
                 for one_name in names:
+                    if not _looks_like_name(one_name):
+                        continue
                     dedup_key = (pattern.name, normalize_name(one_name), document_url)
                     if dedup_key in seen:
                         continue

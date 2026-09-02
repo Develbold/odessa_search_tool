@@ -12,6 +12,19 @@ def test_parse_results_dt_style():
     assert "1896" in hits[0].dates_found
 
 
+def test_parse_results_h3_pre_style_real_odessa_format():
+    # This is the actual live odessa3.org CGI output format: <h3>File:
+    # ... <a>title</a></h3> immediately followed by a <pre> record block.
+    html = load_fixture("search_results_h3_pre.html")
+    hits = parse_results(html, "Karl Stumpp", "Bessarabian Collection", "https://odessa3.org/re-cgi-bin/hsearch")
+    assert len(hits) == 2
+    assert hits[0].document_url == "http://odessa3.org/collections/bess/koblenz/link/halle.txt"
+    assert hits[0].title == "Halle Bessarabia - a Koblenz Extraction (E. Wise)"
+    assert "husband:" in hits[0].snippet
+    assert "m. Karl Stumpp" in hits[0].snippet
+    assert hits[1].document_url == "http://odessa3.org/collections/bess/koblenz/link/koblenz8.txt"
+
+
 def test_parse_results_p_fallback_style():
     html = load_fixture("search_results_p_fallback.html")
     hits = parse_results(html, "Mustermann", "Church Records", "https://odessa3.org/cgi-bin/query.cgi?q=Mustermann")
