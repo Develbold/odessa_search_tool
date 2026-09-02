@@ -71,6 +71,28 @@ def test_extract_relatives_ignores_unrelated_blocks():
     assert "Petra Placeholder" not in names
 
 
+def test_extract_relatives_requires_both_given_and_surname_in_large_flat_files():
+    # Real ODESSA extraction files are often one huge table with no blank
+    # lines at all. A common given name ("Karl") or surname ("Stumpp")
+    # can occur many times totally unrelated to the actual search
+    # subject -- matching a line on either alone (instead of requiring
+    # both together) would spawn a false context window on every such
+    # coincidental occurrence, several lines away from the real match.
+    lines = [
+        "Introduction filler with no relevant names at all.",
+        "married to Woltried Sterbbrook said Karl Weber in his memoir.",  # "Karl" only -- unrelated Karl Weber, not our subject
+        "Filler line one without any relevant names.",
+        "Filler line two without any relevant names.",
+        "Filler line three without any relevant names.",
+        "Filler line four without any relevant names.",
+        "Karl Stumpp was married to Maria Mueller in 1920.",  # the real subject -- both given and surname
+    ]
+    result = extract_relatives("\n".join(lines), "Karl", "Stumpp", "https://example.invalid/doc.txt")
+    names = {c.raw_name for c in result.relatives}
+    assert "Woltried Sterbbrook" not in names
+    assert "Maria Mueller" in names  # the real match must still be found
+
+
 def test_extract_relatives_rejects_fixed_width_table_rows_as_names():
     # Real odessa3.org "Koblenz extraction" family tables reuse
     # "husband:"/"wife:"/"children:"/"father:"/"mother:" as row labels in

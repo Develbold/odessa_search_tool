@@ -218,6 +218,15 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
 
     def mentions_subject(block: str) -> bool:
         norm_block = normalize_name(block)
+        # When both a given name and surname are known, require BOTH to
+        # appear (not just one). Matching on a bare surname or given name
+        # alone is fine for a short, already-scoped block, but real
+        # ODESSA files are often one huge flat table of many families --
+        # a common given name ("Karl") or surname ("Stumpp") can occur
+        # dozens of times unrelated to the actual person being searched
+        # for, each one spawning a false context window otherwise.
+        if norm_given and norm_surname:
+            return norm_given in norm_block and norm_surname in norm_block
         return (bool(norm_surname) and norm_surname in norm_block) or (
             bool(norm_given) and norm_given in norm_block
         )
