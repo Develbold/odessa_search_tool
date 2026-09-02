@@ -1,0 +1,10 @@
+FAMILY GROUP RECORD
+
+NAME: Karl Stumpp
+FATHER: Sterbweiderich Stumpp
+MOTHER: Christine Krieger
+SPOUSE: Maria Mueller
+CHILDREN: Hans Stumpp, Elisabeth Stumpp, Otto Stumpp
+
+Born 1896 in Alexanderhilf, Bessarabia. Died 1982 in Tuebingen, Germany.
+Karl Stumpp was a noted historian of the Bessarabian Germans.

@@ -1,0 +1,13 @@
+{
+  "_comment": "Each inner list is a group of spellings treated as the same name for dedup/merge purposes only (never for expanding search queries). The first entry in each group is the canonical spelling. Extend this file with your own family's known spelling variants -- German-Russian/Bessarabian surnames were transliterated inconsistently across German, Russian, and Romanian records.",
+  "surname_groups": [
+    ["Kessler", "Freymark", "Freimarks", "Freimarck"],
+    ["Rehberg", "Lindenmann", "Lindeman", "Lindenman"],
+    ["Stumpp", "Stump"]
+  ],
+  "given_name_groups": [
+    ["Karl", "Carl"],
+    ["Johann", "Johannes", "Hans"],
+    ["Katharina", "Catharina", "Katherina", "Katarina"]
+  ]
+}

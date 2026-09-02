@@ -1,0 +1,81 @@
+"""Command-line entry point."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from .config import CrawlConfig
+from .crawl import run_crawl
+from .gedcom_export import write_gedcom
+from .graph_export import export_dot, export_graphml, render_png
+from .http_client import confirm_robots_disclosure
+from .logging_setup import setup_logging
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="odessa-tool",
+        description="Search odessa3.org for a person, follow relatives, export GEDCOM + graph.",
+    )
+    parser.add_argument("--given", required=True, help="Given name of the starting person")
+    parser.add_argument("--surname", required=True, help="Surname of the starting person")
+    parser.add_argument("--max-depth", type=int, default=2, help="How many relative-hops to follow (default 2)")
+    parser.add_argument("--max-requests", type=int, default=100, help="Hard cap on total HTTP requests this run (default 100)")
+    parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
+    parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
+    parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
+    parser.add_argument("--contact", required=True, help="Contact info to identify yourself in the User-Agent (e.g. an email address)")
+    parser.add_argument("--yes", action="store_true", help="Skip the interactive robots.txt confirmation prompt")
+    parser.add_argument("--no-fetch-documents", action="store_true", help="Only use search-result snippets, never fetch full documents")
+    parser.add_argument(
+        "--formats", nargs="+", default=["gedcom", "graphml"],
+        choices=["gedcom", "graphml", "dot", "png"], help="Which output formats to write",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+
+    config = CrawlConfig(
+        given_name=args.given,
+        surname=args.surname,
+        max_depth=args.max_depth,
+        max_requests=args.max_requests,
+        request_delay_seconds=args.delay,
+        village_filter=args.village_filter,
+        output_dir=args.output_dir,
+        contact=args.contact,
+        fetch_full_documents=not args.no_fetch_documents,
+        export_formats=args.formats,
+    )
+
+    logger = setup_logging(config.output_dir)
+    confirm_robots_disclosure(config, logger, assume_yes=args.yes)
+
+    graph = run_crawl(config, logger)
+
+    base_name = f"{config.surname}_{config.given_name}".replace(" ", "_")
+    if "gedcom" in config.export_formats:
+        ged_path = config.output_dir / f"{base_name}.ged"
+        write_gedcom(graph, ged_path, config.min_confidence_for_structural_fam)
+        logger.info("Wrote GEDCOM: %s", ged_path)
+    if "graphml" in config.export_formats:
+        graphml_path = config.output_dir / f"{base_name}.graphml"
+        export_graphml(graph, graphml_path)
+        logger.info("Wrote GraphML: %s", graphml_path)
+    if "dot" in config.export_formats:
+        dot_path = config.output_dir / f"{base_name}.dot"
+        export_dot(graph, dot_path)
+        logger.info("Wrote DOT: %s", dot_path)
+    if "png" in config.export_formats:
+        png_path = config.output_dir / f"{base_name}.png"
+        if render_png(graph, png_path, logger):
+            logger.info("Wrote PNG: %s", png_path)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

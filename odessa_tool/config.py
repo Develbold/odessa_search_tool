@@ -1,0 +1,76 @@
+"""Configuration for a single odessa_tool crawl run."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# ODESSA site constants
+ODESSA_BASE_URL: str = "https://odessa3.org"
+ODESSA_SEARCH_PAGE: str = f"{ODESSA_BASE_URL}/search.html"
+
+# The path robots.txt disallows for automated agents -- everything under it
+# is where actual documents and search results live. See README.md for the
+# full disclosure of why this tool proceeds anyway, under what constraints.
+DISALLOWED_PATH_PREFIX: str = "/collections/"
+
+# The 16 data categories listed on the ODESSA search page.
+ODESSA_CATEGORIES: list[str] = [
+    "Bessarabian Collection",
+    "Bibliography",
+    "Cemetery Records",
+    "Census Lists",
+    "Church Records",
+    "Family Histories",
+    "Gedlist Files",
+    "History Books",
+    "Land Records",
+    "Obituaries",
+    "Prussia - Poland",
+    "Reference Data",
+    "Ship and Immigration Records",
+    "St. Petersburg Archives",
+    "Village Compilations",
+    "War Records",
+]
+
+
+@dataclass
+class CrawlConfig:
+    """All tunables for one crawl run.
+
+    Defaults are deliberately conservative: this tool proceeds against a
+    site whose robots.txt disallows the paths it needs to read, on the
+    basis of low-volume personal research use. ``max_requests`` is a hard
+    safety cap, not a target to reach.
+    """
+
+    given_name: str
+    surname: str
+
+    # Crawl bounds
+    max_depth: int = 2
+    max_requests: int = 100
+    max_hits_per_category: int = 20
+    max_docs_per_person: int = 10
+
+    # Politeness
+    request_delay_seconds: float = 2.5
+    contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email
+
+    # Filtering / behavior
+    village_filter: list[str] = field(default_factory=list)
+    fetch_full_documents: bool = True
+    min_confidence_for_structural_fam: float = 0.5
+
+    # Output
+    output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
+    export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml"])
+
+    @property
+    def user_agent(self) -> str:
+        contact = self.contact or "no contact info provided"
+        return (
+            "OdessaGenealogyResearchBot/0.1 "
+            f"(personal, low-volume genealogical research; contact: {contact})"
+        )

@@ -1,0 +1,97 @@
+from pathlib import Path
+
+from gedcom.parser import Parser
+
+from odessa_tool.gedcom_export import write_gedcom
+from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Evidence, Relationship
+from odessa_tool.normalization import load_variant_table
+
+VARIANTS = load_variant_table()
+
+
+def _ev(url="u1", pattern="p"):
+    return Evidence(document_url=url, search_name="", category="", snippet_text="evidence text", pattern_name=pattern)
+
+
+def _sample_graph() -> PersonGraph:
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    spouse = g.get_or_create_person("Maria", "Mueller", VARIANTS, 2)
+    sibling = g.get_or_create_person("Anna", "Stumpp", VARIANTS, 1)
+
+    g.add_relationship(Relationship("spouse", father.id, mother.id, 0.8, _ev("u1")))
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _ev("u2")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _ev("u3")))
+    g.add_relationship(Relationship("spouse", child.id, spouse.id, 0.6, _ev("u4")))
+    g.add_relationship(Relationship("sibling", child.id, sibling.id, 0.9, _ev("u5")))
+    # below the structural threshold -- should end up as a NOTE, not a FAMC/CHIL link
+    g.add_relationship(Relationship("parent-child", father.id, sibling.id, 0.2, _ev("u6")))
+    return g
+
+
+def test_write_gedcom_produces_valid_structure(tmp_path: Path):
+    graph = _sample_graph()
+    out_path = tmp_path / "test.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
+
+    text = out_path.read_text(encoding="utf-8")
+    assert text.startswith("0 HEAD")
+    assert text.rstrip().endswith("0 TRLR")
+    assert "2 VERS 5.5.1" in text
+    assert "1 CHAR UTF-8" in text
+
+
+def test_write_gedcom_round_trips_with_no_dangling_pointers(tmp_path: Path):
+    graph = _sample_graph()
+    out_path = tmp_path / "test.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
+
+    parser = Parser()
+    parser.parse_file(str(out_path), strict=False)
+    root = parser.get_root_child_elements()
+
+    indis = [e for e in root if e.get_tag() == "INDI"]
+    fams = [e for e in root if e.get_tag() == "FAM"]
+    assert len(indis) == 5
+    assert len(fams) == 2  # the low-confidence sibling relationship never becomes a FAM
+
+    pointers = {e.get_pointer() for e in root}
+    for fam in fams:
+        for child in fam.get_child_elements():
+            if child.get_tag() in ("HUSB", "WIFE", "CHIL"):
+                assert child.get_value() in pointers
+    for indi in indis:
+        for child in indi.get_child_elements():
+            if child.get_tag() in ("FAMC", "FAMS"):
+                assert child.get_value() in pointers
+
+
+def test_low_confidence_relationship_is_note_only_not_structural(tmp_path: Path):
+    graph = _sample_graph()
+    out_path = tmp_path / "test.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
+    text = out_path.read_text(encoding="utf-8")
+
+    # the 0.2-confidence father->sibling relationship must appear only as
+    # a NOTE, never promote "Anna" into father's FAM as a CHIL
+    parser = Parser()
+    parser.parse_file(str(out_path), strict=False)
+    root = parser.get_root_child_elements()
+    fam1 = next(e for e in root if e.get_tag() == "FAM")
+    child_pointers = [
+        c.get_value() for c in fam1.get_child_elements() if c.get_tag() == "CHIL"
+    ]
+    anna = next(e for e in root if e.get_tag() == "INDI" and "Anna" in e.get_name()[0])
+    assert anna.get_pointer() not in child_pointers
+    assert "Unverified/unstructured relationship candidate" in text
+
+
+def test_write_gedcom_empty_graph(tmp_path: Path):
+    graph = PersonGraph()
+    out_path = tmp_path / "empty.ged"
+    write_gedcom(graph, out_path)
+    text = out_path.read_text(encoding="utf-8")
+    assert "0 HEAD" in text and "0 TRLR" in text

@@ -1,0 +1,45 @@
+from odessa_tool.parsing import parse_results, passes_village_filter, split_into_blocks
+from odessa_tool.models import SearchHit
+from .conftest import load_fixture
+
+
+def test_parse_results_dt_style():
+    html = load_fixture("search_results_dt.html")
+    hits = parse_results(html, "Stumpp", "Family Histories", "https://odessa3.org/cgi-bin/query.cgi?q=Stumpp")
+    assert len(hits) == 2
+    assert hits[0].document_url == "https://odessa3.org/collections/families/stumpp_family.txt"
+    assert "Karl Stumpp" in hits[0].snippet
+    assert "1896" in hits[0].dates_found
+
+
+def test_parse_results_p_fallback_style():
+    html = load_fixture("search_results_p_fallback.html")
+    hits = parse_results(html, "Mustermann", "Church Records", "https://odessa3.org/cgi-bin/query.cgi?q=Mustermann")
+    # the boilerplate first <p> is too short/without a link-bearing pattern
+    # to matter; both real result paragraphs should be found
+    urls = {h.document_url for h in hits}
+    assert "https://odessa3.org/collections/church/Sterbweideenstal_baptisms.txt" in urls
+    assert "https://odessa3.org/collections/church/arzis_marriages.txt" in urls
+
+
+def test_passes_village_filter_empty_filter_keeps_everything():
+    hit = SearchHit(snippet="something", places_found="")
+    assert passes_village_filter(hit, []) is True
+
+
+def test_passes_village_filter_matches_snippet_or_places():
+    hit = SearchHit(snippet="born in Sterbweideenstal in 1885", places_found="")
+    assert passes_village_filter(hit, ["Sterbweideenstal"]) is True
+    assert passes_village_filter(hit, ["Odessa"]) is False
+
+
+def test_split_into_blocks_blank_line_separated():
+    text = "Block one.\n\nBlock two.\n\nBlock three."
+    blocks = split_into_blocks(text)
+    assert blocks == ["Block one.", "Block two.", "Block three."]
+
+
+def test_split_into_blocks_falls_back_to_lines():
+    text = "line one\nline two\nline three"
+    blocks = split_into_blocks(text)
+    assert blocks == ["line one", "line two", "line three"]

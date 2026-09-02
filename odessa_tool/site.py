@@ -1,0 +1,144 @@
+"""Talking to odessa3.org: form discovery, search execution, document fetch."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+from bs4 import BeautifulSoup
+
+from .config import ODESSA_BASE_URL, ODESSA_SEARCH_PAGE
+from .http_client import PoliteSession, RequestBudgetExceeded
+from .models import SearchHit
+from .parsing import parse_results, passes_village_filter
+
+
+def discover_form(session: PoliteSession, logger: logging.Logger) -> dict:
+    """Fetch the ODESSA search page and extract the search form's action
+    URL, method, field names, and category display-name -> value map.
+
+    Done dynamically (rather than hardcoded) so the tool keeps working if
+    the site's HTML changes shape.
+    """
+    logger.info("Fetching ODESSA search page to discover form parameters...")
+    resp = session.get(ODESSA_SEARCH_PAGE)
+    resp.raise_for_status()
+
+    soup = BeautifulSoup(resp.text, "lxml")
+
+    form = None
+    for f in soup.find_all("form"):
+        if f.find("input", {"type": "text"}):
+            form = f
+            break
+    if form is None:
+        form = soup.find("form")
+    if form is None:
+        raise RuntimeError("Could not find a search form on the ODESSA search page.")
+
+    action = form.get("action", "")
+    method = form.get("method", "get").lower()
+
+    if action.startswith("http"):
+        action_url = action
+    elif action.startswith("/"):
+        action_url = ODESSA_BASE_URL + action
+    else:
+        action_url = ODESSA_BASE_URL + "/" + action
+
+    query_input = form.find("input", {"type": "text"})
+    query_field_name = query_input.get("name", "query") if query_input else "query"
+
+    select_el = form.find("select")
+    category_field_name = select_el.get("name", "db") if select_el else "db"
+
+    category_map: dict[str, str] = {}
+    if select_el:
+        for opt in select_el.find_all("option"):
+            display = opt.get_text(strip=True)
+            value = opt.get("value", display)
+            category_map[display] = value
+
+    logger.info("  Form action    : %s", action_url)
+    logger.info("  Method         : %s", method.upper())
+    logger.info("  Query field    : %s", query_field_name)
+    logger.info("  Category field : %s", category_field_name)
+    logger.info("  Categories found: %d", len(category_map))
+    logger.debug("  Category map: %s", json.dumps(category_map, indent=2))
+
+    return {
+        "action_url": action_url,
+        "method": method,
+        "query_field_name": query_field_name,
+        "category_field_name": category_field_name,
+        "category_map": category_map,
+    }
+
+
+def run_search(
+    session: PoliteSession,
+    form_config: dict,
+    name: str,
+    category_display: str,
+    category_value: str,
+    logger: logging.Logger,
+) -> list[SearchHit]:
+    """Submit one name x category search and return the parsed hits."""
+    params = {
+        form_config["query_field_name"]: name,
+        form_config["category_field_name"]: category_value,
+    }
+
+    try:
+        if form_config["method"] == "post":
+            resp = session.post(form_config["action_url"], data=params)
+        else:
+            resp = session.get(form_config["action_url"], params=params)
+        resp.raise_for_status()
+        logger.debug("    -> %s (%s)", resp.url, resp.status_code)
+    except RequestBudgetExceeded:
+        raise
+    except Exception as exc:  # network/HTTP errors shouldn't kill the whole crawl
+        logger.warning("    Request failed for %r / %s: %s", name, category_display, exc)
+        return []
+
+    return parse_results(resp.text, name, category_display, resp.url)
+
+
+def search_all_categories(
+    session: PoliteSession,
+    form_config: dict,
+    name: str,
+    logger: logging.Logger,
+    village_filter: list[str],
+    max_hits_per_category: int,
+) -> list[SearchHit]:
+    """Search every known category for ``name``, applying the village
+    filter, and returning at most ``max_hits_per_category`` hits per
+    category. Stops (re-raising) if the request budget runs out."""
+    all_hits: list[SearchHit] = []
+    for category_display, category_value in form_config["category_map"].items():
+        hits = run_search(session, form_config, name, category_display, category_value, logger)
+        kept = [h for h in hits if passes_village_filter(h, village_filter)]
+        all_hits.extend(kept[:max_hits_per_category])
+    return all_hits
+
+
+def fetch_document(session: PoliteSession, url: str, logger: logging.Logger) -> str | None:
+    """Fetch the full text of a linked document (snippets are too short
+    for reliable relative extraction). Returns None on any failure."""
+    if not url:
+        return None
+    try:
+        resp = session.get(url)
+        resp.raise_for_status()
+    except RequestBudgetExceeded:
+        raise
+    except Exception as exc:
+        logger.warning("    Failed to fetch document %s: %s", url, exc)
+        return None
+
+    content_type = resp.headers.get("Content-Type", "")
+    if "html" in content_type or resp.text.lstrip().startswith("<"):
+        return BeautifulSoup(resp.text, "lxml").get_text(separator="\n")
+    return resp.text

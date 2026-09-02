@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "odessa-tool"
+version = "0.1.0"
+description = "Genealogy research aid: search odessa3.org, follow relatives, export GEDCOM + graph"
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.31",
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+    "networkx>=3.2",
+]
+
+[project.optional-dependencies]
+dot = ["pydot>=2.0"]
+png = ["matplotlib>=3.8"]
+dev = ["pytest>=8.0", "python-gedcom>=1.0.0"]
+
+[project.scripts]
+odessa-tool = "odessa_tool.cli:main"
+
+[tool.setuptools]
+packages = ["odessa_tool"]
+
+[tool.setuptools.package-data]
+odessa_tool = ["data/*.json"]

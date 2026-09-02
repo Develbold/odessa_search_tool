@@ -1,0 +1,130 @@
+from odessa_tool.graph import PersonGraph, build_relationship
+from odessa_tool.models import Evidence, RelationCandidate, Relationship
+from odessa_tool.normalization import load_variant_table
+
+VARIANTS = load_variant_table()
+
+
+def _evidence(url="https://example.invalid/a.txt", pattern="test_pattern"):
+    return Evidence(document_url=url, search_name="", category="", snippet_text="evidence", pattern_name=pattern)
+
+
+def test_get_or_create_person_dedups_same_identity():
+    g = PersonGraph()
+    p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    p2 = g.get_or_create_person("Carl", "Stumpp", VARIANTS, 1)  # known given-name variant
+    assert p1.id == p2.id
+    assert "Karl" in p2.given_names and "Carl" in p2.given_names
+    assert p2.depth_discovered == 0  # keeps the shallower depth
+
+
+def test_get_or_create_person_distinguishes_different_people():
+    g = PersonGraph()
+    p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    p2 = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 1)
+    assert p1.id != p2.id
+
+
+def test_build_relationship_subject_is_child_role_makes_relative_the_parent():
+    g = PersonGraph()
+    subject = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    relative = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 1)
+    candidate = RelationCandidate(
+        raw_name="Sterbweiderich Stumpp", relation_type="parent-child", role="subject-is-child",
+        confidence=0.7, pattern_name="en_son_of", evidence_snippet="son of Sterbweiderich Stumpp",
+        document_url="https://example.invalid/a.txt",
+    )
+    rel = build_relationship(subject, relative, candidate)
+    assert rel.type == "parent-child"
+    assert rel.person_a == relative.id  # parent
+    assert rel.person_b == subject.id  # child
+
+
+def test_build_relationship_subject_is_parent_list_role_makes_subject_the_parent():
+    g = PersonGraph()
+    subject = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Hans", "Stumpp", VARIANTS, 1)
+    candidate = RelationCandidate(
+        raw_name="Hans Stumpp", relation_type="parent-child", role="subject-is-parent-list",
+        confidence=0.85, pattern_name="label_children", evidence_snippet="CHILDREN: Hans Stumpp",
+        document_url="https://example.invalid/a.txt",
+    )
+    rel = build_relationship(subject, child, candidate)
+    assert rel.person_a == subject.id  # parent
+    assert rel.person_b == child.id  # child
+
+
+def test_add_relationship_dedups_identical_evidence():
+    g = PersonGraph()
+    a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Maria", "Mueller", VARIANTS, 1)
+    rel = Relationship(type="spouse", person_a=a.id, person_b=b.id, confidence=0.7, evidence=_evidence())
+    g.add_relationship(rel)
+    g.add_relationship(rel)  # same evidence again -- should not duplicate
+    assert len(list(g.relationships())) == 1
+
+
+def test_families_two_parent_group_with_spouse_evidence():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+
+    g.add_relationship(Relationship("spouse", father.id, mother.id, 0.8, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u2")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u3")))
+
+    families = g.families(min_confidence=0.5)
+    assert len(families) == 1
+    fam = families[0]
+    assert {fam.husb_id, fam.wife_id} == {father.id, mother.id}
+    assert fam.child_ids == [child.id]
+    assert not any("inferred" in n for n in fam.notes)
+
+
+def test_families_infers_grouping_without_direct_spouse_evidence():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u2")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u3")))
+
+    families = g.families(min_confidence=0.5)
+    assert len(families) == 1
+    assert any("inferred" in n for n in families[0].notes)
+
+
+def test_families_single_parent_group():
+    g = PersonGraph()
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u1")))
+
+    families = g.families(min_confidence=0.5)
+    assert len(families) == 1
+    assert families[0].child_ids == [child.id]
+    # exactly one parent slot filled -- which one is a naming convention
+    # detail (sex was unknown), not something worth asserting on
+    assert (families[0].husb_id is None) != (families[0].wife_id is None)
+
+
+def test_families_excludes_relationships_below_confidence_threshold():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.3, _evidence("u1")))
+
+    families = g.families(min_confidence=0.5)
+    assert families == []
+
+
+def test_families_sibling_only_relationship_never_becomes_a_family():
+    g = PersonGraph()
+    a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Stumpp", VARIANTS, 0)
+    g.add_relationship(Relationship("sibling", a.id, b.id, 0.9, _evidence("u1")))
+
+    families = g.families(min_confidence=0.5)
+    assert families == []
