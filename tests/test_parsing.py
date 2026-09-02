@@ -35,6 +35,16 @@ def test_parse_results_p_fallback_style():
     assert "https://odessa3.org/collections/church/arzis_marriages.txt" in urls
 
 
+def test_parse_results_no_hits_page_returns_empty_not_a_fake_hit():
+    # The ODESSA CGI's "No information found" banner sits after a
+    # dangling unclosed <P>, which some HTML parsers merge into a stray
+    # paragraph -- a naive selector fallback would mistake that banner
+    # text for a real search hit.
+    html = load_fixture("search_results_no_hits.html")
+    hits = parse_results(html, "Jakob Stumpp", "Family Histories", "https://odessa3.org/re-cgi-bin/hsearch")
+    assert hits == []
+
+
 def test_passes_village_filter_empty_filter_keeps_everything():
     hit = SearchHit(snippet="something", places_found="")
     assert passes_village_filter(hit, []) is True

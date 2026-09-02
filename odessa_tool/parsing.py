@@ -82,6 +82,24 @@ def _parse_h3_pre_results(soup: BeautifulSoup) -> list[tuple[str, str, str]]:
     return found
 
 
+_NO_RESULTS_PHRASES = (
+    "no information found",
+    "no records found",
+    "no matches found",
+    "no entries found",
+)
+
+
+def _is_no_results_page(soup: BeautifulSoup) -> bool:
+    """The ODESSA CGI reports an empty result with a banner like 'No
+    information found in this category', not an empty page. Its dangling
+    unclosed <P> before the banner sometimes gets merged by the HTML
+    parser into a stray paragraph containing that banner text, which a
+    generic selector fallback would otherwise mistake for a real hit."""
+    page_text = soup.get_text(" ", strip=True).lower()
+    return any(phrase in page_text for phrase in _NO_RESULTS_PHRASES)
+
+
 def parse_results(
     html: str,
     search_name: str,
@@ -91,6 +109,9 @@ def parse_results(
     """Parse an ODESSA results page into a list of SearchHit objects."""
     soup = BeautifulSoup(html, "lxml")
     now = datetime.now().isoformat(timespec="seconds")
+
+    if _is_no_results_page(soup):
+        return []
 
     h3_pre_hits = _parse_h3_pre_results(soup)
     if h3_pre_hits:
