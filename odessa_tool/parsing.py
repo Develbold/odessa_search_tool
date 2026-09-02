@@ -87,6 +87,7 @@ _NO_RESULTS_PHRASES = (
     "no records found",
     "no matches found",
     "no entries found",
+    "no query terms are in the lexicon",
 )
 
 

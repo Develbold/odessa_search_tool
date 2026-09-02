@@ -45,6 +45,16 @@ def test_parse_results_no_hits_page_returns_empty_not_a_fake_hit():
     assert hits == []
 
 
+def test_parse_results_no_lexicon_page_returns_empty_not_a_fake_hit():
+    # A query term the site's search index has never seen at all (e.g. a
+    # place-name spelling it doesn't recognize) gets a different banner:
+    # "Sorry, no query terms are in the lexicon" -- must not be mistaken
+    # for a real hit either.
+    html = load_fixture("search_results_no_lexicon.html")
+    hits = parse_results(html, "Rischkany", "Bessarabian Collection", "https://odessa3.org/re-cgi-bin/hsearch")
+    assert hits == []
+
+
 def test_passes_village_filter_empty_filter_keeps_everything():
     hit = SearchHit(snippet="something", places_found="")
     assert passes_village_filter(hit, []) is True
