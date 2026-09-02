@@ -161,11 +161,22 @@ def _looks_like_name(raw: str) -> bool:
     tell for a date/film-number having been swept in. Rejecting these
     trades recall on that table format for not queuing up garbage
     "people" built from misparsed rows.
+
+    A child-list row like "Anna Maria ... m. Georg Kuenzler, d. in
+    Wittenberg" has its OWN internal comma separating that one child's
+    marriage note from their death note, not a boundary between two
+    different children -- naive comma-splitting turns "d. in Wittenberg"
+    into a fake second "child". Requiring a capital first letter (real
+    names in this corpus are always capitalized) rejects that whole
+    class of abbreviation/remarks fragments cheaply, without needing to
+    actually parse the row's sub-fields.
     """
     raw = raw.strip()
     if not raw or len(raw) > _MAX_NAME_LEN:
         return False
     if raw.lower() in _NOT_A_NAME:
+        return False
+    if not raw[0].isupper():
         return False
     if re.search(r"\d", raw):
         return False

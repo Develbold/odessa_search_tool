@@ -93,6 +93,23 @@ def test_extract_relatives_requires_both_given_and_surname_in_large_flat_files()
     assert "Maria Mueller" in names  # the real match must still be found
 
 
+def test_extract_relatives_rejects_death_note_split_off_a_comma():
+    # Real odessa3.org format: a child-list row's own internal comma
+    # separates that child's marriage note from their death note, e.g.
+    # "Anna Maria ... m. Georg Kuenzler, d. in Wittenberg" -- naive
+    # comma-splitting on the CHILDREN: line must not turn "d. in
+    # Wittenberg" into a fake second child.
+    text = (
+        "husband:   Widmer          Christian        11 Dec 1851 Wittenberg\n"
+        "wife:      Fischer         Anna Maria        5 Apr 1854 Wittenberg\n"
+        "children:  Rosine                       Wittenberg         m. Johann Farnddamm, d. in Wittenberg\n"
+    )
+    result = extract_relatives(text, "Christian", "Widmer", "https://example.invalid/albotak.txt")
+    names = {c.raw_name for c in result.relatives}
+    assert not any(n.lower().startswith("d. in") for n in names)
+    assert "Wittenberg" not in names
+
+
 def test_extract_relatives_rejects_oversized_paragraph_as_one_window():
     # A multi-thousand-line ODESSA extraction table sometimes has only
     # one or two incidental blank lines in the whole file (e.g.
