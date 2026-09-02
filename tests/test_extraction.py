@@ -93,6 +93,30 @@ def test_extract_relatives_requires_both_given_and_surname_in_large_flat_files()
     assert "Maria Mueller" in names  # the real match must still be found
 
 
+def test_extract_relatives_rejects_oversized_paragraph_as_one_window():
+    # A multi-thousand-line ODESSA extraction table sometimes has only
+    # one or two incidental blank lines in the whole file (e.g.
+    # separating a header from the data), which would otherwise make
+    # "the rest of the file" look like one giant "paragraph". A single
+    # incidental subject mention anywhere in it must not turn the entire
+    # remainder of the document into one window -- that's how an
+    # unrelated "X married Y" elsewhere in the table got misattributed
+    # to the search subject in live testing.
+    header = "Last, First    D/M   Born   Place   Father   Mother   Film#   Remarks\n"
+    unrelated_rows = "\n".join(
+        f"Filler, Person{i}          19{i:02d} Somewhere          16-R57/{i}"
+        for i in range(30)
+    )
+    real_row = "Falk, Magdaline   18 Jul 1879 Schabolat   Adam   Stumpp, Elisabeth   m Karl Stumpp 1905\n"
+    unrelated_married_row = "Vennlohe, Rosina   16 Feb 1886 Paris   Ferdinand   Vennkamp, Dorothea   married Andreas Ursul 30 Nov 1907\n"
+    # one blank line total in the whole document -- just after the header
+    text = header + "\n" + unrelated_rows + "\n" + real_row + unrelated_rows + "\n" + unrelated_married_row + unrelated_rows
+
+    result = extract_relatives(text, "Karl", "Stumpp", "https://example.invalid/big.txt")
+    names = {c.raw_name for c in result.relatives}
+    assert "Andreas Ursul" not in names
+
+
 def test_extract_relatives_rejects_fixed_width_table_rows_as_names():
     # Real odessa3.org "Koblenz extraction" family tables reuse
     # "husband:"/"wife:"/"children:"/"father:"/"mother:" as row labels in

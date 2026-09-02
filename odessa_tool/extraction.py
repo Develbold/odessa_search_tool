@@ -208,11 +208,17 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
 
     Paragraphs (blank-line separated) are each already a coherent record,
     so a matching paragraph is used on its own, with no neighbors pulled
-    in. Only when there's no blank-line structure at all (a document that
-    is one field-per-line, e.g. some family-group sheets) do we fall back
-    to per-line blocks with a small neighbor window, to reconstruct a
-    record split across adjacent lines.
+    in -- UNLESS the paragraph is implausibly large to be a single record
+    (a multi-thousand-line ODESSA extraction table sometimes has only one
+    or two incidental blank lines in the entire file, e.g. separating a
+    header from the data, which would otherwise make "the rest of the
+    file" look like one giant paragraph and turn a single incidental
+    mention anywhere in it into a window spanning the whole document).
+    Oversized matches are discarded in favor of falling through to the
+    tight per-line windowing below, which stays small regardless of the
+    overall document's size.
     """
+    _MAX_PARAGRAPH_LINES = 20
     norm_given = normalize_name(subject_given)
     norm_surname = normalize_name(subject_surname)
 
@@ -233,7 +239,11 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
 
     paragraphs = split_paragraphs(document_text)
     if len(paragraphs) > 1:
-        matched = [p for p in paragraphs if mentions_subject(p)]
+        matched = [
+            p
+            for p in paragraphs
+            if mentions_subject(p) and p.count("\n") < _MAX_PARAGRAPH_LINES
+        ]
         if matched:
             return matched
 
