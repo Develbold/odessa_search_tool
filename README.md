@@ -137,6 +137,12 @@ uses **Karl Stumpp (1896-1982)**, the well-known historian/chronicler of
 the Bessarabian Germans -- a long-deceased public figure -- as its test
 subject; it never runs in CI.
 
+For manual/live verification runs beyond that one automated test, see
+[`docs/test_subjects.md`](docs/test_subjects.md) -- a curated list of
+deceased, historically notable Bessarabian Germans (sourced from
+Wikipedia) to try with the CLI yourself. Living people are deliberately
+excluded, and this list is not wired into the automated test suite.
+
 ## Development
 
 ```bash
