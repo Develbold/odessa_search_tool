@@ -84,7 +84,12 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
 
             for candidate in extraction.relatives:
                 rel_given, rel_surname = split_full_name(candidate.raw_name)
-                if not rel_surname:
+                if not rel_given or not rel_surname:
+                    # A bare single-word match (only a given name, or only a
+                    # surname) is too ambiguous to safely spawn a distinct
+                    # person -- it's usually a table cell where the other
+                    # half of the name was inherited/blank in the source,
+                    # not a genuinely one-word identity.
                     continue
                 rel_key = person_identity_key(rel_given, rel_surname, variant_table)
                 if (rel_key.given, rel_key.surname) == identity:
