@@ -43,6 +43,50 @@ def test_merge_person_attrs_fixes_all_caps_surname_alias():
     assert "STUMP" not in p.surnames
 
 
+def test_would_create_cycle_detects_direct_cycle():
+    g = PersonGraph()
+    a = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Rehberg", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.7, _evidence("u1")))
+    assert g.would_create_cycle(b.id, a.id) is True  # b as parent of a would cycle back
+
+
+def test_would_create_cycle_detects_multi_hop_cycle():
+    g = PersonGraph()
+    a = g.get_or_create_person("A", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("B", "Stumpp", VARIANTS, 1)
+    c = g.get_or_create_person("C", "Stumpp", VARIANTS, 2)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.7, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", b.id, c.id, 0.7, _evidence("u2")))
+    assert g.would_create_cycle(c.id, a.id) is True  # c as parent of a closes a 3-node cycle
+
+
+def test_would_create_cycle_false_for_unrelated_people():
+    g = PersonGraph()
+    a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Mueller", VARIANTS, 0)
+    assert g.would_create_cycle(a.id, b.id) is False
+
+
+def test_would_create_cycle_false_for_new_unlinked_people():
+    g = PersonGraph()
+    a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Mueller", VARIANTS, 0)
+    c = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.7, _evidence("u1")))
+    assert g.would_create_cycle(a.id, c.id) is False  # c isn't in the parent-child graph at all yet
+
+
+def test_add_relationship_still_links_normal_parent_child_edges():
+    g = PersonGraph()
+    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.9, _evidence("u1")))
+    rels = list(g.relationships())
+    assert len(rels) == 1
+    assert rels[0].person_a == a.id and rels[0].person_b == b.id
+
+
 def test_get_or_create_person_distinguishes_different_people():
     g = PersonGraph()
     p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)

@@ -59,6 +59,10 @@ class PersonGraph:
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str], str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
+        # A parent-child-only view, kept separate from self.g (which also
+        # holds spouse/sibling edges that don't imply ancestry), so cycle
+        # detection can run a plain reachability check on just descent.
+        self._parent_child_graph = nx.DiGraph()
         self._next_id = 1
 
     def _new_id(self) -> str:
@@ -135,6 +139,21 @@ class PersonGraph:
         existing_year, existing_place = self._marriages.get(key, (None, None))
         self._marriages[key] = (existing_year or year, existing_place or place)
 
+    def would_create_cycle(self, parent_id: str, child_id: str) -> bool:
+        """Would a parent_id -> child_id parent-child edge make someone
+        their own ancestor? True if child_id is already recorded as an
+        ancestor of parent_id (a path child_id -> ... -> parent_id
+        already exists in the parent-child-only graph), which is only
+        possible from a real document contradiction or -- far more
+        commonly -- two distinct same-named people (e.g. across
+        generations) having been merged into one Person by name-only
+        identity matching."""
+        if parent_id == child_id:
+            return True
+        if not self._parent_child_graph.has_node(child_id) or not self._parent_child_graph.has_node(parent_id):
+            return False
+        return nx.has_path(self._parent_child_graph, child_id, parent_id)
+
     def add_relationship(self, rel: Relationship) -> None:
         for _, data in self.g.get_edge_data(rel.person_a, rel.person_b, default={}).items():
             existing: Relationship = data["rel"]
@@ -146,6 +165,8 @@ class PersonGraph:
                 return  # already recorded from this exact evidence
         undirected = rel.type in ("spouse", "sibling")
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
+        if rel.type == "parent-child":
+            self._parent_child_graph.add_edge(rel.person_a, rel.person_b)
 
     def people(self):
         return self._people.values()
