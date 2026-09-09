@@ -485,6 +485,27 @@ def _family_sheet_candidates(
                             ParentChildFact(parent_name, child_name, document_url, snippet)
                         )
 
+            # Same fix, one generation up: the husband's and wife's own
+            # parents are both parsed off this sheet regardless of which
+            # spouse the subject matches, so link them here too -- not
+            # just the grandparent pair on the subject's own side.
+            husband_name = sheet.husband.full_name()
+            if husband_name:
+                for grandparent in (sheet.husband_father, sheet.husband_mother):
+                    grandparent_name = grandparent.full_name() if grandparent else None
+                    if grandparent_name:
+                        result.parent_child_facts.append(
+                            ParentChildFact(grandparent_name, husband_name, document_url, snippet)
+                        )
+            wife_name = sheet.wife.full_name()
+            if wife_name:
+                for grandparent in (sheet.wife_father, sheet.wife_mother):
+                    grandparent_name = grandparent.full_name() if grandparent else None
+                    if grandparent_name:
+                        result.parent_child_facts.append(
+                            ParentChildFact(grandparent_name, wife_name, document_url, snippet)
+                        )
+
         if is_husband:
             fact(sheet.husband)
             if sheet.wife.given:
@@ -499,12 +520,8 @@ def _family_sheet_candidates(
                 fact(child, family_surname)
             if sheet.husband_father:
                 fact(sheet.husband_father)
-                if sheet.husband_father.full_name():
-                    add(sheet.husband_father.full_name(), "father-is-object", "parent-child", "family_sheet_father")
             if sheet.husband_mother:
                 fact(sheet.husband_mother)
-                if sheet.husband_mother.full_name():
-                    add(sheet.husband_mother.full_name(), "mother-is-object", "parent-child", "family_sheet_mother")
 
         elif is_wife:
             fact(sheet.wife)
@@ -520,12 +537,8 @@ def _family_sheet_candidates(
                 fact(child, family_surname)
             if sheet.wife_father:
                 fact(sheet.wife_father)
-                if sheet.wife_father.full_name():
-                    add(sheet.wife_father.full_name(), "father-is-object", "parent-child", "family_sheet_father")
             if sheet.wife_mother:
                 fact(sheet.wife_mother)
-                if sheet.wife_mother.full_name():
-                    add(sheet.wife_mother.full_name(), "mother-is-object", "parent-child", "family_sheet_mother")
 
         elif is_child:
             subject_row = next(
@@ -737,13 +750,29 @@ def extract_relatives(
         seen.add(dedup_key)
         result.relatives.append(candidate)
 
-    seen_facts: set[str] = set()
+    # Merge (not just dedup) same-named facts: a real document can name
+    # the same person more than once from different angles -- e.g. once
+    # as a bare child in their own parents' sheet (no sex on a children
+    # row) and again as "husband:"/"wife:" in their own marriage record
+    # elsewhere in the same document (which does carry sex). Keeping only
+    # the first-seen occurrence silently threw away whichever fields
+    # only the later occurrence had.
+    facts_by_key: dict[str, PersonFact] = {}
     for pf in sheet_result.person_facts:
         key = normalize_name(pf.raw_name)
-        if key in seen_facts:
-            continue
-        seen_facts.add(key)
-        result.person_facts.append(pf)
+        existing = facts_by_key.get(key)
+        if existing is None:
+            facts_by_key[key] = pf
+        else:
+            facts_by_key[key] = PersonFact(
+                raw_name=existing.raw_name,
+                birth_year=existing.birth_year or pf.birth_year,
+                birth_place=existing.birth_place or pf.birth_place,
+                death_year=existing.death_year or pf.death_year,
+                death_place=existing.death_place or pf.death_place,
+                sex=existing.sex or pf.sex,
+            )
+    result.person_facts.extend(facts_by_key.values())
 
     result.marriages.extend(sheet_result.marriages)
     result.parent_child_facts.extend(sheet_result.parent_child_facts)

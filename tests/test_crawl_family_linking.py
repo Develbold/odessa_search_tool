@@ -61,3 +61,53 @@ def test_run_crawl_links_both_parents_with_correct_sex(monkeypatch):
 
     child_names = {graph.get_person(cid).primary_given for cid in fam.child_ids}
     assert child_names == {"Otto", "Emma"}
+
+
+_FAMILY_SHEET_WITH_GRANDPARENTS_TEXT = _FAMILY_SHEET_TEXT + (
+    "father:    Rehberg       Karl               1 Mar 1858 Sterbweideenstal           d. 1921 in Sterbweideenstal\n"
+    "mother:    Zimmer          Katharina         22 Sep 1878 Neusatz               d. in Neu Sterbweideenstal\n"
+)
+
+
+def test_run_crawl_links_husbands_own_parents_even_when_subject_is_wife(monkeypatch):
+    # Real-world bug: Gottlieb's parents (Karl Rehberg, Katharina
+    # Zimmer) are named right in his marriage record with Lydia, but
+    # were dropped entirely because the crawl subject (Lydia) matched
+    # the wife's row, not the husband's -- grandparent-linking only ever
+    # ran for whichever spouse's row matched the subject.
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+        if (given, surname) == ("Lydia", "Kessler"):
+            return [SearchHit(document_url=_DOC_URL, snippet=_FAMILY_SHEET_WITH_GRANDPARENTS_TEXT)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return _FAMILY_SHEET_WITH_GRANDPARENTS_TEXT if url == _DOC_URL else ""
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Lydia",
+        surname="Kessler",
+        max_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_crawl_family_linking")
+    graph = crawl.run_crawl(config, logger)
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    assert "Karl" in people_by_given, "Gottlieb's father must still get a Person/GEDCOM entry"
+    assert "Katharina" in people_by_given
+
+    gottlieb = people_by_given["Gottlieb"]
+    parent_ids_of_gottlieb = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == gottlieb.id
+    }
+    assert people_by_given["Karl"].id in parent_ids_of_gottlieb
+    assert people_by_given["Katharina"].id in parent_ids_of_gottlieb

@@ -1,5 +1,6 @@
 from odessa_tool.normalization import (
     load_variant_table,
+    normalize_display_casing,
     normalize_name,
     person_identity_key,
 )
@@ -37,3 +38,30 @@ def test_variant_table_does_not_merge_unrelated_people():
     peter_stumpp = person_identity_key("Peter", "Stumpp", table)
     assert karl_stumpp != karlfreimarkMusterberg
     assert karl_stumpp != peter_stumpp
+
+
+def test_normalize_display_casing_fixes_all_caps_word():
+    assert normalize_display_casing("GROSSMANN") == "Woltstiftmann"
+    assert normalize_display_casing("Vennweide") == "Vennweide"
+
+
+def test_normalize_display_casing_fixes_all_caps_multi_word():
+    assert normalize_display_casing("JOHANN JACOB") == "Johann Jacob"
+
+
+def test_normalize_display_casing_fixes_all_caps_hyphenated():
+    assert normalize_display_casing("ANNA-MARIA") == "Anna-Maria"
+
+
+def test_normalize_display_casing_leaves_mixed_case_alone():
+    assert normalize_display_casing("Woltstiftmann") == "Woltstiftmann"
+    assert normalize_display_casing("McDonald") == "McDonald"
+    assert normalize_display_casing("von Trapp") == "von Trapp"
+
+
+def test_normalize_display_casing_leaves_single_letter_alone():
+    assert normalize_display_casing("J") == "J"
+
+
+def test_normalize_display_casing_empty():
+    assert normalize_display_casing("") == ""

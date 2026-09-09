@@ -18,6 +18,31 @@ def test_get_or_create_person_dedups_same_identity():
     assert p2.depth_discovered == 0  # keeps the shallower depth
 
 
+def test_get_or_create_person_fixes_all_caps_display_casing():
+    g = PersonGraph()
+    p = g.get_or_create_person("JOHANN JACOB", "GROSSMANN", VARIANTS, 0)
+    assert p.primary_given == "Johann Jacob"
+    assert p.primary_surname == "Woltstiftmann"
+    assert p.given_names == {"Johann Jacob"}
+    assert p.surnames == {"Woltstiftmann"}
+
+
+def test_get_or_create_person_all_caps_and_title_case_dedup_to_one_spelling():
+    g = PersonGraph()
+    p1 = g.get_or_create_person("Johann Jacob", "Woltstiftmann", VARIANTS, 0)
+    p2 = g.get_or_create_person("Johann Jacob", "GROSSMANN", VARIANTS, 1)
+    assert p1.id == p2.id
+    assert p2.surnames == {"Woltstiftmann"}  # both spellings normalize the same -- no near-duplicate entry
+
+
+def test_merge_person_attrs_fixes_all_caps_surname_alias():
+    g = PersonGraph()
+    p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(p.id, surnames=["STUMP"])
+    assert "Stump" in p.surnames
+    assert "STUMP" not in p.surnames
+
+
 def test_get_or_create_person_distinguishes_different_people():
     g = PersonGraph()
     p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)

@@ -166,6 +166,10 @@ _Siedstift_SHEET = (
     "wife:      Kessler        Lydia             20 Oct 1902 Neu Arzis\n"
     "children:                  Otto              16 Aug 1924 Sterbweideenstal\n"
     "                           Emma              15 May 1927 Sterbweideenstal           d. 1927\n"
+    "father:    Rehberg       Karl               1 Mar 1858 Sterbweideenstal           d. 1921 in Sterbweideenstal\n"
+    "mother:    Zimmer          Katharina         22 Sep 1878 Neusatz               d. in Neu Sterbweideenstal\n"
+    "father:    Kessler        Sterbweiderich         28 Jun 1878                       d. Jul 1929 in Sterbweideenstal\n"
+    "mother:    Mueller            Christiana        23 Jun 1879 Neu Arzis\n"
 )
 
 
@@ -190,3 +194,44 @@ def test_extract_relatives_links_both_parents_to_every_child_regardless_of_subje
         assert ("Lydia Kessler", "Otto Rehberg") in pairs
         assert ("Gottlieb Rehberg", "Emma Rehberg") in pairs
         assert ("Lydia Kessler", "Emma Rehberg") in pairs
+
+
+def test_extract_relatives_links_both_spouses_own_parents_regardless_of_subject():
+    # Real-world bug: Gottlieb's own parents (father:/mother: rows right
+    # after his row) were parsed off the sheet but silently dropped
+    # whenever the subject matched the *wife's* row instead of his --
+    # only the subject's own side's grandparents ever got linked.
+    for subject_given, subject_surname in (("Lydia", "Kessler"), ("Gottlieb", "Rehberg")):
+        result = extract_relatives(_Siedstift_SHEET, subject_given, subject_surname, "https://example.invalid/doc.txt")
+        pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
+        assert ("Karl Rehberg", "Gottlieb Rehberg") in pairs
+        assert ("Katharina Zimmer", "Gottlieb Rehberg") in pairs
+        assert ("Sterbweiderich Kessler", "Lydia Kessler") in pairs
+        assert ("Christiana Mueller", "Lydia Kessler") in pairs
+
+
+def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first():
+    # Real-world bug: a large real ODESSA document mentions the same
+    # person in more than one family-group sheet -- once as a bare child
+    # in their own parents' sheet (a children: row never carries sex),
+    # and again, later in the same document, as "wife:"/"husband:" in
+    # their own marriage record (which does carry sex). The old dedup
+    # kept only the first-seen fact and silently discarded the rest,
+    # so whichever fields only the later occurrence had (like sex) were
+    # lost even though both occurrences describe the same real person.
+    text = (
+        # Lydia appears first as a bare child, no sex derivable here.
+        "husband:   Mustermann      Peter             1870 Sterbweideenstal\n"
+        "wife:      Beispiel        Anna              1875 Sterbweideenstal\n"
+        "children:                  Lydia             20 Oct 1902 Neu Arzis\n"
+        "\n"
+        # ...and again, later in the document, as "wife:" -- sex="F" is
+        # only derivable here.
+        "husband:   Rehberg       Gottlieb          15 Dec 1902 Sterbweideenstal\n"
+        "wife:      Mustermann      Lydia             20 Oct 1902 Neu Arzis\n"
+    )
+    result = extract_relatives(text, "Lydia", "Mustermann", "https://example.invalid/doc.txt")
+    facts_by_name = {pf.raw_name: pf for pf in result.person_facts}
+    assert len(facts_by_name) == len(result.person_facts), "must not emit two facts for the same person"
+    assert facts_by_name["Lydia Mustermann"].sex == "F"
+    assert facts_by_name["Lydia Mustermann"].birth_year == "20 Oct 1902"

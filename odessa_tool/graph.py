@@ -13,7 +13,7 @@ from __future__ import annotations
 import networkx as nx
 
 from .models import Evidence, FamilyGroup, Person, RelationCandidate, Relationship
-from .normalization import VariantTable, person_identity_key
+from .normalization import VariantTable, normalize_display_casing, person_identity_key
 
 # Roles where the *captured* name is the parent and the subject is the child.
 _SUBJECT_IS_CHILD_ROLES = {"subject-is-child", "father-is-object", "mother-is-object"}
@@ -69,6 +69,14 @@ class PersonGraph:
     def get_or_create_person(
         self, given: str, surname: str, variant_table: VariantTable, depth: int
     ) -> Person:
+        # ODESSA source text sometimes writes a name in ALL CAPS for
+        # emphasis (e.g. a surname in narrative prose); undo that here,
+        # at the single choke point every given/surname pair passes
+        # through, so every downstream export sees ordinary title case.
+        # Identity matching is unaffected -- person_identity_key already
+        # normalizes case on its own.
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
         index_key = (key.given, key.surname)
 
@@ -113,7 +121,7 @@ class PersonGraph:
         if surnames:
             for s in surnames:
                 if s:
-                    person.surnames.add(s)
+                    person.surnames.add(normalize_display_casing(s))
         for field_name, value in scalar_attrs.items():
             if value and not getattr(person, field_name, None):
                 setattr(person, field_name, value)

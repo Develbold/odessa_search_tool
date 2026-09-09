@@ -31,6 +31,32 @@ def normalize_name(raw: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def normalize_display_casing(raw: str) -> str:
+    """Fix a name written in ALL CAPS (a common ODESSA source-text
+    convention for emphasis, e.g. a surname given as "GROSSMANN") into
+    ordinary title case ("Woltstiftmann") for display/export.
+
+    Deliberately narrow: only a word that is *entirely* uppercase (and
+    more than one letter, so a bare initial like "J" is left alone) gets
+    re-cased. A word that's already mixed-case is left untouched, so
+    this never mangles a name with a real internal capital or a
+    lowercase particle ("von", "de") -- it only undoes the specific
+    all-caps artifact, it isn't general-purpose title-casing.
+    """
+    if not raw:
+        return raw
+
+    def fix_word(word: str) -> str:
+        if len(word) > 1 and word.isalpha() and word == word.upper():
+            return word.capitalize()
+        return word
+
+    def fix_token(token: str) -> str:
+        return "-".join(fix_word(part) for part in token.split("-"))
+
+    return " ".join(fix_token(token) for token in raw.split())
+
+
 def _flatten_groups(groups: list[list[str]]) -> dict[str, str]:
     flat: dict[str, str] = {}
     for group in groups:
