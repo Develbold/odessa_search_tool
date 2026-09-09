@@ -87,6 +87,99 @@ def test_add_relationship_still_links_normal_parent_child_edges():
     assert rels[0].person_a == a.id and rels[0].person_b == b.id
 
 
+def test_would_exceed_max_parents_false_for_first_two_parents():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    assert g.would_exceed_max_parents(child.id, father.id) is False
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u1")))
+    assert g.would_exceed_max_parents(child.id, mother.id) is False
+
+
+def test_would_exceed_max_parents_true_for_a_third_distinct_parent():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    stepfather = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u2")))
+    assert g.would_exceed_max_parents(child.id, stepfather.id) is True
+
+
+def test_would_exceed_max_parents_false_for_an_already_recorded_parent():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u2")))
+    # re-linking an already-recorded parent (e.g. a 2nd piece of evidence
+    # for the same pair) is not a *new distinct* parent
+    assert g.would_exceed_max_parents(child.id, father.id) is False
+
+
+def test_relation_types_between_checks_both_directions():
+    g = PersonGraph()
+    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.9, _evidence("u1")))
+    assert g.relation_types_between(a.id, b.id) == {"parent-child"}
+    assert g.relation_types_between(b.id, a.id) == {"parent-child"}
+
+
+def test_check_structural_integrity_rejects_spouse_when_already_parent_child():
+    g = PersonGraph()
+    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.9, _evidence("u1")))
+    reason = g.check_structural_integrity(a.id, b.id, "spouse")
+    assert reason is not None
+    assert "parent-child" in reason
+
+
+def test_check_structural_integrity_rejects_parent_child_when_already_sibling():
+    g = PersonGraph()
+    a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Stumpp", VARIANTS, 0)
+    g.add_relationship(Relationship("sibling", a.id, b.id, 0.9, _evidence("u1")))
+    reason = g.check_structural_integrity(a.id, b.id, "parent-child")
+    assert reason is not None
+    assert "sibling" in reason
+
+
+def test_check_structural_integrity_allows_more_evidence_of_the_same_type():
+    g = PersonGraph()
+    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.9, _evidence("u1")))
+    assert g.check_structural_integrity(a.id, b.id, "parent-child") is None
+
+
+def test_check_structural_integrity_rejects_a_third_distinct_parent():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    stepfather = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u2")))
+    reason = g.check_structural_integrity(stepfather.id, child.id, "parent-child")
+    assert reason is not None
+    assert "2" in reason
+
+
+def test_check_structural_integrity_rejects_a_cycle():
+    g = PersonGraph()
+    a = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Rehberg", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, b.id, 0.7, _evidence("u1")))
+    reason = g.check_structural_integrity(b.id, a.id, "parent-child")
+    assert reason is not None
+    assert "ancestor" in reason
+
+
 def test_get_or_create_person_distinguishes_different_people():
     g = PersonGraph()
     p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)

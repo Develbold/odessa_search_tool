@@ -1,0 +1,132 @@
+"""Integration tests for the remaining graph-structural-integrity checks:
+a 3rd distinct parent recorded for one child, and a relationship type
+that contradicts one already recorded between the same two people."""
+
+from __future__ import annotations
+
+import logging
+
+from odessa_tool import crawl
+from odessa_tool.config import CrawlConfig
+from odessa_tool.models import SearchHit
+
+_DOC_A_URL = "https://example.invalid/family_a.txt"
+_DOC_B_URL = "https://example.invalid/family_b.txt"
+
+# Two unrelated real families that both happen to have a "Weber" husband
+# and a child named "Otto" -- name-only identity matching collapses both
+# "Otto Weber" children into one Person, so the second sheet's parents
+# would be a 3rd and 4th distinct parent for the same child.
+_FAMILY_A_TEXT = (
+    "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+    "wife:      Mueller         Anna             1 Jan 1873 Arzis\n"
+    "children:                  Otto             1 Jan 1900 Arzis\n"
+)
+_FAMILY_B_TEXT = (
+    "husband:   Weber           Karl             1 Jan 1868 Teplitz\n"
+    "wife:      Schmidt         Berta            1 Jan 1871 Teplitz\n"
+    "children:                  Otto             1 Jan 1900 Teplitz\n"
+)
+
+
+def test_run_crawl_rejects_a_third_distinct_parent(monkeypatch):
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+        if (given, surname) == ("Otto", "Weber"):
+            return [
+                SearchHit(document_url=_DOC_A_URL, snippet=_FAMILY_A_TEXT),
+                SearchHit(document_url=_DOC_B_URL, snippet=_FAMILY_B_TEXT),
+            ]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {_DOC_A_URL: _FAMILY_A_TEXT, _DOC_B_URL: _FAMILY_B_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Weber",
+        max_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_crawl_structural")
+    graph = crawl.run_crawl(config, logger)
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    otto = people_by_given["Otto"]
+
+    parents_of_otto = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == otto.id
+    }
+    assert len(parents_of_otto) == 2
+    assert people_by_given["Sterbweiderich"].id in parents_of_otto
+    assert people_by_given["Anna"].id in parents_of_otto
+    # Karl/Berta still get Person/GEDCOM entries, just not linked as parents
+    assert "Karl" in people_by_given
+    assert "Berta" in people_by_given
+    assert people_by_given["Karl"].id not in parents_of_otto
+    assert people_by_given["Berta"].id not in parents_of_otto
+    assert any("2 recorded parents" in note for note in otto.notes)
+
+
+_MARRIED_TEXT = "Otto Weber married Anna Weber in 1905."
+_SIBLING_SHEET_TEXT = (
+    "husband:   Weber           Adam             1 Jan 1850 Arzis\n"
+    "wife:      Mueller         Eva              1 Jan 1853 Arzis\n"
+    "children:                  Otto             1 Jan 1880 Arzis\n"
+    "                           Anna             1 Jan 1882 Arzis\n"
+)
+# One document naming Otto and Anna as spouses (prose, processed first)
+# and, further down, as siblings (family-sheet children list, processed
+# after) -- both about the same two Person nodes. Only the first-
+# established relation type may stand; the contradictory second one
+# must be rejected rather than asserted alongside it.
+_SPOUSE_THEN_SIBLING_TEXT = _MARRIED_TEXT + "\n\n" + _SIBLING_SHEET_TEXT
+
+
+def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monkeypatch):
+    doc_url = "https://example.invalid/contradiction.txt"
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+        if (given, surname) == ("Otto", "Weber"):
+            return [SearchHit(document_url=doc_url, snippet=_SPOUSE_THEN_SIBLING_TEXT)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return _SPOUSE_THEN_SIBLING_TEXT if url == doc_url else ""
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Weber",
+        max_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_crawl_structural")
+    graph = crawl.run_crawl(config, logger)
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    otto, anna = people_by_given["Otto"], people_by_given["Anna"]
+
+    rel_types = {
+        rel.type for rel in graph.relationships()
+        if {rel.person_a, rel.person_b} == {otto.id, anna.id}
+    }
+    # the prose "married" mention is extracted before the family-sheet
+    # sibling candidate, so spouse is established first and sibling is
+    # the one rejected as contradictory -- never both at once
+    assert rel_types == {"spouse"}

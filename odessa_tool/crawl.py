@@ -136,13 +136,6 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
 
                 if candidate.relation_type == "parent-child":
                     violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
-                    if violation is None and graph.would_create_cycle(rel.person_a, rel.person_b):
-                        violation = sanity.SanityViolation(
-                            f"linking {graph.get_person(rel.person_a).display_name()} as parent of "
-                            f"{graph.get_person(rel.person_b).display_name()} would make someone their own "
-                            "ancestor -- almost certainly two different same-named people (e.g. across "
-                            "generations) merged into one"
-                        )
                 elif candidate.relation_type == "sibling":
                     violation = sanity.check_siblings(person, relative)
                 elif candidate.relation_type == "spouse":
@@ -151,6 +144,11 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     violation = sanity.check_marriage(person, relative, mf.marriage_year) if mf else None
                 else:
                     violation = None
+
+                if violation is None:
+                    structural_reason = graph.check_structural_integrity(rel.person_a, rel.person_b, rel.type)
+                    if structural_reason:
+                        violation = sanity.SanityViolation(structural_reason)
 
                 if violation is not None:
                     # Recorded as a person (so a GEDCOM entry still exists
@@ -196,12 +194,10 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 child_person = graph.get_or_create_person(child_given, child_surname, variant_table, depth + 1)
 
                 violation = sanity.check_parent_child(parent_person, child_person)
-                if violation is None and graph.would_create_cycle(parent_person.id, child_person.id):
-                    violation = sanity.SanityViolation(
-                        f"linking {parent_person.display_name()} as parent of {child_person.display_name()} "
-                        "would make someone their own ancestor -- almost certainly two different same-named "
-                        "people (e.g. across generations) merged into one"
-                    )
+                if violation is None:
+                    structural_reason = graph.check_structural_integrity(parent_person.id, child_person.id, "parent-child")
+                    if structural_reason:
+                        violation = sanity.SanityViolation(structural_reason)
                 if violation is not None:
                     logger.warning(
                         "[depth %d] Not linking %s as parent of %s: %s",

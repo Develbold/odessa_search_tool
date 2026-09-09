@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import networkx as nx
 
-from .models import Evidence, FamilyGroup, Person, RelationCandidate, Relationship
+from .models import Evidence, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
 from .normalization import VariantTable, normalize_display_casing, person_identity_key
+
+MAX_PARENTS_PER_CHILD = 2
 
 # Roles where the *captured* name is the parent and the subject is the child.
 _SUBJECT_IS_CHILD_ROLES = {"subject-is-child", "father-is-object", "mother-is-object"}
@@ -153,6 +155,59 @@ class PersonGraph:
         if not self._parent_child_graph.has_node(child_id) or not self._parent_child_graph.has_node(parent_id):
             return False
         return nx.has_path(self._parent_child_graph, child_id, parent_id)
+
+    def relation_types_between(self, person_a_id: str, person_b_id: str) -> set[str]:
+        """Every relationship type already recorded between these two
+        people, checking both edge directions -- parent-child is stored
+        directionally (parent -> child), while spouse/sibling are
+        conceptually symmetric but still only ever stored one way."""
+        types: set[str] = set()
+        for _, data in self.g.get_edge_data(person_a_id, person_b_id, default={}).items():
+            types.add(data["rel"].type)
+        for _, data in self.g.get_edge_data(person_b_id, person_a_id, default={}).items():
+            types.add(data["rel"].type)
+        return types
+
+    def would_exceed_max_parents(self, child_id: str, parent_id: str) -> bool:
+        """Would linking parent_id as a parent of child_id give child_id
+        more than MAX_PARENTS_PER_CHILD *distinct* recorded parents?
+        Real biological parents come in pairs; a 3rd distinct parent
+        recorded for the same child is essentially always a name
+        collision (a step-parent from a remarriage, in ODESSA's own
+        family-sheet format, gets their own separate sheet/FAM rather
+        than a 3rd slot on this one), not a legitimate blended family."""
+        if not self._parent_child_graph.has_node(child_id):
+            return False
+        existing_parents = set(self._parent_child_graph.predecessors(child_id))
+        if parent_id in existing_parents:
+            return False
+        return len(existing_parents) >= MAX_PARENTS_PER_CHILD
+
+    def check_structural_integrity(
+        self, person_a_id: str, person_b_id: str, rel_type: RelationType
+    ) -> str | None:
+        """Topology-only checks run before a new relationship edge is
+        added, independent of any date-based plausibility check (see
+        sanity.py). Returns a human-readable rejection reason, or None
+        if the edge is fine to add."""
+        conflicting_types = self.relation_types_between(person_a_id, person_b_id) - {rel_type}
+        if conflicting_types:
+            return (
+                f"already recorded as {'/'.join(sorted(conflicting_types))} between these two people -- "
+                f"can't also be {rel_type}"
+            )
+        if rel_type == "parent-child":
+            if self.would_create_cycle(person_a_id, person_b_id):
+                return (
+                    "would make someone their own ancestor -- almost certainly two different "
+                    "same-named people (e.g. across generations) merged into one"
+                )
+            if self.would_exceed_max_parents(person_b_id, person_a_id):
+                return (
+                    f"child already has {MAX_PARENTS_PER_CHILD} recorded parents -- a 3rd distinct "
+                    "parent is very likely a different, same-named person merged in error"
+                )
+        return None
 
     def add_relationship(self, rel: Relationship) -> None:
         for _, data in self.g.get_edge_data(rel.person_a, rel.person_b, default={}).items():
