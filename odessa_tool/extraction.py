@@ -141,6 +141,379 @@ PATTERNS: list[RelationPattern] = [
     ),
 ]
 
+_FAMILY_SHEET_LABEL_RE = re.compile(r"(?i)^\s*(husband|wife|father|mother|children)\s*:\s*(.*)$")
+_CHILD_CONTINUATION_RE = re.compile(r"^\s{4,}([A-ZÀ-Ý][\wÀ-ÿ'.-]*)(?:\s|$)")
+_FIELD_SPLIT_RE = re.compile(r"\s{2,}")
+
+_MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
+_DATE_SPAN_RE = re.compile(rf"^(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}}\b", re.IGNORECASE)
+_DATE_WITH_PLACE_RE = re.compile(
+    rf"^(?P<date>(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}})\s*(?:in\s+(?P<place>.+))?$",
+    re.IGNORECASE,
+)
+
+
+def _split_fields(rest: str) -> list[str]:
+    return [f for f in _FIELD_SPLIT_RE.split(rest.strip()) if f]
+
+
+def _split_date_place(field: str) -> tuple[str | None, str | None]:
+    """Split a combined "date place" table cell (e.g. "23 Jun 1879 Neu
+    Arzis", "1855 Tarutino", "28 Jun 1878") into (date, place), either of
+    which may be absent."""
+    field = field.strip()
+    m = _DATE_SPAN_RE.match(field)
+    if not m:
+        return None, (field or None)
+    date_text = m.group(0).strip()
+    place_text = field[m.end():].strip() or None
+    return date_text, place_text
+
+
+def _parse_remarks(remarks: str) -> dict[str, str]:
+    """Pull death and marriage date/place out of a row's free-text
+    remarks column, e.g. "m. 27 Jan 1902 in Arzis, d. 13 Jun 1929 in
+    Sterbweideenstal" or "d. 1927" or "d. Jul 1929 in Sterbweideenstal" (no day).
+    A remark like "m. Gottlieb Rehberg" (a child's spouse's name, not
+    a date) is left alone -- only text that looks like a date (starts
+    with a digit, or a month abbreviation) after "m."/"d." is treated
+    as one."""
+    looks_like_date = re.compile(rf"^(?:\d|{_MONTH_RE}\b)", re.IGNORECASE)
+    facts: dict[str, str] = {}
+    for part in re.split(r",\s*", remarks):
+        part = part.strip()
+        m = re.match(r"(?i)^d\.\s*(.+)$", part)
+        if m and looks_like_date.match(m.group(1).strip()):
+            dm = _DATE_WITH_PLACE_RE.match(m.group(1).strip())
+            if dm:
+                facts["death_year"] = dm.group("date").strip()
+                if dm.group("place"):
+                    facts["death_place"] = dm.group("place").strip()
+            continue
+        m = re.match(r"(?i)^m\.\s*(.+)$", part)
+        if m and looks_like_date.match(m.group(1).strip()):
+            dm = _DATE_WITH_PLACE_RE.match(m.group(1).strip())
+            if dm:
+                facts["marriage_year"] = dm.group("date").strip()
+                if dm.group("place"):
+                    facts["marriage_place"] = dm.group("place").strip()
+    return facts
+
+
+@dataclass
+class _PersonRow:
+    given: str | None = None
+    surname: str | None = None
+    birth_year: str | None = None
+    birth_place: str | None = None
+    death_year: str | None = None
+    death_place: str | None = None
+
+    def full_name(self, fallback_surname: str | None = None) -> str | None:
+        given = self.given
+        surname = self.surname or fallback_surname
+        if not given or not surname:
+            return None
+        return f"{given} {surname}"
+
+
+def _row_from_fields(f: list[str], has_surname_column: bool) -> _PersonRow | None:
+    """Build a _PersonRow from a table row already split into 2+-space
+    fields: [surname, given, date/place, ...remarks] for labeled rows,
+    or [given, date/place, ...remarks] for a children-list row (no
+    surname column -- inherited from the family's surname)."""
+    if has_surname_column:
+        if len(f) < 2:
+            return None
+        row = _PersonRow(surname=f[0], given=f[1])
+        rest = f[2:]
+    else:
+        if not f:
+            return None
+        row = _PersonRow(given=f[0])
+        rest = f[1:]
+
+    if rest:
+        row.birth_year, row.birth_place = _split_date_place(rest[0])
+    if len(rest) > 1:
+        facts = _parse_remarks(", ".join(rest[1:]))
+        row.death_year = facts.get("death_year")
+        row.death_place = facts.get("death_place")
+    return row
+
+
+@dataclass
+class _FamilySheet:
+    husband: _PersonRow = field(default_factory=_PersonRow)
+    wife: _PersonRow = field(default_factory=_PersonRow)
+    children: list[_PersonRow] = field(default_factory=list)
+    husband_father: _PersonRow | None = None
+    husband_mother: _PersonRow | None = None
+    wife_father: _PersonRow | None = None
+    wife_mother: _PersonRow | None = None
+    marriage_year: str | None = None
+    marriage_place: str | None = None
+
+
+def _segment_family_group_sheets(document_text: str) -> list[list[str]]:
+    """Split a document into contiguous line-runs that look like an
+    ODESSA "Koblenz extraction" family-group table (``husband:``/
+    ``wife:``/``children:``/``father:``/``mother:`` row labels, one
+    person per row, columns separated by runs of 2+ spaces). A run ends
+    at the first line that neither matches a label nor continues a
+    children list."""
+    blocks: list[list[str]] = []
+    current: list[str] = []
+    in_children = False
+    for raw_line in document_text.splitlines():
+        line = raw_line.rstrip("\n")
+        label_match = _FAMILY_SHEET_LABEL_RE.match(line)
+        if label_match:
+            current.append(line)
+            in_children = label_match.group(1).lower() == "children"
+            continue
+        if in_children and _CHILD_CONTINUATION_RE.match(line):
+            current.append(line)
+            continue
+        if current:
+            blocks.append(current)
+            current = []
+        in_children = False
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
+    sheet = _FamilySheet()
+    cur_father: _PersonRow | None = None
+    cur_mother: _PersonRow | None = None
+    parent_pairs: list[tuple[_PersonRow | None, _PersonRow | None]] = []
+
+    for line in lines:
+        m = _FAMILY_SHEET_LABEL_RE.match(line)
+        if not m:
+            # a children-continuation line: given name (+ dates), no label
+            if _CHILD_CONTINUATION_RE.match(line):
+                child = _row_from_fields(_split_fields(line), has_surname_column=False)
+                if child and child.given and child.given[:1].isupper():
+                    sheet.children.append(child)
+            continue
+
+        label = m.group(1).lower()
+        f = _split_fields(m.group(2))
+
+        if label == "husband":
+            row = _row_from_fields(f, has_surname_column=True)
+            if row:
+                sheet.husband = row
+                if len(f) > 2:
+                    marriage = _parse_remarks(", ".join(f[3:])) if len(f) > 3 else {}
+                    if marriage.get("marriage_year"):
+                        sheet.marriage_year = marriage["marriage_year"]
+                        sheet.marriage_place = marriage.get("marriage_place")
+        elif label == "wife":
+            row = _row_from_fields(f, has_surname_column=True)
+            if row:
+                sheet.wife = row
+                if sheet.marriage_year is None and len(f) > 3:
+                    marriage = _parse_remarks(", ".join(f[3:]))
+                    if marriage.get("marriage_year"):
+                        sheet.marriage_year = marriage["marriage_year"]
+                        sheet.marriage_place = marriage.get("marriage_place")
+        elif label == "children":
+            child = _row_from_fields(f, has_surname_column=False)
+            if child and child.given and child.given[:1].isupper():
+                sheet.children.append(child)
+        elif label == "father":
+            if cur_father is not None or cur_mother is not None:
+                parent_pairs.append((cur_father, cur_mother))
+                cur_father = cur_mother = None
+            cur_father = _row_from_fields(f, has_surname_column=True)
+        elif label == "mother":
+            cur_mother = _row_from_fields(f, has_surname_column=True)
+            parent_pairs.append((cur_father, cur_mother))
+            cur_father = cur_mother = None
+
+    if cur_father is not None or cur_mother is not None:
+        parent_pairs.append((cur_father, cur_mother))
+
+    if sheet.husband.given is None and sheet.wife.given is None:
+        return None
+
+    if len(parent_pairs) >= 1:
+        sheet.husband_father, sheet.husband_mother = parent_pairs[0]
+    if len(parent_pairs) >= 2:
+        sheet.wife_father, sheet.wife_mother = parent_pairs[1]
+    return sheet
+
+
+def _matches_subject(given: str | None, surname: str | None, subject_given: str, subject_surname: str) -> bool:
+    if not given or not surname:
+        return False
+    return (
+        normalize_name(given) == normalize_name(subject_given)
+        and normalize_name(surname) == normalize_name(subject_surname)
+    )
+
+
+@dataclass
+class PersonFact:
+    """A birth/death fact about a named person, pulled from a family
+    group sheet row. Kept separate from RelationCandidate because it
+    describes the person themselves, not a relationship."""
+
+    raw_name: str
+    birth_year: str | None = None
+    birth_place: str | None = None
+    death_year: str | None = None
+    death_place: str | None = None
+
+
+@dataclass
+class FamilySheetResult:
+    candidates: list[RelationCandidate] = field(default_factory=list)
+    person_facts: list[PersonFact] = field(default_factory=list)
+    marriages: list["MarriageFact"] = field(default_factory=list)
+
+
+@dataclass
+class MarriageFact:
+    spouse_a: str
+    spouse_b: str
+    marriage_year: str | None
+    marriage_place: str | None
+    document_url: str
+
+
+def _family_sheet_candidates(
+    document_text: str, subject_given: str, subject_surname: str, document_url: str
+) -> FamilySheetResult:
+    """Extract relatives (plus their birth/death facts and marriage
+    date/place) from ODESSA's tabular "Koblenz extraction" family-group-
+    sheet format (see ``_segment_family_group_sheets``).
+
+    Unlike the regex PATTERNS above, this format packs husband, wife,
+    children, and both spouses' parents into one fixed-width table with
+    no per-person prose sentence to anchor a phrase pattern on -- it has
+    to be parsed as a table. Only emits data when the search subject is
+    actually the husband, wife, or one of the children in the parsed
+    sheet, mirroring the same "stay near confirmed subject mentions" rule
+    the window-based patterns follow -- this also keeps birth/death facts
+    from an unrelated same-named family elsewhere in a compilation
+    document from being attributed to the wrong person.
+    """
+    result = FamilySheetResult()
+    for block_lines in _segment_family_group_sheets(document_text):
+        sheet = _parse_family_group_sheet_block(block_lines)
+        if sheet is None:
+            continue
+        snippet = "\n".join(block_lines)[:400]
+        # Children's rows carry no surname column of their own (inherited
+        # from the family) -- fall back to the wife's surname when the
+        # husband's row is absent/unknown (e.g. a widow or single-mother
+        # family sheet), rather than only ever falling back to the
+        # husband's.
+        family_surname = sheet.husband.surname or sheet.wife.surname
+
+        def fact(row: _PersonRow, fallback_surname: str | None = None) -> None:
+            name = row.full_name(fallback_surname)
+            if name and _looks_like_name(name):
+                result.person_facts.append(
+                    PersonFact(name, row.birth_year, row.birth_place, row.death_year, row.death_place)
+                )
+
+        def add(raw_name: str, role: str, relation_type: RelationType, pattern_name: str) -> None:
+            if not _looks_like_name(raw_name):
+                return
+            result.candidates.append(
+                RelationCandidate(
+                    raw_name=raw_name,
+                    relation_type=relation_type,
+                    role=role,
+                    confidence=0.85,
+                    pattern_name=pattern_name,
+                    evidence_snippet=snippet,
+                    document_url=document_url,
+                )
+            )
+
+        is_husband = _matches_subject(sheet.husband.given, sheet.husband.surname, subject_given, subject_surname)
+        is_wife = _matches_subject(sheet.wife.given, sheet.wife.surname, subject_given, subject_surname)
+        is_child = any(
+            normalize_name(c.given or "") == normalize_name(subject_given) for c in sheet.children
+        ) and family_surname and normalize_name(family_surname) == normalize_name(subject_surname)
+
+        if is_husband:
+            fact(sheet.husband)
+            if sheet.wife.given:
+                fact(sheet.wife)
+                add(sheet.wife.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse")
+                if sheet.marriage_year or sheet.marriage_place:
+                    result.marriages.append(MarriageFact(
+                        sheet.husband.full_name(), sheet.wife.full_name(),
+                        sheet.marriage_year, sheet.marriage_place, document_url,
+                    ))
+            for child in sheet.children:
+                fact(child, family_surname)
+                name = child.full_name(family_surname)
+                if name:
+                    add(name, "subject-is-parent-list", "parent-child", "family_sheet_child")
+            if sheet.husband_father:
+                fact(sheet.husband_father)
+                if sheet.husband_father.full_name():
+                    add(sheet.husband_father.full_name(), "father-is-object", "parent-child", "family_sheet_father")
+            if sheet.husband_mother:
+                fact(sheet.husband_mother)
+                if sheet.husband_mother.full_name():
+                    add(sheet.husband_mother.full_name(), "mother-is-object", "parent-child", "family_sheet_mother")
+
+        elif is_wife:
+            fact(sheet.wife)
+            if sheet.husband.given:
+                fact(sheet.husband)
+                add(sheet.husband.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse")
+                if sheet.marriage_year or sheet.marriage_place:
+                    result.marriages.append(MarriageFact(
+                        sheet.husband.full_name(), sheet.wife.full_name(),
+                        sheet.marriage_year, sheet.marriage_place, document_url,
+                    ))
+            for child in sheet.children:
+                fact(child, family_surname)
+                name = child.full_name(family_surname)
+                if name:
+                    add(name, "subject-is-parent-list", "parent-child", "family_sheet_child")
+            if sheet.wife_father:
+                fact(sheet.wife_father)
+                if sheet.wife_father.full_name():
+                    add(sheet.wife_father.full_name(), "father-is-object", "parent-child", "family_sheet_father")
+            if sheet.wife_mother:
+                fact(sheet.wife_mother)
+                if sheet.wife_mother.full_name():
+                    add(sheet.wife_mother.full_name(), "mother-is-object", "parent-child", "family_sheet_mother")
+
+        elif is_child:
+            subject_row = next(
+                c for c in sheet.children if normalize_name(c.given or "") == normalize_name(subject_given)
+            )
+            fact(subject_row, family_surname)
+            if sheet.husband.given:
+                fact(sheet.husband)
+                add(sheet.husband.full_name(), "father-is-object", "parent-child", "family_sheet_father")
+            if sheet.wife.given:
+                fact(sheet.wife)
+                add(sheet.wife.full_name(), "mother-is-object", "parent-child", "family_sheet_mother")
+            for sibling in sheet.children:
+                if normalize_name(sibling.given or "") == normalize_name(subject_given):
+                    continue
+                fact(sibling, family_surname)
+                name = sibling.full_name(family_surname)
+                if name:
+                    add(name, "subject-is-sibling", "sibling", "family_sheet_sibling")
+
+    return result
+
+
 _LIST_SPLIT_RE = re.compile(r"\s*(?:,|;|\band\b|\bund\b|&)\s*")
 
 _MAX_NAME_WORDS = 5
@@ -210,6 +583,8 @@ def split_full_name(raw: str) -> tuple[str, str]:
 class ExtractionResult:
     relatives: list[RelationCandidate] = field(default_factory=list)
     self_surname_aliases: list[str] = field(default_factory=list)
+    person_facts: list[PersonFact] = field(default_factory=list)
+    marriages: list[MarriageFact] = field(default_factory=list)
 
 
 def _context_windows(document_text: str, subject_given: str, subject_surname: str) -> list[str]:
@@ -319,5 +694,23 @@ def extract_relatives(
                             document_url=document_url,
                         )
                     )
+
+    sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
+    for candidate in sheet_result.candidates:
+        dedup_key = (candidate.pattern_name, normalize_name(candidate.raw_name), document_url)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        result.relatives.append(candidate)
+
+    seen_facts: set[str] = set()
+    for pf in sheet_result.person_facts:
+        key = normalize_name(pf.raw_name)
+        if key in seen_facts:
+            continue
+        seen_facts.add(key)
+        result.person_facts.append(pf)
+
+    result.marriages.extend(sheet_result.marriages)
 
     return result

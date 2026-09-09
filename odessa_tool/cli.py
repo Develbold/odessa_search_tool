@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .config import CrawlConfig
 from .crawl import run_crawl
+from .csv_export import export_csv
 from .gedcom_export import write_gedcom
 from .graph_export import export_dot, export_graphml, render_png
 from .http_client import confirm_robots_disclosure
@@ -29,8 +30,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--yes", action="store_true", help="Skip the interactive robots.txt confirmation prompt")
     parser.add_argument("--no-fetch-documents", action="store_true", help="Only use search-result snippets, never fetch full documents")
     parser.add_argument(
-        "--formats", nargs="+", default=["gedcom", "graphml"],
-        choices=["gedcom", "graphml", "dot", "png"], help="Which output formats to write",
+        "--cache-dir", type=Path, default=Path(".odessa_cache"),
+        help="Directory for the on-disk HTTP response cache, shared across runs/output dirs (default .odessa_cache)",
+    )
+    parser.add_argument("--no-cache", action="store_true", help="Disable the HTTP response cache entirely (always fetch live, never read or write it)")
+    parser.add_argument("--refresh-cache", action="store_true", help="Ignore cached responses (always fetch live), but still overwrite the cache with fresh results")
+    parser.add_argument(
+        "--formats", nargs="+", default=["gedcom", "graphml", "csv"],
+        choices=["gedcom", "graphml", "dot", "png", "csv"], help="Which output formats to write",
     )
     return parser
 
@@ -49,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
         contact=args.contact,
         fetch_full_documents=not args.no_fetch_documents,
         export_formats=args.formats,
+        cache_dir=args.cache_dir,
+        use_cache=not args.no_cache,
+        refresh_cache=args.refresh_cache,
     )
 
     logger = setup_logging(config.output_dir)
@@ -73,6 +83,12 @@ def main(argv: list[str] | None = None) -> int:
         png_path = config.output_dir / f"{base_name}.png"
         if render_png(graph, png_path, logger):
             logger.info("Wrote PNG: %s", png_path)
+    if "csv" in config.export_formats:
+        people_path = config.output_dir / f"{base_name}_people.csv"
+        rel_path = config.output_dir / f"{base_name}_relationships.csv"
+        export_csv(graph, people_path, rel_path, config.min_confidence_for_structural_fam)
+        logger.info("Wrote CSV: %s", people_path)
+        logger.info("Wrote CSV: %s", rel_path)
 
     return 0
 

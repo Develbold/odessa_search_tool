@@ -58,6 +58,15 @@ class CrawlConfig:
     request_delay_seconds: float = 2.5
     contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email
 
+    # HTTP response cache -- keyed on (method, url, params/data), stored
+    # outside --output-dir so it survives across runs/output dirs (e.g. a
+    # re-run after a local code-only change, or resuming after a budget
+    # cutoff) instead of forcing every response to be re-fetched live.
+    # Cache hits never count against max_requests and skip the delay.
+    cache_dir: Path | None = field(default_factory=lambda: Path(".odessa_cache"))
+    use_cache: bool = True
+    refresh_cache: bool = False
+
     # Filtering / behavior
     village_filter: list[str] = field(default_factory=list)
     fetch_full_documents: bool = True
@@ -65,7 +74,7 @@ class CrawlConfig:
 
     # Output
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
-    export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml"])
+    export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml", "csv"])
 
     @property
     def user_agent(self) -> str:

@@ -46,7 +46,8 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             hits: list[SearchHit] = search_all_categories(
                 session,
                 form_config,
-                f"{given} {surname}",
+                given,
+                surname,
                 logger,
                 config.village_filter,
                 config.max_hits_per_category,
@@ -102,6 +103,28 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 if depth + 1 <= config.max_depth and rel_identity not in visited_identities:
                     queue.append((rel_given, rel_surname, depth + 1))
 
+            for pf in extraction.person_facts:
+                fact_given, fact_surname = split_full_name(pf.raw_name)
+                if not fact_given or not fact_surname:
+                    continue
+                fact_person = graph.get_or_create_person(fact_given, fact_surname, variant_table, depth + 1)
+                graph.merge_person_attrs(
+                    fact_person.id,
+                    birth_year=pf.birth_year,
+                    birth_place=pf.birth_place,
+                    death_year=pf.death_year,
+                    death_place=pf.death_place,
+                )
+
+            for mf in extraction.marriages:
+                a_given, a_surname = split_full_name(mf.spouse_a)
+                b_given, b_surname = split_full_name(mf.spouse_b)
+                if not (a_given and a_surname and b_given and b_surname):
+                    continue
+                person_a = graph.get_or_create_person(a_given, a_surname, variant_table, depth + 1)
+                person_b = graph.get_or_create_person(b_given, b_surname, variant_table, depth + 1)
+                graph.record_marriage(person_a.id, person_b.id, mf.marriage_year, mf.marriage_place)
+
         if budget_exhausted:
             break
         if session.request_count >= config.max_requests:
@@ -109,9 +132,10 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             break
 
     logger.info(
-        "Crawl finished: %d people, %d relationships, %d requests used.",
+        "Crawl finished: %d people, %d relationships, %d requests used (%d served from cache).",
         len(list(graph.people())),
         len(list(graph.relationships())),
         session.request_count,
+        session.cache_hit_count,
     )
     return graph

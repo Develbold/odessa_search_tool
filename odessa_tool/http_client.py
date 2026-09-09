@@ -18,8 +18,11 @@ See README.md for the full rationale.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
@@ -33,14 +36,38 @@ class RequestBudgetExceeded(RuntimeError):
     """Raised once a crawl run has used its full request budget."""
 
 
+class _CachedResponse:
+    """A minimal stand-in for ``requests.Response``, covering only what
+    site.py actually reads off a response (``status_code``, ``url``,
+    ``text``, ``headers.get(...)``, ``raise_for_status()``)."""
+
+    def __init__(self, data: dict) -> None:
+        self.status_code: int = data["status_code"]
+        self.url: str = data["url"]
+        self.text: str = data["text"]
+        self.headers: dict = data.get("headers", {})
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} error for url: {self.url}")
+
+
 class PoliteSession:
     """A ``requests.Session`` wrapper enforcing rate limiting and a hard
-    request-count budget, with retry/backoff for transient errors."""
+    request-count budget, with retry/backoff for transient errors.
+
+    Every response is cached to disk (see ``CrawlConfig.cache_dir``), so
+    a cache hit costs neither a slot in the request budget nor the
+    inter-request delay -- re-running the same query (e.g. after a local
+    code-only change, or resuming a run that hit its budget) replays
+    from disk instead of re-fetching from the live site.
+    """
 
     def __init__(self, config: CrawlConfig, logger: logging.Logger):
         self.config = config
         self.logger = logger
         self.request_count = 0
+        self.cache_hit_count = 0
         self._last_request_at: float | None = None
 
         self.session = requests.Session()
@@ -79,19 +106,73 @@ class PoliteSession:
                 DISALLOWED_PATH_PREFIX,
             )
 
+    def _cache_key(self, method: str, url: str, params: dict | None, data: dict | None) -> str:
+        payload = json.dumps(
+            {"method": method, "url": url, "params": params or {}, "data": data or {}},
+            sort_keys=True, default=str,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _cache_path(self, key: str) -> Path | None:
+        if not self.config.use_cache or not self.config.cache_dir:
+            return None
+        return self.config.cache_dir / f"{key}.json"
+
+    def _cache_read(self, key: str) -> _CachedResponse | None:
+        if self.config.refresh_cache:
+            return None
+        path = self._cache_path(key)
+        if path is None or not path.exists():
+            return None
+        try:
+            return _CachedResponse(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError, KeyError):
+            return None
+
+    def _cache_write(self, key: str, resp: requests.Response) -> None:
+        path = self._cache_path(key)
+        if path is None or resp.status_code >= 400:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "status_code": resp.status_code,
+            "url": resp.url,
+            "text": resp.text,
+            "headers": {"Content-Type": resp.headers.get("Content-Type", "")},
+        }
+        path.write_text(json.dumps(data), encoding="utf-8")
+
     def get(self, url: str, **kwargs) -> requests.Response:
+        cache_key = self._cache_key("GET", url, kwargs.get("params"), None)
+        cached = self._cache_read(cache_key)
+        if cached is not None:
+            self.cache_hit_count += 1
+            self.logger.debug("GET  (cached) %s", url)
+            return cached
+
         self._check_budget(url)
         self._throttle()
         self.request_count += 1
         self.logger.debug("GET  #%d %s", self.request_count, url)
-        return self.session.get(url, timeout=kwargs.pop("timeout", 20), **kwargs)
+        resp = self.session.get(url, timeout=kwargs.pop("timeout", 20), **kwargs)
+        self._cache_write(cache_key, resp)
+        return resp
 
     def post(self, url: str, **kwargs) -> requests.Response:
+        cache_key = self._cache_key("POST", url, kwargs.get("params"), kwargs.get("data"))
+        cached = self._cache_read(cache_key)
+        if cached is not None:
+            self.cache_hit_count += 1
+            self.logger.debug("POST (cached) %s", url)
+            return cached
+
         self._check_budget(url)
         self._throttle()
         self.request_count += 1
         self.logger.debug("POST #%d %s", self.request_count, url)
-        return self.session.post(url, timeout=kwargs.pop("timeout", 20), **kwargs)
+        resp = self.session.post(url, timeout=kwargs.pop("timeout", 20), **kwargs)
+        self._cache_write(cache_key, resp)
+        return resp
 
 
 _DISCLOSURE_TEXT = f"""

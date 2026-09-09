@@ -103,3 +103,5 @@ class FamilyGroup:
     child_ids: list[str] = field(default_factory=list)
     confidence: float = 0.0
     notes: list[str] = field(default_factory=list)
+    marriage_year: Optional[str] = None
+    marriage_place: Optional[str] = None

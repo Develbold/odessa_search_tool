@@ -108,18 +108,40 @@ def run_search(
 def search_all_categories(
     session: PoliteSession,
     form_config: dict,
-    name: str,
+    given: str,
+    surname: str,
     logger: logging.Logger,
     village_filter: list[str],
     max_hits_per_category: int,
 ) -> list[SearchHit]:
-    """Search every known category for ``name``, applying the village
+    """Search every known category for the person, applying the village
     filter, and returning at most ``max_hits_per_category`` hits per
-    category. Stops (re-raising) if the request budget runs out."""
+    category. Stops (re-raising) if the request budget runs out.
+
+    ODESSA's search matches the query as a literal word-order-sensitive
+    phrase, not a word-order-independent match. Structured vital-record
+    tables (birth/marriage/cemetery/family-group listings -- most of the
+    site) store names surname-first ("Kessler, Lydia" / "Kessler
+    Lydia"), while prose (bibliography, narrative history) tends to use
+    given-name-first order. Searching only one order silently misses
+    whichever kind of source uses the other, so both orders are tried and
+    merged here.
+    """
+    given_first = f"{given} {surname}"
+    surname_first = f"{surname} {given}"
     all_hits: list[SearchHit] = []
     for category_display, category_value in form_config["category_map"].items():
-        hits = run_search(session, form_config, name, category_display, category_value, logger)
-        kept = [h for h in hits if passes_village_filter(h, village_filter)]
+        seen_doc_urls: set[str] = set()
+        kept: list[SearchHit] = []
+        for name in (given_first, surname_first) if surname_first != given_first else (given_first,):
+            hits = run_search(session, form_config, name, category_display, category_value, logger)
+            for hit in hits:
+                dedup_key = hit.document_url or f"{hit.title}|{hit.snippet[:200]}"
+                if dedup_key in seen_doc_urls:
+                    continue
+                seen_doc_urls.add(dedup_key)
+                if passes_village_filter(hit, village_filter):
+                    kept.append(hit)
         all_hits.extend(kept[:max_hits_per_category])
     return all_hits
 

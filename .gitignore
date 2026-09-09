@@ -5,3 +5,4 @@ venv/
 odessa_results/
 *.egg-info/
 .pytest_cache/
+.odessa_cache/

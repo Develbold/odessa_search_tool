@@ -15,6 +15,7 @@ never silently asserted as fact.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .graph import PersonGraph
@@ -22,9 +23,42 @@ from .models import Person, Relationship
 
 _MAX_LINE_VALUE_LEN = 200
 
+_MONTH_ABBREVS = {
+    "jan": "JAN", "feb": "FEB", "mar": "MAR", "apr": "APR", "may": "MAY", "jun": "JUN",
+    "jul": "JUL", "aug": "AUG", "sep": "SEP", "sept": "SEP", "oct": "OCT", "nov": "NOV", "dec": "DEC",
+}
+_DATE_FIELD_RE = re.compile(r"^(?:(?P<day>\d{1,2})\s+)?(?:(?P<month>[A-Za-z]+)\.?\s+)?(?P<year>\d{3,4})$")
+
 
 def _escape(text: str) -> str:
     return text.replace("@", "@@")
+
+
+def _format_gedcom_date(raw: str) -> str:
+    """Normalize a source-text date (e.g. "20 Oct 1902", "Jul 1929",
+    "1855") into GEDCOM 5.5.1's DATE grammar, which requires an
+    uppercase 3-letter month code (``OCT``, not ``Oct``/``October``).
+    Gramps' importer enforces this strictly and silently drops/blanks a
+    date it can't parse -- unlike lenient GEDCOM libraries -- so this
+    normalization is required, not cosmetic. Anything that doesn't fit
+    the grammar is wrapped as a GEDCOM date phrase, "(<text>)", so it's
+    at least preserved as visible text rather than dropped."""
+    raw = raw.strip()
+    m = _DATE_FIELD_RE.match(raw)
+    if not m:
+        return f"({_escape(raw)})"
+    day, month, year = m.group("day"), m.group("month"), m.group("year")
+    month_code = None
+    if month:
+        month_token = month.rstrip(".").lower()
+        month_code = _MONTH_ABBREVS.get(month_token) or _MONTH_ABBREVS.get(month_token[:3])
+    if month and not month_code:
+        return f"({_escape(raw)})"
+    if month_code and day:
+        return f"{day} {month_code} {year}"
+    if month_code:
+        return f"{month_code} {year}"
+    return year
 
 
 def _add_text(lines: list[str], level: int, tag: str, text: str) -> None:
@@ -128,13 +162,13 @@ def write_gedcom(
         if person.birth_year or person.birth_place:
             lines.append("1 BIRT")
             if person.birth_year:
-                lines.append(f"2 DATE {_escape(person.birth_year)}")
+                lines.append(f"2 DATE {_format_gedcom_date(person.birth_year)}")
             if person.birth_place:
                 lines.append(f"2 PLAC {_escape(person.birth_place)}")
         if person.death_year or person.death_place:
             lines.append("1 DEAT")
             if person.death_year:
-                lines.append(f"2 DATE {_escape(person.death_year)}")
+                lines.append(f"2 DATE {_format_gedcom_date(person.death_year)}")
             if person.death_place:
                 lines.append(f"2 PLAC {_escape(person.death_place)}")
 
@@ -163,6 +197,12 @@ def write_gedcom(
             lines.append(f"1 HUSB {indi_xref[fam.husb_id]}")
         if fam.wife_id:
             lines.append(f"1 WIFE {indi_xref[fam.wife_id]}")
+        if fam.marriage_year or fam.marriage_place:
+            lines.append("1 MARR")
+            if fam.marriage_year:
+                lines.append(f"2 DATE {_format_gedcom_date(fam.marriage_year)}")
+            if fam.marriage_place:
+                lines.append(f"2 PLAC {_escape(fam.marriage_place)}")
         for child_id in fam.child_ids:
             lines.append(f"1 CHIL {indi_xref[child_id]}")
         notes = fam_notes.get(fam.id, [])

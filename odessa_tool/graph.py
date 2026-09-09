@@ -58,6 +58,7 @@ class PersonGraph:
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str], str] = {}
+        self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
         self._next_id = 1
 
     def _new_id(self) -> str:
@@ -116,6 +117,15 @@ class PersonGraph:
         for field_name, value in scalar_attrs.items():
             if value and not getattr(person, field_name, None):
                 setattr(person, field_name, value)
+
+    def record_marriage(
+        self, person_a_id: str, person_b_id: str, year: str | None, place: str | None
+    ) -> None:
+        if not year and not place:
+            return
+        key = frozenset({person_a_id, person_b_id})
+        existing_year, existing_place = self._marriages.get(key, (None, None))
+        self._marriages[key] = (existing_year or year, existing_place or place)
 
     def add_relationship(self, rel: Relationship) -> None:
         for _, data in self.g.get_edge_data(rel.person_a, rel.person_b, default={}).items():
@@ -209,5 +219,7 @@ class PersonGraph:
                     group.wife_id = only
                 else:
                     group.husb_id = only
+            if key in self._marriages:
+                group.marriage_year, group.marriage_place = self._marriages[key]
 
         return list(groups.values())
