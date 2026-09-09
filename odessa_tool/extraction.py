@@ -208,6 +208,7 @@ class _PersonRow:
     birth_place: str | None = None
     death_year: str | None = None
     death_place: str | None = None
+    sex: str | None = None
 
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
@@ -306,6 +307,7 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
         if label == "husband":
             row = _row_from_fields(f, has_surname_column=True)
             if row:
+                row.sex = "M"
                 sheet.husband = row
                 if len(f) > 2:
                     marriage = _parse_remarks(", ".join(f[3:])) if len(f) > 3 else {}
@@ -315,6 +317,7 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
         elif label == "wife":
             row = _row_from_fields(f, has_surname_column=True)
             if row:
+                row.sex = "F"
                 sheet.wife = row
                 if sheet.marriage_year is None and len(f) > 3:
                     marriage = _parse_remarks(", ".join(f[3:]))
@@ -330,8 +333,12 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
                 parent_pairs.append((cur_father, cur_mother))
                 cur_father = cur_mother = None
             cur_father = _row_from_fields(f, has_surname_column=True)
+            if cur_father:
+                cur_father.sex = "M"
         elif label == "mother":
             cur_mother = _row_from_fields(f, has_surname_column=True)
+            if cur_mother:
+                cur_mother.sex = "F"
             parent_pairs.append((cur_father, cur_mother))
             cur_father = cur_mother = None
 
@@ -368,6 +375,7 @@ class PersonFact:
     birth_place: str | None = None
     death_year: str | None = None
     death_place: str | None = None
+    sex: str | None = None
 
 
 @dataclass
@@ -375,6 +383,7 @@ class FamilySheetResult:
     candidates: list[RelationCandidate] = field(default_factory=list)
     person_facts: list[PersonFact] = field(default_factory=list)
     marriages: list["MarriageFact"] = field(default_factory=list)
+    parent_child_facts: list["ParentChildFact"] = field(default_factory=list)
 
 
 @dataclass
@@ -384,6 +393,22 @@ class MarriageFact:
     marriage_year: str | None
     marriage_place: str | None
     document_url: str
+
+
+@dataclass
+class ParentChildFact:
+    """A parent-child pair pulled directly from a family group sheet,
+    independent of which family member the crawl subject happened to
+    match. Unlike RelationCandidate (which only links the crawl subject
+    to one named relative), this lets both parents get linked to every
+    child from a single sheet, without requiring the crawl to
+    separately visit each parent as its own subject on the same
+    document."""
+
+    parent_name: str
+    child_name: str
+    document_url: str
+    evidence_snippet: str
 
 
 def _family_sheet_candidates(
@@ -420,7 +445,7 @@ def _family_sheet_candidates(
             name = row.full_name(fallback_surname)
             if name and _looks_like_name(name):
                 result.person_facts.append(
-                    PersonFact(name, row.birth_year, row.birth_place, row.death_year, row.death_place)
+                    PersonFact(name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex)
                 )
 
         def add(raw_name: str, role: str, relation_type: RelationType, pattern_name: str) -> None:
@@ -444,6 +469,22 @@ def _family_sheet_candidates(
             normalize_name(c.given or "") == normalize_name(subject_given) for c in sheet.children
         ) and family_surname and normalize_name(family_surname) == normalize_name(subject_surname)
 
+        if is_husband or is_wife or is_child:
+            # Both parents get linked to every child directly (not just
+            # the parent who happens to match the crawl subject) -- this
+            # doesn't depend on the crawl ever separately visiting the
+            # other parent as their own subject on this same document.
+            for child in sheet.children:
+                child_name = child.full_name(family_surname)
+                if not child_name:
+                    continue
+                for parent_row in (sheet.husband, sheet.wife):
+                    parent_name = parent_row.full_name()
+                    if parent_name:
+                        result.parent_child_facts.append(
+                            ParentChildFact(parent_name, child_name, document_url, snippet)
+                        )
+
         if is_husband:
             fact(sheet.husband)
             if sheet.wife.given:
@@ -456,9 +497,6 @@ def _family_sheet_candidates(
                     ))
             for child in sheet.children:
                 fact(child, family_surname)
-                name = child.full_name(family_surname)
-                if name:
-                    add(name, "subject-is-parent-list", "parent-child", "family_sheet_child")
             if sheet.husband_father:
                 fact(sheet.husband_father)
                 if sheet.husband_father.full_name():
@@ -480,9 +518,6 @@ def _family_sheet_candidates(
                     ))
             for child in sheet.children:
                 fact(child, family_surname)
-                name = child.full_name(family_surname)
-                if name:
-                    add(name, "subject-is-parent-list", "parent-child", "family_sheet_child")
             if sheet.wife_father:
                 fact(sheet.wife_father)
                 if sheet.wife_father.full_name():
@@ -499,10 +534,8 @@ def _family_sheet_candidates(
             fact(subject_row, family_surname)
             if sheet.husband.given:
                 fact(sheet.husband)
-                add(sheet.husband.full_name(), "father-is-object", "parent-child", "family_sheet_father")
             if sheet.wife.given:
                 fact(sheet.wife)
-                add(sheet.wife.full_name(), "mother-is-object", "parent-child", "family_sheet_mother")
             for sibling in sheet.children:
                 if normalize_name(sibling.given or "") == normalize_name(subject_given):
                     continue
@@ -585,6 +618,7 @@ class ExtractionResult:
     self_surname_aliases: list[str] = field(default_factory=list)
     person_facts: list[PersonFact] = field(default_factory=list)
     marriages: list[MarriageFact] = field(default_factory=list)
+    parent_child_facts: list[ParentChildFact] = field(default_factory=list)
 
 
 def _context_windows(document_text: str, subject_given: str, subject_surname: str) -> list[str]:
@@ -712,5 +746,6 @@ def extract_relatives(
         result.person_facts.append(pf)
 
     result.marriages.extend(sheet_result.marriages)
+    result.parent_child_facts.extend(sheet_result.parent_child_facts)
 
     return result

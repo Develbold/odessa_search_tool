@@ -159,3 +159,34 @@ def test_extract_relatives_empty_text_returns_empty_result():
     result = extract_relatives("", "Karl", "Stumpp", "")
     assert result.relatives == []
     assert result.self_surname_aliases == []
+
+
+_Siedstift_SHEET = (
+    "husband:   Rehberg       Gottlieb          15 Dec 1902 Sterbweideenstal   m. 1 May 1923 in Sterbweideenstal\n"
+    "wife:      Kessler        Lydia             20 Oct 1902 Neu Arzis\n"
+    "children:                  Otto              16 Aug 1924 Sterbweideenstal\n"
+    "                           Emma              15 May 1927 Sterbweideenstal           d. 1927\n"
+)
+
+
+def test_extract_relatives_infers_sex_from_husband_wife_labels():
+    result = extract_relatives(_Siedstift_SHEET, "Lydia", "Kessler", "https://example.invalid/doc.txt")
+    sex_by_name = {pf.raw_name: pf.sex for pf in result.person_facts}
+    assert sex_by_name["Gottlieb Rehberg"] == "M"
+    assert sex_by_name["Lydia Kessler"] == "F"
+    # children's sex isn't inferable from a family sheet -- must stay unknown
+    assert sex_by_name["Otto Rehberg"] is None
+
+
+def test_extract_relatives_links_both_parents_to_every_child_regardless_of_subject():
+    # Real-world bug: when the crawl subject only matches the wife's row,
+    # the children must still get linked to the husband too, not just to
+    # the subject -- this doesn't depend on ever separately crawling the
+    # husband as his own subject on this same document.
+    for subject_given, subject_surname in (("Lydia", "Kessler"), ("Gottlieb", "Rehberg")):
+        result = extract_relatives(_Siedstift_SHEET, subject_given, subject_surname, "https://example.invalid/doc.txt")
+        pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
+        assert ("Gottlieb Rehberg", "Otto Rehberg") in pairs
+        assert ("Lydia Kessler", "Otto Rehberg") in pairs
+        assert ("Gottlieb Rehberg", "Emma Rehberg") in pairs
+        assert ("Lydia Kessler", "Emma Rehberg") in pairs
