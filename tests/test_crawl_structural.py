@@ -130,3 +130,61 @@ def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monk
     # sibling candidate, so spouse is established first and sibling is
     # the one rejected as contradictory -- never both at once
     assert rel_types == {"spouse"}
+
+
+# Real-world bug: a son named after his father ("Sterbweiderich Weber", both
+# the husband and one of the children) collapses into one Person node.
+# That node then looks like both a parent (of every child, via the
+# family-sheet parent-child fact) and a sibling (of the other children,
+# via the family-sheet sibling candidate) of the same people -- whichever
+# gets processed first used to win by accident of extraction order,
+# sometimes orphaning a child from their real parents' FAM.
+_NAME_COLLISION_SHEET_TEXT = (
+    "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+    "wife:      Mueller         Christina        1 Jan 1873 Arzis\n"
+    "children:                  Otto             1 Jan 1900 Arzis\n"
+    "                           Sterbweiderich        1 Jan 1902 Arzis\n"
+)
+
+
+def test_run_crawl_prefers_parent_child_over_conflicting_sibling(monkeypatch):
+    doc_url = "https://example.invalid/name_collision.txt"
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+        if (given, surname) == ("Otto", "Weber"):
+            return [SearchHit(document_url=doc_url, snippet=_NAME_COLLISION_SHEET_TEXT)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return _NAME_COLLISION_SHEET_TEXT if url == doc_url else ""
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Weber",
+        max_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_crawl_structural")
+    graph = crawl.run_crawl(config, logger)
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    otto, Sterbweiderich = people_by_given["Otto"], people_by_given["Sterbweiderich"]
+
+    rel_types = {
+        rel.type for rel in graph.relationships()
+        if {rel.person_a, rel.person_b} == {otto.id, Sterbweiderich.id}
+    }
+    assert rel_types == {"parent-child"}
+
+    families = graph.families()
+    assert len(families) == 1, "Otto must land in the same family group as his parents, not a fragment"
+    assert graph.get_person(families[0].husb_id).primary_given == "Sterbweiderich"
+    assert otto.id in families[0].child_ids

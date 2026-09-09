@@ -105,6 +105,74 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)
                     graph.merge_person_attrs(fact_person.id, notes=[f"Sanity check: {violation.reason}"])
 
+            # Parent-child pairs pulled directly off a family sheet, not
+            # tied to whichever family member the crawl subject matched --
+            # this is what lets both parents get linked to every child
+            # from a single visit, instead of only the parent who happens
+            # to be the subject. Processed before the relatives loop below
+            # (which includes sibling/spouse candidates) so a structural
+            # parent-child link gets first claim on any pair: when a name
+            # collision (e.g. a son named after his father) makes the same
+            # Person node look like both someone's parent and someone's
+            # sibling, the parent-child link is the one that becomes real
+            # GEDCOM FAM structure, while a conflicting sibling/spouse
+            # candidate only ever becomes a NOTE anyway -- so it should be
+            # the one that loses the tie, not whichever happened to be
+            # processed first.
+            for pcf in extraction.parent_child_facts:
+                parent_given, parent_surname = split_full_name(pcf.parent_name)
+                child_given, child_surname = split_full_name(pcf.child_name)
+                if not (parent_given and parent_surname and child_given and child_surname):
+                    continue
+                parent_key = person_identity_key(parent_given, parent_surname, variant_table)
+                child_key = person_identity_key(child_given, child_surname, variant_table)
+                if (parent_key.given, parent_key.surname) == (child_key.given, child_key.surname):
+                    continue  # guard against a degenerate same-name parent/child pair
+
+                parent_person = graph.get_or_create_person(parent_given, parent_surname, variant_table, depth + 1)
+                child_person = graph.get_or_create_person(child_given, child_surname, variant_table, depth + 1)
+
+                violation = sanity.check_parent_child(parent_person, child_person)
+                if violation is None:
+                    structural_reason = graph.check_structural_integrity(parent_person.id, child_person.id, "parent-child")
+                    if structural_reason:
+                        violation = sanity.SanityViolation(structural_reason)
+                if violation is not None:
+                    logger.warning(
+                        "[depth %d] Not linking %s as parent of %s: %s",
+                        depth, parent_person.display_name(), child_person.display_name(), violation.reason,
+                    )
+                    graph.merge_person_attrs(
+                        child_person.id,
+                        notes=[
+                            f"Not linked as parent-child to {parent_person.display_name()}: {violation.reason} "
+                            f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
+                        ],
+                    )
+                    continue
+
+                graph.add_relationship(Relationship(
+                    type="parent-child",
+                    person_a=parent_person.id,
+                    person_b=child_person.id,
+                    confidence=0.85,
+                    evidence=Evidence(
+                        document_url=pcf.document_url,
+                        search_name=person.display_name(),
+                        category="",
+                        snippet_text=pcf.evidence_snippet,
+                        pattern_name="family_sheet_parent_child_fact",
+                    ),
+                ))
+
+                for key, key_given, key_surname in (
+                    (parent_key, parent_given, parent_surname),
+                    (child_key, child_given, child_surname),
+                ):
+                    key_identity = (key.given, key.surname)
+                    if depth + 1 <= config.max_depth and key_identity not in visited_identities:
+                        queue.append((key_given, key_surname, depth + 1))
+
             # Indexed by normalized identity pair so the spouse candidates
             # below can look up a marriage year/place before linking.
             marriage_by_pair: dict[frozenset[tuple[str, str]], MarriageFact] = {}
@@ -174,65 +242,6 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 rel_identity = (rel_key.given, rel_key.surname)
                 if depth + 1 <= config.max_depth and rel_identity not in visited_identities:
                     queue.append((rel_given, rel_surname, depth + 1))
-
-            # Parent-child pairs pulled directly off a family sheet, not
-            # tied to whichever family member the crawl subject matched --
-            # this is what lets both parents get linked to every child
-            # from a single visit, instead of only the parent who happens
-            # to be the subject.
-            for pcf in extraction.parent_child_facts:
-                parent_given, parent_surname = split_full_name(pcf.parent_name)
-                child_given, child_surname = split_full_name(pcf.child_name)
-                if not (parent_given and parent_surname and child_given and child_surname):
-                    continue
-                parent_key = person_identity_key(parent_given, parent_surname, variant_table)
-                child_key = person_identity_key(child_given, child_surname, variant_table)
-                if (parent_key.given, parent_key.surname) == (child_key.given, child_key.surname):
-                    continue  # guard against a degenerate same-name parent/child pair
-
-                parent_person = graph.get_or_create_person(parent_given, parent_surname, variant_table, depth + 1)
-                child_person = graph.get_or_create_person(child_given, child_surname, variant_table, depth + 1)
-
-                violation = sanity.check_parent_child(parent_person, child_person)
-                if violation is None:
-                    structural_reason = graph.check_structural_integrity(parent_person.id, child_person.id, "parent-child")
-                    if structural_reason:
-                        violation = sanity.SanityViolation(structural_reason)
-                if violation is not None:
-                    logger.warning(
-                        "[depth %d] Not linking %s as parent of %s: %s",
-                        depth, parent_person.display_name(), child_person.display_name(), violation.reason,
-                    )
-                    graph.merge_person_attrs(
-                        child_person.id,
-                        notes=[
-                            f"Not linked as parent-child to {parent_person.display_name()}: {violation.reason} "
-                            f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
-                        ],
-                    )
-                    continue
-
-                graph.add_relationship(Relationship(
-                    type="parent-child",
-                    person_a=parent_person.id,
-                    person_b=child_person.id,
-                    confidence=0.85,
-                    evidence=Evidence(
-                        document_url=pcf.document_url,
-                        search_name=person.display_name(),
-                        category="",
-                        snippet_text=pcf.evidence_snippet,
-                        pattern_name="family_sheet_parent_child_fact",
-                    ),
-                ))
-
-                for key, key_given, key_surname in (
-                    (parent_key, parent_given, parent_surname),
-                    (child_key, child_given, child_surname),
-                ):
-                    key_identity = (key.given, key.surname)
-                    if depth + 1 <= config.max_depth and key_identity not in visited_identities:
-                        queue.append((key_given, key_surname, depth + 1))
 
             for mf in extraction.marriages:
                 a_given, a_surname = split_full_name(mf.spouse_a)
