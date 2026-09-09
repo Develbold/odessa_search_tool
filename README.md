@@ -12,6 +12,8 @@ Output:
 - A **graph export** (GraphML, and optionally DOT/PNG) of everything
   found, including low-confidence candidates that didn't make it into the
   GEDCOM file -- useful for spotting extraction noise.
+- A **CSV export** (one file for people, one for relationships) -- a flat
+  spreadsheet view of everything found, evidence included.
 
 ## Important: read this before running it against the live site
 
@@ -75,7 +77,10 @@ Key options:
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
-| `--formats` | Any of `gedcom graphml dot png` |
+| `--formats` | Any of `gedcom graphml dot png csv` (default: `gedcom graphml csv`) |
+| `--cache-dir` | On-disk HTTP response cache directory (default `.odessa_cache`), shared across runs/output dirs |
+| `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it |
+| `--refresh-cache` | Ignore cached responses (always fetch live) but still overwrite the cache with fresh results |
 
 Output files land in `--output-dir` (default `odessa_results/`), named
 after the starting person, plus a timestamped log file.
@@ -88,22 +93,140 @@ regex pattern that matched, the source document URL, and the exact
 evidence snippet -- use these to manually verify anything that looks
 wrong before trusting it.
 
-## How relative extraction works (and its limits)
+## How it works
+
+### The search
+
+The crawl is a breadth-first walk starting from `--given`/`--surname`, at
+depth 0. For each person popped off the queue:
+
+1. **Search every category twice.** ODESSA's search matches the query as a
+   literal, word-order-sensitive phrase, not a word-order-independent
+   match. Structured vital-record tables (birth/marriage/cemetery/family-
+   group listings -- most of the site) store names surname-first
+   ("REDACTED, REDACTED"), while prose (bibliography, narrative history)
+   tends to use given-name-first order. Both `"<given> <surname>"` and
+   `"<surname> <given>"` are searched, in every one of the site's 16 data
+   categories, and the (deduplicated) results merged.
+2. **Fetch the full document** behind each hit (unless `--no-fetch-documents`
+   is set), up to `max_docs_per_person` per person -- the short search
+   snippet alone is often truncated mid-relative.
+3. **Every HTTP response is cached to disk** (`--cache-dir`, keyed on
+   method + URL + params/body). A cache hit costs neither a slot in
+   `--max-requests` nor the `--delay` wait, so re-running the same query
+   (after a local code change, or resuming a run that hit its budget)
+   replays from disk instead of re-fetching from the live site.
+4. Each fetched document is run through **relative extraction** (below),
+   which returns candidate relatives, birth/death/sex facts, marriage
+   facts, and parent-child facts to fold into the graph.
+5. Every newly-discovered relative is added to the queue at `depth + 1`,
+   until `--max-depth` or `--max-requests` is reached.
+
+### How relationships get established
 
 There is no structured API -- search results are old-CGI-style HTML with
-no fixed layout, so relatives are found with **best-effort regex/heuristic
-text matching** in both English and German (the two languages Bessarabian-
-German documents on the site are typically written in): phrases like "son
-of", "wife of", "married", "Sohn des", "Tochter von", "Ehefrau", "geb."/
-"verh." for maiden/married names, and higher-confidence structured
-family-group-sheet labels like `FATHER:`/`Vater:`/`CHILDREN:`/`Kinder:`.
+no fixed layout. Two complementary extraction mechanisms run over every
+document's text:
+
+- **Regex/heuristic phrase matching**, in both English and German (the two
+  languages Bessarabian-German documents on the site are typically written
+  in): phrases like "son of", "wife of", "married", "Sohn des", "Tochter
+  von", "Ehefrau", "geb."/"verh." for maiden/married names. These matches
+  are **subject-centric** -- they link the crawl's current subject to one
+  named relative found nearby in the text.
+- **Family-group-sheet parsing**, for ODESSA's structured "Koblenz
+  extraction" tables (`husband:`/`wife:`/`children:`/`father:`/`mother:`
+  row labels, one person per row). Once a sheet is confirmed to be about
+  the crawl subject (they match the husband, wife, or one of the
+  children), every parent-child pair in that sheet is extracted directly
+  -- both parents to every child, and both spouses' own parents -- **not
+  just the ones touching the subject**. This is what lets a single visit
+  to one document link an entire family, rather than requiring the crawl
+  to separately re-discover and revisit every family member.
+
+Every candidate relative becomes a graph node via **identity matching**:
+name normalization (case/diacritics/punctuation-insensitive) plus an
+explicit, user-maintained spelling-variant table
+(`odessa_tool/data/name_variants.json`) -- deliberately no fuzzy/edit-
+distance matching, since silently merging two different people is worse
+for a genealogy tool than leaving duplicate nodes for a human to merge by
+hand in Gramps.
+
+### Sanity checks
+
+Real source documents contain typos, misaligned table columns, and (most
+commonly) two different real people who happen to share a name -- often
+across generations, e.g. a grandson named after his grandfather. Before
+any new relationship edge is added to the graph, it's checked against two
+independent families of sanity check. **A failing check never drops the
+candidate**: the person still gets a `Person`/GEDCOM entry (so a human can
+review them), but the relationship is not linked, a note is attached
+explaining why, and the crawl does not walk any further from that
+candidate. Checks only fire when there's actual conflicting data --
+missing dates or missing structure never trigger a rejection.
+
+**Chronological plausibility** (`odessa_tool/sanity.py`), checked wherever
+enough birth/death/marriage data is known:
+
+| Check | Rule |
+|---|---|
+| Parent/child age gap | Child must be born ≥ 12 years after the parent |
+| Posthumous birth | A child born more than 1 year after a parent's death is rejected |
+| Lifespan | Death year ≥ birth year, and lifespan ≤ 110 years |
+| Marriage age | Both spouses must be ≥ 12 years old at the marriage year, and the marriage must fall before either spouse's death |
+| Sibling birth spacing | Two siblings born ≥ 9 months apart, unless the full day+month+year is identical (twins) -- only enforced when full dates are known for both |
+
+**Graph-structural integrity** (`PersonGraph.check_structural_integrity`,
+`odessa_tool/graph.py`), independent of any date data:
+
+| Check | Rule |
+|---|---|
+| Ancestry cycles | A new parent-child edge is rejected if the proposed child is already recorded as an ancestor of the proposed parent -- nobody can be their own ancestor |
+| Conflicting relation types | `parent-child`, `spouse`, and `sibling` are mutually exclusive between any two people; whichever type was established first wins |
+| Too many parents | A 3rd *distinct* parent recorded for one child is rejected -- real biological parents come in pairs, and even a step-parent from a remarriage gets their own family-group sheet in ODESSA's format rather than a 3rd slot on this one |
+
+Both families of check exist because of the same underlying cause: the
+project's identity matching is deliberately name-only (see above), so two
+distinct real people sharing a name/generation are the single biggest
+source of bad data -- these checks catch the two ways that shows up
+(implausible dates, and impossible graph shapes) without trying to solve
+the harder identity-resolution problem itself.
+
+### Script flow
+
+```mermaid
+flowchart TD
+    Start(["CLI: --given / --surname / ..."]) --> Init["Build CrawlConfig,<br/>seed queue with root person"]
+    Init --> Loop{"Queue empty,<br/>or budget exhausted?"}
+    Loop -- yes --> Export["Write GEDCOM / GraphML / CSV"]
+    Loop -- no --> Pop["Pop next (given, surname, depth)"]
+    Pop --> Visited{"Already visited?"}
+    Visited -- yes --> Loop
+    Visited -- no --> Search["Search all 16 categories,<br/>both name orders<br/>(cache checked first)"]
+    Search --> Hits{"Any hits?"}
+    Hits -- no --> Loop
+    Hits -- yes --> Fetch["Fetch full document<br/>(or use search snippet)"]
+    Fetch --> Extract["extract_relatives():<br/>regex patterns +<br/>family-group-sheet parser"]
+    Extract --> Facts["Merge birth/death/sex facts;<br/>check_lifespan()"]
+    Facts --> ForEach["For each candidate relative /<br/>parent-child fact / marriage fact"]
+    ForEach --> DateCheck{"Chronological<br/>sanity check"}
+    DateCheck -- fail --> Reject["Keep person as a node;<br/>attach note;<br/>DON'T link; DON'T walk further"]
+    DateCheck -- pass --> StructCheck{"Structural check:<br/>cycle / type conflict /<br/>3rd parent"}
+    StructCheck -- fail --> Reject
+    StructCheck -- pass --> Link["Add relationship edge;<br/>enqueue relative at depth+1"]
+    Reject --> Loop
+    Link --> Loop
+```
 
 This is inherently noisy. Known limitations:
 
 - **Cross-family attribution errors.** Multi-family compilation documents
   (cemetery, village, church records) can misattribute a nearby but
   unrelated family's relatives to the person you searched for, especially
-  when a given name repeats across generations in one village.
+  when a given name repeats across generations in one village. The sanity
+  checks above catch this whenever it produces an implausible date or an
+  impossible graph shape, but a misattribution that happens to look
+  chronologically and structurally fine Mueller still get through.
 - **Confidence gating.** A relationship only becomes a structural
   `HUSB`/`WIFE`/`CHIL` link in the GEDCOM file if its confidence is at or
   above `min_confidence_for_structural_fam` (default 0.5, in
@@ -161,11 +284,13 @@ odessa_tool/
   site.py            search-form discovery, search execution, document fetching
   parsing.py         search-result HTML parsing, village filter, text block splitting
   normalization.py   name normalization + variant-table identity resolution
-  extraction.py      regex/heuristic relative extraction (English + German)
+  extraction.py      regex/heuristic + family-group-sheet relative extraction (English + German)
+  sanity.py          chronological plausibility checks (age gaps, lifespan, marriage age, sibling spacing)
   models.py          SearchHit, Person, Relationship, Evidence, FamilyGroup, ...
-  graph.py           PersonGraph (networkx-backed) + family-group derivation
+  graph.py           PersonGraph (networkx-backed): identity merge, structural-integrity checks, family-group derivation
   gedcom_export.py   hand-rolled GEDCOM 5.5.1 writer
   graph_export.py    GraphML / DOT / PNG export
+  csv_export.py      flat people/relationships CSV export
   crawl.py           BFS orchestrator tying it all together
   cli.py             command-line entry point
 ```
