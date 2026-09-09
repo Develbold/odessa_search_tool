@@ -69,6 +69,12 @@ class PoliteSession:
         self.request_count = 0
         self.cache_hit_count = 0
         self._last_request_at: float | None = None
+        # Set by crawl.py once it decides to finish the person currently
+        # being processed rather than abort mid-person: further requests
+        # are allowed past max_requests (still counted, just not blocked),
+        # so a search/document-fetch pass already underway can complete
+        # instead of leaving that one person's data partial.
+        self.allow_over_budget = False
 
         self.session = requests.Session()
         self.session.headers["User-Agent"] = config.user_agent
@@ -93,10 +99,16 @@ class PoliteSession:
 
     def _check_budget(self, url: str) -> None:
         if self.request_count >= self.config.max_requests:
-            raise RequestBudgetExceeded(
-                f"Request budget of {self.config.max_requests} exhausted "
-                f"before fetching {url!r}."
-            )
+            if self.allow_over_budget:
+                self.logger.debug(
+                    "Over budget (%d/%d) but finishing the current person: %s",
+                    self.request_count, self.config.max_requests, url,
+                )
+            else:
+                raise RequestBudgetExceeded(
+                    f"Request budget of {self.config.max_requests} exhausted "
+                    f"before fetching {url!r}."
+                )
         path = urlparse(url).path
         if path.startswith(DISALLOWED_PATH_PREFIX):
             self.logger.debug(

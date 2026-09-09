@@ -43,19 +43,21 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
         person = graph.get_or_create_person(given, surname, variant_table, depth)
         logger.info("[depth %d] Searching for %s", depth, person.display_name())
 
+        search_args = (session, form_config, given, surname, logger, config.village_filter, config.max_hits_per_category)
         try:
-            hits: list[SearchHit] = search_all_categories(
-                session,
-                form_config,
-                given,
-                surname,
-                logger,
-                config.village_filter,
-                config.max_hits_per_category,
-            )
+            hits: list[SearchHit] = search_all_categories(*search_args)
         except RequestBudgetExceeded:
-            logger.warning("Request budget exhausted while searching for %s; stopping.", person.display_name())
-            break
+            # Finish this person's own search rather than leaving them
+            # partially searched: allow the rest of *their* requests
+            # through (categories already tried are free cache hits on
+            # retry), then stop before starting anyone new.
+            logger.warning(
+                "[depth %d] Request budget exhausted while searching for %s; finishing this person's "
+                "search before stopping.", depth, person.display_name(),
+            )
+            session.allow_over_budget = True
+            budget_exhausted = True
+            hits = search_all_categories(*search_args)
 
         docs_fetched_for_person = 0
         for hit in hits:
@@ -71,9 +73,13 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 try:
                     doc_text = fetch_document(session, hit.document_url, logger)
                 except RequestBudgetExceeded:
-                    logger.warning("Request budget exhausted while fetching documents; stopping.")
+                    logger.warning(
+                        "[depth %d] Request budget exhausted while fetching documents for %s; finishing "
+                        "this person's remaining documents before stopping.", depth, person.display_name(),
+                    )
+                    session.allow_over_budget = True
                     budget_exhausted = True
-                    break
+                    doc_text = fetch_document(session, hit.document_url, logger)
                 visited_documents.add(hit.document_url)
                 docs_fetched_for_person += 1
                 if doc_text:
