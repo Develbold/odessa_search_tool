@@ -1,0 +1,146 @@
+"""Chronological plausibility checks applied while walking the crawl
+tree, before a candidate relationship is linked into the graph.
+
+These catch the two dominant failure modes of pulling relatives out of
+noisy real-world tables: a name-variant match collided two distinct
+same-named people who aren't actually related, or a mis-parsed/
+misaligned table row attached the wrong date to a person. Every check
+here only fires when it has enough data to be positive something is
+wrong (missing dates never trigger a violation) -- absence of evidence
+is not evidence of absence, so an unlinkable candidate is a deliberate,
+data-backed call, not a guess.
+
+Callers decide what a violation means: crawl.py uses these to skip
+linking a relationship and stop walking that person's branch, without
+dropping the person themselves from the graph.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from .models import Person
+
+MIN_PARENT_CHILD_GAP_YEARS = 12
+MAX_POSTHUMOUS_BIRTH_YEARS = 1
+MAX_LIFESPAN_YEARS = 110
+MIN_MARRIAGE_AGE_YEARS = 12
+MIN_SIBLING_GAP_DAYS = 270  # ~9 months; only enforced when a full day+month+year is known for both
+
+_MONTH_NUMBERS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+_DATE_FIELD_RE = re.compile(r"^(?:(?P<day>\d{1,2})\s+)?(?:(?P<month>[A-Za-z]+)\.?\s+)?(?P<year>\d{3,4})$")
+
+
+@dataclass(frozen=True)
+class _PartialDate:
+    year: int
+    month: int | None = None
+    day: int | None = None
+
+    def approx_day_number(self) -> int:
+        """A day-resolution figure good enough for *gap* comparisons
+        between two dates -- not calendar-accurate. A missing month/day
+        defaults to mid-year/mid-month so the unknown component doesn't
+        bias the comparison in either direction."""
+        return self.year * 365 + ((self.month or 7) - 1) * 30 + (self.day or 15)
+
+
+def _parse_date(raw: str | None) -> _PartialDate | None:
+    if not raw:
+        return None
+    m = _DATE_FIELD_RE.match(raw.strip())
+    if not m:
+        return None
+    month = None
+    if m.group("month"):
+        token = m.group("month").rstrip(".").lower()
+        month = _MONTH_NUMBERS.get(token) or _MONTH_NUMBERS.get(token[:3])
+        if month is None:
+            return None
+    return _PartialDate(
+        year=int(m.group("year")),
+        month=month,
+        day=int(m.group("day")) if m.group("day") else None,
+    )
+
+
+@dataclass
+class SanityViolation:
+    reason: str
+
+
+def check_lifespan(person: Person) -> SanityViolation | None:
+    """A person's own birth/death should be internally consistent.
+    There's no relationship to unlink here -- callers should attach this
+    as a note on the person rather than skip anything."""
+    birth = _parse_date(person.birth_year)
+    death = _parse_date(person.death_year)
+    if not birth or not death:
+        return None
+    if death.year < birth.year:
+        return SanityViolation(f"death year {death.year} precedes birth year {birth.year}")
+    if death.year - birth.year > MAX_LIFESPAN_YEARS:
+        return SanityViolation(
+            f"lifespan of {death.year - birth.year} years exceeds plausible maximum ({MAX_LIFESPAN_YEARS})"
+        )
+    return None
+
+
+def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
+    parent_birth = _parse_date(parent.birth_year)
+    child_birth = _parse_date(child.birth_year)
+    if parent_birth and child_birth:
+        gap_years = child_birth.year - parent_birth.year
+        if gap_years < MIN_PARENT_CHILD_GAP_YEARS:
+            return SanityViolation(
+                f"parent/child birth-year gap of {gap_years}y is below the plausible minimum "
+                f"({MIN_PARENT_CHILD_GAP_YEARS}y)"
+            )
+
+    parent_death = _parse_date(parent.death_year)
+    if parent_death and child_birth:
+        gap_years = child_birth.year - parent_death.year
+        if gap_years > MAX_POSTHUMOUS_BIRTH_YEARS:
+            return SanityViolation(
+                f"parent died {gap_years}y before child's birth (max plausible posthumous birth: "
+                f"{MAX_POSTHUMOUS_BIRTH_YEARS}y)"
+            )
+    return None
+
+
+def check_siblings(sibling_a: Person, sibling_b: Person) -> SanityViolation | None:
+    date_a = _parse_date(sibling_a.birth_year)
+    date_b = _parse_date(sibling_b.birth_year)
+    if not date_a or not date_b:
+        return None
+    if date_a.month is None or date_a.day is None or date_b.month is None or date_b.day is None:
+        return None  # only year known for one/both -- not enough precision to safely flag
+    gap_days = abs(date_a.approx_day_number() - date_b.approx_day_number())
+    if 0 < gap_days < MIN_SIBLING_GAP_DAYS:
+        return SanityViolation(
+            f"siblings' birth dates are only ~{gap_days} days apart -- implausible unless twins"
+        )
+    return None
+
+
+def check_marriage(spouse_a: Person, spouse_b: Person, marriage_year: str | None) -> SanityViolation | None:
+    marriage = _parse_date(marriage_year)
+    if marriage is None:
+        return None
+    for spouse in (spouse_a, spouse_b):
+        birth = _parse_date(spouse.birth_year)
+        if birth and marriage.year - birth.year < MIN_MARRIAGE_AGE_YEARS:
+            return SanityViolation(
+                f"{spouse.display_name()} would have been {marriage.year - birth.year} years old at "
+                f"marriage (min plausible: {MIN_MARRIAGE_AGE_YEARS})"
+            )
+        death = _parse_date(spouse.death_year)
+        if death and marriage.year > death.year:
+            return SanityViolation(
+                f"marriage year {marriage.year} is after {spouse.display_name()}'s death year {death.year}"
+            )
+    return None

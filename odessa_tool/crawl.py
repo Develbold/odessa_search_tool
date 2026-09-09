@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from collections import deque
 
+from . import sanity
 from .config import CrawlConfig
-from .extraction import extract_relatives, split_full_name
+from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import PersonGraph, build_relationship
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .models import SearchHit
@@ -83,6 +84,39 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             if extraction.self_surname_aliases:
                 graph.merge_person_attrs(person.id, surnames=extraction.self_surname_aliases)
 
+            # Birth/death facts are merged first so the plausibility checks
+            # below have both people's vital dates available, whichever
+            # document originally supplied them.
+            for pf in extraction.person_facts:
+                fact_given, fact_surname = split_full_name(pf.raw_name)
+                if not fact_given or not fact_surname:
+                    continue
+                fact_person = graph.get_or_create_person(fact_given, fact_surname, variant_table, depth + 1)
+                graph.merge_person_attrs(
+                    fact_person.id,
+                    birth_year=pf.birth_year,
+                    birth_place=pf.birth_place,
+                    death_year=pf.death_year,
+                    death_place=pf.death_place,
+                )
+                violation = sanity.check_lifespan(fact_person)
+                if violation:
+                    logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)
+                    graph.merge_person_attrs(fact_person.id, notes=[f"Sanity check: {violation.reason}"])
+
+            # Indexed by normalized identity pair so the spouse candidates
+            # below can look up a marriage year/place before linking.
+            marriage_by_pair: dict[frozenset[tuple[str, str]], MarriageFact] = {}
+            for mf in extraction.marriages:
+                a_given, a_surname = split_full_name(mf.spouse_a)
+                b_given, b_surname = split_full_name(mf.spouse_b)
+                if not (a_given and a_surname and b_given and b_surname):
+                    continue
+                a_key = person_identity_key(a_given, a_surname, variant_table)
+                b_key = person_identity_key(b_given, b_surname, variant_table)
+                pair = frozenset({(a_key.given, a_key.surname), (b_key.given, b_key.surname)})
+                marriage_by_pair[pair] = mf
+
             for candidate in extraction.relatives:
                 rel_given, rel_surname = split_full_name(candidate.raw_name)
                 if not rel_given or not rel_surname:
@@ -97,24 +131,43 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     continue  # pattern matched the subject's own name; skip self-edges
 
                 relative = graph.get_or_create_person(rel_given, rel_surname, variant_table, depth + 1)
-                graph.add_relationship(build_relationship(person, relative, candidate))
+                rel = build_relationship(person, relative, candidate)
+
+                if candidate.relation_type == "parent-child":
+                    violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
+                elif candidate.relation_type == "sibling":
+                    violation = sanity.check_siblings(person, relative)
+                elif candidate.relation_type == "spouse":
+                    pair = frozenset({identity, (rel_key.given, rel_key.surname)})
+                    mf = marriage_by_pair.get(pair)
+                    violation = sanity.check_marriage(person, relative, mf.marriage_year) if mf else None
+                else:
+                    violation = None
+
+                if violation is not None:
+                    # Recorded as a person (so a GEDCOM entry still exists
+                    # for manual review) but not linked to the subject, and
+                    # not walked any further -- the mismatched vital dates
+                    # are evidence this candidate is very likely a
+                    # different, same-named person.
+                    logger.warning(
+                        "[depth %d] Not linking %s as %s to %s: %s",
+                        depth, relative.display_name(), candidate.relation_type, person.display_name(), violation.reason,
+                    )
+                    graph.merge_person_attrs(
+                        relative.id,
+                        notes=[
+                            f"Not linked as {candidate.relation_type} to {person.display_name()}: "
+                            f"{violation.reason} (pattern {candidate.pattern_name}, source {candidate.document_url})"
+                        ],
+                    )
+                    continue
+
+                graph.add_relationship(rel)
 
                 rel_identity = (rel_key.given, rel_key.surname)
                 if depth + 1 <= config.max_depth and rel_identity not in visited_identities:
                     queue.append((rel_given, rel_surname, depth + 1))
-
-            for pf in extraction.person_facts:
-                fact_given, fact_surname = split_full_name(pf.raw_name)
-                if not fact_given or not fact_surname:
-                    continue
-                fact_person = graph.get_or_create_person(fact_given, fact_surname, variant_table, depth + 1)
-                graph.merge_person_attrs(
-                    fact_person.id,
-                    birth_year=pf.birth_year,
-                    birth_place=pf.birth_place,
-                    death_year=pf.death_year,
-                    death_place=pf.death_place,
-                )
 
             for mf in extraction.marriages:
                 a_given, a_surname = split_full_name(mf.spouse_a)
@@ -123,6 +176,16 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     continue
                 person_a = graph.get_or_create_person(a_given, a_surname, variant_table, depth + 1)
                 person_b = graph.get_or_create_person(b_given, b_surname, variant_table, depth + 1)
+                violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
+                if violation is not None:
+                    logger.warning(
+                        "[depth %d] Not recording marriage %s x %s: %s",
+                        depth, person_a.display_name(), person_b.display_name(), violation.reason,
+                    )
+                    note = f"Marriage to {{}} not recorded: {violation.reason}"
+                    graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
+                    graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
+                    continue
                 graph.record_marriage(person_a.id, person_b.id, mf.marriage_year, mf.marriage_place)
 
         if budget_exhausted:
