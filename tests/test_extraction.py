@@ -235,3 +235,26 @@ def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first
     assert len(facts_by_name) == len(result.person_facts), "must not emit two facts for the same person"
     assert facts_by_name["Lydia Mustermann"].sex == "F"
     assert facts_by_name["Lydia Mustermann"].birth_year == "20 Oct 1902"
+
+
+def test_extract_relatives_spouse_candidate_carries_birth_data():
+    # Real-world bug: a spouse candidate (e.g. "wife: Zimmer Katharina")
+    # only ever carried a raw name string, with no birth data -- so the
+    # crawl had no way to tell two different same-named spouses (from
+    # unrelated marriage records) apart, and a spouse link could attach
+    # to the wrong one. The candidate must carry the named spouse's own
+    # birth year/place, straight off the parsed row, whichever side
+    # (husband or wife) the subject matches.
+    text = (
+        "husband:   Vennsiek          Gottlieb Christian       28 Sep 1862 Sarata\n"
+        "wife:      Zimmer          Katharina                12 Apr 1866 Sarata\n"
+    )
+    result = extract_relatives(text, "Gottlieb Christian", "Vennsiek", "https://example.invalid/sarata.txt")
+    spouse = next(c for c in result.relatives if c.raw_name == "Katharina Zimmer")
+    assert spouse.birth_year == "12 Apr 1866"
+    assert spouse.birth_place == "Sarata"
+
+    result2 = extract_relatives(text, "Katharina", "Zimmer", "https://example.invalid/sarata.txt")
+    spouse2 = next(c for c in result2.relatives if c.raw_name == "Gottlieb Christian Vennsiek")
+    assert spouse2.birth_year == "28 Sep 1862"
+    assert spouse2.birth_place == "Sarata"

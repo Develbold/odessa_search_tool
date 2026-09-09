@@ -491,7 +491,10 @@ def _family_sheet_candidates(
                     )
                 )
 
-        def add(raw_name: str, role: str, relation_type: RelationType, pattern_name: str) -> None:
+        def add(
+            raw_name: str, role: str, relation_type: RelationType, pattern_name: str,
+            birth_year: str | None = None, birth_place: str | None = None,
+        ) -> None:
             if not _looks_like_name(raw_name):
                 return
             result.candidates.append(
@@ -503,6 +506,8 @@ def _family_sheet_candidates(
                     pattern_name=pattern_name,
                     evidence_snippet=snippet,
                     document_url=document_url,
+                    birth_year=birth_year,
+                    birth_place=birth_place,
                 )
             )
 
@@ -566,7 +571,10 @@ def _family_sheet_candidates(
             fact(sheet.husband)
             if sheet.wife.given:
                 fact(sheet.wife)
-                add(sheet.wife.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse")
+                add(
+                    sheet.wife.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
+                    birth_year=sheet.wife.birth_year, birth_place=sheet.wife.birth_place,
+                )
                 if sheet.marriage_year or sheet.marriage_place:
                     result.marriages.append(MarriageFact(
                         sheet.husband.full_name(), sheet.wife.full_name(),
@@ -583,7 +591,10 @@ def _family_sheet_candidates(
             fact(sheet.wife)
             if sheet.husband.given:
                 fact(sheet.husband)
-                add(sheet.husband.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse")
+                add(
+                    sheet.husband.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
+                    birth_year=sheet.husband.birth_year, birth_place=sheet.husband.birth_place,
+                )
                 if sheet.marriage_year or sheet.marriage_place:
                     result.marriages.append(MarriageFact(
                         sheet.husband.full_name(), sheet.wife.full_name(),

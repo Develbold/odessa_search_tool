@@ -241,7 +241,20 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 if (rel_key.given, rel_key.surname) == identity:
                     continue  # pattern matched the subject's own name; skip self-edges
 
-                relative = graph.get_or_create_person(rel_given, rel_surname, variant_table, depth + 1)
+                # candidate.birth_year/place (only ever set for a family-
+                # sheet spouse row) lets this resolve to a distinct Person
+                # when it conflicts with whatever's already recorded under
+                # this name -- the same check/persist pattern used for
+                # parent_child_facts, so a spouse link doesn't attach to
+                # the wrong one of two different same-named people.
+                relative = graph.get_or_create_person(
+                    rel_given, rel_surname, variant_table, depth + 1,
+                    identity_suffix=graph.resolve_identity_suffix(
+                        rel_given, rel_surname, variant_table, candidate.birth_year, candidate.birth_place,
+                    ),
+                )
+                if candidate.birth_year or candidate.birth_place:
+                    graph.merge_person_attrs(relative.id, birth_year=candidate.birth_year, birth_place=candidate.birth_place)
                 rel = build_relationship(person, relative, candidate)
 
                 if candidate.relation_type == "parent-child":

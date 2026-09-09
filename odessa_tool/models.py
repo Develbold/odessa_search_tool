@@ -89,6 +89,13 @@ class RelationCandidate:
     pattern_name: str
     evidence_snippet: str
     document_url: str
+    # The named relative's own birth data, when the source directly
+    # provides it (e.g. a family-group-sheet spouse row) -- lets identity
+    # matching split two different same-named people apart instead of
+    # blending them, the same way it already does for parent-child
+    # facts. None for prose-pattern matches, which never carry this.
+    birth_year: str | None = None
+    birth_place: str | None = None
 
 
 @dataclass
