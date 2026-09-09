@@ -59,6 +59,38 @@ def test_get_or_create_person_identity_suffix_dedups_with_itself():
     assert p1.id == p2.id
 
 
+def test_resolve_identity_suffix_none_for_first_mention():
+    g = PersonGraph()
+    assert g.resolve_identity_suffix("Katharina", "Zimmer", VARIANTS, "22 Sep 1878", "Neusatz") is None
+
+
+def test_resolve_identity_suffix_none_when_no_conflict():
+    g = PersonGraph()
+    p = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1878", birth_place="Neusatz")
+    assert g.resolve_identity_suffix("Katharina", "Zimmer", VARIANTS, "22 Sep 1878", "Neusatz") is None
+
+
+def test_resolve_identity_suffix_real_world_katharina_zimmer_case():
+    # Real bug: two different "Katharina Zimmer"s (born 1866 in Sarata,
+    # and 1878 in Neusatz -- only 12y apart, under the year-gap
+    # threshold) got merged into one Person, which then structurally
+    # belonged to two unrelated families at once.
+    g = PersonGraph()
+    Vennsiek_wife = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 0)
+    g.merge_person_attrs(Vennsiek_wife.id, birth_year="12 Apr 1866", birth_place="Sarata")
+
+    suffix = g.resolve_identity_suffix("Katharina", "Zimmer", VARIANTS, "22 Sep 1878", "Neusatz")
+    assert suffix is not None
+    Siedstift_mother = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 1, identity_suffix=suffix)
+    g.merge_person_attrs(Siedstift_mother.id, birth_year="22 Sep 1878", birth_place="Neusatz")
+
+    assert Vennsiek_wife.id != Siedstift_mother.id
+    assert Vennsiek_wife.birth_place == "Sarata"
+    assert Siedstift_mother.birth_place == "Neusatz"
+    assert any("kept distinct" in note for note in Siedstift_mother.notes)
+
+
 def test_get_or_create_person_no_suffix_still_dedups_as_before():
     g = PersonGraph()
     p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)

@@ -16,7 +16,12 @@ _DOC_B_URL = "https://example.invalid/family_b.txt"
 # Two unrelated real families that both happen to have a "Weber" husband
 # and a child named "Otto" -- name-only identity matching collapses both
 # "Otto Weber" children into one Person, so the second sheet's parents
-# would be a 3rd and 4th distinct parent for the same child.
+# would be a 3rd and 4th distinct parent for the same child. Otto's own
+# birth year+place is deliberately identical in both sheets, so the
+# identity-conflict check (which would otherwise correctly split two
+# "Otto"s with differing birth data into distinct people) doesn't kick
+# in here -- this test is specifically about the too-many-parents check,
+# not the identity-collision one (covered separately elsewhere).
 _FAMILY_A_TEXT = (
     "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
     "wife:      Mueller         Anna             1 Jan 1873 Arzis\n"
@@ -25,7 +30,7 @@ _FAMILY_A_TEXT = (
 _FAMILY_B_TEXT = (
     "husband:   Weber           Karl             1 Jan 1868 Teplitz\n"
     "wife:      Schmidt         Berta            1 Jan 1871 Teplitz\n"
-    "children:                  Otto             1 Jan 1900 Teplitz\n"
+    "children:                  Otto             1 Jan 1900 Arzis\n"
 )
 
 

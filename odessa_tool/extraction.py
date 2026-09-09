@@ -419,6 +419,15 @@ class ParentChildFact:
     document_url: str
     evidence_snippet: str
     child_identity_suffix: str | None = None
+    # Each side's own birth data, so the crawl can independently check
+    # each of parent_name/child_name for a conflict against whatever's
+    # already recorded under that name -- self-contained per fact,
+    # rather than relying on some other fact processed earlier/later in
+    # the same document to have resolved (and correctly remembered) it.
+    parent_birth_year: str | None = None
+    parent_birth_place: str | None = None
+    child_birth_year: str | None = None
+    child_birth_place: str | None = None
 
 
 def _family_sheet_candidates(
@@ -517,7 +526,11 @@ def _family_sheet_candidates(
                     parent_name = parent_row.full_name()
                     if parent_name:
                         result.parent_child_facts.append(
-                            ParentChildFact(parent_name, child_name, document_url, snippet, child_suffix)
+                            ParentChildFact(
+                                parent_name, child_name, document_url, snippet, child_suffix,
+                                parent_birth_year=parent_row.birth_year, parent_birth_place=parent_row.birth_place,
+                                child_birth_year=child.birth_year, child_birth_place=child.birth_place,
+                            )
                         )
 
             # Same fix, one generation up: the husband's and wife's own
@@ -530,7 +543,11 @@ def _family_sheet_candidates(
                     grandparent_name = grandparent.full_name() if grandparent else None
                     if grandparent_name:
                         result.parent_child_facts.append(
-                            ParentChildFact(grandparent_name, husband_name, document_url, snippet)
+                            ParentChildFact(
+                                grandparent_name, husband_name, document_url, snippet,
+                                parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
+                                child_birth_year=sheet.husband.birth_year, child_birth_place=sheet.husband.birth_place,
+                            )
                         )
             wife_name = sheet.wife.full_name()
             if wife_name:
@@ -538,7 +555,11 @@ def _family_sheet_candidates(
                     grandparent_name = grandparent.full_name() if grandparent else None
                     if grandparent_name:
                         result.parent_child_facts.append(
-                            ParentChildFact(grandparent_name, wife_name, document_url, snippet)
+                            ParentChildFact(
+                                grandparent_name, wife_name, document_url, snippet,
+                                parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
+                                child_birth_year=sheet.wife.birth_year, child_birth_place=sheet.wife.birth_place,
+                            )
                         )
 
         if is_husband:

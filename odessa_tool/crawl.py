@@ -91,8 +91,17 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 fact_given, fact_surname = split_full_name(pf.raw_name)
                 if not fact_given or not fact_surname:
                     continue
+                # A same-sheet collision (extraction.py) already carries its
+                # own suffix; otherwise, check whether this fact's own birth
+                # data conflicts with whatever's already recorded under this
+                # name -- e.g. two different people sharing a name across
+                # entirely unrelated documents -- and split there too, not
+                # just leave a note after the fact.
+                identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
+                    fact_given, fact_surname, variant_table, pf.birth_year, pf.birth_place,
+                )
                 fact_person = graph.get_or_create_person(
-                    fact_given, fact_surname, variant_table, depth + 1, identity_suffix=pf.identity_suffix,
+                    fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
                 )
                 graph.merge_person_attrs(
                     fact_person.id,
@@ -129,16 +138,41 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 parent_key = person_identity_key(parent_given, parent_surname, variant_table)
                 child_key = person_identity_key(child_given, child_surname, variant_table)
 
-                parent_person = graph.get_or_create_person(parent_given, parent_surname, variant_table, depth + 1)
+                # Each side carries its own birth data (extraction.py), so
+                # both can be resolved independently here -- checked against
+                # whatever's already recorded under that name, the same way
+                # the person_facts loop above does -- without depending on
+                # some other fact processed earlier/later in this same
+                # document to have already resolved (and correctly kept
+                # track of) it.
+                parent_person = graph.get_or_create_person(
+                    parent_given, parent_surname, variant_table, depth + 1,
+                    identity_suffix=graph.resolve_identity_suffix(
+                        parent_given, parent_surname, variant_table, pcf.parent_birth_year, pcf.parent_birth_place,
+                    ),
+                )
                 # child_identity_suffix (set when this child shares a name
                 # with the husband/wife/a grandparent in this same sheet)
                 # keeps them a distinct Person here even though parent_person
                 # was just looked up under the identical (given, surname).
                 child_person = graph.get_or_create_person(
-                    child_given, child_surname, variant_table, depth + 1, identity_suffix=pcf.child_identity_suffix,
+                    child_given, child_surname, variant_table, depth + 1,
+                    identity_suffix=pcf.child_identity_suffix or graph.resolve_identity_suffix(
+                        child_given, child_surname, variant_table, pcf.child_birth_year, pcf.child_birth_place,
+                    ),
                 )
                 if parent_person.id == child_person.id:
                     continue  # guard against a genuinely degenerate same-identity parent/child pair
+
+                # The parent's own birth data (e.g. a grandparent, who --
+                # unlike husband/wife/children -- has no other pathway that
+                # records their vital facts) was used above only to decide
+                # identity_suffix; persist it here too, or it's lost even
+                # though it was right there. The child's own facts are
+                # already merged by the person_facts loop above, but doing
+                # it again here is harmless (same values, no new conflict).
+                graph.merge_person_attrs(parent_person.id, birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place)
+                graph.merge_person_attrs(child_person.id, birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place)
 
                 violation = sanity.check_parent_child(parent_person, child_person)
                 if violation is None:

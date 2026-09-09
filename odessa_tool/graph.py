@@ -118,7 +118,7 @@ class PersonGraph:
     def __init__(self) -> None:
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
-        self._identity_index: dict[tuple[str, str], str] = {}
+        self._identity_index: dict[tuple[str, str, str | None], str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
         # A parent-child-only view, kept separate from self.g (which also
         # holds spouse/sibling edges that don't imply ancestry), so cycle
@@ -169,13 +169,50 @@ class PersonGraph:
         )
         if identity_suffix:
             person.notes.append(
-                "Identity kept distinct from a same-named parent/grandparent in the same source "
-                "sheet, using their own recorded birth year -- verify this split is correct."
+                "Identity kept distinct from another same-named person (disambiguated by birth "
+                "year/place) -- verify this split is correct."
             )
         self._people[person.id] = person
         self._identity_index[index_key] = person.id
         self.g.add_node(person.id)
         return person
+
+    def resolve_identity_suffix(
+        self, given: str, surname: str, variant_table: VariantTable,
+        birth_year: str | None, birth_place: str | None,
+    ) -> str | None:
+        """Would merging a fact with this birth_year/birth_place into the
+        *existing* default (unsuffixed) person under (given, surname)
+        create the same kind of conflict merge_person_attrs would flag
+        with a note? If so, return an identity_suffix (birth_year,
+        falling back to birth_place) for the caller to pass to
+        get_or_create_person instead -- routing this fact, and any
+        relationship built from the same document, to a distinct Person
+        rather than silently blending two different same-named people
+        across unrelated source documents (a note alone doesn't stop
+        their families' relationships from merging into one node).
+
+        Only ever compared against the *default* identity -- not other
+        already-split-off variants -- since get_or_create_person's own
+        index lookup already reunites repeat mentions of the same
+        distinct person once their suffix (e.g. matching birth year)
+        is computed the same way again."""
+        if not birth_year and not birth_place:
+            return None
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
+        key = person_identity_key(given, surname, variant_table)
+        existing_id = self._identity_index.get((key.given, key.surname, None))
+        if existing_id is None:
+            return None
+        existing = self._people[existing_id]
+        for field_name, new_value, existing_value in (
+            ("birth_year", birth_year, existing.birth_year),
+            ("birth_place", birth_place, existing.birth_place),
+        ):
+            if new_value and existing_value and _describe_conflict(field_name, existing_value, new_value):
+                return birth_year or birth_place
+        return None
 
     def merge_person_attrs(
         self,
