@@ -175,16 +175,21 @@ def test_run_crawl_prefers_parent_child_over_conflicting_sibling(monkeypatch):
     logger = logging.getLogger("test_crawl_structural")
     graph = crawl.run_crawl(config, logger)
 
-    people_by_given = {p.primary_given: p for p in graph.people()}
-    otto, Sterbweiderich = people_by_given["Otto"], people_by_given["Sterbweiderich"]
-
-    rel_types = {
-        rel.type for rel in graph.relationships()
-        if {rel.person_a, rel.person_b} == {otto.id, Sterbweiderich.id}
-    }
-    assert rel_types == {"parent-child"}
+    people = list(graph.people())
+    otto = next(p for p in people if p.primary_given == "Otto")
+    Sterbweiderichs = [p for p in people if p.primary_given == "Sterbweiderich" and p.primary_surname == "Weber"]
+    # The father and his same-named son are now correctly kept as two
+    # distinct people (identity_suffix, disambiguated by birth year),
+    # rather than one node that looks like both Otto's parent and his
+    # sibling -- so there's no contradiction left to tie-break at all.
+    assert len(Sterbweiderichs) == 2, "father and son named Sterbweiderich must be kept as distinct people"
+    father = next(p for p in Sterbweiderichs if p.birth_year == "1 Jan 1870")
+    brother = next(p for p in Sterbweiderichs if p.birth_year == "1 Jan 1902")
+    assert any("kept distinct" in note for note in brother.notes)
 
     families = graph.families()
-    assert len(families) == 1, "Otto must land in the same family group as his parents, not a fragment"
-    assert graph.get_person(families[0].husb_id).primary_given == "Sterbweiderich"
+    assert len(families) == 1, "Otto and his brother must land in one family group, not fragments"
+    fam = families[0]
+    assert graph.get_person(fam.husb_id).id == father.id
+    assert set(fam.child_ids) == {otto.id, brother.id}
     assert otto.id in families[0].child_ids

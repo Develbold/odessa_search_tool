@@ -91,7 +91,9 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 fact_given, fact_surname = split_full_name(pf.raw_name)
                 if not fact_given or not fact_surname:
                     continue
-                fact_person = graph.get_or_create_person(fact_given, fact_surname, variant_table, depth + 1)
+                fact_person = graph.get_or_create_person(
+                    fact_given, fact_surname, variant_table, depth + 1, identity_suffix=pf.identity_suffix,
+                )
                 graph.merge_person_attrs(
                     fact_person.id,
                     birth_year=pf.birth_year,
@@ -126,11 +128,17 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     continue
                 parent_key = person_identity_key(parent_given, parent_surname, variant_table)
                 child_key = person_identity_key(child_given, child_surname, variant_table)
-                if (parent_key.given, parent_key.surname) == (child_key.given, child_key.surname):
-                    continue  # guard against a degenerate same-name parent/child pair
 
                 parent_person = graph.get_or_create_person(parent_given, parent_surname, variant_table, depth + 1)
-                child_person = graph.get_or_create_person(child_given, child_surname, variant_table, depth + 1)
+                # child_identity_suffix (set when this child shares a name
+                # with the husband/wife/a grandparent in this same sheet)
+                # keeps them a distinct Person here even though parent_person
+                # was just looked up under the identical (given, surname).
+                child_person = graph.get_or_create_person(
+                    child_given, child_surname, variant_table, depth + 1, identity_suffix=pcf.child_identity_suffix,
+                )
+                if parent_person.id == child_person.id:
+                    continue  # guard against a genuinely degenerate same-identity parent/child pair
 
                 violation = sanity.check_parent_child(parent_person, child_person)
                 if violation is None:

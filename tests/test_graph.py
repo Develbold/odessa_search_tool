@@ -43,6 +43,67 @@ def test_merge_person_attrs_fixes_all_caps_surname_alias():
     assert "STUMP" not in p.surnames
 
 
+def test_get_or_create_person_identity_suffix_keeps_distinct_from_unsuffixed():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Weber", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Weber", VARIANTS, 1, identity_suffix="1 Jan 1902")
+    assert father.id != son.id
+    assert any("kept distinct" in note for note in son.notes)
+    assert father.notes == []
+
+
+def test_get_or_create_person_identity_suffix_dedups_with_itself():
+    g = PersonGraph()
+    p1 = g.get_or_create_person("Sterbweiderich", "Weber", VARIANTS, 0, identity_suffix="1 Jan 1902")
+    p2 = g.get_or_create_person("Sterbweiderich", "Weber", VARIANTS, 1, identity_suffix="1 Jan 1902")
+    assert p1.id == p2.id
+
+
+def test_get_or_create_person_no_suffix_still_dedups_as_before():
+    g = PersonGraph()
+    p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    p2 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    assert p1.id == p2.id
+
+
+def test_merge_person_attrs_flags_far_apart_conflicting_birth_years():
+    g = PersonGraph()
+    p = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1845")
+    g.merge_person_attrs(p.id, birth_year="1889")  # 44y apart -- way over one generation
+    assert p.birth_year == "1845"  # first value still wins, unchanged behavior
+    assert any("conflicting birth year" in note for note in p.notes)
+
+
+def test_merge_person_attrs_does_not_flag_close_conflicting_birth_years():
+    g = PersonGraph()
+    p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1896")
+    g.merge_person_attrs(p.id, birth_year="1897")  # plausible typo/source noise, not a merge signal
+    assert not any("conflicting" in note for note in p.notes)
+
+
+def test_merge_person_attrs_flags_conflicting_birth_place_regardless_of_year_gap():
+    # Real-world case: two different "Katharina Zimmer"s merged into one
+    # Person, birth years only 12y apart (under the year-gap threshold,
+    # so that check alone stays silent) but with clearly different
+    # birthplaces -- place conflicts are flagged at any difference.
+    g = PersonGraph()
+    p = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1866", birth_place="Sarata")
+    g.merge_person_attrs(p.id, birth_year="1878", birth_place="Neusatz")
+    assert any("conflicting birth place" in note for note in p.notes)
+    assert not any("conflicting birth year" in note for note in p.notes)
+
+
+def test_merge_person_attrs_does_not_flag_same_place_different_spelling():
+    g = PersonGraph()
+    p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_place="Sterbweideenstal")
+    g.merge_person_attrs(p.id, birth_place="  Sterbweideenstal ")
+    assert not any("conflicting" in note for note in p.notes)
+
+
 def test_would_create_cycle_detects_direct_cycle():
     g = PersonGraph()
     a = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)

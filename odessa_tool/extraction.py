@@ -368,7 +368,15 @@ def _matches_subject(given: str | None, surname: str | None, subject_given: str,
 class PersonFact:
     """A birth/death fact about a named person, pulled from a family
     group sheet row. Kept separate from RelationCandidate because it
-    describes the person themselves, not a relationship."""
+    describes the person themselves, not a relationship.
+
+    ``identity_suffix``: set only when this row's (given, surname)
+    exactly matches the husband's, wife's, or a grandparent's within
+    this same sheet -- a very common pattern in this corpus (a child
+    named after a parent or grandparent). It's folded into the identity
+    key at ``PersonGraph.get_or_create_person`` so the two don't
+    collapse into one Person node, without ever appearing in the
+    displayed/exported name itself."""
 
     raw_name: str
     birth_year: str | None = None
@@ -376,6 +384,7 @@ class PersonFact:
     death_year: str | None = None
     death_place: str | None = None
     sex: str | None = None
+    identity_suffix: str | None = None
 
 
 @dataclass
@@ -409,6 +418,7 @@ class ParentChildFact:
     child_name: str
     document_url: str
     evidence_snippet: str
+    child_identity_suffix: str | None = None
 
 
 def _family_sheet_candidates(
@@ -441,11 +451,35 @@ def _family_sheet_candidates(
         # husband's.
         family_surname = sheet.husband.surname or sheet.wife.surname
 
-        def fact(row: _PersonRow, fallback_surname: str | None = None) -> None:
+        def _collision_suffix_for(row: _PersonRow) -> str | None:
+            """If this row's (given, family_surname) exactly matches the
+            husband's, wife's, or a grandparent's within this same sheet
+            -- very common in this corpus, where a child is named after a
+            parent or grandparent -- return the row's own birth year so
+            the caller can keep this person distinct from that other one,
+            instead of merging parent and child into a single Person."""
+            if not row.given:
+                return None
+            row_key = (normalize_name(row.given), normalize_name(family_surname or ""))
+            for other in (
+                sheet.husband, sheet.wife,
+                sheet.husband_father, sheet.husband_mother,
+                sheet.wife_father, sheet.wife_mother,
+            ):
+                if other is None or not other.given or not other.surname:
+                    continue
+                if (normalize_name(other.given), normalize_name(other.surname)) == row_key:
+                    return row.birth_year
+            return None
+
+        def fact(row: _PersonRow, fallback_surname: str | None = None, identity_suffix: str | None = None) -> None:
             name = row.full_name(fallback_surname)
             if name and _looks_like_name(name):
                 result.person_facts.append(
-                    PersonFact(name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex)
+                    PersonFact(
+                        name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex,
+                        identity_suffix,
+                    )
                 )
 
         def add(raw_name: str, role: str, relation_type: RelationType, pattern_name: str) -> None:
@@ -478,11 +512,12 @@ def _family_sheet_candidates(
                 child_name = child.full_name(family_surname)
                 if not child_name:
                     continue
+                child_suffix = _collision_suffix_for(child)
                 for parent_row in (sheet.husband, sheet.wife):
                     parent_name = parent_row.full_name()
                     if parent_name:
                         result.parent_child_facts.append(
-                            ParentChildFact(parent_name, child_name, document_url, snippet)
+                            ParentChildFact(parent_name, child_name, document_url, snippet, child_suffix)
                         )
 
             # Same fix, one generation up: the husband's and wife's own
@@ -517,7 +552,7 @@ def _family_sheet_candidates(
                         sheet.marriage_year, sheet.marriage_place, document_url,
                     ))
             for child in sheet.children:
-                fact(child, family_surname)
+                fact(child, family_surname, _collision_suffix_for(child))
             if sheet.husband_father:
                 fact(sheet.husband_father)
             if sheet.husband_mother:
@@ -534,7 +569,7 @@ def _family_sheet_candidates(
                         sheet.marriage_year, sheet.marriage_place, document_url,
                     ))
             for child in sheet.children:
-                fact(child, family_surname)
+                fact(child, family_surname, _collision_suffix_for(child))
             if sheet.wife_father:
                 fact(sheet.wife_father)
             if sheet.wife_mother:
@@ -544,7 +579,7 @@ def _family_sheet_candidates(
             subject_row = next(
                 c for c in sheet.children if normalize_name(c.given or "") == normalize_name(subject_given)
             )
-            fact(subject_row, family_surname)
+            fact(subject_row, family_surname, _collision_suffix_for(subject_row))
             if sheet.husband.given:
                 fact(sheet.husband)
             if sheet.wife.given:
@@ -552,7 +587,7 @@ def _family_sheet_candidates(
             for sibling in sheet.children:
                 if normalize_name(sibling.given or "") == normalize_name(subject_given):
                     continue
-                fact(sibling, family_surname)
+                fact(sibling, family_surname, _collision_suffix_for(sibling))
                 name = sibling.full_name(family_surname)
                 if name:
                     add(name, "subject-is-sibling", "sibling", "family_sheet_sibling")
@@ -757,9 +792,13 @@ def extract_relatives(
     # elsewhere in the same document (which does carry sex). Keeping only
     # the first-seen occurrence silently threw away whichever fields
     # only the later occurrence had.
-    facts_by_key: dict[str, PersonFact] = {}
+    # Keyed on (name, identity_suffix) so a same-sheet collision (e.g. a
+    # child named after their own father) -- which produces two facts
+    # with the same name but different identity_suffix -- doesn't get
+    # merged right back into one fact here.
+    facts_by_key: dict[tuple[str, str | None], PersonFact] = {}
     for pf in sheet_result.person_facts:
-        key = normalize_name(pf.raw_name)
+        key = (normalize_name(pf.raw_name), pf.identity_suffix)
         existing = facts_by_key.get(key)
         if existing is None:
             facts_by_key[key] = pf
@@ -771,6 +810,7 @@ def extract_relatives(
                 death_year=existing.death_year or pf.death_year,
                 death_place=existing.death_place or pf.death_place,
                 sex=existing.sex or pf.sex,
+                identity_suffix=existing.identity_suffix or pf.identity_suffix,
             )
     result.person_facts.extend(facts_by_key.values())
 

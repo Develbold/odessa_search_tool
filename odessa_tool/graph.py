@@ -10,12 +10,71 @@ all data" deliverable, distinct from the (confidence-gated) GEDCOM file.
 
 from __future__ import annotations
 
+import re
+
 import networkx as nx
 
 from .models import Evidence, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
-from .normalization import VariantTable, normalize_display_casing, person_identity_key
+from .normalization import VariantTable, normalize_display_casing, normalize_name, person_identity_key
 
 MAX_PARENTS_PER_CHILD = 2
+
+# A conservative single generation: two birth/death years attributed to
+# the same Person more than this far apart are more likely two different
+# same-named people than a typo or Julian/Gregorian calendar drift.
+CONFLICTING_YEAR_GAP_THRESHOLD = 18
+
+_YEAR_RE = re.compile(r"(\d{3,4})")
+
+
+def _extract_year(text: str | None) -> int | None:
+    if not text:
+        return None
+    m = _YEAR_RE.search(text)
+    return int(m.group(1)) if m else None
+
+
+_CONFLICT_FIELD_LABELS = {
+    "birth_year": "birth year",
+    "death_year": "death year",
+    "birth_place": "birth place",
+    "death_place": "death place",
+}
+
+
+def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
+    """A second, different value for a field that's already set usually
+    just means one source had less detail than another (e.g. "1902" vs
+    "20 Oct 1902") -- but sometimes it means this Person node is actually
+    two different same-named people whose facts got merged. Returns a
+    note describing the conflict when it looks like the latter, or None
+    when it doesn't look worth flagging.
+
+    Years: only flagged when they're further apart than a plausible
+    typo/calendar-drift margin (CONFLICTING_YEAR_GAP_THRESHOLD) -- two
+    close-but-different years are common source noise, not a merge
+    signal. Places: flagged whenever they differ at all after name
+    normalization, since (unlike years) there's no natural "drift"
+    between two genuinely-the-same place names, so any real difference
+    is a more reliable signal here than for years."""
+    label = _CONFLICT_FIELD_LABELS.get(field_name)
+    if label is None:
+        return None
+    if field_name in ("birth_year", "death_year"):
+        existing_year, new_year = _extract_year(existing), _extract_year(new)
+        if existing_year is None or new_year is None:
+            return None
+        if abs(existing_year - new_year) <= CONFLICTING_YEAR_GAP_THRESHOLD:
+            return None
+    elif field_name in ("birth_place", "death_place"):
+        if normalize_name(existing) == normalize_name(new):
+            return None  # same place, different spelling/punctuation
+    else:
+        return None
+    return (
+        f"Possible distinct person merged: conflicting {label} {existing!r} vs {new!r} "
+        "-- likely two different same-named people."
+    )
 
 # Roles where the *captured* name is the parent and the subject is the child.
 _SUBJECT_IS_CHILD_ROLES = {"subject-is-child", "father-is-object", "mother-is-object"}
@@ -73,7 +132,8 @@ class PersonGraph:
         return pid
 
     def get_or_create_person(
-        self, given: str, surname: str, variant_table: VariantTable, depth: int
+        self, given: str, surname: str, variant_table: VariantTable, depth: int,
+        identity_suffix: str | None = None,
     ) -> Person:
         # ODESSA source text sometimes writes a name in ALL CAPS for
         # emphasis (e.g. a surname in narrative prose); undo that here,
@@ -84,7 +144,12 @@ class PersonGraph:
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
-        index_key = (key.given, key.surname)
+        # identity_suffix (typically a birth year) is folded into the
+        # dedup key only when the caller explicitly supplies one -- e.g.
+        # a child named after their own parent/grandparent within one
+        # family sheet -- to keep the two apart. It never appears in any
+        # displayed/exported name, only here as an index disambiguator.
+        index_key = (key.given, key.surname, identity_suffix)
 
         existing_id = self._identity_index.get(index_key)
         if existing_id:
@@ -102,6 +167,11 @@ class PersonGraph:
             surnames={surname},
             depth_discovered=depth,
         )
+        if identity_suffix:
+            person.notes.append(
+                "Identity kept distinct from a same-named parent/grandparent in the same source "
+                "sheet, using their own recorded birth year -- verify this split is correct."
+            )
         self._people[person.id] = person
         self._identity_index[index_key] = person.id
         self.g.add_node(person.id)
@@ -129,8 +199,22 @@ class PersonGraph:
                 if s:
                     person.surnames.add(normalize_display_casing(s))
         for field_name, value in scalar_attrs.items():
-            if value and not getattr(person, field_name, None):
+            if not value:
+                continue
+            existing = getattr(person, field_name, None)
+            if not existing:
                 setattr(person, field_name, value)
+                continue
+            if value == existing:
+                continue
+            # A second, different value for a field that's already set is
+            # silently discarded (first-seen wins, as before) *unless* it
+            # looks enough like a genuinely different person's fact to be
+            # worth a human's attention -- this never changes which value
+            # is kept or splits the Person, it only leaves a trail.
+            conflict_note = _describe_conflict(field_name, existing, value)
+            if conflict_note and conflict_note not in person.notes:
+                person.notes.append(conflict_note)
 
     def record_marriage(
         self, person_a_id: str, person_b_id: str, year: str | None, place: str | None
