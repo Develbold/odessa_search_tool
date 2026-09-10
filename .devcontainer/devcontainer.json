@@ -7,7 +7,6 @@
       "version": "22"
     }
   },
-
   "postCreateCommand": "npm install -g @anthropic-ai/claude-code",
 
   "customizations": {
@@ -25,7 +24,6 @@
         "wayou.vscode-todo-highlight",
         "pkief.material-icon-theme"
       ],
-      "mounts": ["source=claude-config,target=/home/hans/.claude,type=volume"],
       "settings": {
         "editor.formatOnSave": true,
         "editor.defaultFormatter": "esbenp.prettier-vscode",
