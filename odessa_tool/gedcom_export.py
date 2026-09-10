@@ -78,12 +78,43 @@ def _add_text(lines: list[str], level: int, tag: str, text: str) -> None:
                 lines.append(f"{level + 1} CONC {chunk}")
 
 
-def _format_provenance(rel: Relationship) -> str:
+def _format_provenance(rel: Relationship, relation_phrase: str) -> str:
+    """One relationship's evidence, headed by ``relation_phrase`` saying
+    *who* it was with.
+
+    Naming the other person is not decoration. The rest of the heading --
+    type, confidence, pattern -- plus the source URL and the quoted
+    snippet are all properties of the *document*, so every candidate the
+    same pattern pulls off the same family sheet renders identically
+    without it. A mother of four then carried the same anonymous sentence
+    four times, with nothing to say which child each was about."""
     return (
-        f"[{rel.type}, confidence {rel.confidence:.2f}, pattern "
+        f"[{relation_phrase}, confidence {rel.confidence:.2f}, pattern "
         f"{rel.evidence.pattern_name}] source: {rel.evidence.document_url} "
         f"-- \"{rel.evidence.snippet_text}\""
     )
+
+
+def _pair_phrase(graph: PersonGraph, rel: Relationship) -> str:
+    """How a relationship reads with neither participant privileged --
+    for a FAM note, which belongs to the family rather than to a person."""
+    person_a = graph.get_person(rel.person_a).display_name()
+    person_b = graph.get_person(rel.person_b).display_name()
+    if rel.type == "parent-child":
+        return f"parent-child, {person_a} is the parent of {person_b}"
+    return f"{rel.type}, {person_a} and {person_b}"
+
+
+def _side_phrase(graph: PersonGraph, rel: Relationship, from_person_id: str) -> str:
+    """How a relationship reads from one participant's side, naming the
+    other -- for a note attached to that participant's INDI record."""
+    other_id = rel.person_b if rel.person_a == from_person_id else rel.person_a
+    other = graph.get_person(other_id).display_name()
+    if rel.type == "parent-child":
+        role = "parent of" if rel.person_a == from_person_id else "child of"
+    else:
+        role = f"{rel.type} of"
+    return f"{rel.type}, this person is the {role} {other}"
 
 
 def write_gedcom(
@@ -142,7 +173,12 @@ def write_gedcom(
     indi_extra_notes: dict[str, list[str]] = {}
 
     def note_on_indi(person_id: str, text: str) -> None:
-        indi_extra_notes.setdefault(person_id, []).append(text)
+        # Appended only once, matching how PersonGraph.merge_person_attrs
+        # already treats Person.notes: two edges for one pair that differ
+        # only in direction are one piece of evidence, not two.
+        notes = indi_extra_notes.setdefault(person_id, [])
+        if text not in notes:
+            notes.append(text)
 
     for rel in graph.relationships():
         fam_id = None
@@ -152,11 +188,15 @@ def write_gedcom(
             fam_id = parent_child_fam_of.get((rel.person_a, rel.person_b))
 
         if fam_id is not None and rel.confidence >= min_confidence_for_structural_fam:
-            fam_notes[fam_id].append(_format_provenance(rel))
+            note = _format_provenance(rel, _pair_phrase(graph, rel))
+            if note not in fam_notes[fam_id]:
+                fam_notes[fam_id].append(note)
         else:
-            note = f"Unverified/unstructured relationship candidate: {_format_provenance(rel)}"
-            note_on_indi(rel.person_a, note)
-            note_on_indi(rel.person_b, note)
+            for person_id in (rel.person_a, rel.person_b):
+                note_on_indi(person_id, (
+                    "Unverified/unstructured relationship candidate: "
+                    + _format_provenance(rel, _side_phrase(graph, rel, person_id))
+                ))
 
     lines: list[str] = []
 
