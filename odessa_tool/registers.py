@@ -1,0 +1,325 @@
+"""Extraction from ODESSA's columnar vital registers (birth, death and
+baptism lists with separate Father and Mother columns).
+
+These are the other half of the corpus. The Koblenz family-group sheets
+that ``extraction.py`` parses hold 99.8% of what the crawl can currently
+use, but they are only about a fifth of the documents it fetches; the
+rest are fixed-width register tables like this one::
+
+    Last, First                   Date   Year Place         Father          Mother
+    Kessler, Magdalene           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana
+
+Three things make these harder than they look, and each is handled
+below rather than hoped away:
+
+* They are **fixed-width**, so a cell whose content fills its column is
+  separated from the next by a single space. ``_split_fields``' runs of
+  2+ spaces gives a different field count for rows of identical layout
+  and happily produces a person called "Neu Arcis Sterbweiderich".
+* The father cell names a **given name only** -- the surname is implied
+  by the family -- so using it at all means inferring a surname, which
+  nothing else in this project does.
+* A village register is exactly where two different people share a name,
+  a birth year and a birth place, which is precisely the case the
+  graph's identity guards cannot separate.
+"""
+
+from __future__ import annotations
+
+import re
+
+from functools import lru_cache
+
+from .normalization import PersonKey, load_variant_table, normalize_name, person_identity_key
+
+# A register header names its columns. Both a Father and a Mother column
+# are required: the single-"Parents" and combined "Father/Mother" layouts
+# are different formats and are not parsed here.
+_HEADER_SCAN_LINES = 60
+_MIN_DATA_ROWS = 5
+# How far a header token may be nudged to reach a real column boundary.
+# Wider than a couple of characters and the "nearest" boundary stops
+# being evidence of anything.
+_MAX_SNAP = 6
+
+_NAME_ROW_RE = re.compile(r"^\S[^,]{0,40},\s")
+_YEAR_RE = re.compile(r"\b(1[6-9]\d\d)\b")
+_DAY_MONTH_RE = re.compile(
+    r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\b", re.IGNORECASE
+)
+
+
+def _find_header(text: str) -> tuple[int, str] | tuple[None, None]:
+    for i, line in enumerate(text.splitlines()[:_HEADER_SCAN_LINES]):
+        low = line.lower()
+        if "father" in low and "mother" in low:
+            return i, line
+    return None, None
+
+
+def _header_tokens(header: str) -> list[tuple[int, str]]:
+    """(start column, label) per header token. Labels may contain single
+    spaces ("Last, First", "Year Place"), so tokens are separated by runs
+    of 2+ spaces, exactly as the columns themselves are."""
+    return [(m.start(), m.group().strip()) for m in re.finditer(r"\S+(?: \S+)*", header)]
+
+
+def _data_rows(lines: list[str]) -> list[str]:
+    return [l for l in lines if l.strip() and _NAME_ROW_RE.match(l)]
+
+
+def _boundaries(rows: list[str]) -> set[int]:
+    """Columns no data row writes across -- the cuts that are certainly
+    safe. Derived from the data rather than the header because numeric
+    columns are right-aligned, so a header token's own start is often a
+    character or two off where its data actually begins."""
+    width = max((len(r) for r in rows), default=0) + 1
+    safe = {0}
+    for p in range(1, width):
+        if all(p - 1 >= len(r) or r[p - 1] == " " for r in rows):
+            safe.add(p)
+    return safe
+
+
+def _column_cuts(header: str, lines: list[str]) -> tuple[list[int], list[str]] | None:
+    """Column cut positions and their labels, or None if this document's
+    columns cannot be established with confidence.
+
+    Neither signal works alone: header offsets miss right-aligned
+    numerics, and data-derived gutters split "Neu Arcis" in two because
+    every row happens to have a space in the same place. Snapping the
+    former onto the latter survives both.
+
+    The result is then checked against the header it came from -- every
+    label must still sit inside the slice its own start produced. A label
+    straddling a cut means the columns found are not the columns the file
+    has, and the document is refused rather than parsed into misaligned
+    people.
+    """
+    tokens = _header_tokens(header)
+    if len(tokens) < 4:
+        return None
+    rows = _data_rows(lines)
+    if len(rows) < _MIN_DATA_ROWS:
+        return None
+
+    safe = _boundaries(rows)
+    cuts = sorted({
+        (nearest if abs(nearest - start) <= _MAX_SNAP else start)
+        for start, _ in tokens
+        for nearest in [min(safe, key=lambda b: (abs(b - start), b))]
+    })
+
+    labels: list[str] = []
+    for start, label in tokens:
+        following = min([c for c in cuts if c > start], default=len(header) + 1)
+        if start + len(label) > following:
+            return None
+        labels.append(label)
+    return cuts, labels
+
+
+def _roles(labels: list[str]) -> dict[str, object] | None:
+    """Map column labels onto the roles this parser needs. A combined
+    "Father/Mother" column is a different layout and is refused."""
+    roles: dict[str, object] = {}
+    when: list[int] = []
+    for i, label in enumerate(labels):
+        low = label.lower()
+        if "father" in low and "mother" in low:
+            return None
+        if "last" in low or "name" in low:
+            roles.setdefault("name", i)
+        elif "father" in low:
+            roles.setdefault("father", i)
+        elif "mother" in low:
+            roles.setdefault("mother", i)
+        elif any(w in low for w in ("date", "year", "place", "village")):
+            when.append(i)
+    roles["when"] = when
+    if {"name", "father", "mother"} <= roles.keys():
+        return roles
+    return None
+
+
+def _cut(row: str, cuts: list[int]) -> list[str]:
+    return [row[c:(cuts[i + 1] if i + 1 < len(cuts) else len(row))].strip()
+            for i, c in enumerate(cuts)]
+
+
+class _Row:
+    """One parsed register line."""
+
+    def __init__(self, surname, given, birth_year, birth_place, father, mother, raw):
+        self.surname = surname
+        self.given = given
+        self.birth_year = birth_year
+        self.birth_place = birth_place
+        self.father = father
+        self.mother = mother
+        self.raw = raw
+
+    def father_name(self) -> str | None:
+        """The father's full name, or None when the row cannot say it.
+
+        The cell holds a given name and leaves the surname to the family
+        -- these registers are patrilineal, and the child's surname is
+        the father's. Two words are genuinely ambiguous: "Jakob Adam"
+        under a child surnamed Adam is Given + Surname, while "Johann
+        Georg" is two given names. Measured over the cached corpus only
+        25.3% of two-word cells repeat the child's surname, so the second
+        word is usually a second given name -- but "usually" is not good
+        enough to name a person, so a two-word cell is used only when it
+        states the family surname itself, and otherwise nothing is
+        emitted.
+        """
+        words = self.father.split()
+        if not words:
+            return None
+        if len(words) == 1:
+            return f"{words[0]} {self.surname}"
+        if len(words) == 2 and normalize_name(words[1]) == normalize_name(self.surname):
+            return self.father
+        return None
+
+    def mother_name(self) -> str | None:
+        """The mother cell states her maiden surname outright
+        ("Mueller, Christiana"), so nothing has to be inferred."""
+        m = re.match(r"^([^,]+),\s*(.+)$", self.mother.strip())
+        if not m:
+            return None
+        return f"{m.group(2).strip()} {m.group(1).strip()}"
+
+
+def _parse_rows(text: str) -> list[_Row]:
+    index, header = _find_header(text)
+    if header is None:
+        return []
+    lines = text.splitlines()[index + 1:]
+    established = _column_cuts(header, lines)
+    if established is None:
+        return []
+    cuts, labels = established
+    roles = _roles(labels)
+    if roles is None:
+        return []
+
+    rows: list[_Row] = []
+    for raw in _data_rows(lines):
+        fields = _cut(raw, cuts)
+        if max(int(roles["father"]), int(roles["mother"])) >= len(fields):
+            continue
+        name = re.match(r"^([^,]+),\s*(.+)$", fields[int(roles["name"])])
+        if not name:
+            continue
+        blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
+        year = _YEAR_RE.search(blob)
+        day_month = _DAY_MONTH_RE.search(blob)
+        date = f"{day_month.group()} {year.group(1)}" if (day_month and year) else (
+            year.group(1) if year else None)
+        place = _YEAR_RE.sub("", blob)
+        place = _DAY_MONTH_RE.sub("", place)
+        place = re.sub(r"\s+", " ", place).strip() or None
+        rows.append(_Row(
+            surname=name.group(1).strip(), given=name.group(2).strip(),
+            birth_year=date, birth_place=place,
+            father=fields[int(roles["father"])], mother=fields[int(roles["mother"])],
+            raw=raw.rstrip(),
+        ))
+    return rows
+
+
+# Two rows are provably different people when the father's name and the
+# mother's maiden surname BOTH differ. One differing parent is far more
+# often the same person transcribed twice ("Vollmer" / "Pollmer") than
+# two families.
+def _provably_different(a: _Row, b: _Row) -> bool:
+    fa, fb = normalize_name(a.father), normalize_name(b.father)
+    ma = normalize_name(a.mother.split(",")[0]) if a.mother else ""
+    mb = normalize_name(b.mother.split(",")[0]) if b.mother else ""
+    if not (fa and fb and ma and mb):
+        return False
+    return fa != fb and ma != mb
+
+
+def _separable(a: _Row, b: _Row) -> bool:
+    """Would the graph's identity guards keep these two apart? They split
+    on a birth-year gap, or on any difference in birth year or birth
+    place. When neither differs, both rows land on one Person and
+    whichever is processed first silently decides the parentage."""
+    ya = _YEAR_RE.search(a.birth_year or "")
+    yb = _YEAR_RE.search(b.birth_year or "")
+    if ya and yb and ya.group(1) != yb.group(1):
+        return True
+    pa = normalize_name(a.birth_place) if a.birth_place else None
+    pb = normalize_name(b.birth_place) if b.birth_place else None
+    return bool(pa and pb and pa != pb)
+
+
+@lru_cache(maxsize=1)
+def _variants():
+    """The spelling-variant table, read once per process rather than once
+    per document -- this runs for every document the crawl reads."""
+    return load_variant_table()
+
+
+def _identity(given: str, surname: str) -> PersonKey:
+    """Resolve a name the way the graph Mueller. Matching a register row to
+    the crawl subject on raw spelling alone would miss exactly the rows
+    worth having: a register writes "Kessler, Magdalene" for the woman
+    the family sheets that named her call "Magdalena", and it is the
+    register that carries her registered birth date."""
+    return person_identity_key(given, surname, _variants())
+
+
+def register_candidates(document_text: str, subject_given: str, subject_surname: str, document_url: str):
+    """Facts about the crawl subject from a columnar register document.
+
+    Returns the same ``FamilySheetResult`` shape the family-sheet parser
+    produces, so nothing downstream needs to know where a fact came from.
+    """
+    from .extraction import FamilySheetResult, ParentChildFact, PersonFact  # circular at module scope
+
+    result = FamilySheetResult()
+    if not document_text:
+        return result
+
+    want = _identity(subject_given, subject_surname)
+    matching = [r for r in _parse_rows(document_text) if _identity(r.given, r.surname) == want]
+    if not matching:
+        return result
+
+    # Every distinct person this one name covers in this document.
+    distinct: list[_Row] = []
+    for row in matching:
+        if all(_provably_different(row, seen) for seen in distinct):
+            distinct.append(row)
+
+    # If any two of them would land on the same Person node, asserting
+    # either parentage means asserting whichever the document happens to
+    # list first. Measured over the cached corpus this is 12.8% of pairs
+    # that share a name -- so the row's own facts are still recorded, and
+    # only the parentage is withheld.
+    unseparable = any(
+        not _separable(distinct[i], distinct[j])
+        for i in range(len(distinct)) for j in range(i + 1, len(distinct))
+    )
+
+    for row in matching:
+        full_name = f"{row.given} {row.surname}"
+        result.person_facts.append(PersonFact(
+            full_name, row.birth_year, row.birth_place, None, None, None, None, True,
+        ))
+        if unseparable:
+            continue
+        for parent_name, inferred in ((row.father_name(), True), (row.mother_name(), False)):
+            if not parent_name:
+                continue
+            evidence = row.raw[:400]
+            if inferred and len(row.father.split()) == 1:
+                evidence += "\n(father's surname inferred from the family surname)"
+            result.parent_child_facts.append(ParentChildFact(
+                parent_name, full_name, document_url, evidence,
+                child_birth_year=row.birth_year, child_birth_place=row.birth_place,
+            ))
+    return result

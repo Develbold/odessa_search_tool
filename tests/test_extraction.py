@@ -410,3 +410,26 @@ def test_extract_relatives_keeps_an_abbreviated_place_that_reads_like_a_remark()
     konrath = next(pf for pf in result.person_facts if pf.raw_name == "Konrath Woltdammmann")
     assert christina.birth_year == "1803" and christina.birth_place == "b. Warsaw"
     assert konrath.birth_year == "10 Mar 1800" and konrath.birth_place == "M. Neustadt"
+
+
+def test_extract_relatives_reads_a_columnar_register_document():
+    # Registers are fixed-width tables, not Koblenz family sheets, and
+    # they are the bulk of what the crawl fetches. extract_relatives has
+    # to reach them too, or they stay invisible to the crawl.
+    doc = (
+        "Neu Arcis Birth Records, 1900-1920 (R. Farndkuhle)\n"
+        "\n"
+        "Last, First                   Date   Year Place         Father          Mother               Film/It   Pge\n"
+        "Kessler, Lydia               20 Oct 1902 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
+        "Kessler, Magdalene           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
+        "Kessler, Pauline             25 Oct 1907 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
+        "Hirsch, Jakob                 28 Dec 1859 Neu Arcis     Johann Georg    Brenner, Eva         1766532/1 109\n"
+        "Abermann, Jakob                7 May 1833 Neu Arcis     Jakob           Ahlgrund, Justine        1766532/1 8\n"
+        "Mueller, Christiana              23 Jun 1879 Neu Arcis     Peter                                1766533/1 14\n"
+    )
+    result = extract_relatives(doc, "Magdalene", "Kessler", _URL)
+    magdalene = next(pf for pf in result.person_facts if pf.raw_name == "Magdalene Kessler")
+    assert magdalene.birth_year == "18 Jan 1906"
+    assert magdalene.birth_place == "Neu Arcis"
+    parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Kessler"}
+    assert parents == {"Sterbweiderich Kessler", "Christiana Mueller"}

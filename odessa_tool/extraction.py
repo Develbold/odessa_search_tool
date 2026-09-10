@@ -952,4 +952,16 @@ def extract_relatives(
     result.marriages.extend(sheet_result.marriages)
     result.parent_child_facts.extend(sheet_result.parent_child_facts)
 
+    # Columnar vital registers -- birth/death/baptism lists with their own
+    # Father and Mother columns. A different shape entirely from the
+    # family sheets above (fixed-width columns rather than labelled rows),
+    # and the bulk of what the crawl fetches, so it is parsed separately
+    # and folded in here. Imported at call time because registers.py needs
+    # the fact types declared above.
+    from .registers import register_candidates
+
+    register_result = register_candidates(document_text, subject_given, subject_surname, document_url)
+    result.person_facts.extend(register_result.person_facts)
+    result.parent_child_facts.extend(register_result.parent_child_facts)
+
     return result
