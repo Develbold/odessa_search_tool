@@ -170,10 +170,10 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             # document is very likely about a different same-named
             # individual, so those candidates are skipped for this visit
             # rather than attached to the wrong node. (parent_child_facts
-            # and marriages below are unaffected -- both already resolve
-            # every name independently via resolve_identity_suffix, never
-            # relying on `person` itself, so they're not vulnerable to this
-            # the same way.)
+            # and marriages below are unaffected -- both carry their own
+            # per-side birth data and resolve every name independently
+            # via resolve_identity_suffix, never relying on `person`
+            # itself, so they're not vulnerable to this the same way.)
             subject_relationship_conflict: str | None = None
             subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
             if subject_fact is not None:
@@ -307,18 +307,51 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     if depth + 1 <= config.max_depth and key_identity not in visited_identities:
                         queue.append((key_given, key_surname, depth + 1))
 
-            # Indexed by normalized identity pair so the spouse candidates
-            # below can look up a marriage year/place before linking.
-            marriage_by_pair: dict[frozenset[tuple[str, str]], MarriageFact] = {}
+            # Husband x wife marriages pulled off a family sheet, handled
+            # here -- before the relatives loop below -- so the spouse
+            # candidates there can look up the marriage year/place of the
+            # couple they actually belong to. Indexed by resolved Person
+            # id pair, not by name pair: two same-named couples in one
+            # document (e.g. a grandson married to a woman with his
+            # grandmother's name) would otherwise share one index entry
+            # and get each other's marriage year checked against their
+            # own birth dates.
+            marriage_by_pair: dict[frozenset[str], MarriageFact] = {}
             for mf in extraction.marriages:
                 a_given, a_surname = split_full_name(mf.spouse_a)
                 b_given, b_surname = split_full_name(mf.spouse_b)
                 if not (a_given and a_surname and b_given and b_surname):
                     continue
-                a_key = person_identity_key(a_given, a_surname, variant_table)
-                b_key = person_identity_key(b_given, b_surname, variant_table)
-                pair = frozenset({(a_key.given, a_key.surname), (b_key.given, b_key.surname)})
-                marriage_by_pair[pair] = mf
+                # Both spouses carry their own birth data (extraction.py),
+                # so each is resolved independently -- the same way the
+                # parent_child_facts loop above resolves its two sides --
+                # rather than falling back on the default identity for
+                # the name, which after a split is somebody else.
+                person_a = graph.get_or_create_person(
+                    a_given, a_surname, variant_table, depth + 1,
+                    identity_suffix=graph.resolve_identity_suffix(
+                        a_given, a_surname, variant_table, mf.spouse_a_birth_year, mf.spouse_a_birth_place,
+                    ),
+                )
+                person_b = graph.get_or_create_person(
+                    b_given, b_surname, variant_table, depth + 1,
+                    identity_suffix=graph.resolve_identity_suffix(
+                        b_given, b_surname, variant_table, mf.spouse_b_birth_year, mf.spouse_b_birth_place,
+                    ),
+                )
+                marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
+
+                violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
+                if violation is not None:
+                    logger.warning(
+                        "[depth %d] Not recording marriage %s x %s: %s",
+                        depth, person_a.display_name(), person_b.display_name(), violation.reason,
+                    )
+                    note = f"Marriage to {{}} not recorded: {violation.reason}"
+                    graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
+                    graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
+                    continue
+                graph.record_marriage(person_a.id, person_b.id, mf.marriage_year, mf.marriage_place)
 
             for candidate in ([] if subject_relationship_conflict else extraction.relatives):
                 rel_given, rel_surname = split_full_name(candidate.raw_name)
@@ -354,8 +387,7 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 elif candidate.relation_type == "sibling":
                     violation = sanity.check_siblings(person, relative)
                 elif candidate.relation_type == "spouse":
-                    pair = frozenset({identity, (rel_key.given, rel_key.surname)})
-                    mf = marriage_by_pair.get(pair)
+                    mf = marriage_by_pair.get(frozenset({person.id, relative.id}))
                     violation = sanity.check_marriage(person, relative, mf.marriage_year) if mf else None
                 else:
                     violation = None
@@ -389,25 +421,6 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 rel_identity = (rel_key.given, rel_key.surname)
                 if depth + 1 <= config.max_depth and rel_identity not in visited_identities:
                     queue.append((rel_given, rel_surname, depth + 1))
-
-            for mf in extraction.marriages:
-                a_given, a_surname = split_full_name(mf.spouse_a)
-                b_given, b_surname = split_full_name(mf.spouse_b)
-                if not (a_given and a_surname and b_given and b_surname):
-                    continue
-                person_a = graph.get_or_create_person(a_given, a_surname, variant_table, depth + 1)
-                person_b = graph.get_or_create_person(b_given, b_surname, variant_table, depth + 1)
-                violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
-                if violation is not None:
-                    logger.warning(
-                        "[depth %d] Not recording marriage %s x %s: %s",
-                        depth, person_a.display_name(), person_b.display_name(), violation.reason,
-                    )
-                    note = f"Marriage to {{}} not recorded: {violation.reason}"
-                    graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
-                    graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
-                    continue
-                graph.record_marriage(person_a.id, person_b.id, mf.marriage_year, mf.marriage_place)
 
         if budget_exhausted:
             break

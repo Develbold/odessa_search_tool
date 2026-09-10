@@ -411,6 +411,15 @@ class MarriageFact:
     marriage_year: str | None
     marriage_place: str | None
     document_url: str
+    # Each spouse's own birth data, for the same reason ParentChildFact
+    # below carries it: the crawl can then resolve each side to the
+    # person this sheet is actually about, instead of to whichever
+    # identity happens to be the default one under that name once two
+    # same-named people have been split apart.
+    spouse_a_birth_year: str | None = None
+    spouse_a_birth_place: str | None = None
+    spouse_b_birth_year: str | None = None
+    spouse_b_birth_place: str | None = None
 
 
 @dataclass
@@ -598,6 +607,8 @@ def _family_sheet_candidates(
             if husband_name and wife_name and (sheet.marriage_year or sheet.marriage_place):
                 result.marriages.append(MarriageFact(
                     husband_name, wife_name, sheet.marriage_year, sheet.marriage_place, document_url,
+                    spouse_a_birth_year=sheet.husband.birth_year, spouse_a_birth_place=sheet.husband.birth_place,
+                    spouse_b_birth_year=sheet.wife.birth_year, spouse_b_birth_place=sheet.wife.birth_place,
                 ))
 
         if is_husband:
