@@ -136,6 +136,14 @@ def test_run_crawl_links_family_found_via_a_subject_named_only_as_grandparent(mo
         assert bernhard.id in parents
         assert rosina.id in parents
 
+    # This sheet is only reached via Katharina's grandparent row -- its own
+    # husband/wife/children are never independently visited as the crawl
+    # subject -- so their death dates (parsed off the "d." remark on their
+    # row) must still make it into the graph via this document, not just
+    # their birth data (which parent_child_facts would carry regardless).
+    emil = _one("Emil", "Rehberg")
+    assert emil.death_year == "3 Aug 1928"
+
     # Both same-named "Adele Rehberg"s (Gottlieb & Lydia's, and Bernhard
     # & Rosina's -- an unrelated coincidence, only 2 years apart in birth
     # year) must end up as two distinct people, each linked to their own
@@ -159,6 +167,7 @@ def test_run_crawl_links_family_found_via_a_subject_named_only_as_grandparent(mo
         if rel.type == "parent-child" and rel.person_b == bernhards_adele.id
     }
     assert bernhards_adele_parents == {bernhard.id, rosina.id}
+    assert bernhards_adele.death_year == "23 Dec 1934"
 
     # Rosina's own parents, named only as father:/mother: rows on this
     # same sheet, must be linked too.

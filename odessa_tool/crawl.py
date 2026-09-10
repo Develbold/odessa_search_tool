@@ -93,6 +93,26 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             # Birth/death facts are merged first so the plausibility checks
             # below have both people's vital dates available, whichever
             # document originally supplied them.
+            #
+            # Some of these facts describe a child who also appears in this
+            # same document's parent_child_facts (every family-sheet child
+            # gets both). Index parent_child_facts by child name so that
+            # case can be resolved the same parent-conflict-aware way the
+            # parent_child_facts loop below does -- plain resolve_identity_
+            # suffix's birth-year/place tolerance alone isn't enough to
+            # catch two different same-named children (from unrelated
+            # families) born close enough together, and without this a
+            # fact like a death date would silently attach to the *wrong*
+            # one once the parent_child_facts loop does split them.
+            children_parents: dict[tuple[str, str], list[tuple[str, str, str | None, str | None]]] = {}
+            for pcf in extraction.parent_child_facts:
+                c_given, c_surname = split_full_name(pcf.child_name)
+                p_given, p_surname = split_full_name(pcf.parent_name)
+                if c_given and c_surname and p_given and p_surname:
+                    children_parents.setdefault((c_given, c_surname), []).append(
+                        (p_given, p_surname, pcf.parent_birth_year, pcf.parent_birth_place)
+                    )
+
             for pf in extraction.person_facts:
                 fact_given, fact_surname = split_full_name(pf.raw_name)
                 if not fact_given or not fact_surname:
@@ -106,6 +126,21 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
                     fact_given, fact_surname, variant_table, pf.birth_year, pf.birth_place,
                 )
+                if not identity_suffix:
+                    for parent_given, parent_surname, parent_birth_year, parent_birth_place in children_parents.get(
+                        (fact_given, fact_surname), []
+                    ):
+                        parent_person = graph.get_or_create_person(
+                            parent_given, parent_surname, variant_table, depth + 1,
+                            identity_suffix=graph.resolve_identity_suffix(
+                                parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                            ),
+                        )
+                        identity_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
+                            fact_given, fact_surname, variant_table, parent_person.id, pf.birth_year, pf.birth_place,
+                        )
+                        if identity_suffix:
+                            break
                 fact_person = graph.get_or_create_person(
                     fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
                 )

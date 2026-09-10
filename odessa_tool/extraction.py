@@ -675,6 +675,20 @@ def _family_sheet_candidates(
                             spouse.full_name(), "subject-is-spouse", "spouse", "family_sheet_grandparent_spouse",
                             birth_year=spouse.birth_year, birth_place=spouse.birth_place,
                         )
+                    # The husband's, wife's, and children's own birth/death
+                    # facts (e.g. a child who died in infancy) aren't
+                    # reachable any other way when this sheet is only
+                    # relevant via its grandparent row: the parent_child_facts
+                    # emitted above (for all four match types) carry only
+                    # birth data, and this document may never be
+                    # independently reached via its own husband/wife/child as
+                    # the crawl subject.
+                    if sheet.husband.given:
+                        fact(sheet.husband)
+                    if sheet.wife.given:
+                        fact(sheet.wife)
+                    for child in sheet.children:
+                        fact(child, family_surname, _collision_suffix_for(child))
                     break
 
     return result
