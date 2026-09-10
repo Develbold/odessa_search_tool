@@ -23,7 +23,16 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
     form_config = discover_form(session, logger)
 
     visited_identities: set[tuple[str, str]] = set()
-    visited_documents: set[str] = set()
+    # Full text of every document fetched so far, keyed by URL. Family-
+    # sheet extraction is subject-relative -- _family_sheet_candidates
+    # only emits from sheets where the *current* subject is the husband,
+    # wife, a child or a grandparent -- so one multi-family Koblenz file
+    # yields entirely different families depending on who is being
+    # searched. A document therefore has to be re-read for every subject
+    # whose search turns it up, rather than being consumed by whichever
+    # one reaches it first. Holding the text means those re-reads cost no
+    # request, no delay and no budget slot.
+    document_texts: dict[str, str] = {}
     queue: deque[tuple[str, str, int]] = deque([(config.given_name, config.surname, 0)])
 
     root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
@@ -64,24 +73,24 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             graph.merge_person_attrs(person.id, sources=[hit.document_url])
 
             text = hit.snippet
-            if (
-                config.fetch_full_documents
-                and hit.document_url
-                and hit.document_url not in visited_documents
-                and docs_fetched_for_person < config.max_docs_per_person
-            ):
-                try:
-                    doc_text = fetch_document(session, hit.document_url, logger)
-                except RequestBudgetExceeded:
-                    logger.warning(
-                        "[depth %d] Request budget exhausted while fetching documents for %s; finishing "
-                        "this person's remaining documents before stopping.", depth, person.display_name(),
-                    )
-                    session.allow_over_budget = True
-                    budget_exhausted = True
-                    doc_text = fetch_document(session, hit.document_url, logger)
-                visited_documents.add(hit.document_url)
-                docs_fetched_for_person += 1
+            if config.fetch_full_documents and hit.document_url:
+                doc_text = document_texts.get(hit.document_url)
+                # Only a document nobody has fetched yet costs anything,
+                # so only that case counts against the per-person cap.
+                if doc_text is None and docs_fetched_for_person < config.max_docs_per_person:
+                    try:
+                        doc_text = fetch_document(session, hit.document_url, logger)
+                    except RequestBudgetExceeded:
+                        logger.warning(
+                            "[depth %d] Request budget exhausted while fetching documents for %s; finishing "
+                            "this person's remaining documents before stopping.", depth, person.display_name(),
+                        )
+                        session.allow_over_budget = True
+                        budget_exhausted = True
+                        doc_text = fetch_document(session, hit.document_url, logger)
+                    docs_fetched_for_person += 1
+                    if doc_text:
+                        document_texts[hit.document_url] = doc_text
                 if doc_text:
                     text = doc_text
 
