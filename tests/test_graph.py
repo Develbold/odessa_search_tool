@@ -233,6 +233,63 @@ def test_merge_person_attrs_does_not_flag_same_place_different_spelling():
     assert not any("conflicting" in note for note in p.notes)
 
 
+def test_merge_person_attrs_flags_two_sources_disagreeing_on_the_day():
+    # Real case from the Kessler crawl: Sterbweideent.txt records the same
+    # woman twice -- as a child on her father's sheet ("1 Jan 1906") and
+    # as the wife on her husband's sheet ("18 Jan 1908"). The year gap is
+    # inside the typo/drift tolerance, so the year-only conflict check
+    # stays silent and the second date used to vanish without a trace.
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1906")
+    g.merge_person_attrs(p.id, birth_year="18 Jan 1908")
+    assert p.birth_year == "1 Jan 1906"  # first value still wins
+    note = next(n for n in p.notes if "disagree" in n)
+    assert "1 Jan 1906" in note and "18 Jan 1908" in note
+
+
+def test_merge_person_attrs_flags_a_day_disagreement_within_one_year():
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1906")
+    g.merge_person_attrs(p.id, birth_year="18 Jan 1906")
+    assert any("disagree" in n for n in p.notes)
+
+
+def test_merge_person_attrs_upgrades_to_the_more_precise_date():
+    # "1902" and "20 Oct 1902" don't contradict each other -- one source
+    # simply carried less detail. Keeping the vaguer value just because
+    # it happened to arrive first loses real information.
+    g = PersonGraph()
+    p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1902")
+    g.merge_person_attrs(p.id, birth_year="20 Oct 1902")
+    assert p.birth_year == "20 Oct 1902"
+    assert not any("disagree" in n for n in p.notes)
+
+
+def test_merge_person_attrs_keeps_the_precise_date_when_the_vaguer_one_is_second():
+    g = PersonGraph()
+    p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="20 Oct 1902")
+    g.merge_person_attrs(p.id, birth_year="1902")
+    assert p.birth_year == "20 Oct 1902"
+    assert not any("disagree" in n for n in p.notes)
+
+
+def test_a_day_level_disagreement_does_not_split_the_person():
+    # The note above is for a human to read -- it must NOT feed the
+    # identity split. Two sheets disagreeing by 17 days about one woman
+    # are a transcription discrepancy, not evidence of two women.
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1906", birth_place="Neu Arzis")
+    assert g.resolve_identity_suffix(
+        "Magdalena", "Kessler", VARIANTS, "18 Jan 1908", "Neu Arzis"
+    ) is None
+    assert g.subject_visit_conflict(p.id, "18 Jan 1908", "Neu Arzis") is None
+
+
 def test_would_create_cycle_detects_direct_cycle():
     g = PersonGraph()
     a = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)

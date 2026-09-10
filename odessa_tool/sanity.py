@@ -47,7 +47,7 @@ _DATE_FIELD_RE = re.compile(r"^(?:(?P<day>\d{1,2})\s+)?(?:(?P<month>[A-Za-z]+)\.
 
 
 @dataclass(frozen=True)
-class _PartialDate:
+class PartialDate:
     year: int
     month: int | None = None
     day: int | None = None
@@ -60,7 +60,7 @@ class _PartialDate:
         return self.year * 365 + ((self.month or 7) - 1) * 30 + (self.day or 15)
 
 
-def _parse_date(raw: str | None) -> _PartialDate | None:
+def parse_date(raw: str | None) -> PartialDate | None:
     if not raw:
         return None
     m = _DATE_FIELD_RE.match(raw.strip())
@@ -72,7 +72,7 @@ def _parse_date(raw: str | None) -> _PartialDate | None:
         month = _MONTH_NUMBERS.get(token) or _MONTH_NUMBERS.get(token[:3])
         if month is None:
             return None
-    return _PartialDate(
+    return PartialDate(
         year=int(m.group("year")),
         month=month,
         day=int(m.group("day")) if m.group("day") else None,
@@ -88,8 +88,8 @@ def check_lifespan(person: Person) -> SanityViolation | None:
     """A person's own birth/death should be internally consistent.
     There's no relationship to unlink here -- callers should attach this
     as a note on the person rather than skip anything."""
-    birth = _parse_date(person.birth_year)
-    death = _parse_date(person.death_year)
+    birth = parse_date(person.birth_year)
+    death = parse_date(person.death_year)
     if not birth or not death:
         return None
     if death.year < birth.year:
@@ -117,8 +117,8 @@ def _max_parent_child_gap_years(parent: Person) -> int:
 
 
 def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
-    parent_birth = _parse_date(parent.birth_year)
-    child_birth = _parse_date(child.birth_year)
+    parent_birth = parse_date(parent.birth_year)
+    child_birth = parse_date(child.birth_year)
     if parent_birth and child_birth:
         gap_years = child_birth.year - parent_birth.year
         if gap_years < MIN_PARENT_CHILD_GAP_YEARS:
@@ -135,7 +135,7 @@ def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
                 "own was merged into the wrong same-named identity"
             )
 
-    parent_death = _parse_date(parent.death_year)
+    parent_death = parse_date(parent.death_year)
     if parent_death and child_birth:
         gap_years = child_birth.year - parent_death.year
         if gap_years > MAX_POSTHUMOUS_BIRTH_YEARS:
@@ -147,8 +147,8 @@ def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
 
 
 def check_siblings(sibling_a: Person, sibling_b: Person) -> SanityViolation | None:
-    date_a = _parse_date(sibling_a.birth_year)
-    date_b = _parse_date(sibling_b.birth_year)
+    date_a = parse_date(sibling_a.birth_year)
+    date_b = parse_date(sibling_b.birth_year)
     if not date_a or not date_b:
         return None
     if date_a.month is None or date_a.day is None or date_b.month is None or date_b.day is None:
@@ -162,17 +162,17 @@ def check_siblings(sibling_a: Person, sibling_b: Person) -> SanityViolation | No
 
 
 def check_marriage(spouse_a: Person, spouse_b: Person, marriage_year: str | None) -> SanityViolation | None:
-    marriage = _parse_date(marriage_year)
+    marriage = parse_date(marriage_year)
     if marriage is None:
         return None
     for spouse in (spouse_a, spouse_b):
-        birth = _parse_date(spouse.birth_year)
+        birth = parse_date(spouse.birth_year)
         if birth and marriage.year - birth.year < MIN_MARRIAGE_AGE_YEARS:
             return SanityViolation(
                 f"{spouse.display_name()} would have been {marriage.year - birth.year} years old at "
                 f"marriage (min plausible: {MIN_MARRIAGE_AGE_YEARS})"
             )
-        death = _parse_date(spouse.death_year)
+        death = parse_date(spouse.death_year)
         if death and marriage.year > death.year:
             return SanityViolation(
                 f"marriage year {marriage.year} is after {spouse.display_name()}'s death year {death.year}"

@@ -16,6 +16,7 @@ import networkx as nx
 
 from .models import Evidence, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
 from .normalization import VariantTable, normalize_display_casing, normalize_name, person_identity_key
+from .sanity import parse_date
 
 MAX_PARENTS_PER_CHILD = 2
 
@@ -75,6 +76,73 @@ def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
         f"Possible distinct person merged: conflicting {label} {existing!r} vs {new!r} "
         "-- likely two different same-named people."
     )
+
+# Fields holding a date, where two values can differ in *precision*
+# ("1902" vs "20 Oct 1902") rather than in substance.
+_DATE_FIELDS = frozenset({"birth_year", "death_year"})
+
+
+def _date_components_agree(a, b, components) -> bool:
+    """Do two parsed dates agree everywhere they overlap? A component
+    only one of them states is not a disagreement -- it is missing
+    detail, which is the normal case across sources of different
+    resolution."""
+    return all(
+        x is None or y is None or x == y
+        for x, y in ((getattr(a, c), getattr(b, c)) for c in components)
+    )
+
+
+def _date_refines(existing: str, new: str) -> bool:
+    """Is ``new`` the same date as ``existing``, only stated more
+    precisely? Sources routinely carry one birth at different
+    resolutions -- a parish register gives the full day, a compilation
+    index gives the bare year -- and keeping whichever happened to
+    arrive first discards real detail for no reason. A refinement
+    agrees on every component both dates state, and states more of them."""
+    a, b = parse_date(existing), parse_date(new)
+    if a is None or b is None:
+        return False
+
+    def stated(d) -> int:
+        return sum(c is not None for c in (d.year, d.month, d.day))
+
+    if stated(b) <= stated(a):
+        return False
+    return _date_components_agree(a, b, ("year", "month", "day"))
+
+
+def _describe_date_disagreement(field_name: str, existing: str, new: str) -> str | None:
+    """Two sources giving genuinely different dates for one person --
+    differing on the day or the month, not merely on how much detail
+    they state.
+
+    Deliberately kept apart from _describe_conflict. That function
+    answers "are these two different people?", and its answer splits
+    identities. A day-level difference must never do that: one woman
+    recorded as born "1 Jan 1906" as a child on her father's family
+    sheet and "18 Jan 1908" as the wife on her husband's is a
+    transcription discrepancy between two sheets, not two women. This
+    answers the far weaker question "should a human be told these
+    disagree?", and only ever produces a note.
+
+    The year alone deliberately does not fire this: two close-but-
+    different years are ordinary source noise (see
+    CONFLICTING_YEAR_GAP_THRESHOLD), and years far enough apart to mean
+    something are already caught by _describe_conflict."""
+    label = _CONFLICT_FIELD_LABELS.get(field_name)
+    if label is None:
+        return None
+    a, b = parse_date(existing), parse_date(new)
+    if a is None or b is None:
+        return None
+    if _date_components_agree(a, b, ("month", "day")):
+        return None
+    return (
+        f"Sources disagree on {label}: {existing!r} vs {new!r} -- keeping the first. "
+        "Verify against the source documents."
+    )
+
 
 # Roles where the *captured* name is the parent and the subject is the child.
 _SUBJECT_IS_CHILD_ROLES = {"subject-is-child", "father-is-object", "mother-is-object"}
@@ -333,12 +401,19 @@ class PersonGraph:
                 continue
             if value == existing:
                 continue
+            if field_name in _DATE_FIELDS and _date_refines(existing, value):
+                setattr(person, field_name, value)  # same date, stated more precisely
+                continue
             # A second, different value for a field that's already set is
             # silently discarded (first-seen wins, as before) *unless* it
-            # looks enough like a genuinely different person's fact to be
-            # worth a human's attention -- this never changes which value
-            # is kept or splits the Person, it only leaves a trail.
+            # looks enough like a genuinely different person's fact, or
+            # like two sources contradicting each other about this one
+            # person, to be worth a human's attention -- neither case
+            # changes which value is kept or splits the Person, they only
+            # leave a trail.
             conflict_note = _describe_conflict(field_name, existing, value)
+            if conflict_note is None and field_name in _DATE_FIELDS:
+                conflict_note = _describe_date_disagreement(field_name, existing, value)
             if conflict_note and conflict_note not in person.notes:
                 person.notes.append(conflict_note)
 
