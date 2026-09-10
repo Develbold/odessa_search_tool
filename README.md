@@ -91,6 +91,7 @@ Key options:
 | `--max-depth` | How many relative-hops to follow (default 2) |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to 42 requests over it, see above |
 | `--delay` | Minimum seconds between requests (default 2.5) |
+| `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
@@ -127,8 +128,14 @@ depth 0. For each person popped off the queue:
    `"<surname> <given>"` are searched, in every one of the site's 16 data
    categories, and the (deduplicated) results merged.
 2. **Fetch the full document** behind each hit (unless `--no-fetch-documents`
-   is set), up to `max_docs_per_person` per person -- the short search
-   snippet alone is often truncated mid-relative.
+   is set), up to `--max-docs-per-person` newly-fetched documents per
+   person -- the short search snippet alone is often truncated
+   mid-relative. A document fetched earlier in the run is kept in memory
+   and re-read for each later person who turns it up, costing no request
+   and no budget slot: relative extraction is *subject-relative* (below),
+   so one multi-family document yields entirely different families
+   depending on who is being searched, and mining it for only the first
+   person who found it would silently drop the rest.
 3. **Every HTTP response is cached to disk** (`--cache-dir`, keyed on
    method + URL + params/body). A cache hit costs neither a slot in
    `--max-requests` nor the `--delay` wait, so re-running the same query

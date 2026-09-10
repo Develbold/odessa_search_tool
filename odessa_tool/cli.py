@@ -25,6 +25,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-depth", type=int, default=2, help="How many relative-hops to follow (default 2)")
     parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 42 requests more")
     parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
+    parser.add_argument(
+        "--max-docs-per-person", type=int, default=10,
+        help="How many not-yet-fetched documents to open per person (default 10). A document already "
+             "fetched for someone else is re-read for free and doesn't count against this",
+    )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
     parser.add_argument("--contact", required=True, help="Contact info to identify yourself in the User-Agent (e.g. an email address)")
@@ -52,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         max_depth=args.max_depth,
         max_requests=args.max_requests,
         request_delay_seconds=args.delay,
+        max_docs_per_person=args.max_docs_per_person,
         village_filter=args.village_filter,
         output_dir=args.output_dir,
         contact=args.contact,
