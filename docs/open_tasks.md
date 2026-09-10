@@ -4,30 +4,7 @@ Findings from the analysis pass that were deliberately left open, with
 enough context to pick each up cold. Closed findings are not listed here
 -- they are in `git log`.
 
-## 1. Koblenz and the registers spell places differently
-
-The two source families have different house styles, and birth place is
-an identity discriminator (`_describe_conflict` flags any difference
-after normalisation), so the same person splits into two nodes when the
-crawl sees both:
-
-    koblenz          Arzis   15,777      Arcis      163
-    register/other   Arcis   18,384      Arzis    7,009
-
-`Magdalena Kessler` ends up as two people -- `1 Jan 1906 Neu Arzis`
-from the Koblenz sheet and `18 Jan 1906 Neu Arcis` from the birth
-register -- so the register still cannot corroborate the Koblenz date,
-which was the whole point of parsing it.
-
-A duplicate is the failure mode this project prefers over a wrong merge,
-so nothing is corrupt. But cross-source corroboration stays blocked until
-places can be matched across spellings. `name_variants.json` has
-`surname_groups` and `given_name_groups` and no equivalent for places;
-adding `place_groups` mirrors an existing, deliberate mechanism. Deciding
-which places to list is the actual work, and it is a judgement call about
-real villages, not a code change.
-
-## 2. Only one register format is parsed
+## 1. Only one register format is parsed
 
 `odessa_tool/registers.py` handles REG-FM (separate Father and Mother
 columns) and refuses everything else. Still unparsed, per
@@ -38,7 +15,7 @@ Mother, the column splitter refuses 5 outright and a further 9 are
 dropped because their father column does not hold names -- those 14 are
 the cheapest next increment, since the format is already understood.
 
-## 3. Numbered spouse labels break the whole sheet
+## 2. Numbered spouse labels break the whole sheet
 
 `_FAMILY_SHEET_LABEL_RE` matches `wife:` but not `wife 1:` / `wife 2:`,
 which the Koblenz sheets use for a remarriage. 2,913 such rows appear in
@@ -65,7 +42,7 @@ which children belong to which marriage. Getting that wrong would invent
 parent-child edges rather than merely miss them, so this needs a design
 decision before a regex change.
 
-## 4. The parent/child gap check still misses its own target case
+## 3. The parent/child gap check still misses its own target case
 
 `MAX_MOTHER_CHILD_GAP_YEARS = 52` was chosen to catch a skipped
 generation, but a grandmother recorded as the mother at the low end of
@@ -74,7 +51,7 @@ young -- still passes. Tightening below ~50 would start rejecting genuine
 late motherhood, which is well attested in these records. Left as a
 partial mitigation. Worth revisiting only if a real case turns up.
 
-## 5. The request budget is still exceeded
+## 4. The request budget is still exceeded
 
 Documented rather than fixed, by decision. When the budget runs out
 mid-person the crawl restarts that person's whole search from the first

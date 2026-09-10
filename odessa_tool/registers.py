@@ -30,7 +30,13 @@ import re
 
 from functools import lru_cache
 
-from .normalization import PersonKey, load_variant_table, normalize_name, person_identity_key
+from .normalization import (
+    PersonKey,
+    load_variant_table,
+    normalize_name,
+    normalize_place,
+    person_identity_key,
+)
 
 # A register header names its columns. Both a Father and a Mother column
 # are required: the single-"Parents" and combined "Father/Mother" layouts
@@ -251,8 +257,8 @@ def _separable(a: _Row, b: _Row) -> bool:
     yb = _YEAR_RE.search(b.birth_year or "")
     if ya and yb and ya.group(1) != yb.group(1):
         return True
-    pa = normalize_name(a.birth_place) if a.birth_place else None
-    pb = normalize_name(b.birth_place) if b.birth_place else None
+    pa = normalize_place(a.birth_place) if a.birth_place else None
+    pb = normalize_place(b.birth_place) if b.birth_place else None
     return bool(pa and pb and pa != pb)
 
 

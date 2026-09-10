@@ -233,6 +233,59 @@ def test_merge_person_attrs_does_not_flag_same_place_different_spelling():
     assert not any("conflicting" in note for note in p.notes)
 
 
+def test_merge_person_attrs_does_not_flag_a_curated_place_spelling_variant():
+    # The whole point of the place groups: "Arzis" (Koblenz house style)
+    # and "Arcis" (register house style) are one village, so seeing both
+    # is not evidence of two same-named women.
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_place="Neu Arzis")
+    g.merge_person_attrs(p.id, birth_place="Neu Arcis")
+    assert not any("conflicting" in note for note in p.notes)
+
+
+def test_merge_person_attrs_notes_which_place_spellings_were_merged():
+    # Treating two spellings as one village is a judgement made from a
+    # curated list, and only the first spelling survives in the export --
+    # so the discarded one has to stay visible to a human reviewer.
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_place="Neu Arzis")
+    g.merge_person_attrs(p.id, birth_place="Neu Arcis")
+    assert p.birth_place == "Neu Arzis"
+    assert any(
+        "birth place" in note and "Neu Arzis" in note and "Neu Arcis" in note
+        for note in p.notes
+    )
+
+
+def test_merge_person_attrs_does_not_note_a_pure_whitespace_place_difference():
+    # A note per stray space would drown the real ones.
+    g = PersonGraph()
+    p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_place="Sterbweideenstal")
+    g.merge_person_attrs(p.id, birth_place="  Sterbweideenstal ")
+    assert p.notes == []
+
+
+def test_subject_visit_conflict_ignores_a_place_spelling_variant():
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1906", birth_place="Neu Arzis")
+    assert g.subject_visit_conflict(p.id, "18 Jan 1906", "Neu Arcis") is None
+
+
+def test_a_place_spelling_variant_does_not_split_the_person():
+    # The bug the place groups exist for: the register could not corroborate the
+    # Koblenz date because the spelling difference alone forced a split.
+    g = PersonGraph()
+    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1906", birth_place="Neu Arzis")
+    assert g.resolve_identity_suffix(
+        "Magdalena", "Kessler", VARIANTS, "18 Jan 1906", "Neu Arcis"
+    ) is None
+
+
 def test_merge_person_attrs_flags_two_sources_disagreeing_on_the_day():
     # Real case from the Kessler crawl: Sterbweideent.txt records the same
     # woman twice -- as a child on her father's sheet ("1 Jan 1906") and

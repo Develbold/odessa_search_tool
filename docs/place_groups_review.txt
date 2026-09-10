@@ -1,12 +1,14 @@
-# Place-spelling groups -- for review.
+# Place-spelling groups -- reviewed and applied.
 #
-# Approved groups become `place_groups` in odessa_tool/data/name_variants.json,
-# the same curated, no-fuzzy-matching mechanism surname_groups and
-# given_name_groups already use. NOTHING HERE IS APPLIED until you say so.
+# Approved and applied: these groups are `place_groups` in
+# odessa_tool/data/name_variants.json, the same curated, no-fuzzy-matching
+# mechanism surname_groups and given_name_groups already use. This file is the
+# reviewable source they were built from; test_place_groups_match_the_reviewed_list
+# fails if the two drift apart.
 #
 # Why: birth place is an identity discriminator, so one person splits into two
 # nodes when the Koblenz sheets and the registers spell her village differently
-# (Arzis vs Arcis). See docs/open_tasks.md section 1.
+# (Arzis vs Arcis).
 #
 # HOW TO EDIT
 #   one group per line, comma-separated; the FIRST name is canonical

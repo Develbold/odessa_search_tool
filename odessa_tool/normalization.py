@@ -14,6 +14,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 
@@ -72,12 +73,16 @@ def _flatten_groups(groups: list[list[str]]) -> dict[str, str]:
 class VariantTable:
     surname_map: dict[str, str]
     given_name_map: dict[str, str]
+    place_map: dict[str, str]
 
     def resolve_surname(self, normalized: str) -> str:
         return self.surname_map.get(normalized, normalized)
 
     def resolve_given(self, normalized: str) -> str:
         return self.given_name_map.get(normalized, normalized)
+
+    def resolve_place(self, normalized: str) -> str:
+        return self.place_map.get(normalized, normalized)
 
 
 def load_variant_table(path: Path | None = None) -> VariantTable:
@@ -87,7 +92,28 @@ def load_variant_table(path: Path | None = None) -> VariantTable:
     return VariantTable(
         surname_map=_flatten_groups(data.get("surname_groups", [])),
         given_name_map=_flatten_groups(data.get("given_name_groups", [])),
+        place_map=_flatten_groups(data.get("place_groups", [])),
     )
+
+
+@lru_cache(maxsize=1)
+def _default_variant_table() -> VariantTable:
+    return load_variant_table()
+
+
+def normalize_place(raw: str) -> str:
+    """Normalize a place name and resolve it through the curated
+    place-spelling groups, so two house styles for one village compare
+    equal.
+
+    Takes no table argument, unlike person_identity_key: the two source
+    families spell places differently as a matter of editorial
+    convention, not per-family, so there is nothing a caller could
+    usefully vary. Only the shipped table is consulted -- and, like the
+    name groups, it is a hand-reviewed list, never a similarity measure,
+    because Alt Arcis and Neu Arcis are two villages one character
+    apart."""
+    return _default_variant_table().resolve_place(normalize_name(raw))
 
 
 @dataclass(frozen=True)

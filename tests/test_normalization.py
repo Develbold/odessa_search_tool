@@ -1,7 +1,12 @@
+import json
+from importlib import resources
+from pathlib import Path
+
 from odessa_tool.normalization import (
     load_variant_table,
     normalize_display_casing,
     normalize_name,
+    normalize_place,
     person_identity_key,
 )
 
@@ -40,6 +45,24 @@ def test_variant_table_does_not_merge_unrelated_people():
     assert karl_stumpp != peter_stumpp
 
 
+def test_normalize_place_merges_known_place_spellings():
+    # The Koblenz sheets write "Arzis", the registers "Arcis" -- the same
+    # Bessarabian village, and the reason one person split into two nodes.
+    assert normalize_place("Neu Arzis") == normalize_place("Neu Arcis")
+    assert normalize_place("Kloestitz") == normalize_place("Klostitz")
+
+
+def test_normalize_place_keeps_different_villages_apart():
+    # A differing Alt/Neu qualifier is a different village however close
+    # the spelling -- these groups are curated for exactly this reason.
+    assert normalize_place("Neu Arcis") != normalize_place("Alt Arcis")
+    assert normalize_place("Freudental") != normalize_place("Sterbweideenstal")
+
+
+def test_normalize_place_falls_back_to_plain_normalization():
+    assert normalize_place("  Sarata ") == normalize_name("Sarata")
+
+
 def test_normalize_display_casing_fixes_all_caps_word():
     assert normalize_display_casing("GROSSMANN") == "Woltstiftmann"
     assert normalize_display_casing("Vennweide") == "Vennweide"
@@ -65,3 +88,42 @@ def test_normalize_display_casing_leaves_single_letter_alone():
 
 def test_normalize_display_casing_empty():
     assert normalize_display_casing("") == ""
+
+
+def _reviewed_place_groups() -> list[list[str]]:
+    """The groups as a human reviews them: one per line, comma-separated,
+    canonical first, '#' starting a comment."""
+    path = Path(__file__).resolve().parent.parent / "docs" / "place_groups_review.txt"
+    groups = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        groups.append([n.strip() for n in line.split(",") if n.strip()])
+    return groups
+
+
+def test_place_groups_match_the_reviewed_list():
+    # The JSON is the machine's copy; docs/place_groups_review.txt is the
+    # one a human actually reviews. A group that reaches identity matching
+    # without passing through that review is the failure this guards.
+    shipped = json.loads(
+        (resources.files("odessa_tool") / "data" / "name_variants.json").read_text(encoding="utf-8")
+    )["place_groups"]
+    assert shipped == _reviewed_place_groups()
+
+
+def test_every_place_group_is_usable():
+    for group in _reviewed_place_groups():
+        assert len(group) > 1, f"a one-name group merges nothing: {group}"
+        normalized = [normalize_name(n) for n in group]
+        assert normalized == group, f"spellings must already be normalized: {group}"
+        assert len(set(normalized)) == len(normalized), f"repeated spelling: {group}"
+
+
+def test_no_place_belongs_to_two_groups():
+    seen = {}
+    for group in _reviewed_place_groups():
+        for name in group:
+            assert name not in seen, f"{name!r} is in both {seen[name]} and {group}"
+            seen[name] = group

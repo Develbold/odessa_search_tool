@@ -15,7 +15,13 @@ import re
 import networkx as nx
 
 from .models import Evidence, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
-from .normalization import VariantTable, normalize_display_casing, normalize_name, person_identity_key
+from .normalization import (
+    VariantTable,
+    normalize_display_casing,
+    normalize_name,
+    normalize_place,
+    person_identity_key,
+)
 from .sanity import parse_date
 
 MAX_PARENTS_PER_CHILD = 2
@@ -54,10 +60,13 @@ def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
     Years: only flagged when they're further apart than a plausible
     typo/calendar-drift margin (CONFLICTING_YEAR_GAP_THRESHOLD) -- two
     close-but-different years are common source noise, not a merge
-    signal. Places: flagged whenever they differ at all after name
+    signal. Places: flagged whenever they differ at all after
     normalization, since (unlike years) there's no natural "drift"
     between two genuinely-the-same place names, so any real difference
-    is a more reliable signal here than for years."""
+    is a more reliable signal here than for years. The two source
+    families do have house styles for the same village ("Arzis" vs
+    "Arcis"), which is why the comparison goes through normalize_place's
+    curated groups rather than plain normalization."""
     label = _CONFLICT_FIELD_LABELS.get(field_name)
     if label is None:
         return None
@@ -68,7 +77,7 @@ def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
         if abs(existing_year - new_year) <= CONFLICTING_YEAR_GAP_THRESHOLD:
             return None
     elif field_name in ("birth_place", "death_place"):
-        if normalize_name(existing) == normalize_name(new):
+        if normalize_place(existing) == normalize_place(new):
             return None  # same place, different spelling/punctuation
     else:
         return None
@@ -80,6 +89,10 @@ def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
 # Fields holding a date, where two values can differ in *precision*
 # ("1902" vs "20 Oct 1902") rather than in substance.
 _DATE_FIELDS = frozenset({"birth_year", "death_year"})
+
+# Fields holding a place name, where two values can be one village under
+# two house styles ("Neu Arzis" vs "Neu Arcis") rather than two villages.
+_PLACE_FIELDS = frozenset({"birth_place", "death_place"})
 
 
 def _date_components_agree(a, b, components) -> bool:
@@ -141,6 +154,29 @@ def _describe_date_disagreement(field_name: str, existing: str, new: str) -> str
     return (
         f"Sources disagree on {label}: {existing!r} vs {new!r} -- keeping the first. "
         "Verify against the source documents."
+    )
+
+
+def _describe_place_merge(field_name: str, existing: str, new: str) -> str | None:
+    """Two spellings the curated place groups say are one village.
+
+    Only the first spelling survives into the export, and the judgement
+    that the two are the same place came from a hand-maintained list
+    rather than from the sources -- so the discarded spelling has to stay
+    visible to the human reviewer, who is the only one able to tell that
+    a group was wrong. A difference that plain normalization already
+    absorbs (case, punctuation, whitespace) is not a merge worth
+    reporting: those notes would bury the ones that mean something."""
+    label = _CONFLICT_FIELD_LABELS.get(field_name)
+    if label is None:
+        return None
+    if normalize_name(existing) == normalize_name(new):
+        return None
+    if normalize_place(existing) != normalize_place(new):
+        return None
+    return (
+        f"Place spellings merged: {label} {existing!r} and {new!r} are one place per the "
+        "curated place groups -- keeping the first."
     )
 
 
@@ -335,8 +371,8 @@ class PersonGraph:
         existing = self._people[existing_id]
         existing_year, new_year = _extract_year(existing.birth_year), _extract_year(birth_year)
         year_differs = existing_year is not None and new_year is not None and existing_year != new_year
-        existing_place = normalize_name(existing.birth_place) if existing.birth_place else None
-        new_place = normalize_name(birth_place) if birth_place else None
+        existing_place = normalize_place(existing.birth_place) if existing.birth_place else None
+        new_place = normalize_place(birth_place) if birth_place else None
         place_differs = existing_place is not None and new_place is not None and existing_place != new_place
         if not (year_differs or place_differs):
             return None
@@ -406,14 +442,16 @@ class PersonGraph:
                 continue
             # A second, different value for a field that's already set is
             # silently discarded (first-seen wins, as before) *unless* it
-            # looks enough like a genuinely different person's fact, or
-            # like two sources contradicting each other about this one
-            # person, to be worth a human's attention -- neither case
-            # changes which value is kept or splits the Person, they only
-            # leave a trail.
+            # looks enough like a genuinely different person's fact, like
+            # two sources contradicting each other about this one person,
+            # or like a place spelling this tool chose to merge, to be
+            # worth a human's attention -- none of them changes which
+            # value is kept or splits the Person, they only leave a trail.
             conflict_note = _describe_conflict(field_name, existing, value)
             if conflict_note is None and field_name in _DATE_FIELDS:
                 conflict_note = _describe_date_disagreement(field_name, existing, value)
+            if conflict_note is None and field_name in _PLACE_FIELDS:
+                conflict_note = _describe_place_merge(field_name, existing, value)
             if conflict_note and conflict_note not in person.notes:
                 person.notes.append(conflict_note)
 
