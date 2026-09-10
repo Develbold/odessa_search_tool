@@ -41,7 +41,7 @@ These are candidates for **manual, one-off live runs** you trigger yourself, e.g
 
 ```bash
 odessa-tool --given Christian --surname Fiess --contact "you@example.com" \
-  --max-depth 1 --max-requests 40 --formats gedcom graphml
+  --max-tree-search-depth 1 --max-requests 40 --formats gedcom graphml
 ```
 
 They are deliberately **not** wired into the automated test suite as additional

@@ -44,10 +44,12 @@ def _state(**overrides) -> CrawlState:
     daughter = graph.get_or_create_person("Magdalena", "Kessler", VARIANTS, 1)
     graph.add_relationship(Relationship("parent-child", root.id, daughter.id, 0.8, _evidence()))
     graph.get_or_create_person("Otto", "Weber", VARIANTS, 1)  # never linked back
+    graph.set_generation_root(root.id)
 
     state = CrawlState(
         root_name=root.display_name(),
-        max_depth=5,
+        max_tree_search_depth=5,
+        max_generations=5,
         variant_table=VARIANTS,
         session=_session(),
         graph=graph,
@@ -116,11 +118,11 @@ def test_queue_by_depth_counts_only_people_still_to_be_searched():
     assert state.pending_count() == 3
 
 
-def test_counts_separate_linked_relatives_from_everyone_found():
-    # The gap is the same-named-strangers count, and it is exactly what
-    # the _linked.ged export drops.
-    found, linked = _state().counts()
-    assert (found, linked) == (3, 2)
+def test_counts_separate_relatives_from_everyone_found():
+    # The gap is the same-named strangers: people a search turned up under
+    # a matching name that no document ever linked back to the subject.
+    found, relatives = _state().counts()
+    assert (found, relatives) == (3, 2)
 
 
 # -- rendering ---------------------------------------------------------
@@ -153,10 +155,10 @@ def test_render_marks_a_run_that_has_gone_over_budget():
     assert "over budget" in out
 
 
-def test_render_shows_found_and_linked_counts():
+def test_render_shows_found_and_relative_counts():
     out = render(_state())
     assert "3 people" in out
-    assert "2 linked to Lydia Kessler" in out
+    assert "2 relatives of Lydia Kessler" in out
 
 
 def test_render_shows_the_search_phase_with_a_bar():

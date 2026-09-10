@@ -88,7 +88,7 @@ def _run(monkeypatch):
     config = CrawlConfig(
         given_name="Gottlieb",
         surname="Rehberg",
-        max_depth=2,
+        max_tree_search_depth=2,
         max_requests=50,
         contact="test@example.invalid",
     )

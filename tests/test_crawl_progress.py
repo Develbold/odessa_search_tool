@@ -38,7 +38,7 @@ class _StubSession:
         )
 
 
-def _run(monkeypatch, state: CrawlState | None, max_depth: int = 2):
+def _run(monkeypatch, state: CrawlState | None, max_tree_search_depth: int = 2):
     def fake_discover_form(session, logger):
         return {}
 
@@ -56,7 +56,7 @@ def _run(monkeypatch, state: CrawlState | None, max_depth: int = 2):
     monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
 
     config = CrawlConfig(
-        given_name="Otto", surname="Weber", max_depth=max_depth,
+        given_name="Otto", surname="Weber", max_tree_search_depth=max_tree_search_depth,
         max_requests=100, contact="test@example.invalid",
     )
     return crawl.run_crawl(config, logging.getLogger("test_crawl_progress"), state=state)
@@ -77,7 +77,7 @@ def test_run_crawl_publishes_its_working_set(monkeypatch):
     assert state.visited is not None
     assert state.variant_table is not None
     assert state.root_name == "Otto Weber"
-    assert state.max_depth == 2
+    assert state.max_tree_search_depth == 2
     # The root id has to be the Person run_crawl actually created, or the
     # linked count would measure the wrong component.
     assert state.root_id == next(p.id for p in graph.people() if p.primary_given == "Otto")

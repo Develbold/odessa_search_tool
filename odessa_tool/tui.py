@@ -58,7 +58,8 @@ class CrawlState:
     assigned; everything else is derived on demand."""
 
     root_name: str = ""
-    max_depth: int = 0
+    max_tree_search_depth: int = 0
+    max_generations: int = 0
     variant_table: VariantTable | None = None
     session: "PoliteSession | None" = None
     graph: "PersonGraph | None" = None
@@ -110,14 +111,23 @@ class CrawlState:
         return sorted(counts.items())
 
     def counts(self) -> tuple[int, int]:
-        """(people found, people linked to the starting person). The gap
-        is the same-named strangers -- exactly what the _linked.ged
-        export leaves out."""
+        """(people found, relatives of the starting person).
+
+        A relative is someone the crawl can reach from the subject by
+        some chain of relationships and who sits no more than
+        ``max_generations`` above them -- the same bound the crawl walks
+        under. The gap between the two numbers is the same-named
+        strangers no document ever linked back.
+
+        Not the size of the subject's connected component: any chain of
+        any length counts as connected, so marriages weld the village's
+        families into one blob (89% of a real 47,979-person run), and the
+        number stops meaning anything."""
         if self.graph is None:
             return (0, 0)
         found = len(list(self.graph.people()))
-        linked = len(self.graph.connected_people(self.root_id)) if self.root_id else 0
-        return (found, linked)
+        relatives = self.graph.count_relatives(self.max_generations) if self.root_id else 0
+        return (found, relatives)
 
 
 def _bar(done: int, total: int, width: int = _BAR_WIDTH) -> str:
@@ -135,7 +145,7 @@ def _searching_line(state: CrawlState) -> str:
     if state.current is None:
         return "(starting up)"
     given, surname, depth = state.current
-    return f"{_name(given, surname)}  ·  depth {depth} / {state.max_depth}"
+    return f"{_name(given, surname)}  ·  depth {depth} / {state.max_tree_search_depth}"
 
 
 def _progress_line(state: CrawlState) -> str:
@@ -163,10 +173,10 @@ def _requests_line(state: CrawlState) -> str:
 def _found_line(state: CrawlState) -> str:
     if state.graph is None:
         return "-"
-    found, linked = state.counts()
+    found, relatives = state.counts()
     line = f"{found} people"
     if state.root_name:
-        line += f" · {linked} linked to {state.root_name}"
+        line += f" · {relatives} relatives of {state.root_name}"
     return line
 
 

@@ -35,7 +35,7 @@ def test_live_search_for_karl_stumpp(tmp_path):
     config = CrawlConfig(
         given_name="Karl",
         surname="Stumpp",
-        max_depth=0,
+        max_tree_search_depth=0,
         max_requests=20,
         contact=contact,
         output_dir=tmp_path,

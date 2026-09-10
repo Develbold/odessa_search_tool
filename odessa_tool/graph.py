@@ -11,6 +11,7 @@ all data" deliverable, distinct from the (confidence-gated) GEDCOM file.
 from __future__ import annotations
 
 import re
+from collections import deque
 
 import networkx as nx
 
@@ -25,6 +26,14 @@ from .normalization import (
 from .sanity import parse_date
 
 MAX_PARENTS_PER_CHILD = 2
+
+# How far an edge moves you between generations, walking person_a ->
+# person_b. Parent-child edges always point parent -> child (see
+# build_relationship), so following one lands a generation *younger*.
+# Spouse and sibling edges move sideways within one generation -- which
+# is why a generation cap alone does not bound a crawl: a chain of
+# marriages can run arbitrarily far without ever leaving generation 0.
+_GENERATION_DELTA: dict[str, int] = {"parent-child": -1, "spouse": 0, "sibling": 0}
 
 # A conservative single generation: two birth/death years attributed to
 # the same Person more than this far apart are more likely two different
@@ -228,6 +237,12 @@ class PersonGraph:
         # holds spouse/sibling edges that don't imply ancestry), so cycle
         # detection can run a plain reachability check on just descent.
         self._parent_child_graph = nx.DiGraph()
+        # Signed generation offset from the crawl subject, for everyone
+        # reachable from them: +1 per step towards a parent, -1 towards a
+        # child, unchanged across a spouse/sibling edge. Absent means
+        # "no relationship path back to the subject" -- an unrelated
+        # same-named person, not generation 0.
+        self._generation: dict[str, int] = {}
         self._next_id = 1
 
     def _new_id(self) -> str:
@@ -479,6 +494,70 @@ class PersonGraph:
             return False
         return nx.has_path(self._parent_child_graph, child_id, parent_id)
 
+    def set_generation_root(self, person_id: str) -> None:
+        """Anchor generation counting on the crawl subject, who is
+        generation 0 by definition. Everyone else is placed relative to
+        them as relationship edges arrive."""
+        self._assign_generation(person_id, 0)
+
+    def generation(self, person_id: str) -> int | None:
+        """This person's generation offset from the crawl subject, or
+        None if no chain of relationships reaches them."""
+        return self._generation.get(person_id)
+
+    def _generation_neighbours(self, person_id: str):
+        """(neighbour id, generation delta) for every relationship edge
+        touching ``person_id``, in both directions -- an edge is just as
+        walkable from its child end as from its parent end."""
+        for other in self.g.successors(person_id):
+            for _, data in self.g.get_edge_data(person_id, other).items():
+                yield other, _GENERATION_DELTA[data["rel"].type]
+        for other in self.g.predecessors(person_id):
+            for _, data in self.g.get_edge_data(other, person_id).items():
+                yield other, -_GENERATION_DELTA[data["rel"].type]
+
+    def _assign_generation(self, person_id: str, generation: int) -> None:
+        """Place ``person_id`` and everyone reachable from them who has
+        no generation yet.
+
+        First placement wins: this corpus contradicts itself often enough
+        (the same name used across generations) that a later path back to
+        the subject can disagree, and re-deriving on every edge would let
+        one bad link shift a whole branch. A person is therefore assigned
+        exactly once, which also keeps the total propagation work across
+        a crawl linear in the size of the graph."""
+        if person_id in self._generation:
+            return
+        self._generation[person_id] = generation
+        pending = deque([person_id])
+        while pending:
+            current = pending.popleft()
+            current_generation = self._generation[current]
+            for other, delta in self._generation_neighbours(current):
+                if other not in self._generation:
+                    self._generation[other] = current_generation + delta
+                    pending.append(other)
+
+    def count_relatives(self, max_generations: int) -> int:
+        """How many people are relatives of the crawl subject: reachable
+        from them by some chain of relationships, and no more than
+        ``max_generations`` above them. Descendants are not bounded here
+        -- that is what the tree-search depth is for.
+
+        Deliberately not ``len(connected_people(root))``, which counts
+        the whole connected component and so grows to most of the corpus
+        once marriages have welded the village's families together."""
+        return sum(1 for gen in self._generation.values() if gen <= max_generations)
+
+    def within_generation_limit(self, person_id: str, max_generations: int) -> bool:
+        """Is this person close enough to the subject to be worth
+        searching? Someone with no generation yet has no known path back
+        to the subject at all, so there is nothing to be beyond the limit
+        -- they are allowed through, and bounded by the tree-search depth
+        like everyone else."""
+        generation = self._generation.get(person_id)
+        return generation is None or generation <= max_generations
+
     def relation_types_between(self, person_a_id: str, person_b_id: str) -> set[str]:
         """Every relationship type already recorded between these two
         people, checking both edge directions -- parent-child is stored
@@ -545,6 +624,16 @@ class PersonGraph:
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
             self._parent_child_graph.add_edge(rel.person_a, rel.person_b)
+
+        # This edge may be the one that first connects either end back to
+        # the subject, in whichever direction it happens to point.
+        delta = _GENERATION_DELTA[rel.type]
+        a_generation = self._generation.get(rel.person_a)
+        b_generation = self._generation.get(rel.person_b)
+        if a_generation is not None and b_generation is None:
+            self._assign_generation(rel.person_b, a_generation + delta)
+        elif b_generation is not None and a_generation is None:
+            self._assign_generation(rel.person_a, b_generation - delta)
 
     def people(self):
         return self._people.values()

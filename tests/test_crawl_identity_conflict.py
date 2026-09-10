@@ -56,7 +56,7 @@ def test_run_crawl_keeps_unrelated_same_named_people_from_different_documents_di
     config = CrawlConfig(
         given_name="Karl",
         surname="Mueller",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )

@@ -59,8 +59,20 @@ class CrawlConfig:
     given_name: str
     surname: str
 
-    # Crawl bounds
-    max_depth: int = 2
+    # Crawl bounds. The two are independent and both are needed.
+    #
+    # max_tree_search_depth bounds *hops* -- how many relationship links
+    # the BFS follows out from the subject, whatever kind. It is what
+    # contains lateral spread: spouse and sibling links cost no
+    # generations at all, so a chain of marriages would otherwise walk
+    # the whole village without ever leaving generation 0.
+    #
+    # max_generations bounds how far *up* the crawl climbs: an ancestor
+    # more than this many generations above the subject is not searched.
+    # Descendants are deliberately not bounded by it -- following a line
+    # forward stays interesting for as long as the hop budget lasts.
+    max_tree_search_depth: int = 2
+    max_generations: int = 5
     max_requests: int = 100
     max_hits_per_category: int = 20
     max_docs_per_person: int = 10

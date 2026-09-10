@@ -47,7 +47,7 @@ def test_run_crawl_finishes_current_persons_search_before_stopping_on_budget(mon
     config = CrawlConfig(
         given_name="Otto",
         surname="Weber",
-        max_depth=2,
+        max_tree_search_depth=2,
         max_requests=1,
         contact="test@example.invalid",
     )

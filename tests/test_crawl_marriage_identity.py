@@ -63,7 +63,7 @@ def test_marriage_attaches_to_the_spouse_the_document_is_about(monkeypatch):
         CrawlConfig(
             given_name="Karl",
             surname="Mueller",
-            max_depth=1,
+            max_tree_search_depth=1,
             max_requests=50,
             contact="test@example.invalid",
         ),
@@ -114,7 +114,7 @@ def test_spouse_candidate_uses_its_own_couples_marriage_year(monkeypatch):
         CrawlConfig(
             given_name="Sterbweiderich",
             surname="Fischer",
-            max_depth=0,
+            max_tree_search_depth=0,
             max_requests=50,
             contact="test@example.invalid",
         ),

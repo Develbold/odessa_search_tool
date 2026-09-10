@@ -46,7 +46,7 @@ def test_run_crawl_unlinks_and_stops_walking_implausible_child(monkeypatch, tmp_
     config = CrawlConfig(
         given_name="Christian",
         surname="Widmer",
-        max_depth=2,
+        max_tree_search_depth=2,
         max_requests=50,
         contact="test@example.invalid",
     )

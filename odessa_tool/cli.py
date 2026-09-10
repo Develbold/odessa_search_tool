@@ -24,7 +24,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--given", required=True, help="Given name of the starting person")
     parser.add_argument("--surname", required=True, help="Surname of the starting person")
-    parser.add_argument("--max-depth", type=int, default=2, help="How many relative-hops to follow (default 2)")
+    parser.add_argument(
+        "--max-tree-search-depth", type=int, default=2,
+        help="How many relationship hops to follow out from the starting person (default 2). "
+             "This is what bounds sideways spread: a spouse or sibling link costs no generations "
+             "at all, so a chain of marriages would otherwise walk the whole village",
+    )
+    parser.add_argument(
+        "--max-generations", type=int, default=5,
+        help="How many generations above the starting person to search (default 5). An ancestor "
+             "further up than this is still recorded when a searched relative's document names "
+             "them, but is not searched in their own right. Descendants are not bounded by this "
+             "-- following a line forward is limited only by --max-tree-search-depth",
+    )
     parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 2 requests per searched category plus --max-docs-per-person more -- 42 with the defaults, 12 with a single --categories")
     parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
     parser.add_argument(
@@ -70,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     config = CrawlConfig(
         given_name=args.given,
         surname=args.surname,
-        max_depth=args.max_depth,
+        max_tree_search_depth=args.max_tree_search_depth,
+        max_generations=args.max_generations,
         max_requests=args.max_requests,
         request_delay_seconds=args.delay,
         max_docs_per_person=args.max_docs_per_person,

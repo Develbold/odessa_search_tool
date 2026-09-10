@@ -54,7 +54,7 @@ def _run(monkeypatch):
 
     config = CrawlConfig(
         given_name="Johann", surname="Falk",
-        max_depth=3, max_requests=100, contact="test@example.invalid",
+        max_tree_search_depth=3, max_requests=100, contact="test@example.invalid",
         use_cache=False, cache_dir=None,
     )
     graph = crawl.run_crawl(config, logging.getLogger("test_crawl_document_reuse"))

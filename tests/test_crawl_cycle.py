@@ -46,7 +46,7 @@ def test_run_crawl_rejects_parent_child_edge_that_would_create_a_cycle(monkeypat
     config = CrawlConfig(
         given_name="Karl",
         surname="Rehberg",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )

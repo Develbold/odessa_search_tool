@@ -56,7 +56,7 @@ def test_run_crawl_rejects_a_third_distinct_parent(monkeypatch):
     config = CrawlConfig(
         given_name="Otto",
         surname="Weber",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )
@@ -117,7 +117,7 @@ def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monk
     config = CrawlConfig(
         given_name="Otto",
         surname="Weber",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )
@@ -173,7 +173,7 @@ def test_run_crawl_prefers_parent_child_over_conflicting_sibling(monkeypatch):
     config = CrawlConfig(
         given_name="Otto",
         surname="Weber",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )

@@ -41,7 +41,7 @@ def test_run_crawl_links_both_parents_with_correct_sex(monkeypatch):
     config = CrawlConfig(
         given_name="Lydia",
         surname="Kessler",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )
@@ -93,7 +93,7 @@ def test_run_crawl_links_husbands_own_parents_even_when_subject_is_wife(monkeypa
     config = CrawlConfig(
         given_name="Lydia",
         surname="Kessler",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )

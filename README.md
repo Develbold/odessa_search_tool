@@ -82,7 +82,7 @@ pip install -e ".[dev,dot,png,tui]"
 odessa-tool \
   --given Karl --surname Stumpp \
   --contact "you@example.com" \
-  --max-depth 1 --max-requests 50 \
+  --max-tree-search-depth 1 --max-requests 50 \
   --village-filter Bessarab \
   --output-dir odessa_results \
   --formats gedcom graphml png
@@ -93,7 +93,8 @@ Key options:
 | Flag | Meaning |
 |---|---|
 | `--given` / `--surname` | Starting person (required) |
-| `--max-depth` | How many relative-hops to follow (default 2) |
+| `--max-tree-search-depth` | How many relationship hops to follow out from the starting person (default 2). This is what bounds *sideways* spread: spouse and sibling links cost no generations at all, so a chain of marriages walks the whole village if nothing stops it |
+| `--max-generations` | How many generations *above* the starting person to search (default 5). An ancestor further up is still recorded when a searched relative's document names them, it is just not searched in its own right. Descendants are deliberately not bounded by this -- following a line forward is limited only by `--max-tree-search-depth` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 2.5) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
@@ -121,7 +122,7 @@ doing:
 Searching   REDACTED REDACTED  ·  depth 3 / 5
 Progress    searching  [######--------]  7/16  Bessarabian Collection
 Requests    68 / 100  (+142 from cache)
-Found       19 people · 7 linked to REDACTED REDACTED
+Found       19 people · 7 relatives of REDACTED REDACTED
 Queue       7 waiting · 2 at depth 3, 4 at depth 4, 1 at depth 5
 Up next     REDACTED REDACTED (3) · REDACTED Weber (3) · REDACTED Roth (4)
             · REDACTED Zimmer (4) · REDACTED Falk (4)
@@ -134,10 +135,20 @@ Read it as follows.
   to read are known once it finishes. There is deliberately **no overall
   percentage** -- the crawl discovers new relatives as it goes, so the
   denominator grows and any "N% complete" would be made up.
-- **Found** vs **linked**: the second number is everyone reachable from
-  the starting person by any relationship edge. The gap is same-named
-  people whose documents never linked back -- exactly what the
-  `_linked.ged` export drops.
+- **Found** vs **relatives**: the second number counts people the crawl
+  can reach from the starting person by some chain of relationships and
+  who sit no more than `--max-generations` above them -- the same bound
+  the crawl itself walks under. The gap is same-named people whose
+  documents never linked back.
+
+  It is deliberately *not* the size of the starting person's connected
+  component. "Connected" accepts a chain of any length, and because every
+  marriage welds two family trees together, that number grows to most of
+  the corpus: on a real 47,979-person run, 42,718 people -- 89% -- were
+  "connected" to the subject, at a median distance of 9 relationship hops.
+  `_linked.ged` is still written from that connected component, so it
+  stays similarly broad; the status block no longer reports it as though
+  it meant kinship.
 - **Queue** counts only people who Mueller really be searched. The crawl
   discards already-seen people when it pops them rather than when it
   enqueues them, so the raw queue is longer than the work remaining.
@@ -202,7 +213,19 @@ depth 0. For each person popped off the queue:
    which returns candidate relatives, birth/death/sex facts, marriage
    facts, and parent-child facts to fold into the graph.
 5. Every newly-discovered relative is added to the queue at `depth + 1`,
-   until `--max-depth` or `--max-requests` is reached.
+   until `--max-tree-search-depth` or `--max-requests` is reached. An
+   ancestor more than `--max-generations` above the starting person is
+   recorded but never queued.
+
+The two bounds do different jobs and you need both. A person's
+*generation* is their signed distance from the starting person along
+parent-child links -- +1 per step towards a parent, -1 towards a child,
+and **0 across a spouse or sibling link**, which move sideways within one
+generation. So a generation cap alone bounds nothing: husband -> his
+sister -> her husband -> her husband's sister runs arbitrarily far
+without ever leaving generation 0. `--max-tree-search-depth` is what
+contains that; `--max-generations` stops a single lineage being climbed
+forever.
 
 ### How relationships get established
 
@@ -326,8 +349,8 @@ This is inherently noisy. Known limitations:
   together Mueller show up as separate (duplicate) people for you to merge
   by hand in Gramps.
 - **Partial results by design.** The request budget means a
-  well-documented family can exhaust `--max-requests` before `--max-depth`
-  is reached. The crawl always returns what it has found so far rather
+  well-documented family can exhaust `--max-requests` before
+  `--max-tree-search-depth` is reached. The crawl always returns what it has found so far rather
   than failing outright.
 
 Treat the output as a **research aid that needs manual review**, not a

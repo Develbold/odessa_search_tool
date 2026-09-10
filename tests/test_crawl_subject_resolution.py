@@ -69,7 +69,7 @@ def _run(monkeypatch):
     config = CrawlConfig(
         given_name="Karl",
         surname="Mueller",
-        max_depth=1,
+        max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
     )

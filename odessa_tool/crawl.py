@@ -43,6 +43,7 @@ def run_crawl(
     queue: deque[tuple[str, str, int]] = deque([(config.given_name, config.surname, 0)])
 
     root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
+    graph.set_generation_root(root_person.id)
     if state is not None:
         state.session = session
         state.graph = graph
@@ -51,9 +52,13 @@ def run_crawl(
         state.variant_table = variant_table
         state.root_id = root_person.id
         state.root_name = root_person.display_name()
-        state.max_depth = config.max_depth
-    logger.info("Starting crawl from %s (max depth %d, request budget %d)",
-                root_person.display_name(), config.max_depth, config.max_requests)
+        state.max_tree_search_depth = config.max_tree_search_depth
+        state.max_generations = config.max_generations
+    logger.info(
+        "Starting crawl from %s (tree search depth %d, %d generations up, request budget %d)",
+        root_person.display_name(), config.max_tree_search_depth, config.max_generations,
+        config.max_requests,
+    )
 
     budget_exhausted = False
 
@@ -329,12 +334,16 @@ def run_crawl(
                     ),
                 ))
 
-                for key, key_given, key_surname in (
-                    (parent_key, parent_given, parent_surname),
-                    (child_key, child_given, child_surname),
+                for key, key_given, key_surname, key_id in (
+                    (parent_key, parent_given, parent_surname, parent_person.id),
+                    (child_key, child_given, child_surname, child_person.id),
                 ):
                     key_identity = (key.given, key.surname)
-                    if depth + 1 <= config.max_depth and key_identity not in visited_identities:
+                    if (
+                        depth + 1 <= config.max_tree_search_depth
+                        and graph.within_generation_limit(key_id, config.max_generations)
+                        and key_identity not in visited_identities
+                    ):
                         queue.append((key_given, key_surname, depth + 1))
 
             # Husband x wife marriages pulled off a family sheet, handled
@@ -449,7 +458,11 @@ def run_crawl(
                 graph.add_relationship(rel)
 
                 rel_identity = (rel_key.given, rel_key.surname)
-                if depth + 1 <= config.max_depth and rel_identity not in visited_identities:
+                if (
+                    depth + 1 <= config.max_tree_search_depth
+                    and graph.within_generation_limit(relative.id, config.max_generations)
+                    and rel_identity not in visited_identities
+                ):
                     queue.append((rel_given, rel_surname, depth + 1))
 
         if budget_exhausted:
