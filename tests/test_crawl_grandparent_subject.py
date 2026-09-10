@@ -11,7 +11,19 @@ Uses the real-world case: Katharina Zimmer (born 22 Sep 1878, Neusatz) is
 discovered as Gottlieb Rehberg's mother on the Kessler/Rehberg family
 sheet, then searched in her own right at depth 1 -- where ODESSA returns
 the "Sterbweideenstal" Koblenz extraction naming her again, this time only as
-the mother of an unrelated son, Bernhard Rehberg."""
+the mother of an unrelated son, Bernhard Rehberg.
+
+Also exercises a second, related real-world bug this same real data
+happens to trigger: both family sheets have a daughter named "Adele
+Rehberg" -- Gottlieb & Lydia's (b. 15 Oct 1932) and Bernhard & Rosina's
+(b. 24 Sep 1934), an unrelated coincidence only 2 years apart. That gap
+is well under resolve_identity_suffix's 18-year typo/calendar-drift
+tolerance, so without
+PersonGraph.resolve_child_identity_suffix_for_parent_conflict, Bernhard's
+Adele would be silently discarded rather than split into her own Person
+(see test_graph.py's
+test_resolve_child_identity_suffix_for_parent_conflict_real_world_adele_Siedstift_case
+for the isolated unit-level case)."""
 
 from __future__ import annotations
 
@@ -28,6 +40,7 @@ _ROOT_DOC_TEXT = (
     "husband:   Rehberg       Gottlieb          15 Dec 1902 Sterbweideenstal   m. 1 May 1923 in Sterbweideenstal\n"
     "wife:      Kessler        Lydia             20 Oct 1902 Neu Arzis\n"
     "children:                  Otto              16 Aug 1924 Sterbweideenstal\n"
+    "                           Adele             15 Oct 1932 Sterbweideenstal\n"
     "father:    Rehberg       Karl               1 Mar 1858 Sterbweideenstal           d. 1921 in Sterbweideenstal\n"
     "mother:    Zimmer          Katharina         22 Sep 1878 Neusatz               d. in Neu Sterbweideenstal\n"
     "father:    Kessler        Sterbweiderich         28 Jun 1878                       d. Jul 1929 in Sterbweideenstal\n"
@@ -85,14 +98,21 @@ def _run(monkeypatch):
 
 def test_run_crawl_links_family_found_via_a_subject_named_only_as_grandparent(monkeypatch):
     graph = _run(monkeypatch)
-    people_by_name = {(p.primary_given, p.primary_surname): p for p in graph.people()}
+    people_by_name: dict[tuple[str, str], list] = {}
+    for p in graph.people():
+        people_by_name.setdefault((p.primary_given, p.primary_surname), []).append(p)
+
+    def _one(given: str, surname: str):
+        matches = people_by_name[(given, surname)]
+        assert len(matches) == 1, f"expected exactly one {given} {surname}, got {len(matches)}"
+        return matches[0]
 
     assert ("Bernhard", "Rehberg") in people_by_name, (
         "Bernhard Rehberg's family must be linked in from Katharina Zimmer's own "
         "subject visit, even though she appears there only as his mother"
     )
-    bernhard = people_by_name[("Bernhard", "Rehberg")]
-    rosina = people_by_name[("Rosina", "Fischer")]
+    bernhard = _one("Bernhard", "Rehberg")
+    rosina = _one("Rosina", "Fischer")
 
     # families() is how the GEDCOM exporter actually derives FAM records --
     # a couple's own explicit "spouse" Relationship edge isn't required
@@ -107,8 +127,8 @@ def test_run_crawl_links_family_found_via_a_subject_named_only_as_grandparent(mo
     )
     assert family.marriage_year == "19 May 1927"
 
-    for child_given in ("Emil", "Oskar", "Adolf", "Adele", "Gerhard"):
-        child = people_by_name[(child_given, "Rehberg")]
+    for child_given in ("Emil", "Oskar", "Adolf", "Gerhard"):
+        child = _one(child_given, "Rehberg")
         parents = {
             rel.person_a for rel in graph.relationships()
             if rel.type == "parent-child" and rel.person_b == child.id
@@ -116,10 +136,34 @@ def test_run_crawl_links_family_found_via_a_subject_named_only_as_grandparent(mo
         assert bernhard.id in parents
         assert rosina.id in parents
 
+    # Both same-named "Adele Rehberg"s (Gottlieb & Lydia's, and Bernhard
+    # & Rosina's -- an unrelated coincidence, only 2 years apart in birth
+    # year) must end up as two distinct people, each linked to their own
+    # real parents, not merged into one.
+    adeles = people_by_name[("Adele", "Rehberg")]
+    assert len(adeles) == 2, "the two unrelated same-named Adeles must be kept distinct"
+    gottliebs_adele = next(a for a in adeles if a.birth_year == "15 Oct 1932")
+    bernhards_adele = next(a for a in adeles if a.birth_year == "24 Sep 1934")
+    assert gottliebs_adele.id != bernhards_adele.id
+
+    gottlieb = _one("Gottlieb", "Rehberg")
+    lydia = _one("Lydia", "Kessler")
+    gottliebs_adele_parents = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == gottliebs_adele.id
+    }
+    assert gottliebs_adele_parents == {gottlieb.id, lydia.id}
+
+    bernhards_adele_parents = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == bernhards_adele.id
+    }
+    assert bernhards_adele_parents == {bernhard.id, rosina.id}
+
     # Rosina's own parents, named only as father:/mother: rows on this
     # same sheet, must be linked too.
-    jakob = people_by_name[("Jakob", "Fischer")]
-    johanna = people_by_name[("Johanna", "Ahlsiek")]
+    jakob = _one("Jakob", "Fischer")
+    johanna = _one("Johanna", "Ahlsiek")
     rosinas_parents = {
         rel.person_a for rel in graph.relationships()
         if rel.type == "parent-child" and rel.person_b == rosina.id

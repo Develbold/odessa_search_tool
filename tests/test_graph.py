@@ -91,6 +91,76 @@ def test_resolve_identity_suffix_real_world_katharina_zimmer_case():
     assert any("kept distinct" in note for note in Siedstift_mother.notes)
 
 
+def test_resolve_child_identity_suffix_for_parent_conflict_none_for_first_mention():
+    g = PersonGraph()
+    parent = g.get_or_create_person("Gottlieb", "Rehberg", VARIANTS, 0)
+    assert g.resolve_child_identity_suffix_for_parent_conflict(
+        "Adele", "Rehberg", VARIANTS, parent.id, "15 Oct 1932", "Sterbweideenstal"
+    ) is None
+
+
+def test_resolve_child_identity_suffix_for_parent_conflict_none_with_fewer_than_two_parents():
+    # Only one parent recorded so far -- the new parent is very likely
+    # just completing the same child's record from a second source, not
+    # evidence of a different, same-named child.
+    g = PersonGraph()
+    child = g.get_or_create_person("Adele", "Rehberg", VARIANTS, 0)
+    g.merge_person_attrs(child.id, birth_year="15 Oct 1932", birth_place="Sterbweideenstal")
+    existing_parent = g.get_or_create_person("Gottlieb", "Rehberg", VARIANTS, 0)
+    g.add_relationship(Relationship(
+        type="parent-child", person_a=existing_parent.id, person_b=child.id,
+        confidence=0.85, evidence=_evidence(),
+    ))
+    new_parent = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    assert g.resolve_child_identity_suffix_for_parent_conflict(
+        "Adele", "Rehberg", VARIANTS, new_parent.id, "15 Oct 1932", "Sterbweideenstal"
+    ) is None
+
+
+def test_resolve_child_identity_suffix_for_parent_conflict_none_when_vital_data_matches():
+    # Real design tension this must not break: two unrelated same-named
+    # children (test_crawl_structural's "Otto Weber" case) whose birth
+    # data is identical across both sheets -- a 3rd distinct parent alone
+    # isn't enough evidence there; would_exceed_max_parents' own rejection
+    # already handles it without splitting the identity.
+    g = PersonGraph()
+    child = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+    g.merge_person_attrs(child.id, birth_year="1 Jan 1900", birth_place="Arzis")
+    for name in ("Sterbweiderich", "Anna"):
+        p = g.get_or_create_person(name, "Weber" if name == "Sterbweiderich" else "Mueller", VARIANTS, 0)
+        g.add_relationship(Relationship(
+            type="parent-child", person_a=p.id, person_b=child.id, confidence=0.85, evidence=_evidence(),
+        ))
+    karl = g.get_or_create_person("Karl", "Weber", VARIANTS, 0)
+    assert g.resolve_child_identity_suffix_for_parent_conflict(
+        "Otto", "Weber", VARIANTS, karl.id, "1 Jan 1900", "Arzis"
+    ) is None
+
+
+def test_resolve_child_identity_suffix_for_parent_conflict_real_world_adele_Siedstift_case():
+    # Real bug: Gottlieb Rehberg & Lydia Kessler's daughter Adele
+    # (b. 15 Oct 1932) absorbed Bernhard Rehberg & Rosina Fischer's
+    # unrelated daughter, also named Adele Rehberg (b. 24 Sep 1934) --
+    # only 2 years apart, well under resolve_identity_suffix's 18-year
+    # gap tolerance -- discarding Bernhard's Adele with no trace.
+    g = PersonGraph()
+    child = g.get_or_create_person("Adele", "Rehberg", VARIANTS, 0)
+    g.merge_person_attrs(child.id, birth_year="15 Oct 1932", birth_place="Sterbweideenstal")
+    for name, surname in (("Gottlieb", "Rehberg"), ("Lydia", "Kessler")):
+        p = g.get_or_create_person(name, surname, VARIANTS, 0)
+        g.add_relationship(Relationship(
+            type="parent-child", person_a=p.id, person_b=child.id, confidence=0.85, evidence=_evidence(),
+        ))
+    bernhard = g.get_or_create_person("Bernhard", "Rehberg", VARIANTS, 0)
+
+    suffix = g.resolve_child_identity_suffix_for_parent_conflict(
+        "Adele", "Rehberg", VARIANTS, bernhard.id, "24 Sep 1934", None,
+    )
+    assert suffix is not None
+    bernhards_adele = g.get_or_create_person("Adele", "Rehberg", VARIANTS, 1, identity_suffix=suffix)
+    assert bernhards_adele.id != child.id
+
+
 def test_subject_visit_conflict_none_when_no_existing_data():
     g = PersonGraph()
     p = g.get_or_create_person("Anna", "Weber", VARIANTS, 0)

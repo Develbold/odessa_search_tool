@@ -198,11 +198,25 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 # with the husband/wife/a grandparent in this same sheet)
                 # keeps them a distinct Person here even though parent_person
                 # was just looked up under the identical (given, surname).
+                # resolve_child_identity_suffix_for_parent_conflict catches
+                # a case the birth-year/place check alone misses: two
+                # different same-named children (e.g. cousins named after
+                # the same grandparent) born close enough together to fall
+                # within that check's typo tolerance, but whose already-
+                # recorded parents make clear they're not the same child.
+                child_identity_suffix = (
+                    pcf.child_identity_suffix
+                    or graph.resolve_identity_suffix(
+                        child_given, child_surname, variant_table, pcf.child_birth_year, pcf.child_birth_place,
+                    )
+                    or graph.resolve_child_identity_suffix_for_parent_conflict(
+                        child_given, child_surname, variant_table, parent_person.id,
+                        pcf.child_birth_year, pcf.child_birth_place,
+                    )
+                )
                 child_person = graph.get_or_create_person(
                     child_given, child_surname, variant_table, depth + 1,
-                    identity_suffix=pcf.child_identity_suffix or graph.resolve_identity_suffix(
-                        child_given, child_surname, variant_table, pcf.child_birth_year, pcf.child_birth_place,
-                    ),
+                    identity_suffix=child_identity_suffix,
                 )
                 if parent_person.id == child_person.id:
                     continue  # guard against a genuinely degenerate same-identity parent/child pair

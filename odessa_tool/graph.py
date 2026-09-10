@@ -214,6 +214,66 @@ class PersonGraph:
                 return birth_year or birth_place
         return None
 
+    def resolve_child_identity_suffix_for_parent_conflict(
+        self, given: str, surname: str, variant_table: VariantTable,
+        parent_id: str, birth_year: str | None, birth_place: str | None,
+    ) -> str | None:
+        """A child-specific companion to resolve_identity_suffix, catching
+        a case that check alone misses: two different children sharing a
+        name (e.g. cousins both named after the same grandparent) whose
+        birth years happen to fall within CONFLICTING_YEAR_GAP_THRESHOLD
+        of each other -- close enough that the birth-year/place check
+        alone treats them as the same person and merges them, even though
+        the *existing* default (given, surname) identity already has
+        MAX_PARENTS_PER_CHILD recorded parents, neither of which is
+        parent_id.
+
+        Real-world bug found reviewing Gramps imports: Gottlieb Rehberg
+        and Lydia Kessler's daughter Adele (b. 15 Oct 1932) absorbed
+        Bernhard Rehberg and Rosina Fischer's unrelated daughter, also
+        named Adele Rehberg (b. 24 Sep 1934) -- a 2-year gap, well
+        under the typo/calendar-drift tolerance -- so Bernhard's Adele
+        was silently discarded rather than split off, with no note (the
+        gap wasn't wide enough for merge_person_attrs to flag it either).
+
+        Deliberately requires this fact's own birth_year/birth_place to
+        actually *differ* from what's already recorded (no gap tolerance
+        -- any difference counts), not merely that a 3rd distinct parent
+        showed up: when the two facts' vital data agree (or neither has
+        any), a 3rd distinct parent is ambiguous on its own -- it may
+        still be the same child compiled from two overlapping records --
+        and the existing would_exceed_max_parents rejection already
+        handles that case correctly by leaving the extra parent unlinked
+        without splitting the identity (see
+        test_crawl_structural.test_run_crawl_rejects_a_third_distinct_parent,
+        which deliberately keeps both sheets' Otto identical for this
+        reason). It's only once the vital data itself disagrees that a
+        3rd distinct parent becomes real evidence of a different person,
+        which is what this method adds on top of would_exceed_max_parents
+        (itself reused here, since "a 3rd distinct parent is essentially
+        always a name collision" is exactly the judgment already made at
+        that check -- this just applies it at identity-resolution time
+        instead of after the wrong merge already happened and
+        relationships built from this document were left with nothing to
+        attach to)."""
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
+        key = person_identity_key(given, surname, variant_table)
+        existing_id = self._identity_index.get((key.given, key.surname, None))
+        if existing_id is None:
+            return None
+        if not self.would_exceed_max_parents(existing_id, parent_id):
+            return None
+        existing = self._people[existing_id]
+        existing_year, new_year = _extract_year(existing.birth_year), _extract_year(birth_year)
+        year_differs = existing_year is not None and new_year is not None and existing_year != new_year
+        existing_place = normalize_name(existing.birth_place) if existing.birth_place else None
+        new_place = normalize_name(birth_place) if birth_place else None
+        place_differs = existing_place is not None and new_place is not None and existing_place != new_place
+        if not (year_differs or place_differs):
+            return None
+        return birth_year or birth_place or f"distinct-from-{existing_id}"
+
     def subject_visit_conflict(
         self, person_id: str, birth_year: str | None, birth_place: str | None,
     ) -> str | None:
