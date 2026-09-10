@@ -44,7 +44,7 @@ def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structu
             "id", "given_name", "surname", "other_given_names", "other_surnames",
             "father", "mother", "spouses",
             "sex", "birth_year", "birth_place", "death_year", "death_place",
-            "depth_discovered", "sources",
+            "depth_discovered", "notes", "sources",
         ])
         for person in sorted(graph.people(), key=lambda p: p.id):
             writer.writerow([
@@ -62,6 +62,11 @@ def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structu
                 person.death_year or "",
                 person.death_place or "",
                 person.depth_discovered,
+                # Everything the crawl flagged for review: identity
+                # splits, sanity violations, and sources contradicting
+                # each other. Without this column the CSV silently looks
+                # as authoritative as a clean record.
+                " | ".join(person.notes),
                 "; ".join(person.sources),
             ])
 
