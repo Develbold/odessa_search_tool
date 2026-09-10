@@ -316,3 +316,97 @@ def test_extract_relatives_tags_only_the_subjects_own_row_as_is_subject():
     assert len(child_subject_facts) == 1
     assert child_subject_facts[0].raw_name == "Magdaline Widmer"
     assert child_subject_facts[0].birth_year == "1 Jan 1880"
+
+
+_URL = "https://example.invalid/leipzig.txt"
+
+
+def test_extract_relatives_blank_birth_column_does_not_swallow_a_death_remark():
+    # A Koblenz row whose birth date/place column is empty: _split_fields
+    # collapses runs of spaces, so the remarks column shifts left into
+    # the slot the birth cell would have occupied.
+    doc = (
+        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
+        "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
+        "father:    Falk          Georg             10 Mar 1840 Leipzig\n"
+        "mother:    Voigt           Maria                                                d. 1897 in Leipzig\n"
+    )
+    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    maria = next(pf for pf in result.person_facts if pf.raw_name == "Maria Voigt")
+    assert maria.birth_year is None
+    assert maria.birth_place is None
+    assert maria.death_year == "1897"
+    assert maria.death_place == "Leipzig"
+
+
+def test_extract_relatives_blank_birth_column_still_records_the_marriage():
+    doc = (
+        "husband:   Falk          Adam                                                m. 27 Jan 1890 in Arzis\n"
+        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
+        "children:                  Johann            24 Feb 1896 Leipzig\n"
+    )
+    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    assert result.marriages
+    assert result.marriages[0].marriage_year == "27 Jan 1890"
+    assert result.marriages[0].marriage_place == "Arzis"
+
+
+def test_extract_relatives_place_only_birth_cell_is_still_a_birth_place():
+    # Guard against the remark check over-firing: a birth cell carrying
+    # only a place, with no date, is still a birth place.
+    doc = (
+        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
+        "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
+        "father:    Falk          Georg             Leipzig\n"
+        "mother:    Voigt           Maria             Freudenfeld\n"
+    )
+    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    georg = next(pf for pf in result.person_facts if pf.raw_name == "Georg Falk")
+    assert georg.birth_year is None
+    assert georg.birth_place == "Leipzig"
+
+
+def test_extract_relatives_row_with_both_a_birth_cell_and_a_remark_keeps_both():
+    doc = (
+        "husband:   Falk          Adam               7 Dec 1868 Leipzig    d. 15 May 1912 in Leipzig\n"
+        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
+    )
+    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    adam = next(pf for pf in result.person_facts if pf.raw_name == "Adam Falk")
+    assert adam.birth_year == "7 Dec 1868"
+    assert adam.birth_place == "Leipzig"
+    assert adam.death_year == "15 May 1912"
+    assert adam.death_place == "Leipzig"
+
+
+def test_extract_relatives_death_remark_glued_to_the_birth_date_is_not_a_birth_place():
+    # No place column at all, and only a single space before the remark,
+    # so it glues onto the birth cell instead of splitting off as a field.
+    doc = (
+        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
+        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
+        "father:    Ahlweide        Gottlieb          27 Feb 1847 d. 29 Oct 1868\n"
+        "mother:    Ahlweide        Christine         11 Feb 1864 Brienne\n"
+    )
+    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    gottlieb = next(pf for pf in result.person_facts if pf.raw_name == "Gottlieb Ahlweide")
+    assert gottlieb.birth_year == "27 Feb 1847"
+    assert gottlieb.birth_place is None
+    assert gottlieb.death_year == "29 Oct 1868"
+
+
+def test_extract_relatives_keeps_an_abbreviated_place_that_reads_like_a_remark():
+    # "b. Warsaw" is German "bei Warsaw" (near Warsaw), and "M. Neustadt"
+    # an abbreviated place name -- neither is a remark, and both are real
+    # birth places that must survive.
+    doc = (
+        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
+        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
+        "father:    Woltdammmann      Konrath           10 Mar 1800 M. Neustadt\n"
+        "mother:    Woltdammmann      Christina                1803 b. Warsaw\n"
+    )
+    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    christina = next(pf for pf in result.person_facts if pf.raw_name == "Christina Woltdammmann")
+    konrath = next(pf for pf in result.person_facts if pf.raw_name == "Konrath Woltdammmann")
+    assert christina.birth_year == "1803" and christina.birth_place == "b. Warsaw"
+    assert konrath.birth_year == "10 Mar 1800" and konrath.birth_place == "M. Neustadt"

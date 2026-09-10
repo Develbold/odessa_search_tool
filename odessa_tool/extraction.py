@@ -144,6 +144,10 @@ PATTERNS: list[RelationPattern] = [
 _FAMILY_SHEET_LABEL_RE = re.compile(r"(?i)^\s*(husband|wife|father|mother|children)\s*:\s*(.*)$")
 _CHILD_CONTINUATION_RE = re.compile(r"^\s{4,}([A-ZÀ-Ý][\wÀ-ÿ'.-]*)(?:\s|$)")
 _FIELD_SPLIT_RE = re.compile(r"\s{2,}")
+# What a remarks cell opens with: "d." died, "m." married, "b." born,
+# "geb."/"verh." maiden/married name. Used to tell a remarks column that
+# has slid left apart from a genuine birth date/place cell.
+_REMARK_PREFIX_RE = re.compile(r"(?i)^(?:d|m|b|geb|verh|gest)\.\s")
 
 _MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
 _DATE_SPAN_RE = re.compile(rf"^(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}}\b", re.IGNORECASE)
@@ -209,6 +213,8 @@ class _PersonRow:
     death_year: str | None = None
     death_place: str | None = None
     sex: str | None = None
+    marriage_year: str | None = None
+    marriage_place: str | None = None
 
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
@@ -234,12 +240,34 @@ def _row_from_fields(f: list[str], has_surname_column: bool) -> _PersonRow | Non
         row = _PersonRow(given=f[0])
         rest = f[1:]
 
-    if rest:
+    # The birth date/place column is often empty. _split_fields splits on
+    # runs of 2+ spaces rather than reading fixed column positions, so a
+    # blank birth cell leaves no placeholder behind -- the remarks column
+    # simply slides left into the slot the birth cell would have held.
+    # Taken positionally that puts "d. 1897 in Leipzig" where a birthplace
+    # belongs and loses the death entirely. A remarks cell is recognisable
+    # from its leading marker, so when the first field carries one, treat
+    # the whole run as remarks and leave the birth fields empty.
+    if rest and not _REMARK_PREFIX_RE.match(rest[0]):
         row.birth_year, row.birth_place = _split_date_place(rest[0])
-    if len(rest) > 1:
-        facts = _parse_remarks(", ".join(rest[1:]))
+        remarks = rest[1:]
+        # A remarks cell set off by a single space rather than a column
+        # gutter never splits into its own field -- it stays glued to the
+        # birth cell, where _split_date_place reads it as the place. Move
+        # it only when it actually parses as a dated remark: "b. Warsaw"
+        # (German "bei Warsaw") and "M. Neustadt" are abbreviated place
+        # names, not remarks, and have to stay where they are.
+        if row.birth_place and _parse_remarks(row.birth_place):
+            remarks = [row.birth_place, *remarks]
+            row.birth_place = None
+    else:
+        remarks = rest
+    if remarks:
+        facts = _parse_remarks(", ".join(remarks))
         row.death_year = facts.get("death_year")
         row.death_place = facts.get("death_place")
+        row.marriage_year = facts.get("marriage_year")
+        row.marriage_place = facts.get("marriage_place")
     return row
 
 
@@ -309,21 +337,17 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
             if row:
                 row.sex = "M"
                 sheet.husband = row
-                if len(f) > 2:
-                    marriage = _parse_remarks(", ".join(f[3:])) if len(f) > 3 else {}
-                    if marriage.get("marriage_year"):
-                        sheet.marriage_year = marriage["marriage_year"]
-                        sheet.marriage_place = marriage.get("marriage_place")
+                if row.marriage_year:
+                    sheet.marriage_year = row.marriage_year
+                    sheet.marriage_place = row.marriage_place
         elif label == "wife":
             row = _row_from_fields(f, has_surname_column=True)
             if row:
                 row.sex = "F"
                 sheet.wife = row
-                if sheet.marriage_year is None and len(f) > 3:
-                    marriage = _parse_remarks(", ".join(f[3:]))
-                    if marriage.get("marriage_year"):
-                        sheet.marriage_year = marriage["marriage_year"]
-                        sheet.marriage_place = marriage.get("marriage_place")
+                if sheet.marriage_year is None and row.marriage_year:
+                    sheet.marriage_year = row.marriage_year
+                    sheet.marriage_place = row.marriage_place
         elif label == "children":
             child = _row_from_fields(f, has_surname_column=False)
             if child and child.given and child.given[:1].isupper():
