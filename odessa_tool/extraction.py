@@ -376,7 +376,15 @@ class PersonFact:
     named after a parent or grandparent). It's folded into the identity
     key at ``PersonGraph.get_or_create_person`` so the two don't
     collapse into one Person node, without ever appearing in the
-    displayed/exported name itself."""
+    displayed/exported name itself.
+
+    ``is_subject``: set only on the fact built from the row that this
+    sheet itself identified as the crawl subject (the husband/wife/child
+    row matching subject_given/subject_surname), so the crawl loop can
+    check this document's own account of the subject's birth data
+    against whatever's already recorded for the subject it resolved from
+    the BFS queue -- see the check in crawl.py right after
+    ``extract_relatives`` is called."""
 
     raw_name: str
     birth_year: str | None = None
@@ -385,6 +393,7 @@ class PersonFact:
     death_place: str | None = None
     sex: str | None = None
     identity_suffix: str | None = None
+    is_subject: bool = False
 
 
 @dataclass
@@ -481,13 +490,16 @@ def _family_sheet_candidates(
                     return row.birth_year
             return None
 
-        def fact(row: _PersonRow, fallback_surname: str | None = None, identity_suffix: str | None = None) -> None:
+        def fact(
+            row: _PersonRow, fallback_surname: str | None = None, identity_suffix: str | None = None,
+            is_subject: bool = False,
+        ) -> None:
             name = row.full_name(fallback_surname)
             if name and _looks_like_name(name):
                 result.person_facts.append(
                     PersonFact(
                         name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex,
-                        identity_suffix,
+                        identity_suffix, is_subject,
                     )
                 )
 
@@ -568,7 +580,7 @@ def _family_sheet_candidates(
                         )
 
         if is_husband:
-            fact(sheet.husband)
+            fact(sheet.husband, is_subject=True)
             if sheet.wife.given:
                 fact(sheet.wife)
                 add(
@@ -588,7 +600,7 @@ def _family_sheet_candidates(
                 fact(sheet.husband_mother)
 
         elif is_wife:
-            fact(sheet.wife)
+            fact(sheet.wife, is_subject=True)
             if sheet.husband.given:
                 fact(sheet.husband)
                 add(
@@ -611,7 +623,7 @@ def _family_sheet_candidates(
             subject_row = next(
                 c for c in sheet.children if normalize_name(c.given or "") == normalize_name(subject_given)
             )
-            fact(subject_row, family_surname, _collision_suffix_for(subject_row))
+            fact(subject_row, family_surname, _collision_suffix_for(subject_row), is_subject=True)
             if sheet.husband.given:
                 fact(sheet.husband)
             if sheet.wife.given:
@@ -843,6 +855,7 @@ def extract_relatives(
                 death_place=existing.death_place or pf.death_place,
                 sex=existing.sex or pf.sex,
                 identity_suffix=existing.identity_suffix or pf.identity_suffix,
+                is_subject=existing.is_subject or pf.is_subject,
             )
     result.person_facts.extend(facts_by_key.values())
 

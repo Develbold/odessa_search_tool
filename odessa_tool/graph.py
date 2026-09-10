@@ -214,6 +214,35 @@ class PersonGraph:
                 return birth_year or birth_place
         return None
 
+    def subject_visit_conflict(
+        self, person_id: str, birth_year: str | None, birth_place: str | None,
+    ) -> str | None:
+        """Does this birth_year/birth_place -- pulled from a document's own
+        account of *this specific person_id* (e.g. their own row on a
+        family group sheet) -- conflict with what's already recorded for
+        them?
+
+        Used right after extraction, before any relationships from that
+        document are attached: the BFS queue only ever stores (given,
+        surname, depth) with no identity_suffix, so a person who was
+        already split into multiple same-named identities resolves back
+        to whichever node happens to be the default one when popped as
+        the crawl subject -- not necessarily the one this particular
+        document is actually about. A conflict here is the signal that
+        this document is very likely about a different same-named
+        individual, and relationships built from it should not be
+        attached to person_id."""
+        person = self._people[person_id]
+        for field_name, new_value, existing_value in (
+            ("birth_year", birth_year, person.birth_year),
+            ("birth_place", birth_place, person.birth_place),
+        ):
+            if new_value and existing_value:
+                conflict = _describe_conflict(field_name, existing_value, new_value)
+                if conflict:
+                    return conflict
+        return None
+
     def merge_person_attrs(
         self,
         person_id: str,

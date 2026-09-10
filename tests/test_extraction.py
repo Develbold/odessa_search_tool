@@ -258,3 +258,33 @@ def test_extract_relatives_spouse_candidate_carries_birth_data():
     spouse2 = next(c for c in result2.relatives if c.raw_name == "Gottlieb Christian Vennsiek")
     assert spouse2.birth_year == "28 Sep 1862"
     assert spouse2.birth_place == "Sarata"
+
+
+def test_extract_relatives_tags_only_the_subjects_own_row_as_is_subject():
+    # The subject's own birth/death fact -- whichever row (husband/wife/
+    # child) actually matched the crawl subject's name -- must be
+    # identifiable among result.person_facts, so the crawl loop can check
+    # it against whatever's already recorded for the subject it resolved
+    # from the BFS queue (see PersonGraph.subject_visit_conflict).
+    result = extract_relatives(_Siedstift_SHEET, "Lydia", "Kessler", "https://example.invalid/doc.txt")
+    subject_facts = [pf for pf in result.person_facts if pf.is_subject]
+    assert len(subject_facts) == 1
+    assert subject_facts[0].raw_name == "Lydia Kessler"
+    assert subject_facts[0].birth_year == "20 Oct 1902"
+    assert subject_facts[0].birth_place == "Neu Arzis"
+
+    result_husband = extract_relatives(_Siedstift_SHEET, "Gottlieb", "Rehberg", "https://example.invalid/doc.txt")
+    husband_subject_facts = [pf for pf in result_husband.person_facts if pf.is_subject]
+    assert len(husband_subject_facts) == 1
+    assert husband_subject_facts[0].raw_name == "Gottlieb Rehberg"
+
+    text_child_subject = (
+        "husband:   Widmer          Christian        11 Dec 1851 Wittenberg\n"
+        "wife:      Fischer         Anna Maria        5 Apr 1854 Wittenberg\n"
+        "children:                  Magdaline         1 Jan 1880 Wittenberg\n"
+    )
+    result_child = extract_relatives(text_child_subject, "Magdaline", "Widmer", "https://example.invalid/doc.txt")
+    child_subject_facts = [pf for pf in result_child.person_facts if pf.is_subject]
+    assert len(child_subject_facts) == 1
+    assert child_subject_facts[0].raw_name == "Magdaline Widmer"
+    assert child_subject_facts[0].birth_year == "1 Jan 1880"

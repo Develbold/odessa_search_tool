@@ -122,6 +122,43 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                     logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)
                     graph.merge_person_attrs(fact_person.id, notes=[f"Sanity check: {violation.reason}"])
 
+            # The BFS queue only stores (given, surname, depth) -- no
+            # identity_suffix -- so `person` above was resolved back to
+            # whichever identity is the *default* one for this name, not
+            # necessarily the one this document is actually about, if this
+            # name has already been split into multiple identities
+            # elsewhere. Check this document's own account of the subject
+            # (its husband/wife/child row matching this name) against
+            # `person`'s already-recorded birth data before trusting any
+            # relationship the *relatives* loop below builds directly from
+            # `person`'s perspective as subject: a conflict here means this
+            # document is very likely about a different same-named
+            # individual, so those candidates are skipped for this visit
+            # rather than attached to the wrong node. (parent_child_facts
+            # and marriages below are unaffected -- both already resolve
+            # every name independently via resolve_identity_suffix, never
+            # relying on `person` itself, so they're not vulnerable to this
+            # the same way.)
+            subject_relationship_conflict: str | None = None
+            subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
+            if subject_fact is not None:
+                subject_relationship_conflict = graph.subject_visit_conflict(
+                    person.id, subject_fact.birth_year, subject_fact.birth_place,
+                )
+                if subject_relationship_conflict:
+                    logger.warning(
+                        "[depth %d] Not linking relatives to %s from %s: %s",
+                        depth, person.display_name(), hit.document_url, subject_relationship_conflict,
+                    )
+                    graph.merge_person_attrs(
+                        person.id,
+                        notes=[
+                            f"Relatives from {hit.document_url} not linked to this person: "
+                            f"{subject_relationship_conflict} -- likely a different same-named "
+                            "person's document."
+                        ],
+                    )
+
             # Parent-child pairs pulled directly off a family sheet, not
             # tied to whichever family member the crawl subject matched --
             # this is what lets both parents get linked to every child
@@ -234,7 +271,7 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
                 pair = frozenset({(a_key.given, a_key.surname), (b_key.given, b_key.surname)})
                 marriage_by_pair[pair] = mf
 
-            for candidate in extraction.relatives:
+            for candidate in ([] if subject_relationship_conflict else extraction.relatives):
                 rel_given, rel_surname = split_full_name(candidate.raw_name)
                 if not rel_given or not rel_surname:
                     # A bare single-word match (only a given name, or only a

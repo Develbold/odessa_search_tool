@@ -91,6 +91,33 @@ def test_resolve_identity_suffix_real_world_katharina_zimmer_case():
     assert any("kept distinct" in note for note in Siedstift_mother.notes)
 
 
+def test_subject_visit_conflict_none_when_no_existing_data():
+    g = PersonGraph()
+    p = g.get_or_create_person("Anna", "Weber", VARIANTS, 0)
+    assert g.subject_visit_conflict(p.id, "1 Jan 1878", "Neusatz") is None
+
+
+def test_subject_visit_conflict_none_when_matching():
+    g = PersonGraph()
+    p = g.get_or_create_person("Anna", "Weber", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1878", birth_place="Neusatz")
+    assert g.subject_visit_conflict(p.id, "1878", "Neusatz") is None
+
+
+def test_subject_visit_conflict_flags_conflicting_birth_place():
+    # Real bug: the BFS queue only stores (given, surname, depth), so a
+    # person already split into two identities elsewhere resolves back to
+    # whichever is the *default* node when popped as the crawl subject --
+    # not necessarily the one the document being processed is actually
+    # about.
+    g = PersonGraph()
+    grandmother = g.get_or_create_person("Anna", "Weber", VARIANTS, 0)
+    g.merge_person_attrs(grandmother.id, birth_year="1 Jan 1878", birth_place="Neusatz")
+    conflict = g.subject_visit_conflict(grandmother.id, "1 Jan 1866", "Sarata")
+    assert conflict is not None
+    assert "Sarata" in conflict
+
+
 def test_get_or_create_person_no_suffix_still_dedups_as_before():
     g = PersonGraph()
     p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
