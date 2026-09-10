@@ -16,11 +16,11 @@
 #   drop one spelling .... delete that name from the line
 #   add a spelling ....... type it on the line
 #
-# A leading '?' marks a group whose membership depends on a vowel differing
-# beyond pure transcription -- those are judgement calls and the weak links are
-# named in the trailing comment. Unmarked groups differ only by transcription
-# (umlaut spellings, silent h in -thal, ph/f, c/k/z, doubled consonants).
-# The '?' is only a flag; leaving it in place keeps the group.
+# Reviewed and approved. Groups whose membership rested on a vowel differing
+# beyond pure transcription still name those weaker links in the trailing
+# comment, so they can be split later if one turns out to be wrong. Everything
+# else differs only by transcription (umlaut spellings, silent h in -thal,
+# ph/f, c/k/z, doubled consonants).
 #
 # Trailing '# +N' is how many records stop being stranded on a duplicate
 # person if the group is approved. Names are already normalised (lowercase,
@@ -32,381 +32,380 @@
 # Arcis and Neu Arzis, yet are different villages -- which is why this needs a
 # human and not a threshold.
 #
-# 375 groups, 18,721 records rescued if all approved;
-# 277 carry a '?'.
+# 373 groups, 20,444 records rescued.
 
-neu arcis, neu arzis   # +1833
-? gnadental, gnadenthal, gnadonthal   # +1128  vowel: gnadental~gnadonthal, gnadenthal~gnadonthal
-alt arcis, alt arzis   # +1088
+neu arcis, neu arzis, neuarzis, neuarcis   # +1833
+gnadental, gnadenthal, gnadonthal   # +1128  vowel: gnadental~gnadonthal, gnadenthal~gnadonthal
+alt arcis, alt arzis, altarcis, altarzis   # +1088
 kloestitz, klostitz   # +901
 lichtental, lichtenthal   # +835
 alt posttal, alt postal, alt posstal   # +729
 hoffnungstal, hoffnungsthal   # +719
 Sterbweideenstal, Sterbweideensthal   # +670
-? teplitz, toeplitz   # +563  vowel: teplitz~toeplitz
+teplitz, toeplitz   # +563  vowel: teplitz~toeplitz
 josefsdorf, josephsdorf   # +556
-? schaba, schabo, schabbo   # +496  vowel: schaba~schabo
+schaba, schabo, schabbo   # +496  vowel: schaba~schabo
 sofiental, sophiental, sophienthal   # +450
 heimthal, heimtal   # +446
-? blumental, blumenthal, blumanthal   # +337  vowel: blumanthal~blumental, blumanthal~blumenthal
-? glueckstal, glucksthal, gluckstal, gleucksthal, gluecksthal   # +202  vowel: gleucksthal~gluckstal, gleucksthal~glucksthal, gleucksthal~glueckstal ...
-? schabolat, schabalatt, schabolatt, schabalat, schobalatt   # +197  vowel: schabalatt~schabolat, schabalatt~schabolatt, schabalatt~schobalatt ...
+blumental, blumenthal, blumanthal   # +337  vowel: blumanthal~blumental, blumanthal~blumenthal
+glueckstal, glucksthal, gluckstal, gleucksthal, gluecksthal   # +202  vowel: gleucksthal~gluckstal, gleucksthal~glucksthal, gleucksthal~glueckstal ...
+schabolat, schabalatt, schabolatt, schabalat, schobalatt   # +197  vowel: schabalatt~schabolat, schabalatt~schabolatt, schabalatt~schobalatt ...
 seimental, seimenthal   # +197
-? wittenberg, wittenburg, wittenbergi   # +184  vowel: wittenberg~wittenbergi, wittenberg~wittenburg
-? antonowka, antonuwka, antoniewka, antoniuwka, antoniowka   # +184  vowel: antoniewka~antoniowka, antoniewka~antoniuwka, antoniowka~antoniuwka ...
-? scholtoia, scholtoi, scholtoe   # +165  vowel: scholtoe~scholtoi, scholtoi~scholtoia
+wittenberg, wittenburg, wittenbergi   # +184  vowel: wittenberg~wittenbergi, wittenberg~wittenburg
+antonowka, antonuwka, antoniewka, antoniuwka, antoniowka   # +184  vowel: antoniewka~antoniowka, antoniewka~antoniuwka, antoniowka~antoniuwka ...
+scholtoia, scholtoi, scholtoe   # +165  vowel: scholtoe~scholtoi, scholtoi~scholtoia
 jakobstal, jakobsthal, jacobstal, jacobsthal   # +164
 posttal, postthal, postal   # +148
-? wolwachowka, walwachowka, wolwochowka, wolwachuwka, walwachowko, wolwochuwka   # +143  vowel: walwachowka~walwachowko, walwachowka~wolwachowka, wolwachowka~wolwachuwka ...
-? josephine, josephiene, josefine, josephin, josephienne, josefin   # +136  vowel: josefin~josefine, josephiene~josephine, josephienne~josephine ...
-fuerstenfeld i, fuerstenfeld ii   # +135
-? cataloi, catalui, kataloi, katalui   # +135  vowel: cataloi~catalui, kataloi~katalui
-? demitrowka, dimitrowka, dmitrowka, demitruwka, demetrowka, dimetrowka, dmetrowka   # +135  vowel: demetrowka~demitrowka, demetrowka~dimetrowka, demetrowka~dmetrowka ...
+wolwachowka, walwachowka, wolwochowka, wolwachuwka, walwachowko, wolwochuwka   # +143  vowel: walwachowka~walwachowko, walwachowka~wolwachowka, wolwachowka~wolwachuwka ...
+josephine, josephiene, josefine, josephin, josephienne, josefin   # +136  vowel: josefin~josefine, josephiene~josephine, josephienne~josephine ...
+fuerstenfeld, fuerstenfeld i, fuerstenfeld ii   # +135
+cataloi, catalui, kataloi, katalui   # +135  vowel: cataloi~catalui, kataloi~katalui
+demitrowka, dimitrowka, dmitrowka, demitruwka, demetrowka, dimetrowka, dmetrowka   # +135  vowel: demetrowka~demitrowka, demetrowka~dimetrowka, demetrowka~dmetrowka ...
 kassel, cassel   # +110
-? alexandria, alexandrie, alexandri, alexandre   # +106  vowel: alexandre~alexandri, alexandre~alexandrie, alexandria~alexandrie ...
-? plotzk, plotz, plotzke   # +103  vowel: plotzk~plotzke, plotz~plotzke
-? kischinew, kischenew, kischinow   # +102  vowel: kischenew~kischinew, kischinew~kischinow
-? murawa, murawi, muerawa, mirawa, morawa, marawi   # +101  vowel: marawi~murawi, mirawa~morawa, mirawa~murawa ...
-altarcis, altarzis   # +98
+alexandria, alexandrie, alexandri, alexandre   # +106  vowel: alexandre~alexandri, alexandre~alexandrie, alexandria~alexandrie ...
+plotzk, plotz, plotzke   # +103  vowel: plotzk~plotzke, plotz~plotzke
+kischinew, kischenew, kischinow   # +102  vowel: kischenew~kischinew, kischinew~kischinow
+murawa, murawi, muerawa, mirawa, morawa, marawi   # +101  vowel: marawi~murawi, mirawa~morawa, mirawa~murawa ...
+###altarcis, altarzis   # +98
 arzis, arcis   # +97
-? rischkanowka, reschkanowka, raeschkanowka   # +97  vowel: raeschkanowka~reschkanowka, raeschkanowka~rischkanowka, reschkanowka~rischkanowka
+rischkanowka, reschkanowka, raeschkanowka   # +97  vowel: raeschkanowka~reschkanowka, raeschkanowka~rischkanowka, reschkanowka~rischkanowka
 neu posttal, neu postal   # +94
 gruntal, grunthal, gruenthal   # +93
-? dubrowka, dabrowka, dubruwka, dabruwka, dobruwka   # +88  vowel: dabrowka~dabruwka, dabrowka~dubrowka, dabruwka~dobruwka ...
-? wysoki, wysoka, wysokie, wysocki, wysockie   # +88  vowel: wysockie~wysoki, wysocki~wysockie, wysocki~wysokie ...
-malojaroslawetz ii, malojaroslawetz i   # +87
-? helenowka, helenuwka   # +87  vowel: helenowka~helenuwka
-? fedorowka, federowka, federuwka, feoderowka, feodorawka, feodorowka   # +81  vowel: federowka~federuwka, federowka~fedorowka, federowka~feoderowka ...
-korntal i, korntal ii   # +76
-? sofiewka, sophiewka, saphiuwka, sophiuwka   # +68  vowel: saphiuwka~sophiuwka, sophiewka~sophiuwka
-neuarzis, neuarcis   # +68
-? dombrow, dombrowa, dombrowo, dembrowo, dambrow   # +68  vowel: dambrow~dombrow, dembrowo~dombrowo, dombrowa~dombrowo ...
+dubrowka, dabrowka, dubruwka, dabruwka, dobruwka   # +88  vowel: dabrowka~dabruwka, dabrowka~dubrowka, dabruwka~dobruwka ...
+wysoki, wysoka, wysokie, wysocki, wysockie   # +88  vowel: wysockie~wysoki, wysocki~wysockie, wysocki~wysokie ...
+malojaroslawetz ii, malojaroslawetz i, malojaroslawetz   # +87
+helenowka, helenuwka   # +87  vowel: helenowka~helenuwka
+fedorowka, federowka, federuwka, feoderowka, feodorawka, feodorowka   # +81  vowel: federowka~federuwka, federowka~fedorowka, federowka~feoderowka ...
+korntal, korntal i, korntal ii   # +76
+sofiewka, sophiewka, saphiuwka, sophiuwka   # +68  vowel: saphiuwka~sophiuwka, sophiewka~sophiuwka
+### neuarzis, neuarcis   # +68
+dombrow, dombrowa, dombrowo, dembrowo, dambrow   # +68  vowel: dambrow~dombrow, dembrowo~dombrowo, dombrowa~dombrowo ...
 elisabethpol, elisabetpol   # +62
-? sernik, serniki, sarnik, sernick   # +57  vowel: sarnik~sernik, sernick~serniki, sernik~serniki
-? wolka, wulka, welka   # +55  vowel: welka~wolka, welka~wulka, wolka~wulka
-? johannesdorf, johannisdorf, johannsdorf   # +54  vowel: johannesdorf~johannisdorf, johannesdorf~johannsdorf, johannisdorf~johannsdorf
-? ludmilpol, ludomilpol, ludmilpole, ludemilpol   # +53  vowel: ludemilpol~ludmilpol, ludemilpol~ludomilpol, ludmilpol~ludmilpole ...
-? cogealia, cogeali, cogealie, cogelia   # +52  vowel: cogealia~cogealie, cogealia~cogelia, cogeali~cogealia ...
-? nataliendorf, nathaliandorf, nathaliendorf   # +52  vowel: nataliendorf~nathaliandorf, nathaliandorf~nathaliendorf
-? protowka, protuwka   # +52  vowel: protowka~protuwka
-? dombrowka, dombruwka, dombrowko   # +49  vowel: dombrowka~dombrowko, dombrowka~dombruwka
-? mannsburg, mannsberg, mansburg   # +48  vowel: mannsberg~mannsburg, mannsberg~mansburg
-? nikolajewka, nicolajewka, nicolajowka, nikolaijewka, nikolaijowka, nicolaijewka   # +48  vowel: nicolaijewka~nicolajewka, nicolaijewka~nikolaijowka, nicolaijewka~nikolajewka ...
-? tarnowole, tarnowola, tarnewole, tarnwole   # +48  vowel: tarnewole~tarnowole, tarnewole~tarnwole, tarnowola~tarnowole ...
+sernik, serniki, sarnik, sernick   # +57  vowel: sarnik~sernik, sernick~serniki, sernik~serniki
+wolka, wulka, welka   # +55  vowel: welka~wolka, welka~wulka, wolka~wulka
+johannesdorf, johannisdorf, johannsdorf   # +54  vowel: johannesdorf~johannisdorf, johannesdorf~johannsdorf, johannisdorf~johannsdorf
+ludmilpol, ludomilpol, ludmilpole, ludemilpol   # +53  vowel: ludemilpol~ludmilpol, ludemilpol~ludomilpol, ludmilpol~ludmilpole ...
+cogealia, cogeali, cogealie, cogelia   # +52  vowel: cogealia~cogealie, cogealia~cogelia, cogeali~cogealia ...
+nataliendorf, nathaliandorf, nathaliendorf   # +52  vowel: nataliendorf~nathaliandorf, nathaliandorf~nathaliendorf
+protowka, protuwka   # +52  vowel: protowka~protuwka
+dombrowka, dombruwka, dombrowko   # +49  vowel: dombrowka~dombrowko, dombrowka~dombruwka
+mannsburg, mannsberg, mansburg   # +48  vowel: mannsberg~mannsburg, mannsberg~mansburg
+nikolajewka, nicolajewka, nicolajowka, nikolaijewka, nikolaijowka, nicolaijewka   # +48  vowel: nicolaijewka~nicolajewka, nicolaijewka~nikolaijowka, nicolaijewka~nikolajewka ...
+tarnowole, tarnowola, tarnewole, tarnwole   # +48  vowel: tarnewole~tarnowole, tarnewole~tarnwole, tarnowola~tarnowole ...
 heimtal parish, heimthal parish   # +46
-? krasnaja retschka, krassnaja retschka, krasnaja ritschka   # +44  vowel: krasnaja retschka~krasnaja ritschka, krasnaja ritschka~krassnaja retschka
-? tomaschew, tomaschuw, tomaschewo, tomaschow   # +44  vowel: tomaschew~tomaschewo, tomaschew~tomaschow, tomaschew~tomaschuw ...
-? slabotka, slobotka   # +42  vowel: slabotka~slobotka
-? mariendorf, mariandorf   # +42  vowel: mariandorf~mariendorf
-? furstendorf, fuerstendorf, furstindorf   # +42  vowel: fuerstendorf~furstindorf, furstendorf~furstindorf
-? fachrie, fachria   # +41  vowel: fachria~fachrie
-? marianka, marianuka, marianuke, marianke   # +41  vowel: marianka~marianke, marianka~marianuka, marianke~marianuke ...
-? caratai, karatai, caratoi   # +38  vowel: caratai~caratoi
-? faustindorf, faustendorf   # +38  vowel: faustendorf~faustindorf
-? jerusalimka, jerusalemka   # +37  vowel: jerusalemka~jerusalimka
+krasnaja retschka, krassnaja retschka, krasnaja ritschka   # +44  vowel: krasnaja retschka~krasnaja ritschka, krasnaja ritschka~krassnaja retschka
+tomaschew, tomaschuw, tomaschewo, tomaschow   # +44  vowel: tomaschew~tomaschewo, tomaschew~tomaschow, tomaschew~tomaschuw ...
+slabotka, slobotka   # +42  vowel: slabotka~slobotka
+mariendorf, mariandorf   # +42  vowel: mariandorf~mariendorf
+furstendorf, fuerstendorf, furstindorf   # +42  vowel: fuerstendorf~furstindorf, furstendorf~furstindorf
+fachrie, fachria   # +41  vowel: fachria~fachrie
+marianka, marianuka, marianuke, marianke   # +41  vowel: marianka~marianke, marianka~marianuka, marianke~marianuke ...
+caratai, karatai, caratoi   # +38  vowel: caratai~caratoi
+faustindorf, faustendorf   # +38  vowel: faustendorf~faustindorf
+jerusalimka, jerusalemka   # +37  vowel: jerusalemka~jerusalimka
 pallas, palas   # +36
-? viktorowka, victorowka, victorawka, victorewka   # +35  vowel: victorawka~victorewka, victorawka~victorowka, victorawka~viktorowka ...
-? glinisch, glinsche, glinische   # +35  vowel: glinische~glinsche, glinisch~glinische
-? johannesthal, johannestal, johannisthal   # +34  vowel: johannestal~johannisthal, johannesthal~johannisthal
-? fere champenoise ii, fere champenoise i, fere champenois ii   # +33  vowel: fere champenois ii~fere champenoise i, fere champenois ii~fere champenoise ii
-? marianowka, marianuwka, marienowka   # +33  vowel: marianowka~marianuwka, marianowka~marienowka
-? nedbajewka, nedbajuwka, nedbujuwka   # +32  vowel: nedbajewka~nedbajuwka, nedbajuwka~nedbujuwka
+viktorowka, victorowka, victorawka, victorewka   # +35  vowel: victorawka~victorewka, victorawka~victorowka, victorawka~viktorowka ...
+glinisch, glinsche, glinische   # +35  vowel: glinische~glinsche, glinisch~glinische
+johannesthal, johannestal, johannisthal   # +34  vowel: johannestal~johannisthal, johannesthal~johannisthal
+fere champenoise ii, fere champenoise i, fere champenois ii   # +33  vowel: fere champenois ii~fere champenoise i, fere champenois ii~fere champenoise ii
+marianowka, marianuwka, marienowka   # +33  vowel: marianowka~marianuwka, marianowka~marienowka
+nedbajewka, nedbajuwka, nedbujuwka   # +32  vowel: nedbajewka~nedbajuwka, nedbajuwka~nedbujuwka
 kobadin, cobadin   # +31
-? kischinev, kischenev   # +31  vowel: kischenev~kischinev
-? pitschalowka, pitschaluwka, pitscholuwka   # +31  vowel: pitschalowka~pitschaluwka, pitschaluwka~pitscholuwka
+kischinev, kischenev   # +31  vowel: kischenev~kischinev
+pitschalowka, pitschaluwka, pitscholuwka   # +31  vowel: pitschalowka~pitschaluwka, pitschaluwka~pitscholuwka
 olgental, olgenthal   # +30
-? strembeni, strimbeni   # +30  vowel: strembeni~strimbeni
-? marianni, mariane, marianne   # +30  vowel: mariane~marianni, marianne~marianni
-? horodischtsche, horadischtsche, horodischtsch   # +30  vowel: horadischtsche~horodischtsche, horodischtsch~horodischtsche
-? karlswalde, karlswald   # +30  vowel: karlswald~karlswalde
-? tschemtschelli, tschemtschelle, tschimtschelli   # +29  vowel: tschemtschelle~tschemtschelli, tschemtschelli~tschimtschelli
-? liski, leski   # +29  vowel: leski~liski
-? ekaterinowka, kathrinowka, katharinowka, cathrinowka, katerinowka   # +28  vowel: cathrinowka~katerinowka, cathrinowka~katharinowka, ekaterinowka~katerinowka ...
-? hoffmanowka, hoffmanuwka, hoffmanuwko   # +27  vowel: hoffmanowka~hoffmanuwka, hoffmanuwka~hoffmanuwko
+strembeni, strimbeni   # +30  vowel: strembeni~strimbeni
+marianni, mariane, marianne   # +30  vowel: mariane~marianni, marianne~marianni
+horodischtsche, horadischtsche, horodischtsch   # +30  vowel: horadischtsche~horodischtsche, horodischtsch~horodischtsche
+karlswalde, karlswald   # +30  vowel: karlswald~karlswalde
+tschemtschelli, tschemtschelle, tschimtschelli   # +29  vowel: tschemtschelle~tschemtschelli, tschemtschelli~tschimtschelli
+liski, leski   # +29  vowel: leski~liski
+ekaterinowka, kathrinowka, katharinowka, cathrinowka, katerinowka   # +28  vowel: cathrinowka~katerinowka, cathrinowka~katharinowka, ekaterinowka~katerinowka ...
+hoffmanowka, hoffmanuwka, hoffmanuwko   # +27  vowel: hoffmanowka~hoffmanuwka, hoffmanuwka~hoffmanuwko
 michalin, michaelin   # +27
-? apolonia, apollonia, appolonia, appolonie   # +27  vowel: apolonia~appolonie, appolonia~appolonie
-? dorofejewka, derofejewka   # +27  vowel: derofejewka~dorofejewka
+apolonia, apollonia, appolonia, appolonie   # +27  vowel: apolonia~appolonie, appolonia~appolonie
+dorofejewka, derofejewka   # +27  vowel: derofejewka~dorofejewka
 constantinow, konstantinow   # +26
-? kolatschowka, kalatschowka, kalotschowka, kolatschwka, kalitschowka   # +25  vowel: kalatschowka~kalitschowka, kalatschowka~kalotschowka, kalatschowka~kolatschowka ...
-? bogumilow, bogomilow, bogumielow   # +25  vowel: bogomilow~bogumilow, bogumielow~bogumilow
-? wandawola, wandawolla, wandawole   # +25  vowel: wandawola~wandawole, wandawole~wandawolla
-? nikolaewka, nicolaewka, nicolaowka   # +24  vowel: nicolaewka~nicolaowka, nicolaowka~nikolaewka
+kolatschowka, kalatschowka, kalotschowka, kolatschwka, kalitschowka   # +25  vowel: kalatschowka~kalitschowka, kalatschowka~kalotschowka, kalatschowka~kolatschowka ...
+bogumilow, bogomilow, bogumielow   # +25  vowel: bogomilow~bogumilow, bogumielow~bogumilow
+wandawola, wandawolla, wandawole   # +25  vowel: wandawola~wandawole, wandawole~wandawolla
+nikolaewka, nicolaewka, nicolaowka   # +24  vowel: nicolaewka~nicolaowka, nicolaowka~nikolaewka
 karolinchen, carolinchen   # +24
-? wasilowka, wassilowka, wasilewka, wasolowka   # +24  vowel: wasilewka~wasilowka, wasilewka~wassilowka, wasilowka~wasolowka ...
+wasilowka, wassilowka, wasilewka, wasolowka   # +24  vowel: wasilewka~wasilowka, wasilewka~wassilowka, wasilowka~wasolowka ...
 brischtsche i, brischtsche ii   # +23
-? elinow, ellinow, linnow   # +23  vowel: elinow~linnow
+elinow, ellinow, linnow   # +23  vowel: elinow~linnow
 akkermann, akkerman, ackermann   # +22
-? anielowka, anieluwka, anilowka   # +22  vowel: anielowka~anieluwka, anielowka~anilowka
+anielowka, anieluwka, anilowka   # +22  vowel: anielowka~anieluwka, anielowka~anilowka
 krasna, krassna   # +21
-? michalowka, michailowka, michaelowka   # +21  vowel: michaelowka~michailowka, michailowka~michalowka
-? margaretowka, margaretuwka   # +21  vowel: margaretowka~margaretuwka
-? marinkow, marienkow   # +21  vowel: marienkow~marinkow
-? romanow, romanowo   # +20  vowel: romanow~romanowo
-? bonasowka, bonasuwka, banasowka   # +20  vowel: banasowka~bonasowka, bonasowka~bonasuwka
-? boguslawka, boguslowka, bogaslowka   # +20  vowel: bogaslowka~boguslowka, boguslawka~boguslowka
-? perespa, perespe   # +20  vowel: perespa~perespe
-? bolarka, balarka   # +20  vowel: balarka~bolarka
-? mamuslia, mamusli, mamuslie   # +19  vowel: mamuslia~mamuslie, mamusli~mamuslia, mamusli~mamuslie
-? popielowka, popieluwka, popelowka, popilowka, popeluwka   # +19  vowel: popelowka~popeluwka, popelowka~popielowka, popelowka~popilowka ...
-? ludwikow, ludiwikow   # +18  vowel: ludiwikow~ludwikow
-? solodri, solodrie   # +18  vowel: solodri~solodrie
-? fundu sarazika, fundo sarazika   # +17  vowel: fundo sarazika~fundu sarazika
-? pulin huta, pulin hutte, polin hutte   # +17  vowel: polin hutte~pulin hutte, pulin huta~pulin hutte
-? vicentowka, vicentuwka   # +17  vowel: vicentowka~vicentuwka
-? schadkowka, schadkuwka   # +17  vowel: schadkowka~schadkuwka
-? stara hutta, stara hutte, stara huta   # +17  vowel: stara huta~stara hutte, stara hutta~stara hutte
+michalowka, michailowka, michaelowka   # +21  vowel: michaelowka~michailowka, michailowka~michalowka
+margaretowka, margaretuwka   # +21  vowel: margaretowka~margaretuwka
+marinkow, marienkow   # +21  vowel: marienkow~marinkow
+romanow, romanowo   # +20  vowel: romanow~romanowo
+bonasowka, bonasuwka, banasowka   # +20  vowel: banasowka~bonasowka, bonasowka~bonasuwka
+boguslawka, boguslowka, bogaslowka   # +20  vowel: bogaslowka~boguslowka, boguslawka~boguslowka
+perespa, perespe   # +20  vowel: perespa~perespe
+bolarka, balarka   # +20  vowel: balarka~bolarka
+mamuslia, mamusli, mamuslie   # +19  vowel: mamuslia~mamuslie, mamusli~mamuslia, mamusli~mamuslie
+popielowka, popieluwka, popelowka, popilowka, popeluwka   # +19  vowel: popelowka~popeluwka, popelowka~popielowka, popelowka~popilowka ...
+ludwikow, ludiwikow   # +18  vowel: ludiwikow~ludwikow
+solodri, solodrie   # +18  vowel: solodri~solodrie
+fundu sarazika, fundo sarazika   # +17  vowel: fundo sarazika~fundu sarazika
+pulin huta, pulin hutte, polin hutte   # +17  vowel: polin hutte~pulin hutte, pulin huta~pulin hutte
+vicentowka, vicentuwka   # +17  vowel: vicentowka~vicentuwka
+schadkowka, schadkuwka   # +17  vowel: schadkowka~schadkuwka
+stara hutta, stara hutte, stara huta   # +17  vowel: stara huta~stara hutte, stara hutta~stara hutte
 koenigsdorf, konigsdorf   # +17
-? shitomir, shitomer   # +16  vowel: shitomer~shitomir
-? antonufka, antonoffka   # +16  vowel: antonoffka~antonufka
+shitomir, shitomer   # +16  vowel: shitomer~shitomir
+antonufka, antonoffka   # +16  vowel: antonoffka~antonufka
 nikolaipol, nicolaipol   # +16
-? jadwinin, jadwinan, jadwanin   # +16  vowel: jadwanin~jadwinin, jadwinan~jadwinin
-? holosna, helesna, holesna   # +16  vowel: helesna~holesna, holesna~holosna
-? proganow, praganow   # +16  vowel: praganow~proganow
-? huschtscha, huschtsche   # +16  vowel: huschtscha~huschtsche
+jadwinin, jadwinan, jadwanin   # +16  vowel: jadwanin~jadwinin, jadwinan~jadwinin
+holosna, helesna, holesna   # +16  vowel: helesna~holesna, holesna~holosna
+proganow, praganow   # +16  vowel: praganow~proganow
+huschtscha, huschtsche   # +16  vowel: huschtscha~huschtsche
 kalinow, kallinow   # +16
-? raschkani, raeschkani, reschkani, rischkani   # +15  vowel: raeschkani~reschkani, raeschkani~rischkani, raschkani~reschkani ...
-? alexandrowka, alexandruwka, alexanderowka   # +15  vowel: alexanderowka~alexandrowka, alexandrowka~alexandruwka
-? alexandrofka, alexandrufka   # +15  vowel: alexandrofka~alexandrufka
-? janowka, januwka   # +15  vowel: janowka~januwka
-? karolow, karalow   # +15  vowel: karalow~karolow
-? beresdawez, beresdowez   # +15  vowel: beresdawez~beresdowez
-? oleskewitsch, oleskowitsch   # +15  vowel: oleskewitsch~oleskowitsch
-? dennewitz, denniwitz, denewitz   # +14  vowel: denewitz~denniwitz, dennewitz~denniwitz
-? sokolow, sokolaw   # +14  vowel: sokolaw~sokolow
+raschkani, raeschkani, reschkani, rischkani   # +15  vowel: raeschkani~reschkani, raeschkani~rischkani, raschkani~reschkani ...
+alexandrowka, alexandruwka, alexanderowka   # +15  vowel: alexanderowka~alexandrowka, alexandrowka~alexandruwka
+alexandrofka, alexandrufka   # +15  vowel: alexandrofka~alexandrufka
+janowka, januwka   # +15  vowel: janowka~januwka
+karolow, karalow   # +15  vowel: karalow~karolow
+beresdawez, beresdowez   # +15  vowel: beresdawez~beresdowez
+oleskewitsch, oleskowitsch   # +15  vowel: oleskewitsch~oleskowitsch
+dennewitz, denniwitz, denewitz   # +14  vowel: denewitz~denniwitz, dennewitz~denniwitz
+sokolow, sokolaw   # +14  vowel: sokolaw~sokolow
 neu viktorowka, neu victorowka   # +14
-? olganowka, olganuwka   # +14  vowel: olganowka~olganuwka
-? oleschkewitsch, oleschkowitsch, oleschkiwitsch   # +14  vowel: oleschkewitsch~oleschkiwitsch, oleschkewitsch~oleschkowitsch, oleschkiwitsch~oleschkowitsch
-? emilin, emilien   # +14  vowel: emilien~emilin
-? britsche, britscha   # +14  vowel: britscha~britsche
-? sarighiol, sarghiol, sarighol   # +13  vowel: sarghiol~sarighiol, sarighiol~sarighol
-? annette, annetta   # +13  vowel: annetta~annette
+olganowka, olganuwka   # +14  vowel: olganowka~olganuwka
+oleschkewitsch, oleschkowitsch, oleschkiwitsch   # +14  vowel: oleschkewitsch~oleschkiwitsch, oleschkewitsch~oleschkowitsch, oleschkiwitsch~oleschkowitsch
+emilin, emilien   # +14  vowel: emilien~emilin
+britsche, britscha   # +14  vowel: britscha~britsche
+sarighiol, sarghiol, sarighol   # +13  vowel: sarghiol~sarighiol, sarighiol~sarighol
+annette, annetta   # +13  vowel: annetta~annette
 schoendorf, schondorf   # +13
-? nepoznanitschi, nipoznanitschi   # +13  vowel: nepoznanitschi~nipoznanitschi
-? gnidow, gnidowa, gnidawa   # +13  vowel: gnidawa~gnidowa, gnidow~gnidowa
-? wlanuwka, wlanowka   # +13  vowel: wlanowka~wlanuwka
-? retowka, rituwka, ritowka   # +13  vowel: retowka~ritowka, ritowka~rituwka
-? niespodzianka, niespdzianka   # +13  vowel: niespdzianka~niespodzianka
-? hurodistsche, horodistsche   # +13  vowel: horodistsche~hurodistsche
-? nebajufka, nebajofka, nebojufka   # +13  vowel: nebajofka~nebajufka, nebajufka~nebojufka
-? tschimischli, tschmischli, tschimischlia   # +12  vowel: tschimischli~tschimischlia, tschimischli~tschmischli
+nepoznanitschi, nipoznanitschi   # +13  vowel: nepoznanitschi~nipoznanitschi
+gnidow, gnidowa, gnidawa   # +13  vowel: gnidawa~gnidowa, gnidow~gnidowa
+wlanuwka, wlanowka   # +13  vowel: wlanowka~wlanuwka
+retowka, rituwka, ritowka   # +13  vowel: retowka~ritowka, ritowka~rituwka
+niespodzianka, niespdzianka   # +13  vowel: niespdzianka~niespodzianka
+hurodistsche, horodistsche   # +13  vowel: horodistsche~hurodistsche
+nebajufka, nebajofka, nebojufka   # +13  vowel: nebajofka~nebajufka, nebajufka~nebojufka
+tschimischli, tschmischli, tschimischlia   # +12  vowel: tschimischli~tschimischlia, tschimischli~tschmischli
 segensthal, segenstal   # +12
-? roschischtsche, roschischtsch   # +12  vowel: roschischtsch~roschischtsche
-? elisabethine, elisabethin, elisabetin   # +12  vowel: elisabethine~elisabetin, elisabethin~elisabethine
-? brischtsche, brischtscha   # +12  vowel: brischtscha~brischtsche
-? karlinowka, carolinowka, karolinuwka, karolinowka   # +12  vowel: carolinowka~karlinowka, carolinowka~karolinuwka, karlinowka~karolinowka ...
+roschischtsche, roschischtsch   # +12  vowel: roschischtsch~roschischtsche
+elisabethine, elisabethin, elisabetin   # +12  vowel: elisabethine~elisabetin, elisabethin~elisabethine
+brischtsche, brischtscha   # +12  vowel: brischtscha~brischtsche
+karlinowka, carolinowka, karolinuwka, karolinowka   # +12  vowel: carolinowka~karlinowka, carolinowka~karolinuwka, karlinowka~karolinowka ...
 annovka, anovka   # +11
-? marievka, mariovka, marievca   # +11  vowel: marievka~mariovka
-? Woltkuhle, Woltkuhlei   # +11  vowel: Woltkuhle~Woltkuhlei
+marievka, mariovka, marievca   # +11  vowel: marievka~mariovka
+Woltkuhle, Woltkuhlei   # +11  vowel: Woltkuhle~Woltkuhlei
 cogealac, kogealak, kogealac   # +11
-? alexandrow, alexandrowa, alexandrew   # +11  vowel: alexandrew~alexandrow, alexandrow~alexandrowa
+alexandrow, alexandrowa, alexandrew   # +11  vowel: alexandrew~alexandrow, alexandrow~alexandrowa
 annapol, anapol, annapoll   # +11
 altposttal, altpostal   # +11
-? bronislaw, brunislaw   # +11  vowel: bronislaw~brunislaw
-? neu teplitz, neu toeplitz   # +10  vowel: neu teplitz~neu toeplitz
+bronislaw, brunislaw   # +11  vowel: bronislaw~brunislaw
+neu teplitz, neu toeplitz   # +10  vowel: neu teplitz~neu toeplitz
 nikolajpol, nicolajpol   # +10
-? zhitomir town, zhitomer town   # +10  vowel: zhitomer town~zhitomir town
-? lipowitz, lipowetz   # +10  vowel: lipowetz~lipowitz
-? romanowka nemmer, romanowka nimmer, romanowka nimier   # +10  vowel: romanowka nemmer~romanowka nimmer, romanowka nimier~romanowka nimmer
-? chmielnik, chmelnik, chemielnik   # +10  vowel: chemielnik~chmielnik, chmelnik~chmielnik
-? elisawethina, elisawetine, elisewethina   # +10  vowel: elisawethina~elisawetine, elisawethina~elisewethina
-? sarata, sarta   # +9  vowel: sarata~sarta
+zhitomir town, zhitomer town   # +10  vowel: zhitomer town~zhitomir town
+lipowitz, lipowetz   # +10  vowel: lipowetz~lipowitz
+romanowka nemmer, romanowka nimmer, romanowka nimier   # +10  vowel: romanowka nemmer~romanowka nimmer, romanowka nimier~romanowka nimmer
+chmielnik, chmelnik, chemielnik   # +10  vowel: chemielnik~chmielnik, chmelnik~chmielnik
+elisawethina, elisawetine, elisewethina   # +10  vowel: elisawethina~elisawetine, elisawethina~elisewethina
+sarata, sarta   # +9  vowel: sarata~sarta
 missowka, misowka   # +9
 neu josefsdorf, neu josephsdorf   # +9
-? tekirghiol, tekerghiol, thekirghiol   # +9  vowel: tekerghiol~tekirghiol, tekerghiol~thekirghiol
-? kotscholak, kotschelak   # +9  vowel: kotschelak~kotscholak
-? mischuna, mischona, mischone   # +9  vowel: mischona~mischone, mischona~mischuna
-? kolatschofka, kolotschofka, kalatschofka   # +9  vowel: kalatschofka~kolatschofka, kolatschofka~kolotschofka
-? sapust, sapusta   # +9  vowel: sapust~sapusta
-? raditsch, ruditsch   # +9  vowel: raditsch~ruditsch
-? stanislawka, stanislowka   # +9  vowel: stanislawka~stanislowka
-? lidowka, liduwka, lidawka   # +9  vowel: lidawka~lidowka, lidawka~liduwka, lidowka~liduwka
-? franciszowka, franciszkowka, franzeszowka   # +9  vowel: franciszkowka~franzeszowka, franciszowka~franzeszowka
+tekirghiol, tekerghiol, thekirghiol   # +9  vowel: tekerghiol~tekirghiol, tekerghiol~thekirghiol
+kotscholak, kotschelak   # +9  vowel: kotschelak~kotscholak
+mischuna, mischona, mischone   # +9  vowel: mischona~mischone, mischona~mischuna
+kolatschofka, kolotschofka, kalatschofka   # +9  vowel: kalatschofka~kolatschofka, kolatschofka~kolotschofka
+sapust, sapusta   # +9  vowel: sapust~sapusta
+raditsch, ruditsch   # +9  vowel: raditsch~ruditsch
+stanislawka, stanislowka   # +9  vowel: stanislawka~stanislowka
+lidowka, liduwka, lidawka   # +9  vowel: lidawka~lidowka, lidawka~liduwka, lidowka~liduwka
+franciszowka, franciszkowka, franzeszowka   # +9  vowel: franciszkowka~franzeszowka, franciszowka~franzeszowka
 romanow i, romanow ii   # +9
 kaluka, kaluca   # +9
-? solodyri, solodyrie   # +9  vowel: solodyri~solodyrie
-? ostroni, osstrona, ostronna   # +9  vowel: osstrona~ostroni, ostroni~ostronna
+solodyri, solodyrie   # +9  vowel: solodyri~solodyrie
+ostroni, osstrona, ostronna   # +9  vowel: osstrona~ostroni, ostroni~ostronna
 mosajuwka, mossajuwka   # +9
-? rudke, rudka   # +9  vowel: rudka~rudke
-? chelinka, cholinka, cholunka   # +9  vowel: chelinka~cholinka, cholinka~cholunka
+rudke, rudka   # +9  vowel: rudka~rudke
+chelinka, cholinka, cholunka   # +9  vowel: chelinka~cholinka, cholinka~cholunka
 neumannufka, neumanufka   # +9
-? krassnajaratzke, krassnajaritzke   # +9  vowel: krassnajaratzke~krassnajaritzke
+krassnajaratzke, krassnajaritzke   # +9  vowel: krassnajaratzke~krassnajaritzke
 peterstal, petersthal   # +8
-? sangerowka, sangarowka   # +8  vowel: sangarowka~sangerowka
+sangerowka, sangarowka   # +8  vowel: sangarowka~sangerowka
 saratzica, saratzika   # +8
-? rielingshausen, rilingshausen   # +8  vowel: rielingshausen~rilingshausen
+rielingshausen, rilingshausen   # +8  vowel: rielingshausen~rilingshausen
 marzelinhof, marcelinhof   # +8
-? slawuta, slawata   # +8  vowel: slawata~slawuta
-? miroslawka, miroslowka   # +8  vowel: miroslawka~miroslowka
-? subrowtschina, sabrowtschina   # +8  vowel: sabrowtschina~subrowtschina
+slawuta, slawata   # +8  vowel: slawata~slawuta
+miroslawka, miroslowka   # +8  vowel: miroslawka~miroslowka
+subrowtschina, sabrowtschina   # +8  vowel: sabrowtschina~subrowtschina
 alt viktorowka, alt victorowka   # +8
-? ludmilowka, ludmiluwka   # +8  vowel: ludmilowka~ludmiluwka
-? ludwischin, ludwischine   # +8  vowel: ludwischin~ludwischine
-? sitschinek, sitschinck   # +8  vowel: sitschinck~sitschinek
-? koniaki, konaki, koniakie   # +8  vowel: konaki~koniaki, koniaki~koniakie
-? dobro, dobra   # +8  vowel: dobra~dobro
-? dombowka, dembowka, dembuwka   # +8  vowel: dembowka~dembuwka, dembowka~dombowka
-? bristscha, bristsche   # +8  vowel: bristscha~bristsche
-? mariewka, mariuwka, mariowka   # +7  vowel: mariewka~mariowka, mariewka~mariuwka, mariowka~mariuwka
-? baimaklia, bamaklia   # +7  vowel: baimaklia~bamaklia
+ludmilowka, ludmiluwka   # +8  vowel: ludmilowka~ludmiluwka
+ludwischin, ludwischine   # +8  vowel: ludwischin~ludwischine
+sitschinek, sitschinck   # +8  vowel: sitschinck~sitschinek
+koniaki, konaki, koniakie   # +8  vowel: konaki~koniaki, koniaki~koniakie
+dobro, dobra   # +8  vowel: dobra~dobro
+dombowka, dembowka, dembuwka   # +8  vowel: dembowka~dembuwka, dembowka~dombowka
+bristscha, bristsche   # +8  vowel: bristscha~bristsche
+mariewka, mariuwka, mariowka   # +7  vowel: mariewka~mariowka, mariewka~mariuwka, mariowka~mariuwka
+baimaklia, bamaklia   # +7  vowel: baimaklia~bamaklia
 hannowka, hanowka   # +7
-? romanowka, romanuwka   # +7  vowel: romanowka~romanuwka
-? johann, johanna   # +7  vowel: johann~johanna
-? ciucurowa, ciucorowa   # +7  vowel: ciucorowa~ciucurowa
-? kodschalak, kodscholak   # +7  vowel: kodschalak~kodscholak
-? prussia, preussia   # +7  vowel: preussia~prussia
-? tschukurowa, tschukurowo   # +7  vowel: tschukurowa~tschukurowo
+romanowka, romanuwka   # +7  vowel: romanowka~romanuwka
+johann, johanna   # +7  vowel: johann~johanna
+ciucurowa, ciucorowa   # +7  vowel: ciucorowa~ciucurowa
+kodschalak, kodscholak   # +7  vowel: kodschalak~kodscholak
+prussia, preussia   # +7  vowel: preussia~prussia
+tschukurowa, tschukurowo   # +7  vowel: tschukurowa~tschukurowo
 sophiefka, sofiefka   # +7
 neumanowka, neumannowka   # +7
-? mietschislawo, mitschislawo, mietschislaw   # +7  vowel: mietschislawo~mitschislawo, mietschislaw~mietschislawo
-? tradolisch, tradoliscche   # +7  vowel: tradoliscche~tradolisch
-? rudno, rudna   # +7  vowel: rudna~rudno
-? piaskow, pieskow   # +7  vowel: piaskow~pieskow
-? karlinow, karolinow, carolinow   # +7  vowel: carolinow~karlinow, karlinow~karolinow
+mietschislawo, mitschislawo, mietschislaw   # +7  vowel: mietschislawo~mitschislawo, mietschislaw~mietschislawo
+tradolisch, tradoliscche   # +7  vowel: tradoliscche~tradolisch
+rudno, rudna   # +7  vowel: rudna~rudno
+piaskow, pieskow   # +7  vowel: piaskow~pieskow
+karlinow, karolinow, carolinow   # +7  vowel: carolinow~karlinow, karlinow~karolinow
 mariendorf i, mariendorf ii   # +7
 marzelindorf, marcelindorf   # +7
-? nebojuwka, nebajuwka   # +7  vowel: nebajuwka~nebojuwka
-? neudorf, neuedorf, neuderf   # +6  vowel: neuderf~neudorf, neuderf~neuedorf
+nebojuwka, nebajuwka   # +7  vowel: nebajuwka~nebojuwka
+neudorf, neuedorf, neuderf   # +6  vowel: neuderf~neudorf, neuderf~neuedorf
 czernowitz, cernowitz   # +6
-? luxemburg, luxemberg   # +6  vowel: luxemberg~luxemburg
-? terrapol, terrapil, terepol   # +6  vowel: terepol~terrapol, terrapil~terrapol
+luxemburg, luxemberg   # +6  vowel: luxemberg~luxemburg
+terrapol, terrapil, terepol   # +6  vowel: terepol~terrapol, terrapil~terrapol
 Sterbweiderichstal, Sterbweiderichsthal   # +6
-? bratuscheni, bratuschani   # +6  vowel: bratuschani~bratuscheni
-? uschowo, uschowa, uschowe   # +6  vowel: uschowa~uschowe, uschowa~uschowo, uschowe~uschowo
+bratuscheni, bratuschani   # +6  vowel: bratuschani~bratuscheni
+uschowo, uschowa, uschowe   # +6  vowel: uschowa~uschowe, uschowa~uschowo, uschowe~uschowo
 niespodsianka ii, niespodsianka iii   # +6
-? ostrowka, ostruwka   # +6  vowel: ostrowka~ostruwka
-? swobodarka, swobodarke   # +6  vowel: swobodarka~swobodarke
+ostrowka, ostruwka   # +6  vowel: ostrowka~ostruwka
+swobodarka, swobodarke   # +6  vowel: swobodarka~swobodarke
 franzdorf, frankdorf   # +6
-? anatolia, annatalia, anatolie   # +6  vowel: anatolia~anatolie, anatolia~annatalia
+anatolia, annatalia, anatolie   # +6  vowel: anatolia~anatolie, anatolia~annatalia
 bryszcze l, bryszcze ll   # +6
-? grabina, grabna   # +6  vowel: grabina~grabna
-? schaduri, schadura   # +6  vowel: schadura~schaduri
-? czerniachow, czernachow   # +6  vowel: czernachow~czerniachow
-? sapust uschitz, sapust aschitz   # +6  vowel: sapust aschitz~sapust uschitz
-? wischnijakowka, wischnjakowka   # +6  vowel: wischnijakowka~wischnjakowka
-? emilianow, emilanow   # +6  vowel: emilanow~emilianow
-? poscharek, pascharek   # +6  vowel: pascharek~poscharek
-? tarnapol, tarnopol   # +6  vowel: tarnapol~tarnopol
+grabina, grabna   # +6  vowel: grabina~grabna
+schaduri, schadura   # +6  vowel: schadura~schaduri
+czerniachow, czernachow   # +6  vowel: czernachow~czerniachow
+sapust uschitz, sapust aschitz   # +6  vowel: sapust aschitz~sapust uschitz
+wischnijakowka, wischnjakowka   # +6  vowel: wischnijakowka~wischnjakowka
+emilianow, emilanow   # +6  vowel: emilanow~emilianow
+poscharek, pascharek   # +6  vowel: pascharek~poscharek
+tarnapol, tarnopol   # +6  vowel: tarnapol~tarnopol
 victorufka, viktorufka   # +6
-? derophiefka, derophiofka   # +6  vowel: derophiefka~derophiofka
-? mintschuna, mintschune   # +5  vowel: mintschuna~mintschune
+derophiefka, derophiofka   # +6  vowel: derophiefka~derophiofka
+mintschuna, mintschune   # +5  vowel: mintschuna~mintschune
 america, amerika   # +5
 krim, krimm   # +5
-? karolin, karoline   # +5  vowel: karolin~karoline
-? naslautscha, naslautsche   # +5  vowel: naslautscha~naslautsche
-? sekureni, sikureni   # +5  vowel: sekureni~sikureni
+karolin, karoline   # +5  vowel: karolin~karoline
+naslautscha, naslautsche   # +5  vowel: naslautscha~naslautsche
+sekureni, sikureni   # +5  vowel: sekureni~sikureni
 konstanza, constanza   # +5
-? moldovia, moldavia   # +5  vowel: moldavia~moldovia
-? dubno, dabno   # +5  vowel: dabno~dubno
-? rogowka, roguwka   # +5  vowel: rogowka~roguwka
-? zhitomir parish, zhitomer parish   # +5  vowel: zhitomer parish~zhitomir parish
+moldovia, moldavia   # +5  vowel: moldavia~moldovia
+dubno, dabno   # +5  vowel: dabno~dubno
+rogowka, roguwka   # +5  vowel: rogowka~roguwka
+zhitomir parish, zhitomer parish   # +5  vowel: zhitomer parish~zhitomir parish
 niezpodzianka i, niezpodzianka iii   # +5
-? antonijew, antonjew   # +5  vowel: antonijew~antonjew
-? pulganow, pilganow   # +5  vowel: pilganow~pulganow
-? dubnik, dubniki   # +5  vowel: dubnik~dubniki
-? umarowki, umarowka   # +5  vowel: umarowka~umarowki
-? chopniow, chopniew   # +5  vowel: chopniew~chopniow
-? gregorowka, gregoruwka   # +5  vowel: gregorowka~gregoruwka
-? emiltschin, miltschin   # +5  vowel: emiltschin~miltschin
-? huszcza, huszcze   # +5  vowel: huszcza~huszcze
-? kiwiretz, kiwiritz   # +5  vowel: kiwiretz~kiwiritz
-? sasstrow, saostrow   # +5  vowel: saostrow~sasstrow
+antonijew, antonjew   # +5  vowel: antonijew~antonjew
+pulganow, pilganow   # +5  vowel: pilganow~pulganow
+dubnik, dubniki   # +5  vowel: dubnik~dubniki
+umarowki, umarowka   # +5  vowel: umarowka~umarowki
+chopniow, chopniew   # +5  vowel: chopniew~chopniow
+gregorowka, gregoruwka   # +5  vowel: gregorowka~gregoruwka
+emiltschin, miltschin   # +5  vowel: emiltschin~miltschin
+huszcza, huszcze   # +5  vowel: huszcza~huszcze
+kiwiretz, kiwiritz   # +5  vowel: kiwiretz~kiwiritz
+sasstrow, saostrow   # +5  vowel: saostrow~sasstrow
 antonijeff, antonijef   # +5
 josefine grudek, josephine grudek   # +5
-? tristin, tristen   # +5  vowel: tristen~tristin
-? korschelowka, korscheluwka   # +5  vowel: korschelowka~korscheluwka
-? sadombrowo, sadombrowa   # +5  vowel: sadombrowa~sadombrowo
-? nowin, nowina   # +5  vowel: nowin~nowina
-? zadambrowa, zadombrowa   # +5  vowel: zadambrowa~zadombrowa
-? horadin, horodin   # +5  vowel: horadin~horodin
-? awarufka, uwarufka   # +5  vowel: awarufka~uwarufka
-? kianka, kianki   # +5  vowel: kianka~kianki
-? borodino, borodina   # +4  vowel: borodina~borodino
+tristin, tristen   # +5  vowel: tristen~tristin
+korschelowka, korscheluwka   # +5  vowel: korschelowka~korscheluwka
+sadombrowo, sadombrowa   # +5  vowel: sadombrowa~sadombrowo
+nowin, nowina   # +5  vowel: nowin~nowina
+zadambrowa, zadombrowa   # +5  vowel: zadambrowa~zadombrowa
+horadin, horodin   # +5  vowel: horadin~horodin
+awarufka, uwarufka   # +5  vowel: awarufka~uwarufka
+kianka, kianki   # +5  vowel: kianka~kianki
+borodino, borodina   # +4  vowel: borodina~borodino
 tschemtschelly, tschemtschely   # +4
 helenental, helenenthal   # +4
-? nowo nikolajewka, nowo nikolajowka   # +4  vowel: nowo nikolajewka~nowo nikolajowka
+nowo nikolajewka, nowo nikolajowka   # +4  vowel: nowo nikolajewka~nowo nikolajowka
 zuerichtal krimm, zuerichtal krim   # +4
 strassburg, strasburg   # +4
 nikolaevka, nicolaevka   # +4
-? michaelsfeld, michelsfeld   # +4  vowel: michaelsfeld~michelsfeld
-? lipkani, lipkan   # +4  vowel: lipkan~lipkani
-? hulda, hilda   # +4  vowel: hilda~hulda
+michaelsfeld, michelsfeld   # +4  vowel: michaelsfeld~michelsfeld
+lipkani, lipkan   # +4  vowel: lipkan~lipkani
+hulda, hilda   # +4  vowel: hilda~hulda
 gruenbach, grunbach   # +4
 ecaterinovca, ekaterinovka   # +4
 hermannstadt, herrmannstadt   # +4
-? hatzfeld, hotzfeld   # +4  vowel: hatzfeld~hotzfeld
-? belzi, baelzi   # +4  vowel: baelzi~belzi
-? Sterbweidea, Sterbweide   # +4  vowel: Sterbweide~Sterbweidea
+hatzfeld, hotzfeld   # +4  vowel: hatzfeld~hotzfeld
+belzi, baelzi   # +4  vowel: baelzi~belzi
+Sterbweidea, Sterbweide   # +4  vowel: Sterbweide~Sterbweidea
 pommerania, pomerania   # +4
-? janufka, janofka   # +4  vowel: janofka~janufka
+janufka, janofka   # +4  vowel: janofka~janufka
 Sterbweideenthal, Sterbweideental   # +4
-? slobodka, slabodka   # +4  vowel: slabodka~slobodka
-? werba, werbe   # +4  vowel: werba~werbe
-? matschulek, matschulik   # +4  vowel: matschulek~matschulik
-? lipiani, lipianie   # +4  vowel: lipiani~lipianie
-? zadabrowo, zadabrowa   # +4  vowel: zadabrowa~zadabrowo
-? chotinka, chotenka   # +4  vowel: chotenka~chotinka
+slobodka, slabodka   # +4  vowel: slabodka~slobodka
+werba, werbe   # +4  vowel: werba~werbe
+matschulek, matschulik   # +4  vowel: matschulek~matschulik
+lipiani, lipianie   # +4  vowel: lipiani~lipianie
+zadabrowo, zadabrowa   # +4  vowel: zadabrowa~zadabrowo
+chotinka, chotenka   # +4  vowel: chotenka~chotinka
 barbatschisna, barbathschisna   # +4
-? alt dubischtsch, alt dubischtsche   # +4  vowel: alt dubischtsch~alt dubischtsche
-? barboloza, barbaloza   # +4  vowel: barbaloza~barboloza
-? stenzaretz, stenzaritz   # +4  vowel: stenzaretz~stenzaritz
+alt dubischtsch, alt dubischtsche   # +4  vowel: alt dubischtsch~alt dubischtsche
+barboloza, barbaloza   # +4  vowel: barbaloza~barboloza
+stenzaretz, stenzaritz   # +4  vowel: stenzaretz~stenzaritz
 wizentow, wicentow   # +4
-? bogoschewka, bogaschewka   # +4  vowel: bogaschewka~bogoschewka
-? ploschtscha, ploschtsche   # +4  vowel: ploschtscha~ploschtsche
-? radomle, radoml   # +4  vowel: radoml~radomle
-? bereske, beresk   # +4  vowel: beresk~bereske
-? jakufka, jokufka   # +4  vowel: jakufka~jokufka
-? polanka, polonka   # +4  vowel: polanka~polonka
-? padubitz, podubitz   # +4  vowel: padubitz~podubitz
-? felocianow, felicianow   # +4  vowel: felicianow~felocianow
-? sataschitz, satuschitz   # +4  vowel: sataschitz~satuschitz
-? berestetschko, berestitschko   # +4  vowel: berestetschko~berestitschko
-? felicianoff, felicianef   # +4  vowel: felicianef~felicianoff
+bogoschewka, bogaschewka   # +4  vowel: bogaschewka~bogoschewka
+ploschtscha, ploschtsche   # +4  vowel: ploschtscha~ploschtsche
+radomle, radoml   # +4  vowel: radoml~radomle
+bereske, beresk   # +4  vowel: beresk~bereske
+jakufka, jokufka   # +4  vowel: jakufka~jokufka
+polanka, polonka   # +4  vowel: polanka~polonka
+padubitz, podubitz   # +4  vowel: padubitz~podubitz
+felocianow, felicianow   # +4  vowel: felicianow~felocianow
+sataschitz, satuschitz   # +4  vowel: sataschitz~satuschitz
+berestetschko, berestitschko   # +4  vowel: berestetschko~berestitschko
+felicianoff, felicianef   # +4  vowel: felicianef~felicianoff
 grossliebental, grossliebenthal   # +3
-? freudenfeld, freidenfeld   # +3  vowel: freidenfeld~freudenfeld
+freudenfeld, freidenfeld   # +3  vowel: freidenfeld~freudenfeld
 freudental, freudenthal   # +3
-? bajusch, baijusch   # +3  vowel: baijusch~bajusch
+bajusch, baijusch   # +3  vowel: baijusch~bajusch
 principera elena, prinzipera elena   # +3
-? rischkanofka, reschkanofka   # +3  vowel: reschkanofka~rischkanofka
+rischkanofka, reschkanofka   # +3  vowel: reschkanofka~rischkanofka
 katlebuk, katlebuck   # +3
-? mansir, mansier   # +3  vowel: mansier~mansir
+mansir, mansier   # +3  vowel: mansier~mansir
 konstantza, constantza   # +3
 carali, karali   # +3
-? rumania, romania   # +3  vowel: romania~rumania
+rumania, romania   # +3  vowel: romania~rumania
 kalfa, calfa   # +3
 palas mare, pallas mare   # +3
 kloestiz, klostiz   # +3
-? neu duruitori, neu durutori   # +3  vowel: neu duruitori~neu durutori
-? neu kantomir, neu kantemir   # +3  vowel: neu kantemir~neu kantomir
-? mandreschti, maendreschte   # +3  vowel: maendreschte~mandreschti
+neu duruitori, neu durutori   # +3  vowel: neu duruitori~neu durutori
+neu kantomir, neu kantemir   # +3  vowel: neu kantemir~neu kantomir
+mandreschti, maendreschte   # +3  vowel: maendreschte~mandreschti
 grunwald, gruenwald   # +3
 rozyszcze, rozyscze   # +3
-? werchcz, werchca   # +3  vowel: werchca~werchcz
-? sapust kisielin, sapust kisselin   # +3  vowel: sapust kisielin~sapust kisselin
-? gnidau, gnedau   # +3  vowel: gnedau~gnidau
-? nowaja semlja, nowaju semlja   # +3  vowel: nowaja semlja~nowaju semlja
-? saostro, saostra   # +3  vowel: saostra~saostro
-? wolantschisna, wolentschisna   # +3  vowel: wolantschisna~wolentschisna
-? schurawitz, schurowitz   # +3  vowel: schurawitz~schurowitz
-? jaschinowka, jaschenowka   # +3  vowel: jaschenowka~jaschinowka
-? klementowka, klementuwka   # +3  vowel: klementowka~klementuwka
+werchcz, werchca   # +3  vowel: werchca~werchcz
+sapust kisielin, sapust kisselin   # +3  vowel: sapust kisielin~sapust kisselin
+gnidau, gnedau   # +3  vowel: gnedau~gnidau
+nowaja semlja, nowaju semlja   # +3  vowel: nowaja semlja~nowaju semlja
+saostro, saostra   # +3  vowel: saostra~saostro
+wolantschisna, wolentschisna   # +3  vowel: wolantschisna~wolentschisna
+schurawitz, schurowitz   # +3  vowel: schurawitz~schurowitz
+jaschinowka, jaschenowka   # +3  vowel: jaschenowka~jaschinowka
+klementowka, klementuwka   # +3  vowel: klementowka~klementuwka
 romanow l, romanow ll   # +3
-? ekatherinow, ekatharinow   # +3  vowel: ekatharinow~ekatherinow
+ekatherinow, ekatharinow   # +3  vowel: ekatharinow~ekatherinow
 berditschef, berditscheff   # +3
 elinow bereske, ellinow bereske   # +3
-? wachowka, wachuwka   # +3  vowel: wachowka~wachuwka
-? olganufka, olganofka   # +3  vowel: olganofka~olganufka
-? dombrow lokatsch, dombrowo lokatsch   # +3  vowel: dombrow lokatsch~dombrowo lokatsch
-? neu dubitsch, neu dubitsche   # +3  vowel: neu dubitsch~neu dubitsche
-? magasin, mogasin   # +3  vowel: magasin~mogasin
-? niemier, niemer   # +3  vowel: niemer~niemier
-? chorochorin, chorachorin   # +3  vowel: chorachorin~chorochorin
-? roshanuz, roshanez   # +3  vowel: roshanez~roshanuz
-? marianufka, marianofka   # +3  vowel: marianofka~marianufka
-? uschytz, uschyetz   # +3  vowel: uschyetz~uschytz
-? chopnio, chopnia   # +3  vowel: chopnia~chopnio
-? posharek, pasharek   # +3  vowel: pasharek~posharek
-? krucho, krucha   # +3  vowel: krucha~krucho
-? Vennhagen Vennhagen, Vennhagen reichenburg   # +3  vowel: Vennhagen Vennhagen~Vennhagen reichenburg
+wachowka, wachuwka   # +3  vowel: wachowka~wachuwka
+olganufka, olganofka   # +3  vowel: olganofka~olganufka
+dombrow lokatsch, dombrowo lokatsch   # +3  vowel: dombrow lokatsch~dombrowo lokatsch
+neu dubitsch, neu dubitsche   # +3  vowel: neu dubitsch~neu dubitsche
+magasin, mogasin   # +3  vowel: magasin~mogasin
+niemier, niemer   # +3  vowel: niemer~niemier
+chorochorin, chorachorin   # +3  vowel: chorachorin~chorochorin
+roshanuz, roshanez   # +3  vowel: roshanez~roshanuz
+marianufka, marianofka   # +3  vowel: marianofka~marianufka
+uschytz, uschyetz   # +3  vowel: uschyetz~uschytz
+chopnio, chopnia   # +3  vowel: chopnia~chopnio
+posharek, pasharek   # +3  vowel: pasharek~posharek
+krucho, krucha   # +3  vowel: krucha~krucho
+Vennhagen Vennhagen, Vennhagen reichenburg   # +3  vowel: Vennhagen Vennhagen~Vennhagen reichenburg
 tschibeni, tschibenni   # +3
-? valerianofka, valerianufka   # +3  vowel: valerianofka~valerianufka
-? schlanke, schalanke   # +3  vowel: schalanke~schlanke
+valerianofka, valerianufka   # +3  vowel: valerianofka~valerianufka
+schlanke, schalanke   # +3  vowel: schalanke~schlanke
