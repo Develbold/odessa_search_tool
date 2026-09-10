@@ -1,5 +1,7 @@
 from odessa_tool.models import Person
 from odessa_tool.sanity import (
+    MAX_FATHER_CHILD_GAP_YEARS,
+    MAX_MOTHER_CHILD_GAP_YEARS,
     check_lifespan,
     check_marriage,
     check_parent_child,
@@ -23,6 +25,61 @@ def test_check_parent_child_accepts_plausible_gap():
     parent = _person(birth_year="1851")
     child = _person(birth_year="1885")
     assert check_parent_child(parent, child) is None
+
+
+def test_check_parent_child_flags_a_gap_no_mother_could_have():
+    mother = _person(sex="F", birth_year="1800")
+    child = _person(birth_year="1853")  # 53y gap, past the maternal bound
+    violation = check_parent_child(mother, child)
+    assert violation is not None
+    assert "53" in violation.reason
+    assert str(MAX_MOTHER_CHILD_GAP_YEARS) in violation.reason
+
+
+def test_check_parent_child_accepts_a_mother_gap_exactly_at_the_bound():
+    mother = _person(sex="F", birth_year="1800")
+    child = _person(birth_year="1852")  # exactly at the bound -- still plausible
+    assert check_parent_child(mother, child) is None
+
+
+def test_check_parent_child_accepts_a_father_gap_that_would_fail_for_a_mother():
+    father = _person(sex="M", birth_year="1800")
+    child = _person(birth_year="1853")
+    assert check_parent_child(father, child) is None
+
+
+def test_check_parent_child_flags_a_gap_past_the_paternal_bound():
+    father = _person(sex="M", birth_year="1800")
+    child = _person(birth_year="1876")  # 76y gap
+    violation = check_parent_child(father, child)
+    assert violation is not None
+    assert "76" in violation.reason
+    assert str(MAX_FATHER_CHILD_GAP_YEARS) in violation.reason
+
+
+def test_check_parent_child_accepts_a_father_gap_exactly_at_the_bound():
+    father = _person(sex="M", birth_year="1800")
+    child = _person(birth_year="1875")  # exactly at the bound
+    assert check_parent_child(father, child) is None
+
+
+def test_check_parent_child_uses_the_looser_bound_when_parent_sex_is_unknown():
+    parent = _person(birth_year="1800")  # no husband:/wife: row label, so no sex
+    child = _person(birth_year="1860")  # impossible for a mother, possible for a father
+    assert check_parent_child(parent, child) is None
+
+
+def test_check_parent_child_flags_an_unknown_sex_parent_past_the_looser_bound():
+    parent = _person(birth_year="1800")
+    child = _person(birth_year="1876")  # beyond what either sex could manage
+    violation = check_parent_child(parent, child)
+    assert violation is not None
+    assert str(MAX_FATHER_CHILD_GAP_YEARS) in violation.reason
+
+
+def test_check_parent_child_skips_max_gap_when_a_birth_year_is_missing():
+    assert check_parent_child(_person(sex="F", birth_year="1800"), _person()) is None
+    assert check_parent_child(_person(sex="F"), _person(birth_year="1900")) is None
 
 
 def test_check_parent_child_flags_posthumous_birth_too_late():

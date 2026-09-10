@@ -188,7 +188,7 @@ enough birth/death/marriage data is known:
 
 | Check | Rule |
 |---|---|
-| Parent/child age gap | Child must be born ≥ 12 years after the parent |
+| Parent/child age gap | Child must be born ≥ 12 years after the parent, and no more than 52 years after a parent recorded as female / 75 years after a parent recorded as male. A parent whose sex was never recorded gets the looser 75-year bound |
 | Posthumous birth | A child born more than 1 year after a parent's death is rejected |
 | Lifespan | Death year ≥ birth year, and lifespan ≤ 110 years |
 | Marriage age | Both spouses must be ≥ 12 years old at the marriage year, and the marriage must fall before either spouse's death |

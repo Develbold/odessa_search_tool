@@ -23,6 +23,17 @@ from dataclasses import dataclass
 from .models import Person
 
 MIN_PARENT_CHILD_GAP_YEARS = 12
+# Upper bounds on the parent/child birth-year gap, split by the parent's
+# sex because one sex-blind number can't do both jobs: anything loose
+# enough for a father is far past what a mother could manage, and the
+# maternal case is the one worth catching -- a skipped generation (a
+# grandmother recorded as the mother) typically shows up as a ~45-60y
+# gap, which no single number that also has to accommodate late
+# fatherhood would ever flag. Both figures are biological plausibility
+# limits, not thresholds tuned against an observed failure in this
+# corpus.
+MAX_MOTHER_CHILD_GAP_YEARS = 52
+MAX_FATHER_CHILD_GAP_YEARS = 75
 MAX_POSTHUMOUS_BIRTH_YEARS = 1
 MAX_LIFESPAN_YEARS = 110
 MIN_MARRIAGE_AGE_YEARS = 12
@@ -90,6 +101,21 @@ def check_lifespan(person: Person) -> SanityViolation | None:
     return None
 
 
+def _max_parent_child_gap_years(parent: Person) -> int:
+    """The widest birth-year gap that's still plausible for this parent.
+
+    ``Person.sex`` is only ever set from an explicit structured
+    ``husband:``/``wife:``/``father:``/``mother:`` row label on a family
+    group sheet -- it is never guessed from a given name -- so ``"F"`` is
+    positive evidence that the tighter maternal bound is the right one.
+    An unrecorded sex gets the looser paternal bound instead: without
+    evidence of which limit applies, the only gap we can be positive
+    about is one neither sex could have produced."""
+    if parent.sex == "F":
+        return MAX_MOTHER_CHILD_GAP_YEARS
+    return MAX_FATHER_CHILD_GAP_YEARS
+
+
 def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
     parent_birth = _parse_date(parent.birth_year)
     child_birth = _parse_date(child.birth_year)
@@ -99,6 +125,14 @@ def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
             return SanityViolation(
                 f"parent/child birth-year gap of {gap_years}y is below the plausible minimum "
                 f"({MIN_PARENT_CHILD_GAP_YEARS}y)"
+            )
+        max_gap_years = _max_parent_child_gap_years(parent)
+        if gap_years > max_gap_years:
+            return SanityViolation(
+                f"parent/child birth-year gap of {gap_years}y exceeds the plausible maximum "
+                f"({max_gap_years}y) -- likely a generation was skipped (e.g. a grandparent "
+                "recorded as the parent) or a same-named-child row with no birth data of its "
+                "own was merged into the wrong same-named identity"
             )
 
     parent_death = _parse_date(parent.death_year)
