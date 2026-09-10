@@ -3,6 +3,8 @@ no flag at all, since it fails silently."""
 
 from __future__ import annotations
 
+import sys
+
 from odessa_tool import cli
 from odessa_tool.graph import PersonGraph
 from odessa_tool.tui import CrawlState
@@ -119,3 +121,24 @@ def test_tui_falls_back_to_plain_logging_when_stdout_is_not_a_terminal(tmp_path,
 
     assert exit_code == 0
     assert "not a terminal" in capsys.readouterr().out
+
+
+def test_tui_without_rich_stops_before_spending_any_requests(tmp_path, monkeypatch, capsys):
+    started: list[int] = []
+
+    def fake_run_crawl(config, logger, state=None):
+        started.append(1)
+        return PersonGraph()
+
+    monkeypatch.setitem(sys.modules, "rich.console", None)
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--tui", "--output-dir", str(tmp_path), "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 2
+    assert started == []
+    assert "pip install" in capsys.readouterr().err

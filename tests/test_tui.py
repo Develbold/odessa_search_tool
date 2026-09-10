@@ -8,14 +8,17 @@ what the operator actually sees is tested here without a terminal, a
 from __future__ import annotations
 
 import logging
+import sys
 from collections import deque
+
+import pytest
 
 from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
 from odessa_tool.http_client import PoliteSession
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
-from odessa_tool.tui import CrawlState, Phase, TuiHandler, render
+from odessa_tool.tui import CrawlState, Phase, TuiHandler, TuiUnavailable, render, tui_display
 
 VARIANTS = load_variant_table()
 
@@ -263,3 +266,19 @@ def test_tui_handler_redraws_on_every_record():
     logger.info("one")
     logger.info("two")
     assert len(painted) == 2
+
+
+# -- refusing to run half-configured -----------------------------------
+
+
+def test_tui_display_refuses_to_start_without_rich(monkeypatch):
+    # --tui is an explicit request. Degrading to plain logging buries the
+    # reason under the crawl's own output and leaves a long run without
+    # the display that was asked for -- say so and stop instead.
+    monkeypatch.setitem(sys.modules, "rich.console", None)
+    with pytest.raises(TuiUnavailable) as raised:
+        with tui_display(logging.getLogger("test_tui_no_rich"), CrawlState()):
+            pass
+    message = str(raised.value)
+    assert "rich" in message
+    assert "pip install" in message

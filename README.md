@@ -146,9 +146,13 @@ Read it as follows.
 - The bar restarting at `1/16` with `over budget` shown is that same
   finish-the-current-person retry, not a glitch.
 
-Needs `rich` (`pip install -e ".[tui]"`). Without it, or when stdout is
-not a terminal, the flag logs why and falls back to ordinary console
-output. The timestamped log file is written in full either way.
+Needs `rich` (`pip install -e ".[tui]"`). Without it, `--tui` stops with
+an error and an install hint before spending a single request, rather
+than quietly running the whole crawl without the display it was started
+for. When `rich` is present but stdout is not a terminal (piping a run to
+a file), it says so and falls back to ordinary console output -- piping
+is a deliberate act, a missing package is not. The timestamped log file
+is written in full in every case.
 
 ### Importing into Gramps
 

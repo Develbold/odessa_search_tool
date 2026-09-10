@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from .config import CrawlConfig
@@ -13,7 +14,7 @@ from .graph_export import export_dot, export_graphml, render_png
 from .http_client import confirm_robots_disclosure
 from .logging_setup import setup_logging
 from .normalization import load_variant_table
-from .tui import CrawlState, tui_display
+from .tui import CrawlState, TuiUnavailable, tui_display
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -91,8 +92,14 @@ def main(argv: list[str] | None = None) -> int:
     if state is None:
         graph = run_crawl(config, logger)
     else:
-        with tui_display(logger, state):
-            graph = run_crawl(config, logger, state=state)
+        try:
+            with tui_display(logger, state):
+                graph = run_crawl(config, logger, state=state)
+        except TuiUnavailable as exc:
+            # Before any request is spent: a run started for its display
+            # is not worth the site's bandwidth without one.
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     base_name = f"{config.surname}_{config.given_name}".replace(" ", "_")
     if "gedcom" in config.export_formats:

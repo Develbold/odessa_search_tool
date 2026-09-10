@@ -34,6 +34,10 @@ _BAR_WIDTH = 14
 _UP_NEXT = 5
 
 
+class TuiUnavailable(RuntimeError):
+    """--tui was asked for and this install cannot provide it."""
+
+
 @dataclass
 class Phase:
     """What the crawl is doing inside the person it is on, with a real
@@ -250,23 +254,26 @@ def tui_display(logger: logging.Logger, state: CrawlState) -> Iterator[bool]:
     """Run the block for the duration of the crawl, yielding whether it
     actually started.
 
-    Falls back to ordinary console logging -- unchanged, not degraded --
-    when ``rich`` is missing or stdout is not a terminal, so piping a run
-    to a file keeps working. The file log handler is never touched, so
-    the full DEBUG log lands on disk either way.
+    A missing ``rich`` raises TuiUnavailable rather than degrading: the
+    flag was asked for explicitly, and a warning would scroll off under
+    the crawl's own log within seconds, leaving a run of hours without
+    the display it was started with. Not being on a terminal is
+    different -- piping a run to a file is a deliberate act, and there
+    the plain console output is the right answer.
+
+    The file log handler is never touched, so the full DEBUG log lands
+    on disk either way.
     """
     try:
         from rich.console import Console
         from rich.live import Live
         from rich.panel import Panel
         from rich.text import Text
-    except ImportError:
-        logger.warning(
-            "--tui needs the 'rich' package; continuing with plain console output. "
+    except ImportError as exc:
+        raise TuiUnavailable(
+            "--tui needs the 'rich' package, which is not installed. "
             "Install it with: pip install 'odessa-tool[tui]'"
-        )
-        yield False
-        return
+        ) from exc
 
     if not sys.stdout.isatty():
         logger.info("--tui ignored: stdout is not a terminal; using plain console output.")
