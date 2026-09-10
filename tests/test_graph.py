@@ -448,6 +448,94 @@ def test_families_infers_grouping_without_direct_spouse_evidence():
     assert any("inferred" in n for n in families[0].notes)
 
 
+def test_families_normal_two_parent_slots_follow_recorded_sex():
+    g = PersonGraph()
+    # mother created first, so she'd win the husband slot on person-id
+    # order alone -- the recorded sex has to be what decides the slots
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.merge_person_attrs(mother.id, sex="F")
+    g.merge_person_attrs(father.id, sex="M")
+
+    g.add_relationship(Relationship("spouse", father.id, mother.id, 0.8, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u2")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u3")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    assert fam.husb_id == father.id
+    assert fam.wife_id == mother.id
+    assert not any("same recorded sex" in n for n in fam.notes)
+
+
+def test_families_two_parents_with_unknown_sex_are_not_flagged():
+    g = PersonGraph()
+    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+
+    g.add_relationship(Relationship("parent-child", a.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", b.id, child.id, 0.9, _evidence("u2")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    # no recorded sex at all is ordinary missing data, not evidence of an
+    # upstream mis-parse -- both slots still get filled, silently
+    assert {fam.husb_id, fam.wife_id} == {a.id, b.id}
+    assert not any("same recorded sex" in n for n in fam.notes)
+
+
+def test_families_two_parents_both_recorded_female_are_kept_and_flagged():
+    g = PersonGraph()
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    other_mother = g.get_or_create_person("Maria", "Weber", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.merge_person_attrs(mother.id, sex="F")
+    g.merge_person_attrs(other_mother.id, sex="F")
+
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", other_mother.id, child.id, 0.9, _evidence("u2")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    # neither parent is dropped -- both keep a slot, and the note says the
+    # slotting is arbitrary so a reviewer goes looking for the real cause
+    assert {fam.husb_id, fam.wife_id} == {mother.id, other_mother.id}
+    assert fam.child_ids == [child.id]
+    assert any("same recorded sex (F)" in n for n in fam.notes)
+
+
+def test_families_two_parents_both_recorded_male_are_kept_and_flagged():
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    other_father = g.get_or_create_person("Johann", "Weber", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.merge_person_attrs(father.id, sex="M")
+    g.merge_person_attrs(other_father.id, sex="M")
+
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", other_father.id, child.id, 0.9, _evidence("u2")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    assert {fam.husb_id, fam.wife_id} == {father.id, other_father.id}
+    assert any("same recorded sex (M)" in n for n in fam.notes)
+
+
+def test_families_same_sex_parent_slots_are_stable_across_calls():
+    g = PersonGraph()
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    other_mother = g.get_or_create_person("Maria", "Weber", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.merge_person_attrs(mother.id, sex="F")
+    g.merge_person_attrs(other_mother.id, sex="F")
+
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", other_mother.id, child.id, 0.9, _evidence("u2")))
+
+    first = g.families(min_confidence=0.5)[0]
+    second = g.families(min_confidence=0.5)[0]
+    assert (first.husb_id, first.wife_id) == (second.husb_id, second.wife_id)
+    assert first.notes == second.notes  # flagged once, not once per call
+
+
 def test_families_single_parent_group():
     g = PersonGraph()
     mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)

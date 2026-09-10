@@ -517,7 +517,31 @@ class PersonGraph:
                 a, b = sorted(parent_ids)
                 sex_a = self._people[a].sex
                 sex_b = self._people[b].sex
-                if sex_a == "F" and sex_b != "F":
+                if sex_a and sex_a == sex_b:
+                    # Two parents carrying the *same* recorded sex can't be
+                    # ordinary extraction noise: sex is only ever set from an
+                    # explicit husband:/wife:/father:/mother: row label on a
+                    # family sheet, never guessed from a name. So one of these
+                    # two parents is already wrong before it got here -- a
+                    # mis-parsed table row, or two same-named people merged
+                    # into one by name-only identity matching. Neither parent
+                    # is dropped (this project keeps the data and flags it for
+                    # a human), and GEDCOM offers exactly one HUSB and one
+                    # WIFE slot, so one of them necessarily lands in a slot
+                    # contradicting their recorded sex. The tie goes to the
+                    # lower person id purely so the same graph always exports
+                    # the same way -- it carries no claim about either
+                    # person -- and the note below says so, pointing the
+                    # reviewer at the upstream mistake rather than hiding it
+                    # behind a plausible-looking FAM record.
+                    group.husb_id, group.wife_id = a, b
+                    group.notes.append(
+                        f"Both recorded parents have the same recorded sex ({sex_a}) -- one of them "
+                        "is very likely a mis-parsed source row or a wrongly merged same-named "
+                        "person. The HUSB/WIFE assignment here is arbitrary; verify both parents "
+                        "against the source documents."
+                    )
+                elif sex_a == "F" and sex_b != "F":
                     group.wife_id, group.husb_id = a, b
                 else:
                     group.husb_id, group.wife_id = a, b
