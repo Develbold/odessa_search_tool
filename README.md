@@ -26,15 +26,33 @@ the site's content.
 
 To keep that true in practice, the tool:
 
-- enforces a **hard cap on total HTTP requests per run** (`--max-requests`,
-  default 100) and a **minimum delay between requests** (`--delay`,
-  default 2.5s),
+- enforces a **request budget per run** (`--max-requests`, default 100)
+  and a **minimum delay between requests** (`--delay`, default 2.5s),
 - sends a **descriptive User-Agent** naming the tool and a contact you
   provide (`--contact`, required -- use a real way to reach you, e.g. an
   email address; it is never auto-filled from any account information),
 - and **shows an explicit disclosure and confirmation prompt** before any
   network request is made (skippable with `--yes` for non-interactive
   use, but the warning is always logged).
+
+**The request budget is not a hard cap, and you should know by how much
+it can be missed.** When the budget runs out in the middle of a person,
+the crawl finishes that one person rather than leaving them half
+searched, and the requests it spends doing so are allowed through past
+the budget. Finishing one person costs at most 16 categories x 2 name
+orders = 32 search requests, plus `max_docs_per_person` document fetches
+(default 10): **a run can therefore issue up to 42 requests more than
+`--max-requests`** -- 142 with the default budget of 100. This happens at
+most once per run, because the crawl stops as soon as that person is
+done.
+
+With the cache on, the overshoot is usually smaller than 42: restarting
+the person's search replays whatever it had already fetched from disk
+instead of re-fetching it. **`--no-cache` removes that mitigation
+entirely** -- the restarted search re-issues all 32 requests live, every
+time, so the overshoot is the full 42. Measured against a stubbed
+transport with a budget of 20: 42 live requests with the cache on, 62
+with `--no-cache`.
 
 If you're not comfortable with this tradeoff, don't run it against the
 live site -- or reach out to the site maintainers first and ask for
@@ -71,7 +89,7 @@ Key options:
 |---|---|
 | `--given` / `--surname` | Starting person (required) |
 | `--max-depth` | How many relative-hops to follow (default 2) |
-| `--max-requests` | Hard request budget for the whole run (default 100) |
+| `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to 42 requests over it, see above |
 | `--delay` | Minimum seconds between requests (default 2.5) |
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
@@ -79,7 +97,7 @@ Key options:
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
 | `--formats` | Any of `gedcom graphml dot png csv` (default: `gedcom graphml csv`) |
 | `--cache-dir` | On-disk HTTP response cache directory (default `.odessa_cache`), shared across runs/output dirs |
-| `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it |
+| `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it. Also makes the `--max-requests` overshoot worse (see above) |
 | `--refresh-cache` | Ignore cached responses (always fetch live) but still overwrite the cache with fresh results |
 
 Output files land in `--output-dir` (default `odessa_results/`), named

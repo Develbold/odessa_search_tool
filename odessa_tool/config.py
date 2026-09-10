@@ -41,8 +41,11 @@ class CrawlConfig:
 
     Defaults are deliberately conservative: this tool proceeds against a
     site whose robots.txt disallows the paths it needs to read, on the
-    basis of low-volume personal research use. ``max_requests`` is a hard
-    safety cap, not a target to reach.
+    basis of low-volume personal research use. ``max_requests`` is a
+    safety budget, not a target to reach -- and not a hard cap: a run
+    that exhausts it finishes the person it is in the middle of, which
+    can cost up to ``2 * len(ODESSA_CATEGORIES) + max_docs_per_person``
+    (42 by default) requests beyond it. See README.md.
     """
 
     given_name: str

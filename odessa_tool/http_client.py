@@ -7,7 +7,10 @@ deliberately by the operator, not something this code re-litigates). To
 keep that use honest, every request:
 
   * goes through a single rate-limited session (``PoliteSession``),
-  * is counted against a hard per-run budget (``max_requests``),
+  * is counted against a per-run budget (``max_requests``) -- a budget
+    the crawl deliberately overshoots, by up to 42 requests with the
+    default settings, to finish the person it is in the middle of (see
+    ``allow_over_budget`` below and README.md),
   * carries a descriptive User-Agent naming the tool and the operator's
     contact info, and
   * is preceded by an explicit on-screen disclosure/confirmation
@@ -53,8 +56,11 @@ class _CachedResponse:
 
 
 class PoliteSession:
-    """A ``requests.Session`` wrapper enforcing rate limiting and a hard
+    """A ``requests.Session`` wrapper enforcing rate limiting and a
     request-count budget, with retry/backoff for transient errors.
+
+    The budget is not a hard cap: crawl.py sets ``allow_over_budget`` to
+    let the person currently being searched finish (see below).
 
     Every response is cached to disk (see ``CrawlConfig.cache_dir``), so
     a cache hit costs neither a slot in the request budget nor the
@@ -73,7 +79,13 @@ class PoliteSession:
         # being processed rather than abort mid-person: further requests
         # are allowed past max_requests (still counted, just not blocked),
         # so a search/document-fetch pass already underway can complete
-        # instead of leaving that one person's data partial.
+        # instead of leaving that one person's data partial. crawl.py
+        # restarts that pass from the beginning, so this costs up to one
+        # person's full search (2 name orders x every category) plus
+        # max_docs_per_person document fetches -- 42 requests over budget
+        # with the defaults. With the cache enabled, the restarted
+        # requests already issued this run replay from disk; with
+        # use_cache off, all of them are re-issued live.
         self.allow_over_budget = False
 
         self.session = requests.Session()
@@ -204,9 +216,10 @@ Every real document and search result on the site lives under
 
 This run proceeds anyway, on the basis that it is low-volume, manually
 directed, personal genealogical research -- not indexing, mirroring, or
-redistribution. To keep that true, this tool enforces a hard request
-budget and a delay between requests, and identifies itself with a
-descriptive User-Agent naming a real contact:
+redistribution. To keep that true, this tool enforces a request budget
+(which it can overshoot by up to 42 requests to finish the person it is
+searching when the budget runs out) and a delay between requests, and
+identifies itself with a descriptive User-Agent naming a real contact:
 
     {{user_agent}}
 

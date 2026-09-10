@@ -23,7 +23,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--given", required=True, help="Given name of the starting person")
     parser.add_argument("--surname", required=True, help="Surname of the starting person")
     parser.add_argument("--max-depth", type=int, default=2, help="How many relative-hops to follow (default 2)")
-    parser.add_argument("--max-requests", type=int, default=100, help="Hard cap on total HTTP requests this run (default 100)")
+    parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 42 requests more")
     parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
