@@ -56,6 +56,31 @@ def test_extract_relatives_narrative_wife_and_son_of():
     assert by_pattern["en_married"].raw_name == "Maria Mueller"
 
 
+def test_extract_relatives_narrative_name_stops_at_the_end_of_the_line():
+    # Real rows from bipart3.txt. Karl Rehberg is the son of Jakob
+    # Rehberg -- the surname is in his own row's first column, not on
+    # the page. Boris Adler is a different man in the next record.
+    # A name pattern that treats the newline as ordinary whitespace runs
+    # off the end of the row and takes his surname, inventing "Jakob
+    # Adler" and hanging a real parent-child edge off him.
+    text = (
+        "Rehberg, Karl        1859   97  249 1767876-2  Sterbweideenstal  (Neusatz) son of Jakob\n"
+        "Adler, Boris              92   35  1768086-1  Hoffnungstal\n"
+    )
+    result = extract_relatives(text, "Karl", "Rehberg", "https://example.invalid/bipart3.txt")
+
+    assert not any("Adler" in c.raw_name.lower() for c in result.relatives)
+
+
+def test_extract_relatives_narrative_name_still_spans_spaces_on_one_line():
+    # The line-break guard must not stop a name being several words wide.
+    text = "Karl Kessler, son of Johann Gottlieb Kessler, born 1859.\n"
+    result = extract_relatives(text, "Karl", "Kessler", "https://example.invalid/doc.txt")
+
+    by_pattern = {c.pattern_name: c for c in result.relatives}
+    assert by_pattern["en_son_of"].raw_name == "Johann Gottlieb Kessler"
+
+
 def test_extract_relatives_ignores_unrelated_blocks():
     text = (
         "Karl Stumpp was born in 1896.\n\n"

@@ -27,7 +27,15 @@ from .parsing import split_paragraphs
 
 PatternKind = Literal["relative", "self_alias"]
 
-_NAME_GROUP = r"([A-ZÀ-Ý][\wÀ-ÿ'.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'.-]+){0,3})"
+# Parts of one name are joined by horizontal whitespace only: [^\S\n] is
+# "whitespace but not a newline". \s+ here would let a name run off the
+# end of its line and take the first word of the next one -- harmless in
+# prose, but most of this site is columnar index and cemetery lists where
+# the next line is a different person's record, so "... son of Jakob" at
+# the end of a Rehberg row followed by "Adler, Boris" produced a
+# "Jakob Adler" who does not exist, and hung a real parent-child edge
+# off him.
+_NAME_GROUP = r"([A-ZÀ-Ý][\wÀ-ÿ'.-]+(?:[^\S\n]+[A-ZÀ-Ý][\wÀ-ÿ'.-]+){0,3})"
 
 
 @dataclass(frozen=True)
