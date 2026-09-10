@@ -49,7 +49,34 @@ given+surname, `Johann Georg` is two given names) and covers 15.1% of
 rows. The proposal is to emit nothing for those, accepting 68.9%
 coverage. Whether the inference is acceptable at all is unresolved.
 
-## 5. The parent/child gap check still misses its own target case
+## 5. Numbered spouse labels break the whole sheet
+
+`_FAMILY_SHEET_LABEL_RE` matches `wife:` but not `wife 1:` / `wife 2:`,
+which the Koblenz sheets use for a remarriage. 2,913 such rows appear in
+the cached corpus (1,303 `wife 1`, 1,302 `wife 2`, 112 `wife 3`, plus
+`husband 1..3` and `mother 2`).
+
+The cost is not just the skipped row. An unmatched line ends the current
+block in `_segment_family_group_sheets`, so the sheet is cut in half and
+the children land in a fragment with no husband or wife, which
+`_parse_family_group_sheet_block` then discards. This family:
+
+    husband:   Vogt   Andreas    14 Apr 1883 Alt Elft   m. 8 Nov 1909 in Albota
+    wife 1:    Farndbrook   Dorothea   12 Jun 1887 Tschemtschelly   d. 1933 in Eichedorf
+    wife 2:    Roth      Rosine                                  geb. Sterbgrund
+    children:            Oskar       1 Sep 1910   m. Olga Ahlried
+                         Else        5 May 1912   m. Gustav Ahlhorst
+                         ... 3 more
+
+currently yields one husband, no wife, and no children at all.
+
+Matching the label is trivial; deciding what to do with the result is
+not. `_FamilySheet` has a single `wife` slot, and the sheet does not say
+which children belong to which marriage. Getting that wrong would invent
+parent-child edges rather than merely miss them, so this needs a design
+decision before a regex change.
+
+## 6. The parent/child gap check still misses its own target case
 
 `MAX_MOTHER_CHILD_GAP_YEARS = 52` was chosen to catch a skipped
 generation, but a grandmother recorded as the mother at the low end of
@@ -58,7 +85,7 @@ young -- still passes. Tightening below ~50 would start rejecting genuine
 late motherhood, which is well attested in these records. Left as a
 partial mitigation. Worth revisiting only if a real case turns up.
 
-## 6. The request budget is still exceeded by up to 42
+## 7. The request budget is still exceeded by up to 42
 
 Documented rather than fixed, by decision. When the budget runs out
 mid-person the crawl restarts that person's whole search from the first
