@@ -95,3 +95,30 @@ def test_write_gedcom_empty_graph(tmp_path: Path):
     write_gedcom(graph, out_path)
     text = out_path.read_text(encoding="utf-8")
     assert "0 HEAD" in text and "0 TRLR" in text
+
+
+def test_write_gedcom_only_person_ids_drops_unconnected_people_and_their_family(tmp_path: Path):
+    graph = _sample_graph()
+    father = next(p for p in graph.people() if p.primary_given == "Sterbweiderich")
+    # a same-named person's unrelated document, and a couple only married
+    # to each other -- neither reachable from `father`'s own component
+    stray = graph.get_or_create_person("Elwire", "Ahlbrook", VARIANTS, 3)
+    stray_spouse = graph.get_or_create_person("Andreas", "Ahlkuhle", VARIANTS, 3)
+    graph.add_relationship(Relationship("spouse", stray.id, stray_spouse.id, 0.9, _ev("u7")))
+
+    linked = graph.connected_people(father.id)
+    assert stray.id not in linked and stray_spouse.id not in linked
+
+    out_path = tmp_path / "linked.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5, only_person_ids=linked)
+    text = out_path.read_text(encoding="utf-8")
+
+    parser = Parser()
+    parser.parse_file(str(out_path), strict=False)
+    root = parser.get_root_child_elements()
+    indis = [e for e in root if e.get_tag() == "INDI"]
+    fams = [e for e in root if e.get_tag() == "FAM"]
+
+    assert len(indis) == 5  # the 5 people from _sample_graph, not the 2 strays
+    assert "Elwire" not in text and "Ahlkuhle" not in text
+    assert len(fams) == 2  # no new FAM for the excluded stray couple

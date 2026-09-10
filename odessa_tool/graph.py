@@ -443,6 +443,20 @@ class PersonGraph:
         for _, _, data in self.g.edges(data=True):
             yield data["rel"]
 
+    def connected_people(self, root_id: str) -> set[str]:
+        """Every person reachable from ``root_id`` via any relationship
+        edge (spouse, parent-child, or sibling; any confidence),
+        direction ignored -- the crawl subject's actual family-tree
+        component. A same-named person whose document conflicted with
+        the subject (see subject_visit_conflict) or was otherwise
+        rejected still gets its own Person node via get_or_create_person,
+        but never an edge tying it back to this tree -- this is what
+        write_gedcom's ``only_person_ids`` filters out for the
+        subject-relatives-only export."""
+        if root_id not in self.g:
+            return {root_id}
+        return set(nx.node_connected_component(self.g.to_undirected(as_view=True), root_id))
+
     def families(self, min_confidence: float = 0.0) -> list[FamilyGroup]:
         """Derive FAM-shaped groups from spouse and parent-child edges at
         or above ``min_confidence``. Single-parent and childless-couple

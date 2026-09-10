@@ -480,3 +480,38 @@ def test_families_sibling_only_relationship_never_becomes_a_family():
 
     families = g.families(min_confidence=0.5)
     assert families == []
+
+
+def test_connected_people_excludes_a_person_with_no_relationship_edges():
+    g = PersonGraph()
+    root = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    spouse = g.get_or_create_person("Gottlieb", "Rehberg", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", root.id, spouse.id, 0.9, _evidence("u1")))
+    # a same-named person from an unrelated/rejected document -- created
+    # as its own Person node (e.g. via the BFS queue or a conflict check)
+    # but never linked to anyone
+    stray = g.get_or_create_person("Elwire", "Ahlbrook", VARIANTS, 2)
+
+    linked = g.connected_people(root.id)
+    assert linked == {root.id, spouse.id}
+    assert stray.id not in linked
+
+
+def test_connected_people_follows_multi_hop_chain_regardless_of_relation_type():
+    g = PersonGraph()
+    root = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    parent = g.get_or_create_person("Sterbweiderich", "Kessler", VARIANTS, 1)
+    grandparent = g.get_or_create_person("Karl", "Kessler", VARIANTS, 2)
+    sibling = g.get_or_create_person("Emma", "Kessler", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", parent.id, root.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", grandparent.id, parent.id, 0.9, _evidence("u2")))
+    g.add_relationship(Relationship("sibling", root.id, sibling.id, 0.9, _evidence("u3")))
+
+    linked = g.connected_people(root.id)
+    assert linked == {root.id, parent.id, grandparent.id, sibling.id}
+
+
+def test_connected_people_root_with_no_edges_is_just_itself():
+    g = PersonGraph()
+    root = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    assert g.connected_people(root.id) == {root.id}

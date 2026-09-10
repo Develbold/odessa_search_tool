@@ -91,9 +91,29 @@ def write_gedcom(
     path: Path,
     min_confidence_for_structural_fam: float = 0.5,
     submitter_name: str = "odessa_tool",
+    only_person_ids: set[str] | None = None,
 ) -> None:
+    """Write ``graph`` to a GEDCOM file at ``path``.
+
+    ``only_person_ids``, when given, restricts the export to that subset
+    (e.g. ``graph.connected_people(root_id)``) -- used for the
+    subject-relatives-only export, which drops same-named people whose
+    documents never actually linked back to the crawl subject. A family
+    is kept only when every member (husband/wife/children) is in the
+    subset; by construction of connected_people this is equivalent to
+    "any member is in the subset", since two people sharing a family
+    edge are always in the same connected component together."""
     people = sorted(graph.people(), key=lambda p: p.id)
+    if only_person_ids is not None:
+        people = [p for p in people if p.id in only_person_ids]
     families = graph.families(min_confidence=min_confidence_for_structural_fam)
+    if only_person_ids is not None:
+        families = [
+            fam for fam in families
+            if (fam.husb_id is None or fam.husb_id in only_person_ids)
+            and (fam.wife_id is None or fam.wife_id in only_person_ids)
+            and all(cid in only_person_ids for cid in fam.child_ids)
+        ]
 
     # id remaps, in case Person/FamilyGroup ids ever aren't already GEDCOM-safe
     indi_xref = {p.id: f"@I{i + 1}@" for i, p in enumerate(people)}

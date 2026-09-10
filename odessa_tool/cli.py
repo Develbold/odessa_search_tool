@@ -12,6 +12,7 @@ from .gedcom_export import write_gedcom
 from .graph_export import export_dot, export_graphml, render_png
 from .http_client import confirm_robots_disclosure
 from .logging_setup import setup_logging
+from .normalization import load_variant_table
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -71,6 +72,24 @@ def main(argv: list[str] | None = None) -> int:
         ged_path = config.output_dir / f"{base_name}.ged"
         write_gedcom(graph, ged_path, config.min_confidence_for_structural_fam)
         logger.info("Wrote GEDCOM: %s", ged_path)
+
+        # A second, additional GEDCOM restricted to the search subject's
+        # own family-tree component -- drops same-named people whose
+        # documents never actually linked back (e.g. a rejected conflicting
+        # document, or an unrelated same-named family elsewhere), which
+        # otherwise clutter the full export as disconnected people. The
+        # root lookup is idempotent -- get_or_create_person with the same
+        # (given, surname, variant_table, suffix=None) resolves back to the
+        # exact Person run_crawl already created as the crawl subject.
+        variant_table = load_variant_table()
+        root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
+        linked_ids = graph.connected_people(root_person.id)
+        linked_ged_path = config.output_dir / f"{base_name}_linked.ged"
+        write_gedcom(
+            graph, linked_ged_path, config.min_confidence_for_structural_fam,
+            only_person_ids=linked_ids,
+        )
+        logger.info("Wrote GEDCOM (subject's linked relatives only): %s", linked_ged_path)
     if "graphml" in config.export_formats:
         graphml_path = config.output_dir / f"{base_name}.graphml"
         export_graphml(graph, graphml_path)
