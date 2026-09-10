@@ -105,6 +105,48 @@ def run_search(
     return parse_results(resp.text, name, category_display, resp.url)
 
 
+def select_categories(
+    category_map: dict[str, str], requested: list[str], logger: logging.Logger
+) -> dict[str, str]:
+    """Narrow the discovered category map down to the requested names.
+
+    An empty ``requested`` means no restriction. Otherwise each name is
+    matched **case-insensitively as a substring** of the display names
+    the search form actually offers, so "bessarabian" finds "Bessarabian
+    Collection" -- demanding the exact string with the exact casing for
+    something the operator can only have read off a web page is hostile.
+
+    A name matching no category, or more than one, raises rather than
+    guessing: silently searching fewer categories than asked for (or
+    none at all) would surface as an inexplicably empty crawl hours
+    later, with nothing in the output pointing at the typo that caused
+    it.
+    """
+    if not requested:
+        return dict(category_map)
+
+    valid = ", ".join(repr(display) for display in category_map)
+    selected: dict[str, str] = {}
+    for name in requested:
+        needle = name.strip().casefold()
+        matches = [display for display in category_map if needle in display.casefold()]
+        if not matches:
+            raise ValueError(
+                f"No search category matches {name!r}. Categories offered by the site: {valid}."
+            )
+        if len(matches) > 1:
+            ambiguous = ", ".join(repr(display) for display in matches)
+            raise ValueError(
+                f"Search category {name!r} is ambiguous -- it matches {ambiguous}. "
+                "Give enough of the name to pick exactly one."
+            )
+        selected[matches[0]] = category_map[matches[0]]
+
+    logger.info("Searching %d of %d categories: %s",
+                len(selected), len(category_map), ", ".join(selected))
+    return selected
+
+
 def search_all_categories(
     session: PoliteSession,
     form_config: dict,
@@ -114,9 +156,16 @@ def search_all_categories(
     village_filter: list[str],
     max_hits_per_category: int,
 ) -> list[SearchHit]:
-    """Search every known category for the person, applying the village
+    """Search each selected category for the person, applying the village
     filter, and returning at most ``max_hits_per_category`` hits per
     category. Stops (re-raising) if the request budget runs out.
+
+    Which categories those are comes from ``session.config.categories``
+    (empty = all of them). It is read off the session rather than passed
+    in because it is a property of the whole run, like the request
+    budget the same session enforces, not of this one search -- and it
+    can only be resolved here, against the display names discovered from
+    the live form.
 
     ODESSA's search matches the query as a literal word-order-sensitive
     phrase, not a word-order-independent match. Structured vital-record
@@ -130,7 +179,8 @@ def search_all_categories(
     given_first = f"{given} {surname}"
     surname_first = f"{surname} {given}"
     all_hits: list[SearchHit] = []
-    for category_display, category_value in form_config["category_map"].items():
+    categories = select_categories(form_config["category_map"], session.config.categories, logger)
+    for category_display, category_value in categories.items():
         seen_doc_urls: set[str] = set()
         kept: list[SearchHit] = []
         for name in (given_first, surname_first) if surname_first != given_first else (given_first,):

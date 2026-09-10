@@ -23,12 +23,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--given", required=True, help="Given name of the starting person")
     parser.add_argument("--surname", required=True, help="Surname of the starting person")
     parser.add_argument("--max-depth", type=int, default=2, help="How many relative-hops to follow (default 2)")
-    parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 42 requests more")
+    parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 2 requests per searched category plus --max-docs-per-person more -- 42 with the defaults, 12 with a single --categories")
     parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
     parser.add_argument(
         "--max-docs-per-person", type=int, default=10,
         help="How many not-yet-fetched documents to open per person (default 10). A document already "
              "fetched for someone else is re-read for free and doesn't count against this",
+    )
+    parser.add_argument(
+        "--categories", nargs="+", default=[], metavar="NAME",
+        help="Only search these search categories, by name as shown on the site's search page "
+             "(default: all of them). Matched case-insensitively against any part of the name, "
+             "e.g. --categories bessarabian; a name matching no category or more than one is an "
+             "error. Each category costs 2 requests per person, so narrowing this makes a run "
+             "dramatically cheaper",
     )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
@@ -58,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         max_requests=args.max_requests,
         request_delay_seconds=args.delay,
         max_docs_per_person=args.max_docs_per_person,
+        categories=args.categories,
         village_filter=args.village_filter,
         output_dir=args.output_dir,
         contact=args.contact,

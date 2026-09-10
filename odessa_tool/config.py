@@ -14,7 +14,12 @@ ODESSA_SEARCH_PAGE: str = f"{ODESSA_BASE_URL}/search.html"
 # full disclosure of why this tool proceeds anyway, under what constraints.
 DISALLOWED_PATH_PREFIX: str = "/collections/"
 
-# The 16 data categories listed on the ODESSA search page.
+# The 16 data categories listed on the ODESSA search page, for reference
+# only: the categories a run actually searches are discovered live from
+# the search form's <select> (see site.discover_form), so the tool keeps
+# working if the site adds, renames or drops one. This list is what
+# --categories names are matched against in practice, but nothing matches
+# against *this* copy of it.
 ODESSA_CATEGORIES: list[str] = [
     "Bessarabian Collection",
     "Bibliography",
@@ -44,8 +49,11 @@ class CrawlConfig:
     basis of low-volume personal research use. ``max_requests`` is a
     safety budget, not a target to reach -- and not a hard cap: a run
     that exhausts it finishes the person it is in the middle of, which
-    can cost up to ``2 * len(ODESSA_CATEGORIES) + max_docs_per_person``
-    (42 by default) requests beyond it. See README.md.
+    can cost up to ``2 * <categories searched> + max_docs_per_person``
+    requests beyond it -- 42 with the defaults (all 16 categories, both
+    name orders, 10 documents), and less in proportion to how far
+    ``categories`` narrows the search: 12 for a single category. See
+    README.md.
     """
 
     given_name: str
@@ -71,6 +79,15 @@ class CrawlConfig:
     refresh_cache: bool = False
 
     # Filtering / behavior
+    # Which search categories to search, by (partial, case-insensitive)
+    # display name as offered by the live search form -- empty means all
+    # of them. Every person costs 2 requests per category searched, and
+    # in practice almost everything extractable lives in one collection,
+    # so naming it turns a 32-request-per-person search into a
+    # 2-request one. Resolved against the discovered names in
+    # site.select_categories, which refuses a name that matches no
+    # category or more than one.
+    categories: list[str] = field(default_factory=list)
     village_filter: list[str] = field(default_factory=list)
     fetch_full_documents: bool = True
     min_confidence_for_structural_fam: float = 0.5

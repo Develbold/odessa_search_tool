@@ -9,7 +9,8 @@ keep that use honest, every request:
   * goes through a single rate-limited session (``PoliteSession``),
   * is counted against a per-run budget (``max_requests``) -- a budget
     the crawl deliberately overshoots, by up to 42 requests with the
-    default settings, to finish the person it is in the middle of (see
+    default settings and fewer when ``--categories`` narrows the search,
+    to finish the person it is in the middle of (see
     ``allow_over_budget`` below and README.md),
   * carries a descriptive User-Agent naming the tool and the operator's
     contact info, and
@@ -81,11 +82,12 @@ class PoliteSession:
         # so a search/document-fetch pass already underway can complete
         # instead of leaving that one person's data partial. crawl.py
         # restarts that pass from the beginning, so this costs up to one
-        # person's full search (2 name orders x every category) plus
-        # max_docs_per_person document fetches -- 42 requests over budget
-        # with the defaults. With the cache enabled, the restarted
-        # requests already issued this run replay from disk; with
-        # use_cache off, all of them are re-issued live.
+        # person's full search (2 name orders x every searched category)
+        # plus max_docs_per_person document fetches -- 42 requests over
+        # budget with the defaults (16 categories, 10 documents), and 12
+        # when --categories narrows it to one. With the cache enabled,
+        # the restarted requests already issued this run replay from
+        # disk; with use_cache off, all of them are re-issued live.
         self.allow_over_budget = False
 
         self.session = requests.Session()
@@ -217,9 +219,12 @@ Every real document and search result on the site lives under
 This run proceeds anyway, on the basis that it is low-volume, manually
 directed, personal genealogical research -- not indexing, mirroring, or
 redistribution. To keep that true, this tool enforces a request budget
-(which it can overshoot by up to 42 requests to finish the person it is
-searching when the budget runs out) and a delay between requests, and
-identifies itself with a descriptive User-Agent naming a real contact:
+(which it can overshoot to finish the person it is searching when the
+budget runs out, by 2 requests per searched category plus
+--max-docs-per-person: up to 42 with the default settings, 12 when
+--categories restricts the run to a single category) and a delay between
+requests, and identifies itself with a descriptive User-Agent naming a
+real contact:
 
     {{user_agent}}
 

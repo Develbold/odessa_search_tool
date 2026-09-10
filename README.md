@@ -39,20 +39,24 @@ To keep that true in practice, the tool:
 it can be missed.** When the budget runs out in the middle of a person,
 the crawl finishes that one person rather than leaving them half
 searched, and the requests it spends doing so are allowed through past
-the budget. Finishing one person costs at most 16 categories x 2 name
-orders = 32 search requests, plus `max_docs_per_person` document fetches
-(default 10): **a run can therefore issue up to 42 requests more than
-`--max-requests`** -- 142 with the default budget of 100. This happens at
+the budget. Finishing one person costs at most 2 name orders x however
+many categories the run searches, plus `max_docs_per_person` document
+fetches (default 10): **a run can therefore issue up to
+`2 * <categories searched> + --max-docs-per-person` requests more than
+`--max-requests`**. By default that is all 16 categories x 2 = 32 search
+requests plus 10 fetches = **42 requests**, i.e. 142 with the default
+budget of 100. Narrowing the search with `--categories` shrinks it in
+proportion: a single category costs 2 x 1 + 10 = **12**. This happens at
 most once per run, because the crawl stops as soon as that person is
 done.
 
-With the cache on, the overshoot is usually smaller than 42: restarting
+With the cache on, the overshoot is usually smaller than that: restarting
 the person's search replays whatever it had already fetched from disk
 instead of re-fetching it. **`--no-cache` removes that mitigation
-entirely** -- the restarted search re-issues all 32 requests live, every
-time, so the overshoot is the full 42. Measured against a stubbed
-transport with a budget of 20: 42 live requests with the cache on, 62
-with `--no-cache`.
+entirely** -- the restarted search re-issues every search request live,
+every time, so the overshoot is the full bound. Measured against a
+stubbed transport with a budget of 20, at the default all-16-categories
+setting: 42 live requests with the cache on, 62 with `--no-cache`.
 
 If you're not comfortable with this tradeoff, don't run it against the
 live site -- or reach out to the site maintainers first and ask for
@@ -89,9 +93,10 @@ Key options:
 |---|---|
 | `--given` / `--surname` | Starting person (required) |
 | `--max-depth` | How many relative-hops to follow (default 2) |
-| `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to 42 requests over it, see above |
+| `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 2.5) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
+| `--categories` | Only search these search categories, named as the site's search page shows them (default: all 16). Matched case-insensitively against any part of the name, so `--categories bessarabian` picks "Bessarabian Collection"; a name matching nothing, or more than one category, is an error listing the valid names. Each category costs 2 requests per person, so this is the single biggest lever on how expensive a run is |
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
@@ -126,7 +131,14 @@ depth 0. For each person popped off the queue:
    ("REDACTED, REDACTED"), while prose (bibliography, narrative history)
    tends to use given-name-first order. Both `"<given> <surname>"` and
    `"<surname> <given>"` are searched, in every one of the site's 16 data
-   categories, and the (deduplicated) results merged.
+   categories, and the (deduplicated) results merged. That is 32 requests
+   per person, and the categories are far from equally productive: a
+   measurement over 389 cached documents found 99.8% of all extractable
+   facts came from documents surfaced by the "Bessarabian Collection"
+   category alone, so `--categories "Bessarabian Collection"` cuts a
+   person's search from 32 requests to 2 at almost no cost in facts. The
+   category list is read from the search page's own form, not hardcoded,
+   and `--categories` names are matched against what that form offers.
 2. **Fetch the full document** behind each hit (unless `--no-fetch-documents`
    is set), up to `--max-docs-per-person` newly-fetched documents per
    person -- the short search snippet alone is often truncated
@@ -227,7 +239,7 @@ flowchart TD
     Loop -- no --> Pop["Pop next (given, surname, depth)"]
     Pop --> Visited{"Already visited?"}
     Visited -- yes --> Loop
-    Visited -- no --> Search["Search all 16 categories,<br/>both name orders<br/>(cache checked first)"]
+    Visited -- no --> Search["Search each selected category<br/>(all 16 unless --categories),<br/>both name orders<br/>(cache checked first)"]
     Search --> Hits{"Any hits?"}
     Hits -- no --> Loop
     Hits -- yes --> Fetch["Fetch full document<br/>(or use search snippet)"]
