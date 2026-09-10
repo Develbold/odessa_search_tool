@@ -122,3 +122,123 @@ before committing, since it lands on ~46k individuals.
 filter on, at the cost of a second record type in a writer that has so
 far stayed deliberately minimal. Matching the existing `NOTE` style is
 cheaper and worse; this is the decision, not the regex.
+
+## 6. A warm re-run is CPU-bound, and `normalize_name` is most of it
+
+A cached re-run makes no requests and takes no delay, so develop-and
+re-run time is pure computation -- and it is slow. Profiling extraction
+over the cached corpus:
+
+        21,154,689 calls   normalization.py:29(<genexpr>)     2.05s
+        20,954,234 calls   unicodedata.combining              0.89s
+           201,271 calls   normalize_name                     5.24s cumulative
+
+on a single document. `normalize_name` is pure and its effective domain
+is tiny -- names repeat constantly -- so it memoizes almost perfectly.
+Measured with `lru_cache(maxsize=100_000)` wrapped around it:
+
+        largest document (3.2MB)   683 ms -> 341 ms   per subject
+        median document (175 KB)    39 ms ->  28 ms   per subject
+        hit rate 184,252 / 217,806 = 85%
+
+Most of the calls come from `registers.py` matching every register row
+against the crawl subject.
+
+Nothing about the merge semantics changes -- it is the same function
+with the same answers -- so this is a two-line change to
+`odessa_tool/normalization.py`. It does not speed up a live run at all,
+which is delay-bound.
+
+## 7. Subject-independent parsing is redone for every subject
+
+Extraction is subject-relative by design (see `76bdf81`): one Koblenz
+file yields different families depending on who is being searched, so a
+document is re-read for every subject whose search turns it up. The
+depth-5 run did **701 (subject, document) extractions over 238 distinct
+documents -- 538MB of text parsed from ~100MB of distinct text**, a 5.4x
+amplification. The most-read document was parsed for 21 different
+subjects at 2.5MB each.
+
+But the expensive parts are not subject-relative:
+
+- `registers._parse_rows(text)` takes only the document text, and was
+  19% of extraction time on the largest document.
+- `extraction._segment_family_group_sheets(document_text)` likewise.
+
+Only the candidate-emission step actually depends on the subject.
+Memoizing those two per document -- keyed on the document URL, which
+`crawl.py` already holds in `document_texts` -- removes most of the
+amplification without touching the subject-relative behaviour that fix
+deliberately introduced.
+
+## 8. Most search requests return nothing, and one category never hits
+
+Of the 12,535 search responses in `.odessa_cache`, **7,278 (58.1%)
+returned zero hits** -- roughly five hours of `--delay` spent on empty
+results.
+
+Per-category yield, recovered by recomputing the SHA-256 cache keys for
+405 names x 16 categories (the cache itself records no query, see task 9):
+
+        Bessarabian Collection      760 searches   2803 hits   174 docs
+        St. Petersburg Archives     266             503         99
+        War Records                 266             249        116
+        Gedlist Files               266              54         22
+        Ship and Immigration        266              44         17
+        Church Records              266              25         18
+        Village Compilations        266              23         15
+        Land Records                266              20         12
+        Prussia - Poland            266              16          8
+        Reference Data              266              12          1
+        Cemetery / Census / Fam.    266 ea            7 ea        5 ea
+        Obituaries                  266               6          4
+        Bibliography                266               3          2
+        History Books               266               0          0
+
+**History Books returned nothing across all 266 searches.** That is
+strong evidence for German-Russian personal names, not proof the
+category is empty for every query -- it holds scanned book text, and
+nothing here searched it for a book title. Worth a documented default
+rather than a hardcoded removal.
+
+Dropping the seven lowest-yield categories would cut search requests by
+44%, but they are not redundant: **21 documents are reachable through no
+other category**, and they are cemetery records, obituaries, censuses
+and family histories -- low-volume, high-value sources for exactly this
+tool. `--categories` already exposes the choice; this is a note about
+what it costs, not a case for changing the default.
+
+**Both name orders earn their cost.** Across 2,375 comparable pairs,
+searching surname-first found documents given-first missed in 22.8% of
+them, and given-first found unique documents in 8.3%. Neither order can
+be dropped to halve the search cost.
+
+## 9. The response cache is uncompressed and records no provenance
+
+`.odessa_cache` holds 243MB across 13,001 files: 12,535 search responses
+(49.5MB, median 434 bytes) and 465 documents (165MB, averaging 347KB).
+
+**Uncompressed.** Gzipping a 600-file sample gave 5.9x, which would take
+the whole cache from 243MB to about 41MB. These are plain-text genealogy
+tables. A read path that accepts both plain and gzipped entries would
+avoid re-fetching anything on migration.
+
+**No record of what a key is.** `_cache_write` stores `status_code`,
+the final `url`, `text` and Content-Type. Searches are POSTs, so the
+stored URL is just the action endpoint -- the name and category exist
+only inside the hashed key. The cache cannot be audited, queried ("what
+do we have for the Bessarabian category?"), or selectively invalidated.
+Recovering the per-category figures in task 8 required brute-forcing
+SHA-256 keys across 405 names x 16 categories. Storing the request
+payload alongside the response costs about 100 bytes an entry.
+
+**Negative caching is right and works**: those 7,278 empty searches are
+never re-fetched.
+
+**One thing deliberately not worth fixing.** Every document fetch pays
+an http->https redirect: the site links `http://`, the cache key is
+computed on that, and the stored final URL is `https://`. Normalizing
+the scheme before requesting would save one round trip -- about 100ms
+against a 2,500ms throttle -- but it changes the cache key and would
+invalidate all 465 document entries, costing ~20 minutes of re-fetching
+and a pile of avoidable load on odessa3.org. Leave it.
