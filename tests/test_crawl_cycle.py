@@ -29,7 +29,7 @@ def test_run_crawl_rejects_parent_child_edge_that_would_create_a_cycle(monkeypat
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Karl", "Rehberg"):
             return [SearchHit(document_url=_KARL_DOC_URL, snippet=_KARL_TEXT)]
         if (given, surname) == ("Jakob", "Rehberg"):

@@ -68,7 +68,7 @@ def _run(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Gottlieb", "Rehberg"):
             return [SearchHit(document_url=_ROOT_DOC_URL, snippet=_ROOT_DOC_TEXT)]
         if (given, surname) == ("Katharina", "Zimmer"):

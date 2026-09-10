@@ -26,7 +26,7 @@ def test_run_crawl_links_both_parents_with_correct_sex(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Lydia", "Kessler"):
             return [SearchHit(document_url=_DOC_URL, snippet=_FAMILY_SHEET_TEXT)]
         return []
@@ -78,7 +78,7 @@ def test_run_crawl_links_husbands_own_parents_even_when_subject_is_wife(monkeypa
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Lydia", "Kessler"):
             return [SearchHit(document_url=_DOC_URL, snippet=_FAMILY_SHEET_WITH_GRANDPARENTS_TEXT)]
         return []

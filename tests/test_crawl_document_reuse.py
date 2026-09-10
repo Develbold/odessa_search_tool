@@ -41,7 +41,7 @@ def _run(monkeypatch):
     monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
     monkeypatch.setattr(
         crawl, "search_all_categories",
-        lambda session, fc, given, surname, logger, vf, mh: [
+        lambda session, fc, given, surname, logger, vf, mh, state=None: [
             SearchHit(document_url=_URL, snippet=_SNIPPET)
         ],
     )

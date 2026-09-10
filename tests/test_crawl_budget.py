@@ -26,7 +26,7 @@ def test_run_crawl_finishes_current_persons_search_before_stopping_on_budget(mon
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         search_calls.append((given, surname))
         if (given, surname) == ("Otto", "Weber"):
             # Simulate the budget having just run out mid-search: the

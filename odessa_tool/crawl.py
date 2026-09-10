@@ -13,9 +13,16 @@ from .http_client import PoliteSession, RequestBudgetExceeded
 from .models import Evidence, Relationship, SearchHit
 from .normalization import load_variant_table, person_identity_key
 from .site import discover_form, fetch_document, search_all_categories
+from .tui import CrawlState, Phase
 
 
-def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
+def run_crawl(
+    config: CrawlConfig, logger: logging.Logger, state: CrawlState | None = None,
+) -> PersonGraph:
+    """Search the starting person, follow their relatives, and return the
+    graph. ``state``, when given, is populated with live references to
+    this run's working set for the status display (see tui.py); leaving
+    it None changes nothing about the crawl."""
     session = PoliteSession(config, logger)
     graph = PersonGraph()
     variant_table = load_variant_table()
@@ -36,6 +43,15 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
     queue: deque[tuple[str, str, int]] = deque([(config.given_name, config.surname, 0)])
 
     root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
+    if state is not None:
+        state.session = session
+        state.graph = graph
+        state.queue = queue
+        state.visited = visited_identities
+        state.variant_table = variant_table
+        state.root_id = root_person.id
+        state.root_name = root_person.display_name()
+        state.max_depth = config.max_depth
     logger.info("Starting crawl from %s (max depth %d, request budget %d)",
                 root_person.display_name(), config.max_depth, config.max_requests)
 
@@ -50,9 +66,12 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
         visited_identities.add(identity)
 
         person = graph.get_or_create_person(given, surname, variant_table, depth)
+        if state is not None:
+            state.current = (given, surname, depth)
         logger.info("[depth %d] Searching for %s", depth, person.display_name())
 
-        search_args = (session, form_config, given, surname, logger, config.village_filter, config.max_hits_per_category)
+        search_args = (session, form_config, given, surname, logger, config.village_filter,
+                       config.max_hits_per_category, state)
         try:
             hits: list[SearchHit] = search_all_categories(*search_args)
         except RequestBudgetExceeded:
@@ -69,7 +88,9 @@ def run_crawl(config: CrawlConfig, logger: logging.Logger) -> PersonGraph:
             hits = search_all_categories(*search_args)
 
         docs_fetched_for_person = 0
-        for hit in hits:
+        for hit_index, hit in enumerate(hits, start=1):
+            if state is not None:
+                state.phase = Phase("reading", hit_index, len(hits))
             graph.merge_person_attrs(person.id, sources=[hit.document_url])
 
             text = hit.snippet

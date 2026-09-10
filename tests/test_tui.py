@@ -1,0 +1,265 @@
+"""The live status display: what it publishes and how it renders.
+
+``render`` is a pure function over a CrawlState, so everything about
+what the operator actually sees is tested here without a terminal, a
+``rich`` install, or a running crawl.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import deque
+
+from odessa_tool.config import CrawlConfig
+from odessa_tool.graph import PersonGraph
+from odessa_tool.http_client import PoliteSession
+from odessa_tool.models import Evidence, Relationship
+from odessa_tool.normalization import load_variant_table
+from odessa_tool.tui import CrawlState, Phase, TuiHandler, render
+
+VARIANTS = load_variant_table()
+
+
+def _evidence() -> Evidence:
+    return Evidence(document_url="https://example.invalid/a.txt", search_name="",
+                    category="", snippet_text="e", pattern_name="p")
+
+
+def _session(max_requests: int = 100) -> PoliteSession:
+    config = CrawlConfig(
+        given_name="Lydia", surname="Kessler",
+        max_requests=max_requests, contact="test@example.invalid",
+    )
+    return PoliteSession(config, logging.getLogger("test_tui"))
+
+
+def _state(**overrides) -> CrawlState:
+    """A crawl caught mid-run: Lydia at the root with one linked
+    daughter, plus an unrelated same-named person with no edge back."""
+    graph = PersonGraph()
+    root = graph.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    daughter = graph.get_or_create_person("Magdalena", "Kessler", VARIANTS, 1)
+    graph.add_relationship(Relationship("parent-child", root.id, daughter.id, 0.8, _evidence()))
+    graph.get_or_create_person("Otto", "Weber", VARIANTS, 1)  # never linked back
+
+    state = CrawlState(
+        root_name=root.display_name(),
+        max_depth=5,
+        variant_table=VARIANTS,
+        session=_session(),
+        graph=graph,
+        root_id=root.id,
+        queue=deque([("Johannes", "Kessler", 3), ("Rosina", "Weber", 4)]),
+        visited={("lydia", "Kessler")},
+        current=("Magdalena", "Kessler", 3),
+    )
+    for name, value in overrides.items():
+        setattr(state, name, value)
+    return state
+
+
+# -- what the crawl publishes ------------------------------------------
+
+
+def test_upcoming_skips_people_already_searched():
+    # The queue is only filtered on pop (crawl.py checks visited_identities
+    # after popleft), so an already-searched person sits in it and is
+    # discarded the moment they come up. Showing them would promise a
+    # search that never happens.
+    state = _state(
+        queue=deque([("Lydia", "Kessler", 1), ("Johannes", "Kessler", 3)]),
+        visited={("lydia", "Kessler")},
+    )
+    assert state.upcoming() == [("Johannes", "Kessler", 3)]
+
+
+def test_upcoming_skips_duplicate_queue_entries():
+    state = _state(
+        queue=deque([("Johannes", "Kessler", 3), ("Johannes", "Kessler", 4)]),
+        visited=set(),
+    )
+    assert state.upcoming() == [("Johannes", "Kessler", 3)]
+
+
+def test_upcoming_resolves_names_through_the_variant_table():
+    # "Magdalene" and "Magdalena" are one person to the crawl, so a queued
+    # "Magdalene" after "Magdalena" was searched Mueller be skipped on pop.
+    state = _state(
+        queue=deque([("Magdalene", "Kessler", 2)]),
+        visited={("magdalena", "Kessler")},
+    )
+    assert state.upcoming() == []
+
+
+def test_upcoming_returns_at_most_the_requested_count():
+    state = _state(
+        queue=deque([(f"Person{i}", "Kessler", 3) for i in range(20)]),
+        visited=set(),
+    )
+    assert len(state.upcoming(5)) == 5
+
+
+def test_queue_by_depth_counts_only_people_still_to_be_searched():
+    state = _state(
+        queue=deque([
+            ("Lydia", "Kessler", 1),      # already searched
+            ("Johannes", "Kessler", 3),
+            ("Rosina", "Weber", 4),
+            ("Gottlieb", "Roth", 4),
+        ]),
+        visited={("lydia", "Kessler")},
+    )
+    assert state.queue_by_depth() == [(3, 1), (4, 2)]
+    assert state.pending_count() == 3
+
+
+def test_counts_separate_linked_relatives_from_everyone_found():
+    # The gap is the same-named-strangers count, and it is exactly what
+    # the _linked.ged export drops.
+    found, linked = _state().counts()
+    assert (found, linked) == (3, 2)
+
+
+# -- rendering ---------------------------------------------------------
+
+
+def test_render_shows_the_current_person_and_depth():
+    out = render(_state())
+    assert "Magdalena Kessler" in out
+    assert "depth 3 / 5" in out
+
+
+def test_render_shows_the_request_budget_and_cache_hits():
+    session = _session()
+    session.request_count = 68
+    session.cache_hit_count = 142
+    out = render(_state(session=session))
+    assert "68 / 100" in out
+    assert "142" in out
+
+
+def test_render_marks_a_run_that_has_gone_over_budget():
+    # crawl.py sets allow_over_budget to finish the person in flight, so
+    # the count legitimately passes the budget -- that has to read as
+    # intended rather than as a broken gauge.
+    session = _session()
+    session.request_count = 104
+    session.allow_over_budget = True
+    out = render(_state(session=session))
+    assert "104 / 100" in out
+    assert "over budget" in out
+
+
+def test_render_shows_found_and_linked_counts():
+    out = render(_state())
+    assert "3 people" in out
+    assert "2 linked to Lydia Kessler" in out
+
+
+def test_render_shows_the_search_phase_with_a_bar():
+    out = render(_state(phase=Phase("searching", 7, 16, "Bessarabian Collection")))
+    assert "searching" in out
+    assert "7/16" in out
+    assert "Bessarabian Collection" in out
+    assert "#" in out and "-" in out
+
+
+def test_render_bar_fills_in_proportion():
+    half = render(_state(phase=Phase("searching", 8, 16)))
+    full = render(_state(phase=Phase("searching", 16, 16)))
+    assert half.count("#") < full.count("#")
+    assert "-" not in _bar_line(full)
+
+
+def _bar_line(rendered: str) -> str:
+    return next(line for line in rendered.splitlines() if "[" in line and "]" in line)
+
+
+def test_render_shows_the_pending_queue_by_depth():
+    out = render(_state(
+        queue=deque([("Johannes", "Kessler", 3), ("Rosina", "Weber", 4)]),
+        visited=set(),
+    ))
+    assert "2 waiting" in out
+    assert "1 at depth 3" in out
+    assert "1 at depth 4" in out
+
+
+def test_render_names_the_next_people_in_the_queue():
+    out = render(_state())
+    assert "Johannes Kessler" in out
+    assert "Rosina Weber" in out
+
+
+def test_render_handles_an_empty_queue():
+    out = render(_state(queue=deque(), visited=set()))
+    assert "empty" in out
+
+
+def test_render_before_the_crawl_has_started():
+    # cli.py builds the state and starts the display before run_crawl has
+    # filled anything in; a first paint must not blow up.
+    out = render(CrawlState())
+    assert "starting up" in out
+
+
+def test_render_never_exceeds_the_given_width():
+    state = _state(current=("Maximiliana-Wilhelmina" * 6, "Kessler-Weber" * 6, 3))
+    state.log_lines.append("x" * 400)
+    for line in render(state, width=60).splitlines():
+        assert len(line) <= 60
+
+
+def test_render_shows_the_most_recent_log_lines():
+    state = _state()
+    for i in range(20):
+        state.log_lines.append(f"line {i}")
+    out = render(state)
+    assert "line 19" in out
+    assert "line 0" not in out
+
+
+# -- the logging bridge ------------------------------------------------
+
+
+def test_tui_handler_captures_formatted_log_lines():
+    state = CrawlState()
+    handler = TuiHandler(state)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    logger = logging.getLogger("test_tui_handler_captures")
+    logger.handlers.clear()
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    logger.warning("budget reached")
+    assert list(state.log_lines) == ["WARNING budget reached"]
+
+
+def test_tui_handler_keeps_only_the_most_recent_lines():
+    state = CrawlState()
+    handler = TuiHandler(state)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger = logging.getLogger("test_tui_handler_trims")
+    logger.handlers.clear()
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    for i in range(50):
+        logger.info("line %d", i)
+    assert len(state.log_lines) == state.log_lines.maxlen
+    assert list(state.log_lines)[-1] == "line 49"
+
+
+def test_tui_handler_redraws_on_every_record():
+    painted: list[int] = []
+    state = CrawlState()
+    handler = TuiHandler(state, on_record=lambda: painted.append(1))
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger = logging.getLogger("test_tui_handler_redraws")
+    logger.handlers.clear()
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    logger.info("one")
+    logger.info("two")
+    assert len(painted) == 2

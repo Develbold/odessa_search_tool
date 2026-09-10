@@ -45,7 +45,7 @@ def _run(config: CrawlConfig, documents: dict[str, str], searches, monkeypatch, 
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         url = searches.get((given, surname))
         return [SearchHit(document_url=url, snippet=documents[url])] if url else []
 

@@ -30,7 +30,7 @@ def test_run_crawl_unlinks_and_stops_walking_implausible_child(monkeypatch, tmp_
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         search_calls.append((given, surname))
         if (given, surname) == ("Christian", "Widmer"):
             return [SearchHit(document_url=_DOC_URL, snippet=_FAMILY_SHEET_TEXT)]

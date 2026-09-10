@@ -38,7 +38,7 @@ def test_run_crawl_rejects_a_third_distinct_parent(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Otto", "Weber"):
             return [
                 SearchHit(document_url=_DOC_A_URL, snippet=_FAMILY_A_TEXT),
@@ -102,7 +102,7 @@ def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monk
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Otto", "Weber"):
             return [SearchHit(document_url=doc_url, snippet=_SPOUSE_THEN_SIBLING_TEXT)]
         return []
@@ -158,7 +158,7 @@ def test_run_crawl_prefers_parent_child_over_conflicting_sibling(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Otto", "Weber"):
             return [SearchHit(document_url=doc_url, snippet=_NAME_COLLISION_SHEET_TEXT)]
         return []

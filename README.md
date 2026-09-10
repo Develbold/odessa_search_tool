@@ -67,11 +67,12 @@ permission or a bulk-export/API option.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,dot,png]"
+pip install -e ".[dev,dot,png,tui]"
 ```
 
-- `dot`/`png` extras are optional (nicer graph exports); the core tool
-  only needs `requests`, `beautifulsoup4`, `lxml`, `networkx`.
+- `dot`/`png`/`tui` extras are optional (nicer graph exports, live
+  status display); the core tool only needs `requests`,
+  `beautifulsoup4`, `lxml`, `networkx`.
 - `dev` extra is only needed to run the test suite (`pytest`,
   `python-gedcom` for the round-trip GEDCOM validation test).
 
@@ -102,12 +103,52 @@ Key options:
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
 | `--formats` | Any of `gedcom graphml dot png csv` (default: `gedcom graphml csv`) |
+| `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
 | `--cache-dir` | On-disk HTTP response cache directory (default `.odessa_cache`), shared across runs/output dirs |
 | `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it. Also makes the `--max-requests` overshoot worse (see above) |
 | `--refresh-cache` | Ignore cached responses (always fetch live) but still overwrite the cache with fresh results |
 
 Output files land in `--output-dir` (default `odessa_results/`), named
 after the starting person, plus a timestamped log file.
+
+### Watching a run with `--tui`
+
+A crawl spends most of its time waiting out `--delay`, so `--tui`
+replaces the scrolling log with a status block that says what it is
+doing:
+
+```
+Searching   REDACTED REDACTED  ·  depth 3 / 5
+Progress    searching  [######--------]  7/16  Bessarabian Collection
+Requests    68 / 100  (+142 from cache)
+Found       19 people · 7 linked to REDACTED REDACTED
+Queue       7 waiting · 2 at depth 3, 4 at depth 4, 1 at depth 5
+Up next     REDACTED REDACTED (3) · REDACTED Weber (3) · REDACTED Roth (4)
+            · REDACTED Zimmer (4) · REDACTED Falk (4)
+```
+
+Read it as follows.
+
+- **Progress** is the current person only, and it is exact: the
+  categories to search are known before the search starts, and the hits
+  to read are known once it finishes. There is deliberately **no overall
+  percentage** -- the crawl discovers new relatives as it goes, so the
+  denominator grows and any "N% complete" would be made up.
+- **Found** vs **linked**: the second number is everyone reachable from
+  the starting person by any relationship edge. The gap is same-named
+  people whose documents never linked back -- exactly what the
+  `_linked.ged` export drops.
+- **Queue** counts only people who Mueller really be searched. The crawl
+  discards already-seen people when it pops them rather than when it
+  enqueues them, so the raw queue is longer than the work remaining.
+- **Requests** can pass the budget and say so: a run that exhausts
+  `--max-requests` finishes the person it is on (see above).
+- The bar restarting at `1/16` with `over budget` shown is that same
+  finish-the-current-person retry, not a glitch.
+
+Needs `rich` (`pip install -e ".[tui]"`). Without it, or when stdout is
+not a terminal, the flag logs why and falls back to ordinary console
+output. The timestamped log file is written in full either way.
 
 ### Importing into Gramps
 
@@ -329,5 +370,6 @@ odessa_tool/
   graph_export.py    GraphML / DOT / PNG export
   csv_export.py      flat people/relationships CSV export
   crawl.py           BFS orchestrator tying it all together
+  tui.py             live status display for a running crawl (--tui)
   cli.py             command-line entry point
 ```

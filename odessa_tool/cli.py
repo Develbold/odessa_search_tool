@@ -13,6 +13,7 @@ from .graph_export import export_dot, export_graphml, render_png
 from .http_client import confirm_robots_disclosure
 from .logging_setup import setup_logging
 from .normalization import load_variant_table
+from .tui import CrawlState, tui_display
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -47,6 +48,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--cache-dir", type=Path, default=Path(".odessa_cache"),
         help="Directory for the on-disk HTTP response cache, shared across runs/output dirs (default .odessa_cache)",
     )
+    parser.add_argument(
+        "--tui", action="store_true",
+        help="Show a live status block (current person, search progress, request budget, people "
+             "found, queue) instead of scrolling console log lines. Needs the 'rich' package: "
+             "pip install 'odessa-tool[tui]'. The full log is written to the log file either way",
+    )
     parser.add_argument("--no-cache", action="store_true", help="Disable the HTTP response cache entirely (always fetch live, never read or write it)")
     parser.add_argument("--refresh-cache", action="store_true", help="Ignore cached responses (always fetch live), but still overwrite the cache with fresh results")
     parser.add_argument(
@@ -80,7 +87,12 @@ def main(argv: list[str] | None = None) -> int:
     logger = setup_logging(config.output_dir)
     confirm_robots_disclosure(config, logger, assume_yes=args.yes)
 
-    graph = run_crawl(config, logger)
+    state = CrawlState() if args.tui else None
+    if state is None:
+        graph = run_crawl(config, logger)
+    else:
+        with tui_display(logger, state):
+            graph = run_crawl(config, logger, state=state)
 
     base_name = f"{config.surname}_{config.given_name}".replace(" ", "_")
     if "gedcom" in config.export_formats:

@@ -11,6 +11,7 @@ from .config import ODESSA_BASE_URL, ODESSA_SEARCH_PAGE
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .models import SearchHit
 from .parsing import parse_results, passes_village_filter
+from .tui import CrawlState, Phase
 
 
 def discover_form(session: PoliteSession, logger: logging.Logger) -> dict:
@@ -155,6 +156,7 @@ def search_all_categories(
     logger: logging.Logger,
     village_filter: list[str],
     max_hits_per_category: int,
+    state: CrawlState | None = None,
 ) -> list[SearchHit]:
     """Search each selected category for the person, applying the village
     filter, and returning at most ``max_hits_per_category`` hits per
@@ -175,12 +177,19 @@ def search_all_categories(
     given-name-first order. Searching only one order silently misses
     whichever kind of source uses the other, so both orders are tried and
     merged here.
+
+    ``state``, when given, is told which category is in flight. This is
+    the only place that knows: one call spends minutes here (every
+    category, in both name orders, each throttled by --delay), so a
+    display without it would sit blank for the bulk of every person.
     """
     given_first = f"{given} {surname}"
     surname_first = f"{surname} {given}"
     all_hits: list[SearchHit] = []
     categories = select_categories(form_config["category_map"], session.config.categories, logger)
-    for category_display, category_value in categories.items():
+    for index, (category_display, category_value) in enumerate(categories.items(), start=1):
+        if state is not None:
+            state.phase = Phase("searching", index, len(categories), category_display)
         seen_doc_urls: set[str] = set()
         kept: list[SearchHit] = []
         for name in (given_first, surname_first) if surname_first != given_first else (given_first,):

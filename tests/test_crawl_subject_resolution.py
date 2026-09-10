@@ -52,7 +52,7 @@ def _run(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
-    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits):
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
         if (given, surname) == ("Karl", "Mueller"):
             return [SearchHit(document_url=_DOC_B_URL, snippet=_DOC_B_TEXT)]
         if (given, surname) == ("Anna", "Weber"):
