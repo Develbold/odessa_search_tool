@@ -210,6 +210,34 @@ def test_extract_relatives_links_both_spouses_own_parents_regardless_of_subject(
         assert ("Christiana Mueller", "Lydia Kessler") in pairs
 
 
+def test_extract_relatives_recognizes_subject_named_only_as_grandparent():
+    # Real-world bug: when the crawl subject appears in this sheet only as
+    # a father:/mother: (grandparent) row -- e.g. Katharina Zimmer, named
+    # here only as Gottlieb Rehberg's mother -- the whole sheet used to
+    # be treated as irrelevant and skipped, silently dropping her own fact,
+    # her spouse, and the entire husband/wife/children family this sheet
+    # actually describes.
+    result = extract_relatives(_Siedstift_SHEET, "Katharina", "Zimmer", "https://example.invalid/doc.txt")
+
+    subject_facts = [pf for pf in result.person_facts if pf.is_subject]
+    assert len(subject_facts) == 1
+    assert subject_facts[0].raw_name == "Katharina Zimmer"
+    assert subject_facts[0].birth_year == "22 Sep 1878"
+    assert subject_facts[0].birth_place == "Neusatz"
+
+    spouse = next(c for c in result.relatives if c.raw_name == "Karl Rehberg")
+    assert spouse.relation_type == "spouse"
+    assert spouse.birth_year == "1 Mar 1858"
+
+    pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
+    assert ("Karl Rehberg", "Gottlieb Rehberg") in pairs
+    assert ("Katharina Zimmer", "Gottlieb Rehberg") in pairs
+    assert ("Gottlieb Rehberg", "Otto Rehberg") in pairs
+    assert ("Lydia Kessler", "Otto Rehberg") in pairs
+    assert ("Sterbweiderich Kessler", "Lydia Kessler") in pairs
+    assert ("Christiana Mueller", "Lydia Kessler") in pairs
+
+
 def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first():
     # Real-world bug: a large real ODESSA document mentions the same
     # person in more than one family-group sheet -- once as a bare child

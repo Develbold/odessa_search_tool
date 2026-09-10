@@ -528,8 +528,19 @@ def _family_sheet_candidates(
         is_child = any(
             normalize_name(c.given or "") == normalize_name(subject_given) for c in sheet.children
         ) and family_surname and normalize_name(family_surname) == normalize_name(subject_surname)
+        # A subject who appears only as a grandparent (father:/mother: row
+        # on the husband's or wife's side) still makes this sheet "about"
+        # them -- without this, a sheet where the search subject is named
+        # only as e.g. the husband's mother is treated as irrelevant and
+        # skipped entirely, silently dropping her own fact plus her son's
+        # whole family (spouse, children, the other grandparents) even
+        # though the document names her with matching birth data.
+        is_grandparent = any(
+            gp is not None and _matches_subject(gp.given, gp.surname, subject_given, subject_surname)
+            for gp in (sheet.husband_father, sheet.husband_mother, sheet.wife_father, sheet.wife_mother)
+        )
 
-        if is_husband or is_wife or is_child:
+        if is_husband or is_wife or is_child or is_grandparent:
             # Both parents get linked to every child directly (not just
             # the parent who happens to match the crawl subject) -- this
             # doesn't depend on the crawl ever separately visiting the
@@ -579,6 +590,16 @@ def _family_sheet_candidates(
                             )
                         )
 
+            # The husband x wife marriage of this same (now-confirmed
+            # relevant) sheet, recorded regardless of which role the
+            # subject actually matched -- same reasoning as above: it
+            # doesn't depend on the crawl separately visiting the husband
+            # or wife as their own subject on this document.
+            if husband_name and wife_name and (sheet.marriage_year or sheet.marriage_place):
+                result.marriages.append(MarriageFact(
+                    husband_name, wife_name, sheet.marriage_year, sheet.marriage_place, document_url,
+                ))
+
         if is_husband:
             fact(sheet.husband, is_subject=True)
             if sheet.wife.given:
@@ -587,11 +608,6 @@ def _family_sheet_candidates(
                     sheet.wife.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
                     birth_year=sheet.wife.birth_year, birth_place=sheet.wife.birth_place,
                 )
-                if sheet.marriage_year or sheet.marriage_place:
-                    result.marriages.append(MarriageFact(
-                        sheet.husband.full_name(), sheet.wife.full_name(),
-                        sheet.marriage_year, sheet.marriage_place, document_url,
-                    ))
             for child in sheet.children:
                 fact(child, family_surname, _collision_suffix_for(child))
             if sheet.husband_father:
@@ -607,11 +623,6 @@ def _family_sheet_candidates(
                     sheet.husband.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
                     birth_year=sheet.husband.birth_year, birth_place=sheet.husband.birth_place,
                 )
-                if sheet.marriage_year or sheet.marriage_place:
-                    result.marriages.append(MarriageFact(
-                        sheet.husband.full_name(), sheet.wife.full_name(),
-                        sheet.marriage_year, sheet.marriage_place, document_url,
-                    ))
             for child in sheet.children:
                 fact(child, family_surname, _collision_suffix_for(child))
             if sheet.wife_father:
@@ -635,6 +646,36 @@ def _family_sheet_candidates(
                 name = sibling.full_name(family_surname)
                 if name:
                     add(name, "subject-is-sibling", "sibling", "family_sheet_sibling")
+
+        elif is_grandparent:
+            # Mirrors the is_husband/is_wife branches: emit the matched
+            # grandparent's own fact plus their spouse (the other
+            # father:/mother: row on the same side) as a spouse candidate.
+            # No marriage_year/place is available for a grandparent couple
+            # in this format (only the husband/wife row's own "m." remark
+            # is parsed), so no MarriageFact here.
+            for father_row, mother_row in (
+                (sheet.husband_father, sheet.husband_mother),
+                (sheet.wife_father, sheet.wife_mother),
+            ):
+                matched, spouse = None, None
+                if father_row is not None and _matches_subject(
+                    father_row.given, father_row.surname, subject_given, subject_surname
+                ):
+                    matched, spouse = father_row, mother_row
+                elif mother_row is not None and _matches_subject(
+                    mother_row.given, mother_row.surname, subject_given, subject_surname
+                ):
+                    matched, spouse = mother_row, father_row
+                if matched is not None:
+                    fact(matched, is_subject=True)
+                    if spouse is not None and spouse.given:
+                        fact(spouse)
+                        add(
+                            spouse.full_name(), "subject-is-spouse", "spouse", "family_sheet_grandparent_spouse",
+                            birth_year=spouse.birth_year, birth_place=spouse.birth_place,
+                        )
+                    break
 
     return result
 
