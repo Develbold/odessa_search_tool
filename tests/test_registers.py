@@ -7,7 +7,11 @@ the format behind ~78% of the documents the crawl fetches and discards.
 
 from __future__ import annotations
 
-from odessa_tool.registers import register_candidates
+import dataclasses
+
+import pytest
+
+from odessa_tool.registers import _Row, register_candidates
 
 _URL = "https://example.invalid/arc190ba.txt"
 
@@ -114,3 +118,19 @@ def test_subject_matching_goes_through_the_variant_table():
     # about the person it is actually about.
     r = _facts(_DOC, "Magdalena", "Kessler")
     assert any(f.raw_name == "Magdalene Kessler" for f in r.person_facts)
+
+
+def test_a_register_row_cannot_be_mutated():
+    # D-08: a memoized _parse_rows (task 2) hands the exact same _Row
+    # objects to every subject who reads the document -- not a copy per
+    # caller -- so a future edit that writes a field on a shared row
+    # (Phase 3's register-column sex work is exactly that shape of edit)
+    # must fail loudly at the write instead of leaking one subject's
+    # reading into another's.
+    row = _Row(
+        surname="Kessler", given="Lydia", birth_year="20 Oct 1902",
+        birth_place="Neu Arcis", father="Sterbweiderich", mother="Mueller, Christiana",
+        raw="x",
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.surname = "Someone Else"
