@@ -71,10 +71,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--report", type=Path, default=None,
-        help="Path to write the measurement report to (default: stderr). Never "
-             "written into --out -- timings and memory figures are nondeterministic.",
+        help="Path to write the measurement report to (default: stderr). Refused "
+             "if it resolves inside this repository -- the report holds real "
+             "personal data. Never written into --out -- timings and memory "
+             "figures are nondeterministic.",
     )
     return parser
+
+
+def _refuse_if_inside_repo(label: str, path: Path) -> Path | None:
+    """Resolve ``path`` and refuse it if it lands inside the repository.
+    Both --out and --report hold real personal genealogy data and must
+    never be committed (D-09) -- one helper backs both checks so they
+    can never drift apart. Returns the resolved path when it's safe to
+    write to, or prints the shared refusal to stderr and returns None."""
+    resolved = path.resolve()
+    if resolved == _REPO_ROOT or _REPO_ROOT in resolved.parents:
+        print(
+            f"error: {label} {resolved} resolves inside the repository "
+            f"({_REPO_ROOT}); this holds real personal data and must never be "
+            "committed",
+            file=sys.stderr,
+        )
+        return None
+    return resolved
 
 
 def load_subjects(path: Path) -> list[tuple[str, str]]:
@@ -194,14 +214,10 @@ def render_report(
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
 
-    resolved_out = args.out.resolve()
-    if resolved_out == _REPO_ROOT or _REPO_ROOT in resolved_out.parents:
-        print(
-            f"error: --out {resolved_out} resolves inside the repository "
-            f"({_REPO_ROOT}); the snapshot holds real personal data and must "
-            "never be committed",
-            file=sys.stderr,
-        )
+    if _refuse_if_inside_repo("--out", args.out) is None:
+        return 2
+
+    if args.report is not None and _refuse_if_inside_repo("--report", args.report) is None:
         return 2
 
     try:
