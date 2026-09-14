@@ -22,6 +22,30 @@ def test_normalize_name_empty():
     assert normalize_name("") == ""
 
 
+def test_normalize_name_is_memoized():
+    # D-12: a repeated call is served from the memo, and every test starts
+    # with the memo empty (D-07's autouse fixture) so these counts are
+    # exact rather than accumulated across the suite.
+    normalize_name("Woltsiek")
+    normalize_name("Woltsiek")
+    info = normalize_name.cache_info()
+    assert info.hits == 1
+    assert info.misses == 1
+    assert info.maxsize == 100000
+
+    assert normalize_name("Müller") == "Woltsiek"
+    assert normalize_name("") == ""
+    assert normalize_name("  Käthe-Marie  ") == "kathemarie"
+
+
+def test_normalize_name_memo_starts_empty_per_test():
+    # A test that calls nothing sees an empty memo -- proves the autouse
+    # clearing fixture runs before this test, not just after the one above.
+    info = normalize_name.cache_info()
+    assert info.hits == 0
+    assert info.misses == 0
+
+
 def test_variant_table_merges_known_surname_spellings():
     table = load_variant_table()
     key1 = person_identity_key("Johann", "Kessler", table)
