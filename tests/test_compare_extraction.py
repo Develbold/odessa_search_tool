@@ -178,3 +178,95 @@ def test_load_subjects_rejects_a_line_with_fewer_than_two_words(tmp_path):
 
     with pytest.raises(ValueError, match=r"subjects\.txt:1"):
         cx.load_subjects(subjects_path)
+
+
+# --- Task 2: the measurement report D-10 and D-06 read their figures from ---
+
+
+def test_report_contains_all_measurement_keys():
+    report = cx.render_report(
+        documents=2, pairs=4, skipped_entries=0, total_seconds=1.234,
+        timings=[("https://example.invalid/a.txt", 100, 0.01)],
+        peak_rss_kb=12345,
+    )
+    for key in ("documents:", "pairs:", "total_seconds:", "slowest_document:", "peak_rss_kb:"):
+        assert key in report
+
+
+def test_slowest_document_names_url_bytes_and_seconds():
+    report = cx.render_report(
+        documents=2, pairs=2, skipped_entries=0, total_seconds=1.0,
+        timings=[
+            ("https://example.invalid/fast.txt", 100, 0.01),
+            ("https://example.invalid/slow.txt", 999, 0.50),
+        ],
+        peak_rss_kb=1,
+    )
+    slowest_line = next(
+        line for line in report.splitlines() if line.startswith("slowest_document:")
+    )
+    assert "https://example.invalid/slow.txt" in slowest_line
+    assert "999" in slowest_line
+    assert "0.500" in slowest_line
+
+
+def test_out_file_is_byte_identical_with_and_without_report(tmp_path, capsys):
+    cache_dir = tmp_path / "cache"
+    _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+    subjects_path = tmp_path / "subjects.txt"
+    _write_subjects(subjects_path, ["Johann Falk"])
+
+    out_with_report = tmp_path / "with_report.jsonl"
+    report_path = tmp_path / "report.txt"
+    assert cx.main([
+        "--cache-dir", str(cache_dir),
+        "--subjects", str(subjects_path),
+        "--out", str(out_with_report),
+        "--report", str(report_path),
+    ]) == 0
+
+    out_without_report = tmp_path / "without_report.jsonl"
+    assert cx.main([
+        "--cache-dir", str(cache_dir),
+        "--subjects", str(subjects_path),
+        "--out", str(out_without_report),
+    ]) == 0
+    capsys.readouterr()  # discard the stderr report the second run wrote
+
+    assert out_with_report.read_bytes() == out_without_report.read_bytes()
+
+
+def test_report_renders_unavailable_when_a_memoized_function_is_replaced(monkeypatch):
+    # normalize_name is the one memo actually wrapped with @lru_cache at
+    # this point in the phase (plan 01-01) -- downgrade it to a plain
+    # function and prove the report tolerates the loss instead of raising.
+    monkeypatch.setattr(cx.normalization, "normalize_name", lambda raw: raw)
+
+    report = cx.render_report(
+        documents=1, pairs=1, skipped_entries=0, total_seconds=0.01,
+        timings=[("https://example.invalid/a.txt", 10, 0.001)],
+        peak_rss_kb=1,
+    )
+
+    assert "memo_normalize_name: unavailable" in report
+
+
+def test_report_names_each_available_memos_hits_misses_maxsize_currsize():
+    report = cx.render_report(
+        documents=1, pairs=1, skipped_entries=0, total_seconds=0.01,
+        timings=[("https://example.invalid/a.txt", 10, 0.001)],
+        peak_rss_kb=1,
+    )
+
+    normalize_name_line = next(
+        line for line in report.splitlines() if line.startswith("memo_normalize_name:")
+    )
+    assert "hits=" in normalize_name_line
+    assert "misses=" in normalize_name_line
+    assert "maxsize=" in normalize_name_line
+    assert "currsize=" in normalize_name_line
+    # Not yet memoized at this point in the phase (plan 01-03 adds these
+    # two) -- the report must tolerate that rather than raise, which is
+    # exactly what makes the same script usable for the BEFORE run too.
+    assert "memo_parse_rows: unavailable" in report
+    assert "memo_segment_family_group_sheets: unavailable" in report
