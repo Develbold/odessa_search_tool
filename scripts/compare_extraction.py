@@ -26,10 +26,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import resource
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+import odessa_tool.normalization as normalization
+from odessa_tool import extraction, registers
 from scripts.extraction_snapshot import snapshot_extraction
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +134,63 @@ def load_documents(cache_dir: Path, suffix: str) -> tuple[dict[str, str], int]:
     return dict(sorted(documents.items())), skipped_entries
 
 
+def render_report(
+    *,
+    documents: int,
+    pairs: int,
+    skipped_entries: int,
+    total_seconds: float,
+    timings: list[tuple[str, int, float]],
+    peak_rss_kb: int,
+) -> str:
+    """Render the D-10/D-06 measurement block as plain text, one
+    'key: value' per line. Never written into --out -- timings and RSS
+    are nondeterministic, and --out is the file two runs get diffed on.
+
+    Reads each memo's ``cache_info()`` defensively
+    (``getattr(fn, "cache_info", None)``) rather than assuming it exists:
+    at this point in the phase only ``normalize_name`` is memoized (plan
+    01-03 memoizes the other two), and the BEFORE run in plan 01-04
+    executes this exact script from a worktree at the pre-phase commit,
+    where none of the three is memoized yet. A report that raised there
+    would make the BEFORE number impossible to take with the committed
+    harness."""
+    lines = [
+        f"documents: {documents}",
+        f"pairs: {pairs}",
+        f"skipped_entries: {skipped_entries}",
+        f"total_seconds: {total_seconds:.3f}",
+    ]
+
+    if timings:
+        url, byte_length, seconds = max(timings, key=lambda t: t[2])
+        lines.append(f"slowest_document: {url} {byte_length} {seconds:.3f}")
+    else:
+        lines.append("slowest_document: n/a")
+
+    # ru_maxrss is kilobytes on Linux -- this project's only target
+    # platform (CLAUDE.md) -- not bytes as on macOS. Callers read it via
+    # resource.getrusage(resource.RUSAGE_SELF).ru_maxrss.
+    lines.append(f"peak_rss_kb: {peak_rss_kb}")
+
+    for label, fn in (
+        ("memo_normalize_name", normalization.normalize_name),
+        ("memo_parse_rows", registers._parse_rows),
+        ("memo_segment_family_group_sheets", extraction._segment_family_group_sheets),
+    ):
+        cache_info = getattr(fn, "cache_info", None)
+        if cache_info is None:
+            lines.append(f"{label}: unavailable")
+        else:
+            info = cache_info()
+            lines.append(
+                f"{label}: hits={info.hits} misses={info.misses} "
+                f"maxsize={info.maxsize} currsize={info.currsize}"
+            )
+
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
 
@@ -167,9 +228,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     lines: list[str] = []
+    timings: list[tuple[str, int, float]] = []
+    run_start = time.perf_counter()
     for subject, given, surname, url in sorted(pairs, key=lambda p: (p[0], p[3])):
         text = documents[url]
+        pair_start = time.perf_counter()
         snapshot = snapshot_extraction(text, given, surname, url)
+        elapsed = time.perf_counter() - pair_start
+        timings.append((url, len(text.encode("utf-8")), elapsed))
         lines.append(
             json.dumps(
                 {"subject": subject, "url": url, "extraction": json.loads(snapshot)},
@@ -177,9 +243,25 @@ def main(argv: list[str] | None = None) -> int:
                 ensure_ascii=False,
             )
         )
+    total_seconds = time.perf_counter() - run_start
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    peak_rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    report = render_report(
+        documents=len(documents),
+        pairs=len(pairs),
+        skipped_entries=skipped_entries,
+        total_seconds=total_seconds,
+        timings=timings,
+        peak_rss_kb=peak_rss_kb,
+    )
+    if args.report is not None:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(report, encoding="utf-8")
+    else:
+        print(report, file=sys.stderr)
 
     return 0
 
