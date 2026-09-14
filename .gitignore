@@ -6,3 +6,5 @@ odessa_results/
 *.egg-info/
 .pytest_cache/
 .odessa_cache/
+open_problem.md
+.gsd/
