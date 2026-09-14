@@ -242,3 +242,34 @@ the scheme before requesting would save one round trip -- about 100ms
 against a 2,500ms throttle -- but it changes the cache key and would
 invalidate all 465 document entries, costing ~20 minutes of re-fetching
 and a pile of avoidable load on odessa3.org. Leave it.
+
+## 10. The committed golden regression gives zero coverage of `_parse_rows`'s productive path
+
+Verified by running both memoized functions directly against the two
+`GOLDEN_SUBJECTS` fixtures:
+
+    document_family_group_sheet.txt: _parse_rows -> 0 rows | _segment_family_group_sheets -> 2 segments
+    document_german_narrative.txt:   _parse_rows -> 0 rows | _segment_family_group_sheets -> 0 segments
+
+`registers._parse_rows` is one of the two functions this phase memoized
+(task 7), and `tests/fixtures/` has no REG-FM register document for it
+to parse -- both fixtures return 0 rows. The committed golden file
+(`tests/test_extraction_golden.py`, described in its own docstring as
+"the permanent CI half of proving unchanged output" for this phase)
+therefore never actually calls it productively. The only proof its
+cached output is unchanged is the private, never-committed 243MB
+corpus comparison run manually via `scripts/compare_extraction.py`,
+which cannot run in CI.
+
+`_segment_family_group_sheets` is not in the same position -- it
+produces 2 segments on `document_family_group_sheet.txt`, so its
+segmenting step is at least exercised, even though neither segment has
+a `husband:`/`wife:` row and so contributes nothing to the golden
+output (the same numbered-spouse-label gap task 2 describes).
+`_parse_rows` is the one function with no coverage at all.
+
+Closing this needs a synthetic REG-FM fixture added to
+`tests/fixtures/` and `GOLDEN_SUBJECTS` (reusing the literal already in
+`tests/test_registers.py`'s `_DOC`), and `extraction_golden.json`
+regenerated against it. Deliberately left for Phase 2 ("Named Invariant
+Guards") rather than fixed here.
