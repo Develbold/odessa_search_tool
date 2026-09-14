@@ -196,6 +196,18 @@ def test_malformed_cache_entry_is_skipped_with_a_counted_warning(tmp_path):
     assert documents == {_URL_FAMILY_SHEET: _FAMILY_SHEET_DOC}
 
 
+def test_invalid_utf8_cache_entry_is_skipped_with_a_counted_warning(tmp_path):
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "bad_utf8.json").write_bytes(b"\xff\xfe\x00bad utf8 bytes not valid json either")
+    _write_cache_entry(cache_dir, "good", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+
+    documents, skipped_entries = cx.load_documents(cache_dir, ".txt")
+
+    assert skipped_entries == 1
+    assert documents == {_URL_FAMILY_SHEET: _FAMILY_SHEET_DOC}
+
+
 def test_load_subjects_rejects_a_line_with_fewer_than_two_words(tmp_path):
     subjects_path = tmp_path / "subjects.txt"
     subjects_path.write_text("Johann\n", encoding="utf-8")
