@@ -156,6 +156,30 @@ def test_out_path_inside_repo_is_refused_and_writes_nothing(tmp_path):
             forbidden_out.unlink()
 
 
+def test_report_path_inside_repo_is_refused_and_writes_nothing(tmp_path):
+    cache_dir = tmp_path / "cache"
+    _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+    subjects_path = tmp_path / "subjects.txt"
+    _write_subjects(subjects_path, ["Johann Falk"])
+
+    out_path = tmp_path / "out.jsonl"
+    repo_root = Path(__file__).resolve().parents[1]
+    forbidden_report = repo_root / "tests" / "_compare_extraction_must_not_be_written.txt"
+    try:
+        rc = cx.main([
+            "--cache-dir", str(cache_dir),
+            "--subjects", str(subjects_path),
+            "--out", str(out_path),
+            "--report", str(forbidden_report),
+        ])
+        assert rc != 0
+        assert not forbidden_report.exists()
+        assert not out_path.exists()
+    finally:
+        if forbidden_report.exists():
+            forbidden_report.unlink()
+
+
 def test_malformed_cache_entry_is_skipped_with_a_counted_warning(tmp_path):
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir(parents=True)
