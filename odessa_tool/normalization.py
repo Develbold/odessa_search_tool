@@ -21,8 +21,19 @@ from pathlib import Path
 _DEFAULT_VARIANTS_PATH = resources.files("odessa_tool") / "data" / "name_variants.json"
 
 
+@lru_cache(maxsize=100_000)
 def normalize_name(raw: str) -> str:
-    """Lowercase, strip diacritics and punctuation, collapse whitespace."""
+    """Lowercase, strip diacritics and punctuation, collapse whitespace.
+
+    Memoized (D-12): profiling a warm re-run showed 201,271 calls costing
+    5.24s cumulative on one document, an 85% hit rate, and this exact
+    `maxsize=100_000` bound taking the largest cached document (3.2MB)
+    from 683ms to 341ms per subject (docs/open_tasks.md section 6) --
+    names repeat constantly, so this memoizes almost perfectly. The keys
+    are not only short names: `_context_windows` normalizes whole register
+    rows and paragraphs too (D-13), so this cache's memory is part of what
+    the phase's peak-RSS measurement covers, and the bound is revisited
+    from that figure if it proves expensive."""
     if not raw:
         return ""
     decomposed = unicodedata.normalize("NFKD", raw)
