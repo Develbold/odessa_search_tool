@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from odessa_tool import registers
 from odessa_tool.normalization import normalize_name
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -25,5 +26,7 @@ def clear_memos():
     phase add `registers._parse_rows` and
     `extraction._segment_family_group_sheets`."""
     normalize_name.cache_clear()
+    registers._parse_rows.cache_clear()
     yield
     normalize_name.cache_clear()
+    registers._parse_rows.cache_clear()

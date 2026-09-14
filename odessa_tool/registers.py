@@ -215,7 +215,38 @@ class _Row:
         return f"{m.group(2).strip()} {m.group(1).strip()}"
 
 
+@lru_cache(maxsize=None)
 def _parse_rows(text: str) -> list[_Row]:
+    """Parse a register document's fixed-width rows -- the subject-
+    independent half of register extraction, computed once per document
+    text instead of once per subject who reads it. A depth-5 profiled
+    crawl did 701 (subject, document) extractions over only 238 distinct
+    documents, parsing 538MB of text out of ~100MB of actually distinct
+    text (docs/open_tasks.md section 7); only the candidate-emission step
+    in ``register_candidates`` below actually depends on the subject.
+
+    Keyed on the document text itself, not the document URL (D-01):
+    ``crawl.py:123`` calls ``extract_relatives(text, given, surname,
+    hit.document_url)`` with ``text = hit.snippet`` whenever the
+    per-person ``max_docs_per_person`` cap stopped the fetch, so the same
+    URL can carry a ~1500-char snippet at one point in the crawl and the
+    full document at another. A URL-keyed memo would serve a
+    snippet-derived parse to a later subject holding the full text, or
+    the reverse -- wrong output, not a cache miss. Keying on the text
+    makes that case a harmless miss instead, by construction.
+
+    The large keys are cheap because ``crawl.document_texts`` hands back
+    the identical string object on every re-read, so Python's per-object
+    cached ``str`` hash means a 3.2MB key is hashed once, not once per
+    subject (D-02) -- the crawl-level ``misses == 1`` assertion in
+    tests/test_memoization.py is what catches a future refactor that
+    copies the text and loses that.
+
+    ``maxsize=None`` is a deliberate, temporary measurement step, not the
+    finished state: D-06 sets the real bound from a measured depth-5 warm
+    run with both parse memos unbounded, and plan 01-04 replaces this
+    with that figure.
+    """
     index, header = _find_header(text)
     if header is None:
         return []

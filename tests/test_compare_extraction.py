@@ -258,15 +258,19 @@ def test_report_names_each_available_memos_hits_misses_maxsize_currsize():
         peak_rss_kb=1,
     )
 
-    normalize_name_line = next(
-        line for line in report.splitlines() if line.startswith("memo_normalize_name:")
-    )
-    assert "hits=" in normalize_name_line
-    assert "misses=" in normalize_name_line
-    assert "maxsize=" in normalize_name_line
-    assert "currsize=" in normalize_name_line
-    # Not yet memoized at this point in the phase (plan 01-03 adds these
-    # two) -- the report must tolerate that rather than raise, which is
-    # exactly what makes the same script usable for the BEFORE run too.
-    assert "memo_parse_rows: unavailable" in report
+    # normalize_name (plan 01-01) and parse_rows (plan 01-03's task 2)
+    # are both memoized at this point in the phase -- each renders real
+    # cache_info() figures rather than "unavailable".
+    for name in ("normalize_name", "parse_rows"):
+        memo_line = next(
+            line for line in report.splitlines() if line.startswith(f"memo_{name}:")
+        )
+        assert "hits=" in memo_line
+        assert "misses=" in memo_line
+        assert "maxsize=" in memo_line
+        assert "currsize=" in memo_line
+    # Not yet memoized at this point in the phase (plan 01-03's task 3
+    # adds this one) -- the report must tolerate that rather than raise,
+    # which is exactly what makes the same script usable for the BEFORE
+    # run too.
     assert "memo_segment_family_group_sheets: unavailable" in report
