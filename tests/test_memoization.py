@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 
-from odessa_tool import crawl, registers
+from odessa_tool import crawl, extraction, registers
 from odessa_tool.config import CrawlConfig
 from odessa_tool.models import SearchHit
 from odessa_tool.tui import CrawlState
@@ -111,5 +111,92 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
     assert "Christiana Mueller" in names, "the mother must still be found from the register row"
 
     info = registers._parse_rows.cache_info()
+    assert info.misses == 1, info
+    assert info.hits == len(state.visited) - 1, info
+
+
+# -- extraction._segment_family_group_sheets ------------------------------
+
+# A family-group-sheet document -- two families on one page -- built from
+# the literal already in tests/test_crawl_document_reuse.py
+# (`_DOC`/`_SNIPPET`), so `_segment_family_group_sheets` finds real
+# blocks.
+_SHEET_URL = "https://example.invalid/leipzig-memo.txt"
+_SHEET_DOC = (
+    "husband:   Falk          Johann            24 Feb 1896 Leipzig\n"
+    "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
+    "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
+    "mother:    Klein       Maria              8 Jun 1873 Kulm\n"
+    "\n"
+    "husband:   Falk          Daniel            14 Dec 1907 Leipzig    m. 12 Nov 1931 in Leipzig\n"
+    "wife:      Sauer            Maria             23 May 1907 Leipzig\n"
+    "children:                  Arnold            23 Apr 1933 Leipzig\n"
+    "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
+    "mother:    Klein       Maria              8 Jun 1873 Kulm\n"
+)
+_SHEET_SNIPPET = "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
+
+
+def _run_sheet_crawl(monkeypatch, state: CrawlState | None = None):
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
+    monkeypatch.setattr(
+        crawl, "search_all_categories",
+        lambda session, fc, given, surname, logger, vf, mh, state=None: [
+            SearchHit(document_url=_SHEET_URL, snippet=_SHEET_SNIPPET)
+        ],
+    )
+    monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: _SHEET_DOC)
+    config = CrawlConfig(
+        given_name="Johann", surname="Falk",
+        max_tree_search_depth=3, max_requests=100, contact="test@example.invalid",
+        use_cache=False, cache_dir=None,
+    )
+    return crawl.run_crawl(config, logging.getLogger("test_memoization"), state)
+
+
+def test_segment_family_group_sheets_is_memoized_on_the_same_string_object():
+    a = extraction._segment_family_group_sheets(_SHEET_DOC)
+    b = extraction._segment_family_group_sheets(_SHEET_DOC)
+    assert a is b, "every subject must see the identical blocks in the identical order"
+    info = extraction._segment_family_group_sheets.cache_info()
+    assert info.misses == 1 and info.hits == 1, info
+
+
+def test_segment_family_group_sheets_shares_one_entry_for_byte_equal_distinct_strings():
+    duplicate = "".join(list(_SHEET_DOC))
+    assert duplicate == _SHEET_DOC and duplicate is not _SHEET_DOC
+    extraction._segment_family_group_sheets(_SHEET_DOC)
+    extraction._segment_family_group_sheets(duplicate)
+    info = extraction._segment_family_group_sheets.cache_info()
+    assert info.misses == 1, info
+
+
+def test_segment_family_group_sheets_of_empty_text_is_one_ordinary_memo_entry():
+    assert extraction._segment_family_group_sheets("") == []
+    info = extraction._segment_family_group_sheets.cache_info()
+    assert info.misses == 1, info
+
+
+def test_segment_family_group_sheets_keys_a_snippet_and_the_full_document_separately():
+    extraction._segment_family_group_sheets(_SHEET_SNIPPET)
+    extraction._segment_family_group_sheets(_SHEET_DOC)
+    info = extraction._segment_family_group_sheets.cache_info()
+    assert info.misses == 2, info
+
+
+def test_every_test_starts_with_an_empty_segment_family_group_sheets_memo():
+    info = extraction._segment_family_group_sheets.cache_info()
+    assert info.hits == 0 and info.misses == 0, info
+
+
+def test_a_family_sheet_document_read_by_n_subjects_is_parsed_once(monkeypatch):
+    state = CrawlState()
+    graph = _run_sheet_crawl(monkeypatch, state)
+
+    names = {p.display_name() for p in graph.people()}
+    assert "Daniel Falk" in names, "the second sheet's husband was never created"
+    assert "Arnold Falk" in names, "and neither were his children"
+
+    info = extraction._segment_family_group_sheets.cache_info()
     assert info.misses == 1, info
     assert info.hits == len(state.visited) - 1, info
