@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 
+from dataclasses import dataclass
 from functools import lru_cache
 
 from .normalization import (
@@ -153,17 +154,34 @@ def _cut(row: str, cuts: list[int]) -> list[str]:
             for i, c in enumerate(cuts)]
 
 
+@dataclass(frozen=True)
 class _Row:
-    """One parsed register line."""
+    """One parsed register line.
 
-    def __init__(self, surname, given, birth_year, birth_place, father, mother, raw):
-        self.surname = surname
-        self.given = given
-        self.birth_year = birth_year
-        self.birth_place = birth_place
-        self.father = father
-        self.mother = mother
-        self.raw = raw
+    Frozen (D-08) because a memoized ``_parse_rows`` (below) hands the
+    exact same ``_Row`` objects to every subject who reads this document
+    -- not a copy per caller. Nothing writes to a row today, but Phase
+    3's EXTR-02 (setting sex from a register's own Father/Mother columns)
+    is precisely the kind of edit that would otherwise let one subject's
+    reading silently leak into another's. ``frozen=True`` turns that
+    future write into a loud ``FrozenInstanceError`` at the point it
+    happens, instead of a data-corruption bug discovered much later.
+
+    Two alternatives were rejected. Copying the row list on every call
+    keeps writes safe but gives back a large share of the memo's win on
+    exactly the documents that matter most -- the ones read by many
+    subjects. Relying on a comment instead of a language-level guarantee
+    was rejected because unwritten invariants are the reason Phase 2
+    (the subject-relative extraction guard) exists in the first place.
+    """
+
+    surname: str
+    given: str
+    birth_year: str | None
+    birth_place: str | None
+    father: str
+    mother: str
+    raw: str
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
