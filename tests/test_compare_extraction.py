@@ -258,10 +258,15 @@ def test_report_names_each_available_memos_hits_misses_maxsize_currsize():
         peak_rss_kb=1,
     )
 
-    # normalize_name (plan 01-01) and parse_rows (plan 01-03's task 2)
-    # are both memoized at this point in the phase -- each renders real
-    # cache_info() figures rather than "unavailable".
-    for name in ("normalize_name", "parse_rows"):
+    # All three memos (normalize_name from plan 01-01, parse_rows and
+    # segment_family_group_sheets from plan 01-03) are memoized by this
+    # point in the phase -- each renders real cache_info() figures
+    # rather than "unavailable". See
+    # test_report_renders_unavailable_when_a_memoized_function_is_replaced
+    # above for the tolerance-when-absent behaviour this report still
+    # needs, proven by monkeypatching a memo away rather than relying on
+    # an in-phase memo that hasn't landed yet.
+    for name in ("normalize_name", "parse_rows", "segment_family_group_sheets"):
         memo_line = next(
             line for line in report.splitlines() if line.startswith(f"memo_{name}:")
         )
@@ -269,8 +274,3 @@ def test_report_names_each_available_memos_hits_misses_maxsize_currsize():
         assert "misses=" in memo_line
         assert "maxsize=" in memo_line
         assert "currsize=" in memo_line
-    # Not yet memoized at this point in the phase (plan 01-03's task 3
-    # adds this one) -- the report must tolerate that rather than raise,
-    # which is exactly what makes the same script usable for the BEFORE
-    # run too.
-    assert "memo_segment_family_group_sheets: unavailable" in report

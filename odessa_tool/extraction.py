@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Literal
 
 from .models import RelationCandidate, RelationType
@@ -292,13 +293,36 @@ class _FamilySheet:
     marriage_place: str | None = None
 
 
+@lru_cache(maxsize=None)
 def _segment_family_group_sheets(document_text: str) -> list[list[str]]:
     """Split a document into contiguous line-runs that look like an
     ODESSA "Koblenz extraction" family-group table (``husband:``/
     ``wife:``/``children:``/``father:``/``mother:`` row labels, one
     person per row, columns separated by runs of 2+ spaces). A run ends
     at the first line that neither matches a label nor continues a
-    children list."""
+    children list.
+
+    Memoized (D-05): this split is subject-independent -- only the
+    candidate-emission step in ``_family_sheet_candidates`` below
+    depends on the subject -- so it is computed once per document text
+    rather than once per subject who reads it, the sibling of
+    ``registers._parse_rows``. Keyed on the document text itself, not
+    the document URL, for the same reason spelled out on that function's
+    docstring (D-01): the same URL can carry a snippet at one point in a
+    crawl and the full document at another, and a URL-keyed memo would
+    risk serving the wrong one to the wrong subject.
+
+    Needs no frozen-dataclass equivalent to ``registers._Row`` (D-08):
+    it returns ``list[list[str]]`` of plain strings, and
+    ``_parse_family_group_sheet_block`` only reads those lines to build
+    fresh ``_PersonRow`` objects -- nothing shared across subjects here
+    is mutable the way a ``_Row`` would have been.
+
+    ``maxsize=None`` is a deliberate, temporary measurement step, not
+    the finished state: D-06 sets the real bound from a measured depth-5
+    warm run with both parse memos unbounded, and plan 01-04 replaces
+    this with that figure.
+    """
     blocks: list[list[str]] = []
     current: list[str] = []
     in_children = False
