@@ -141,7 +141,7 @@ def load_documents(cache_dir: Path, suffix: str) -> tuple[dict[str, str], int]:
             entry = json.loads(path.read_text(encoding="utf-8"))
             text = entry["text"]
             url = entry["url"]
-        except (OSError, json.JSONDecodeError, KeyError):
+        except (OSError, ValueError, KeyError):
             skipped_entries += 1
             continue
         if not text:
