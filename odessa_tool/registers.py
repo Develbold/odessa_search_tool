@@ -215,7 +215,7 @@ class _Row:
         return f"{m.group(2).strip()} {m.group(1).strip()}"
 
 
-@lru_cache(maxsize=None)
+@lru_cache(maxsize=1024)
 def _parse_rows(text: str) -> list[_Row]:
     """Parse a register document's fixed-width rows -- the subject-
     independent half of register extraction, computed once per document
@@ -242,10 +242,15 @@ def _parse_rows(text: str) -> list[_Row]:
     tests/test_memoization.py is what catches a future refactor that
     copies the text and loses that.
 
-    ``maxsize=None`` is a deliberate, temporary measurement step, not the
-    finished state: D-06 sets the real bound from a measured depth-5 warm
-    run with both parse memos unbounded, and plan 01-04 replaces this
-    with that figure.
+    Bounded at ``maxsize=1024`` (D-06): a real 465-document cached corpus
+    saturated this memo at ``currsize=465`` with zero eviction, so 1024 is
+    roughly double that with headroom for a corpus that grows. Peak RSS
+    with both parse memos unbounded measured comfortable (~512MB) on that
+    same run, so nothing forced a tighter, RSS-constrained bound -- the
+    live entry count is what the number is set from. A bound tighter than
+    the distinct-document count would thrash instead of degrading
+    gracefully -- reuse is spread across the whole crawl, and evicting the
+    most-read document mid-crawl gives back most of the win (T-01-19).
     """
     index, header = _find_header(text)
     if header is None:

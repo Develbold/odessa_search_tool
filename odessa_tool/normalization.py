@@ -21,19 +21,29 @@ from pathlib import Path
 _DEFAULT_VARIANTS_PATH = resources.files("odessa_tool") / "data" / "name_variants.json"
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=2_000_000)
 def normalize_name(raw: str) -> str:
     """Lowercase, strip diacritics and punctuation, collapse whitespace.
 
     Memoized (D-12): profiling a warm re-run showed 201,271 calls costing
-    5.24s cumulative on one document, an 85% hit rate, and this exact
-    `maxsize=100_000` bound taking the largest cached document (3.2MB)
-    from 683ms to 341ms per subject (docs/open_tasks.md section 6) --
-    names repeat constantly, so this memoizes almost perfectly. The keys
-    are not only short names: `_context_windows` normalizes whole register
-    rows and paragraphs too (D-13), so this cache's memory is part of what
-    the phase's peak-RSS measurement covers, and the bound is revisited
-    from that figure if it proves expensive."""
+    5.24s cumulative on one document and an 85% hit rate -- names repeat
+    constantly, so this memoizes almost perfectly. The keys are not only
+    short names: `_context_windows` normalizes whole register rows and
+    paragraphs too, so this cache's memory is part of what the phase's
+    peak-RSS measurement covers.
+
+    D-13 re-check: over a real 465-document cached corpus this memo
+    reached `currsize=1,680,830` unbounded, at roughly 329 bytes/entry
+    (measured from the peak-RSS delta between the parse memos' unbounded
+    run and this cache's unbounded run). `maxsize=2_000_000` is that
+    figure plus ~19% headroom, rounded -- the original `100_000` bound
+    saturated at only a 38.7% hit rate on the same corpus, well short of
+    the 96.7% the unbounded run reached, because entries repeat across
+    the whole crawl and the smaller bound evicted before reuse happened.
+    LRU is a stack algorithm, so a larger bound can never yield a lower
+    hit rate than a smaller one on the same access sequence -- the only
+    cost is memory, and the measured peak RSS at the unbounded size
+    (~1.04GB) is what this bound is paying for."""
     if not raw:
         return ""
     decomposed = unicodedata.normalize("NFKD", raw)

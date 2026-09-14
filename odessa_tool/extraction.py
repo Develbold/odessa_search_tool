@@ -293,7 +293,7 @@ class _FamilySheet:
     marriage_place: str | None = None
 
 
-@lru_cache(maxsize=None)
+@lru_cache(maxsize=1024)
 def _segment_family_group_sheets(document_text: str) -> list[list[str]]:
     """Split a document into contiguous line-runs that look like an
     ODESSA "Koblenz extraction" family-group table (``husband:``/
@@ -318,10 +318,16 @@ def _segment_family_group_sheets(document_text: str) -> list[list[str]]:
     fresh ``_PersonRow`` objects -- nothing shared across subjects here
     is mutable the way a ``_Row`` would have been.
 
-    ``maxsize=None`` is a deliberate, temporary measurement step, not
-    the finished state: D-06 sets the real bound from a measured depth-5
-    warm run with both parse memos unbounded, and plan 01-04 replaces
-    this with that figure.
+    Bounded at ``maxsize=1024`` (D-06): a real 465-document cached corpus
+    saturated this memo at ``currsize=465`` with zero eviction -- the
+    identical hit/miss shape as ``registers._parse_rows``, so it takes the
+    same number -- and 1024 is roughly double that with headroom for a
+    corpus that grows. Peak RSS with both parse memos unbounded measured
+    comfortable (~512MB) on that same run, so nothing forced a tighter,
+    RSS-constrained bound. A bound tighter than the distinct-document
+    count would thrash instead of degrading gracefully -- reuse is spread
+    across the whole crawl, and evicting the most-read document mid-crawl
+    gives back most of the win (T-01-19).
     """
     blocks: list[list[str]] = []
     current: list[str] = []

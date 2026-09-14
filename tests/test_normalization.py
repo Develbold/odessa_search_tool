@@ -31,7 +31,7 @@ def test_normalize_name_is_memoized():
     info = normalize_name.cache_info()
     assert info.hits == 1
     assert info.misses == 1
-    assert info.maxsize == 100000
+    assert info.maxsize == 2_000_000
 
     assert normalize_name("Müller") == "Woltsiek"
     assert normalize_name("") == ""
