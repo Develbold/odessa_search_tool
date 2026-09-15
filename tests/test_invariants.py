@@ -108,3 +108,44 @@ def test_inv_01_guard_is_unaffected_by_the_autouse_memo_clearing_fixture(monkeyp
     inside the suite is the proof."""
     _, fetches = _run(monkeypatch)
     assert fetches.count(_DOC_URL) == 1
+
+
+def test_inv_04_the_soft_budget_bound_is_the_arithmetic_the_docstrings_state():
+    """Pure-function test, deliberately separate from any crawl-level
+    INV-04 guard: it asserts soft_budget_overshoot() against the two
+    concrete figures odessa_tool/config.py's CrawlConfig docstring,
+    odessa_tool/http_client.py's allow_over_budget comment, and README.md
+    all commit to in prose today. All three agree with the function as
+    written: 42 for the default all-16-categories/10-document shape, and
+    12 for the single-category shape -- confirmed by reading each source
+    before writing these assertions, not merely assumed."""
+    # The default shape: all 16 categories, both name orders, 10
+    # documents per person.
+    assert invariants.soft_budget_overshoot(16, 10) == 42, invariants.INV_04.statement
+
+    # The single-category shape.
+    assert invariants.soft_budget_overshoot(1, 10) == 12, invariants.INV_04.statement
+
+    # The empty case: a run that never searched a category and never
+    # fetched a document has no permitted overshoot at all -- the
+    # function must say 0 rather than special-casing or clamping.
+    assert invariants.soft_budget_overshoot(0, 0) == 0, invariants.INV_04.statement
+
+    # The step either side of a pinned value: one more searched category
+    # costs exactly two more permitted requests, because each category is
+    # searched in both name orders. Two adjacent pairs, not one lucky
+    # point, so the factor is pinned rather than coincidental.
+    assert (
+        invariants.soft_budget_overshoot(3, 7) - invariants.soft_budget_overshoot(2, 7) == 2
+    ), invariants.INV_04.statement
+    assert (
+        invariants.soft_budget_overshoot(9, 4) - invariants.soft_budget_overshoot(8, 4) == 2
+    ), invariants.INV_04.statement
+
+    # An arbitrary non-round pair: exact integer arithmetic, no division
+    # anywhere in the function, so there is no rounding, tie-breaking or
+    # overflow contract to state -- made explicit here rather than left
+    # implied.
+    result = invariants.soft_budget_overshoot(5, 3)
+    assert result == 13, invariants.INV_04.statement
+    assert isinstance(result, int), invariants.INV_04.statement
