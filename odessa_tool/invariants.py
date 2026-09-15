@@ -1,0 +1,121 @@
+"""The four architectural invariants named, in one place.
+
+`CLAUDE.md` describes four invariants that hold the crawl's design
+together, and the soft-budget bound in particular was written out in
+prose three times over (`CLAUDE.md`, `config.py`, `http_client.py`) with
+nothing keeping the copies in sync. This module gives the four statements
+-- and the arithmetic that quantifies the fourth -- exactly one home, so
+`tests/test_invariants.py`'s guards have one source of truth to quote and
+a failing guard can print the statement and consequence rather than an
+ad-hoc string.
+
+Nothing in this package calls anything here at runtime. In particular,
+`soft_budget_overshoot` is not wired into `PoliteSession` -- doing so
+would turn the deliberately soft request budget into an enforced cap,
+relocating budget policy from `crawl.py` into `site.py`, which
+`PROJECT.md` lists Out of Scope.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Invariant:
+    id: str
+    statement: str
+    consequence: str
+
+
+INV_01 = Invariant(
+    id="INV-01",
+    statement=(
+        "Extraction is subject-relative: a family-sheet document only yields facts "
+        "relative to whichever subject is currently being searched, so the same "
+        "document must be re-read for every subject whose search turns it up, "
+        "rather than consumed once by whoever finds it first."
+    ),
+    consequence=(
+        "Consuming a document once, for whoever found it first, drops the rest of "
+        "that document's families -- every person named only on a later-matched "
+        "sheet silently never reaches the graph or the export."
+    ),
+)
+
+INV_02 = Invariant(
+    id="INV-02",
+    statement=(
+        "Identity matching is name-only and never fuzzy: normalization handles "
+        "case, diacritics, punctuation and the curated name-variant groups, but no "
+        "edit distance or other fuzzy comparison ever decides whether two names "
+        "are the same person."
+    ),
+    consequence=(
+        "Introducing edit-distance or otherwise fuzzy identity matching silently "
+        "merges two real people into one node -- worse than leaving duplicates for "
+        "a human to merge by hand in Gramps, and not reversible from the export "
+        "alone."
+    ),
+)
+
+INV_03 = Invariant(
+    id="INV-03",
+    statement=(
+        "A failed sanity or structural check rejects the edge, never the person: "
+        "chronological implausibility (sanity.py) and structural conflicts "
+        "(PersonGraph.check_structural_integrity) both leave the person in the "
+        "graph with a node and an explanatory note, and simply do not link or "
+        "walk further from the rejected relationship."
+    ),
+    consequence=(
+        "A sanity or structural check that drops the person instead of the edge "
+        "silently loses that individual from the export entirely, with no note "
+        "explaining why -- a missing person is much harder for a human reviewer to "
+        "notice than an unlinked one."
+    ),
+)
+
+INV_04 = Invariant(
+    id="INV-04",
+    statement=(
+        "The request budget is deliberately soft: when it runs out mid-person, the "
+        "crawl finishes searching and fetching for the person it is currently on "
+        "rather than abandoning them half-searched, at a cost of up to "
+        "`soft_budget_overshoot(categories_searched, max_docs_per_person)` requests "
+        "over `max_requests` -- and never starts a new person afterward."
+    ),
+    consequence=(
+        "Abandoning the current person when the budget runs out leaves them "
+        "half-searched -- some of their relatives discovered, others silently "
+        "missing, with nothing in the export distinguishing a thorough search from "
+        "a cut-off one."
+    ),
+)
+
+
+INVARIANTS: dict[str, Invariant] = {
+    inv.id: inv for inv in (INV_01, INV_02, INV_03, INV_04)
+}
+
+
+def soft_budget_overshoot(categories_searched: int, max_docs_per_person: int) -> int:
+    """The number of requests a run may issue past ``max_requests`` while
+    finishing the person it is mid-way through (INV_04).
+
+    Two name orders are searched per category, so restarting the finish-
+    the-person pass after the budget already ran out costs
+    ``2 * categories_searched`` search requests, plus up to
+    ``max_docs_per_person`` document fetches. This is the same arithmetic
+    already stated in prose in ``CrawlConfig``'s docstring and
+    ``PoliteSession.allow_over_budget``'s comment -- here it is asserted
+    rather than restated.
+
+    Pure integer arithmetic: one multiply, one add. No division anywhere
+    in it, so there is no rounding, tie-breaking or overflow contract to
+    state, and it has no runtime call site by design (see module
+    docstring): wiring it into ``PoliteSession`` would turn the soft
+    budget into an enforced cap, relocating budget policy out of
+    ``crawl.py``, which ``PROJECT.md`` lists Out of Scope.
+    """
+    return 2 * categories_searched + max_docs_per_person
