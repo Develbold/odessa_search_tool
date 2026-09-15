@@ -149,3 +149,177 @@ def test_inv_04_the_soft_budget_bound_is_the_arithmetic_the_docstrings_state():
     result = invariants.soft_budget_overshoot(5, 3)
     assert result == 13, invariants.INV_04.statement
     assert isinstance(result, int), invariants.INV_04.statement
+
+
+# -- INV-03 scenario 1: a chronological rejection, its own synthetic ------
+# family (mirrors tests/test_crawl_sanity.py's shape, not its data).
+#
+# Emil born 1856. Bruno's birth year (1865) is only a 9y gap -- below
+# sanity.MIN_PARENT_CHILD_GAP_YEARS (12) -- so he must be rejected as an
+# implausible child. Adele (1888, a 32y gap) is comfortably plausible.
+# Clara carries no birth year at all and must still be linked normally --
+# proving the rejection is caused by conflicting data, never by its
+# absence.
+_INV03_CHRONO_DOC_URL = "https://example.invalid/falk_family.txt"
+_INV03_CHRONO_FAMILY_SHEET_TEXT = (
+    "husband:   Falk            Emil              5 Mar 1856 Sarata\n"
+    "wife:      Voigt           Luise            12 Jun 1860 Sarata\n"
+    "children:  Adele                             1888 Sarata\n"
+    "           Bruno                              1865 Sarata\n"
+    "           Clara\n"
+)
+
+
+def test_inv_03_a_rejected_chronological_edge_keeps_the_person_a_node_and_a_note(monkeypatch):
+    search_calls: list[tuple[str, str]] = []
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        search_calls.append((given, surname))
+        if (given, surname) == ("Emil", "Falk"):
+            return [SearchHit(document_url=_INV03_CHRONO_DOC_URL, snippet=_INV03_CHRONO_FAMILY_SHEET_TEXT)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return _INV03_CHRONO_FAMILY_SHEET_TEXT if url == _INV03_CHRONO_DOC_URL else ""
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Emil", surname="Falk",
+        max_tree_search_depth=2, max_requests=50, contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_invariants")
+    graph = crawl.run_crawl(config, logger)
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    assert "Bruno" in people_by_given, (
+        f"the implausible child must still get a Person/GEDCOM entry. "
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    assert "Adele" in people_by_given
+    assert "Clara" in people_by_given
+    bruno = people_by_given["Bruno"]
+    adele = people_by_given["Adele"]
+    clara = people_by_given["Clara"]
+
+    def relationships_touching(person_id: str) -> set:
+        return {
+            (rel.type, rel.person_a, rel.person_b)
+            for rel in graph.relationships()
+            if person_id in (rel.person_a, rel.person_b)
+        }
+
+    assert not relationships_touching(bruno.id), (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    assert relationships_touching(adele.id), (
+        "the plausible sibling must still be linked, or this guard would pass by "
+        f"rejecting everyone. {invariants.INV_03.statement}"
+    )
+    assert relationships_touching(clara.id), (
+        "a child with no birth year at all must be linked normally -- a rejection "
+        f"must be caused by conflicting data, never by its absence. {invariants.INV_03.consequence}"
+    )
+
+    # Note wording confirmed at odessa_tool/crawl.py:317.
+    assert any("Not linked as parent-child" in note for note in bruno.notes), (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+
+    assert ("Bruno", "Falk") not in search_calls, (
+        f"a rejected person must never be walked further. {invariants.INV_03.consequence}"
+    )
+    assert ("Adele", "Falk") in search_calls, (
+        "the plausible sibling must still be searched, or this guard would pass by rejecting everyone."
+    )
+
+
+# -- INV-03 scenario 2: a structural rejection, its own synthetic --------
+# families (mirrors tests/test_crawl_structural.py's shape, not its data).
+#
+# Two unrelated families that both happen to have a "Woltdammmann" husband
+# and a child named "Ida" -- name-only identity matching collapses both
+# "Ida Woltdammmann" children into one Person, so the second sheet's parents
+# would be a 3rd and 4th distinct parent for the same child. Ida's own
+# birth year+place is deliberately identical in both sheets so the
+# identity-conflict check doesn't split them apart first -- this guard is
+# specifically about the too-many-parents check.
+_INV03_STRUCT_DOC_A_URL = "https://example.invalid/bergmann_a.txt"
+_INV03_STRUCT_DOC_B_URL = "https://example.invalid/bergmann_b.txt"
+_INV03_STRUCT_FAMILY_A_TEXT = (
+    "husband:   Woltdammmann        Hans             1 Jan 1870 Arzis\n"
+    "wife:      Klein           Marta            1 Jan 1873 Arzis\n"
+    "children:                  Ida              1 Jan 1900 Arzis\n"
+)
+_INV03_STRUCT_FAMILY_B_TEXT = (
+    "husband:   Woltdammmann        Paul             1 Jan 1868 Teplitz\n"
+    "wife:      Sauer           Lina             1 Jan 1871 Teplitz\n"
+    "children:                  Ida              1 Jan 1900 Arzis\n"
+)
+
+
+def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(monkeypatch):
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        if (given, surname) == ("Ida", "Woltdammmann"):
+            return [
+                SearchHit(document_url=_INV03_STRUCT_DOC_A_URL, snippet=_INV03_STRUCT_FAMILY_A_TEXT),
+                SearchHit(document_url=_INV03_STRUCT_DOC_B_URL, snippet=_INV03_STRUCT_FAMILY_B_TEXT),
+            ]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {
+            _INV03_STRUCT_DOC_A_URL: _INV03_STRUCT_FAMILY_A_TEXT,
+            _INV03_STRUCT_DOC_B_URL: _INV03_STRUCT_FAMILY_B_TEXT,
+        }.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Ida", surname="Woltdammmann",
+        max_tree_search_depth=1, max_requests=50, contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_invariants")
+    graph = crawl.run_crawl(config, logger)
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    assert "Ida" in people_by_given, (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    ida = people_by_given["Ida"]
+
+    parents_of_ida = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == ida.id
+    }
+    assert len(parents_of_ida) == 2, (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    assert people_by_given["Hans"].id in parents_of_ida
+    assert people_by_given["Marta"].id in parents_of_ida
+
+    # Both rejected parents still get a Person/GEDCOM entry -- the
+    # rejection is of the edge, never of the person.
+    assert "Paul" in people_by_given, (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    assert "Lina" in people_by_given, (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    assert people_by_given["Paul"].id not in parents_of_ida
+    assert people_by_given["Lina"].id not in parents_of_ida
+
+    # Note wording confirmed at odessa_tool/graph.py:609.
+    assert any("2 recorded parents" in note for note in ida.notes), (
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
