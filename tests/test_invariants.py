@@ -621,6 +621,26 @@ def _install_inv04_transport_stub(monkeypatch) -> list[dict]:
     return call_log
 
 
+def _parse_inv04_form_fixture() -> dict:
+    """Independently parse the same committed ``search_form_page.html``
+    fixture ``site.discover_form`` reads live, without needing a session
+    -- going through a real ``discover_form`` call here would itself cost
+    a request and complicate the very budget arithmetic under test.
+    Mirrors ``discover_form``'s own field extraction (odessa_tool/site.py)
+    exactly, so ``categories_searched`` below is derived from the same
+    category map the crawl itself discovered, not a hardcoded guess."""
+    soup = BeautifulSoup(load_fixture("search_form_page.html"), "lxml")
+    form = soup.find("form")
+    query_input = form.find("input", {"type": "text"})
+    query_field_name = query_input.get("name", "query") if query_input else "query"
+    select_el = form.find("select")
+    category_map = {
+        opt.get_text(strip=True): opt.get("value", opt.get_text(strip=True))
+        for opt in select_el.find_all("option")
+    } if select_el else {}
+    return {"query_field_name": query_field_name, "category_map": category_map}
+
+
 def _run_inv04_crawl(monkeypatch, *, max_requests: int, max_docs_per_person: int, max_tree_search_depth: int = 0):
     """Drive a real ``PoliteSession``/``site.discover_form``/
     ``site.search_all_categories``/``site.fetch_document`` through the
@@ -677,4 +697,66 @@ def test_inv_04_the_budget_guard_drives_a_real_session(monkeypatch):
     assert list(graph.people()), (
         "the fixtures must genuinely parse into people via the real discover_form/search_all_"
         "categories/fetch_document path, not silently yield nothing."
+    )
+
+
+def test_inv_04_the_soft_budget_finishes_the_current_person_within_its_stated_bound(monkeypatch):
+    """INV-04 states its bound, not just its shape: this guard sizes the
+    scenario so the budget genuinely runs out mid-person (``max_requests``
+    is crossed by form discovery plus the first search request), lets the
+    real ``PoliteSession``/``crawl.py`` retry play out for real -- never
+    simulated by raising ``RequestBudgetExceeded`` from a stub -- and
+    asserts the resulting overshoot against
+    ``invariants.soft_budget_overshoot``."""
+    max_requests = 1
+    max_docs_per_person = 2
+    graph, session, call_log, config = _run_inv04_crawl(
+        monkeypatch, max_requests=max_requests, max_docs_per_person=max_docs_per_person,
+        max_tree_search_depth=1,  # relatives get discovered and queued, so "nobody new is
+        # started" below is proved against people who WOULD have been searched next, not
+        # merely against a depth cap that forbids it regardless of the budget.
+    )
+
+    overshoot = session.request_count - config.max_requests
+    assert overshoot > 0, (
+        f"the run must actually go past its budget, or this guard's ceiling is unreachable and "
+        f"passes vacuously. {invariants.INV_04.statement} {invariants.INV_04.consequence}"
+    )
+
+    form_info = _parse_inv04_form_fixture()
+    categories_searched = len(
+        site.select_categories(form_info["category_map"], config.categories, logging.getLogger("test_invariants"))
+    )
+    bound = invariants.soft_budget_overshoot(categories_searched, config.max_docs_per_person)
+    assert overshoot <= bound, (
+        f"the overshoot must not exceed soft_budget_overshoot({categories_searched}, "
+        f"{config.max_docs_per_person}) = {bound}. {invariants.INV_04.statement} {invariants.INV_04.consequence}"
+    )
+
+    # The person being searched was finished, not abandoned: both the
+    # spouse and the child named on the (retried, now-real) family sheet
+    # are in the graph.
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    assert "Sophie" in people_by_given, (
+        f"the person mid-search must be finished, not abandoned. {invariants.INV_04.statement} "
+        f"{invariants.INV_04.consequence}"
+    )
+    assert "Sterbweiderich" in people_by_given, (
+        f"the person mid-search must be finished, not abandoned. {invariants.INV_04.statement} "
+        f"{invariants.INV_04.consequence}"
+    )
+
+    # No new person was started: only the searched person's own two name
+    # orders ever reached the transport as a submitted query, even though
+    # Sophie and Sterbweiderich were discovered and queued (max_tree_search_
+    # depth=1 above) and would have been searched next had the budget not
+    # run out first.
+    query_field = form_info["query_field_name"]
+    submitted_names = {
+        entry["params"].get(query_field) for entry in call_log if query_field in entry["params"]
+    }
+    assert submitted_names == {"Karl Stumpp", "Stumpp Karl"}, (
+        f"only the searched person's own two name orders may reach the transport once the budget "
+        f"has run out -- a relative's name here means a new person was started. "
+        f"{invariants.INV_04.statement} {invariants.INV_04.consequence}"
     )
