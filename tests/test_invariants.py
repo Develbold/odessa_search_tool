@@ -14,7 +14,9 @@ caught, and caught by name.
 
 from __future__ import annotations
 
+import ast
 import logging
+from pathlib import Path
 
 from odessa_tool import crawl, invariants
 from odessa_tool.config import CrawlConfig
@@ -323,3 +325,108 @@ def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(mo
     assert any("2 recorded parents" in note for note in ida.notes), (
         f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
     )
+
+
+# -- INV-02 structural half: an import denylist scoped to the identity ---
+# path (D-01, D-02), with its bite proved rather than assumed (D-04).
+# Entirely module-private to this file (D-10): nothing goes into
+# odessa_tool/invariants.py, and nothing goes into tests/fixtures/ -- a
+# committed .py that deliberately imports a banned library reads as wrong
+# code someone Mueller later "fix".
+
+# Exactly the two modules on the identity path, resolved the way
+# tests/conftest.py resolves FIXTURES_DIR. Explicit and not derived
+# transitively from first-party imports -- the crawl is interconnected
+# enough that a transitive closure would sweep in most of the package,
+# which is the whole-package denylist D-02/D-03 rejected. Extending the
+# identity path must be a visible edit to this list.
+_IDENTITY_PATH_MODULES: list[Path] = [
+    Path(__file__).parent.parent / "odessa_tool" / "normalization.py",
+    Path(__file__).parent.parent / "odessa_tool" / "graph.py",
+]
+
+# The six library names D-02 names as fuzzy/edit-distance matchers.
+_DENYLISTED_IMPORTS = {"difflib", "rapidfuzz", "fuzzywuzzy", "Levenshtein", "jellyfish", "phonetics"}
+
+# The three call shapes D-02 names.
+_DENYLISTED_CALLS = {"SequenceMatcher", "get_close_matches", "ratio"}
+
+
+def _find_denylisted_identity_imports(module_path: Path) -> list[str]:
+    """Read ``module_path``'s source and walk its AST for an import of, or
+    a call into, a fuzzy/edit-distance matching library (INV-02). Returns
+    one human-readable finding per hit, or an empty list for a clean
+    module -- never raising on a module with no imports at all.
+
+    Deliberately an AST walk, never a regex over the file text (D-03): a
+    regex fires on any mention of the banned name, including the comment
+    explaining why it is banned, and a guard that trips on its own
+    explanation is friction that gets it deleted."""
+    source = module_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(module_path))
+    findings: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in _DENYLISTED_IMPORTS:
+                    findings.append(f"{module_path}: imports denylisted library {alias.name!r}")
+        elif isinstance(node, ast.ImportFrom):
+            module_name = node.module or ""
+            root = module_name.split(".")[0]
+            if root in _DENYLISTED_IMPORTS:
+                findings.append(f"{module_path}: imports from denylisted library {module_name!r}")
+            for alias in node.names:
+                if alias.name in _DENYLISTED_CALLS:
+                    findings.append(
+                        f"{module_path}: imports denylisted call shape {alias.name!r} from {module_name!r}"
+                    )
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = None
+            if isinstance(func, ast.Name):
+                name = func.id
+            elif isinstance(func, ast.Attribute):
+                name = func.attr
+            if name in _DENYLISTED_CALLS:
+                findings.append(f"{module_path}: calls denylisted shape {name!r}")
+    return findings
+
+
+def test_inv_02_the_import_denylist_checker_fires_on_a_module_that_violates_it(tmp_path):
+    """D-04's permanent proof that the checker bites, with no production
+    code mutated: a synthetic module written into pytest's tmp_path,
+    never a committed fixture."""
+    violating = tmp_path / "violating_module.py"
+    violating.write_text(
+        "import difflib\n"
+        "\n"
+        "def fuzzy_match(a, b):\n"
+        "    return difflib.SequenceMatcher(None, a, b).ratio()\n",
+        encoding="utf-8",
+    )
+    findings = _find_denylisted_identity_imports(violating)
+    assert findings, "a module importing difflib and calling SequenceMatcher/.ratio() must not pass silently"
+    assert any("difflib" in finding for finding in findings)
+
+    clean = tmp_path / "clean_module.py"
+    clean.write_text("VALUE = 1\n", encoding="utf-8")
+    assert _find_denylisted_identity_imports(clean) == [], (
+        "a module with no imports at all must return a real empty verdict, not raise"
+    )
+
+
+def test_inv_02_the_identity_path_imports_no_fuzzy_matching_library():
+    assert _IDENTITY_PATH_MODULES, (
+        f"the identity-path tripwire has nothing to check. {invariants.INV_02.consequence}"
+    )
+    for module_path in _IDENTITY_PATH_MODULES:
+        assert module_path.exists(), (
+            f"{module_path} does not exist -- a tripwire pointed at a path that no longer "
+            f"exists passes silently and impersonates protection. {invariants.INV_02.consequence}"
+        )
+    for module_path in _IDENTITY_PATH_MODULES:
+        findings = _find_denylisted_identity_imports(module_path)
+        assert findings == [], (
+            f"{invariants.INV_02.statement} {invariants.INV_02.consequence} Findings: {findings}"
+        )
