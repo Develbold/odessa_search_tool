@@ -53,34 +53,34 @@ flow is one-directional: `site` → `parsing` → `extraction`/`registers` →
 `graph` (+ `sanity`) → `gedcom_export`/`graph_export`/`csv_export`.
 
 Four invariants hold the design together; breaking one silently corrupts
-output rather than failing a test:
+output rather than failing a test. `odessa_tool/invariants.py` is their
+one canonical home — each statement, its consequence, and (for INV-04)
+the arithmetic that quantifies it — and `tests/test_invariants.py` is
+where the guard for each one lives:
 
-- **Extraction is subject-relative.** `extraction._family_sheet_candidates`
-  only emits from sheets where the *current* subject is the husband, wife,
-  a child or a grandparent, so one multi-family Koblenz document yields
-  different families per subject. `crawl.py` therefore keeps every fetched
-  document's text in `document_texts` and re-reads it for each later
-  subject who turns it up (free — no request, no delay, no budget slot).
-  Consuming a document once, for whoever found it first, drops the rest.
-- **Identity matching is name-only and never fuzzy.** `normalization.py`
-  normalizes case/diacritics/punctuation and applies the curated
-  `odessa_tool/data/name_variants.json` groups (surnames, given names,
-  places). No edit distance, ever — merging two real people is worse than
-  leaving duplicates for a human to merge in Gramps. Same-named people are
-  split apart by birth data via `PersonGraph.resolve_identity_suffix`,
-  not by guessing.
-- **A failed sanity check never drops a person.** `sanity.py`
-  (chronological) and `PersonGraph.check_structural_integrity` (cycles,
-  conflicting relation types, a 3rd parent) reject the *edge*: the person
-  still gets a node, a note explaining why, and no further walking from
-  them. Checks only fire on genuinely conflicting data — missing dates
-  must never trigger a rejection.
-- **The request budget is deliberately soft.** `PoliteSession.allow_over_budget`
-  is set by `crawl.py` so the person being searched finishes instead of
-  being left half-searched, costing up to
-  `2 * <categories searched> + max_docs_per_person` extra requests. This is
-  a decision, not a bug (see `docs/open_tasks.md` §4); don't "fix" it
-  without agreeing on moving the policy into `site.py`.
+- **INV-01, subject-relative extraction** (`extraction.py`, `crawl.py`).
+  `extraction._family_sheet_candidates` only emits from sheets where the
+  *current* subject is the husband, wife, a child or a grandparent, so
+  one multi-family Koblenz document yields different families per
+  subject. `crawl.py` keeps every fetched document's text in
+  `document_texts` and re-reads it for each later subject who turns it up
+  (free — no request, no delay, no budget slot).
+- **INV-02, name-only identity matching** (`normalization.py`,
+  `graph.py`). No edit distance, ever — merging two real people is worse
+  than leaving duplicates for a human to merge in Gramps. Same-named
+  people are split apart by birth data via
+  `PersonGraph.resolve_identity_suffix`, not by guessing.
+- **INV-03, a failed check rejects the edge, never the person**
+  (`sanity.py`, `graph.py`). Chronological (`sanity.py`) and structural
+  (`PersonGraph.check_structural_integrity`) checks both leave the person
+  with a node and an explanatory note, and simply don't link or walk
+  further from the rejected relationship.
+- **INV-04, the request budget is deliberately soft** (`http_client.py`,
+  `crawl.py`). `PoliteSession.allow_over_budget` is set by `crawl.py` so
+  the person being searched finishes instead of being left
+  half-searched. This is a decision, not a bug (see `docs/open_tasks.md`
+  §4); don't "fix" it without agreeing on moving the policy into
+  `site.py`.
 
 Two bounds, both required: `max_tree_search_depth` counts relationship
 hops (containing sideways spread — spouse/sibling links cost zero
