@@ -18,9 +18,15 @@ import ast
 import logging
 from pathlib import Path
 
-from odessa_tool import crawl, invariants
-from odessa_tool.config import CrawlConfig
+import requests
+from bs4 import BeautifulSoup
+
+from odessa_tool import crawl, invariants, site
+from odessa_tool.config import ODESSA_SEARCH_PAGE, CrawlConfig
 from odessa_tool.models import SearchHit
+from odessa_tool.tui import CrawlState
+
+from .conftest import load_fixture
 
 # -- INV-01 scenario: a two-family document, its own synthetic names -------
 #
@@ -520,4 +526,155 @@ def test_inv_02_two_same_named_people_with_different_birth_data_stay_distinct(mo
     assert grandmother.id not in ottos_parents, (
         "the two Amalies' parent sets must be disjoint, or one has silently absorbed the "
         f"other's family. {invariants.INV_02.consequence}"
+    )
+
+
+# -- INV-04 crawl guard: a real PoliteSession, stubbed one layer below ----
+# crawl.* (D-13). No other guard in this file drives a real session --
+# every other _run()/fake_* helper above replaces crawl.discover_form /
+# crawl.search_all_categories / crawl.fetch_document outright, which never
+# touches PoliteSession at all. This guard has to, because it asserts the
+# soft-budget *arithmetic*, and the whole point of driving a real session
+# is that the request count it asserts against comes from real budget
+# accounting, not from a stub's own bookkeeping.
+
+# ODESSA_BASE_URL + tests/fixtures/search_form_page.html's own <form
+# action="/cgi-bin/query.cgi">. The transport stub below recognizes this
+# one URL by name (alongside ODESSA_SEARCH_PAGE); every other URL falls
+# through to the synthetic document text.
+_INV04_ACTION_URL = "https://odessa3.org/cgi-bin/query.cgi"
+
+# A minimal family-group sheet (same husband:/wife:/children: shape as
+# the INV-01/02/03 scenarios above) naming a spouse and a child, so the
+# crawl actually has relatives to discover. Karl Stumpp's own name and
+# birth year/place are the long-dead public figure already used as this
+# project's standing test subject (README.md, docs/test_subjects.md,
+# tests/fixtures/search_results_dt.html); the spouse and child are
+# invented.
+_INV04_DOC_TEXT = (
+    "husband:   Stumpp          Karl              15 Jan 1896 Alexanderhilf\n"
+    "wife:      Braun           Sophie             3 Mar 1899 Arzis\n"
+    "children:                  Sterbweiderich          9 Jul 1922 Arzis\n"
+)
+
+
+class _Inv04StubResponse:
+    """Module-private response stand-in carrying exactly the four
+    attributes and the one method site.py reads off a response --
+    ``status_code``, ``url``, ``text``, ``headers``, ``raise_for_status()``
+    -- modeled on ``odessa_tool.http_client._CachedResponse``'s shape
+    (D-13's own transport stub, kept test-local rather than importing
+    that private class)."""
+
+    def __init__(self, url: str, text: str, status_code: int = 200) -> None:
+        self.status_code = status_code
+        self.url = url
+        self.text = text
+        self.headers: dict[str, str] = {"Content-Type": "text/html"}
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} error for url: {self.url}")
+
+
+def _install_inv04_transport_stub(monkeypatch) -> list[dict]:
+    """Replace ``requests.Session.get``/``.post`` at the class level, not
+    on an instance (D-13): the session under test is constructed inside
+    ``crawl.run_crawl`` and never handed to the test, so there is no
+    instance to patch directly.
+
+    Dispatches on the requested URL: the search page returns
+    ``search_form_page.html``, the form's own action URL returns
+    ``search_results_dt.html``, and any other URL (the two document URLs
+    that fixture links to) returns the synthetic family-group-sheet text
+    above. Both fixtures are read through ``conftest.load_fixture`` (D-14)
+    rather than inlined -- they are now load-bearing here as well as in
+    ``tests/test_parsing.py``, which nothing else says so.
+
+    Returns the call log the guards read back afterwards: every call this
+    stub receives, in order, with its URL and submitted params/data. This
+    log is for proving nothing escaped to the network and for reading
+    back which search names actually reached the transport -- never the
+    source of the request count a guard asserts against; that always
+    comes from the real ``PoliteSession.request_count``.
+    """
+    search_form_html = load_fixture("search_form_page.html")
+    search_results_html = load_fixture("search_results_dt.html")
+    call_log: list[dict] = []
+
+    def _dispatch(url: str, params: dict | None, data: dict | None) -> _Inv04StubResponse:
+        call_log.append({"url": url, "params": dict(params or {}), "data": dict(data or {})})
+        if url == ODESSA_SEARCH_PAGE:
+            return _Inv04StubResponse(url, search_form_html)
+        if url == _INV04_ACTION_URL:
+            return _Inv04StubResponse(url, search_results_html)
+        return _Inv04StubResponse(url, _INV04_DOC_TEXT)
+
+    def _stub_get(self, url, **kwargs):
+        return _dispatch(url, kwargs.get("params"), None)
+
+    def _stub_post(self, url, **kwargs):
+        return _dispatch(url, kwargs.get("params"), kwargs.get("data"))
+
+    monkeypatch.setattr(requests.Session, "get", _stub_get)
+    monkeypatch.setattr(requests.Session, "post", _stub_post)
+    return call_log
+
+
+def _run_inv04_crawl(monkeypatch, *, max_requests: int, max_docs_per_person: int, max_tree_search_depth: int = 0):
+    """Drive a real ``PoliteSession``/``site.discover_form``/
+    ``site.search_all_categories``/``site.fetch_document`` through the
+    transport stub above, and return what the INV-04 guards need: the
+    graph, the real session, the stub's call log, and the config.
+
+    The real session is reached through a ``CrawlState`` -- ``tui.py``'s
+    pure observer, the only non-invasive handle on the session
+    ``run_crawl`` builds for itself; passing one in changes nothing about
+    the crawl. ``categories`` is pinned to a single display name the form
+    fixture actually offers ("Bessarabian Collection"), so the bound's
+    first argument is a known number rather than an accident of the
+    fixture's option list. ``request_delay_seconds`` is 0 because, unlike
+    every other guard in this file, this one makes real
+    ``PoliteSession._throttle()`` calls, which would otherwise blow the
+    suite's sub-second budget. ``use_cache`` is False and ``cache_dir`` is
+    None so no test writes into a developer's shared ``.odessa_cache``.
+    """
+    call_log = _install_inv04_transport_stub(monkeypatch)
+    config = CrawlConfig(
+        given_name="Karl", surname="Stumpp",
+        categories=["Bessarabian Collection"],
+        max_tree_search_depth=max_tree_search_depth,
+        max_requests=max_requests,
+        max_docs_per_person=max_docs_per_person,
+        request_delay_seconds=0,
+        contact="test@example.invalid",
+        use_cache=False, cache_dir=None,
+    )
+    state = CrawlState()
+    logger = logging.getLogger("test_invariants")
+    graph = crawl.run_crawl(config, logger, state)
+    return graph, state.session, call_log, config
+
+
+def test_inv_04_the_budget_guard_drives_a_real_session(monkeypatch):
+    """Proves the scaffolding itself is real before any bound is asserted
+    on it (D-13): a real ``PoliteSession.request_count`` is nonzero, and
+    every one of those counted requests went through the stub -- nothing
+    escaped to the network -- and the fixtures genuinely parsed into
+    people rather than silently yielding nothing."""
+    graph, session, call_log, _config = _run_inv04_crawl(
+        monkeypatch, max_requests=50, max_docs_per_person=10,
+    )
+
+    assert session.request_count > 0, (
+        "the guard must drive a real PoliteSession rather than assert on its own stub's arithmetic "
+        f"(D-13). {invariants.INV_04.statement}"
+    )
+    assert len(call_log) == session.request_count, (
+        "every request the real session counted must have gone through the transport stub -- a "
+        "mismatch means a request escaped to the network."
+    )
+    assert list(graph.people()), (
+        "the fixtures must genuinely parse into people via the real discover_form/search_all_"
+        "categories/fetch_document path, not silently yield nothing."
     )
