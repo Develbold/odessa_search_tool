@@ -430,3 +430,90 @@ def test_inv_02_the_identity_path_imports_no_fuzzy_matching_library():
         assert findings == [], (
             f"{invariants.INV_02.statement} {invariants.INV_02.consequence} Findings: {findings}"
         )
+
+
+# -- INV-02 behavioural half: two same-named people with different ------
+# birth data stay two distinct Person nodes (shaped like
+# tests/test_crawl_identity_conflict.py, not its data).
+#
+# Gustav Herzog's grandmother "Amalie Reich" -- born 1882 in Sarata.
+_INV02_DOC_B_URL = "https://example.invalid/herzog_family.txt"
+_INV02_DOC_B_TEXT = (
+    "husband:   Herzog          Gustav           1 Jan 1905 Kulm\n"
+    "wife:      Falk          Ida              1 Jan 1907 Kulm\n"
+    "father:    Herzog          Adolf            1 Jan 1880 Sarata\n"
+    "mother:    Reich           Amalie           1 Jan 1882 Sarata\n"
+)
+# A completely unrelated "Amalie Reich" -- born 1862 in Glueckstal, wife
+# of Ludwig Kessler, with her own child Otto.
+_INV02_DOC_A_URL = "https://example.invalid/kessler_family.txt"
+_INV02_DOC_A_TEXT = (
+    "husband:   Kessler         Ludwig           1 Jan 1858 Kassel\n"
+    "wife:      Reich           Amalie           1 Jan 1862 Glueckstal\n"
+    "children:                  Otto             1 Jan 1888 Kassel\n"
+)
+
+
+def test_inv_02_two_same_named_people_with_different_birth_data_stay_distinct(monkeypatch):
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        if (given, surname) == ("Gustav", "Herzog"):
+            return [SearchHit(document_url=_INV02_DOC_B_URL, snippet=_INV02_DOC_B_TEXT)]
+        if (given, surname) == ("Amalie", "Reich"):
+            return [SearchHit(document_url=_INV02_DOC_A_URL, snippet=_INV02_DOC_A_TEXT)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {_INV02_DOC_A_URL: _INV02_DOC_A_TEXT, _INV02_DOC_B_URL: _INV02_DOC_B_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Gustav", surname="Herzog",
+        max_tree_search_depth=1, max_requests=50, contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_invariants")
+    graph = crawl.run_crawl(config, logger)
+
+    reichs = [p for p in graph.people() if p.primary_given == "Amalie" and p.primary_surname == "Reich"]
+    assert len(reichs) == 2, (
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+
+    grandmother = next(p for p in reichs if p.birth_place == "Sarata")
+    kessler_wife = next(p for p in reichs if p.birth_place == "Glueckstal")
+    assert grandmother.birth_year == "1 Jan 1882"
+    assert kessler_wife.birth_year == "1 Jan 1862"
+
+    # Note wording confirmed at odessa_tool/graph.py:291.
+    assert any("kept distinct" in note for note in kessler_wife.notes), (
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+
+    gustav = next(p for p in graph.people() if p.primary_given == "Gustav" and p.primary_surname == "Herzog")
+    otto = next(p for p in graph.people() if p.primary_given == "Otto")
+
+    gustavs_parents = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == gustav.id
+    }
+    ottos_parents = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == otto.id
+    }
+    assert grandmother.id in gustavs_parents, (
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+    assert kessler_wife.id not in gustavs_parents, (
+        "the two Amalies' parent sets must be disjoint, or one has silently absorbed the "
+        f"other's family. {invariants.INV_02.consequence}"
+    )
+    assert kessler_wife.id in ottos_parents
+    assert grandmother.id not in ottos_parents, (
+        "the two Amalies' parent sets must be disjoint, or one has silently absorbed the "
+        f"other's family. {invariants.INV_02.consequence}"
+    )
