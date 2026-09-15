@@ -384,6 +384,9 @@ ODESSA_LIVE_TESTS=1 ODESSA_LIVE_TEST_CONTACT="you@example.com" pytest tests/test
 ```
 odessa_tool/
   config.py          CrawlConfig, site constants
+  invariants.py      the four architectural invariants (INV-01..INV-04) and
+                      the soft-budget arithmetic, named and quoted by
+                      tests/test_invariants.py -- no runtime call site
   logging_setup.py   console + file logging
   http_client.py     rate limiting, retry/backoff, request budget, robots.txt disclosure
   site.py            search-form discovery, search execution, document fetching

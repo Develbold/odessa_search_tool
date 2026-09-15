@@ -61,7 +61,9 @@ class PoliteSession:
     request-count budget, with retry/backoff for transient errors.
 
     The budget is not a hard cap: crawl.py sets ``allow_over_budget`` to
-    let the person currently being searched finish (see below).
+    let the person currently being searched finish (see below; INV-04 in
+    ``odessa_tool.invariants`` states the rule, and
+    ``soft_budget_overshoot()`` is the bound it's policed against).
 
     Every response is cached to disk (see ``CrawlConfig.cache_dir``), so
     a cache hit costs neither a slot in the request budget nor the
@@ -81,13 +83,12 @@ class PoliteSession:
         # are allowed past max_requests (still counted, just not blocked),
         # so a search/document-fetch pass already underway can complete
         # instead of leaving that one person's data partial. crawl.py
-        # restarts that pass from the beginning, so this costs up to one
-        # person's full search (2 name orders x every searched category)
-        # plus max_docs_per_person document fetches -- 42 requests over
-        # budget with the defaults (16 categories, 10 documents), and 12
-        # when --categories narrows it to one. With the cache enabled,
-        # the restarted requests already issued this run replay from
-        # disk; with use_cache off, all of them are re-issued live.
+        # restarts that pass from the beginning, so this costs some
+        # requests over budget -- see odessa_tool.invariants.INV_04 and
+        # soft_budget_overshoot() for the soft-policed bound and exactly
+        # how it's computed. With the cache enabled, the restarted
+        # requests already issued this run replay from disk; with
+        # use_cache off, all of them are re-issued live.
         self.allow_over_budget = False
 
         self.session = requests.Session()

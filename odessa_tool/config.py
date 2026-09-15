@@ -47,13 +47,13 @@ class CrawlConfig:
     Defaults are deliberately conservative: this tool proceeds against a
     site whose robots.txt disallows the paths it needs to read, on the
     basis of low-volume personal research use. ``max_requests`` is a
-    safety budget, not a target to reach -- and not a hard cap: a run
-    that exhausts it finishes the person it is in the middle of, which
-    can cost up to ``2 * <categories searched> + max_docs_per_person``
-    requests beyond it -- 42 with the defaults (all 16 categories, both
-    name orders, 10 documents), and less in proportion to how far
-    ``categories`` narrows the search: 12 for a single category. See
-    README.md.
+    safety budget, not a target to reach -- and not a hard cap: ``crawl.py``
+    lets a run that exhausts it finish the person it is in the middle of,
+    costing some number of requests beyond it -- deliberately soft, and
+    policed from ``crawl.py`` rather than enforced here (INV-04; see
+    ``odessa_tool.invariants.INV_04`` and
+    ``odessa_tool.invariants.soft_budget_overshoot`` for the bound and
+    exactly how it's computed). See README.md.
     """
 
     given_name: str

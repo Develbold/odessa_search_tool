@@ -115,12 +115,16 @@ def test_inv_01_guard_is_unaffected_by_the_autouse_memo_clearing_fixture(monkeyp
 def test_inv_04_the_soft_budget_bound_is_the_arithmetic_the_docstrings_state():
     """Pure-function test, deliberately separate from any crawl-level
     INV-04 guard: it asserts soft_budget_overshoot() against the two
-    concrete figures odessa_tool/config.py's CrawlConfig docstring,
-    odessa_tool/http_client.py's allow_over_budget comment, and README.md
-    all commit to in prose today. All three agree with the function as
-    written: 42 for the default all-16-categories/10-document shape, and
-    12 for the single-category shape -- confirmed by reading each source
-    before writing these assertions, not merely assumed."""
+    concrete figures README.md still states in prose (a deliberate
+    exception -- it's the user manual, and a user can't be sent to a
+    Python module to learn what --max-requests costs). Plan 02-03
+    repointed odessa_tool/config.py's CrawlConfig docstring and
+    odessa_tool/http_client.py's allow_over_budget comment at this module
+    instead of restating the arithmetic, which is why this assertion is
+    what keeps README.md's copy honest now. Both figures agree with the
+    function as written: 42 for the default all-16-categories/10-document
+    shape, and 12 for the single-category shape -- confirmed by reading
+    README.md before writing these assertions, not merely assumed."""
     # The default shape: all 16 categories, both name orders, 10
     # documents per person.
     assert invariants.soft_budget_overshoot(16, 10) == 42, invariants.INV_04.statement
