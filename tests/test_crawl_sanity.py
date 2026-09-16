@@ -17,8 +17,8 @@ _DOC_URL = "https://example.invalid/family_sheet.txt"
 # below sanity.MIN_PARENT_CHILD_GAP_YEARS (12) -- so he should be
 # rejected as a plausible child. Rosine (1885, 34y gap) is fine.
 _FAMILY_SHEET_TEXT = (
-    "husband:   Widmer          Christian        11 Dec 1851 Wittenberg\n"
-    "wife:      Fischer         Anna Maria        5 Apr 1854 Wittenberg\n"
+    "husband:   Widmer          Christian        11 Dec 1853 Wittenberg\n"
+    "wife:      Moosbeck         Anna Maria        5 Apr 1856 Wittenberg\n"
     "children:  Rosine                            1885 Wittenberg\n"
     "           Peter                              1861 Wittenberg\n"
 )

@@ -27,15 +27,15 @@ from odessa_tool.tui import CrawlState
 # rows -- built from the literal already in tests/test_registers.py
 # (`_DOC`), so `_parse_rows` finds a real header and returns real rows.
 _REGISTER_URL = "https://example.invalid/register-memo.txt"
-_REGISTER_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Farndkuhle)
+_REGISTER_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
-Last, First                   Date   Year Place         Father          Mother               Film/It   Pge
-Kessler, Lydia               20 Oct 1902 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14
-Kessler, Magdalene           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14
-Kessler, Pauline             25 Oct 1907 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14
-Hirsch, Jakob                 28 Dec 1859 Neu Arcis     Johann Georg    Brenner, Eva         1766532/1 109
-Abermann, Jakob                7 May 1833 Neu Arcis     Jakob           Ahlgrund, Justine        1766532/1 8
-Mueller, Christiana              23 Jun 1879 Neu Arcis     Peter                                1766533/1 14
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
+Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
+Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
 """
 _REGISTER_SNIPPET = _REGISTER_DOC.splitlines()[2] + "\n"  # header line alone
 
@@ -50,7 +50,7 @@ def _run_register_crawl(monkeypatch, state: CrawlState | None = None):
     )
     monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: _REGISTER_DOC)
     config = CrawlConfig(
-        given_name="Lydia", surname="Kessler",
+        given_name="Lydia", surname="Steinmark",
         max_tree_search_depth=3, max_requests=100, contact="test@example.invalid",
         use_cache=False, cache_dir=None,
     )
@@ -107,8 +107,8 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
     graph = _run_register_crawl(monkeypatch, state)
 
     names = {p.display_name() for p in graph.people()}
-    assert "Sterbweiderich Kessler" in names, "the father must still be found from the register row"
-    assert "Christiana Mueller" in names, "the mother must still be found from the register row"
+    assert "Sterbweiderich Steinmark" in names, "the father must still be found from the register row"
+    assert "Christiana Quellenfeld" in names, "the mother must still be found from the register row"
 
     info = registers._parse_rows.cache_info()
     assert info.misses == 1, info
@@ -123,18 +123,18 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
 # blocks.
 _SHEET_URL = "https://example.invalid/leipzig-memo.txt"
 _SHEET_DOC = (
-    "husband:   Falk          Johann            24 Feb 1896 Leipzig\n"
-    "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
-    "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
-    "mother:    Klein       Maria              8 Jun 1873 Kulm\n"
+    "husband:   Ahrensfeld          Johann            24 Feb 1898 Leipzig\n"
+    "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+    "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
     "\n"
-    "husband:   Falk          Daniel            14 Dec 1907 Leipzig    m. 12 Nov 1931 in Leipzig\n"
-    "wife:      Sauer            Maria             23 May 1907 Leipzig\n"
-    "children:                  Arnold            23 Apr 1933 Leipzig\n"
-    "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
-    "mother:    Klein       Maria              8 Jun 1873 Kulm\n"
+    "husband:   Ahrensfeld          Daniel            14 Dec 1909 Leipzig    m. 12 Nov 1933 in Leipzig\n"
+    "wife:      Quirlbach            Maria             23 May 1909 Leipzig\n"
+    "children:                  Arnold            23 Apr 1935 Leipzig\n"
+    "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
 )
-_SHEET_SNIPPET = "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
+_SHEET_SNIPPET = "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
 
 
 def _run_sheet_crawl(monkeypatch, state: CrawlState | None = None):
@@ -147,7 +147,7 @@ def _run_sheet_crawl(monkeypatch, state: CrawlState | None = None):
     )
     monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: _SHEET_DOC)
     config = CrawlConfig(
-        given_name="Johann", surname="Falk",
+        given_name="Johann", surname="Ahrensfeld",
         max_tree_search_depth=3, max_requests=100, contact="test@example.invalid",
         use_cache=False, cache_dir=None,
     )
@@ -194,8 +194,8 @@ def test_a_family_sheet_document_read_by_n_subjects_is_parsed_once(monkeypatch):
     graph = _run_sheet_crawl(monkeypatch, state)
 
     names = {p.display_name() for p in graph.people()}
-    assert "Daniel Falk" in names, "the second sheet's husband was never created"
-    assert "Arnold Falk" in names, "and neither were his children"
+    assert "Daniel Ahrensfeld" in names, "the second sheet's husband was never created"
+    assert "Arnold Ahrensfeld" in names, "and neither were his children"
 
     info = extraction._segment_family_group_sheets.cache_info()
     assert info.misses == 1, info

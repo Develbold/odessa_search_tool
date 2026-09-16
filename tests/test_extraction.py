@@ -57,28 +57,28 @@ def test_extract_relatives_narrative_wife_and_son_of():
 
 
 def test_extract_relatives_narrative_name_stops_at_the_end_of_the_line():
-    # Real rows from bipart3.txt. Karl Rehberg is the son of Jakob
-    # Rehberg -- the surname is in his own row's first column, not on
-    # the page. Boris Adler is a different man in the next record.
+    # Real rows from bipart3.txt. Karl Tannberg is the son of Jakob
+    # TANNBERG -- the surname is in his own row's first column, not on
+    # the page. Boris Farnmoor is a different man in the next record.
     # A name pattern that treats the newline as ordinary whitespace runs
     # off the end of the row and takes his surname, inventing "Jakob
-    # Adler" and hanging a real parent-child edge off him.
+    # Farnmoor" and hanging a real parent-child edge off him.
     text = (
-        "Rehberg, Karl        1859   97  249 1767876-2  Sterbweideenstal  (Neusatz) son of Jakob\n"
-        "Adler, Boris              92   35  1768086-1  Hoffnungstal\n"
+        "TANNBERG, Karl        1861   97  249 2767876-2  Sterbweideenstal  (Neusatz) son of Jakob\n"
+        "FARNMOOR, Boris              92   35  2768086-1  Hoffnungstal\n"
     )
-    result = extract_relatives(text, "Karl", "Rehberg", "https://example.invalid/bipart3.txt")
+    result = extract_relatives(text, "Karl", "Tannberg", "https://example.invalid/bipart3.txt")
 
-    assert not any("Adler" in c.raw_name.lower() for c in result.relatives)
+    assert not any("farnmoor" in c.raw_name.lower() for c in result.relatives)
 
 
 def test_extract_relatives_narrative_name_still_spans_spaces_on_one_line():
     # The line-break guard must not stop a name being several words wide.
-    text = "Karl Kessler, son of Johann Gottlieb Kessler, born 1859.\n"
-    result = extract_relatives(text, "Karl", "Kessler", "https://example.invalid/doc.txt")
+    text = "Karl Steinmark, son of Johann Gottlieb Steinmark, born 1861.\n"
+    result = extract_relatives(text, "Karl", "Steinmark", "https://example.invalid/doc.txt")
 
     by_pattern = {c.pattern_name: c for c in result.relatives}
-    assert by_pattern["en_son_of"].raw_name == "Johann Gottlieb Kessler"
+    assert by_pattern["en_son_of"].raw_name == "Johann Gottlieb Steinmark"
 
 
 def test_extract_relatives_ignores_unrelated_blocks():
@@ -121,13 +121,13 @@ def test_extract_relatives_requires_both_given_and_surname_in_large_flat_files()
 def test_extract_relatives_rejects_death_note_split_off_a_comma():
     # Real odessa3.org format: a child-list row's own internal comma
     # separates that child's marriage note from their death note, e.g.
-    # "Anna Maria ... m. Georg Kuenzler, d. in Wittenberg" -- naive
+    # "Anna Maria ... m. Georg Sternfeld, d. in Wittenberg" -- naive
     # comma-splitting on the CHILDREN: line must not turn "d. in
     # Wittenberg" into a fake second child.
     text = (
-        "husband:   Widmer          Christian        11 Dec 1851 Wittenberg\n"
-        "wife:      Fischer         Anna Maria        5 Apr 1854 Wittenberg\n"
-        "children:  Rosine                       Wittenberg         m. Johann Farnddamm, d. in Wittenberg\n"
+        "husband:   Widmer          Christian        11 Dec 1853 Wittenberg\n"
+        "wife:      Moosbeck         Anna Maria        5 Apr 1856 Wittenberg\n"
+        "children:  Rosine                       Wittenberg         m. Johann Morgenbach, d. in Wittenberg\n"
     )
     result = extract_relatives(text, "Christian", "Widmer", "https://example.invalid/albotak.txt")
     names = {c.raw_name for c in result.relatives}
@@ -149,14 +149,14 @@ def test_extract_relatives_rejects_oversized_paragraph_as_one_window():
         f"Filler, Person{i}          19{i:02d} Somewhere          16-R57/{i}"
         for i in range(30)
     )
-    real_row = "Falk, Magdaline   18 Jul 1879 Schabolat   Adam   Stumpp, Elisabeth   m Karl Stumpp 1905\n"
-    unrelated_married_row = "Vennlohe, Rosina   16 Feb 1886 Paris   Ferdinand   Vennkamp, Dorothea   married Andreas Ursul 30 Nov 1907\n"
+    real_row = "Farnwald, Magdaline   18 Jul 1881 Schabolat   Adam   Stumpp, Elisabeth   m Karl Stumpp 1907\n"
+    unrelated_married_row = "Heidebrunn, Rosina   16 Feb 1888 Paris   Ferdinand   Vennbruch, Dorothea   married Andreas Silberaue 30 Nov 1909\n"
     # one blank line total in the whole document -- just after the header
     text = header + "\n" + unrelated_rows + "\n" + real_row + unrelated_rows + "\n" + unrelated_married_row + unrelated_rows
 
     result = extract_relatives(text, "Karl", "Stumpp", "https://example.invalid/big.txt")
     names = {c.raw_name for c in result.relatives}
-    assert "Andreas Ursul" not in names
+    assert "Andreas Silberaue" not in names
 
 
 def test_extract_relatives_rejects_fixed_width_table_rows_as_names():
@@ -167,10 +167,10 @@ def test_extract_relatives_rejects_fixed_width_table_rows_as_names():
     # otherwise treat "husband:"/"wife:" lines as SPOUSE: <name> and
     # queue up garbage people from the raw row text.
     text = (
-        "husband:   Falk         Adam              10 Aug 1844 Alexanderhilf         d. 1912 in Pawlowka\n"
-        "wife:      Stumpp          Elisabetha        24 Feb 1847 Neuburg               d. 16 Aug 1929 in Pawlowka\n"
+        "husband:   Farnwald         Adam              10 Aug 1846 Alexanderhilf         d. 1912 in Pawlowka\n"
+        "wife:      Stumpp          Elisabetha        24 Feb 1849 Neuburg               d. 16 Aug 1931 in Pawlowka\n"
         "children:                  Magdaline                                          m. Karl Stumpp\n"
-        "father:    Falk         Johann Adam\n"
+        "father:    Farnwald         Johann Adam\n"
         "mother:    no entry\n"
     )
     result = extract_relatives(text, "Karl", "Stumpp", "https://example.invalid/doc.txt")
@@ -187,24 +187,24 @@ def test_extract_relatives_empty_text_returns_empty_result():
 
 
 _Siedstift_SHEET = (
-    "husband:   Rehberg       Gottlieb          15 Dec 1902 Sterbweideenstal   m. 1 May 1923 in Sterbweideenstal\n"
-    "wife:      Kessler        Lydia             20 Oct 1902 Neu Arzis\n"
-    "children:                  Otto              16 Aug 1924 Sterbweideenstal\n"
-    "                           Emma              15 May 1927 Sterbweideenstal           d. 1927\n"
-    "father:    Rehberg       Karl               1 Mar 1858 Sterbweideenstal           d. 1921 in Sterbweideenstal\n"
-    "mother:    Zimmer          Katharina         22 Sep 1878 Neusatz               d. in Neu Sterbweideenstal\n"
-    "father:    Kessler        Sterbweiderich         28 Jun 1878                       d. Jul 1929 in Sterbweideenstal\n"
-    "mother:    Mueller            Christiana        23 Jun 1879 Neu Arzis\n"
+    "husband:   Tannberg       Gottlieb          15 Dec 1904 Sterbweideenstal   m. 1 May 1925 in Sterbweideenstal\n"
+    "wife:      Steinmark        Lydia             20 Oct 1904 Neu Arzis\n"
+    "children:                  Otto              16 Aug 1926 Sterbweideenstal\n"
+    "                           Emma              15 May 1929 Sterbweideenstal           d. 1929\n"
+    "father:    Tannberg       Karl               1 Mar 1860 Sterbweideenstal           d. 1923 in Sterbweideenstal\n"
+    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Sterbweideenstal\n"
+    "father:    Steinmark        Sterbweiderich         28 Jun 1880                       d. Jul 1931 in Sterbweideenstal\n"
+    "mother:    Quellenfeld            Christiana        23 Jun 1881 Neu Arzis\n"
 )
 
 
 def test_extract_relatives_infers_sex_from_husband_wife_labels():
-    result = extract_relatives(_Siedstift_SHEET, "Lydia", "Kessler", "https://example.invalid/doc.txt")
+    result = extract_relatives(_Siedstift_SHEET, "Lydia", "Steinmark", "https://example.invalid/doc.txt")
     sex_by_name = {pf.raw_name: pf.sex for pf in result.person_facts}
-    assert sex_by_name["Gottlieb Rehberg"] == "M"
-    assert sex_by_name["Lydia Kessler"] == "F"
+    assert sex_by_name["Gottlieb Tannberg"] == "M"
+    assert sex_by_name["Lydia Steinmark"] == "F"
     # children's sex isn't inferable from a family sheet -- must stay unknown
-    assert sex_by_name["Otto Rehberg"] is None
+    assert sex_by_name["Otto Tannberg"] is None
 
 
 def test_extract_relatives_links_both_parents_to_every_child_regardless_of_subject():
@@ -212,13 +212,13 @@ def test_extract_relatives_links_both_parents_to_every_child_regardless_of_subje
     # the children must still get linked to the husband too, not just to
     # the subject -- this doesn't depend on ever separately crawling the
     # husband as his own subject on this same document.
-    for subject_given, subject_surname in (("Lydia", "Kessler"), ("Gottlieb", "Rehberg")):
+    for subject_given, subject_surname in (("Lydia", "Steinmark"), ("Gottlieb", "Tannberg")):
         result = extract_relatives(_Siedstift_SHEET, subject_given, subject_surname, "https://example.invalid/doc.txt")
         pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
-        assert ("Gottlieb Rehberg", "Otto Rehberg") in pairs
-        assert ("Lydia Kessler", "Otto Rehberg") in pairs
-        assert ("Gottlieb Rehberg", "Emma Rehberg") in pairs
-        assert ("Lydia Kessler", "Emma Rehberg") in pairs
+        assert ("Gottlieb Tannberg", "Otto Tannberg") in pairs
+        assert ("Lydia Steinmark", "Otto Tannberg") in pairs
+        assert ("Gottlieb Tannberg", "Emma Tannberg") in pairs
+        assert ("Lydia Steinmark", "Emma Tannberg") in pairs
 
 
 def test_extract_relatives_links_both_spouses_own_parents_regardless_of_subject():
@@ -226,41 +226,41 @@ def test_extract_relatives_links_both_spouses_own_parents_regardless_of_subject(
     # after his row) were parsed off the sheet but silently dropped
     # whenever the subject matched the *wife's* row instead of his --
     # only the subject's own side's grandparents ever got linked.
-    for subject_given, subject_surname in (("Lydia", "Kessler"), ("Gottlieb", "Rehberg")):
+    for subject_given, subject_surname in (("Lydia", "Steinmark"), ("Gottlieb", "Tannberg")):
         result = extract_relatives(_Siedstift_SHEET, subject_given, subject_surname, "https://example.invalid/doc.txt")
         pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
-        assert ("Karl Rehberg", "Gottlieb Rehberg") in pairs
-        assert ("Katharina Zimmer", "Gottlieb Rehberg") in pairs
-        assert ("Sterbweiderich Kessler", "Lydia Kessler") in pairs
-        assert ("Christiana Mueller", "Lydia Kessler") in pairs
+        assert ("Karl Tannberg", "Gottlieb Tannberg") in pairs
+        assert ("Katharina Kienholz", "Gottlieb Tannberg") in pairs
+        assert ("Sterbweiderich Steinmark", "Lydia Steinmark") in pairs
+        assert ("Christiana Quellenfeld", "Lydia Steinmark") in pairs
 
 
 def test_extract_relatives_recognizes_subject_named_only_as_grandparent():
     # Real-world bug: when the crawl subject appears in this sheet only as
-    # a father:/mother: (grandparent) row -- e.g. Katharina Zimmer, named
-    # here only as Gottlieb Rehberg's mother -- the whole sheet used to
+    # a father:/mother: (grandparent) row -- e.g. Katharina Kienholz, named
+    # here only as Gottlieb Tannberg's mother -- the whole sheet used to
     # be treated as irrelevant and skipped, silently dropping her own fact,
     # her spouse, and the entire husband/wife/children family this sheet
     # actually describes.
-    result = extract_relatives(_Siedstift_SHEET, "Katharina", "Zimmer", "https://example.invalid/doc.txt")
+    result = extract_relatives(_Siedstift_SHEET, "Katharina", "Kienholz", "https://example.invalid/doc.txt")
 
     subject_facts = [pf for pf in result.person_facts if pf.is_subject]
     assert len(subject_facts) == 1
-    assert subject_facts[0].raw_name == "Katharina Zimmer"
-    assert subject_facts[0].birth_year == "22 Sep 1878"
+    assert subject_facts[0].raw_name == "Katharina Kienholz"
+    assert subject_facts[0].birth_year == "22 Sep 1880"
     assert subject_facts[0].birth_place == "Neusatz"
 
-    spouse = next(c for c in result.relatives if c.raw_name == "Karl Rehberg")
+    spouse = next(c for c in result.relatives if c.raw_name == "Karl Tannberg")
     assert spouse.relation_type == "spouse"
-    assert spouse.birth_year == "1 Mar 1858"
+    assert spouse.birth_year == "1 Mar 1860"
 
     pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
-    assert ("Karl Rehberg", "Gottlieb Rehberg") in pairs
-    assert ("Katharina Zimmer", "Gottlieb Rehberg") in pairs
-    assert ("Gottlieb Rehberg", "Otto Rehberg") in pairs
-    assert ("Lydia Kessler", "Otto Rehberg") in pairs
-    assert ("Sterbweiderich Kessler", "Lydia Kessler") in pairs
-    assert ("Christiana Mueller", "Lydia Kessler") in pairs
+    assert ("Karl Tannberg", "Gottlieb Tannberg") in pairs
+    assert ("Katharina Kienholz", "Gottlieb Tannberg") in pairs
+    assert ("Gottlieb Tannberg", "Otto Tannberg") in pairs
+    assert ("Lydia Steinmark", "Otto Tannberg") in pairs
+    assert ("Sterbweiderich Steinmark", "Lydia Steinmark") in pairs
+    assert ("Christiana Quellenfeld", "Lydia Steinmark") in pairs
 
 
 def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first():
@@ -276,22 +276,22 @@ def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first
         # Lydia appears first as a bare child, no sex derivable here.
         "husband:   Mustermann      Peter             1870 Sterbweideenstal\n"
         "wife:      Beispiel        Anna              1875 Sterbweideenstal\n"
-        "children:                  Lydia             20 Oct 1902 Neu Arzis\n"
+        "children:                  Lydia             20 Oct 1904 Neu Arzis\n"
         "\n"
         # ...and again, later in the document, as "wife:" -- sex="F" is
         # only derivable here.
-        "husband:   Rehberg       Gottlieb          15 Dec 1902 Sterbweideenstal\n"
-        "wife:      Mustermann      Lydia             20 Oct 1902 Neu Arzis\n"
+        "husband:   Tannberg       Gottlieb          15 Dec 1904 Sterbweideenstal\n"
+        "wife:      Mustermann      Lydia             20 Oct 1904 Neu Arzis\n"
     )
     result = extract_relatives(text, "Lydia", "Mustermann", "https://example.invalid/doc.txt")
     facts_by_name = {pf.raw_name: pf for pf in result.person_facts}
     assert len(facts_by_name) == len(result.person_facts), "must not emit two facts for the same person"
     assert facts_by_name["Lydia Mustermann"].sex == "F"
-    assert facts_by_name["Lydia Mustermann"].birth_year == "20 Oct 1902"
+    assert facts_by_name["Lydia Mustermann"].birth_year == "20 Oct 1904"
 
 
 def test_extract_relatives_spouse_candidate_carries_birth_data():
-    # Real-world bug: a spouse candidate (e.g. "wife: Zimmer Katharina")
+    # Real-world bug: a spouse candidate (e.g. "wife: Kienholz Katharina")
     # only ever carried a raw name string, with no birth data -- so the
     # crawl had no way to tell two different same-named spouses (from
     # unrelated marriage records) apart, and a spouse link could attach
@@ -299,17 +299,17 @@ def test_extract_relatives_spouse_candidate_carries_birth_data():
     # birth year/place, straight off the parsed row, whichever side
     # (husband or wife) the subject matches.
     text = (
-        "husband:   Vennsiek          Gottlieb Christian       28 Sep 1862 Sarata\n"
-        "wife:      Zimmer          Katharina                12 Apr 1866 Sarata\n"
+        "husband:   Moorheide          Gottlieb Christian       28 Sep 1864 Sarata\n"
+        "wife:      Kienholz          Katharina                12 Apr 1868 Sarata\n"
     )
-    result = extract_relatives(text, "Gottlieb Christian", "Vennsiek", "https://example.invalid/sarata.txt")
-    spouse = next(c for c in result.relatives if c.raw_name == "Katharina Zimmer")
-    assert spouse.birth_year == "12 Apr 1866"
+    result = extract_relatives(text, "Gottlieb Christian", "Moorheide", "https://example.invalid/sarata.txt")
+    spouse = next(c for c in result.relatives if c.raw_name == "Katharina Kienholz")
+    assert spouse.birth_year == "12 Apr 1868"
     assert spouse.birth_place == "Sarata"
 
-    result2 = extract_relatives(text, "Katharina", "Zimmer", "https://example.invalid/sarata.txt")
-    spouse2 = next(c for c in result2.relatives if c.raw_name == "Gottlieb Christian Vennsiek")
-    assert spouse2.birth_year == "28 Sep 1862"
+    result2 = extract_relatives(text, "Katharina", "Kienholz", "https://example.invalid/sarata.txt")
+    spouse2 = next(c for c in result2.relatives if c.raw_name == "Gottlieb Christian Moorheide")
+    assert spouse2.birth_year == "28 Sep 1864"
     assert spouse2.birth_place == "Sarata"
 
 
@@ -319,28 +319,28 @@ def test_extract_relatives_tags_only_the_subjects_own_row_as_is_subject():
     # identifiable among result.person_facts, so the crawl loop can check
     # it against whatever's already recorded for the subject it resolved
     # from the BFS queue (see PersonGraph.subject_visit_conflict).
-    result = extract_relatives(_Siedstift_SHEET, "Lydia", "Kessler", "https://example.invalid/doc.txt")
+    result = extract_relatives(_Siedstift_SHEET, "Lydia", "Steinmark", "https://example.invalid/doc.txt")
     subject_facts = [pf for pf in result.person_facts if pf.is_subject]
     assert len(subject_facts) == 1
-    assert subject_facts[0].raw_name == "Lydia Kessler"
-    assert subject_facts[0].birth_year == "20 Oct 1902"
+    assert subject_facts[0].raw_name == "Lydia Steinmark"
+    assert subject_facts[0].birth_year == "20 Oct 1904"
     assert subject_facts[0].birth_place == "Neu Arzis"
 
-    result_husband = extract_relatives(_Siedstift_SHEET, "Gottlieb", "Rehberg", "https://example.invalid/doc.txt")
+    result_husband = extract_relatives(_Siedstift_SHEET, "Gottlieb", "Tannberg", "https://example.invalid/doc.txt")
     husband_subject_facts = [pf for pf in result_husband.person_facts if pf.is_subject]
     assert len(husband_subject_facts) == 1
-    assert husband_subject_facts[0].raw_name == "Gottlieb Rehberg"
+    assert husband_subject_facts[0].raw_name == "Gottlieb Tannberg"
 
     text_child_subject = (
-        "husband:   Widmer          Christian        11 Dec 1851 Wittenberg\n"
-        "wife:      Fischer         Anna Maria        5 Apr 1854 Wittenberg\n"
-        "children:                  Magdaline         1 Jan 1880 Wittenberg\n"
+        "husband:   Widmer          Christian        11 Dec 1853 Wittenberg\n"
+        "wife:      Moosbeck         Anna Maria        5 Apr 1856 Wittenberg\n"
+        "children:                  Magdaline         1 Jan 1882 Wittenberg\n"
     )
     result_child = extract_relatives(text_child_subject, "Magdaline", "Widmer", "https://example.invalid/doc.txt")
     child_subject_facts = [pf for pf in result_child.person_facts if pf.is_subject]
     assert len(child_subject_facts) == 1
     assert child_subject_facts[0].raw_name == "Magdaline Widmer"
-    assert child_subject_facts[0].birth_year == "1 Jan 1880"
+    assert child_subject_facts[0].birth_year == "1 Jan 1882"
 
 
 _URL = "https://example.invalid/leipzig.txt"
@@ -351,28 +351,28 @@ def test_extract_relatives_blank_birth_column_does_not_swallow_a_death_remark():
     # collapses runs of spaces, so the remarks column shifts left into
     # the slot the birth cell would have occupied.
     doc = (
-        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
-        "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
-        "father:    Falk          Georg             10 Mar 1840 Leipzig\n"
-        "mother:    Voigt           Maria                                                d. 1897 in Leipzig\n"
+        "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+        "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+        "father:    Ahrensfeld          Georg             10 Mar 1842 Leipzig\n"
+        "mother:    Dornbrunn           Maria                                                d. 1899 in Leipzig\n"
     )
-    result = extract_relatives(doc, "Adam", "Falk", _URL)
-    maria = next(pf for pf in result.person_facts if pf.raw_name == "Maria Voigt")
+    result = extract_relatives(doc, "Adam", "Ahrensfeld", _URL)
+    maria = next(pf for pf in result.person_facts if pf.raw_name == "Maria Dornbrunn")
     assert maria.birth_year is None
     assert maria.birth_place is None
-    assert maria.death_year == "1897"
+    assert maria.death_year == "1899"
     assert maria.death_place == "Leipzig"
 
 
 def test_extract_relatives_blank_birth_column_still_records_the_marriage():
     doc = (
-        "husband:   Falk          Adam                                                m. 27 Jan 1890 in Arzis\n"
-        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
-        "children:                  Johann            24 Feb 1896 Leipzig\n"
+        "husband:   Ahrensfeld          Adam                                                m. 27 Jan 1892 in Arzis\n"
+        "wife:      Dornbrunn           Maria             30 Sep 1887 Freudenfeld\n"
+        "children:                  Johann            24 Feb 1898 Leipzig\n"
     )
-    result = extract_relatives(doc, "Adam", "Falk", _URL)
+    result = extract_relatives(doc, "Adam", "Ahrensfeld", _URL)
     assert result.marriages
-    assert result.marriages[0].marriage_year == "27 Jan 1890"
+    assert result.marriages[0].marriage_year == "27 Jan 1892"
     assert result.marriages[0].marriage_place == "Arzis"
 
 
@@ -380,27 +380,27 @@ def test_extract_relatives_place_only_birth_cell_is_still_a_birth_place():
     # Guard against the remark check over-firing: a birth cell carrying
     # only a place, with no date, is still a birth place.
     doc = (
-        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
-        "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
-        "father:    Falk          Georg             Leipzig\n"
-        "mother:    Voigt           Maria             Freudenfeld\n"
+        "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+        "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+        "father:    Ahrensfeld          Georg             Leipzig\n"
+        "mother:    Dornbrunn           Maria             Freudenfeld\n"
     )
-    result = extract_relatives(doc, "Adam", "Falk", _URL)
-    georg = next(pf for pf in result.person_facts if pf.raw_name == "Georg Falk")
+    result = extract_relatives(doc, "Adam", "Ahrensfeld", _URL)
+    georg = next(pf for pf in result.person_facts if pf.raw_name == "Georg Ahrensfeld")
     assert georg.birth_year is None
     assert georg.birth_place == "Leipzig"
 
 
 def test_extract_relatives_row_with_both_a_birth_cell_and_a_remark_keeps_both():
     doc = (
-        "husband:   Falk          Adam               7 Dec 1868 Leipzig    d. 15 May 1912 in Leipzig\n"
-        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
+        "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig    d. 15 May 1914 in Leipzig\n"
+        "wife:      Dornbrunn           Maria             30 Sep 1887 Freudenfeld\n"
     )
-    result = extract_relatives(doc, "Adam", "Falk", _URL)
-    adam = next(pf for pf in result.person_facts if pf.raw_name == "Adam Falk")
-    assert adam.birth_year == "7 Dec 1868"
+    result = extract_relatives(doc, "Adam", "Ahrensfeld", _URL)
+    adam = next(pf for pf in result.person_facts if pf.raw_name == "Adam Ahrensfeld")
+    assert adam.birth_year == "7 Dec 1870"
     assert adam.birth_place == "Leipzig"
-    assert adam.death_year == "15 May 1912"
+    assert adam.death_year == "15 May 1914"
     assert adam.death_place == "Leipzig"
 
 
@@ -408,16 +408,16 @@ def test_extract_relatives_death_remark_glued_to_the_birth_date_is_not_a_birth_p
     # No place column at all, and only a single space before the remark,
     # so it glues onto the birth cell instead of splitting off as a field.
     doc = (
-        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
-        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
-        "father:    Ahlweide        Gottlieb          27 Feb 1847 d. 29 Oct 1868\n"
-        "mother:    Ahlweide        Christine         11 Feb 1864 Brienne\n"
+        "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+        "wife:      Dornbrunn           Maria             30 Sep 1887 Freudenfeld\n"
+        "father:    Tannenfeld        Gottlieb          27 Feb 1849 d. 29 Oct 1870\n"
+        "mother:    Tannenfeld        Christine         11 Feb 1866 Brienne\n"
     )
-    result = extract_relatives(doc, "Adam", "Falk", _URL)
-    gottlieb = next(pf for pf in result.person_facts if pf.raw_name == "Gottlieb Ahlweide")
-    assert gottlieb.birth_year == "27 Feb 1847"
+    result = extract_relatives(doc, "Adam", "Ahrensfeld", _URL)
+    gottlieb = next(pf for pf in result.person_facts if pf.raw_name == "Gottlieb Tannenfeld")
+    assert gottlieb.birth_year == "27 Feb 1849"
     assert gottlieb.birth_place is None
-    assert gottlieb.death_year == "29 Oct 1868"
+    assert gottlieb.death_year == "29 Oct 1870"
 
 
 def test_extract_relatives_keeps_an_abbreviated_place_that_reads_like_a_remark():
@@ -425,16 +425,16 @@ def test_extract_relatives_keeps_an_abbreviated_place_that_reads_like_a_remark()
     # an abbreviated place name -- neither is a remark, and both are real
     # birth places that must survive.
     doc = (
-        "husband:   Falk          Adam               7 Dec 1868 Leipzig\n"
-        "wife:      Voigt           Maria             30 Sep 1885 Freudenfeld\n"
-        "father:    Woltdammmann      Konrath           10 Mar 1800 M. Neustadt\n"
-        "mother:    Woltdammmann      Christina                1803 b. Warsaw\n"
+        "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+        "wife:      Dornbrunn           Maria             30 Sep 1887 Freudenfeld\n"
+        "father:    Sennholt      Konrath           10 Mar 1802 M. Neustadt\n"
+        "mother:    Sennholt      Christina                1805 b. Warsaw\n"
     )
-    result = extract_relatives(doc, "Adam", "Falk", _URL)
-    christina = next(pf for pf in result.person_facts if pf.raw_name == "Christina Woltdammmann")
-    konrath = next(pf for pf in result.person_facts if pf.raw_name == "Konrath Woltdammmann")
-    assert christina.birth_year == "1803" and christina.birth_place == "b. Warsaw"
-    assert konrath.birth_year == "10 Mar 1800" and konrath.birth_place == "M. Neustadt"
+    result = extract_relatives(doc, "Adam", "Ahrensfeld", _URL)
+    christina = next(pf for pf in result.person_facts if pf.raw_name == "Christina Sennholt")
+    konrath = next(pf for pf in result.person_facts if pf.raw_name == "Konrath Sennholt")
+    assert christina.birth_year == "1805" and christina.birth_place == "b. Warsaw"
+    assert konrath.birth_year == "10 Mar 1802" and konrath.birth_place == "M. Neustadt"
 
 
 def test_extract_relatives_reads_a_columnar_register_document():
@@ -442,19 +442,19 @@ def test_extract_relatives_reads_a_columnar_register_document():
     # they are the bulk of what the crawl fetches. extract_relatives has
     # to reach them too, or they stay invisible to the crawl.
     doc = (
-        "Neu Arcis Birth Records, 1900-1920 (R. Farndkuhle)\n"
+        "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
         "\n"
-        "Last, First                   Date   Year Place         Father          Mother               Film/It   Pge\n"
-        "Kessler, Lydia               20 Oct 1902 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
-        "Kessler, Magdalene           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
-        "Kessler, Pauline             25 Oct 1907 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
-        "Hirsch, Jakob                 28 Dec 1859 Neu Arcis     Johann Georg    Brenner, Eva         1766532/1 109\n"
-        "Abermann, Jakob                7 May 1833 Neu Arcis     Jakob           Ahlgrund, Justine        1766532/1 8\n"
-        "Mueller, Christiana              23 Jun 1879 Neu Arcis     Peter                                1766533/1 14\n"
+        "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge\n"
+        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+        "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109\n"
+        "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8\n"
+        "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
     )
-    result = extract_relatives(doc, "Magdalene", "Kessler", _URL)
-    magdalene = next(pf for pf in result.person_facts if pf.raw_name == "Magdalene Kessler")
-    assert magdalene.birth_year == "18 Jan 1906"
+    result = extract_relatives(doc, "Magdalene", "Steinmark", _URL)
+    magdalene = next(pf for pf in result.person_facts if pf.raw_name == "Magdalene Steinmark")
+    assert magdalene.birth_year == "18 Jan 1908"
     assert magdalene.birth_place == "Neu Arcis"
-    parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Kessler"}
-    assert parents == {"Sterbweiderich Kessler", "Christiana Mueller"}
+    parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Steinmark"}
+    assert parents == {"Sterbweiderich Steinmark", "Christiana Quellenfeld"}

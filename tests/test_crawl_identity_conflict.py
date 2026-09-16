@@ -4,7 +4,7 @@ unrelated family sheets (not the same-sheet collision covered by
 identity_suffix at parse time), should be kept as distinct Person nodes
 instead of one blended into both families.
 
-Modeled on a real bug: two different "Katharina Zimmer"s (a grandmother
+Modeled on a real bug: two different "Katharina Kienholz"s (a grandmother
 in one family, an unrelated wife in another) were merged into one
 Person that ended up structurally part of both families at once."""
 

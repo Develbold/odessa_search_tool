@@ -30,7 +30,7 @@ def _evidence() -> Evidence:
 
 def _session(max_requests: int = 100) -> PoliteSession:
     config = CrawlConfig(
-        given_name="Lydia", surname="Kessler",
+        given_name="Lydia", surname="Steinmark",
         max_requests=max_requests, contact="test@example.invalid",
     )
     return PoliteSession(config, logging.getLogger("test_tui"))
@@ -40,8 +40,8 @@ def _state(**overrides) -> CrawlState:
     """A crawl caught mid-run: Lydia at the root with one linked
     daughter, plus an unrelated same-named person with no edge back."""
     graph = PersonGraph()
-    root = graph.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
-    daughter = graph.get_or_create_person("Magdalena", "Kessler", VARIANTS, 1)
+    root = graph.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
+    daughter = graph.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 1)
     graph.add_relationship(Relationship("parent-child", root.id, daughter.id, 0.8, _evidence()))
     graph.get_or_create_person("Otto", "Weber", VARIANTS, 1)  # never linked back
     graph.set_generation_root(root.id)
@@ -54,9 +54,9 @@ def _state(**overrides) -> CrawlState:
         session=_session(),
         graph=graph,
         root_id=root.id,
-        queue=deque([("Johannes", "Kessler", 3), ("Rosina", "Weber", 4)]),
-        visited={("lydia", "Kessler")},
-        current=("Magdalena", "Kessler", 3),
+        queue=deque([("Johannes", "Steinmark", 3), ("Rosina", "Ehrenhold", 4)]),
+        visited={("lydia", "steinmark")},
+        current=("Magdalena", "Steinmark", 3),
     )
     for name, value in overrides.items():
         setattr(state, name, value)
@@ -72,33 +72,33 @@ def test_upcoming_skips_people_already_searched():
     # discarded the moment they come up. Showing them would promise a
     # search that never happens.
     state = _state(
-        queue=deque([("Lydia", "Kessler", 1), ("Johannes", "Kessler", 3)]),
-        visited={("lydia", "Kessler")},
+        queue=deque([("Lydia", "Steinmark", 1), ("Johannes", "Steinmark", 3)]),
+        visited={("lydia", "steinmark")},
     )
-    assert state.upcoming() == [("Johannes", "Kessler", 3)]
+    assert state.upcoming() == [("Johannes", "Steinmark", 3)]
 
 
 def test_upcoming_skips_duplicate_queue_entries():
     state = _state(
-        queue=deque([("Johannes", "Kessler", 3), ("Johannes", "Kessler", 4)]),
+        queue=deque([("Johannes", "Steinmark", 3), ("Johannes", "Steinmark", 4)]),
         visited=set(),
     )
-    assert state.upcoming() == [("Johannes", "Kessler", 3)]
+    assert state.upcoming() == [("Johannes", "Steinmark", 3)]
 
 
 def test_upcoming_resolves_names_through_the_variant_table():
     # "Magdalene" and "Magdalena" are one person to the crawl, so a queued
     # "Magdalene" after "Magdalena" was searched Mueller be skipped on pop.
     state = _state(
-        queue=deque([("Magdalene", "Kessler", 2)]),
-        visited={("magdalena", "Kessler")},
+        queue=deque([("Magdalene", "Steinmark", 2)]),
+        visited={("magdalena", "steinmark")},
     )
     assert state.upcoming() == []
 
 
 def test_upcoming_returns_at_most_the_requested_count():
     state = _state(
-        queue=deque([(f"Person{i}", "Kessler", 3) for i in range(20)]),
+        queue=deque([(f"Person{i}", "Steinmark", 3) for i in range(20)]),
         visited=set(),
     )
     assert len(state.upcoming(5)) == 5
@@ -107,12 +107,12 @@ def test_upcoming_returns_at_most_the_requested_count():
 def test_queue_by_depth_counts_only_people_still_to_be_searched():
     state = _state(
         queue=deque([
-            ("Lydia", "Kessler", 1),      # already searched
-            ("Johannes", "Kessler", 3),
-            ("Rosina", "Weber", 4),
-            ("Gottlieb", "Roth", 4),
+            ("Lydia", "Steinmark", 1),      # already searched
+            ("Johannes", "Steinmark", 3),
+            ("Rosina", "Ehrenhold", 4),
+            ("Gottlieb", "Winteraue", 4),
         ]),
-        visited={("lydia", "Kessler")},
+        visited={("lydia", "steinmark")},
     )
     assert state.queue_by_depth() == [(3, 1), (4, 2)]
     assert state.pending_count() == 3
@@ -130,7 +130,7 @@ def test_counts_separate_relatives_from_everyone_found():
 
 def test_render_shows_the_current_person_and_depth():
     out = render(_state())
-    assert "Magdalena Kessler" in out
+    assert "Magdalena Steinmark" in out
     assert "depth 3 / 5" in out
 
 
@@ -158,7 +158,7 @@ def test_render_marks_a_run_that_has_gone_over_budget():
 def test_render_shows_found_and_relative_counts():
     out = render(_state())
     assert "3 people" in out
-    assert "2 relatives of Lydia Kessler" in out
+    assert "2 relatives of Lydia Steinmark" in out
 
 
 def test_render_shows_the_search_phase_with_a_bar():
@@ -182,7 +182,7 @@ def _bar_line(rendered: str) -> str:
 
 def test_render_shows_the_pending_queue_by_depth():
     out = render(_state(
-        queue=deque([("Johannes", "Kessler", 3), ("Rosina", "Weber", 4)]),
+        queue=deque([("Johannes", "Steinmark", 3), ("Rosina", "Ehrenhold", 4)]),
         visited=set(),
     ))
     assert "2 waiting" in out
@@ -192,8 +192,8 @@ def test_render_shows_the_pending_queue_by_depth():
 
 def test_render_names_the_next_people_in_the_queue():
     out = render(_state())
-    assert "Johannes Kessler" in out
-    assert "Rosina Weber" in out
+    assert "Johannes Steinmark" in out
+    assert "Rosina Ehrenhold" in out
 
 
 def test_render_handles_an_empty_queue():
@@ -209,7 +209,7 @@ def test_render_before_the_crawl_has_started():
 
 
 def test_render_never_exceeds_the_given_width():
-    state = _state(current=("Maximiliana-Wilhelmina" * 6, "Kessler-Weber" * 6, 3))
+    state = _state(current=("Maximiliana-Wilhelmina" * 6, "Steinmark-Ehrenhold" * 6, 3))
     state.log_lines.append("x" * 400)
     for line in render(state, width=60).splitlines():
         assert len(line) <= 60

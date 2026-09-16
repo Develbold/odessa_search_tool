@@ -19,10 +19,10 @@ _JAKOB_DOC_URL = "https://example.invalid/jakob.txt"
 # Real source pattern (bipart3.txt): a flat census-index list where
 # "Karl" (b. 1859) is son of an elder "Jakob", and years later that same
 # elder Jakob's own grandson is *also* named "Jakob" (b. 1889) and is
-# son of Karl -- two distinct real "Jakob Rehberg"s, collapsed into
+# son of Karl -- two distinct real "Jakob Tannberg"s, collapsed into
 # one Person by the tool's name-only matching.
-_KARL_TEXT = "Karl Rehberg, born 1859, son of Jakob Rehberg."
-_JAKOB_TEXT = "Jakob Rehberg, born 1889, son of Karl Rehberg."
+_KARL_TEXT = "Karl Tannberg, born 1861, son of Jakob Tannberg."
+_JAKOB_TEXT = "Jakob Tannberg, born 1891, son of Karl Tannberg."
 
 
 def test_run_crawl_rejects_parent_child_edge_that_would_create_a_cycle(monkeypatch):
@@ -30,9 +30,9 @@ def test_run_crawl_rejects_parent_child_edge_that_would_create_a_cycle(monkeypat
         return {}
 
     def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
-        if (given, surname) == ("Karl", "Rehberg"):
+        if (given, surname) == ("Karl", "Tannberg"):
             return [SearchHit(document_url=_KARL_DOC_URL, snippet=_KARL_TEXT)]
-        if (given, surname) == ("Jakob", "Rehberg"):
+        if (given, surname) == ("Jakob", "Tannberg"):
             return [SearchHit(document_url=_JAKOB_DOC_URL, snippet=_JAKOB_TEXT)]
         return []
 
@@ -45,7 +45,7 @@ def test_run_crawl_rejects_parent_child_edge_that_would_create_a_cycle(monkeypat
 
     config = CrawlConfig(
         given_name="Karl",
-        surname="Rehberg",
+        surname="Tannberg",
         max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",

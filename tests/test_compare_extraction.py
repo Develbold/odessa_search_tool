@@ -19,22 +19,22 @@ from scripts import compare_extraction as cx
 # Reused from tests/test_crawl_document_reuse.py -- a Koblenz family-sheet
 # document, synthetic.
 _FAMILY_SHEET_DOC = (
-    "husband:   Falk          Johann            24 Feb 1896 Leipzig\n"
-    "wife:      Kessler        Magdalena         25 Dec 1892 Sterbweideenstal\n"
-    "father:    Falk          Adam               7 Dec 1868 Leipzig\n"
-    "mother:    Klein       Maria              8 Jun 1873 Kulm\n"
+    "husband:   Ahrensfeld          Johann            24 Feb 1898 Leipzig\n"
+    "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+    "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
+    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
 )
 
 # Reused from tests/test_registers.py -- a REG-FM register document, synthetic.
 _REGISTER_DOC = (
-    "Neu Arcis Birth Records, 1900-1920 (R. Farndkuhle)\n\n"
+    "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n\n"
     "Last, First                   Date   Year Place         Father          Mother               Film/It   Pge\n"
-    "Kessler, Lydia               20 Oct 1902 Neu Arcis     Sterbweiderich       Mueller, Christiana     1766533/1 14\n"
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis    Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
 )
 
 _URL_FAMILY_SHEET = "https://example.invalid/collections/leipzig.txt"
 _URL_REGISTER = "https://example.invalid/collections/arcis.txt"
-_URL_SEARCH_PAGE = "https://example.invalid/search?q=Falk"  # not a document
+_URL_SEARCH_PAGE = "https://example.invalid/search?q=ahrensfeld"  # not a document
 
 
 def _write_cache_entry(cache_dir: Path, name: str, *, url: str, text: str) -> None:
@@ -59,7 +59,7 @@ def test_writes_one_line_per_subject_document_pair_and_exits_zero(tmp_path):
     _write_cache_entry(cache_dir, "c", url=_URL_SEARCH_PAGE, text="<html>no hits</html>")
 
     subjects_path = tmp_path / "subjects.txt"
-    _write_subjects(subjects_path, ["# a comment", "", "Johann Falk", "Magdalene Kessler"])
+    _write_subjects(subjects_path, ["# a comment", "", "Johann Ahrensfeld", "Magdalene Steinmark"])
 
     out_path = tmp_path / "out.jsonl"
     rc = cx.main([
@@ -77,7 +77,7 @@ def test_two_runs_produce_byte_identical_output(tmp_path):
     cache_dir = tmp_path / "cache"
     _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
     subjects_path = tmp_path / "subjects.txt"
-    _write_subjects(subjects_path, ["Johann Falk"])
+    _write_subjects(subjects_path, ["Johann Ahrensfeld"])
 
     out1, out2 = tmp_path / "out1.jsonl", tmp_path / "out2.jsonl"
 
@@ -100,7 +100,7 @@ def test_output_lines_are_sorted_by_subject_then_url_regardless_of_creation_orde
     _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
     subjects_path = tmp_path / "subjects.txt"
     # Created in the opposite order from sorted subject order.
-    _write_subjects(subjects_path, ["Magdalene Kessler", "Johann Falk"])
+    _write_subjects(subjects_path, ["Magdalene Steinmark", "Johann Ahrensfeld"])
 
     out_path = tmp_path / "out.jsonl"
     rc = cx.main([
@@ -119,7 +119,7 @@ def test_no_matching_documents_exits_nonzero_and_names_both_counts(tmp_path, cap
     cache_dir = tmp_path / "cache"
     _write_cache_entry(cache_dir, "a", url=_URL_SEARCH_PAGE, text="<html>no hits</html>")
     subjects_path = tmp_path / "subjects.txt"
-    _write_subjects(subjects_path, ["Johann Falk"])
+    _write_subjects(subjects_path, ["Johann Ahrensfeld"])
 
     out_path = tmp_path / "out.jsonl"
     rc = cx.main([
@@ -139,7 +139,7 @@ def test_out_path_inside_repo_is_refused_and_writes_nothing(tmp_path):
     cache_dir = tmp_path / "cache"
     _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
     subjects_path = tmp_path / "subjects.txt"
-    _write_subjects(subjects_path, ["Johann Falk"])
+    _write_subjects(subjects_path, ["Johann Ahrensfeld"])
 
     repo_root = Path(__file__).resolve().parents[1]
     forbidden_out = repo_root / "tests" / "_compare_extraction_must_not_be_written.jsonl"
@@ -160,7 +160,7 @@ def test_report_path_inside_repo_is_refused_and_writes_nothing(tmp_path):
     cache_dir = tmp_path / "cache"
     _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
     subjects_path = tmp_path / "subjects.txt"
-    _write_subjects(subjects_path, ["Johann Falk"])
+    _write_subjects(subjects_path, ["Johann Ahrensfeld"])
 
     out_path = tmp_path / "out.jsonl"
     repo_root = Path(__file__).resolve().parents[1]
@@ -250,7 +250,7 @@ def test_out_file_is_byte_identical_with_and_without_report(tmp_path, capsys):
     cache_dir = tmp_path / "cache"
     _write_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
     subjects_path = tmp_path / "subjects.txt"
-    _write_subjects(subjects_path, ["Johann Falk"])
+    _write_subjects(subjects_path, ["Johann Ahrensfeld"])
 
     out_with_report = tmp_path / "with_report.jsonl"
     report_path = tmp_path / "report.txt"

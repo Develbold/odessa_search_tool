@@ -36,7 +36,7 @@ def _rel(rel_type: str, person_a: str, person_b: str) -> Relationship:
 def _graph_with_root() -> tuple[PersonGraph, object, object]:
     graph = PersonGraph()
     table = load_variant_table()
-    root = graph.get_or_create_person("Lydia", "Kessler", table, 0)
+    root = graph.get_or_create_person("Lydia", "Steinmark", table, 0)
     graph.set_generation_root(root.id)
     return graph, table, root
 
@@ -48,8 +48,8 @@ def test_root_is_generation_zero():
 
 def test_parent_is_one_generation_up_and_child_one_down():
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Jakob", "Kessler", table, 1)
-    child = graph.get_or_create_person("Otto", "Rehberg", table, 1)
+    father = graph.get_or_create_person("Jakob", "Steinmark", table, 1)
+    child = graph.get_or_create_person("Otto", "Tannberg", table, 1)
 
     graph.add_relationship(_rel("parent-child", father.id, root.id))
     graph.add_relationship(_rel("parent-child", root.id, child.id))
@@ -60,8 +60,8 @@ def test_parent_is_one_generation_up_and_child_one_down():
 
 def test_spouse_and_sibling_stay_in_the_same_generation():
     graph, table, root = _graph_with_root()
-    husband = graph.get_or_create_person("Gottlieb", "Rehberg", table, 1)
-    sister = graph.get_or_create_person("Martha", "Kessler", table, 1)
+    husband = graph.get_or_create_person("Gottlieb", "Tannberg", table, 1)
+    sister = graph.get_or_create_person("Martha", "Steinmark", table, 1)
 
     graph.add_relationship(_rel("spouse", root.id, husband.id))
     graph.add_relationship(_rel("sibling", root.id, sister.id))
@@ -75,10 +75,10 @@ def test_generation_accumulates_across_a_chain_of_marriages():
     walking husband -> his sister -> her husband never leaves generation
     0, however many hops it takes."""
     graph, table, root = _graph_with_root()
-    husband = graph.get_or_create_person("Gottlieb", "Rehberg", table, 1)
-    his_sister = graph.get_or_create_person("Rosina", "Rehberg", table, 2)
-    her_husband = graph.get_or_create_person("Heinrich", "Ahllohe", table, 3)
-    his_father = graph.get_or_create_person("Adam", "Ahllohe", table, 4)
+    husband = graph.get_or_create_person("Gottlieb", "Tannberg", table, 1)
+    his_sister = graph.get_or_create_person("Rosina", "Tannberg", table, 2)
+    her_husband = graph.get_or_create_person("Heinrich", "Sternhagen", table, 3)
+    his_father = graph.get_or_create_person("Adam", "Sternhagen", table, 4)
 
     graph.add_relationship(_rel("spouse", root.id, husband.id))
     graph.add_relationship(_rel("sibling", husband.id, his_sister.id))
@@ -93,8 +93,8 @@ def test_generation_propagates_backwards_when_the_child_is_known_first():
     """An edge can arrive with only its *child* end placed -- a
     grandparent row read after the child it belongs to."""
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Jakob", "Kessler", table, 1)
-    grandfather = graph.get_or_create_person("Michael", "Kessler", table, 2)
+    father = graph.get_or_create_person("Jakob", "Steinmark", table, 1)
+    grandfather = graph.get_or_create_person("Michael", "Steinmark", table, 2)
 
     graph.add_relationship(_rel("parent-child", grandfather.id, father.id))
     assert graph.generation(grandfather.id) is None, "not yet reachable from the root"
@@ -107,7 +107,7 @@ def test_generation_propagates_backwards_when_the_child_is_known_first():
 
 def test_generation_is_unknown_for_an_unconnected_person():
     graph, table, _root = _graph_with_root()
-    stranger = graph.get_or_create_person("Daniel", "Falk", table, 1)
+    stranger = graph.get_or_create_person("Daniel", "Ahrensfeld", table, 1)
     assert graph.generation(stranger.id) is None
 
 
@@ -118,12 +118,12 @@ def test_count_relatives_bounds_ancestors_but_not_descendants():
     people = [root]
     # Four generations up, four down.
     for step in range(1, 5):
-        up = graph.get_or_create_person(f"Up{step}", "Kessler", table, step)
+        up = graph.get_or_create_person(f"Up{step}", "Steinmark", table, step)
         graph.add_relationship(_rel("parent-child", up.id, people[-1].id))
         people.append(up)
     down_from = root
     for step in range(1, 5):
-        down = graph.get_or_create_person(f"Down{step}", "Rehberg", table, step)
+        down = graph.get_or_create_person(f"Down{step}", "Tannberg", table, step)
         graph.add_relationship(_rel("parent-child", down_from.id, down.id))
         down_from = down
 
@@ -135,8 +135,8 @@ def test_count_relatives_bounds_ancestors_but_not_descendants():
 
 def test_count_relatives_excludes_people_never_linked_to_the_root():
     graph, table, root = _graph_with_root()
-    husband = graph.get_or_create_person("Gottlieb", "Rehberg", table, 1)
+    husband = graph.get_or_create_person("Gottlieb", "Tannberg", table, 1)
     graph.add_relationship(_rel("spouse", root.id, husband.id))
-    graph.get_or_create_person("Daniel", "Falk", table, 1)  # same-named stranger
+    graph.get_or_create_person("Daniel", "Ahrensfeld", table, 1)  # same-named stranger
 
     assert graph.count_relatives(max_generations=5) == 2

@@ -61,29 +61,29 @@ def test_get_or_create_person_identity_suffix_dedups_with_itself():
 
 def test_resolve_identity_suffix_none_for_first_mention():
     g = PersonGraph()
-    assert g.resolve_identity_suffix("Katharina", "Zimmer", VARIANTS, "22 Sep 1878", "Neusatz") is None
+    assert g.resolve_identity_suffix("Katharina", "Kienholz", VARIANTS, "22 Sep 1880", "Neusatz") is None
 
 
 def test_resolve_identity_suffix_none_when_no_conflict():
     g = PersonGraph()
-    p = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1878", birth_place="Neusatz")
-    assert g.resolve_identity_suffix("Katharina", "Zimmer", VARIANTS, "22 Sep 1878", "Neusatz") is None
+    p = g.get_or_create_person("Katharina", "Kienholz", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1880", birth_place="Neusatz")
+    assert g.resolve_identity_suffix("Katharina", "Kienholz", VARIANTS, "22 Sep 1880", "Neusatz") is None
 
 
 def test_resolve_identity_suffix_real_world_katharina_zimmer_case():
-    # Real bug: two different "Katharina Zimmer"s (born 1866 in Sarata,
-    # and 1878 in Neusatz -- only 12y apart, under the year-gap
+    # Real bug: two different "Katharina Kienholz"s (born 1868 in Sarata,
+    # and 1880 in Neusatz -- only 12y apart, under the year-gap
     # threshold) got merged into one Person, which then structurally
     # belonged to two unrelated families at once.
     g = PersonGraph()
-    Vennsiek_wife = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 0)
-    g.merge_person_attrs(Vennsiek_wife.id, birth_year="12 Apr 1866", birth_place="Sarata")
+    Vennsiek_wife = g.get_or_create_person("Katharina", "Kienholz", VARIANTS, 0)
+    g.merge_person_attrs(Vennsiek_wife.id, birth_year="12 Apr 1868", birth_place="Sarata")
 
-    suffix = g.resolve_identity_suffix("Katharina", "Zimmer", VARIANTS, "22 Sep 1878", "Neusatz")
+    suffix = g.resolve_identity_suffix("Katharina", "Kienholz", VARIANTS, "22 Sep 1880", "Neusatz")
     assert suffix is not None
-    Siedstift_mother = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 1, identity_suffix=suffix)
-    g.merge_person_attrs(Siedstift_mother.id, birth_year="22 Sep 1878", birth_place="Neusatz")
+    Siedstift_mother = g.get_or_create_person("Katharina", "Kienholz", VARIANTS, 1, identity_suffix=suffix)
+    g.merge_person_attrs(Siedstift_mother.id, birth_year="22 Sep 1880", birth_place="Neusatz")
 
     assert Vennsiek_wife.id != Siedstift_mother.id
     assert Vennsiek_wife.birth_place == "Sarata"
@@ -93,9 +93,9 @@ def test_resolve_identity_suffix_real_world_katharina_zimmer_case():
 
 def test_resolve_child_identity_suffix_for_parent_conflict_none_for_first_mention():
     g = PersonGraph()
-    parent = g.get_or_create_person("Gottlieb", "Rehberg", VARIANTS, 0)
+    parent = g.get_or_create_person("Gottlieb", "Tannberg", VARIANTS, 0)
     assert g.resolve_child_identity_suffix_for_parent_conflict(
-        "Adele", "Rehberg", VARIANTS, parent.id, "15 Oct 1932", "Sterbweideenstal"
+        "Adele", "Tannberg", VARIANTS, parent.id, "15 Oct 1934", "Sterbweideenstal"
     ) is None
 
 
@@ -104,16 +104,16 @@ def test_resolve_child_identity_suffix_for_parent_conflict_none_with_fewer_than_
     # just completing the same child's record from a second source, not
     # evidence of a different, same-named child.
     g = PersonGraph()
-    child = g.get_or_create_person("Adele", "Rehberg", VARIANTS, 0)
-    g.merge_person_attrs(child.id, birth_year="15 Oct 1932", birth_place="Sterbweideenstal")
-    existing_parent = g.get_or_create_person("Gottlieb", "Rehberg", VARIANTS, 0)
+    child = g.get_or_create_person("Adele", "Tannberg", VARIANTS, 0)
+    g.merge_person_attrs(child.id, birth_year="15 Oct 1934", birth_place="Sterbweideenstal")
+    existing_parent = g.get_or_create_person("Gottlieb", "Tannberg", VARIANTS, 0)
     g.add_relationship(Relationship(
         type="parent-child", person_a=existing_parent.id, person_b=child.id,
         confidence=0.85, evidence=_evidence(),
     ))
-    new_parent = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    new_parent = g.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
     assert g.resolve_child_identity_suffix_for_parent_conflict(
-        "Adele", "Rehberg", VARIANTS, new_parent.id, "15 Oct 1932", "Sterbweideenstal"
+        "Adele", "Tannberg", VARIANTS, new_parent.id, "15 Oct 1934", "Sterbweideenstal"
     ) is None
 
 
@@ -138,26 +138,26 @@ def test_resolve_child_identity_suffix_for_parent_conflict_none_when_vital_data_
 
 
 def test_resolve_child_identity_suffix_for_parent_conflict_real_world_adele_Siedstift_case():
-    # Real bug: Gottlieb Rehberg & Lydia Kessler's daughter Adele
-    # (b. 15 Oct 1932) absorbed Bernhard Rehberg & Rosina Fischer's
-    # unrelated daughter, also named Adele Rehberg (b. 24 Sep 1934) --
+    # Real bug: Gottlieb Tannberg & Lydia Steinmark's daughter Adele
+    # (b. 15 Oct 1934) absorbed Bernhard Tannberg & Rosina Ahornbeck's
+    # unrelated daughter, also named Adele Tannberg (b. 24 Sep 1936) --
     # only 2 years apart, well under resolve_identity_suffix's 18-year
     # gap tolerance -- discarding Bernhard's Adele with no trace.
     g = PersonGraph()
-    child = g.get_or_create_person("Adele", "Rehberg", VARIANTS, 0)
-    g.merge_person_attrs(child.id, birth_year="15 Oct 1932", birth_place="Sterbweideenstal")
-    for name, surname in (("Gottlieb", "Rehberg"), ("Lydia", "Kessler")):
+    child = g.get_or_create_person("Adele", "Tannberg", VARIANTS, 0)
+    g.merge_person_attrs(child.id, birth_year="15 Oct 1934", birth_place="Sterbweideenstal")
+    for name, surname in (("Gottlieb", "Tannberg"), ("Lydia", "Steinmark")):
         p = g.get_or_create_person(name, surname, VARIANTS, 0)
         g.add_relationship(Relationship(
             type="parent-child", person_a=p.id, person_b=child.id, confidence=0.85, evidence=_evidence(),
         ))
-    bernhard = g.get_or_create_person("Bernhard", "Rehberg", VARIANTS, 0)
+    bernhard = g.get_or_create_person("Bernhard", "Tannberg", VARIANTS, 0)
 
     suffix = g.resolve_child_identity_suffix_for_parent_conflict(
-        "Adele", "Rehberg", VARIANTS, bernhard.id, "24 Sep 1934", None,
+        "Adele", "Tannberg", VARIANTS, bernhard.id, "24 Sep 1936", None,
     )
     assert suffix is not None
-    bernhards_adele = g.get_or_create_person("Adele", "Rehberg", VARIANTS, 1, identity_suffix=suffix)
+    bernhards_adele = g.get_or_create_person("Adele", "Tannberg", VARIANTS, 1, identity_suffix=suffix)
     assert bernhards_adele.id != child.id
 
 
@@ -197,10 +197,10 @@ def test_get_or_create_person_no_suffix_still_dedups_as_before():
 
 def test_merge_person_attrs_flags_far_apart_conflicting_birth_years():
     g = PersonGraph()
-    p = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1845")
-    g.merge_person_attrs(p.id, birth_year="1889")  # 44y apart -- way over one generation
-    assert p.birth_year == "1845"  # first value still wins, unchanged behavior
+    p = g.get_or_create_person("Jakob", "Tannberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1847")
+    g.merge_person_attrs(p.id, birth_year="1891")  # 44y apart -- way over one generation
+    assert p.birth_year == "1847"  # first value still wins, unchanged behavior
     assert any("conflicting birth year" in note for note in p.notes)
 
 
@@ -213,14 +213,14 @@ def test_merge_person_attrs_does_not_flag_close_conflicting_birth_years():
 
 
 def test_merge_person_attrs_flags_conflicting_birth_place_regardless_of_year_gap():
-    # Real-world case: two different "Katharina Zimmer"s merged into one
+    # Real-world case: two different "Katharina Kienholz"s merged into one
     # Person, birth years only 12y apart (under the year-gap threshold,
     # so that check alone stays silent) but with clearly different
     # birthplaces -- place conflicts are flagged at any difference.
     g = PersonGraph()
-    p = g.get_or_create_person("Katharina", "Zimmer", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1866", birth_place="Sarata")
-    g.merge_person_attrs(p.id, birth_year="1878", birth_place="Neusatz")
+    p = g.get_or_create_person("Katharina", "Kienholz", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1868", birth_place="Sarata")
+    g.merge_person_attrs(p.id, birth_year="1880", birth_place="Neusatz")
     assert any("conflicting birth place" in note for note in p.notes)
     assert not any("conflicting birth year" in note for note in p.notes)
 
@@ -238,7 +238,7 @@ def test_merge_person_attrs_does_not_flag_a_curated_place_spelling_variant():
     # and "Arcis" (register house style) are one village, so seeing both
     # is not evidence of two same-named women.
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
     g.merge_person_attrs(p.id, birth_place="Neu Arzis")
     g.merge_person_attrs(p.id, birth_place="Neu Arcis")
     assert not any("conflicting" in note for note in p.notes)
@@ -249,7 +249,7 @@ def test_merge_person_attrs_notes_which_place_spellings_were_merged():
     # curated list, and only the first spelling survives in the export --
     # so the discarded one has to stay visible to a human reviewer.
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
     g.merge_person_attrs(p.id, birth_place="Neu Arzis")
     g.merge_person_attrs(p.id, birth_place="Neu Arcis")
     assert p.birth_place == "Neu Arzis"
@@ -270,63 +270,63 @@ def test_merge_person_attrs_does_not_note_a_pure_whitespace_place_difference():
 
 def test_subject_visit_conflict_ignores_a_place_spelling_variant():
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1 Jan 1906", birth_place="Neu Arzis")
-    assert g.subject_visit_conflict(p.id, "18 Jan 1906", "Neu Arcis") is None
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1908", birth_place="Neu Arzis")
+    assert g.subject_visit_conflict(p.id, "18 Jan 1910", "Neu Arcis") is None
 
 
 def test_a_place_spelling_variant_does_not_split_the_person():
     # The bug the place groups exist for: the register could not corroborate the
     # Koblenz date because the spelling difference alone forced a split.
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1 Jan 1906", birth_place="Neu Arzis")
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1908", birth_place="Neu Arzis")
     assert g.resolve_identity_suffix(
-        "Magdalena", "Kessler", VARIANTS, "18 Jan 1906", "Neu Arcis"
+        "Magdalena", "Steinmark", VARIANTS, "18 Jan 1910", "Neu Arcis"
     ) is None
 
 
 def test_merge_person_attrs_flags_two_sources_disagreeing_on_the_day():
-    # Real case from the Kessler crawl: Sterbweideent.txt records the same
-    # woman twice -- as a child on her father's sheet ("1 Jan 1906") and
-    # as the wife on her husband's sheet ("18 Jan 1908"). The year gap is
+    # Real case from the Steinmark crawl: Sterbweideent.txt records the same
+    # woman twice -- as a child on her father's sheet ("1 Jan 1908") and
+    # as the wife on her husband's sheet ("18 Jan 1910"). The year gap is
     # inside the typo/drift tolerance, so the year-only conflict check
     # stays silent and the second date used to vanish without a trace.
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1 Jan 1906")
-    g.merge_person_attrs(p.id, birth_year="18 Jan 1908")
-    assert p.birth_year == "1 Jan 1906"  # first value still wins
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1908")
+    g.merge_person_attrs(p.id, birth_year="18 Jan 1910")
+    assert p.birth_year == "1 Jan 1908"  # first value still wins
     note = next(n for n in p.notes if "disagree" in n)
-    assert "1 Jan 1906" in note and "18 Jan 1908" in note
+    assert "1 Jan 1908" in note and "18 Jan 1910" in note
 
 
 def test_merge_person_attrs_flags_a_day_disagreement_within_one_year():
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
     g.merge_person_attrs(p.id, birth_year="1 Jan 1906")
-    g.merge_person_attrs(p.id, birth_year="18 Jan 1906")
+    g.merge_person_attrs(p.id, birth_year="18 Jan 1910")
     assert any("disagree" in n for n in p.notes)
 
 
 def test_merge_person_attrs_upgrades_to_the_more_precise_date():
-    # "1902" and "20 Oct 1902" don't contradict each other -- one source
+    # "1902" and "20 Oct 1904" don't contradict each other -- one source
     # simply carried less detail. Keeping the vaguer value just because
     # it happened to arrive first loses real information.
     g = PersonGraph()
     p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1902")
-    g.merge_person_attrs(p.id, birth_year="20 Oct 1902")
-    assert p.birth_year == "20 Oct 1902"
+    g.merge_person_attrs(p.id, birth_year="1904")
+    g.merge_person_attrs(p.id, birth_year="20 Oct 1904")
+    assert p.birth_year == "20 Oct 1904"
     assert not any("disagree" in n for n in p.notes)
 
 
 def test_merge_person_attrs_keeps_the_precise_date_when_the_vaguer_one_is_second():
     g = PersonGraph()
     p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="20 Oct 1902")
-    g.merge_person_attrs(p.id, birth_year="1902")
-    assert p.birth_year == "20 Oct 1902"
+    g.merge_person_attrs(p.id, birth_year="20 Oct 1904")
+    g.merge_person_attrs(p.id, birth_year="1904")
+    assert p.birth_year == "20 Oct 1904"
     assert not any("disagree" in n for n in p.notes)
 
 
@@ -335,18 +335,18 @@ def test_a_day_level_disagreement_does_not_split_the_person():
     # identity split. Two sheets disagreeing by 17 days about one woman
     # are a transcription discrepancy, not evidence of two women.
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1 Jan 1906", birth_place="Neu Arzis")
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Jan 1908", birth_place="Neu Arzis")
     assert g.resolve_identity_suffix(
-        "Magdalena", "Kessler", VARIANTS, "18 Jan 1908", "Neu Arzis"
+        "Magdalena", "Steinmark", VARIANTS, "18 Jan 1910", "Neu Arzis"
     ) is None
-    assert g.subject_visit_conflict(p.id, "18 Jan 1908", "Neu Arzis") is None
+    assert g.subject_visit_conflict(p.id, "18 Jan 1910", "Neu Arzis") is None
 
 
 def test_would_create_cycle_detects_direct_cycle():
     g = PersonGraph()
-    a = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)
-    b = g.get_or_create_person("Karl", "Rehberg", VARIANTS, 1)
+    a = g.get_or_create_person("Jakob", "Tannberg", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Tannberg", VARIANTS, 1)
     g.add_relationship(Relationship("parent-child", a.id, b.id, 0.7, _evidence("u1")))
     assert g.would_create_cycle(b.id, a.id) is True  # b as parent of a would cycle back
 
@@ -472,8 +472,8 @@ def test_check_structural_integrity_rejects_a_third_distinct_parent():
 
 def test_check_structural_integrity_rejects_a_cycle():
     g = PersonGraph()
-    a = g.get_or_create_person("Jakob", "Rehberg", VARIANTS, 0)
-    b = g.get_or_create_person("Karl", "Rehberg", VARIANTS, 1)
+    a = g.get_or_create_person("Jakob", "Tannberg", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Tannberg", VARIANTS, 1)
     g.add_relationship(Relationship("parent-child", a.id, b.id, 0.7, _evidence("u1")))
     reason = g.check_structural_integrity(b.id, a.id, "parent-child")
     assert reason is not None
@@ -682,13 +682,13 @@ def test_families_sibling_only_relationship_never_becomes_a_family():
 
 def test_connected_people_excludes_a_person_with_no_relationship_edges():
     g = PersonGraph()
-    root = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
-    spouse = g.get_or_create_person("Gottlieb", "Rehberg", VARIANTS, 1)
+    root = g.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
+    spouse = g.get_or_create_person("Gottlieb", "Tannberg", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", root.id, spouse.id, 0.9, _evidence("u1")))
     # a same-named person from an unrelated/rejected document -- created
     # as its own Person node (e.g. via the BFS queue or a conflict check)
     # but never linked to anyone
-    stray = g.get_or_create_person("Elwire", "Ahlbrook", VARIANTS, 2)
+    stray = g.get_or_create_person("Elwire", "Moorfeld", VARIANTS, 2)
 
     linked = g.connected_people(root.id)
     assert linked == {root.id, spouse.id}
@@ -697,10 +697,10 @@ def test_connected_people_excludes_a_person_with_no_relationship_edges():
 
 def test_connected_people_follows_multi_hop_chain_regardless_of_relation_type():
     g = PersonGraph()
-    root = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
-    parent = g.get_or_create_person("Sterbweiderich", "Kessler", VARIANTS, 1)
-    grandparent = g.get_or_create_person("Karl", "Kessler", VARIANTS, 2)
-    sibling = g.get_or_create_person("Emma", "Kessler", VARIANTS, 1)
+    root = g.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
+    parent = g.get_or_create_person("Sterbweiderich", "Steinmark", VARIANTS, 1)
+    grandparent = g.get_or_create_person("Karl", "Steinmark", VARIANTS, 2)
+    sibling = g.get_or_create_person("Emma", "Steinmark", VARIANTS, 1)
     g.add_relationship(Relationship("parent-child", parent.id, root.id, 0.9, _evidence("u1")))
     g.add_relationship(Relationship("parent-child", grandparent.id, parent.id, 0.9, _evidence("u2")))
     g.add_relationship(Relationship("sibling", root.id, sibling.id, 0.9, _evidence("u3")))
@@ -711,5 +711,5 @@ def test_connected_people_follows_multi_hop_chain_regardless_of_relation_type():
 
 def test_connected_people_root_with_no_edges_is_just_itself():
     g = PersonGraph()
-    root = g.get_or_create_person("Lydia", "Kessler", VARIANTS, 0)
+    root = g.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
     assert g.connected_people(root.id) == {root.id}

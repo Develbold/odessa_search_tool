@@ -22,7 +22,7 @@ def _people_rows(graph: PersonGraph, tmp_path):
 
 def test_people_csv_carries_review_notes(tmp_path):
     g = PersonGraph()
-    p = g.get_or_create_person("Magdalena", "Kessler", VARIANTS, 0)
+    p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
     g.merge_person_attrs(p.id, birth_year="1 Jan 1906")
     g.merge_person_attrs(p.id, birth_year="18 Jan 1908")
 

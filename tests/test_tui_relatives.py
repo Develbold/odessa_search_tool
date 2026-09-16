@@ -33,13 +33,13 @@ def _rel(rel_type: str, person_a: str, person_b: str) -> Relationship:
 def _state_with_a_small_family() -> CrawlState:
     graph = PersonGraph()
     table = load_variant_table()
-    root = graph.get_or_create_person("Lydia", "Kessler", table, 0)
+    root = graph.get_or_create_person("Lydia", "Steinmark", table, 0)
     graph.set_generation_root(root.id)
-    husband = graph.get_or_create_person("Gottlieb", "Rehberg", table, 1)
-    father = graph.get_or_create_person("Jakob", "Kessler", table, 1)
+    husband = graph.get_or_create_person("Gottlieb", "Tannberg", table, 1)
+    father = graph.get_or_create_person("Jakob", "Steinmark", table, 1)
     graph.add_relationship(_rel("spouse", root.id, husband.id))
     graph.add_relationship(_rel("parent-child", father.id, root.id))
-    graph.get_or_create_person("Daniel", "Falk", table, 1)  # same-named stranger
+    graph.get_or_create_person("Daniel", "Ahrensfeld", table, 1)  # same-named stranger
 
     return CrawlState(
         root_name=root.display_name(),
@@ -64,11 +64,11 @@ def test_counts_respects_the_generation_cap():
 
 def test_render_labels_the_count_as_relatives():
     line = render(_state_with_a_small_family(), width=100)
-    assert "3 relatives of Lydia Kessler" in line
+    assert "3 relatives of Lydia Steinmark" in line
     assert "linked to" not in line, "the old connected-component wording is gone"
 
 
 def test_render_shows_the_tree_search_depth_denominator():
     state = _state_with_a_small_family()
-    state.current = ("Jakob", "Kessler", 1)
+    state.current = ("Jakob", "Steinmark", 1)
     assert "depth 1 / 10" in render(state, width=100)

@@ -5,8 +5,8 @@ resolves back to whichever is the *default* node when later popped as
 the crawl subject herself -- not necessarily the one the document being
 processed for that visit is actually about.
 
-Modeled on a real bug found reviewing Gramps imports: Gottlieb Vennsiek
-showed a spurious spouse edge to the *wrong* "Katharina Zimmer" because
+Modeled on a real bug found reviewing Gramps imports: Gottlieb Moorheide
+showed a spurious spouse edge to the *wrong* "Katharina Kienholz" because
 relationship candidates built from a document that was actually about a
 different, same-named "Anna Weber" got attached to whichever "Anna
 Weber" node the BFS had already resolved as the crawl subject.

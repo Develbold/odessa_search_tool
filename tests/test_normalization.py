@@ -48,8 +48,8 @@ def test_normalize_name_memo_starts_empty_per_test():
 
 def test_variant_table_merges_known_surname_spellings():
     table = load_variant_table()
-    key1 = person_identity_key("Johann", "Kessler", table)
-    key2 = person_identity_key("Johann", "Freymark", table)
+    key1 = person_identity_key("Johann", "Steinmark", table)
+    key2 = person_identity_key("Johann", "Steynmark", table)
     assert key1 == key2
 
 
@@ -63,7 +63,7 @@ def test_variant_table_merges_known_given_name_spellings():
 def test_variant_table_does_not_merge_unrelated_people():
     table = load_variant_table()
     karl_stumpp = person_identity_key("Karl", "Stumpp", table)
-    karlfreimarkMusterberg = person_identity_key("Karl", "Kessler", table)
+    karlfreimarkMusterberg = person_identity_key("Karl", "Steinmark", table)
     peter_stumpp = person_identity_key("Peter", "Stumpp", table)
     assert karl_stumpp != karlfreimarkMusterberg
     assert karl_stumpp != peter_stumpp

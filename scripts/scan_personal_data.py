@@ -117,6 +117,27 @@ SYNTHETIC_POOL_SURNAMES = frozenset(
         "kessler",
         "vogt",
         "adler",
+        # T03 fixture-replacement pool: each confirmed real test family got a
+        # distinct invented surname (verified zero prior tracked occurrences),
+        # so distinct real families stay distinct in the synthetic fixtures.
+        "steinmark", "steynmark", "steinmarks", "steinmarck",  # the name_variants surname group
+        "bergholz", "quirlbach", "tannberg", "farnwald", "ehrenhold",
+        "dornbrunn", "sennholt", "moosbeck", "farnmoor", "ahrensfeld",
+        "quellenfeld", "ahornbeck", "sommerweide", "kienholz", "winteraue",
+        "sonnenwald", "heidekamp", "sternhagen", "dornfeld", "quellmoor",
+        "achterberg", "ehrenfels", "heidebrunn", "vennbruch", "silberaue",
+        "morgenbach", "sternfeld", "vennhaus", "lichtenfeld", "dornaue",
+        "heidegrund", "sonnenberg", "quendelbach", "kienweide", "dornweide",
+        "achternkamp", "moorheide", "tannenfeld", "moorfeld", "ahlberg",
+        "tannenberg", "tanberg", "tanenberg",  # the Tannberg name_variants group
+        # Pooled synthetic-scenario surnames: constructed test scenarios that
+        # carry no watchlisted identifier (tests/test_invariants.py's INV-01..04
+        # scenarios and the test_crawl_structural/marriage_identity family),
+        # plus the synthetic fixture's compiler surname. ``Falk`` here is the
+        # synthetic-scenario usage only -- the four real identifiers remain
+        # watchlisted bigrams (docs/open_tasks.md D-17 triage call 3).
+        "falk", "voigt", "bergmann", "klein", "sauer", "herzog", "Falk",
+        "reich", "braun", "fischer", "krieger",
     }
 )
 SYNTHETIC_POOL_GIVEN = frozenset(
@@ -138,6 +159,17 @@ SYNTHETIC_POOL_GIVEN = frozenset(
         "christiana",
         "anna",
         "maria",
+        # T03: common given names kept from the replaced real rows (a given
+        # name alone is not an identifier once surnames are synthetic -- D-17
+        # triage call 2) plus the given names of the pooled synthetic scenarios.
+        "adam", "daniel", "johann", "arnold", "christian", "wilhelmine",
+        "rosina", "elisabetha", "magdaline", "otto", "Sterbweiderich", "georg",
+        "peter", "andreas", "michael", "erwin", "alide", "elSterbweidee",
+        "sabine", "pauline", "justine", "karolina", "euphrosina", "august",
+        "catharina", "dorothea", "berta", "eva", "hans", "ludwig", "adolf",
+        "amalie", "sophie", "lina", "marta", "ida", "luise", "gottlieb", "christina", "konrath", "paul",
+        "bernhard", "oskar", "gerhard", "martha", "heinrich", "johanna",
+        "katharina", "emma",
     }
 )
 SYNTHETIC_POOL = SYNTHETIC_POOL_SURNAMES | SYNTHETIC_POOL_GIVEN
@@ -357,7 +389,7 @@ _ROW_WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß-]+")
 # table's own column headers and the synthetic filler rows' placeholder
 # surname/given. Committed and closed under review -- extending this set is a
 # conscious diff, exactly like extending the pool.
-_NON_NAME_WORDS = frozenset({"last", "first", "filler", "person"})
+_NON_NAME_WORDS = frozenset({"last", "first", "filler", "person", "beispiel"})
 
 
 @dataclass(frozen=True)
