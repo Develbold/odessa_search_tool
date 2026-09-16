@@ -273,3 +273,130 @@ Closing this needs a synthetic REG-FM fixture added to
 `tests/test_registers.py`'s `_DOC`), and `extraction_golden.json`
 regenerated against it. Deliberately left for Phase 2 ("Named Invariant
 Guards") rather than fixed here.
+
+## 11. Personal-data census (D-17, M001/S01): the pre-remediation tree and history
+
+Tracked files and git history carried one extended real family's record
+as the codebase's standing worked example, a second real register row in
+a fixture, and real inline rows for several Koblenz-sheet families.
+M001/S01 replaces every tracked occurrence with synthetic fixtures of
+the same shape (T03/T04) and then rewrites the history one-way (token
+replacement plus a `.planning/` purge) behind a verified backup bundle
+(T05). INV-05 (`odessa_tool/invariants.py`, enforced by
+`scripts/scan_personal_data.py`) is the permanent guard against silent
+re-entry.
+
+This entry is deliberately name-free: the permanent watchlist scan would
+flag any real token it re-committed, including its own documentation.
+Family identities resolve through the uncommitted operator watchlist
+`.gsd/personal_data_watchlist.txt` (never committed; `.gsd/` has zero
+commits in this repository's entire history and is double-ignored):
+
+- `FAM-k` is the k-th `uni:` directive in that file, in file order (11
+  distinctive surnames).
+- `BI-k` is the k-th `bi:` directive in that file, in file order (8
+  two-token identifiers).
+- **Line numbers refer to the pre-remediation snapshot preserved in
+  `.gsd/pre-rewrite-backup.bundle` (created by task T05 of this slice),
+  not to the post-rewrite tree** -- the one-way rewrite changes every
+  hash, so these refs are only meaningful against the bundle.
+- Counts were measured with `scripts/scan_personal_data.py --tree` on
+  the pre-remediation tree: 374 watchlist hits across the 26 tracked
+  files below, plus 2 hits in the still-tracked
+  `.planning/codebase/ARCHITECTURE.md`.
+
+### Working-tree census (26 tracked files)
+
+```
+README.md -- BI-3:128; FAM-1:122,125,127,187; FAM-7:127
+docs/open_tasks.md -- BI-7:95; FAM-4:30
+docs/vital_record_formats.md -- BI-6:121,122,123,383,468,533,535; FAM-1:121,122,123,383,384,387,394,467,512,514,537
+odessa_tool/data/name_variants.json -- FAM-1:5; FAM-5:11
+odessa_tool/extraction.py -- FAM-5:36,190; FAM-11:36,37
+odessa_tool/graph.py -- BI-8:352; FAM-1:351; FAM-5:350,352,353
+odessa_tool/registers.py -- BI-6:10,211; FAM-1:10,329
+odessa_tool/site.py -- FAM-1:175
+tests/fixtures/search_results_h3_pre.html -- FAM-6:8,11,16
+tests/test_compare_extraction.py -- BI-1:24; BI-2:22,62,80,103,122,142,163,253; BI-6:32; FAM-1:23,32,62,103; FAM-2:25
+tests/test_crawl_cycle.py -- FAM-5:22,24,25,33,35,48
+tests/test_crawl_document_reuse.py -- BI-1:21,25,31,35,67,69; BI-2:23; BI-3:28,70; BI-4:71; FAM-1:24; FAM-2:26,32; FAM-3:29
+tests/test_crawl_family_linking.py -- FAM-1:19,30,43,82,95; FAM-5:18,67,73
+tests/test_crawl_generations.py -- FAM-1:23,28,33,38,45,62,65,66,67,68,93; FAM-5:44,49,54,63,64
+tests/test_crawl_grandparent_subject.py -- BI-6:47; BI-8:54,115; FAM-1:11,41,46,158; FAM-5:11,14,18,40,44,53,60,72,90,110,111,114,131,144,147,151,157
+tests/test_crawl_sanity.py -- FAM-10:21
+tests/test_csv_export.py -- FAM-1:25
+tests/test_extraction.py -- BI-1:354,359,369,373,383,388,396,399,400,411,416,428,433; BI-6:197,235,263,448,449,450,453,460; FAM-1:77,78,81,191,196,202,205,215,219,221,229,234,235,261,262,263,322,325,355,384,448,449,450,455,456,459,460; FAM-5:60,61,67,70,190,194,204,207,215,218,219,220,221,229,232,233,241,253,258,259,260,261,283,329,332; FAM-6:152,170,173; FAM-8:357,360,370,386,397,412,429; FAM-9:430,431,434,435; FAM-10:129,336; FAM-11:62,65,68,72
+tests/test_gedcom_provenance.py -- FAM-1:31,33,41,68,78,81,88,90,99,105,115; FAM-5:33,45,59,79,80,107,115
+tests/test_graph.py -- BI-8:142; FAM-1:114,141,149,241,252,273,282,285,290,296,306,338,341,685,700,701,702,703,714; FAM-5:96,98,107,109,116,141,142,143,147,149,154,157,160,200,348,349,475,476,686
+tests/test_graph_generations.py -- BI-3:110,140; FAM-1:39,51,64,96,97,121; FAM-5:52,63,78,79,126,138
+tests/test_memoization.py -- BI-1:128,134,137; BI-2:126; BI-3:131,197; BI-4:198; BI-6:33,34,35,38,111; FAM-1:33,34,35,53,110,127; FAM-2:129,135; FAM-3:132
+tests/test_normalization.py -- FAM-1:51,66
+tests/test_registers.py -- BI-6:24,25,26,29,55,74,75,132; FAM-1:24,25,26,40,41,47,48,49,53,54,69,119,120,131
+tests/test_tui.py -- FAM-1:33,43,44,57,58,59,75,76,78,83,86,93,94,101,110,111,115,133,161,185,195,212; FAM-7:57,112,185,196,212
+tests/test_tui_relatives.py -- BI-3:42; FAM-1:36,39,67,73; FAM-5:38
+```
+
+Reconciliation with the frozen phase-1 estimate (23 files): the census
+is 26 because `tests/test_invariants.py` produces zero hits (its rows
+already use the committed synthetic pool) while four files the estimate
+missed do produce hits (`odessa_tool/extraction.py`,
+`tests/test_crawl_cycle.py`, `tests/test_crawl_sanity.py`,
+`tests/test_csv_export.py`). 23 - 1 + 4 = 26.
+
+### History-only census (`.planning/`, measured at bd250c0^)
+
+`.planning/` is purged from history by the rewrite, so these need no
+working-tree replacement -- but they are why the purge is mandatory.
+Measured with the same scanner over `git show bd250c0^:<path>`: 27 hits
+across 6 files.
+
+```
+.planning/ROADMAP.md            [deleted-from-disk] FAM-4:1 hit
+.planning/codebase/ARCHITECTURE.md [still tracked at HEAD] FAM-1:311,319
+.planning/phases/01-fast-warm-re-runs/01-03-PLAN.md      [deleted] FAM-1:1, BI-1:1, BI-3:2, BI-4:2, BI-6:1
+.planning/phases/01-fast-warm-re-runs/01-03-SUMMARY.md   [deleted] FAM-1:3, BI-1:1, BI-3:2, BI-4:2, BI-6:3
+.planning/phases/01-fast-warm-re-runs/01-VERIFICATION.md [deleted] BI-1:1, BI-3:1, BI-4:1
+.planning/phases/02-named-invariant-guards/02-PATTERNS.md [deleted] BI-1:1, BI-3:1, BI-4:1
+```
+
+The FAM-1 token sits in the tree of **all 152 commits** in the
+repository's history (pickaxe `-S` events: 35), so a token-replacement
+pass over blobs is the only way history comes out clean. The seven
+`03-*` plans S02 needs were archived to
+`.gsd/phases/01-m001/planning-archive/` before the purge (byte-identical
+against bd250c0^, verified).
+
+### Triage calls recorded here (owned, not silently re-decided)
+
+1. **Places are never watchlisted.** Place tokens are load-bearing
+   parsing data (`place_groups` in `name_variants.json`, guarded by
+   `tests/test_normalization.py::test_place_groups_match_the_reviewed_list`)
+   and appear in `odessa_tool` source as documented place mentions; the
+   scanner mechanically suppresses `place_groups` tokens so an
+   accidental watchlist entry cannot flood the scan with place hits.
+2. **Given names are pooled, not watchlisted** (`SYNTHETIC_POOL` in the
+   scanner). A given name alone is not an identifier once surnames are
+   synthetic; the common given-name groups in `name_variants.json`
+   (Christiana/Magdalena/Magdalene) stay untouched. Extending the pool
+   is a conscious reviewable diff.
+3. **Common-token surnames are deliberately not unigram watchlist
+   entries** -- Falk, Mueller, Fischer, fischer, voigt, reich, zimmer,
+   wahl, sauer, roth, herzog would false-positive on ordinary prose.
+   Coverage is bigram-only (the 8 BI identifiers) or audit-only (the
+   INV-05 fixture-shape audit, which covers row-shaped lines in
+   `tests/*.py` and everything under `tests/fixtures/`). **Residue Hans
+   still owns:** an occurrence of any of these surnames in prose (docs,
+   README, docstrings) that is neither inside a watchlisted bigram nor
+   in a row-shaped test line is covered by no automated check -- the
+   bigrams catch only the eight watchlisted adjacent pairs. Any such
+   line found later is triaged by hand against the backup bundle.
+4. **Synthetic surname-group replacement default:** the FAM-1 group at
+   `odessa_tool/data/name_variants.json:5` (a 4-variant spelling group:
+   base + spelling variant + possessive + archaic variant) is replaced
+   in T03 by a synthetic group of identical 4-variant shape, with a base
+   surname chosen to have zero prior tracked occurrences (`git grep -iw`
+   check before committing). `place_groups` stays byte-identical.
+   **Residue:** the FAM-5 group at `:11` is watchlisted but outside
+   T03's replacement scope; whether it is replaced like FAM-1 or
+   de-watchlisted is a blocking-human-checkpoint (D-03) decision,
+   presented with the sanitized diff.
