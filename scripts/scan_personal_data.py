@@ -33,6 +33,14 @@ Modes:
     --all-objects   REPORT-ONLY sweep of ``git cat-file --batch-all-objects``
                     blobs (includes unreachable objects). Used after the history
                     rewrite to document residual objects; always exits 0.
+    --audit         fixture-shape audit (INV-05's second half): extract names
+                    from the two row shapes -- sheet label rows and register
+                    ``SURNAME, Given`` pairs -- in ``tests/*.py`` and everything
+                    under ``tests/fixtures/``, and report every name outside the
+                    committed lexicon (SYNTHETIC_POOL | SANCTIONED_ALLOWLIST,
+                    minus place tokens and documented non-name words). Exits 1
+                    on any finding; ``tests/test_invariants.py``'s always-on
+                    guard calls audit_names() directly.
     --self-test     machine-independent detection proof: seeds a pool-external
                     canary row into a temp file, asserts the scanner flags it,
                     asserts pool/sanctioned names are not flagged, and asserts
@@ -48,6 +56,15 @@ synthetic ones) live in SANCTIONED_ALLOWLIST and are never reported as unigram
 hits. The synthetic pool (SYNTHETIC_POOL) is the committed lexicon the
 fixture-shape audit checks against; extending it is a conscious diff -- that
 friction is the point.
+
+The audit's surface is deliberately the two ROW SHAPES only -- sheet label
+rows and register ``SURNAME, Given`` pairs -- hunted across ``tests/*.py``
+and everything under ``tests/fixtures/``. Prose (docstrings, comments,
+narrative fixtures) is the watchlist scan's surface, not the audit's: a
+comment occurrence of a watchlisted surname is caught by the watchlist
+unigram, while the audit enforces that every row-shaped name belongs to the
+committed lexicon, so a real row cannot re-enter under an unpooled surname
+and a new synthetic name cannot appear without a conscious pool extension.
 """
 
 from __future__ import annotations
@@ -308,6 +325,135 @@ def scan_file(path: Path | str, watchlist: Watchlist) -> list[Hit]:
     return scan_text(text, watchlist, source=str(path))
 
 
+# --------------------------------------------------------- fixture-shape audit
+
+# The two row shapes the audit hunts (see module docstring). Sheet labels are
+# the koblenz family-group labels extraction.py parses (case-insensitive, so
+# the synthetic family-record fixture's FATHER:/MOTHER:/SPOUSE: rows are
+# covered too), plus NAME:/SPOUSE: from that same fixture style. Children rows
+# carry a given name only -- extraction.py's own row model says a children-list
+# row has no surname field.
+_SHEET_LABEL_RE = re.compile(
+    r'(?im)^\s*"?(husband|wife|father|mother|children|spouse|name)\s*:\s*(.*)$'
+)
+_CHILDREN_LABEL = "children"
+
+# Register ``SURNAME, Given`` pairs, anywhere in the line so the parents
+# columns are covered too -- but only when the surname starts the line, follows
+# a quote, or follows two or more spaces. Prose pairs ("in Sterbweideenstal,
+# Bessarabia", "geb. Musterfrau, Tochter") sit after a single space and are
+# excluded; the same rule keeps import lines (``Evidence, Relationship``) and
+# mid-sentence name mentions out. Python's lookbehind must be fixed-width, so
+# the alternation gives each context its own lookbehind.
+_REGISTER_NAME_PAIR_RE = re.compile(
+    r"(?:^|(?<=['\"])|(?<=  ))([A-ZÄÖÜ][a-zäöüß]+),\s*([A-ZÄÖÜ][a-zäöüß]+)\b"
+)
+
+# Word tokens inside a labeled row's value; the name field ends at the first
+# token containing a digit (the date), so the trailing place is never taken.
+_ROW_WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß-]+")
+
+# Non-name words that occur in genuine name-pair position: the register
+# table's own column headers and the synthetic filler rows' placeholder
+# surname/given. Committed and closed under review -- extending this set is a
+# conscious diff, exactly like extending the pool.
+_NON_NAME_WORDS = frozenset({"last", "first", "filler", "person"})
+
+
+@dataclass(frozen=True)
+class NameOccurrence:
+    """One row-shaped name outside the committed lexicon: where, and what."""
+
+    source: str
+    line: int
+    name: str  # folded
+
+    def __str__(self) -> str:
+        return f"{self.source}:{self.line}: {self.name}"
+
+
+def extract_row_names(text: str, source: str = "<text>") -> list[NameOccurrence]:
+    """Extract name candidates from INV-05's two row shapes.
+
+    Sheet label rows: for husband/wife/father/mother/spouse/name labels the
+    first two capitalized tokens of the value (surname + given in the koblenz
+    order, given + surname in the family-record order -- both are candidates
+    either way); for children labels the first capitalized token only. The
+    value's name field ends at the first token containing a digit, so the
+    trailing date/place is never extracted. Register rows: every context-
+    qualified ``SURNAME, Given`` pair (subject and parents columns).
+
+    Deduplicates per (line, name). Prose outside the two shapes yields nothing.
+    """
+    occurrences: list[NameOccurrence] = []
+    seen: set[tuple[int, str]] = set()
+
+    def add(lineno: int, token: str) -> None:
+        if not token or not token[0].isupper():
+            return
+        name = fold(token)
+        key = (lineno, name)
+        if key not in seen:
+            seen.add(key)
+            occurrences.append(NameOccurrence(source=source, line=lineno, name=name))
+
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        label_match = _SHEET_LABEL_RE.search(line)
+        if label_match:
+            label = label_match.group(1).lower()
+            tokens = _ROW_WORD_RE.findall(label_match.group(2))
+            name_tokens: list[str] = []
+            for token in tokens:
+                if any(ch.isdigit() for ch in token):
+                    break
+                name_tokens.append(token)
+                if len(name_tokens) == 2:
+                    break
+            if label == _CHILDREN_LABEL:
+                name_tokens = name_tokens[:1]
+            for token in name_tokens:
+                add(lineno, token)
+        for surname, given in _REGISTER_NAME_PAIR_RE.findall(line):
+            add(lineno, surname)
+            add(lineno, given)
+    return occurrences
+
+
+def _audit_paths() -> list[Path]:
+    """The audit's surface: tests/*.py and everything under tests/fixtures/."""
+    tests_dir = _REPO_ROOT / "tests"
+    if not tests_dir.is_dir():
+        return []
+    paths = sorted(tests_dir.glob("*.py"))
+    fixtures = tests_dir / "fixtures"
+    if fixtures.is_dir():
+        paths.extend(sorted(p for p in fixtures.rglob("*") if p.is_file()))
+    return paths
+
+
+def audit_names() -> list[NameOccurrence]:
+    """The fixture-shape audit: row-shaped names outside the committed lexicon.
+
+    Every name extract_row_names() finds in tests/*.py and tests/fixtures/**
+    must belong to SYNTHETIC_POOL | SANCTIONED_ALLOWLIST; place tokens and the
+    documented non-name words are skipped. Sources are repo-root-relative so
+    the findings read as file:line refs. Returns [] when the tree is pool-
+    clean -- the condition tests/test_invariants.py's always-on guard asserts.
+    """
+    lexicon = SYNTHETIC_POOL | SANCTIONED_ALLOWLIST | PLACE_TOKENS | _NON_NAME_WORDS
+    findings: list[NameOccurrence] = []
+    for path in _audit_paths():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        source = str(path.relative_to(_REPO_ROOT))
+        findings.extend(
+            occ for occ in extract_row_names(text, source=source) if occ.name not in lexicon
+        )
+    return findings
+
+
 # ---------------------------------------------------------------- git plumbing
 
 
@@ -509,6 +655,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--tree", action="store_true", help="scan tracked working-tree files")
     modes.add_argument("--history", action="store_true", help="scan all reachable blobs + structural assertions")
     modes.add_argument("--all-objects", action="store_true", help="report-only sweep of every object")
+    modes.add_argument("--audit", action="store_true", help="fixture-shape audit: row-shaped names outside the committed lexicon")
     modes.add_argument("--self-test", action="store_true", help="run the seeded-detection self-test")
     parser.add_argument("--watchlist", type=Path, default=None, help="watchlist path (default .gsd/personal_data_watchlist.txt)")
     args = parser.parse_args(argv)
@@ -520,6 +667,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.history
         else "all-objects"
         if args.all_objects
+        else "audit"
+        if args.audit
         else "tree"  # default: the everyday scan
     )
 
@@ -570,6 +719,17 @@ def main(argv: list[str] | None = None) -> int:
             "every object in the object database"
         )
         return 0
+
+    if mode == "audit":
+        findings = audit_names()
+        for finding in findings:
+            print(finding)
+        print(
+            f"fixture-shape audit: {len(findings)} finding(s) across "
+            f"{len({f.source for f in findings})} file(s)"
+            + ("" if findings else " -- pool-clean")
+        )
+        return 1 if findings else 0
 
     raise AssertionError(f"unhandled mode {mode!r}")
 

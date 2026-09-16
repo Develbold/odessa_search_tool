@@ -1,13 +1,13 @@
-"""The four architectural invariants named, in one place.
+"""The five architectural invariants named, in one place.
 
-`CLAUDE.md` describes four invariants that hold the crawl's design
+`CLAUDE.md` describes five invariants that hold the crawl's design
 together, and the soft-budget bound in particular was written out in
 prose three times over (`CLAUDE.md`, `config.py`, `http_client.py`) with
-nothing keeping the copies in sync. This module gives the four statements
--- and the arithmetic that quantifies the fourth -- exactly one home, so
-`tests/test_invariants.py`'s guards have one source of truth to quote and
-a failing guard can print the statement and consequence rather than an
-ad-hoc string.
+nothing keeping the copies in sync. This module gives the five statements
+-- and the arithmetic that quantifies the fourth (INV-04's soft budget) --
+exactly one home, so `tests/test_invariants.py`'s guards have one source
+of truth to quote and a failing guard can print the statement and
+consequence rather than an ad-hoc string.
 
 Nothing in this package calls anything here at runtime. In particular,
 `soft_budget_overshoot` is not wired into `PoliteSession` -- doing so
@@ -94,8 +94,25 @@ INV_04 = Invariant(
 )
 
 
+INV_05 = Invariant(
+    id="INV-05",
+    statement=(
+        "Tracked files and git history carry no real personal data: real families "
+        "appear only as synthetic fixtures of the same shape, enforced by the "
+        "watchlist-driven scan plus the fixture-shape audit, both halves of "
+        "scripts/scan_personal_data.py."
+    ),
+    consequence=(
+        "A real row that silently re-enters tracked files re-exposes the family "
+        "the history rewrite removed -- and re-committing it after the one-way "
+        "rewrite cannot be undone by another local rewrite, because the original "
+        "objects are gone and only the backup bundle still carries them."
+    ),
+)
+
+
 INVARIANTS: dict[str, Invariant] = {
-    inv.id: inv for inv in (INV_01, INV_02, INV_03, INV_04)
+    inv.id: inv for inv in (INV_01, INV_02, INV_03, INV_04, INV_05)
 }
 
 

@@ -1,4 +1,4 @@
-"""Guards for the four architectural invariants, named.
+"""Guards for the five architectural invariants, named.
 
 Every test in this file names the invariant it guards, in the test's own
 name (`test_inv_01_...`), so a `pytest -q` failure's one-line summary
@@ -15,9 +15,12 @@ caught, and caught by name.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import logging
+import sys
 from pathlib import Path
 
+import pytest
 import requests
 from bs4 import BeautifulSoup
 
@@ -759,4 +762,186 @@ def test_inv_04_the_soft_budget_finishes_the_current_person_within_its_stated_bo
         f"only the searched person's own two name orders may reach the transport once the budget "
         f"has run out -- a relative's name here means a new person was started. "
         f"{invariants.INV_04.statement} {invariants.INV_04.consequence}"
+    )
+
+
+# -- INV-05: tracked files and git history carry no real personal data. ----
+#
+# Unlike INV-01..04's behavioural guards, INV-05's guards are checks over the
+# repository itself, and its engine lives in scripts/scan_personal_data.py --
+# operator-facing tooling outside the odessa_tool package. The guards load it
+# by path so they exercise exactly the module the CLI wraps, with no sys.path
+# games and no copy of the logic: scripts/ is not an importable package, and
+# making it one just for the tests would move the tool without moving its
+# user.
+
+
+def _load_personal_data_scanner():
+    """Load scripts/scan_personal_data.py as a module from its repo path."""
+    scanner_path = Path(__file__).parent.parent / "scripts" / "scan_personal_data.py"
+    spec = importlib.util.spec_from_file_location("scan_personal_data", scanner_path)
+    assert spec is not None and spec.loader is not None, (
+        "the INV-05 scanner must be importable from scripts/scan_personal_data.py -- "
+        "a moved or renamed script makes every guard below fail to even load. "
+        f"{invariants.INV_05.statement}"
+    )
+    module = importlib.util.module_from_spec(spec)
+    # Registered under its spec name before exec: Python 3.12's dataclass
+    # machinery resolves cls.__module__ through sys.modules, so an unregistered
+    # module breaks the scanner's @dataclass definitions at import time.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+scanner = _load_personal_data_scanner()
+
+
+def test_inv_05_seeded_row_is_detected(tmp_path):
+    """INV-05's detection proof, independent of tree state: a canary row
+    seeded into a temp file is flagged, while synthetic-pool and sanctioned
+    names are not, and a surname that appears on the watchlist ONLY as a
+    bigram component never matches as a bare unigram (the bigram rule that
+    keeps common-word surnames like ``Mueller``/``Falk`` from false-positive
+    on ordinary prose).
+
+    The seeded watchlist is built here from the scanner's own canary
+    constants, so no real identifier is committed in this file: the bigram
+    partners are the synthetic canary partner, not real given names. The
+    one real token used, ``stumpp``, is this project's sanctioned public
+    figure (docs/test_subjects.md) -- seeding it as a unigram proves the
+    SANCTIONED_ALLOWLIST suppression mechanically rather than trusting it.
+    This guard must stay green before, during and after the fixture
+    replacement tasks -- it is the proof the detector bites at all."""
+    watchlist = scanner.parse_watchlist(
+        f"uni:{scanner.SELF_TEST_CANARY}\n"
+        f"bi:{scanner.SELF_TEST_CANARY_PARTNER}|Mueller\n"
+        f"bi:{scanner.SELF_TEST_CANARY_PARTNER}|Falk\n"
+        f"uni:stumpp\n"
+    )
+
+    # Every literal below is deliberately NOT in the audit's two row shapes
+    # (no comma-pair, no sheet label) AND must form no watchlisted pair: this
+    # test proves the WATCHLIST half, and its fixtures live in this committed
+    # file -- an audit-shaped or watchlisted-pair literal here would either
+    # count the detection proof's own pool-external literals as audit findings
+    # forever (a self-referential trap for the replacement task) or re-commit
+    # a real two-token identifier the history rewrite removes. The scanner's
+    # own --self-test covers the comma-separated register-row forms.
+
+    # The seeded row: a pool-external surname must be flagged.
+    seeded = tmp_path / "seeded_row.txt"
+    seeded.write_text(
+        f"{scanner.SELF_TEST_CANARY.capitalize()} Jakob  3 Jan 1901\n",
+        encoding="utf-8",
+    )
+    seeded_hits = scanner.scan_file(seeded, watchlist)
+    assert seeded_hits, (
+        "a pool-external surname seeded into a tracked-shaped row must be detected -- "
+        "a scanner that stays silent here is no guard at all. "
+        f"{invariants.INV_05.statement} {invariants.INV_05.consequence}"
+    )
+    assert any(
+        hit.token_class == "uni" and fold_eq(hit.display, scanner.SELF_TEST_CANARY)
+        for hit in seeded_hits
+    ), (
+        "the seeded canary surname must surface as a unigram hit. "
+        f"{invariants.INV_05.statement}"
+    )
+
+    # The bigram rule's positive half: the partner token adjacent to a
+    # watchlisted bigram component does fire.
+    bigram = tmp_path / "bigram_row.txt"
+    bigram.write_text(
+        f"{scanner.SELF_TEST_CANARY_PARTNER.capitalize()} Mueller  12 Mai 1904\n",
+        encoding="utf-8",
+    )
+    bigram_hits = scanner.scan_file(bigram, watchlist)
+    assert any(hit.token_class == "bi" for hit in bigram_hits), (
+        "an adjacent partner|Mueller pair must fire as a bigram -- otherwise the "
+        "negatives below could pass because the watchlist was dead, not because "
+        f"the bigram rule held. {invariants.INV_05.statement}"
+    )
+
+    # The negative half, in one file: bare ``Mueller``/``Falk`` never match as
+    # unigrams (they are bigram-only here), a pool name is not flagged, and a
+    # sanctioned name that IS watchlisted is still suppressed.
+    clean = tmp_path / "clean_rows.txt"
+    clean.write_text(
+        "Mueller  23 Jun 1879\n"
+        "Falk Anna  1 Jan 1900\n"
+        "Mueller verify the export\n"
+        "Mustermann Karl  4 Jan 1900\n"
+        "Stumpp Karl  15 Jan 1896\n",
+        encoding="utf-8",
+    )
+    assert scanner.scan_file(clean, watchlist) == [], (
+        "bare Mueller/Falk unigrams must not match (bigram rule), synthetic-pool names "
+        "must not be flagged, and a watchlisted sanctioned name must be suppressed -- "
+        "any hit here is a false positive that would flood every scan. "
+        f"{invariants.INV_05.statement}"
+    )
+
+
+def fold_eq(display: str, token: str) -> bool:
+    """Compare a Hit's display token to a constant after the scanner's fold."""
+    return scanner.fold(display) == scanner.fold(token)
+
+
+def test_inv_05_no_real_personal_data_in_tracked_files():
+    """The watchlist-driven half: every tracked file (minus the scanner's
+    documented vendored-content exclusions) must scan clean.
+
+    The watchlist is deliberately UNCOMMITTED operator state (a recorded
+    decision): it carries the real identifiers this invariant exists to keep
+    out, so committing it would defeat itself. The guard therefore reads the
+    watchlist only when present -- on a fresh clone (``.gsd/`` is never
+    committed) it skips loudly rather than passing silently, and on the
+    machine that generated the watchlist its absence is the failure signal.
+    It never reads GSD planning artifacts and works on any fresh clone.
+
+    EXPECTED RED until the replacement tasks finish: the pre-remediation tree
+    still carries the real rows the census in docs/open_tasks.md (D-17)
+    documents. That red output is the earliest honest proof the research
+    called for -- do not weaken this guard to make the suite green; replace
+    the rows."""
+    watchlist = scanner.load_watchlist()
+    if watchlist is None or watchlist.is_empty:
+        pytest.skip(
+            "LOUD: no personal-data watchlist found at "
+            f"{scanner.DEFAULT_WATCHLIST} -- INV-05's watchlist scan cannot run "
+            "without operator state. Expected on fresh clones (the watchlist is "
+            "deliberately uncommitted); on the machine that generated the "
+            "watchlist this skip is the failure signal. The always-on half of "
+            "INV-05 (fixture-shape audit) still runs in that state."
+        )
+    hits = scanner.scan_tree(watchlist)
+    assert not hits, (
+        f"{invariants.INV_05.statement} {invariants.INV_05.consequence} "
+        f"{len(hits)} watchlist hit(s) across {len({hit.source for hit in hits})} "
+        "tracked file(s) -- run `python scripts/scan_personal_data.py --tree` for "
+        "the file:line inventory (stdout is never committed)."
+    )
+
+
+def test_inv_05_fixture_names_come_from_the_synthetic_pool():
+    """The always-on, machine-independent half: every name in INV-05's two
+    row shapes (sheet label rows, register ``SURNAME, Given`` pairs) across
+    tests/*.py and tests/fixtures/** must come from the committed lexicon
+    (SYNTHETIC_POOL | SANCTIONED_ALLOWLIST).
+
+    Unlike the watchlist scan this guard needs no operator state, so it
+    bites on every clone. Its red set today is the full row-name inventory
+    still awaiting replacement or a conscious pool extension -- run
+    `python scripts/scan_personal_data.py --audit` for the file:line
+    inventory. EXPECTED RED until the replacement task turns it green; that
+    red is the audit's own earliest honest proof."""
+    findings = scanner.audit_names()
+    assert not findings, (
+        f"{invariants.INV_05.statement} {invariants.INV_05.consequence} "
+        f"{len(findings)} row-shaped name(s) outside the committed lexicon across "
+        f"{len({finding.source for finding in findings})} file(s) -- replace the "
+        "rows with synthetic fixtures of the same shape or consciously extend "
+        "SYNTHETIC_POOL; `python scripts/scan_personal_data.py --audit` lists "
+        "the file:line inventory."
     )
