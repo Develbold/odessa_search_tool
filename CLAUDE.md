@@ -52,7 +52,7 @@ and returns a `PersonGraph` that the four exporters serialize. The data
 flow is one-directional: `site` → `parsing` → `extraction`/`registers` →
 `graph` (+ `sanity`) → `gedcom_export`/`graph_export`/`csv_export`.
 
-Four invariants hold the design together; breaking one silently corrupts
+Five invariants hold the design together; breaking one silently corrupts
 output rather than failing a test. `odessa_tool/invariants.py` is their
 one canonical home — each statement, its consequence, and (for INV-04)
 the arithmetic that quantifies it — and `tests/test_invariants.py` is
@@ -81,6 +81,12 @@ where the guard for each one lives:
   half-searched. This is a decision, not a bug (see `docs/open_tasks.md`
   §4); don't "fix" it without agreeing on moving the policy into
   `site.py`.
+- **INV-05, no real personal data in tracked files** (`scripts/scan_personal_data.py`,
+  `tests/test_invariants.py`). Tracked files and git history carry no real
+  personal data: real families appear only as synthetic fixtures of the same
+  shape, enforced by the watchlist-driven scan plus the fixture-shape audit
+  in `scripts/scan_personal_data.py`. A real row that re-enters tracked files
+  re-exposes the family the history rewrite removed.
 
 Two bounds, both required: `max_tree_search_depth` counts relationship
 hops (containing sideways spread — spouse/sibling links cost zero

@@ -118,9 +118,9 @@ from the motivating defect):
 ```
 Last, First                   Date   Year Place         Father          Mother               Film/It   Pge Remarks
 
-REDACTED, REDACTED           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, REDACTED     1766533/1 14
-REDACTED, Sterbweiderich           28 Aug 1878 Sterbweideenstahl  Karl            REDACTED, REDACTED 1766533/1 14  W.REDACTED Mueller
-Mueller, REDACTED              23 Jun 1879 Neu Arcis     Peter                                1766533/1 14  Wife/Sterbweiderich REDACTED
+REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, REDACTED  1766533/1 14
+REDACTED, Sterbweiderich            28 Aug 1878 Sterbweideenstahl  Karl            REDACTED, REDACTED 1766533/1 14  W.REDACTED Mueller
+Mueller, REDACTED           23 Jun 1879 Neu Arcis     Peter                                1766533/1 14  Wife/Sterbweiderich REDACTED
 ```
 
 and from `stpete/bess/link/bes187xb.txt`:
@@ -380,8 +380,8 @@ REDACTED, REDACTED   21 Apr 1878 Brienne  Wilhelm    REDACTED, REDACTED
 And from the motivating document itself:
 
 ```
-REDACTED, REDACTED           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, REDACTED
-REDACTED, Magdalena                       Sterbweideenstahl  Karl            REDACTED, REDACTED
+REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, REDACTED
+REDACTED, Magdalena                        Sterbweideenstahl  Karl            REDACTED, REDACTED
 ```
 
 Two women, both `REDACTED` + a spelling of `Magdalena`, on the same page,

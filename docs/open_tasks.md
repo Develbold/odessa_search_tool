@@ -27,7 +27,7 @@ block in `_segment_family_group_sheets`, so the sheet is cut in half and
 the children land in a fragment with no husband or wife, which
 `_parse_family_group_sheet_block` then discards. This family:
 
-    husband:   Vogt   Andreas    14 Apr 1883 Alt Elft   m. 8 Nov 1909 in Albota
+    husband:   Vogt      Andreas    14 Apr 1883 Alt Elft   m. 8 Nov 1909 in Albota
     wife 1:    Farndbrook   Dorothea   12 Jun 1887 Tschemtschelly   d. 1933 in Eichedorf
     wife 2:    Roth      Rosine                                  geb. Sterbgrund
     children:            Oskar       1 Sep 1910   m. Olga Ahlried

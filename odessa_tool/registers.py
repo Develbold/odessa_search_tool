@@ -7,7 +7,7 @@ use, but they are only about a fifth of the documents it fetches; the
 rest are fixed-width register tables like this one::
 
     Last, First                   Date   Year Place         Father          Mother
-    Kessler, Magdalene           18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana
+    Kessler, Magdalene            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana
 
 Three things make these harder than they look, and each is handled
 below rather than hoped away:

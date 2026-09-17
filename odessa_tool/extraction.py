@@ -33,7 +33,7 @@ PatternKind = Literal["relative", "self_alias"]
 # end of its line and take the first word of the next one -- harmless in
 # prose, but most of this site is columnar index and cemetery lists where
 # the next line is a different person's record, so "... son of Jakob" at
-# the end of a Rehberg row followed by "Adler, Boris" produced a
+# the end of a Rehberg row followed by "ADLER, Boris" produced a
 # "Jakob Adler" who does not exist, and hung a real parent-child edge
 # off him.
 _NAME_GROUP = r"([A-ZÀ-Ý][\wÀ-ÿ'.-]+(?:[^\S\n]+[A-ZÀ-Ý][\wÀ-ÿ'.-]+){0,3})"

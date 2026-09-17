@@ -119,7 +119,7 @@ replaces the scrolling log with a status block that says what it is
 doing:
 
 ```
-Searching   REDACTED REDACTED  ·  depth 3 / 5
+Searching   REDACTED REDACTED   ·  depth 3 / 5
 Progress    searching  [######--------]  7/16  Bessarabian Collection
 Requests    68 / 100  (+142 from cache)
 Found       19 people · 7 relatives of REDACTED REDACTED
