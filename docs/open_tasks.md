@@ -488,3 +488,78 @@ can supply the missing name part; the tool cannot guess it.
 **Reopening:** Re-enable the parent edge when there is a reliable heuristic for
 which placeholder belongs to which real person -- e.g., a column that identifies
 the child by film number or register line, independent of their name.
+
+## 14. Two sheets disagreeing on a parent's birth date: split on far years, note on day-level disagreement (D-08, INV-02, M001/S06 T02)
+
+**The recorded finding:** two family sheets disagree about a parent couple's
+birth date, and the planning note judged that under D-08 and INV-02 the wife
+may split into two individuals, explicitly as a separate finding from the
+same-named-people merges. S02's live UAT never ran (deferred per D-12), so
+the finding's substance is the recorded SHAPE, not live data: the same
+person's (given, surname) appearing in two source documents with disagreeing
+birth dates. The real pair is recorded only in `open_problem.md` (untracked,
+absent from worktrees) and is deliberately not reproduced in this repository
+-- no real name, real date or source text from it appears in any committed
+file (D-06).
+
+**The rule, decided under D-08 and INV-02 and now pinned by tests:**
+
+- **Far-apart birth years split.** A second document's birth year for the
+  same (given, surname), more than `CONFLICTING_YEAR_GAP_THRESHOLD = 18`
+  years from what is already recorded (`graph.py:41`), resolves through
+  `PersonGraph.resolve_identity_suffix` (`graph.py:305`, driven from the
+  parent-fact paths at `crawl.py:165` and `crawl.py:267`) to an identity
+  suffix, and `get_or_create_person` creates a SECOND person node carrying
+  the note "Identity kept distinct from another same-named person
+  (disambiguated by birth year/place) -- verify this split is correct."
+  (`graph.py:296`). Split, never silently blend: a note alone would not stop
+  the two identities' relationships from merging into one node (INV-02).
+- **Day-level or month-level disagreement keeps one person.** Same or close
+  years that disagree on the day or the month never feed the identity split:
+  `merge_person_attrs` (`graph.py:431`) appends the note "Sources disagree on
+  birth year: '<first>' vs '<second>' -- keeping the first. Verify against
+  the source documents." (`_describe_date_disagreement`, `graph.py:137`,
+  wired at `graph.py:473`) and the first-seen date wins. A transcription
+  discrepancy between two sheets is not evidence of two women. Two
+  close-but-different bare years stay entirely silent -- ordinary source
+  noise under the same threshold rule.
+
+**Reproduction (the evidence):** `tests/test_date_conflict_disposition.py`
+commits a synthetic reproduction of the recorded SHAPE with synthetic-pool
+surnames only, each branch proved at both layers: directly against
+`PersonGraph` (`test_branch_a_graph_far_apart_birth_years_split_with_the_distinct_identity_note`;
+`test_branch_b_graph_day_disagreement_keeps_one_person_and_records_the_note`,
+plus the month-level and close-year-only boundary guards) and end to end
+through `run_crawl` with two sheet-shaped stub documents
+(`test_branch_a_two_sheets_split_the_wife_and_note_survives_into_the_gedcom`,
+`test_branch_b_two_sheets_keep_one_wife_and_note_survives_into_the_gedcom`).
+Both branches assert their note reaches the written GEDCOM as an INDI NOTE
+line (the person-notes export at `gedcom_export.py:249-259`) and that the
+written file round-trips with no dangling pointers.
+
+**No code change was needed:** the existing machinery already implements
+both halves of the rule -- the split on far years and the
+keep-one-person-with-a-note on day-level disagreement -- and the
+reproduction pins that behavior; both branches pass unmodified at both
+layers. Had the reproduction exposed a gap, the recorded protocol was
+either a small code-confirmed fix or a strict-xfail reproduction plus
+mutation proof filed in this section; no gap surfaced, so nothing was
+filed.
+
+**Triage note for the S06 T01 data-file addition:** the Schimke and Vennried
+surnames entered `odessa_tool/data/name_variants.json` `surname_groups` as
+real load-bearing matching data (canonical spelling first) -- the identity
+fix R030 asked for -- and are referenced in tests only via the module
+constants in `tests/test_crawl_surname_variants.py` (one occurrence per
+line, built into non-row-shaped document text at runtime), so no row shape
+containing them is committed. The authoritative watchlist confirmation is
+the scan on the watchlist-bearing main checkout (operator step, the
+documented MEM015 pattern): in worktrees the INV-05 tree scan loud-skips
+because the uncommitted watchlist is absent there.
+
+**Human follow-up (the one-woman-or-two judgment):** deciding the recorded
+pair -- one woman or two -- requires `open_problem.md`, a warm
+`.odessa_cache`, and Hans; none of the three is available in a worktree (the
+cache is gitignored and the problem file untracked). The rule above is what
+the tool does mechanically from here on; which branch the recorded pair
+actually falls into stays open until a live run against the warm cache.
