@@ -749,6 +749,31 @@ class PersonGraph:
                         "person. The HUSB/WIFE assignment here is arbitrary; verify both parents "
                         "against the source documents."
                     )
+                elif not sex_a and not sex_b:
+                    # Two parents with NO recorded sex at all is the ordinary
+                    # missing-data case, unlike the same-sex branch above: sex
+                    # is only ever set from an explicit husband:/wife:/
+                    # father:/mother: row label, so absence means the source
+                    # simply never stated it. That is not evidence of an
+                    # upstream mis-parse -- but GEDCOM still offers exactly
+                    # one HUSB and one WIFE slot, so one of them lands in a
+                    # slot no evidence supports. Neither parent is dropped and
+                    # no edge is removed; the note is what makes the arbitrary
+                    # slotting honest instead of implying a confidence the
+                    # extraction does not have. The tie goes to the lower
+                    # person id purely so the same graph always exports the
+                    # same way -- it carries no claim about either person --
+                    # and the note below says so. The wording deliberately
+                    # shares no leading phrase with the same-sex note so a
+                    # reviewer can tell the two conditions apart by note text
+                    # alone. Every such pair is noted: no count, no cap, no
+                    # threshold.
+                    group.husb_id, group.wife_id = a, b
+                    group.notes.append(
+                        "Neither recorded parent has a recorded sex -- the HUSB/WIFE assignment "
+                        "here is arbitrary (lower person id first) and follows from no stated "
+                        "father/mother evidence. Verify both parents against the source documents."
+                    )
                 elif sex_a == "F" and sex_b != "F":
                     group.wife_id, group.husb_id = a, b
                 else:

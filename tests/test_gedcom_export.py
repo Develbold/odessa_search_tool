@@ -125,6 +125,88 @@ def test_write_gedcom_only_person_ids_drops_unconnected_people_and_their_family(
 
 
 # ---------------------------------------------------------------------------
+# R006: an unresolvable (both-unknown-sex) parent pair exports its review
+# note on the FAM record, and the file still round-trips.
+# ---------------------------------------------------------------------------
+
+def _both_unknown_sex_parent_graph() -> PersonGraph:
+    g = PersonGraph()
+    # created in this order so a.id < b.id: the note claims "lower person id
+    # first", so the written file must agree with that claim
+    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, child.id, 0.9, _ev("u1")))
+    g.add_relationship(Relationship("parent-child", b.id, child.id, 0.9, _ev("u2")))
+    return g
+
+
+def test_gedcom_both_unknown_sex_pair_writes_review_note_on_fam_record(tmp_path: Path):
+    graph = _both_unknown_sex_parent_graph()
+    out = tmp_path / "unknown_sex.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+
+    # the note reaches the written .ged with its D-11 wording
+    assert "Neither recorded parent has a recorded sex" in text
+    assert "arbitrary (lower person id first)" in text
+    # and it is NOT the same-sex note's wording (D-11 distinguishability)
+    assert "same recorded sex" not in text
+
+    # the note lives on the FAM record (a 1 NOTE under FAM), not on an INDI
+    parser = Parser()
+    parser.parse_file(str(out), strict=False)
+    root = parser.get_root_child_elements()
+    fams = [e for e in root if e.get_tag() == "FAM"]
+    assert len(fams) == 1
+
+    def _full_note_text(note_elem) -> str:
+        # _add_text writes long values as CONT/CONC continuation records;
+        # python-gedcom's get_value() only returns the first chunk
+        parts = [note_elem.get_value() or ""]
+        for child in note_elem.get_child_elements():
+            if child.get_tag() == "CONT":
+                parts.append("\n" + (child.get_value() or ""))
+            elif child.get_tag() == "CONC":
+                parts.append(child.get_value() or "")
+        return "".join(parts)
+
+    note_texts = [
+        _full_note_text(c) for c in fams[0].get_child_elements() if c.get_tag() == "NOTE"
+    ]
+    assert any("Neither recorded parent has a recorded sex" in n for n in note_texts)
+
+
+def test_gedcom_both_unknown_sex_pair_round_trips_with_no_dangling_pointers(tmp_path: Path):
+    graph = _both_unknown_sex_parent_graph()
+    out = tmp_path / "unknown_sex_rt.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
+
+    parser = Parser()
+    parser.parse_file(str(out), strict=False)
+    root = parser.get_root_child_elements()
+
+    indis = [e for e in root if e.get_tag() == "INDI"]
+    fams = [e for e in root if e.get_tag() == "FAM"]
+    assert len(indis) == 3
+    assert len(fams) == 1
+
+    pointers = {e.get_pointer() for e in root}
+    # both parents kept: the FAM carries exactly one HUSB and one WIFE, both resolvable
+    fam_children = fams[0].get_child_elements()
+    assert len([c for c in fam_children if c.get_tag() == "HUSB"]) == 1
+    assert len([c for c in fam_children if c.get_tag() == "WIFE"]) == 1
+    for fam in fams:
+        for child in fam_children:
+            if child.get_tag() in ("HUSB", "WIFE", "CHIL"):
+                assert child.get_value() in pointers
+    for indi in indis:
+        for child in indi.get_child_elements():
+            if child.get_tag() in ("FAMC", "FAMS"):
+                assert child.get_value() in pointers
+
+
+# ---------------------------------------------------------------------------
 # D-10 GEDCOM name forms for partially-named persons (R005)
 # ---------------------------------------------------------------------------
 

@@ -1,3 +1,5 @@
+import pytest
+
 from odessa_tool.graph import PersonGraph, build_relationship
 from odessa_tool.models import Evidence, RelationCandidate, Relationship
 from odessa_tool.normalization import load_variant_table
@@ -578,7 +580,7 @@ def test_families_normal_two_parent_slots_follow_recorded_sex():
     assert not any("same recorded sex" in n for n in fam.notes)
 
 
-def test_families_two_parents_with_unknown_sex_are_not_flagged():
+def test_families_two_parents_with_unknown_sex_are_kept_slotted_by_id_and_flagged():
     g = PersonGraph()
     a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
     b = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
@@ -589,9 +591,77 @@ def test_families_two_parents_with_unknown_sex_are_not_flagged():
 
     fam = g.families(min_confidence=0.5)[0]
     # no recorded sex at all is ordinary missing data, not evidence of an
-    # upstream mis-parse -- both slots still get filled, silently
+    # upstream mis-parse -- but GEDCOM has exactly one HUSB and one WIFE
+    # slot, so the arbitrary slotting is at least flagged for review
     assert {fam.husb_id, fam.wife_id} == {a.id, b.id}
+    # D-13: deterministic sorted person-id order, so the same graph always
+    # exports identically and the note's "lower person id first" is true
+    assert fam.husb_id == a.id and fam.wife_id == b.id
+    # D-11: the note must be findable by its own wording AND provably not
+    # confusable with the same-sex note
+    assert any(
+        "Neither recorded parent has a recorded sex" in n
+        and "arbitrary (lower person id first)" in n
+        for n in fam.notes
+    )
     assert not any("same recorded sex" in n for n in fam.notes)
+    # neither person nor edge is dropped (INV-03)
+    assert fam.child_ids == [child.id]
+
+
+def test_families_exactly_one_recorded_sex_parent_is_not_flagged_and_keeps_existing_slotting():
+    # boundary: the new both-unknown branch must not swallow the case where
+    # one parent DOES carry a recorded sex -- such a pair keeps following the
+    # existing recorded-sex branches silently, in both id positions.
+    # (1) known-F parent has the LOWER id: the sex branch slots her as wife.
+    g = PersonGraph()
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    unknown = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.merge_person_attrs(mother.id, sex="F")
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", unknown.id, child.id, 0.9, _evidence("u2")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    assert fam.wife_id == mother.id and fam.husb_id == unknown.id
+    assert not any(
+        "Neither recorded parent has a recorded sex" in n for n in fam.notes
+    )
+    assert not any("same recorded sex" in n for n in fam.notes)
+
+    # (2) known-F parent has the HIGHER id: falls through to the existing
+    # catch-all, which slots by sorted person-id order, silently.
+    g2 = PersonGraph()
+    unknown2 = g2.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother2 = g2.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child2 = g2.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g2.merge_person_attrs(mother2.id, sex="F")
+    g2.add_relationship(Relationship("parent-child", mother2.id, child2.id, 0.9, _evidence("u1")))
+    g2.add_relationship(Relationship("parent-child", unknown2.id, child2.id, 0.9, _evidence("u2")))
+
+    fam2 = g2.families(min_confidence=0.5)[0]
+    assert fam2.husb_id == unknown2.id and fam2.wife_id == mother2.id
+    assert not any(
+        "Neither recorded parent has a recorded sex" in n for n in fam2.notes
+    )
+    assert not any("same recorded sex" in n for n in fam2.notes)
+
+
+@pytest.mark.parametrize("recorded_sex", ["F", "M", None])
+def test_families_single_parent_group_is_not_flagged_whatever_the_recorded_sex(recorded_sex):
+    # boundary: the both-unknown note is a two-parent judgement; a
+    # single-parent group must never carry it, whatever that one parent's
+    # recorded sex is (including no sex at all).
+    g = PersonGraph()
+    parent = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    if recorded_sex is not None:
+        g.merge_person_attrs(parent.id, sex=recorded_sex)
+    g.add_relationship(Relationship("parent-child", parent.id, child.id, 0.9, _evidence("u1")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    assert (fam.husb_id is None) != (fam.wife_id is None)
+    assert fam.notes == []
 
 
 def test_families_two_parents_both_recorded_female_are_kept_and_flagged():
