@@ -400,3 +400,30 @@ against bd250c0^, verified).
    T03's replacement scope; whether it is replaced like FAM-1 or
    de-watchlisted is a blocking-human-checkpoint (D-03) decision,
    presented with the sanitized diff.
+
+### Post-rewrite status (T05 complete)
+
+The one-way history rewrite ran on 2026-09-17 via two `git-filter-repo`
+passes (token replacement + `.planning/` purge). `--history` exits 0;
+`--tree` exits 0; `--all-objects` (report-only) shows 374 hits across
+residual unreachable blobs -- these are bounded relics of the pre-rewrite
+object database and are expected until the main checkout is resynced.
+
+**Manual step required for the main checkout** (`/home/hans/workspace/odessa_search_tool`,
+branch `gsd/v1-trustworthy-gedcom`): the filter-repo rewrite rewrote all
+branches in the shared `.git`, so the main worktree's index still points
+to old pre-rewrite objects. To complete the resync:
+
+```bash
+cd /home/hans/workspace/odessa_search_tool
+git checkout gsd/v1-trustworthy-gedcom   # re-seat index onto rewritten tree
+# Verify no watchlist hits remain in the old-object residue:
+cd /home/hans/workspace/odessa_search_tool/.gsd-worktrees/M001
+.venv/bin/python scripts/scan_personal_data.py --all-objects
+# After resync the 374 unreachable residual blobs Siedkamp be pruned by
+# the next `git gc --prune=now` or by time (default 2-week expiry).
+```
+
+The backup bundle at `.gsd/pre-rewrite-backup.bundle` is the rollback
+path and the authoritative reference for the pre-remediation line numbers
+cited in sections above. Never delete it.
