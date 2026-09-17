@@ -427,3 +427,39 @@ cd /home/hans/workspace/odessa_search_tool/.gsd-worktrees/M001
 The backup bundle at `.gsd/pre-rewrite-backup.bundle` is the rollback
 path and the authoritative reference for the pre-remediation line numbers
 cited in sections above. Never delete it.
+
+## 12. EXTR-01 fix and live UAT deferred (M001/S02 D-01/D-05 gates)
+
+**Bug:** When a `husband:` or `wife:` row in a Koblenz fixed-width family-group
+sheet uses only a single space between the surname and given-name columns,
+`_split_fields` merges them into one token. `_row_from_fields` assigns the
+merged string as `row.surname` and the birth-year field as `row.given`.
+`full_name()` produces `"<birth-year> <Surname Given>"`, which starts with a
+digit; `_looks_like_name` (`extraction.py:807`) rejects it. The husband or wife
+`PersonFact` is silently dropped while the `father:`/`mother:` grandparent rows
+-- properly double-space separated -- are emitted correctly.
+
+**Reproduction:** `tests/test_extraction_family_sheet_emission.py::test_extr01_husband_fact_present_when_subject_is_grandparent`
+reproduces the bug with a synthetic Koblenz sheet (subject = grandparent;
+`husband:` row uses single-space column separation). It is marked
+`@pytest.mark.xfail(strict=True)` so the suite stays green now and the marker
+fails loudly once the bug is fixed (per D-04).
+
+**Mutation proof (M001/S02 T01):** Bypassing the `_looks_like_name` gate at
+`extraction.py:569` (`if name and True:`) flipped the test from `XFAIL` to
+`XPASS(strict)`, confirming the diagnosed line is causal.
+
+**Why the fix is deferred:** The D-01 gate requires human confirmation that
+`uat1..uat8` (the 8 parent rows visible in the known problematic document)
+map to the right subjects. `open_problem.md` and a warm `.odessa_cache` are
+untracked and gitignored; neither is present in this worktree. The D-05
+warm-cache precondition is undiscoverable in advance because cache keys are
+SHA-256 of the request payload, and CACHE-03/04 are parked in M002. The
+D-03/D-06 gates require a human reviewer.
+
+**Gate inputs for the fix:** the xfail reproduction test in
+`tests/test_extraction_family_sheet_emission.py` plus the mutation proof above.
+The fix itself is a targeted change to `_looks_like_name` or to
+`_row_from_fields` to detect the column-merge failure before it reaches
+`full_name()`. The D-05 live before/after UAT over keys `uat1..uat8` must run
+against a warm cache in the main working checkout after the fix is applied.
