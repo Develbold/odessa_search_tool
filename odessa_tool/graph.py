@@ -270,13 +270,18 @@ class PersonGraph:
         # displayed/exported name, only here as an index disambiguator.
         index_key = (key.given, key.surname, identity_suffix)
 
-        existing_id = self._identity_index.get(index_key)
-        if existing_id:
-            person = self._people[existing_id]
-            person.given_names.add(given)
-            person.surnames.add(surname)
-            person.depth_discovered = min(person.depth_discovered, depth)
-            return person
+        # D-08 / INV-02: a key missing either name part is non-matchable.
+        # Never read from or write to _identity_index for such a key; two
+        # rows that share only a surname (or only a given name) must always
+        # create separate nodes, never collapse into one Person.
+        if key.is_matchable:
+            existing_id = self._identity_index.get(index_key)
+            if existing_id:
+                person = self._people[existing_id]
+                person.given_names.add(given)
+                person.surnames.add(surname)
+                person.depth_discovered = min(person.depth_discovered, depth)
+                return person
 
         person = Person(
             id=self._new_id(),
@@ -292,7 +297,8 @@ class PersonGraph:
                 "year/place) -- verify this split is correct."
             )
         self._people[person.id] = person
-        self._identity_index[index_key] = person.id
+        if key.is_matchable:
+            self._identity_index[index_key] = person.id
         self.g.add_node(person.id)
         return person
 

@@ -149,8 +149,12 @@ def run_crawl(
                     )
 
             for pf in extraction.person_facts:
-                fact_given, fact_surname = split_full_name(pf.raw_name)
-                if not fact_given or not fact_surname:
+                if pf.explicit_parts is not None:
+                    fact_given, fact_surname = pf.explicit_parts
+                else:
+                    fact_given, fact_surname = split_full_name(pf.raw_name)
+                # Skip rows with neither name part usable.
+                if not fact_given and not fact_surname:
                     continue
                 # A same-sheet collision (extraction.py) already carries its
                 # own suffix; otherwise, check whether this fact's own birth

@@ -122,3 +122,74 @@ def test_write_gedcom_only_person_ids_drops_unconnected_people_and_their_family(
     assert len(indis) == 5  # the 5 people from _sample_graph, not the 2 strays
     assert "Elwire" not in text and "Ahlkuhle" not in text
     assert len(fams) == 2  # no new FAM for the excluded stray couple
+
+
+# ---------------------------------------------------------------------------
+# D-10 GEDCOM name forms for partially-named persons (R005)
+# ---------------------------------------------------------------------------
+
+def _partial_graph_given_only(given: str, surname: str = "") -> PersonGraph:
+    g = PersonGraph()
+    g.get_or_create_person(given, surname, VARIANTS, 0)
+    return g
+
+
+def test_gedcom_name_line_full_name(tmp_path: Path):
+    graph = _partial_graph_given_only("Katharina", "Sterbstift")
+    out = tmp_path / "full.ged"
+    write_gedcom(graph, out)
+    text = out.read_text(encoding="utf-8")
+    assert "1 NAME Katharina /Sterbstift/" in text
+
+
+def test_gedcom_name_line_given_only(tmp_path: Path):
+    # D-10: empty surname → "Given //"
+    graph = _partial_graph_given_only("Katharina", "")
+    out = tmp_path / "given_only.ged"
+    write_gedcom(graph, out)
+    text = out.read_text(encoding="utf-8")
+    assert "1 NAME Katharina //" in text
+
+
+def test_gedcom_name_line_surname_only(tmp_path: Path):
+    # D-10: empty given → "/Surname/" with no leading space
+    g = PersonGraph()
+    g.get_or_create_person("", "Kessler", VARIANTS, 0)
+    out = tmp_path / "surname_only.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+    assert "1 NAME /Kessler/" in text
+    # Must NOT have a leading space before the opening slash
+    assert "1 NAME  /Kessler/" not in text
+
+
+def test_gedcom_name_line_given_only_round_trips(tmp_path: Path):
+    graph = _partial_graph_given_only("Gertrude", "")
+    out = tmp_path / "rt.ged"
+    write_gedcom(graph, out)
+    parser = Parser()
+    parser.parse_file(str(out), strict=False)
+    root = parser.get_root_child_elements()
+    indis = [e for e in root if e.get_tag() == "INDI"]
+    assert len(indis) == 1
+    # parser parses back the given name
+    name_elem = next(
+        c for c in indis[0].get_child_elements() if c.get_tag() == "NAME"
+    )
+    assert "Gertrude" in name_elem.get_value()
+
+
+def test_gedcom_name_line_surname_only_round_trips(tmp_path: Path):
+    g = PersonGraph()
+    g.get_or_create_person("", "Waldmann", VARIANTS, 0)
+    out = tmp_path / "rt2.ged"
+    write_gedcom(g, out)
+    parser = Parser()
+    parser.parse_file(str(out), strict=False)
+    root = parser.get_root_child_elements()
+    indis = [e for e in root if e.get_tag() == "INDI"]
+    assert len(indis) == 1
+    name_elem = next(
+        c for c in indis[0].get_child_elements() if c.get_tag() == "NAME"
+    )
+    assert "Waldmann" in name_elem.get_value()

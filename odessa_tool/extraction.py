@@ -230,7 +230,31 @@ class _PersonRow:
         surname = self.surname or fallback_surname
         if not given or not surname:
             return None
+        # A placeholder in either cell means the row has no fully-usable
+        # name; returning None prevents this row from sourcing any
+        # ParentChildFact, grandparent link, or MarriageFact.
+        if _is_placeholder(given) or _is_placeholder(surname):
+            return None
         return f"{given} {surname}"
+
+    def partial_person(self, fallback_surname: str | None = None) -> tuple[str, str] | None:
+        """Return (given, surname) when exactly one part is usable.
+
+        A cell is unusable when it is None or a _NOT_A_NAME placeholder
+        (checked case-insensitively after stripping). Returns None when
+        both parts are usable (full_name handles that) or neither is usable.
+        """
+        given = self.given
+        surname = self.surname or fallback_surname
+        given_usable = bool(given) and not _is_placeholder(given)
+        surname_usable = bool(surname) and not _is_placeholder(surname)
+        if given_usable and surname_usable:
+            return None  # full_name covers this
+        if given_usable and not surname_usable:
+            return (given, "")
+        if surname_usable and not given_usable:
+            return ("", surname)
+        return None  # neither usable -- drop entirely
 
 
 def _row_from_fields(f: list[str], has_surname_column: bool) -> _PersonRow | None:
@@ -456,6 +480,10 @@ class PersonFact:
     sex: str | None = None
     identity_suffix: str | None = None
     is_subject: bool = False
+    # Set only for partially-named rows (exactly one of given/surname is
+    # usable). Crawl.py uses these directly instead of re-splitting raw_name,
+    # preserving the empty part rather than discarding the person entirely.
+    explicit_parts: tuple[str, str] | None = None
 
 
 @dataclass
@@ -573,12 +601,32 @@ def _family_sheet_candidates(
                         identity_suffix, is_subject,
                     )
                 )
+                return
+            # Partially-named row: exactly one cell is usable.
+            parts = row.partial_person(fallback_surname)
+            if parts is not None:
+                given_part, surname_part = parts
+                # Use the usable part as raw_name for display/logging.
+                raw = given_part or surname_part
+                result.person_facts.append(
+                    PersonFact(
+                        raw_name=raw,
+                        birth_year=row.birth_year,
+                        birth_place=row.birth_place,
+                        death_year=row.death_year,
+                        death_place=row.death_place,
+                        sex=row.sex,
+                        identity_suffix=identity_suffix,
+                        is_subject=is_subject,
+                        explicit_parts=(given_part, surname_part),
+                    )
+                )
 
         def add(
-            raw_name: str, role: str, relation_type: RelationType, pattern_name: str,
+            raw_name: str | None, role: str, relation_type: RelationType, pattern_name: str,
             birth_year: str | None = None, birth_place: str | None = None,
         ) -> None:
-            if not _looks_like_name(raw_name):
+            if not raw_name or not _looks_like_name(raw_name):
                 return
             result.candidates.append(
                 RelationCandidate(
@@ -772,6 +820,12 @@ _LIST_SPLIT_RE = re.compile(r"\s*(?:,|;|\band\b|\bund\b|&)\s*")
 _MAX_NAME_WORDS = 5
 _MAX_NAME_LEN = 60
 _NOT_A_NAME = {"no entry", "unknown", "n/a", "none", "?"}
+
+
+def _is_placeholder(cell: str) -> bool:
+    """True when a name cell holds a _NOT_A_NAME placeholder, checked
+    case-insensitively after stripping."""
+    return cell.strip().lower() in _NOT_A_NAME
 
 
 def _looks_like_name(raw: str) -> bool:

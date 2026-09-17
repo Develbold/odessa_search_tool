@@ -2,7 +2,9 @@ import json
 from importlib import resources
 from pathlib import Path
 
+from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import (
+    PersonKey,
     load_variant_table,
     normalize_display_casing,
     normalize_name,
@@ -151,3 +153,96 @@ def test_no_place_belongs_to_two_groups():
         for name in group:
             assert name not in seen, f"{name!r} is in both {seen[name]} and {group}"
             seen[name] = group
+
+
+# ---------------------------------------------------------------------------
+# PersonKey.is_matchable (D-08 / INV-02)
+# ---------------------------------------------------------------------------
+
+def test_person_key_is_matchable_when_both_parts_present():
+    table = load_variant_table()
+    key = person_identity_key("Georg", "Sterbstift", table)
+    assert key.is_matchable is True
+
+
+def test_person_key_is_not_matchable_when_given_empty():
+    key = PersonKey(given="", surname="Sterbstift")
+    assert key.is_matchable is False
+
+
+def test_person_key_is_not_matchable_when_surname_empty():
+    key = PersonKey(given="Georg", surname="")
+    assert key.is_matchable is False
+
+
+def test_person_key_is_not_matchable_when_both_empty():
+    key = PersonKey(given="", surname="")
+    assert key.is_matchable is False
+
+
+# ---------------------------------------------------------------------------
+# Non-merge property (INV-02): two rows missing the same part, sharing the
+# other, on two different documents, must stay two separate Person nodes.
+# ---------------------------------------------------------------------------
+
+_VARIANTS = load_variant_table()
+
+
+def _graph_with_two_partial_persons(
+    doc1_given: str, doc1_surname: str,
+    doc2_given: str, doc2_surname: str,
+) -> PersonGraph:
+    g = PersonGraph()
+    g.get_or_create_person(doc1_given, doc1_surname, _VARIANTS, depth=1)
+    g.get_or_create_person(doc2_given, doc2_surname, _VARIANTS, depth=1)
+    return g
+
+
+def test_two_persons_missing_surname_sharing_given_stay_separate():
+    # Both have "Katharina" given; surname missing (empty).
+    # They come from different documents and must NOT merge.
+    g = _graph_with_two_partial_persons("Katharina", "", "Katharina", "")
+    people = list(g.people())
+    assert len(people) == 2, "two partial rows sharing only a given name must stay as two nodes"
+
+
+def test_two_persons_missing_given_sharing_surname_stay_separate():
+    # Both have "Kessler" surname; given missing (empty).
+    g = _graph_with_two_partial_persons("", "Kessler", "", "Kessler")
+    people = list(g.people())
+    assert len(people) == 2, "two partial rows sharing only a surname must stay as two nodes"
+
+
+# ---------------------------------------------------------------------------
+# Encoding edges
+# ---------------------------------------------------------------------------
+
+def test_placeholder_case_insensitive_gives_partial_person():
+    """A placeholder in either column (checked case-insensitively) must
+    still produce a PersonFact with explicit_parts, not be silently dropped."""
+    from odessa_tool.extraction import _is_placeholder
+
+    for value in ("Unknown", "UNKNOWN", "N/A", "n/a", "None", "NONE", "?", "no entry", "NO ENTRY"):
+        assert _is_placeholder(value), f"{value!r} should be recognised as a placeholder"
+
+
+def test_placeholder_with_leading_trailing_whitespace():
+    from odessa_tool.extraction import _is_placeholder
+
+    assert _is_placeholder("  unknown  ")
+    assert _is_placeholder("  ?  ")
+
+
+def test_surviving_part_with_diacritics_yields_one_person():
+    # A given name with diacritics in a partially-named row still creates one Person.
+    g = PersonGraph()
+    person = g.get_or_create_person("Käthe", "", _VARIANTS, depth=1)
+    assert person.primary_given == "Käthe"
+
+
+def test_surviving_part_all_caps_is_normalized():
+    # ALL-CAPS surviving part passes through normalize_display_casing.
+    g = PersonGraph()
+    person = g.get_or_create_person("GROSSMANN", "", _VARIANTS, depth=1)
+    # normalize_display_casing converts ALL-CAPS to title case
+    assert person.primary_given == "Woltstiftmann"

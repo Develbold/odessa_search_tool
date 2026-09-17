@@ -463,3 +463,28 @@ The fix itself is a targeted change to `_looks_like_name` or to
 `_row_from_fields` to detect the column-merge failure before it reaches
 `full_name()`. The D-05 live before/after UAT over keys `uat1..uat8` must run
 against a warm cache in the main working checkout after the fix is applied.
+
+## 13. Partially-named parents carry no parent edge (R005, M001/S02 T02)
+
+**Withdrawn capability:** A `_PersonRow` whose given-name cell or surname cell
+is missing or holds a `_NOT_A_NAME` placeholder (`extraction.py:774`) now emits
+one person (with the unusable part empty) rather than being silently dropped, but
+`_PersonRow.full_name()` returns `None` for such a row (`extraction.py:228`).
+`full_name()` is the gate for `ParentChildFact`, grandparent links, and
+`MarriageFact` construction: a placeholder-bearing parent row never sources any
+of these relationships.
+
+**What this means in practice:** If a register row lists a child with only a
+surname (e.g. the given name column is blank or reads "unknown"), the child is
+exported as `1 NAME /Surname/` in GEDCOM, but no parent-child edge is created
+from that row. The relationship is simply absent rather than mis-attributed.
+
+**Why this is the right trade:** INV-02 prohibits merging two real people on a
+shared placeholder value (e.g. two children both listed as "Unknown Mueller"
+should never collapse into one node). A placeholder cannot safely anchor a
+relationship chain that would then crawl further. A human reviewing the GEDCOM
+can supply the missing name part; the tool cannot guess it.
+
+**Reopening:** Re-enable the parent edge when there is a reliable heuristic for
+which placeholder belongs to which real person -- e.g., a column that identifies
+the child by film number or register line, independent of their name.

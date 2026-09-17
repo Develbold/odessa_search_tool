@@ -216,7 +216,16 @@ def write_gedcom(
     for person in people:
         xref = indi_xref[person.id]
         lines.append(f"0 {xref} INDI")
-        _add_text(lines, 1, "NAME", f"{_escape(person.primary_given)} /{_escape(person.primary_surname)}/")
+        # D-10: emit the appropriate GEDCOM name form based on which parts are present.
+        g_esc = _escape(person.primary_given)
+        s_esc = _escape(person.primary_surname)
+        if g_esc and s_esc:
+            name_val = f"{g_esc} /{s_esc}/"
+        elif s_esc:
+            name_val = f"/{s_esc}/"
+        else:
+            name_val = f"{g_esc} //"
+        _add_text(lines, 1, "NAME", name_val)
         if person.sex in ("M", "F"):
             lines.append(f"1 SEX {person.sex}")
         if person.birth_year or person.birth_place:

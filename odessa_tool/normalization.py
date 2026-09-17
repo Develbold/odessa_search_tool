@@ -142,6 +142,13 @@ class PersonKey:
     given: str
     surname: str
 
+    @property
+    def is_matchable(self) -> bool:
+        """D-08: a key missing either part cannot be used for identity
+        matching — two rows that share only a surname (or only a given name)
+        must not collapse into one Person node."""
+        return bool(self.given) and bool(self.surname)
+
 
 def person_identity_key(given: str, surname: str, variant_table: VariantTable) -> PersonKey:
     """Normalize + resolve through the variant table to a dedup key.
