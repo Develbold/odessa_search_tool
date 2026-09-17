@@ -134,3 +134,148 @@ def test_a_register_row_cannot_be_mutated():
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
         row.surname = "Someone Else"
+
+
+# ---------------------------------------------------------------------------
+# R004 (D-14/D-16): the Father/Mother columns carry their stated sex
+# ---------------------------------------------------------------------------
+
+
+def test_a_register_father_column_exports_sex_M_and_the_mother_column_sex_F():
+    r = _facts(_DOC, "Magdalene", "Steinmark")
+    father = next(f for f in r.person_facts if f.raw_name == "Sterbweiderich Steinmark")
+    mother = next(f for f in r.person_facts if f.raw_name == "Christiana Quellenfeld")
+    assert father.sex == "M"
+    assert mother.sex == "F"
+
+
+def test_a_conventionally_female_name_in_the_father_column_still_exports_sex_M_sex_is_never_inferred_from_a_name():
+    # D-16: sex comes from the labelled column, never from the name text.
+    # "Katharina" in the Father column still names a father; the mother
+    # column's "Christiana" still names a mother. If the two columns ever
+    # disagree about two conventionally female names, this test says which
+    # one is wrong.
+    doc = _DOC.replace("Sterbweiderich ", "Katharina ")
+    r = _facts(doc, "Magdalene", "Steinmark")
+    father = next(f for f in r.person_facts if f.raw_name == "Katharina Steinmark")
+    mother = next(f for f in r.person_facts if f.raw_name == "Christiana Quellenfeld")
+    assert father.sex == "M"
+    assert mother.sex == "F"
+
+
+def test_no_sex_can_be_written_onto_a_shared_row_the_frozen_row_guard():
+    # D-14: sex is attached where the PersonFact is built. A _Row is
+    # memoized and shared across every subject who reads the document, so
+    # a sex attribute writable on it would leak one subject's reading into
+    # another's -- and if a `sex` field were ever added to _Row, this
+    # write would silently succeed and the test would fail.
+    row = _Row(
+        surname="Steinmark", given="Lydia", birth_year="20 Oct 1904",
+        birth_place="Neu Arcis", father="Sterbweiderich", mother="Quellenfeld, Christiana",
+        raw="x",
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.sex = "F"
+
+
+def test_parent_person_facts_are_never_marked_as_the_crawl_subject():
+    # crawl.py's subject-birth-data reconciliation looks up the one fact
+    # with is_subject=True; a parent fact marked as the subject would
+    # feed the child's event date into that check.
+    r = _facts(_DOC, "Magdalene", "Steinmark")
+    father = next(f for f in r.person_facts if f.raw_name == "Sterbweiderich Steinmark")
+    mother = next(f for f in r.person_facts if f.raw_name == "Christiana Quellenfeld")
+    assert not father.is_subject and not mother.is_subject
+    subject_facts = [f for f in r.person_facts if f.is_subject]
+    assert [f.raw_name for f in subject_facts] == ["Magdalene Steinmark"]
+    assert all(f.sex is None for f in subject_facts)
+
+
+def test_an_unseparable_collision_withholds_the_parent_person_facts_too():
+    # The withholding withholds: no parentage is asserted, so no sex-
+    # bearing parent fact may be emitted either -- a parent PersonFact
+    # for a document-order-decided parent would be asserting the same
+    # thing the withheld ParentChildFact would have.
+    r = _facts(_COLLIDING, "Lydia", "Lichtenfeld")
+    assert {f.raw_name for f in r.person_facts} == {"Lydia Lichtenfeld"}
+    assert not any(f.sex for f in r.person_facts)
+    assert not r.parent_child_facts
+
+
+def test_parentchildfact_still_carries_no_sex():
+    # R004 wires sex through PersonFact only; ParentChildFact must not
+    # gain a sex field of its own (one sex-bearing wire, not two).
+    from odessa_tool.extraction import ParentChildFact
+
+    assert "sex" not in {f.name for f in dataclasses.fields(ParentChildFact)}
+
+
+# The same document twice, with the Father and Mother cells shouted or
+# dotted: whatever the cell text does, the column decides the sex.
+_LOUD_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     FRIEDRICH       Quellenfeld, CHRISTIANA  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     FRIEDRICH       Quellenfeld, CHRISTIANA  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     FRIEDRICH       Quellenfeld, CHRISTIANA  2766533/1 14
+Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
+Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
+Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
+"""
+
+_DOTTED_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Frïedrich       Quellenfeld, Christiána  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Frïedrich       Quellenfeld, Christiána  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Frïedrich       Quellenfeld, Christiána  2766533/1 14
+Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
+Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
+Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
+"""
+
+
+def test_a_parent_cell_with_diacritics_or_unusual_casing_yields_the_same_sex_as_its_plain_ascii_equivalent():
+    plain_sexes = {
+        (f.raw_name.split()[-1], f.sex)
+        for f in _facts(_DOC, "Magdalene", "Steinmark").person_facts if not f.is_subject
+    }
+    assert plain_sexes == {("Steinmark", "M"), ("Quellenfeld", "F")}
+    for doc in (_LOUD_DOC, _DOTTED_DOC):
+        r = _facts(doc, "Magdalene", "Steinmark")
+        parents = [f for f in r.person_facts if not f.is_subject]
+        assert {(f.raw_name.split()[-1], f.sex) for f in parents} == plain_sexes, \
+            "the sex depends on the column, not the text"
+
+
+def test_register_candidates_called_twice_returns_equal_person_facts_including_sex():
+    # Idempotent over the memoized row parse: the second call re-derives
+    # the facts from the same memoized _Row objects and must get the same
+    # sex-bearing facts, not rows mutated by the first call.
+    first = _facts(_DOC, "Magdalene", "Steinmark")
+    second = _facts(_DOC, "Magdalene", "Steinmark")
+    assert first.person_facts == second.person_facts
+    assert first.parent_child_facts == second.parent_child_facts
+
+
+def test_two_subjects_sharing_a_memoized_document_each_receive_their_own_facts_with_no_row_mutated_between_them():
+    first = _facts(_DOC, "Magdalene", "Steinmark")
+    snapshot = [dataclasses.replace(f) for f in first.person_facts]
+    second = _facts(_DOC, "Pauline", "Steinmark")
+    assert {f.raw_name for f in second.person_facts} == {
+        "Pauline Steinmark", "Sterbweiderich Steinmark", "Christiana Quellenfeld",
+    }
+    assert {f.raw_name for f in second.person_facts if f.is_subject} == {"Pauline Steinmark"}
+    assert {f.sex for f in second.person_facts if not f.is_subject} == {"M", "F"}
+    # The first subject's facts are exactly what they were, and a third
+    # reading of the same memoized document reproduces them exactly.
+    assert first.person_facts == snapshot
+    assert _facts(_DOC, "Magdalene", "Steinmark").person_facts == first.person_facts
+
+
+def test_register_candidates_over_empty_document_text_returns_an_empty_result_and_raises_nothing():
+    r = register_candidates("", "Lydia", "Steinmark", _URL)
+    assert not r.person_facts
+    assert not r.parent_child_facts
+    assert not r.candidates
+    assert not r.marriages

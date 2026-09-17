@@ -372,7 +372,15 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         ))
         if unseparable:
             continue
-        for parent_name, inferred in ((row.father_name(), True), (row.mother_name(), False)):
+        # The sex is a property of WHICH labelled column produced the name
+        # (D-14), never of the name text: a conventionally female given
+        # name in the Father column still names a father. It is attached
+        # here, where the PersonFact is built -- never on the shared
+        # memoized ``_Row``, which is frozen precisely so one subject's
+        # reading cannot leak into another's.
+        for parent_name, sex, inferred in (
+            (row.father_name(), "M", True), (row.mother_name(), "F", False),
+        ):
             if not parent_name:
                 continue
             evidence = row.raw[:400]
@@ -382,4 +390,13 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
                 parent_name, full_name, document_url, evidence,
                 child_birth_year=row.birth_year, child_birth_place=row.birth_place,
             ))
+            # The parent becomes a named individual in their own right, so
+            # graph.families() can fill its HUSB/WIFE slots from the sex
+            # the register itself stated (R004) instead of leaving every
+            # register-sourced parent pair unresolved. The row carries no
+            # birth data for the parent -- the register's columns describe
+            # the child's event -- so the fact carries none either; and
+            # is_subject stays False so the crawl's subject-birth-data
+            # reconciliation (crawl.py) is untouched.
+            result.person_facts.append(PersonFact(raw_name=parent_name, sex=sex))
     return result
