@@ -246,3 +246,84 @@ def test_surviving_part_all_caps_is_normalized():
     person = g.get_or_create_person("GROSSMANN", "", _VARIANTS, depth=1)
     # normalize_display_casing converts ALL-CAPS to title case
     assert person.primary_given == "Woltstiftmann"
+
+
+# ---------------------------------------------------------------------------
+# Surname variant group integrity guards (mirrors the place-group guards).
+# Surnames have no reviewed-list file and none is created: the shipped JSON
+# is the only copy, so these guards read it directly.
+# ---------------------------------------------------------------------------
+
+
+def _shipped_surname_groups() -> list[list[str]]:
+    shipped = json.loads(
+        (resources.files("odessa_tool") / "data" / "name_variants.json").read_text(encoding="utf-8")
+    )["surname_groups"]
+    return shipped
+
+
+def test_every_surname_group_is_usable():
+    for group in _shipped_surname_groups():
+        assert len(group) > 1, f"a one-name group merges nothing: {group}"
+        normalized = [normalize_name(n) for n in group]
+        # Unlike the place groups (shipped lowercase), the surname file is
+        # Title-case by house style, so "already normalized" is checked
+        # apart from case: no spelling may carry diacritics, punctuation or
+        # whitespace that normalization would have to strip.
+        assert normalized == [n.lower() for n in group], (
+            f"spellings must already be normalized apart from case: {group}"
+        )
+        assert len(set(normalized)) == len(normalized), f"repeated spelling: {group}"
+
+
+def test_no_surname_belongs_to_two_groups():
+    seen = {}
+    for group in _shipped_surname_groups():
+        for name in group:
+            assert name not in seen, f"{name!r} is in both {seen[name]} and {group}"
+            seen[name] = group
+
+
+# ---------------------------------------------------------------------------
+# The satellite surname variant group (R030, the first satellite
+# finding): either spelling must resolve to the same identity in both
+# directions, and a different given name under the same surname pair must
+# never merge. The two real research-subject surnames live ONLY in
+# odessa_tool/data/name_variants.json and in the two module constants below
+# (one literal per line) -- never in a row-shaped literal, never adjacent to
+# a given name or a date in committed text (INV-05/MEM012; the triage note
+# is recorded in docs/open_tasks.md section 14).
+# ---------------------------------------------------------------------------
+
+_SURNAME_A = "Schimke"
+_SURNAME_B = "Vennried"
+
+
+def test_variant_table_merges_the_satellite_surname_spellings():
+    table = load_variant_table()
+    norm_a = normalize_name(_SURNAME_A)
+    norm_b = normalize_name(_SURNAME_B)
+    # The group's canonical (first) entry is spelling A.
+    assert table.resolve_surname(norm_a) == norm_a
+    assert table.resolve_surname(norm_b) == norm_a
+
+
+def test_satellite_surname_identity_key_is_equal_in_both_orders():
+    # The same given name under either spelling is one identity, whichever
+    # order the two spellings arrive in.
+    table = load_variant_table()
+    key_a_then_b = person_identity_key("Sterbweiderich", _SURNAME_A, table)
+    key_b = person_identity_key("Sterbweiderich", _SURNAME_B, table)
+    assert key_a_then_b == key_b
+    assert key_b == person_identity_key("Sterbweiderich", _SURNAME_A, table)
+    # The shared side of the key is the canonical spelling's normalized form.
+    assert key_b.surname == normalize_name(_SURNAME_A)
+
+
+def test_satellite_surname_group_does_not_merge_different_given_names():
+    # Mirrors test_variant_table_does_not_merge_unrelated_people: a different
+    # given name under the same surname pair yields two distinct keys.
+    table = load_variant_table()
+    key_Sterbweiderich = person_identity_key("Sterbweiderich", _SURNAME_A, table)
+    key_wilhelm = person_identity_key("Wilhelm", _SURNAME_B, table)
+    assert key_Sterbweiderich != key_wilhelm
