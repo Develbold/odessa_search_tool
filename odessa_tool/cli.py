@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from . import cache_cli
 from .config import CrawlConfig
 from .crawl import run_crawl
 from .csv_export import export_csv
@@ -22,8 +23,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="odessa-tool",
         description="Search odessa3.org for a person, follow relatives, export GEDCOM + graph.",
     )
-    parser.add_argument("--given", required=True, help="Given name of the starting person")
-    parser.add_argument("--surname", required=True, help="Surname of the starting person")
+    # required=False on the parser so `odessa-tool cache ...` can omit
+    # them; main() enforces them by hand on the crawl path with the same
+    # argparse-style exit 2 + usage output (see below).
+    parser.add_argument("--given", help="Given name of the starting person (required for crawl runs)")
+    parser.add_argument("--surname", help="Surname of the starting person (required for crawl runs)")
     parser.add_argument(
         "--max-tree-search-depth", type=int, default=2,
         help="How many relationship hops to follow out from the starting person (default 2). "
@@ -54,7 +58,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
-    parser.add_argument("--contact", required=True, help="Contact info to identify yourself in the User-Agent (e.g. an email address)")
+    parser.add_argument("--contact", help="Contact info to identify yourself in the User-Agent (e.g. an email address); required for crawl runs")
     parser.add_argument("--yes", action="store_true", help="Skip the interactive robots.txt confirmation prompt")
     parser.add_argument("--no-fetch-documents", action="store_true", help="Only use search-result snippets, never fetch full documents")
     parser.add_argument(
@@ -73,11 +77,33 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--formats", nargs="+", default=["gedcom", "graphml", "csv"],
         choices=["gedcom", "graphml", "dot", "png", "csv"], help="Which output formats to write",
     )
+    subparsers = parser.add_subparsers(dest="command")
+    cache_cli.register(subparsers)
     return parser
 
 
+def _missing_crawl_args(args: argparse.Namespace) -> list[str]:
+    """The crawl-path arguments the user omitted (or left empty)."""
+    return [
+        flag for flag, value in (
+            ("--given", args.given), ("--surname", args.surname), ("--contact", args.contact),
+        ) if not value
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    # Cache commands are dispatched before anything crawl-shaped happens:
+    # they must never create an odessa_results dir (setup_logging), never
+    # prompt about robots.txt, and never need --given/--surname/--contact.
+    if getattr(args, "command", None) == "cache":
+        return cache_cli.dispatch(args)
+
+    missing = _missing_crawl_args(args)
+    if missing:
+        parser.error("the following arguments are required: " + ", ".join(missing))
 
     config = CrawlConfig(
         given_name=args.given,

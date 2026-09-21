@@ -50,3 +50,4 @@ vendor/
 coverage/
 .cache/
 tmp/
+.venv

@@ -198,6 +198,31 @@ def write_gedcom(
                     + _format_provenance(rel, _side_phrase(graph, rel, person_id))
                 ))
 
+    source_index: dict[str, int] = {}
+    _next_snum = [1]
+
+    def _register_source(url: str) -> int:
+        if url not in source_index:
+            source_index[url] = _next_snum[0]
+            _next_snum[0] += 1
+        return source_index[url]
+
+    def _emit_citations(lines: list[str], level: int, fact_provenance: dict, fields: list[str]) -> None:
+        seen: list[tuple[str, str]] = []
+        for field in fields:
+            fs = fact_provenance.get(field)
+            if fs is None:
+                continue
+            pair = (fs.document_url, fs.evidence_text)
+            if pair not in seen:
+                seen.append(pair)
+        for url, evidence_text in seen:
+            snum = _register_source(url)
+            lines.append(f"{level} SOUR @S{snum}@")
+            lines.append(f"{level + 1} PAGE {_escape(url)}")
+            lines.append(f"{level + 1} DATA")
+            _add_text(lines, level + 2, "TEXT", evidence_text)
+
     lines: list[str] = []
 
     # HEAD
@@ -228,18 +253,21 @@ def write_gedcom(
         _add_text(lines, 1, "NAME", name_val)
         if person.sex in ("M", "F"):
             lines.append(f"1 SEX {person.sex}")
+            _emit_citations(lines, 2, person.fact_provenance, ["sex"])
         if person.birth_year or person.birth_place:
             lines.append("1 BIRT")
             if person.birth_year:
                 lines.append(f"2 DATE {_format_gedcom_date(person.birth_year)}")
             if person.birth_place:
                 lines.append(f"2 PLAC {_escape(person.birth_place)}")
+            _emit_citations(lines, 2, person.fact_provenance, ["birth_year", "birth_place"])
         if person.death_year or person.death_place:
             lines.append("1 DEAT")
             if person.death_year:
                 lines.append(f"2 DATE {_format_gedcom_date(person.death_year)}")
             if person.death_place:
                 lines.append(f"2 PLAC {_escape(person.death_place)}")
+            _emit_citations(lines, 2, person.fact_provenance, ["death_year", "death_place"])
 
         for fam_id in famc_of_child.get(person.id, []):
             lines.append(f"1 FAMC {fam_xref[fam_id]}")
@@ -277,6 +305,11 @@ def write_gedcom(
         notes = fam_notes.get(fam.id, [])
         if notes:
             _add_text(lines, 1, "NOTE", "\n".join(notes))
+
+    # SOUR records — one per distinct cited document URL, in citation order
+    for url, snum in sorted(source_index.items(), key=lambda x: x[1]):
+        lines.append(f"0 @S{snum}@ SOUR")
+        _add_text(lines, 1, "TITL", url)
 
     lines.append("0 TRLR")
 

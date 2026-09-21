@@ -4,7 +4,7 @@ from gedcom.parser import Parser
 
 from odessa_tool.gedcom_export import write_gedcom
 from odessa_tool.graph import PersonGraph
-from odessa_tool.models import Evidence, Relationship
+from odessa_tool.models import Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
 
 VARIANTS = load_variant_table()
@@ -44,8 +44,24 @@ def test_write_gedcom_produces_valid_structure(tmp_path: Path):
     assert "1 CHAR UTF-8" in text
 
 
+def _sample_graph_with_provenance() -> PersonGraph:
+    g = _sample_graph()
+    # Add fact provenance to the first person so @S@ records are emitted
+    father = next(p for p in g.people() if p.primary_given == "Sterbweiderich")
+    g.merge_person_attrs(
+        father.id,
+        fact_sources={
+            "birth_year": FactSource(document_url="https://example.invalid/doc-prov.txt", evidence_text="Sterbweiderich born 1870"),
+            "birth_place": FactSource(document_url="https://example.invalid/doc-prov.txt", evidence_text="Sterbweiderich born 1870"),
+        },
+        birth_year="1870",
+        birth_place="Alexanderhilf",
+    )
+    return g
+
+
 def test_write_gedcom_round_trips_with_no_dangling_pointers(tmp_path: Path):
-    graph = _sample_graph()
+    graph = _sample_graph_with_provenance()
     out_path = tmp_path / "test.ged"
     write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
 
@@ -67,6 +83,13 @@ def test_write_gedcom_round_trips_with_no_dangling_pointers(tmp_path: Path):
         for child in indi.get_child_elements():
             if child.get_tag() in ("FAMC", "FAMS"):
                 assert child.get_value() in pointers
+
+    # Every 2 SOUR xref must resolve to a defined 0 @Sx@ SOUR record
+    import re
+    text = out_path.read_text(encoding="utf-8")
+    cited_sour = set(re.findall(r"2 SOUR (@S\d+@)", text))
+    defined_sour = set(re.findall(r"0 (@S\d+@) SOUR", text))
+    assert cited_sour == defined_sour, f"dangling SOUR pointers: cited={cited_sour} defined={defined_sour}"
 
 
 def test_low_confidence_relationship_is_note_only_not_structural(tmp_path: Path):

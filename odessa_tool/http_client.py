@@ -22,17 +22,16 @@ See README.md for the full rationale.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import time
-from pathlib import Path
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
+from . import cache_store
 from .config import CrawlConfig, DISALLOWED_PATH_PREFIX
 
 
@@ -70,6 +69,21 @@ class PoliteSession:
     inter-request delay -- re-running the same query (e.g. after a local
     code-only change, or resuming a run that hit its budget) replays
     from disk instead of re-fetching from the live site.
+
+    All cache format knowledge (naming, compression, atomicity) lives in
+    ``cache_store``: new entries are written gzip-compressed as
+    ``<key>.json.gz``, reads transparently accept both the compressed
+    format and the legacy plain ``<key>.json`` one, so a pre-migration
+    cache replays with zero re-fetch. Each written entry embeds a
+    ``"request"`` record (method, url, params, data, search_name,
+    search_category, fetched-at) -- see ``_request_record`` below.
+
+    Producers set ``search_context`` immediately before the single
+    request-issuing call they make and clear it in a ``finally``, so the
+    record carries the search that issued exactly that request and no
+    later, unrelated request can inherit it. When nothing is set -- e.g.
+    the search-page GET in ``site.discover_form`` -- the record honestly
+    carries empty name/category strings: visible absence, never a guess.
     """
 
     def __init__(self, config: CrawlConfig, logger: logging.Logger):
@@ -78,6 +92,13 @@ class PoliteSession:
         self.request_count = 0
         self.cache_hit_count = 0
         self._last_request_at: float | None = None
+        # Optional provenance for the request record written into cache
+        # entries: producers (site.py's search path, crawl.py's document
+        # fetches) set it immediately before the single request-issuing
+        # call and clear it in a finally, so no request is ever attributed
+        # to the wrong search. Empty strings are recorded when nothing is
+        # set (e.g. form discovery) -- visible absence, never a guess.
+        self.search_context: dict | None = None
         # Set by crawl.py once it decides to finish the person currently
         # being processed rather than abort mid-person: further requests
         # are allowed past max_requests (still counted, just not blocked),
@@ -134,43 +155,63 @@ class PoliteSession:
             )
 
     def _cache_key(self, method: str, url: str, params: dict | None, data: dict | None) -> str:
-        payload = json.dumps(
-            {"method": method, "url": url, "params": params or {}, "data": data or {}},
-            sort_keys=True, default=str,
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-    def _cache_path(self, key: str) -> Path | None:
-        if not self.config.use_cache or not self.config.cache_dir:
-            return None
-        return self.config.cache_dir / f"{key}.json"
+        # Delegates to cache_store, which owns the key formula verbatim;
+        # golden-digest tests pin it byte-identical to v1.
+        return cache_store.cache_key(method, url, params, data)
 
     def _cache_read(self, key: str) -> _CachedResponse | None:
-        if self.config.refresh_cache:
+        # Guards stay before any cache_store call: with use_cache=False
+        # or cache_dir=None the session never touches the cache at all
+        # (the INV-04 guards in tests/test_invariants.py rely on that).
+        if self.config.refresh_cache or not self.config.use_cache or not self.config.cache_dir:
             return None
-        path = self._cache_path(key)
-        if path is None or not path.exists():
+        data = cache_store.read_entry(self.config.cache_dir, key)
+        if data is None:
             return None
         try:
-            return _CachedResponse(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError, KeyError):
+            return _CachedResponse(data)
+        except (KeyError, TypeError):
             return None
 
-    def _cache_write(self, key: str, resp: requests.Response) -> None:
-        path = self._cache_path(key)
-        if path is None or resp.status_code >= 400:
+    def _request_record(
+        self, method: str, url: str, params: dict | None, data: dict | None
+    ) -> dict:
+        """The provenance record embedded in every written entry.
+
+        ``params``/``data`` are recorded as None when absent (the cache
+        *key* payload normalises them to {} instead -- that difference is
+        part of the key formula). Name/category come from
+        ``search_context`` when a producer set one, else empty strings.
+        """
+        context = self.search_context or {}
+        return {
+            "method": method,
+            "url": url,
+            "params": params or None,
+            "data": data or None,
+            "search_name": context.get("search_name", ""),
+            "search_category": context.get("search_category", ""),
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+
+    def _cache_write(
+        self, key: str, resp: requests.Response, *,
+        method: str, url: str, params: dict | None = None, data: dict | None = None,
+    ) -> None:
+        if not self.config.use_cache or not self.config.cache_dir or resp.status_code >= 400:
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = {
+        entry = {
             "status_code": resp.status_code,
             "url": resp.url,
             "text": resp.text,
             "headers": {"Content-Type": resp.headers.get("Content-Type", "")},
+            "request": self._request_record(method, url, params, data),
         }
-        path.write_text(json.dumps(data), encoding="utf-8")
+        cache_store.write_entry(self.config.cache_dir, key, entry)
 
     def get(self, url: str, **kwargs) -> requests.Response:
-        cache_key = self._cache_key("GET", url, kwargs.get("params"), None)
+        params = kwargs.get("params")
+        cache_key = self._cache_key("GET", url, params, None)
         cached = self._cache_read(cache_key)
         if cached is not None:
             self.cache_hit_count += 1
@@ -182,11 +223,13 @@ class PoliteSession:
         self.request_count += 1
         self.logger.debug("GET  #%d %s", self.request_count, url)
         resp = self.session.get(url, timeout=kwargs.pop("timeout", 20), **kwargs)
-        self._cache_write(cache_key, resp)
+        self._cache_write(cache_key, resp, method="GET", url=url, params=params)
         return resp
 
     def post(self, url: str, **kwargs) -> requests.Response:
-        cache_key = self._cache_key("POST", url, kwargs.get("params"), kwargs.get("data"))
+        params = kwargs.get("params")
+        data = kwargs.get("data")
+        cache_key = self._cache_key("POST", url, params, data)
         cached = self._cache_read(cache_key)
         if cached is not None:
             self.cache_hit_count += 1
@@ -198,7 +241,7 @@ class PoliteSession:
         self.request_count += 1
         self.logger.debug("POST #%d %s", self.request_count, url)
         resp = self.session.post(url, timeout=kwargs.pop("timeout", 20), **kwargs)
-        self._cache_write(cache_key, resp)
+        self._cache_write(cache_key, resp, method="POST", url=url, params=params, data=data)
         return resp
 
 

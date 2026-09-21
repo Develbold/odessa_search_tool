@@ -310,3 +310,62 @@ def test_report_names_each_available_memos_hits_misses_maxsize_currsize():
         assert "misses=" in memo_line
         assert "maxsize=" in memo_line
         assert "currsize=" in memo_line
+
+
+# --- Dual-format cache reading (T05: diagnostics survive migration) ---
+
+
+def _write_gz_cache_entry(cache_dir: Path, name: str, *, url: str, text: str) -> None:
+    from odessa_tool.cache_store import write_entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    write_entry(cache_dir, name, {"status_code": 200, "url": url, "text": text, "headers": {}})
+
+
+def test_load_documents_reads_compressed_entries(tmp_path):
+    cache_dir = tmp_path / "cache"
+    _write_gz_cache_entry(cache_dir, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+    _write_gz_cache_entry(cache_dir, "b", url=_URL_REGISTER, text=_REGISTER_DOC)
+
+    documents, skipped = cx.load_documents(cache_dir, ".txt")
+
+    assert skipped == 0
+    assert _URL_FAMILY_SHEET in documents
+    assert _URL_REGISTER in documents
+
+
+def test_load_documents_reads_mixed_plain_and_compressed(tmp_path):
+    cache_dir = tmp_path / "cache"
+    _write_cache_entry(cache_dir, "plain", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+    _write_gz_cache_entry(cache_dir, "compressed", url=_URL_REGISTER, text=_REGISTER_DOC)
+
+    documents, skipped = cx.load_documents(cache_dir, ".txt")
+
+    assert skipped == 0
+    assert documents == {_URL_FAMILY_SHEET: _FAMILY_SHEET_DOC, _URL_REGISTER: _REGISTER_DOC}
+
+
+def test_full_harness_with_compressed_cache_produces_same_output(tmp_path):
+    cache_dir_plain = tmp_path / "plain_cache"
+    _write_cache_entry(cache_dir_plain, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+
+    cache_dir_gz = tmp_path / "gz_cache"
+    _write_gz_cache_entry(cache_dir_gz, "a", url=_URL_FAMILY_SHEET, text=_FAMILY_SHEET_DOC)
+
+    subjects_path = tmp_path / "subjects.txt"
+    _write_subjects(subjects_path, ["Johann Ahrensfeld"])
+
+    out_plain = tmp_path / "out_plain.jsonl"
+    out_gz = tmp_path / "out_gz.jsonl"
+
+    assert cx.main([
+        "--cache-dir", str(cache_dir_plain),
+        "--subjects", str(subjects_path),
+        "--out", str(out_plain),
+    ]) == 0
+    assert cx.main([
+        "--cache-dir", str(cache_dir_gz),
+        "--subjects", str(subjects_path),
+        "--out", str(out_gz),
+    ]) == 0
+
+    assert out_plain.read_text(encoding="utf-8") == out_gz.read_text(encoding="utf-8")

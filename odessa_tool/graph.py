@@ -15,7 +15,7 @@ from collections import deque
 
 import networkx as nx
 
-from .models import Evidence, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
+from .models import Evidence, FactSource, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
 from .normalization import (
     VariantTable,
     normalize_display_casing,
@@ -434,6 +434,7 @@ class PersonGraph:
         sources: list[str] | None = None,
         notes: list[str] | None = None,
         surnames: list[str] | None = None,
+        fact_sources: dict[str, FactSource] | None = None,
         **scalar_attrs,
     ) -> None:
         person = self._people[person_id]
@@ -452,14 +453,31 @@ class PersonGraph:
         for field_name, value in scalar_attrs.items():
             if not value:
                 continue
+            # Provenance (R016): recorded exactly when a value wins the
+            # merge -- first-set, or a date refinement that replaces it.
+            # An equal, conflicting, or place-merged second value never
+            # overwrites the incumbent's provenance (the citation must
+            # name the document whose value actually survives); a field
+            # absent from fact_sources (or None there) records nothing and
+            # overwrites nothing -- the honest-gap case, exported without
+            # a SOUR citation rather than a fabricated one.
+            new_source = fact_sources.get(field_name) if fact_sources else None
             existing = getattr(person, field_name, None)
             if not existing:
                 setattr(person, field_name, value)
+                if new_source is not None:
+                    person.fact_provenance[field_name] = new_source
                 continue
             if value == existing:
-                continue
+                continue  # incumbent's value and provenance both kept
             if field_name in _DATE_FIELDS and _date_refines(existing, value):
                 setattr(person, field_name, value)  # same date, stated more precisely
+                if new_source is not None:
+                    person.fact_provenance[field_name] = new_source
+                # A refiner without provenance of its own leaves the
+                # incumbent's citation in place rather than clearing it:
+                # overwriting nothing is the honest choice when the more
+                # precise value carries no text to attribute.
                 continue
             # A second, different value for a field that's already set is
             # silently discarded (first-seen wins, as before) *unless* it

@@ -138,6 +138,13 @@ SYNTHETIC_POOL_SURNAMES = frozenset(
         # watchlisted bigrams (docs/open_tasks.md D-17 triage call 3).
         "falk", "voigt", "bergmann", "klein", "sauer", "herzog", "Falk",
         "reich", "braun", "fischer", "krieger",
+        # S05 provenance test fixtures: surnames for synthetic family-sheet
+        # and register fixtures added in tests/test_fact_provenance_extraction.py
+        # and tests/test_crawl_fact_provenance.py (verified zero prior tracked occurrences).
+        "brenner", "keller", "steinke",
+        # S05 T03 e2e test fixtures: invented surnames for test_crawl_fact_sources_e2e.py
+        # (verified zero prior tracked occurrences).
+        "gruneberg", "brauer",
     }
 )
 SYNTHETIC_POOL_GIVEN = frozenset(

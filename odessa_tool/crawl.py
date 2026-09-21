@@ -10,10 +10,14 @@ from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import PersonGraph, build_relationship
 from .http_client import PoliteSession, RequestBudgetExceeded
-from .models import Evidence, Relationship, SearchHit
+from .models import Evidence, FactSource, Relationship, SearchHit
 from .normalization import load_variant_table, person_identity_key
 from .site import discover_form, fetch_document, search_all_categories
 from .tui import CrawlState, Phase
+
+# The PersonFact fields that can carry provenance (R016) -- the same
+# vocabulary extraction.py's per-field evidence dict is keyed by.
+_FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
 
 
 def run_crawl(
@@ -104,16 +108,28 @@ def run_crawl(
                 # Only a document nobody has fetched yet costs anything,
                 # so only that case counts against the per-person cap.
                 if doc_text is None and docs_fetched_for_person < config.max_docs_per_person:
+                    # Provenance (R013): both fetch attempts below -- the
+                    # normal call and the over-budget retry -- belong to
+                    # this one hit's request window, so the document's
+                    # cache entry records the search that surfaced it.
+                    # The document_texts re-read path above issues no
+                    # request and needs no context.
                     try:
-                        doc_text = fetch_document(session, hit.document_url, logger)
-                    except RequestBudgetExceeded:
-                        logger.warning(
-                            "[depth %d] Request budget exhausted while fetching documents for %s; finishing "
-                            "this person's remaining documents before stopping.", depth, person.display_name(),
-                        )
-                        session.allow_over_budget = True
-                        budget_exhausted = True
-                        doc_text = fetch_document(session, hit.document_url, logger)
+                        session.search_context = {
+                            "search_name": hit.search_name, "search_category": hit.category,
+                        }
+                        try:
+                            doc_text = fetch_document(session, hit.document_url, logger)
+                        except RequestBudgetExceeded:
+                            logger.warning(
+                                "[depth %d] Request budget exhausted while fetching documents for %s; finishing "
+                                "this person's remaining documents before stopping.", depth, person.display_name(),
+                            )
+                            session.allow_over_budget = True
+                            budget_exhausted = True
+                            doc_text = fetch_document(session, hit.document_url, logger)
+                    finally:
+                        session.search_context = None
                     docs_fetched_for_person += 1
                     if doc_text:
                         document_texts[hit.document_url] = doc_text
@@ -183,6 +199,15 @@ def run_crawl(
                 fact_person = graph.get_or_create_person(
                     fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
                 )
+                # R016: per-field provenance for exactly the fields this
+                # fact supplies. A field the fact carries but whose
+                # evidence key is absent becomes an empty evidence_text --
+                # the honest-gap case, still attributed to the document.
+                fact_sources = {
+                    field_name: FactSource(pf.document_url, pf.evidence.get(field_name, ""))
+                    for field_name in _FACT_EVIDENCE_FIELDS
+                    if getattr(pf, field_name)
+                }
                 graph.merge_person_attrs(
                     fact_person.id,
                     birth_year=pf.birth_year,
@@ -190,6 +215,7 @@ def run_crawl(
                     death_year=pf.death_year,
                     death_place=pf.death_place,
                     sex=pf.sex,
+                    fact_sources=fact_sources or None,
                 )
                 violation = sanity.check_lifespan(fact_person)
                 if violation:
@@ -302,8 +328,25 @@ def run_crawl(
                 # though it was right there. The child's own facts are
                 # already merged by the person_facts loop above, but doing
                 # it again here is harmless (same values, no new conflict).
-                graph.merge_person_attrs(parent_person.id, birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place)
-                graph.merge_person_attrs(child_person.id, birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place)
+                # Both merges cite this fact's document and block snippet
+                # (D030: the pcf path carries no isolated row) per supplied
+                # field (R016).
+                graph.merge_person_attrs(
+                    parent_person.id,
+                    birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
+                    fact_sources={
+                        f: FactSource(pcf.document_url, pcf.evidence_snippet)
+                        for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
+                    } or None,
+                )
+                graph.merge_person_attrs(
+                    child_person.id,
+                    birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
+                    fact_sources={
+                        f: FactSource(pcf.document_url, pcf.evidence_snippet)
+                        for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
+                    } or None,
+                )
 
                 violation = sanity.check_parent_child(parent_person, child_person)
                 if violation is None:
@@ -422,7 +465,14 @@ def run_crawl(
                     ),
                 )
                 if candidate.birth_year or candidate.birth_place:
-                    graph.merge_person_attrs(relative.id, birth_year=candidate.birth_year, birth_place=candidate.birth_place)
+                    graph.merge_person_attrs(
+                        relative.id,
+                        birth_year=candidate.birth_year, birth_place=candidate.birth_place,
+                        fact_sources={
+                            f: FactSource(candidate.document_url, candidate.evidence_snippet)
+                            for f in ("birth_year", "birth_place") if getattr(candidate, f)
+                        } or None,
+                    )
                 rel = build_relationship(person, relative, candidate)
 
                 if candidate.relation_type == "parent-child":

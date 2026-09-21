@@ -150,9 +150,13 @@ PATTERNS: list[RelationPattern] = [
     ),
 ]
 
-_FAMILY_SHEET_LABEL_RE = re.compile(r"(?i)^\s*(husband|wife|father|mother|children)\s*:\s*(.*)$")
+_FAMILY_SHEET_LABEL_RE = re.compile(r"(?i)^\s*(husband|wife|father|mother|children)\s*(\d+)?\s*:\s*(.*)$")
 _CHILD_CONTINUATION_RE = re.compile(r"^\s{4,}([A-ZÀ-Ý][\wÀ-ÿ'.-]*)(?:\s|$)")
 _FIELD_SPLIT_RE = re.compile(r"\s{2,}")
+# The PersonFact fields that can carry per-field matched-row evidence
+# (R015) and per-field winner provenance (R016). Marriage fields are
+# deliberately absent: MarriageFact carries its own document_url already.
+_FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
 # What a remarks cell opens with: "d." died, "m." married, "b." born,
 # "geb."/"verh." maiden/married name. Used to tell a remarks column that
 # has slid left apart from a genuine birth date/place cell.
@@ -224,6 +228,12 @@ class _PersonRow:
     sex: str | None = None
     marriage_year: str | None = None
     marriage_place: str | None = None
+    # This row's own source line in the document (R015): the matched-row
+    # evidence a PersonFact built from it cites. Set by
+    # _parse_family_group_sheet_block, which passes the line each row is
+    # parsed from; every labeled row and children-continuation line is
+    # one source line in this format.
+    raw: str | None = None
 
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
@@ -257,20 +267,25 @@ class _PersonRow:
         return None  # neither usable -- drop entirely
 
 
-def _row_from_fields(f: list[str], has_surname_column: bool) -> _PersonRow | None:
+def _row_from_fields(
+    f: list[str], has_surname_column: bool, raw: str | None = None,
+) -> _PersonRow | None:
     """Build a _PersonRow from a table row already split into 2+-space
     fields: [surname, given, date/place, ...remarks] for labeled rows,
     or [given, date/place, ...remarks] for a children-list row (no
-    surname column -- inherited from the family's surname)."""
+    surname column -- inherited from the family's surname). ``raw`` is
+    the row's own source line, carried through as matched-row evidence
+    (R015) -- copied out of the document text, never shared with the
+    caller's structures."""
     if has_surname_column:
         if len(f) < 2:
             return None
-        row = _PersonRow(surname=f[0], given=f[1])
+        row = _PersonRow(surname=f[0], given=f[1], raw=raw)
         rest = f[2:]
     else:
         if not f:
             return None
-        row = _PersonRow(given=f[0])
+        row = _PersonRow(given=f[0], raw=raw)
         rest = f[1:]
 
     # The birth date/place column is often empty. _split_fields splits on
@@ -306,15 +321,24 @@ def _row_from_fields(f: list[str], has_surname_column: bool) -> _PersonRow | Non
 
 @dataclass
 class _FamilySheet:
-    husband: _PersonRow = field(default_factory=_PersonRow)
-    wife: _PersonRow = field(default_factory=_PersonRow)
+    husbands: list[_PersonRow] = field(default_factory=list)
+    wives: list[_PersonRow] = field(default_factory=list)
     children: list[_PersonRow] = field(default_factory=list)
     husband_father: _PersonRow | None = None
     husband_mother: _PersonRow | None = None
     wife_father: _PersonRow | None = None
     wife_mother: _PersonRow | None = None
-    marriage_year: str | None = None
-    marriage_place: str | None = None
+    # Ordinal >1 father:/mother: rows: emitted as named persons but not
+    # assigned to any parent_pair (ambiguous which spouse side they belong to).
+    extra_grandparents: list[_PersonRow] = field(default_factory=list)
+
+    @property
+    def husband(self) -> _PersonRow:
+        return self.husbands[0] if self.husbands else _PersonRow()
+
+    @property
+    def wife(self) -> _PersonRow:
+        return self.wives[0] if self.wives else _PersonRow()
 
 
 @lru_cache(maxsize=1024)
@@ -379,6 +403,10 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
     sheet = _FamilySheet()
     cur_father: _PersonRow | None = None
     cur_mother: _PersonRow | None = None
+    # parent_pairs[0] = husband's parents, parent_pairs[1] = wife's parents.
+    # Ordinal >1 father/mother rows are emitted as named persons but do NOT
+    # open a new pair entry -- we can't know which spouse side they belong to
+    # (INV-03: reject the edge, keep the person).
     parent_pairs: list[tuple[_PersonRow | None, _PersonRow | None]] = []
 
     for line in lines:
@@ -386,47 +414,58 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
         if not m:
             # a children-continuation line: given name (+ dates), no label
             if _CHILD_CONTINUATION_RE.match(line):
-                child = _row_from_fields(_split_fields(line), has_surname_column=False)
+                child = _row_from_fields(_split_fields(line), has_surname_column=False, raw=line)
                 if child and child.given and child.given[:1].isupper():
                     sheet.children.append(child)
             continue
 
         label = m.group(1).lower()
-        f = _split_fields(m.group(2))
+        ordinal_str = m.group(2)
+        ordinal = int(ordinal_str) if ordinal_str else 1
+        f = _split_fields(m.group(3))
 
         if label == "husband":
-            row = _row_from_fields(f, has_surname_column=True)
+            row = _row_from_fields(f, has_surname_column=True, raw=line)
             if row:
                 row.sex = "M"
-                sheet.husband = row
-                if row.marriage_year:
-                    sheet.marriage_year = row.marriage_year
-                    sheet.marriage_place = row.marriage_place
+                sheet.husbands.append(row)
         elif label == "wife":
-            row = _row_from_fields(f, has_surname_column=True)
+            row = _row_from_fields(f, has_surname_column=True, raw=line)
             if row:
                 row.sex = "F"
-                sheet.wife = row
-                if sheet.marriage_year is None and row.marriage_year:
-                    sheet.marriage_year = row.marriage_year
-                    sheet.marriage_place = row.marriage_place
+                sheet.wives.append(row)
         elif label == "children":
-            child = _row_from_fields(f, has_surname_column=False)
+            child = _row_from_fields(f, has_surname_column=False, raw=line)
             if child and child.given and child.given[:1].isupper():
                 sheet.children.append(child)
         elif label == "father":
-            if cur_father is not None or cur_mother is not None:
+            if ordinal > 1:
+                # Ordinal >1: emit as person (done in _family_sheet_candidates),
+                # but don't open a new parent_pairs entry (ambiguous which spouse side).
+                row = _row_from_fields(f, has_surname_column=True, raw=line)
+                if row:
+                    row.sex = "M"
+                    sheet.extra_grandparents.append(row)
+            else:
+                if cur_father is not None or cur_mother is not None:
+                    parent_pairs.append((cur_father, cur_mother))
+                    cur_father = cur_mother = None
+                cur_father = _row_from_fields(f, has_surname_column=True, raw=line)
+                if cur_father:
+                    cur_father.sex = "M"
+        elif label == "mother":
+            if ordinal > 1:
+                # Ordinal >1: emit as person but don't assign to parent_pairs.
+                row = _row_from_fields(f, has_surname_column=True, raw=line)
+                if row:
+                    row.sex = "F"
+                    sheet.extra_grandparents.append(row)
+            else:
+                cur_mother = _row_from_fields(f, has_surname_column=True, raw=line)
+                if cur_mother:
+                    cur_mother.sex = "F"
                 parent_pairs.append((cur_father, cur_mother))
                 cur_father = cur_mother = None
-            cur_father = _row_from_fields(f, has_surname_column=True)
-            if cur_father:
-                cur_father.sex = "M"
-        elif label == "mother":
-            cur_mother = _row_from_fields(f, has_surname_column=True)
-            if cur_mother:
-                cur_mother.sex = "F"
-            parent_pairs.append((cur_father, cur_mother))
-            cur_father = cur_mother = None
 
     if cur_father is not None or cur_mother is not None:
         parent_pairs.append((cur_father, cur_mother))
@@ -484,6 +523,13 @@ class PersonFact:
     # usable). Crawl.py uses these directly instead of re-splitting raw_name,
     # preserving the empty part rather than discarding the person entirely.
     explicit_parts: tuple[str, str] | None = None
+    # Where this fact came from and the matched source text that states
+    # it, per supplied field (R015): the document URL, plus the row's own
+    # source line keyed by field name (birth_year, birth_place,
+    # death_year, death_place, sex). Empty by default for facts built
+    # without provenance -- absence is honest, never fabricated.
+    document_url: str = ""
+    evidence: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -578,11 +624,13 @@ def _family_sheet_candidates(
             if not row.given:
                 return None
             row_key = (normalize_name(row.given), normalize_name(family_surname or ""))
-            for other in (
-                sheet.husband, sheet.wife,
+            candidates = [
+                *sheet.husbands, *sheet.wives,
                 sheet.husband_father, sheet.husband_mother,
                 sheet.wife_father, sheet.wife_mother,
-            ):
+                *sheet.extra_grandparents,
+            ]
+            for other in candidates:
                 if other is None or not other.given or not other.surname:
                     continue
                 if (normalize_name(other.given), normalize_name(other.surname)) == row_key:
@@ -593,12 +641,22 @@ def _family_sheet_candidates(
             row: _PersonRow, fallback_surname: str | None = None, identity_suffix: str | None = None,
             is_subject: bool = False,
         ) -> None:
+            # Matched-row evidence (R015): each supplied field cites this
+            # row's own source line, so two fields parsed from the same
+            # row always cite the same text and a field the row does not
+            # state cites nothing.
+            row_evidence = {
+                field_name: row.raw or ""
+                for field_name in _FACT_EVIDENCE_FIELDS
+                if getattr(row, field_name)
+            }
             name = row.full_name(fallback_surname)
             if name and _looks_like_name(name):
                 result.person_facts.append(
                     PersonFact(
                         name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex,
                         identity_suffix, is_subject,
+                        document_url=document_url, evidence=row_evidence,
                     )
                 )
                 return
@@ -619,6 +677,8 @@ def _family_sheet_candidates(
                         identity_suffix=identity_suffix,
                         is_subject=is_subject,
                         explicit_parts=(given_part, surname_part),
+                        document_url=document_url,
+                        evidence=row_evidence,
                     )
                 )
 
@@ -642,8 +702,14 @@ def _family_sheet_candidates(
                 )
             )
 
-        is_husband = _matches_subject(sheet.husband.given, sheet.husband.surname, subject_given, subject_surname)
-        is_wife = _matches_subject(sheet.wife.given, sheet.wife.surname, subject_given, subject_surname)
+        is_husband = any(
+            _matches_subject(h.given, h.surname, subject_given, subject_surname)
+            for h in sheet.husbands
+        )
+        is_wife = any(
+            _matches_subject(w.given, w.surname, subject_given, subject_surname)
+            for w in sheet.wives
+        )
         is_child = any(
             normalize_name(c.given or "") == normalize_name(subject_given) for c in sheet.children
         ) and family_surname and normalize_name(family_surname) == normalize_name(subject_surname)
@@ -664,12 +730,35 @@ def _family_sheet_candidates(
             # the parent who happens to match the crawl subject) -- this
             # doesn't depend on the crawl ever separately visiting the
             # other parent as their own subject on this same document.
+            #
+            # R008, INV-03: the sheet does not say which marriage a child
+            # belongs to. Attaching every child to all wives on a remarriage
+            # sheet would invent a parent-child edge that no reviewer can
+            # detect as wrong from the export. A missing edge is honest and
+            # human-mergeable in Gramps; a wrong one is not. Rule:
+            #   - multiple wives  → attach children to the husband (unambiguous) only.
+            #   - multiple husbands → attach to the wife only.
+            #   - both sides numbered → no parent edge for children at all.
+            #   - single husband + single wife → both edges, unchanged behaviour.
+            # Children still appear as PersonFacts in every case (INV-03:
+            # withholding an edge must never withhold the person).
+            _multi_h = len(sheet.husbands) > 1
+            _multi_w = len(sheet.wives) > 1
+            if _multi_h and _multi_w:
+                _child_parents: tuple[_PersonRow, ...] = ()
+            elif _multi_w:
+                _child_parents = (sheet.husband,)
+            elif _multi_h:
+                _child_parents = (sheet.wife,)
+            else:
+                _child_parents = (sheet.husband, sheet.wife)
+
             for child in sheet.children:
                 child_name = child.full_name(family_surname)
                 if not child_name:
                     continue
                 child_suffix = _collision_suffix_for(child)
-                for parent_row in (sheet.husband, sheet.wife):
+                for parent_row in _child_parents:
                     parent_name = parent_row.full_name()
                     if parent_name:
                         result.parent_child_facts.append(
@@ -709,57 +798,94 @@ def _family_sheet_candidates(
                             )
                         )
 
-            # The husband x wife marriage of this same (now-confirmed
-            # relevant) sheet, recorded regardless of which role the
-            # subject actually matched -- same reasoning as above: it
-            # doesn't depend on the crawl separately visiting the husband
-            # or wife as their own subject on this document.
-            if husband_name and wife_name and (sheet.marriage_year or sheet.marriage_place):
-                result.marriages.append(MarriageFact(
-                    husband_name, wife_name, sheet.marriage_year, sheet.marriage_place, document_url,
-                    spouse_a_birth_year=sheet.husband.birth_year, spouse_a_birth_place=sheet.husband.birth_place,
-                    spouse_b_birth_year=sheet.wife.birth_year, spouse_b_birth_place=sheet.wife.birth_place,
-                ))
+            # One MarriageFact per (husband, wife) pair the sheet asserts.
+            # Marriage year/place comes from the wife row's own remark,
+            # falling back to the husband row's when the wife states none.
+            for h_row in sheet.husbands:
+                h_name = h_row.full_name()
+                if not h_name:
+                    continue
+                for w_row in sheet.wives:
+                    w_name = w_row.full_name()
+                    if not w_name:
+                        continue
+                    m_year = w_row.marriage_year or h_row.marriage_year
+                    m_place = w_row.marriage_place or h_row.marriage_place
+                    if m_year or m_place:
+                        result.marriages.append(MarriageFact(
+                            h_name, w_name, m_year, m_place, document_url,
+                            spouse_a_birth_year=h_row.birth_year, spouse_a_birth_place=h_row.birth_place,
+                            spouse_b_birth_year=w_row.birth_year, spouse_b_birth_place=w_row.birth_place,
+                        ))
 
         if is_husband:
-            fact(sheet.husband, is_subject=True)
-            if sheet.wife.given:
-                fact(sheet.wife)
-                add(
-                    sheet.wife.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
-                    birth_year=sheet.wife.birth_year, birth_place=sheet.wife.birth_place,
-                )
+            # Emit the matched husband row as subject.
+            subject_h = next(
+                h for h in sheet.husbands
+                if _matches_subject(h.given, h.surname, subject_given, subject_surname)
+            )
+            fact(subject_h, is_subject=True)
+            # Emit every other husband row as a named person (they are this
+            # person's remarriage predecessors/successors on the same sheet).
+            for h_row in sheet.husbands:
+                if h_row is not subject_h:
+                    fact(h_row)
+            # Emit all wives as named persons and spouse candidates.
+            for w_row in sheet.wives:
+                if w_row.given:
+                    fact(w_row)
+                    add(
+                        w_row.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
+                        birth_year=w_row.birth_year, birth_place=w_row.birth_place,
+                    )
             for child in sheet.children:
                 fact(child, family_surname, _collision_suffix_for(child))
             if sheet.husband_father:
                 fact(sheet.husband_father)
             if sheet.husband_mother:
                 fact(sheet.husband_mother)
+            for gp in sheet.extra_grandparents:
+                fact(gp)
 
         elif is_wife:
-            fact(sheet.wife, is_subject=True)
-            if sheet.husband.given:
-                fact(sheet.husband)
-                add(
-                    sheet.husband.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
-                    birth_year=sheet.husband.birth_year, birth_place=sheet.husband.birth_place,
-                )
+            # Emit the matched wife row as subject.
+            subject_w = next(
+                w for w in sheet.wives
+                if _matches_subject(w.given, w.surname, subject_given, subject_surname)
+            )
+            fact(subject_w, is_subject=True)
+            # Emit every other wife row as a named person.
+            for w_row in sheet.wives:
+                if w_row is not subject_w:
+                    fact(w_row)
+            # Emit all husbands as named persons and spouse candidates.
+            for h_row in sheet.husbands:
+                if h_row.given:
+                    fact(h_row)
+                    add(
+                        h_row.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
+                        birth_year=h_row.birth_year, birth_place=h_row.birth_place,
+                    )
             for child in sheet.children:
                 fact(child, family_surname, _collision_suffix_for(child))
             if sheet.wife_father:
                 fact(sheet.wife_father)
             if sheet.wife_mother:
                 fact(sheet.wife_mother)
+            for gp in sheet.extra_grandparents:
+                fact(gp)
 
         elif is_child:
             subject_row = next(
                 c for c in sheet.children if normalize_name(c.given or "") == normalize_name(subject_given)
             )
             fact(subject_row, family_surname, _collision_suffix_for(subject_row), is_subject=True)
-            if sheet.husband.given:
-                fact(sheet.husband)
-            if sheet.wife.given:
-                fact(sheet.wife)
+            for h_row in sheet.husbands:
+                if h_row.given:
+                    fact(h_row)
+            for w_row in sheet.wives:
+                if w_row.given:
+                    fact(w_row)
             for sibling in sheet.children:
                 if normalize_name(sibling.given or "") == normalize_name(subject_given):
                     continue
@@ -767,6 +893,8 @@ def _family_sheet_candidates(
                 name = sibling.full_name(family_surname)
                 if name:
                     add(name, "subject-is-sibling", "sibling", "family_sheet_sibling")
+            for gp in sheet.extra_grandparents:
+                fact(gp)
 
         elif is_grandparent:
             # Mirrors the is_husband/is_wife branches: emit the matched
@@ -804,12 +932,16 @@ def _family_sheet_candidates(
                     # birth data, and this document may never be
                     # independently reached via its own husband/wife/child as
                     # the crawl subject.
-                    if sheet.husband.given:
-                        fact(sheet.husband)
-                    if sheet.wife.given:
-                        fact(sheet.wife)
+                    for h_row in sheet.husbands:
+                        if h_row.given:
+                            fact(h_row)
+                    for w_row in sheet.wives:
+                        if w_row.given:
+                            fact(w_row)
                     for child in sheet.children:
                         fact(child, family_surname, _collision_suffix_for(child))
+                    for gp in sheet.extra_grandparents:
+                        fact(gp)
                     break
 
     return result
@@ -1029,6 +1161,16 @@ def extract_relatives(
         if existing is None:
             facts_by_key[key] = pf
         else:
+            # Same-document merge across the rows that named this person
+            # (R015): per-field evidence first-wins, so a fact merged from
+            # two rows never attributes one row's text to the other row's
+            # fields -- a field only the later row supplied cites that
+            # later row, never the earlier one.
+            merged_evidence = {
+                f: existing.evidence.get(f) or pf.evidence.get(f)
+                for f in _FACT_EVIDENCE_FIELDS
+                if existing.evidence.get(f) or pf.evidence.get(f)
+            }
             facts_by_key[key] = PersonFact(
                 raw_name=existing.raw_name,
                 birth_year=existing.birth_year or pf.birth_year,
@@ -1038,6 +1180,8 @@ def extract_relatives(
                 sex=existing.sex or pf.sex,
                 identity_suffix=existing.identity_suffix or pf.identity_suffix,
                 is_subject=existing.is_subject or pf.is_subject,
+                document_url=existing.document_url or pf.document_url,
+                evidence=merged_evidence,
             )
     result.person_facts.extend(facts_by_key.values())
 

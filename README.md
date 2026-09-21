@@ -173,6 +173,98 @@ regex pattern that matched, the source document URL, and the exact
 evidence snippet -- use these to manually verify anything that looks
 wrong before trusting it.
 
+**Per-fact provenance (SOUR/PAGE/TEXT).** Every `BIRT`, `DEAT`, and `SEX`
+fact in the GEDCOM now carries a structured citation: `2 SOUR @Sx@` pointing
+to a `0 @Sx@ SOUR` record whose `1 TITL` is the source document URL; the
+citation also carries `3 PAGE` (the document URL again, for quick filtering)
+and `3 DATA`/`4 TEXT` with the matched source row. When two documents
+disagree on a field, the citation names the document whose value won (first
+seen, or the more precise date); the existing conflict `NOTE` still flags
+the disagreement. A fact the tool could not source exports without a
+citation rather than a fabricated one.
+
+In Gramps these arrive as filterable **Source** and **Citation** entries:
+set **Page** to the document URL and the **Text** field shows the matched
+row. Use the Gramps source/citation filter to pull up every fact from a
+particular document.
+
+**SEX caveat.** GEDCOM 5.5.1 defines no subordinate records under `SEX`
+(unlike `BIRT`/`DEAT`). The citation is emitted per the requirement, and a
+Gramps version that drops it still imports the file correctly -- the
+acceptance checklist (below) records what this Gramps installation does.
+
+**Operator acceptance checklist.** After a code change touching provenance
+or GEDCOM export, run this procedure and record the outcome in
+`docs/open_tasks.md` section 4:
+
+1. Warm the cache: run a depth-1 crawl on a UAT subject (see
+   [`docs/test_subjects.md`](docs/test_subjects.md)) with
+   `--max-tree-search-depth 1 --categories "Bessarabian Collection"` until
+   it completes without missing any cached responses (halt-on-miss protocol).
+2. Export: `--formats gedcom` -- record the GEDCOM file size with and
+   without provenance for the real-corpus size delta.
+3. Import into Gramps: **Family Trees -> Import...**, select the `.ged`.
+4. Open any person with a `BIRT` fact. Verify the citation shows the
+   document URL as **Page** and the matched source row as **Text**; use
+   the source/citation filter to confirm the `0 @Sx@ SOUR` record is
+   findable by URL.
+5. Record the outcome (pass/fail, Gramps version, file-size delta) in
+   `docs/open_tasks.md` section 4 to replace the projected +335.9%.
+
+### The response cache
+
+Every HTTP response is cached to disk under `--cache-dir` (default
+`.odessa_cache/`). Cache hits cost neither a slot in `--max-requests` nor
+the `--delay` wait, so re-running the same query after a code change or
+a budget-limited run replays from disk instead of re-fetching from the
+live site.
+
+**Format.** Entries are stored as gzip-compressed JSON at
+`<key>.json.gz`, where `<key>` is the SHA-256 of the request identity
+(method + URL + params/body). Each entry embeds a request record with the
+method, URL, params, data, the searched name and category, and a
+fetched-at timestamp. Keys are unchanged from the original formula, so an
+older uncompressed cache keeps working without any re-fetch: the read
+path accepts both plain `<key>.json` and compressed `<key>.json.gz`
+entries transparently.
+
+**Cache commands.** Four offline subcommands operate on the cache without
+touching the network:
+
+```bash
+# Compress all plain entries in place (atomic, crash-safe, idempotent).
+odessa-tool cache migrate
+
+# List entries, filtered by searched name and/or category.
+# Name matching is order-insensitive: "Karl Stumpp" matches "Stumpp Karl".
+# Category matching is case-insensitive substring.
+odessa-tool cache list --name "Karl Stumpp" --category bessarabian --limit 0
+
+# Preview what would be deleted, then delete.
+odessa-tool cache invalidate --category "History Books" --dry-run
+odessa-tool cache invalidate --category "History Books"
+
+# Bootstrap request records for entries written before the record format.
+# The names file holds one "Given Surname" per line -- it contains your
+# real search names and must never be committed to git.
+odessa-tool cache reconstruct --names-file my_names.txt
+```
+
+**Caveats.** Entries written before the request-record format carry no
+searched name or category, so they appear in an unfiltered `cache list`
+(by URL only) but match no `--name` or `--category` filter. Run
+`cache reconstruct` with a names file to bootstrap records for them;
+reconstruction discovers the site's search form from the cached search
+page, so it works only when the search page is already in the cache and
+never fetches anything. The names file is personal data -- the same rule
+as `scripts/compare_extraction.py`'s `--subjects` file -- and must never
+be committed to git. `cache list` reads every entry file once, so an
+unfiltered full-cache listing takes seconds to a minute offline. The
+http-to-https redirect the site issues stays unnormalized deliberately --
+normalizing the scheme would change cache keys and invalidate all
+document entries, costing avoidable re-fetch time and load on
+odessa3.org.
+
 ## How it works
 
 ### The search
@@ -248,6 +340,19 @@ document's text:
   just the ones touching the subject**. This is what lets a single visit
   to one document link an entire family, rather than requiring the crawl
   to separately re-discover and revisit every family member.
+
+  **Remarriage sheets and the husband-only rule.** When a sheet lists
+  more than one wife (`wife 1:` / `wife 2:`), the sheet does not say
+  which marriage a child belongs to. Rather than invent a mother-child
+  edge that a reviewer cannot verify from the export, the tool attaches
+  children to the husband (the unambiguous side) only, and leaves the
+  mother edge absent. If a sheet lists more than one husband, the same
+  rule applies in reverse: children attach to the wife only. If both
+  sides are numbered, no parent edge is emitted at all. In every case
+  the child still appears as a named person in the export -- a missing
+  parent link is an honest signal that the source did not resolve it,
+  not a lost person. The missing link can be supplied by a human
+  reviewer in Gramps.
 
 Every candidate relative becomes a graph node via **identity matching**:
 name normalization (case/diacritics/punctuation-insensitive) plus an
@@ -379,16 +484,31 @@ pytest                       # offline unit tests only
 ODESSA_LIVE_TESTS=1 ODESSA_LIVE_TEST_CONTACT="you@example.com" pytest tests/test_live_integration.py
 ```
 
+To measure the file-size cost of per-fact provenance across a synthetic
+corpus (no network, no personal data):
+
+```bash
+python scripts/measure_evidence_cost.py          # default 46,000 people
+python scripts/measure_evidence_cost.py --people 2000   # quick smoke-check
+```
+
+This prints baseline vs matched-row vs block GEDCOM sizes and percentages.
+The measured numbers for the ~46k corpus live in `docs/open_tasks.md`
+section 4; once a real warm-cache run is available, update that section
+with the actual export delta.
+
 ## Package layout
 
 ```
 odessa_tool/
   config.py          CrawlConfig, site constants
-  invariants.py      the four architectural invariants (INV-01..INV-04) and
+  invariants.py      the five architectural invariants (INV-01..INV-05) and
                       the soft-budget arithmetic, named and quoted by
                       tests/test_invariants.py -- no runtime call site
   logging_setup.py   console + file logging
   http_client.py     rate limiting, retry/backoff, request budget, robots.txt disclosure
+  cache_store.py     cache entry format: read/write/iterate/migrate (IO-only, no HTTP imports)
+  cache_cli.py       offline cache subcommands: list, invalidate, migrate, reconstruct
   site.py            search-form discovery, search execution, document fetching
   parsing.py         search-result HTML parsing, village filter, text block splitting
   normalization.py   name normalization + variant-table identity resolution

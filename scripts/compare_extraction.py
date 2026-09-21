@@ -120,28 +120,32 @@ def load_subjects(path: Path) -> list[tuple[str, str]]:
 
 
 def load_documents(cache_dir: Path, suffix: str) -> tuple[dict[str, str], int]:
-    """Read every cache entry under ``cache_dir`` in the
-    ``{"status_code", "url", "text", "headers"}`` shape
-    ``http_client._cache_write`` writes, and keep the ones that are
+    """Read every cache entry under ``cache_dir`` via
+    ``cache_store.iter_entries`` (reads both plain ``.json`` and
+    compressed ``.json.gz`` entries), and keep the ones that are
     documents (their URL path ends with ``suffix``) rather than
-    search-result pages. Reads the cache directly, off disk, the same way
-    ``http_client._cache_read`` does -- this harness never constructs a
-    ``PoliteSession`` or imports the HTTP layer.
+    search-result pages. This harness never constructs a
+    ``PoliteSession`` or imports the HTTP layer (``cache_store`` is
+    IO-only, no ``requests`` import).
 
-    Malformed entries (bad JSON, or a missing ``text`` key) are counted
-    and skipped rather than aborting the run: the real cache holds 13,001
-    files, and one bad entry must not abort a 20-minute measurement.
-    Multiple entries for the same URL are deduplicated, keeping the
-    longest text -- a snippet-only fetch and a full-document fetch can
-    share a URL under different cache keys."""
+    Malformed entries (bad JSON, corrupt gzip, or a missing ``text``
+    key) are counted and skipped rather than aborting the run: the real
+    cache holds 13,001 files, and one bad entry must not abort a
+    20-minute measurement. Multiple entries for the same URL are
+    deduplicated, keeping the longest text -- a snippet-only fetch and
+    a full-document fetch can share a URL under different cache keys."""
+    from odessa_tool.cache_store import iter_entries
+
     documents: dict[str, str] = {}
     skipped_entries = 0
-    for path in sorted(cache_dir.glob("*.json")):
+    for _path, entry in iter_entries(cache_dir):
+        if entry is None:
+            skipped_entries += 1
+            continue
         try:
-            entry = json.loads(path.read_text(encoding="utf-8"))
             text = entry["text"]
             url = entry["url"]
-        except (OSError, ValueError, KeyError):
+        except KeyError:
             skipped_entries += 1
             continue
         if not text:

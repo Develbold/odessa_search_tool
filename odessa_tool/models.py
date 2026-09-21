@@ -46,6 +46,14 @@ class Person:
     notes: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
     depth_discovered: int = 0
+    # Per vital-fact field (birth_year, birth_place, death_year,
+    # death_place, sex): which document supplied the value that won the
+    # merge, and the matched source text that states it (R015/R016).
+    # Populated only through PersonGraph.merge_person_attrs' fact_sources
+    # argument, exactly when a value actually wins the merge; a field
+    # whose winning value arrived without provenance is simply absent
+    # from here (never fabricated).
+    fact_provenance: dict[str, FactSource] = field(default_factory=dict)
 
     def display_name(self) -> str:
         return f"{self.primary_given} {self.primary_surname}".strip()
@@ -60,6 +68,23 @@ class Evidence:
     category: str
     snippet_text: str
     pattern_name: str
+
+
+@dataclass
+class FactSource:
+    """The document a vital-fact value came from and the matched source
+    text that states it (R015/R016).
+
+    ``evidence_text`` is the matched row when the parser could isolate
+    one (a family-sheet or register row), the block snippet where it
+    could not (D030: row where isolable, block snippet elsewhere), and
+    the empty string when the layer that supplied the value had no text
+    to attribute -- an honest gap, exported as an empty TEXT line rather
+    than a fabricated citation.
+    """
+
+    document_url: str
+    evidence_text: str
 
 
 @dataclass

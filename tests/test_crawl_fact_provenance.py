@@ -1,0 +1,185 @@
+"""R015/R016 end to end through the real orchestrator: a stubbed-transport
+``run_crawl`` over a synthetic family-group sheet and a synthetic REG-FM
+register leaves every winning vital fact on the Person carrying its
+document URL and its matched source text (row text where a row is
+isolable, the block snippet where the pcf path is the only source).
+
+Stub protocol of tests/test_crawl_family_linking.py /
+test_crawl_register_sex.py; every name is invented (INV-05)."""
+
+from __future__ import annotations
+
+import logging
+
+from odessa_tool import crawl
+from odessa_tool.config import CrawlConfig
+from odessa_tool.graph import PersonGraph
+from odessa_tool.models import FactSource, SearchHit
+
+_SHEET_URL = "https://example.invalid/provenance_sheet.txt"
+_REG_URL = "https://example.invalid/provenance_register.txt"
+
+# Two blocks in one document: the subject's parents' family (the child
+# row supplies his birth) and his own family (the husband row supplies
+# sex and death). The father:/mother: rows name grandparents whose birth
+# data reaches the graph ONLY through the parent_child_facts path.
+_BLOCK1 = [
+    "husband:   Brenner        Sterbweiderich         1 Mar 1850 Sterbweideenstal            d. 1910 in Sterbweideenstal",
+    "wife:      Keller         Katharina         22 Sep 1855 Neu Arzis",
+    "children:                 Otto              1902 Sterbweideenstal",
+    "                          Emma              1905 Sterbweideenstal            d. 1907",
+    "father:    Brenner        Georg             12 Jun 1825 Sterbweideenstal            d. 1889",
+    "mother:    Steinke        Dorothea          1830 Neu Arzis",
+]
+_BLOCK2 = [
+    "husband:   Brenner        Otto              1902 Sterbweideenstal            d. 1955",
+    "wife:      Weber          Anna              1910 Neu Arzis",
+    "children:                 Hans              1930 Sterbweideenstal",
+]
+_SHEET_DOC = "\n".join([*_BLOCK1, "", *_BLOCK2])  # blank line separates the two sheets
+_OTTO_CHILD_ROW = _BLOCK1[2]
+_OTTO_HUSBAND_ROW = _BLOCK2[0]
+_ANNA_ROW = _BLOCK2[1]
+_HANS_ROW = _BLOCK2[2]
+_KATHARINA_ROW = _BLOCK1[1]
+
+# Synthetic REG-FM register (the reviewed synthetic shape of
+# tests/test_registers.py): the subject's row states his birth a day
+# more precisely than the family sheet, and its Father/Mother columns
+# name his parents -- the only source of the father's column-stated sex.
+# The Otto row keeps the proven fixture's column geometry exactly
+# ("Sterbweideenstal" is two characters longer than "Neu Arcis", so the
+# Father column keeps its start offset with one space less).
+_REG_DOC = """Neu Arzis Birth Records, 1900-1920 (R. Vennhaus)
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Brenner, Otto                 19 Oct 1902 Sterbweideenstal Sterbweiderich       Keller, Katharina        2766533/1 14
+Brenner, Magdalene            18 Jan 1908 Neu Arcis   Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis   Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Dornfeld, Jakob               28 Dec 1861 Neu Arcis   Johann Georg    Quellmoor, Eva           2766532/1 109
+Achterberg, Jakob              7 May 1835 Neu Arcis    Jakob           Ehrenfels, Justine       2766532/1 8
+Quellenfeld, Christiana       23 Jun 1881 Neu Arcis   Peter                                    2766533/1 14
+"""
+_OTTO_REGISTER_ROW = _REG_DOC.splitlines()[3]
+
+_HITS = [
+    SearchHit(document_url=_SHEET_URL, snippet=_SHEET_DOC),
+    SearchHit(document_url=_REG_URL, snippet=_REG_DOC),
+]
+
+
+def _run_crawl(monkeypatch) -> PersonGraph:
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits, state=None
+    ):
+        if (given, surname) == ("Otto", "Brenner"):
+            return list(_HITS)
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {_SHEET_URL: _SHEET_DOC, _REG_URL: _REG_DOC}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Brenner",
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    return crawl.run_crawl(config, logging.getLogger("test_crawl_fact_provenance"))
+
+
+def _by_given(graph, given: str):
+    matches = [p for p in graph.people() if p.primary_given == given]
+    assert len(matches) == 1, f"expected exactly one {given}, got {[p.display_name() for p in matches]}"
+    return matches[0]
+
+
+def test_subject_fact_provenance_covers_birth_death_and_sex_per_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    otto = _by_given(graph, "Otto")
+    # The register states the same birth a day more precisely, so the
+    # register's row wins the birth-year merge and supplies its
+    # provenance (the date-refinement path through the crawl).
+    assert otto.birth_year == "19 Oct 1902"
+    by = otto.fact_provenance["birth_year"]
+    assert by == FactSource(_REG_URL, _OTTO_REGISTER_ROW)
+    # The place never changes -- the register repeats it -- so the
+    # incumbent keeps its citation: the family-sheet child row.
+    bp = otto.fact_provenance["birth_place"]
+    assert bp == FactSource(_SHEET_URL, _OTTO_CHILD_ROW)
+    # Sex and death arrive only from the husband row (his own sheet row).
+    assert otto.fact_provenance["sex"].document_url == _SHEET_URL
+    assert otto.fact_provenance["sex"].evidence_text == _OTTO_HUSBAND_ROW
+    assert otto.fact_provenance["death_year"] == FactSource(_SHEET_URL, _OTTO_HUSBAND_ROW)
+
+
+def test_spouse_fact_provenance_cites_her_row_not_the_block_snippet(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    anna = _by_given(graph, "Anna")
+    # The spouse candidate restates the same birth data the person_facts
+    # merge already recorded with the row's own text -- the equal second
+    # value must not overwrite the incumbent's citation with the block
+    # snippet the candidate carries.
+    assert anna.birth_year == "1910"
+    assert anna.fact_provenance["birth_year"] == FactSource(_SHEET_URL, _ANNA_ROW)
+    assert anna.fact_provenance["sex"] == FactSource(_SHEET_URL, _ANNA_ROW)
+
+
+def test_child_fact_provenance_cites_the_children_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    hans = _by_given(graph, "Hans")
+    # His own children-row fact supplies the birth (row text); the
+    # parent_child_facts child merge restates it (equal) and keeps it.
+    assert hans.fact_provenance["birth_year"] == FactSource(_SHEET_URL, _HANS_ROW)
+    assert hans.fact_provenance["birth_place"] == FactSource(_SHEET_URL, _HANS_ROW)
+
+
+def test_register_parent_sex_provenance_names_the_register_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    Sterbweiderich = _by_given(graph, "Sterbweiderich")
+    # Sterbweiderich appears as the husband on Block 1 of the family sheet, so his
+    # sex is first established by the husband: label there (person_facts loop
+    # runs before the register); the register's Father column agrees but the
+    # incumbent's citation wins.
+    sex_source = Sterbweiderich.fact_provenance["sex"]
+    assert sex_source.document_url == _SHEET_URL
+    assert sex_source.evidence_text == _BLOCK1[0]
+    # His birth data also came from his husband row on the family sheet.
+    assert Sterbweiderich.birth_year == "1 Mar 1850"
+    by = Sterbweiderich.fact_provenance["birth_year"]
+    assert by.document_url == _SHEET_URL
+    assert by.evidence_text == _BLOCK1[0]
+    assert by.evidence_text.startswith("husband:")
+
+
+def test_register_mother_sex_keeps_the_family_sheet_row_it_agrees_with(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    katharina = _by_given(graph, "Katharina")
+    # The register's Mother column states the same sex the family sheet's
+    # wife label already recorded -- the equal second value keeps the
+    # incumbent's row-level citation.
+    assert katharina.sex == "F"
+    assert katharina.fact_provenance["sex"] == FactSource(_SHEET_URL, _KATHARINA_ROW)
+    # Her birth data came from her wife row on the family sheet's Block 1,
+    # which the is_child branch emits as a PersonFact; it cites that row directly.
+    assert katharina.fact_provenance["birth_year"] == FactSource(_SHEET_URL, _KATHARINA_ROW)
+
+
+def test_pcf_only_birth_data_carries_the_block_snippet_citation(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    georg = _by_given(graph, "Georg")
+    # Georg is named only as a father: row (an ordinal-1 grandparent) --
+    # no PersonFact is emitted for him, so his birth data reaches the
+    # graph solely through the parent_child_facts merge, citing that
+    # fact's block snippet.
+    assert georg.birth_year == "12 Jun 1825"
+    src = georg.fact_provenance["birth_year"]
+    assert src == FactSource(_SHEET_URL, "\n".join(_BLOCK1)[:400])

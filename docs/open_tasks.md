@@ -10,39 +10,39 @@ enough context to pick each up cold. Closed findings are not listed here
 columns) and refuses everything else. Still unparsed, per
 `docs/vital_record_formats.md`: REG-P (single "Parents" column, 33 docs),
 MARR (30), EWZ resettlement index (57), GEDLIST (22), and ~25 one-off
-layouts. Of the 57 documents whose header names both a Father and a
-Mother, the column splitter refuses 5 outright and a further 9 are
-dropped because their father column does not hold names -- those 14 are
-the cheapest next increment, since the format is already understood.
+layouts.
 
-## 2. Numbered spouse labels break the whole sheet
+Of the 57 documents whose header names both a Father and a Mother column:
 
-`_FAMILY_SHEET_LABEL_RE` matches `wife:` but not `wife 1:` / `wife 2:`,
-which the Koblenz sheets use for a remarriage. 2,913 such rows appear in
-the cached corpus (1,303 `wife 1`, 1,302 `wife 2`, 112 `wife 3`, plus
-`husband 1..3` and `mother 2`).
+- **Parsed (roles-incomplete):** registers whose name-column label is not
+  "last" or "name" (e.g. "Entry", "Persons") -- the column-0 fallback in
+  `_roles` now handles these.
+- **Still refused (label-straddles-cut, combined-father-mother-column,
+  too-few-header-tokens, too-few-data-rows):** documents whose columns
+  cannot be established honestly -- a verbose Father/Mother column label
+  wider than its data column, a single combined "Father/Mother" label (a
+  different layout), or too little header/data structure to cut on. Each
+  refusal is logged at DEBUG with its reason code and the document URL.
+- **Non-name father cells (R010 fixed):** rows whose Father column held a
+  birth year ("1848"), a dotted place abbreviation ("Kbl."), or other
+  digit-bearing content now emit no ParentChildFact for that row (instead
+  of fabricating a parent named "1848 Kessler"). The child's PersonFact is
+  still emitted (INV-03), and the decision logs once per document at INFO
+  with reason `non-name-father-cell` and the affected row count. A two-word
+  father cell withheld by the surname rule is name-shaped ambiguity and is
+  deliberately NOT counted in that log.
 
-The cost is not just the skipped row. An unmatched line ends the current
-block in `_segment_family_group_sheets`, so the sheet is cut in half and
-the children land in a fragment with no husband or wife, which
-`_parse_family_group_sheet_block` then discards. This family:
+The researcher's earlier measurement behind R009/R010 counted 5 documents
+refused outright by the column/role stage and 9 dropped for non-name Father
+cells. No response cache was reachable when the survey ran, so the refused
+5 were never re-classified into per-reason counts -- `scripts/survey_register_refusals.py`
+against a reachable `.odessa_cache` is what fills that in. The two-word
+surname rule (25.3% of two-word cells repeat the child's surname, measured
+in phase 3) is unchanged. The straddle class remains the cheapest next
+increment if it is ever re-examined, since the REG-FM format is already
+understood.
 
-    husband:   Vogt      Andreas    14 Apr 1883 Alt Elft   m. 8 Nov 1909 in Albota
-    wife 1:    Farndbrook   Dorothea   12 Jun 1887 Tschemtschelly   d. 1933 in Eichedorf
-    wife 2:    Roth      Rosine                                  geb. Sterbgrund
-    children:            Oskar       1 Sep 1910   m. Olga Ahlried
-                         Else        5 May 1912   m. Gustav Ahlhorst
-                         ... 3 more
-
-currently yields one husband, no wife, and no children at all.
-
-Matching the label is trivial; deciding what to do with the result is
-not. `_FamilySheet` has a single `wife` slot, and the sheet does not say
-which children belong to which marriage. Getting that wrong would invent
-parent-child edges rather than merely miss them, so this needs a design
-decision before a regex change.
-
-## 3. The parent/child gap check still misses its own target case
+## 2. The parent/child gap check still misses its own target case
 
 `MAX_MOTHER_CHILD_GAP_YEARS = 52` was chosen to catch a skipped
 generation, but a grandmother recorded as the mother at the low end of
@@ -51,7 +51,7 @@ young -- still passes. Tightening below ~50 would start rejecting genuine
 late motherhood, which is well attested in these records. Left as a
 partial mitigation. Worth revisiting only if a real case turns up.
 
-## 4. The request budget is still exceeded
+## 3. The request budget is still exceeded
 
 Documented rather than fixed, by decision. When the budget runs out
 mid-person the crawl restarts that person's whole search from the first
@@ -66,64 +66,58 @@ The fix, if it is ever wanted, is to let `search_all_categories` catch
 restarting -- which moves the "finish the current person" policy from
 `crawl.py` into `site.py`.
 
-## 5. Vital facts are exported without their source
+## 4. Per-fact provenance: implementation and size measurement
 
-Every `BIRT`/`DEAT`/`SEX` value in the GEDCOM is asserted with nothing
-saying where it came from. Relationships are already covered --
-`_format_provenance` in `gedcom_export.py` writes the document URL and
-the evidence snippet into the `FAM` note (or an `INDI` note for
-candidates below `min_confidence_for_structural_fam`) -- but the facts
-about the individuals themselves are not.
+Per-field fact provenance is implemented and tested offline (M002/S05):
 
-Measured on `odessa_results/MusterWoltdamm_Lydia.ged` (47,979 individuals), of
-the 46,437 carrying a birth, death or sex fact:
+- **PersonFact provenance (R015).** `PersonFact.document_url` and
+  `PersonFact.evidence` (a per-field dict keyed by `birth_year`,
+  `birth_place`, `death_year`, `death_place`, `sex`) are populated by
+  `_family_sheet_candidates` and `register_candidates` with the matched
+  row text as evidence (D030: `row.raw` for isolable rows in both
+  formats).
+- **Per-field winner provenance (R016).** `PersonGraph.merge_person_attrs`
+  accepts a `fact_sources` dict of `FactSource(document_url, evidence_text)`
+  and records exactly which document supplied the winning value per field
+  in `Person.fact_provenance` -- no field is attributed to a document that
+  did not supply its value.
+- **SOUR/PAGE/TEXT citations (R017/R018).** `write_gedcom` emits structured
+  `SOUR` citations under each `BIRT`/`DEAT`/`SEX` fact, with `PAGE` citing
+  the document URL and `TEXT` quoting the matched row.  A `0 @Sx@ SOUR`
+  record with `1 TITL <url>` is emitted once per distinct cited URL.
+  python-gedcom parses the output with no dangling xref pointers
+  (`tests/test_crawl_fact_sources_e2e.py`, `tests/test_gedcom_fact_sources.py`).
 
-    no Source: URL at all                  44254   95.3%
-    exactly one, still not per-fact          313    0.7%
-    several, fact unattributable            1870    4.0%
+**Size cost, measured on a synthetic 46,000-individual corpus**
+(`scripts/measure_evidence_cost.py`; evidence calibrated from real parser
+output via `_segment_family_group_sheets`/`_parse_family_group_sheet_block`,
+row lengths 63--74 chars, block snippet 268 chars):
 
-The 95.3% is structural, not an export bug. `Person.sources` is only
-appended in `crawl.py` at the search-hit level -- "this document
-mentioned this person" -- so it is populated only for people the crawl
-searched in their own right. Almost everyone is created instead from
-another person's family sheet, via `person_facts` / `parent_child_facts`,
-and `PersonFact` carries no `document_url` and no `evidence_snippet` at
-all, unlike `ParentChildFact`, `MarriageFact` and `RelationCandidate`.
-So there is nothing for the exporter to write even if it wanted to.
+    baseline (no provenance)    4,786,848 bytes    4.6 MB   (reference)
+    matched-row (row.raw)      20,863,906 bytes   19.9 MB   +335.9%
+    block (row.raw[:400])      46,416,906 bytes   44.3 MB   +869.7%
 
-Where a URL does survive, it still does not identify the fact's origin.
-`@I3@` Wilhelmine Mueller exports `BIRT 6 FEB 1922 / Blumental` above eight
-`Source:` lines, any one of which could be where the date came from; one
-individual carries twenty.
+    Full-response projection (rejected -- never materialized):
+      46,000 people × 3 facts × 175 KB median doc ≈ 23 GB
 
-What is wanted: each exported fact accompanied by the document URL it was
-read from and the returned text that supports it, so a value can be
-checked against its source without re-running the crawl.
+**Matched-row granularity chosen** against the measured +335.9% premium
+(vs +869.7% for block, vs ~34,000x for full response).  The real-corpus
+re-measure below replaces this projection once a warm-cache run is available.
 
-Three things to settle before writing code:
+**What remains is two operator steps:**
 
-**Threading the provenance through.** `PersonFact` needs the
-`document_url` and `evidence_snippet` fields its sibling fact types
-already have, `_family_sheet_candidates` needs to fill them, and
-`merge_person_attrs` needs to record provenance per field rather than
-appending to a flat `Person.sources` list -- it currently applies
-first-seen-wins across `**scalar_attrs` with no memory of which document
-won.
+1. **Re-measure on a real export.** Run a depth-≥2 crawl with a warm
+   cache, export to GEDCOM, and record the actual file-size delta to
+   replace the +335.9% projection above.
 
-**How much returned text.** Not the whole response: cached documents run
-up to 3.3MB and the full export is already 67MB. The matched sheet row or
-block -- the granularity `evidence_snippet` already uses for
-relationships -- is the honest unit. Worth measuring the size increase
-before committing, since it lands on ~46k individuals.
+2. **Final acceptance procedure.** Follow the operator acceptance
+   checklist in README.md § "Importing into Gramps" → "Operator acceptance
+   checklist": warm-cache depth-1 crawl on a UAT subject, export to GEDCOM,
+   import into Gramps, verify `BIRT`/`DEAT`/`SEX` facts carry visible
+   `SOUR` citations with the correct document URL and matched row text,
+   record outcome and real-export size delta here.
 
-**Which GEDCOM shape.** Relationship provenance currently goes in a
-`NOTE`, which Gramps shows but treats as prose. Real `SOUR` records with
-`PAGE`/`TEXT` under each fact are what a genealogy tool expects and can
-filter on, at the cost of a second record type in a writer that has so
-far stayed deliberately minimal. Matching the existing `NOTE` style is
-cheaper and worse; this is the decision, not the regex.
-
-## 6. A warm re-run is CPU-bound, and `normalize_name` is most of it
+## 5. A warm re-run is CPU-bound, and `normalize_name` is most of it
 
 A cached re-run makes no requests and takes no delay, so develop-and
 re-run time is pure computation -- and it is slow. Profiling extraction
@@ -149,7 +143,7 @@ with the same answers -- so this is a two-line change to
 `odessa_tool/normalization.py`. It does not speed up a live run at all,
 which is delay-bound.
 
-## 7. Subject-independent parsing is redone for every subject
+## 6. Subject-independent parsing is redone for every subject
 
 Extraction is subject-relative by design (see `76bdf81`): one Koblenz
 file yields different families depending on who is being searched, so a
@@ -171,7 +165,7 @@ Memoizing those two per document -- keyed on the document URL, which
 amplification without touching the subject-relative behaviour that fix
 deliberately introduced.
 
-## 8. Most search requests return nothing, and one category never hits
+## 7. Most search requests return nothing, and one category never hits
 
 Of the 12,535 search responses in `.odessa_cache`, **7,278 (58.1%)
 returned zero hits** -- roughly five hours of `--delay` spent on empty
@@ -213,37 +207,43 @@ searching surname-first found documents given-first missed in 22.8% of
 them, and given-first found unique documents in 8.3%. Neither order can
 be dropped to halve the search cost.
 
-## 9. The response cache is uncompressed and records no provenance
+## 8. Response cache: operator migration step
 
-`.odessa_cache` holds 243MB across 13,001 files: 12,535 search responses
-(49.5MB, median 434 bytes) and 465 documents (165MB, averaging 347KB).
+The cache format is implemented and tested offline (M002/S04):
 
-**Uncompressed.** Gzipping a 600-file sample gave 5.9x, which would take
-the whole cache from 243MB to about 41MB. These are plain-text genealogy
-tables. A read path that accepts both plain and gzipped entries would
-avoid re-fetching anything on migration.
+- **Compression.** New writes are gzip-compressed `<key>.json.gz`
+  entries. The read path accepts both compressed and legacy plain
+  `<key>.json` entries, so the migration re-fetches nothing. A 600-file
+  gzip sample compressed 5.9x, projecting the real 243MB cache to ~41MB.
+- **Request records.** Every newly written entry embeds a request record
+  (method, URL, params, data, searched name, category, timestamp). The
+  `cache reconstruct` command bootstraps records for pre-audit entries
+  offline using SHA-256 key matching against a researcher-supplied names
+  file (never committed).
+- **Cache CLI.** `odessa-tool cache list|invalidate|migrate|reconstruct`
+  -- purely offline subcommands that never construct a session or touch
+  the network. See README for usage.
+- **Diagnostics.** `scripts/survey_register_refusals.py` and
+  `scripts/compare_extraction.py` read both entry formats via
+  `cache_store.iter_entries`.
 
-**No record of what a key is.** `_cache_write` stores `status_code`,
-the final `url`, `text` and Content-Type. Searches are POSTs, so the
-stored URL is just the action endpoint -- the name and category exist
-only inside the hashed key. The cache cannot be audited, queried ("what
-do we have for the Bessarabian category?"), or selectively invalidated.
-Recovering the per-category figures in task 8 required brute-forcing
-SHA-256 keys across 405 names x 16 categories. Storing the request
-payload alongside the response costs about 100 bytes an entry.
+**What remains is the operator step.** Run `odessa-tool cache migrate`
+(and optionally `cache reconstruct --names-file <names.txt>`) against
+the real 243MB cache and measure the real size delta -- the ~41MB figure
+stays the 5.9x sample projection until then.
 
-**Negative caching is right and works**: those 7,278 empty searches are
-never re-fetched.
+**Negative caching is right and works**: the 7,278 empty search
+responses are never re-fetched.
 
 **One thing deliberately not worth fixing.** Every document fetch pays
-an http->https redirect: the site links `http://`, the cache key is
+an http-to-https redirect: the site links `http://`, the cache key is
 computed on that, and the stored final URL is `https://`. Normalizing
 the scheme before requesting would save one round trip -- about 100ms
 against a 2,500ms throttle -- but it changes the cache key and would
 invalidate all 465 document entries, costing ~20 minutes of re-fetching
-and a pile of avoidable load on odessa3.org. Leave it.
+and avoidable load on odessa3.org. Leave it.
 
-## 10. The committed golden regression gives zero coverage of `_parse_rows`'s productive path
+## 9. The committed golden regression gives zero coverage of `_parse_rows`'s productive path
 
 Verified by running both memoized functions directly against the two
 `GOLDEN_SUBJECTS` fixtures:
@@ -252,7 +252,7 @@ Verified by running both memoized functions directly against the two
     document_german_narrative.txt:   _parse_rows -> 0 rows | _segment_family_group_sheets -> 0 segments
 
 `registers._parse_rows` is one of the two functions this phase memoized
-(task 7), and `tests/fixtures/` has no REG-FM register document for it
+(task 6), and `tests/fixtures/` has no REG-FM register document for it
 to parse -- both fixtures return 0 rows. The committed golden file
 (`tests/test_extraction_golden.py`, described in its own docstring as
 "the permanent CI half of proving unchanged output" for this phase)
@@ -264,8 +264,7 @@ which cannot run in CI.
 `_segment_family_group_sheets` is not in the same position -- it
 produces 2 segments on `document_family_group_sheet.txt`, so its
 segmenting step is at least exercised, even though neither segment has
-a `husband:`/`wife:` row and so contributes nothing to the golden
-output (the same numbered-spouse-label gap task 2 describes).
+a `husband:`/`wife:` row and so contributes nothing to the golden output.
 `_parse_rows` is the one function with no coverage at all.
 
 Closing this needs a synthetic REG-FM fixture added to
@@ -274,7 +273,7 @@ Closing this needs a synthetic REG-FM fixture added to
 regenerated against it. Deliberately left for Phase 2 ("Named Invariant
 Guards") rather than fixed here.
 
-## 11. Personal-data census (D-17, M001/S01): the pre-remediation tree and history
+## 10. Personal-data census (D-17, M001/S01): the pre-remediation tree and history
 
 Tracked files and git history carried one extended real family's record
 as the codebase's standing worked example, a second real register row in
@@ -428,7 +427,7 @@ The backup bundle at `.gsd/pre-rewrite-backup.bundle` is the rollback
 path and the authoritative reference for the pre-remediation line numbers
 cited in sections above. Never delete it.
 
-## 12. EXTR-01 fix and live UAT deferred (M001/S02 D-01/D-05 gates)
+## 11. EXTR-01 fix and live UAT deferred (M001/S02 D-01/D-05 gates)
 
 **Bug:** When a `husband:` or `wife:` row in a Koblenz fixed-width family-group
 sheet uses only a single space between the surname and given-name columns,
@@ -464,7 +463,7 @@ The fix itself is a targeted change to `_looks_like_name` or to
 `full_name()`. The D-05 live before/after UAT over keys `uat1..uat8` must run
 against a warm cache in the main working checkout after the fix is applied.
 
-## 13. Partially-named parents carry no parent edge (R005, M001/S02 T02)
+## 12. Partially-named parents carry no parent edge (R005, M001/S02 T02)
 
 **Withdrawn capability:** A `_PersonRow` whose given-name cell or surname cell
 is missing or holds a `_NOT_A_NAME` placeholder (`extraction.py:774`) now emits
@@ -489,7 +488,7 @@ can supply the missing name part; the tool cannot guess it.
 which placeholder belongs to which real person -- e.g., a column that identifies
 the child by film number or register line, independent of their name.
 
-## 14. Two sheets disagreeing on a parent's birth date: split on far years, note on day-level disagreement (D-08, INV-02, M001/S06 T02)
+## 13. Two sheets disagreeing on a parent's birth date: split on far years, note on day-level disagreement (D-08, INV-02, M001/S06 T02)
 
 **The recorded finding:** two family sheets disagree about a parent couple's
 birth date, and the planning note judged that under D-08 and INV-02 the wife

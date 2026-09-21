@@ -26,10 +26,26 @@ below rather than hoped away:
 
 from __future__ import annotations
 
+import logging
 import re
 
 from dataclasses import dataclass
 from functools import lru_cache
+
+logger = logging.getLogger("odessa")
+
+# Refusal reason codes -- the same vocabulary scripts/survey_register_refusals.py
+# (T03) prints, so a DEBUG refusal line in a crawl log and a survey histogram
+# row name the same thing. _refusal_reason distinguishes every code the survey
+# does; _parse_rows itself still returns a bare [] (its memoized return type
+# is part of its contract), so the diagnosis lives in the uncached helper.
+REFUSAL_NO_HEADER = "no-header"
+REFUSAL_TOO_FEW_HEADER_TOKENS = "too-few-header-tokens"
+REFUSAL_TOO_FEW_DATA_ROWS = "too-few-data-rows"
+REFUSAL_STRADDLES_CUT = "label-straddles-cut"
+REFUSAL_COMBINED_FATHER_MOTHER = "combined-father-mother-column"
+REFUSAL_ROLES_INCOMPLETE = "roles-incomplete"
+REFUSAL_NON_NAME_FATHER = "non-name-father-cell"
 
 from .normalization import (
     PersonKey,
@@ -117,6 +133,12 @@ def _column_cuts(header: str, lines: list[str]) -> tuple[list[int], list[str]] |
         for nearest in [min(safe, key=lambda b: (abs(b - start), b))]
     })
 
+    # label-straddles-cut: when a column label (e.g. "Father Given") extends
+    # visually past the next column's data boundary, this check returns None.
+    # Parsed: roles-incomplete (column-0 fallback in _roles handles "Entry" etc.)
+    # Still refused: genuine label-straddles-cut where the next header token's
+    # start position falls inside the preceding label's text, making column
+    # assignment unreliable.
     labels: list[str] = []
     for start, label in tokens:
         following = min([c for c in cuts if c > start], default=len(header) + 1)
@@ -144,9 +166,41 @@ def _roles(labels: list[str]) -> dict[str, object] | None:
         elif any(w in low for w in ("date", "year", "place", "village")):
             when.append(i)
     roles["when"] = when
+    # Fallback: if no name column found and column 0 wasn't assigned to another
+    # role, treat it as the name column. Handles labels like "Entry", "Person",
+    # "Persons" that name the register entry without using "last" or "name".
+    # Parsed classes: roles-incomplete is now handled by this fallback.
+    # Still refused: documents where no Father+Mother pair can be found.
+    if "name" not in roles and 0 not in (roles.get("father"), roles.get("mother")) \
+            and 0 not in when:
+        roles["name"] = 0
     if {"name", "father", "mother"} <= roles.keys():
         return roles
     return None
+
+
+def _father_cell_is_name(cell: str) -> bool:
+    """R010's name-shape check for a register Father cell.
+
+    A cell is not a name when it contains a digit (a bare 4-digit birth
+    year, or a transcription artefact such as "1848?" -- either way the
+    cell cannot name a person) or when it is a single word carrying a dot
+    ("Kbl.", "N.R." -- a place or comment abbreviation, and the dot is how
+    the registers mark one). Everything else is treated as name-shaped:
+    whether a two-word cell names a father is decided separately by the
+    surname rule in ``_Row.father_name``, which is an ambiguity refusal,
+    not a non-name one. The all-caps shape the survey script also flags
+    was deliberately NOT rejected here: all-caps given names ("FRIEDRICH")
+    really occur in the Father column, and rejecting them would withhold
+    genuine parents -- the survey may over-classify, the parser may not.
+    """
+    cell = cell.strip()
+    if not cell:
+        return False
+    if re.search(r"\d", cell):
+        return False
+    words = cell.split()
+    return not (len(words) == 1 and "." in words[0])
 
 
 def _cut(row: str, cuts: list[int]) -> list[str]:
@@ -196,9 +250,17 @@ class _Row:
         enough to name a person, so a two-word cell is used only when it
         states the family surname itself, and otherwise nothing is
         emitted.
+
+        R010: cells that fail the name-shape check (``_father_cell_is_name``
+        -- a digit-bearing transcription artefact or a dotted place
+        abbreviation is not a name) return None so no fabricated PersonFact
+        is emitted. INV-03 still holds: the child's own PersonFact is
+        emitted by the caller regardless. A two-word cell that merely fails
+        the surname rule is name-shaped but ambiguous -- withheld, but NOT
+        counted by the caller as a non-name cell.
         """
         words = self.father.split()
-        if not words:
+        if not words or not _father_cell_is_name(self.father):
             return None
         if len(words) == 1:
             return f"{words[0]} {self.surname}"
@@ -289,6 +351,45 @@ def _parse_rows(text: str) -> list[_Row]:
     return rows
 
 
+def _refusal_reason(text: str) -> str | None:
+    """Diagnose why ``_parse_rows`` returned [] for this document, or None
+    when the document parses (or parses to zero usable rows for other
+    reasons).
+
+    Called only on the empty path, from ``register_candidates`` -- which
+    holds the document URL for the log line -- so the URL never enters
+    ``_parse_rows``' cache key (D-01) and the memo is untouched. The early-
+    exit checks are re-run here rather than reported from inside the memo:
+    the reason codes are the same vocabulary the survey script prints
+    (scripts/survey_register_refusals.py), so a logged refusal and a survey
+    histogram row are directly comparable. ``_column_cuts`` returning None
+    below is unambiguously the straddle guard because the token and row
+    counts it also refuses on have already been ruled out.
+    """
+    index, header = _find_header(text)
+    if header is None:
+        return REFUSAL_NO_HEADER
+    if len(_header_tokens(header)) < 4:
+        return REFUSAL_TOO_FEW_HEADER_TOKENS
+    lines = text.splitlines()[index + 1:]
+    if len(_data_rows(lines)) < _MIN_DATA_ROWS:
+        return REFUSAL_TOO_FEW_DATA_ROWS
+    established = _column_cuts(header, lines)
+    if established is None:
+        return REFUSAL_STRADDLES_CUT
+    _, labels = established
+    if _roles(labels) is None:
+        # Same distinction the survey draws: one label naming both parents
+        # is a different layout (combined-father-mother-column), not a
+        # missing role mapping.
+        for label in labels:
+            low = label.lower()
+            if "father" in low and "mother" in low:
+                return REFUSAL_COMBINED_FATHER_MOTHER
+        return REFUSAL_ROLES_INCOMPLETE
+    return None
+
+
 # Two rows are provably different people when the father's name and the
 # mother's maiden surname BOTH differ. One differing parent is far more
 # often the same person transcribed twice ("Vollmer" / "Pollmer") than
@@ -344,8 +445,15 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     if not document_text:
         return result
 
+    rows = _parse_rows(document_text)
+    if not rows:
+        reason = _refusal_reason(document_text)
+        if reason:
+            logger.debug("register refused (%s): %s", reason, document_url)
+        return result
+
     want = _identity(subject_given, subject_surname)
-    matching = [r for r in _parse_rows(document_text) if _identity(r.given, r.surname) == want]
+    matching = [r for r in rows if _identity(r.given, r.surname) == want]
     if not matching:
         return result
 
@@ -365,10 +473,19 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         for i in range(len(distinct)) for j in range(i + 1, len(distinct))
     )
 
+    non_name_father_count = 0
     for row in matching:
         full_name = f"{row.given} {row.surname}"
+        # R015: the register row IS the evidence for the birth fields it
+        # states -- each supplied field cites the row's own raw line.
+        subject_evidence = {
+            field_name: row.raw
+            for field_name in ("birth_year", "birth_place")
+            if getattr(row, field_name)
+        }
         result.person_facts.append(PersonFact(
             full_name, row.birth_year, row.birth_place, None, None, None, None, True,
+            document_url=document_url, evidence=subject_evidence,
         ))
         if unseparable:
             continue
@@ -378,8 +495,16 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         # here, where the PersonFact is built -- never on the shared
         # memoized ``_Row``, which is frozen precisely so one subject's
         # reading cannot leak into another's.
+        father = row.father_name()
+        if row.father.strip() and not _father_cell_is_name(row.father):
+            # R010: the cell held content but is not a name at all (digit
+            # artefact, dotted abbreviation). A two-word cell withheld by
+            # the surname rule is name-shaped and is deliberately NOT
+            # counted here -- that refusal is ambiguity, not non-name
+            # content, and the INFO line below must say which it saw.
+            non_name_father_count += 1
         for parent_name, sex, inferred in (
-            (row.father_name(), "M", True), (row.mother_name(), "F", False),
+            (father, "M", True), (row.mother_name(), "F", False),
         ):
             if not parent_name:
                 continue
@@ -398,5 +523,19 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
             # the child's event -- so the fact carries none either; and
             # is_subject stays False so the crawl's subject-birth-data
             # reconciliation (crawl.py) is untouched.
-            result.person_facts.append(PersonFact(raw_name=parent_name, sex=sex))
+            # R015: the row is also the evidence for the column-stated sex
+            # (D-14/D-16: sex comes from the labelled column, never the
+            # name text), so the fact cites the same row -- plus the same
+            # inference marker the ParentChildFact above carries, when one
+            # applies. Strings are copied out of the frozen, memoized _Row;
+            # nothing is written to it.
+            result.person_facts.append(PersonFact(
+                raw_name=parent_name, sex=sex, document_url=document_url, evidence={"sex": evidence},
+            ))
+
+    if non_name_father_count:
+        logger.info(
+            "register withheld %d father edge(s) (%s): %s",
+            non_name_father_count, REFUSAL_NON_NAME_FATHER, document_url,
+        )
     return result

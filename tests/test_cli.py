@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
 from odessa_tool import cli
 from odessa_tool.graph import PersonGraph
 from odessa_tool.tui import CrawlState
@@ -142,3 +144,42 @@ def test_tui_without_rich_stops_before_spending_any_requests(tmp_path, monkeypat
     assert exit_code == 2
     assert started == []
     assert "pip install" in capsys.readouterr().err
+
+
+def test_crawl_run_with_given_omitted_exits_2_naming_the_missing_args(capsys):
+    # --given/--surname/--contact are optional on the parser so the cache
+    # subcommands can omit them; the crawl path enforces them by hand and
+    # must produce the same argparse-style usage error as before.
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["--surname", "Stumpp", "--contact", "you@example.invalid"])
+    assert excinfo.value.code == 2
+    assert "the following arguments are required: --given" in capsys.readouterr().err
+
+
+def test_crawl_run_with_all_three_missing_lists_them_together(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main([])
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "the following arguments are required: --given, --surname, --contact" in err
+
+
+def test_cache_commands_bypass_the_robots_disclosure_and_the_crawl_path(tmp_path, monkeypatch, capsys):
+    """A cache command returns before anything crawl-shaped happens: it
+    must never build a config, create an odessa_results dir via
+    setup_logging, prompt about robots.txt, or run a crawl."""
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+
+    def _must_not_run(*args, **kwargs):
+        raise AssertionError("cache commands must not touch the crawl path")
+
+    monkeypatch.setattr(cli, "setup_logging", _must_not_run)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", _must_not_run)
+    monkeypatch.setattr(cli, "CrawlConfig", _must_not_run)
+    monkeypatch.setattr(cli, "run_crawl", _must_not_run)
+
+    exit_code = cli.main(["cache", "list", "--cache-dir", str(cache_dir)])
+
+    assert exit_code == 0
+    assert "0 shown of 0 matching (0 total entries, 0 bytes on disk)" in capsys.readouterr().out

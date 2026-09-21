@@ -14,18 +14,17 @@ from .parsing import parse_results, passes_village_filter
 from .tui import CrawlState, Phase
 
 
-def discover_form(session: PoliteSession, logger: logging.Logger) -> dict:
-    """Fetch the ODESSA search page and extract the search form's action
-    URL, method, field names, and category display-name -> value map.
+def parse_search_form(html: str) -> dict:
+    """Extract the search form's action URL, method, field names, and
+    category display-name -> value map from the ODESSA search page HTML.
 
-    Done dynamically (rather than hardcoded) so the tool keeps working if
-    the site's HTML changes shape.
+    Split out of ``discover_form`` so the offline ``odessa-tool cache
+    reconstruct`` command can parse the *cached* search page: this
+    function is pure HTML-in, config-dict-out -- no fetch, no session,
+    no logging. Raises RuntimeError when no form is present (the same
+    error ``discover_form`` has always raised for a formless page).
     """
-    logger.info("Fetching ODESSA search page to discover form parameters...")
-    resp = session.get(ODESSA_SEARCH_PAGE)
-    resp.raise_for_status()
-
-    soup = BeautifulSoup(resp.text, "lxml")
+    soup = BeautifulSoup(html, "lxml")
 
     form = None
     for f in soup.find_all("form"):
@@ -60,13 +59,6 @@ def discover_form(session: PoliteSession, logger: logging.Logger) -> dict:
             value = opt.get("value", display)
             category_map[display] = value
 
-    logger.info("  Form action    : %s", action_url)
-    logger.info("  Method         : %s", method.upper())
-    logger.info("  Query field    : %s", query_field_name)
-    logger.info("  Category field : %s", category_field_name)
-    logger.info("  Categories found: %d", len(category_map))
-    logger.debug("  Category map: %s", json.dumps(category_map, indent=2))
-
     return {
         "action_url": action_url,
         "method": method,
@@ -74,6 +66,31 @@ def discover_form(session: PoliteSession, logger: logging.Logger) -> dict:
         "category_field_name": category_field_name,
         "category_map": category_map,
     }
+
+
+def discover_form(session: PoliteSession, logger: logging.Logger) -> dict:
+    """Fetch the ODESSA search page and extract the search form's action
+    URL, method, field names, and category display-name -> value map.
+
+    Done dynamically (rather than hardcoded) so the tool keeps working if
+    the site's HTML changes shape. The parsing itself lives in
+    ``parse_search_form``, shared with the offline ``cache reconstruct``
+    command, which parses the cached search page instead of fetching.
+    """
+    logger.info("Fetching ODESSA search page to discover form parameters...")
+    resp = session.get(ODESSA_SEARCH_PAGE)
+    resp.raise_for_status()
+
+    form_config = parse_search_form(resp.text)
+
+    logger.info("  Form action    : %s", form_config["action_url"])
+    logger.info("  Method         : %s", form_config["method"].upper())
+    logger.info("  Query field    : %s", form_config["query_field_name"])
+    logger.info("  Category field : %s", form_config["category_field_name"])
+    logger.info("  Categories found: %d", len(form_config["category_map"]))
+    logger.debug("  Category map: %s", json.dumps(form_config["category_map"], indent=2))
+
+    return form_config
 
 
 def run_search(
@@ -91,6 +108,12 @@ def run_search(
     }
 
     try:
+        # Provenance (R013): this window contains exactly one request, so
+        # the record written into its cache entry names the search that
+        # produced it. The finally clears the context no matter how the
+        # request ends (success, network error, budget exceeded), so no
+        # later, unrelated request can inherit it.
+        session.search_context = {"search_name": name, "search_category": category_display}
         if form_config["method"] == "post":
             resp = session.post(form_config["action_url"], data=params)
         else:
@@ -102,6 +125,8 @@ def run_search(
     except Exception as exc:  # network/HTTP errors shouldn't kill the whole crawl
         logger.warning("    Request failed for %r / %s: %s", name, category_display, exc)
         return []
+    finally:
+        session.search_context = None
 
     return parse_results(resp.text, name, category_display, resp.url)
 
