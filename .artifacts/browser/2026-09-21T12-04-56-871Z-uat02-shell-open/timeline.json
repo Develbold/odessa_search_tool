@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 861,
+      "beforeUrl": "about:blank",
+      "afterUrl": "http://127.0.0.1:8765/",
+      "line": "#1 | browser_navigate | success | 861ms | url=\"http://127.0.0.1:8765\" | URL changed to http://127.0.0.1:8765/; title changed to Odessa review explorer; landmarks 0→5; buttons 0→3 | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    }
+  ],
+  "retained": 1,
+  "totalRecorded": 1,
+  "bounded": false,
+  "summary": "Timeline: 1 browser action recorded."
+}

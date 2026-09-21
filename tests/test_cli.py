@@ -3,12 +3,18 @@ no flag at all, since it fails silently."""
 
 from __future__ import annotations
 
+import json
 import sys
+import types
+from pathlib import Path
 
 import pytest
 
-from odessa_tool import cli
+from odessa_tool import cli, crawl
 from odessa_tool.graph import PersonGraph
+from odessa_tool.models import FactSource, SearchHit
+from odessa_tool.normalization import load_variant_table
+from odessa_tool.review_verdicts import VerdictStore
 from odessa_tool.tui import CrawlState
 
 
@@ -25,7 +31,7 @@ def test_max_docs_per_person_defaults_to_ten():
 def test_max_docs_per_person_reaches_the_crawl_config(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
         captured["config"] = config
         return PersonGraph()
 
@@ -51,7 +57,7 @@ def test_categories_defaults_to_searching_every_category():
 def test_categories_reach_the_crawl_config(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
         captured["config"] = config
         return PersonGraph()
 
@@ -75,7 +81,7 @@ def test_tui_is_off_by_default():
 def test_tui_gives_the_crawl_a_state_to_publish_into(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
         captured["state"] = state
         return PersonGraph()
 
@@ -96,7 +102,7 @@ def test_without_tui_the_crawl_publishes_nothing(tmp_path, monkeypatch):
     # pay for it -- however cheap -- on a run that has no display.
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
         captured["state"] = state
         return PersonGraph()
 
@@ -113,7 +119,7 @@ def test_without_tui_the_crawl_publishes_nothing(tmp_path, monkeypatch):
 
 def test_tui_falls_back_to_plain_logging_when_stdout_is_not_a_terminal(tmp_path, monkeypatch, capsys):
     # Piping a run to a file has to keep working, and keep logging.
-    monkeypatch.setattr(cli, "run_crawl", lambda config, logger, state=None: PersonGraph())
+    monkeypatch.setattr(cli, "run_crawl", lambda config, logger, state=None, **kwargs: PersonGraph())
     monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
 
     exit_code = cli.main([
@@ -128,7 +134,7 @@ def test_tui_falls_back_to_plain_logging_when_stdout_is_not_a_terminal(tmp_path,
 def test_tui_without_rich_stops_before_spending_any_requests(tmp_path, monkeypatch, capsys):
     started: list[int] = []
 
-    def fake_run_crawl(config, logger, state=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
         started.append(1)
         return PersonGraph()
 
@@ -183,3 +189,403 @@ def test_cache_commands_bypass_the_robots_disclosure_and_the_crawl_path(tmp_path
 
     assert exit_code == 0
     assert "0 shown of 0 matching (0 total entries, 0 bytes on disk)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# review-serve wiring (S02 T03): the review explorer's operator entry point,
+# dispatched before the crawl-argument validation like the cache commands.
+# The happy-path server behaviour is covered by build_server tests and the
+# e2e; nothing here serves forever -- serve() stays thin over build_server.
+# ---------------------------------------------------------------------------
+
+
+def test_review_serve_parses_index_and_port_default():
+    args = cli.build_arg_parser().parse_args(["review-serve", "some_export_review.json"])
+    assert args.command == "review-serve"
+    assert args.index == Path("some_export_review.json")
+    assert args.port == 8765
+
+
+def test_review_serve_port_flag_reaches_the_args():
+    args = cli.build_arg_parser().parse_args(["review-serve", "x.json", "--port", "9000"])
+    assert args.port == 9000
+
+
+def test_review_serve_has_no_host_argument():
+    # Loopback-only is structural: no host flag exists to override it.
+    with pytest.raises(SystemExit):
+        cli.build_arg_parser().parse_args(["review-serve", "x.json", "--host", "0.0.0.0"])
+
+
+def test_review_serve_missing_index_exits_2_naming_the_file_and_never_binds(
+    tmp_path, monkeypatch, capsys,
+):
+    """A missing index fails before any bind: serve() returns 2 with the
+    file named on stderr, and no server is ever constructed."""
+
+    def _must_not_bind(*args, **kwargs):
+        raise AssertionError("a broken export must never open a port")
+
+    monkeypatch.setattr(cli.review_explorer, "ThreadingHTTPServer", _must_not_bind)
+
+    exit_code = cli.main(["review-serve", str(tmp_path / "missing_review.json")])
+
+    assert exit_code == 2
+    assert "missing_review.json" in capsys.readouterr().err
+
+
+def test_review_serve_dispatches_before_crawl_argument_validation(tmp_path, monkeypatch, capsys):
+    """review-serve needs no --given/--surname/--contact: dispatch happens
+    before the crawl-argument check, and nothing crawl-shaped ever runs."""
+
+    def _must_not_run(*args, **kwargs):
+        raise AssertionError("review-serve must not touch the crawl path")
+
+    monkeypatch.setattr(cli, "CrawlConfig", _must_not_run)
+    monkeypatch.setattr(cli, "setup_logging", _must_not_run)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", _must_not_run)
+    monkeypatch.setattr(cli, "run_crawl", _must_not_run)
+
+    exit_code = cli.main(["review-serve", str(tmp_path / "nope_review.json")])
+
+    assert exit_code == 2
+    err = capsys.readouterr().err
+    assert "nope_review.json" in err
+    assert "arguments are required" not in err
+
+
+def test_review_serve_ctrl_c_is_a_clean_exit_0(tmp_path, monkeypatch, capsys):
+    """Ctrl-C during serve_forever exits 0, after printing the bound URL
+    and the session counts (metadata only). The fake server stands in for
+    the real one, whose behaviour the build_server tests and the e2e pin."""
+
+    class _FakeServer:
+        def __init__(self):
+            counts = {
+                "people": 1, "relationships": 0, "marriages": 0,
+                "documents": {"document": 0, "snippet": 0, "absent": 0, "truncated": 0},
+            }
+            self.session = types.SimpleNamespace(
+                session_payload=lambda: {"counts": counts},
+                verdicts=types.SimpleNamespace(resolved=lambda: {}),
+            )
+            self.server_address = ("127.0.0.1", 8765)
+            self.closed = False
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            self.closed = True
+
+    fake = _FakeServer()
+    monkeypatch.setattr(cli.review_explorer, "build_server", lambda index, port: fake)
+
+    exit_code = cli.main(["review-serve", "whatever_review.json"])
+
+    assert exit_code == 0
+    assert fake.closed, "server_close must run on the Ctrl-C path"
+    out = capsys.readouterr().out
+    assert "serving review explorer at http://127.0.0.1:8765" in out
+    assert "1 people" in out  # counts line, metadata only
+
+
+# ---------------------------------------------------------------------------
+# review-harness wiring (S04 T02): the verdict corpus's operator entry point,
+# dispatched on the same pre-crawl terms as review-serve (D040).  The replay
+# and classification behaviour itself is tests/test_review_harness.py's
+# subject; here the wiring is proven over a real export with real filed
+# verdicts (own local copy of the stub-transport fixture pattern, synthetic
+# pool names only).
+# ---------------------------------------------------------------------------
+
+_HARNESS_FGS_URL = "https://example.invalid/harness_fgs.txt"
+_HARNESS_FGS_TEXT = (
+    "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim   d. 1942\n"
+    "wife:      Brauer          Anna             3 Mar 1901 Tarutino     m. 1922\n"
+    "children:                  Heinrich         12 Jul 1923 Waldheim\n"
+)
+_HARNESS_COMMENT_P = "harness smoke: birth year looks off"
+_HARNESS_COMMENT_M = "harness smoke: marriage year wrong"
+
+
+def _harness_stub_transport(monkeypatch) -> None:
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Wilhelm", "Gruneberg"):
+            return [SearchHit(document_url=_HARNESS_FGS_URL, snippet=_HARNESS_FGS_TEXT)]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {_HARNESS_FGS_URL: _HARNESS_FGS_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+
+def _harness_export(monkeypatch, tmp_path: Path, capsys) -> Path:
+    """A real export through the real CLI with stubbed transport, plus real
+    verdicts filed with the real store: two incorrect (a person fact and a
+    marriage fact, each with a comment) and one correct (a parent-child
+    edge).  The CLI's DEBUG log-file handler is detached afterwards (the
+    MEM103 gotcha): the review-harness path never calls setup_logging, so
+    a real invocation runs with no file handler.  The crawl leg's captured
+    console output is consumed here, so the caller's readouterr sees only
+    its own review-harness invocation."""
+    import logging
+
+    _harness_stub_transport(monkeypatch)
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg", "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--formats", "review", "--yes",
+    ]) == 0
+    odessa_logger = logging.getLogger("odessa")
+    for handler in list(odessa_logger.handlers):
+        odessa_logger.removeHandler(handler)
+    capsys.readouterr()  # drop the crawl leg's console output
+
+    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    store = VerdictStore.for_index(index_path)
+
+    person = next(
+        p for p in index["people"]
+        if (p["primary_given"], p["primary_surname"]) == ("Wilhelm", "Gruneberg")
+    )
+    birth = next(f for f in person["facts"] if f["field"] == "birth_year")
+    assert birth["document_url"], "fixture person fact must cite a stored document"
+    store.record(
+        fact_id=birth["fact_id"], verdict="incorrect", comment=_HARNESS_COMMENT_P,
+        person_id=person["id"], fact_kind="person",
+    )
+
+    marriage = index["marriages"][0]
+    store.record(
+        fact_id=marriage["facts"][0]["fact_id"], verdict="incorrect",
+        comment=_HARNESS_COMMENT_M, person_id=marriage["person_a"], fact_kind="marriage",
+    )
+
+    edge = next(
+        r for r in index["relationships"] if r["type"] == "parent-child"
+        and r["evidence"]["document_url"] == _HARNESS_FGS_URL
+    )
+    store.record(
+        fact_id=edge["fact_id"], verdict="correct", comment="",
+        person_id=edge["person_a"], fact_kind="relationship",
+    )
+    return index_path
+
+
+def test_review_harness_parses_index_and_defaults():
+    args = cli.build_arg_parser().parse_args(["review-harness", "x_review.json"])
+    assert args.command == "review-harness"
+    assert args.index == Path("x_review.json")
+    assert args.json is False
+
+
+def test_review_harness_json_flag_parses():
+    args = cli.build_arg_parser().parse_args(["review-harness", "x_review.json", "--json"])
+    assert args.json is True
+
+
+def test_review_harness_missing_index_exits_2_naming_the_file(tmp_path, capsys):
+    exit_code = cli.main(["review-harness", str(tmp_path / "missing_review.json")])
+
+    assert exit_code == 2
+    assert "missing_review.json" in capsys.readouterr().err
+
+
+def test_review_harness_missing_documents_store_exits_2_naming_the_file(
+    monkeypatch, tmp_path, capsys,
+):
+    """A moved or deleted documents store is a broken export: exit 2 naming
+    the index (the README contract and run()'s own docstring), never a
+    report that misreads lost evidence as fixed (UAT-06)."""
+    index_path = _harness_export(monkeypatch, tmp_path, capsys)
+    documents_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_documents"
+    assert documents_dir.is_dir()
+    import shutil
+
+    shutil.rmtree(documents_dir)
+
+    exit_code = cli.main(["review-harness", str(index_path)])
+
+    result = capsys.readouterr()  # one drain: err and out must come from the same read
+    assert exit_code == 2
+    assert "GruneWoltdamm_Wilhelm_review.json" in result.err
+    assert "documents store" in result.err
+    assert result.out == ""
+
+
+def test_review_harness_dispatches_before_crawl_argument_validation(tmp_path, monkeypatch, capsys):
+    """review-harness needs no --given/--surname/--contact: dispatch happens
+    before the crawl-argument check, and nothing crawl-shaped ever runs."""
+
+    def _must_not_run(*args, **kwargs):
+        raise AssertionError("review-harness must not touch the crawl path")
+
+    monkeypatch.setattr(cli, "CrawlConfig", _must_not_run)
+    monkeypatch.setattr(cli, "setup_logging", _must_not_run)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", _must_not_run)
+    monkeypatch.setattr(cli, "run_crawl", _must_not_run)
+
+    exit_code = cli.main(["review-harness", str(tmp_path / "nope_review.json")])
+
+    assert exit_code == 2
+    err = capsys.readouterr().err
+    assert "nope_review.json" in err
+    assert "arguments are required" not in err
+
+
+def test_review_harness_reports_filed_verdicts_in_human_form(monkeypatch, tmp_path, capsys):
+    """The real smoke: verdicts filed through the REAL store API surface in
+    a real cli.main(['review-harness', ...]) run -- counts summary first,
+    the filed comment text on the incorrect cases."""
+    index_path = _harness_export(monkeypatch, tmp_path, capsys)
+
+    exit_code = cli.main(["review-harness", str(index_path)])
+
+    assert exit_code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("review harness: ")
+    assert "2 incorrect verdict(s): 2 still-wrong, 0 fixed, 0 unreplayable" in out
+    assert "1 correct verdict(s): 0 no-longer-derived" in out
+    assert _HARNESS_COMMENT_P in out
+    assert _HARNESS_COMMENT_M in out
+
+
+def test_review_harness_json_report_is_comment_free(monkeypatch, tmp_path, capsys):
+    """--json is for scripted before/after measurement: it parses, carries
+    the counts, and holds none of the reviewer's comment text."""
+    index_path = _harness_export(monkeypatch, tmp_path, capsys)
+
+    exit_code = cli.main(["review-harness", str(index_path), "--json"])
+
+    assert exit_code == 0
+    out = capsys.readouterr().out
+    assert _HARNESS_COMMENT_P not in out
+    assert _HARNESS_COMMENT_M not in out
+    payload = json.loads(out)
+    assert payload["schema_version"] == 1
+    counts = payload["counts"]
+    assert counts["incorrect"] == 2 and counts["still_wrong"] == 2
+    assert counts["correct"] == 1 and counts["regressions"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Review export wiring (R036): "review" is a default --formats member, the
+# truncation flag reaches CrawlConfig, and the export leg writes the
+# self-contained review session into --output-dir.
+# ---------------------------------------------------------------------------
+
+_REVIEW_DOC_URL = "https://example.invalid/fgs_doc.txt"
+_REVIEW_DOC_TEXT = "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim\n"
+
+
+def _stubbed_crawl_with_review_data(config, logger, state=None, document_texts=None, snippet_texts=None):
+    """A stubbed crawl whose graph cites one document and whose out-param
+    dicts hold that document, so the export leg under test has a real
+    review session to write."""
+    graph = PersonGraph()
+    person = graph.get_or_create_person("Wilhelm", "Gruneberg", load_variant_table(), 0)
+    graph.merge_person_attrs(
+        person.id,
+        birth_year="1895",
+        birth_place="Waldheim",
+        fact_sources={"birth_year": FactSource(_REVIEW_DOC_URL, "husband row")},
+    )
+    if document_texts is not None:
+        document_texts[_REVIEW_DOC_URL] = _REVIEW_DOC_TEXT
+    if snippet_texts is not None:
+        snippet_texts[_REVIEW_DOC_URL] = _REVIEW_DOC_TEXT
+    return graph
+
+
+def _review_run(monkeypatch, tmp_path, *extra_args, fake=None):
+    monkeypatch.setattr(cli, "run_crawl", _stubbed_crawl_with_review_data)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+    return cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg", "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes", *extra_args,
+    ])
+
+
+def test_formats_default_includes_review():
+    assert _parse().formats == ["gedcom", "graphml", "csv", "review"]
+
+
+def test_review_max_document_chars_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--review-max-document-chars", "1234", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].review_document_max_chars == 1234
+
+
+def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, capsys):
+    """A plain run (no --formats flag) writes the review index and the
+    documents store into --output-dir, with the cited document stored
+    under its sha1 key and the log naming the paths and counts."""
+    import json
+
+    assert _review_run(monkeypatch, tmp_path) == 0
+
+    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    documents_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_documents"
+    assert index_path.is_file(), "review index not written by a default run"
+    assert documents_dir.is_dir(), "review documents store not written by a default run"
+
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    assert index["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
+    assert index["documents_dir"] == "GruneWoltdamm_Wilhelm_review_documents"
+    entry = next(e for e in index["documents"] if e["url"] == _REVIEW_DOC_URL)
+    # Both dicts hold the URL: the fetched full text wins (document kind).
+    assert entry["kind"] == "document"
+    assert (documents_dir / entry["document"]).is_file()
+
+    out = capsys.readouterr().out
+    assert "Wrote review index" in out
+    assert "Wrote review documents store" in out
+    assert "1 stored, 0 truncated, 0 snippet, 0 absent" in out
+
+
+def test_explicit_gedcom_formats_write_no_review_files(tmp_path, monkeypatch):
+    """--formats gedcom opts out cleanly: the crawl still populates the
+    out-param dicts (the stub proves they are handed over), but the
+    export leg writes no review files at all."""
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+        captured["document_texts"] = document_texts
+        captured["snippet_texts"] = snippet_texts
+        return _stubbed_crawl_with_review_data(
+            config, logger, state, document_texts, snippet_texts,
+        )
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg", "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--formats", "gedcom", "--yes",
+    ])
+
+    assert exit_code == 0
+    # main() really did pass the dicts down (the stub saw them, filled).
+    assert captured["document_texts"] == {_REVIEW_DOC_URL: _REVIEW_DOC_TEXT}
+    assert not list(tmp_path.glob("*_review*")), "review files written despite explicit --formats gedcom"

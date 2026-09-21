@@ -8,6 +8,7 @@ odessa_results/
 .odessa_cache/
 open_problem.md
 .gsd/
+*_review_verdicts.jsonl
 .planning/milestone.lock
 
 # ── GSD baseline (auto-generated) ──

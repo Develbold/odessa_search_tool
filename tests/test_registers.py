@@ -45,8 +45,16 @@ def test_columns_survive_a_place_that_fills_its_column():
 
 def test_father_surname_is_inferred_from_the_family_surname():
     r = _facts(_DOC, "Magdalene", "Steinmark")
-    parents = {p.parent_name for p in r.parent_child_facts if p.child_name == "Magdalene Steinmark"}
+    pcfs = [p for p in r.parent_child_facts if p.child_name == "Magdalene Steinmark"]
+    parents = {p.parent_name for p in pcfs}
     assert "Sterbweiderich Steinmark" in parents
+    # R-snip: the inferred father's edge records the bare row as the
+    # snippet (a plain substring of the document text) and the inference
+    # marker separately, display-only.
+    father_edge = next(p for p in pcfs if p.parent_name == "Sterbweiderich Steinmark")
+    assert "\n" not in father_edge.evidence_snippet
+    assert "(father's surname inferred" not in father_edge.evidence_snippet
+    assert father_edge.evidence_note == "(father's surname inferred from the family surname)"
 
 
 def test_mother_keeps_her_own_maiden_surname():

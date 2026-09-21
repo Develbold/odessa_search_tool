@@ -1,0 +1,1014 @@
+"""Tests for the review explorer (S02 T01+T02): the ReviewSession loader,
+the loopback GET-only JSON API it serves over an export built by the real
+exporter, and the embedded single-file HTML shell served at the root
+route.
+
+Every test is offline. The server under test is the real one: a review
+export is produced by export_review over a synthetic PersonGraph (the S01
+closeout-probe pattern -- merge_person_attrs with FactSource provenance,
+add_relationship, record_marriage; synthetic-pool names only, INV-05),
+then build_server binds ("127.0.0.1", 0) in a daemon thread and
+urllib.request.urlopen plays the browser (a raw http.client connection
+where the Host header or a raw path must be controlled exactly).
+
+The read-only contract is pinned the honest way: a name/size/mtime_ns
+snapshot of the whole export directory must be identical before and after
+a full pass over every endpoint, including the error paths.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import inspect
+import json
+import re
+import threading
+import types
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from odessa_tool import review_explorer, review_verdicts
+from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Evidence, FactSource, Relationship
+from odessa_tool.normalization import load_variant_table
+from odessa_tool.review_explorer import ReviewSession, build_server
+from odessa_tool.review_export import export_review
+
+VARIANTS = load_variant_table()
+
+# The same synthetic document set the export tests use (synthetic-pool
+# names only, INV-05): one fetched family sheet, one fetched register,
+# one snippet-only hit, one cited-but-textless URL.
+URL_FAMILY = "https://example.invalid/docs/family-sheet.txt"
+URL_REGISTER = "https://example.invalid/docs/register.txt"
+URL_UNFETCHED = "https://example.invalid/docs/search-snippet-only.txt"
+URL_ABSENT = "https://example.invalid/docs/cited-never-seen.txt"
+
+FAMILY_TEXT = "family sheet: Wilhelm Gruneberg b. 1891 Sarata, wife Anna Gruneberg\nchild row: Jakob Brauer\nmarried 1920 at Sarata\n"
+REGISTER_TEXT = "register rows: GRUNEBERG, Wilhelm -- father: JAKOB BRAUER\n"
+SNIPPET_TEXT = "engine-processed snippet: Wilhelm Gruneberg married 1920 at Sarata"
+
+
+def _build_graph() -> PersonGraph:
+    """One parent-child edge (P1 -> P3), one spouse edge (P1 - P2), two
+    marriages, four people covering every provenance shape the export
+    can hold."""
+    g = PersonGraph()
+    wilhelm = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
+    anna = g.get_or_create_person("Anna", "Gruneberg", VARIANTS, 0)
+    jakob = g.get_or_create_person("Jakob", "Brauer", VARIANTS, 1)
+
+    g.merge_person_attrs(
+        wilhelm.id,
+        birth_year="1891",
+        birth_place="Sarata",
+        fact_sources={
+            "birth_year": FactSource(URL_FAMILY, "b. 1891"),
+            "birth_place": FactSource(URL_FAMILY, "b. 1891 Sarata"),
+        },
+    )
+    g.merge_person_attrs(jakob.id, death_year="1972")  # no provenance: honest absence
+    g.merge_person_attrs(
+        anna.id, sex="F", fact_sources={"sex": FactSource(URL_ABSENT, "wife: Anna Gruneberg")}
+    )
+
+    g.add_relationship(
+        Relationship(
+            type="parent-child",
+            person_a=wilhelm.id,
+            person_b=jakob.id,
+            confidence=0.9,
+            evidence=Evidence(
+                document_url=URL_REGISTER,
+                search_name="Wilhelm Gruneberg",
+                category="Family Histories",
+                snippet_text="father: Jakob Brauer",
+                pattern_name="father_row",
+            ),
+        )
+    )
+    g.add_relationship(
+        Relationship(
+            type="spouse",
+            person_a=wilhelm.id,
+            person_b=anna.id,
+            confidence=0.8,
+            evidence=Evidence(
+                document_url=URL_FAMILY,
+                search_name="Wilhelm Gruneberg",
+                category="",
+                snippet_text="",
+                pattern_name="spouse_row",
+            ),
+        )
+    )
+
+    g.record_marriage(
+        wilhelm.id,
+        anna.id,
+        "1920",
+        "Sarata",
+        fact_sources={
+            "marriage_year": FactSource(URL_FAMILY, "married 1920"),
+            "marriage_place": FactSource(URL_UNFETCHED, "at Sarata"),
+        },
+    )
+    g.record_marriage(jakob.id, anna.id, None, "Farnwald")  # no provenance at all
+
+    # A rejected same-named person: gets a node, never an edge (INV-03).
+    elisabeth = g.get_or_create_person("Elisabeth", "Brauer", VARIANTS, 3)
+    g.merge_person_attrs(
+        elisabeth.id,
+        notes=["Same-named person whose document never linked back to the subject -- verify separately."],
+    )
+
+    g.set_generation_root(wilhelm.id)
+    return g
+
+
+@pytest.fixture(scope="module")
+def export(tmp_path_factory) -> tuple[Path, Path]:
+    """A real export written by the real exporter, in a temp dir."""
+    root = tmp_path_factory.mktemp("review_export")
+    index_path = root / "gruneWoltdamm_review.json"
+    documents_dir = root / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path,
+        documents_dir,
+        subject_given="Wilhelm",
+        subject_surname="Gruneberg",
+    )
+    return index_path, documents_dir
+
+
+@pytest.fixture(scope="module")
+def server(export):
+    """The real explorer serving the real export over loopback HTTP, in a
+    thread, on an ephemeral port -- the in-process demo rig."""
+    index_path, documents_dir = export
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, name="review-explorer", daemon=True)
+    worker.start()
+    try:
+        yield types.SimpleNamespace(
+            base=f"http://127.0.0.1:{port}",
+            port=port,
+            index_path=index_path,
+            documents_dir=documents_dir,
+            export_root=index_path.parent,
+            httpd=httpd,
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
+
+
+def _get(url: str) -> tuple[int, dict, bytes]:
+    """urlopen as the browser stand-in; error statuses return their body."""
+    request = urllib.request.Request(url)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, dict(response.headers.items()), response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers.items()), exc.read()
+
+
+def _json(url: str) -> tuple[int, dict, object]:
+    status, headers, body = _get(url)
+    return status, headers, json.loads(body.decode("utf-8"))
+
+
+def _raw_get(port: int, path: str, headers: dict | None = None):
+    """A raw stdlib connection for cases where the Host header or the
+    exact request path must be controlled byte-for-byte. The body is
+    parsed as JSON when it is one."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        body = response.read()
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            payload = body
+        return response.status, dict(response.getheaders()), payload
+    finally:
+        connection.close()
+
+
+def _sha1_name(url: str) -> str:
+    return f"{hashlib.sha1(url.encode('utf-8')).hexdigest()}.json"
+
+
+def _raw_post(
+    port: int, path: str, body: bytes, headers: dict | None = None
+) -> tuple[int, dict, object]:
+    """Raw POST with default loopback Host and application/json Content-Type."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        h = {
+            "Host": f"127.0.0.1:{port}",
+            "Content-Type": "application/json",
+            "Content-Length": str(len(body)),
+        }
+        if headers:
+            h.update(headers)
+        connection.request("POST", path, body=body, headers=h)
+        response = connection.getresponse()
+        body_resp = response.read()
+        try:
+            payload = json.loads(body_resp.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            payload = body_resp
+        return response.status, dict(response.getheaders()), payload
+    finally:
+        connection.close()
+
+
+def _raw_delete(
+    port: int, path: str, headers: dict | None = None
+) -> tuple[int, dict, object]:
+    """Raw DELETE with default loopback Host."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        h = {"Host": f"127.0.0.1:{port}"}
+        if headers:
+            h.update(headers)
+        connection.request("DELETE", path, headers=h)
+        response = connection.getresponse()
+        body_resp = response.read()
+        try:
+            payload = json.loads(body_resp.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            payload = body_resp
+        return response.status, dict(response.getheaders()), payload
+    finally:
+        connection.close()
+
+
+@pytest.fixture(scope="module")
+def verdict_export(tmp_path_factory) -> tuple[Path, Path]:
+    """A second, separate export used by all verdict write-path tests."""
+    root = tmp_path_factory.mktemp("verdict_export")
+    index_path = root / "gruneWoltdamm_review.json"
+    documents_dir = root / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path,
+        documents_dir,
+        subject_given="Wilhelm",
+        subject_surname="Gruneberg",
+    )
+    return index_path, documents_dir
+
+
+@pytest.fixture(scope="module")
+def verdict_server(verdict_export):
+    """Explorer with verdict support for write-path tests."""
+    index_path, _ = verdict_export
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, name="verdict-explorer", daemon=True)
+    worker.start()
+    try:
+        yield types.SimpleNamespace(
+            base=f"http://127.0.0.1:{port}",
+            port=port,
+            index_path=index_path,
+            export_root=index_path.parent,
+            httpd=httpd,
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
+
+
+def _snapshot(root: Path) -> list[tuple[str, int, int]]:
+    """(relative name, size, mtime_ns) of every file under the export
+    root -- the read-only proof."""
+    return sorted(
+        (str(path.relative_to(root)), path.stat().st_size, path.stat().st_mtime_ns)
+        for path in root.rglob("*")
+        if path.is_file()
+    )
+
+
+# -- happy paths -------------------------------------------------------
+
+
+def test_session_payload_counts_and_headers(server):
+    status, headers, payload = _json(server.base + "/api/session")
+    assert status == 200
+    assert payload["schema_version"] == 1
+    assert payload["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
+    assert payload["counts"] == {
+        "people": 4,
+        "relationships": 2,
+        "marriages": 2,
+        "documents": {"document": 2, "snippet": 1, "absent": 1, "truncated": 0},
+    }
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Content-Length"] == str(len(json.dumps(payload, ensure_ascii=False).encode("utf-8")))
+
+
+def test_people_list_shape_and_sort_order(server):
+    status, _, people = _json(server.base + "/api/people")
+    assert status == 200
+    assert [p["id"] for p in people] == ["P1", "P2", "P3", "P4"]
+    p1 = people[0]
+    assert set(p1) == {"id", "name", "generation", "depth_discovered", "fact_count", "note_count"}
+    assert p1["name"] == "Wilhelm Gruneberg"
+    assert p1["generation"] == 0 and p1["depth_discovered"] == 0
+    assert p1["fact_count"] == 2 and p1["note_count"] == 0
+    p4 = people[3]
+    assert p4["name"] == "Elisabeth Brauer"
+    assert p4["generation"] is None  # created but never linked
+    assert p4["fact_count"] == 0 and p4["note_count"] == 1
+
+
+def test_people_query_filter_both_name_orders(server):
+    _, _, given_first = _json(server.base + "/api/people?q=Wilhelm%20Gruneberg")
+    _, _, surname_first = _json(server.base + "/api/people?q=Gruneberg%20Wilhelm")
+    assert [p["id"] for p in given_first] == ["P1"]
+    assert [p["id"] for p in surname_first] == ["P1"]
+
+    _, _, anna = _json(server.base + "/api/people?q=anna%20gruneberg")
+    assert [p["id"] for p in anna] == ["P2"]
+    # casefolded single token hits every Gruneberg
+    _, _, folded = _json(server.base + "/api/people?q=gruneberg")
+    assert [p["id"] for p in folded] == ["P1", "P2"]
+    # no match answers an honest empty list
+    _, _, none = _json(server.base + "/api/people?q=zzznomatch")
+    assert none == []
+
+
+def test_person_detail_payload_shape(server):
+    status, headers, p1 = _json(server.base + "/api/people/P1")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    # The person entry as the index holds it...
+    assert p1["primary_given"] == "Wilhelm" and p1["primary_surname"] == "Gruneberg"
+    assert p1["generation"] == 0 and p1["depth_discovered"] == 0
+    assert p1["notes"] == [] and p1["sources"] == []
+    birth = next(f for f in p1["facts"] if f["field"] == "birth_year")
+    assert birth["fact_id"] == "P1/birth_year"
+    assert birth["value"] == "1891"
+    assert birth["document_url"] == URL_FAMILY
+    assert birth["evidence_text"] == "b. 1891"
+    assert birth["document"] == _sha1_name(URL_FAMILY)
+    # ... plus family and marriages keys.
+    assert set(p1["family"]) == {"parents", "children", "spouses", "siblings"}
+    assert len(p1["marriages"]) == 1
+
+
+def test_family_direction_parent_child_and_symmetry(server):
+    """The direction rule: the parent-child edge (P1 parent, P3 child)
+    lands in P3's parents and P1's children -- never the wrong way round
+    -- and spouse edges are symmetric."""
+    _, _, p1 = _json(server.base + "/api/people/P1")
+    _, _, p3 = _json(server.base + "/api/people/P3")
+
+    child_edge = p1["family"]["children"]
+    assert child_edge and all(e["type"] == "parent-child" for e in child_edge)
+    assert [e["id"] for e in child_edge] == ["P3"]
+    assert p1["family"]["parents"] == []
+
+    parent_edge = p3["family"]["parents"]
+    assert [e["id"] for e in parent_edge] == ["P1"]
+    assert p3["family"]["children"] == []
+
+    # Every family edge carries its stable fact_id, confidence and provenance.
+    edge = parent_edge[0]
+    digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
+    assert edge["fact_id"] == f"rel/parent-child/P1/P3/{digest}"
+    assert edge["name"] == "Wilhelm Gruneberg"
+    assert edge["confidence"] == 0.9
+    assert edge["evidence"] == {
+        "document_url": URL_REGISTER,
+        "evidence_text": "father: Jakob Brauer",
+        "pattern_name": "father_row",
+        "document": _sha1_name(URL_REGISTER),
+    }
+
+    # Spouse edges are symmetric and carry the empty evidence_text as "".
+    assert [e["id"] for e in p1["family"]["spouses"]] == ["P2"]
+    assert [e["id"] for e in p3["family"]["spouses"]] == []
+    _, _, p2 = _json(server.base + "/api/people/P2")
+    assert [e["id"] for e in p2["family"]["spouses"]] == ["P1"]
+    spouse_edge = p2["family"]["spouses"][0]
+    assert spouse_edge["evidence"]["evidence_text"] == ""
+    assert spouse_edge["evidence"]["document"] == _sha1_name(URL_FAMILY)
+    assert p1["family"]["siblings"] == [] and p3["family"]["siblings"] == []
+
+
+def test_person_marriages_carry_provenance_and_other_spouse(server):
+    _, _, p1 = _json(server.base + "/api/people/P1")
+    assert len(p1["marriages"]) == 1
+    marriage = p1["marriages"][0]
+    assert marriage["other_spouse"] == {"id": "P2", "name": "Anna Gruneberg"}
+    year = next(f for f in marriage["facts"] if f["field"] == "marriage_year")
+    assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    assert year["value"] == "1920"
+    assert year["document_url"] == URL_FAMILY
+    assert year["evidence_text"] == "married 1920"
+    assert year["document"] == _sha1_name(URL_FAMILY)
+    place = next(f for f in marriage["facts"] if f["field"] == "marriage_place")
+    assert place["document_url"] == URL_UNFETCHED  # kind=snippet document
+    assert place["document"] == _sha1_name(URL_UNFETCHED)
+
+    # The other side sees the same marriage mirrored, and the
+    # provenance-less marriage stays honest (nulls, not guesses).
+    _, _, p2 = _json(server.base + "/api/people/P2")
+    others = sorted(m["other_spouse"]["id"] for m in p2["marriages"])
+    assert others == ["P1", "P3"]
+    jakob_marriage = next(m for m in p2["marriages"] if m["other_spouse"]["id"] == "P3")
+    assert [f["field"] for f in jakob_marriage["facts"]] == ["marriage_place"]
+    assert jakob_marriage["facts"][0]["value"] == "Farnwald"
+    assert jakob_marriage["facts"][0]["document_url"] is None
+    assert jakob_marriage["facts"][0]["document"] is None
+    _, _, p3 = _json(server.base + "/api/people/P3")
+    assert p3["marriages"][0]["other_spouse"] == {"id": "P2", "name": "Anna Gruneberg"}
+
+
+def test_fact_document_round_trip_via_api(server):
+    """The API-level demo property: a fact's document reference resolves
+    over HTTP to the stored response text that contains the exact
+    evidence the fact was derived from."""
+    _, _, p1 = _json(server.base + "/api/people/P1")
+    birth = next(f for f in p1["facts"] if f["field"] == "birth_year")
+    status, headers, payload = _json(server.base + f"/api/documents/{birth['document']}")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert birth["evidence_text"] in payload["text"]  # fact next to its response text
+    assert payload["kind"] == "document"
+    assert payload["truncated"] is False
+    assert payload["stored_chars"] == len(FAMILY_TEXT)
+    assert payload["full_chars"] == len(FAMILY_TEXT)
+    assert payload["url"] == URL_FAMILY
+
+
+def test_every_cited_document_serves_text_containing_its_evidence(server):
+    """Walk the whole session over the API: every fact, family edge and
+    marriage fact that cites a document must resolve, and its non-empty
+    evidence_text must be a plain substring of the stored text."""
+    checked = fetched = 0
+    _, _, people = _json(server.base + "/api/people")
+    for stub in people:
+        _, _, person = _json(server.base + f"/api/people/{stub['id']}")
+        cites = [fact for fact in person["facts"]]
+        cites += [edge for bucket in person["family"].values() for edge in bucket]
+        cites += [fact for marriage in person["marriages"] for fact in marriage["facts"]]
+        for cite in cites:
+            document = cite["document"] if "document" in cite and "field" in cite else None
+            if document is None and "evidence" in cite:
+                document = cite["evidence"]["document"]
+            if document is None:
+                continue
+            status, _, payload = _json(server.base + f"/api/documents/{document}")
+            assert status == 200, f"{document} did not resolve"
+            fetched += 1
+            assert {"url", "kind", "text", "truncated", "stored_chars", "full_chars"} <= set(payload)
+            evidence_text = cite.get("evidence_text") if "evidence_text" in cite else None
+            if evidence_text:
+                assert evidence_text in payload["text"]
+                checked += 1
+    assert fetched >= 6 and checked >= 6, "the fixture must exercise the demo property"
+
+
+# -- negative paths (Q5/Q7) --------------------------------------------
+
+def test_unknown_person_404(server):
+    status, headers, payload = _json(server.base + "/api/people/P999")
+    assert status == 404
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert payload["status"] == 404 and "P999" in payload["error"]
+    # And a traversal-shaped person id is just an unknown id: dict lookup,
+    # never a path.
+    status, _, payload = _json(server.base + "/api/people/..%2Findex.json")
+    assert status == 404 and payload["status"] == 404
+
+
+def test_document_route_traversal_guard(server):
+    port, base = server.port, server.base
+    # Encoded traversal never reaches the filesystem: the name fails the
+    # store-filename pattern and 404s honestly.
+    status, _, payload = _raw_get(port, "/api/documents/..%2F..%2Findex.json")
+    assert status == 404 and "documents-store" in payload["error"]
+    # A literal ../ path is not even a document route (generic 404).
+    status, _, payload = _raw_get(port, "/api/documents/../../gruneWoltdamm_review.json")
+    assert status == 404
+    # Uppercase hex is not a store filename.
+    status, _, payload = _json(base + f"/api/documents/{_sha1_name(URL_FAMILY).upper()}")
+    assert status == 404
+    # A well-formed name that exists neither in the index nor on disk.
+    status, _, payload = _json(base + "/api/documents/" + "0" * 40 + ".json")
+    assert status == 404 and "no documents-store file" in payload["error"]
+    # kind=absent: cited by the index, no file by design, honest 404.
+    status, _, payload = _json(base + f"/api/documents/{_sha1_name(URL_ABSENT)}")
+    assert status == 404 and "kind=absent" in payload["error"]
+    # A real stored document still resolves.
+    status, _, payload = _json(base + f"/api/documents/{_sha1_name(URL_FAMILY)}")
+    assert status == 200 and payload["text"] == FAMILY_TEXT
+
+
+def test_non_get_methods_answer_405(server):
+    """POST and DELETE on a non-verdict path (/api/session) must still answer
+    405 -- the breach is narrowly scoped to /api/verdicts only."""
+    base = server.base
+    for method, data in (("POST", b"{}"), ("DELETE", None), ("PUT", b""), ("PATCH", b""), ("HEAD", None)):
+        request = urllib.request.Request(base + "/api/session", data=data, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                status, body = response.status, response.read()
+        except urllib.error.HTTPError as exc:
+            status, body = exc.code, exc.read()
+        assert status == 405, f"{method} on /api/session did not answer 405"
+        if method != "HEAD":
+            payload = json.loads(body.decode("utf-8"))
+            assert payload["status"] == 405
+        else:
+            assert body == b""
+    # An exotic verb falls into the same honest 405 path.
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    try:
+        connection.request("BREW", "/api/session")
+        response = connection.getresponse()
+        status, payload = response.status, json.loads(response.read().decode("utf-8"))
+    finally:
+        connection.close()
+    assert status == 405 and payload["status"] == 405
+
+
+def test_host_guard_403(server):
+    # A non-loopback Host is the DNS-rebinding shape: refused before any
+    # route runs, with an honest JSON body.
+    status, _, payload = _raw_get(
+        server.port, "/api/session", headers={"Host": "evil.example.com"}
+    )
+    assert status == 403 and payload["status"] == 403 and "loopback" in payload["error"]
+    # A suffix lookalike is refused too.
+    status, _, _ = _raw_get(
+        server.port, "/api/session", headers={"Host": "127.0.0.1.evil.com"}
+    )
+    assert status == 403
+    # localhost[:port] is accepted like 127.0.0.1[:port].
+    status, _, _ = _raw_get(server.port, "/api/session", headers={"Host": f"localhost:{server.port}"})
+    assert status == 200
+    # The shell route sits behind the same guard: a foreign Host never
+    # reaches GET / either.
+    status, _, payload = _raw_get(server.port, "/", headers={"Host": "evil.example.com"})
+    assert status == 403 and payload["status"] == 403
+
+
+# -- loader and server construction ------------------------------------
+
+def test_load_errors_before_any_bind(server, tmp_path: Path):
+    """Missing index file, corrupt JSON, and a future schema_version all
+    fail loudly -- naming the file -- before any bind happens."""
+    with pytest.raises(OSError, match="missing_review.json"):
+        build_server(tmp_path / "missing_review.json", 0)
+
+    corrupt = tmp_path / "corrupt_review.json"
+    corrupt.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="corrupt_review.json"):
+        ReviewSession.load(corrupt)
+    with pytest.raises(ValueError, match="corrupt_review.json"):
+        build_server(corrupt, 0)
+
+    index = json.loads(server.index_path.read_text(encoding="utf-8"))
+    index["schema_version"] = 2
+    future = tmp_path / "future_review.json"
+    future.write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(ValueError, match="schema_version"):
+        ReviewSession.load(future)
+    with pytest.raises(ValueError, match="future_review.json"):
+        build_server(future, 0)
+
+
+def test_taken_port_raises_oserror_naming_the_port(server):
+    with pytest.raises(OSError, match=str(server.port)):
+        build_server(server.index_path, server.port)
+
+
+def test_build_server_signature_has_no_host_parameter():
+    parameters = inspect.signature(review_explorer.build_server).parameters
+    assert set(parameters) == {"index_path", "port"}, (
+        "localhost-only is structural: no host parameter may exist"
+    )
+
+
+def test_server_binds_loopback_only(server):
+    assert server.httpd.server_address == ("127.0.0.1", server.port)
+
+
+def test_module_source_has_no_client_network_imports():
+    """The explorer never issues a request of its own: its source holds
+    no client-network import and no outbound-connection call.  The only
+    project import is review_verdicts (the verdict sidecar), which is an
+    intentional, non-network dependency added in S03 T02."""
+    source = Path(review_explorer.__file__).read_text(encoding="utf-8")
+    for needle in (
+        "import requests", "from requests", "urllib.request", "urllib3",
+        "http.client", "import socket", "socket.create_connection",
+        "import odessa_tool", "from odessa_tool",
+    ):
+        assert needle not in source, f"forbidden client-network import marker: {needle!r}"
+    # The one allowed project import must be present.
+    assert "from . import review_verdicts" in source
+
+
+def test_export_dir_untouched_by_requests(verdict_server):
+    """D037 narrowed contract: the index and documents store are byte-identical
+    after a full session including verdict writes; the ONLY path that changes
+    is the verdict sidecar (a gitignored sibling of the index)."""
+    from urllib.parse import quote as urlquote
+    srv = verdict_server
+    before = _snapshot(srv.export_root)
+    assert before, "the export must hold files to protect"
+    index_rel = str(srv.index_path.relative_to(srv.export_root))
+    docs_rel = str(srv.index_path.parent.relative_to(srv.export_root))
+
+    _get(srv.base + "/")
+    _json(srv.base + "/api/session")
+    _json(srv.base + "/api/people?q=gruneberg")
+    _json(srv.base + "/api/people/P3")
+    _json(srv.base + f"/api/documents/{_sha1_name(URL_REGISTER)}")
+    _json(srv.base + "/api/people/P999")
+    _raw_get(srv.port, "/api/documents/..%2Fx.json")
+    _raw_get(srv.port, "/api/session", headers={"Host": "evil.example.com"})
+
+    # Verdict write (the one path that IS allowed to produce a new file).
+    body = json.dumps({
+        "fact_id": "P1/birth_year", "verdict": "correct",
+        "comment": "", "person_id": "P1", "fact_kind": "vital",
+    }).encode("utf-8")
+    _raw_post(srv.port, "/api/verdicts", body)
+
+    after = _snapshot(srv.export_root)
+
+    # Index file and every file under the documents dir are unchanged.
+    before_by_name = {name: (size, mtime) for name, size, mtime in before}
+    after_by_name = {name: (size, mtime) for name, size, mtime in after}
+    for name, vals in before_by_name.items():
+        assert name in after_by_name, f"file disappeared: {name}"
+        assert after_by_name[name] == vals, f"file changed: {name}"
+
+    # The only new path is the verdict sidecar.
+    new_paths = set(after_by_name) - set(before_by_name)
+    verdict_rel = str(
+        review_verdicts.store_path_for_index(srv.index_path).relative_to(srv.export_root)
+    )
+    assert new_paths == {verdict_rel}, (
+        f"unexpected new paths after verdict write: {new_paths - {verdict_rel}}"
+    )
+
+
+def test_stderr_access_log_is_metadata_only(server, capsys):
+    """The per-request stderr access log stays method, path, status --
+    and never carries a name or document text (INV-05)."""
+    _get(server.base + "/api/session")
+    captured = capsys.readouterr()
+    assert '"GET /api/session HTTP/1.1" 200' in captured.err
+    assert "Wilhelm" not in captured.err and "Gruneberg" not in captured.err
+    assert "1891" not in captured.err
+
+
+# -- the embedded shell (T02) -------------------------------------------
+
+
+def test_root_serves_shell_html(server):
+    """GET / serves the embedded shell as the only static route: 200,
+    text/html, the stable title marker, and byte-for-byte the module
+    constant (the served page IS the embedded file)."""
+    status, headers, body = _get(server.base + "/")
+    assert status == 200
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+    html = body.decode("utf-8")
+    assert html.startswith("<!DOCTYPE html>")
+    marker = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
+    assert marker is not None, "the shell must carry a stable title marker"
+    assert marker.group(1).strip() == "Odessa review explorer"
+    assert body == review_explorer._SHELL_HTML.encode("utf-8")
+
+
+def test_shell_references_only_implemented_api_routes():
+    """Every /api/ literal the shell's JS references must be one of the
+    implemented route prefixes -- the page can only ever talk to routes
+    that exist."""
+    literals = re.findall(r"/api/[A-Za-z0-9_/.]*", review_explorer._SHELL_HTML)
+    assert literals, "the shell must drive the explorer through the JSON API"
+    for literal in literals:
+        assert literal.startswith(
+            ("/api/session", "/api/people", "/api/documents/", "/api/verdicts")
+        ), f"shell references an unimplemented API route: {literal}"
+    # The shell must actively reference all three verdict routes.
+    assert any(lit.startswith("/api/verdicts") for lit in literals), (
+        "the shell must reference /api/verdicts"
+    )
+
+
+def test_shell_verdict_post_sends_json_content_type():
+    """The shell's verdict POST declares Content-Type: application/json so
+    the server's Content-Type guard accepts it."""
+    shell = review_explorer._SHELL_HTML
+    # Both key and value must appear together near the fetch POST call.
+    ct_idx = shell.find('"Content-Type"')
+    assert ct_idx != -1, "the shell must set Content-Type on the verdict POST"
+    aj_idx = shell.find('"application/json"', ct_idx)
+    assert aj_idx != -1 and aj_idx - ct_idx < 300, (
+        "Content-Type: application/json must appear in the verdict POST fetch call"
+    )
+
+
+def test_shell_has_no_external_references():
+    """The shell renders with the network cable unplugged: no external
+    URL literal, no CDN/font/image script or stylesheet reference, no CSS
+    import of any kind."""
+    shell = review_explorer._SHELL_HTML
+    for needle in ("http://", "https://", "<script src", "<link ", "@import", "srcset"):
+        assert needle not in shell, f"external-reference marker in shell: {needle!r}"
+
+
+def test_shell_never_builds_html_from_data():
+    """The escaping rule, greppable: dynamic text goes through
+    textContent/createElement only -- no innerHTML anywhere (the stored
+    document text is real site data, not trusted markup)."""
+    shell = review_explorer._SHELL_HTML
+    for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert needle not in shell, f"markup-building marker in shell: {needle!r}"
+    assert "textContent" in shell and "createElement" in shell
+
+
+# -- verdict API (S03 T02) -----------------------------------------------
+
+
+def test_verdict_round_trip_post_then_get(verdict_server):
+    """POST a verdict then GET /api/verdicts -- the verdict appears keyed
+    by fact_id with the stored fields intact."""
+    srv = verdict_server
+    body = json.dumps({
+        "fact_id": "P2/sex", "verdict": "correct",
+        "comment": "confirmed in register", "person_id": "P2", "fact_kind": "vital",
+    }).encode("utf-8")
+    post_status, _, post_payload = _raw_post(srv.port, "/api/verdicts", body)
+    assert post_status == 200
+    assert post_payload["fact_id"] == "P2/sex"
+    assert post_payload["verdict"] == "correct"
+    assert post_payload["comment"] == "confirmed in register"
+
+    get_status, _, verdicts = _json(srv.base + "/api/verdicts")
+    assert get_status == 200
+    assert "P2/sex" in verdicts
+    assert verdicts["P2/sex"]["verdict"] == "correct"
+
+
+def test_verdict_restart_persistence(tmp_path):
+    """Verdicts survive an explorer restart: build a server, write a
+    verdict, shut down, build a second server on the same index -- the
+    verdict is present in the second server's GET /api/verdicts."""
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+    )
+
+    # First server: write a verdict then shut down.
+    httpd1 = build_server(index_path, 0)
+    port1 = httpd1.server_address[1]
+    t1 = threading.Thread(target=httpd1.serve_forever, daemon=True)
+    t1.start()
+    body = json.dumps({
+        "fact_id": "P3/death_year", "verdict": "incorrect",
+        "comment": "birth, not death", "person_id": "P3", "fact_kind": "vital",
+    }).encode("utf-8")
+    status, _, _ = _raw_post(port1, "/api/verdicts", body)
+    assert status == 200
+    httpd1.shutdown()
+    httpd1.server_close()
+    t1.join(timeout=5)
+
+    # Second server on the same index: verdict must survive restart.
+    httpd2 = build_server(index_path, 0)
+    port2 = httpd2.server_address[1]
+    t2 = threading.Thread(target=httpd2.serve_forever, daemon=True)
+    t2.start()
+    try:
+        get_status, _, verdicts = _json(f"http://127.0.0.1:{port2}/api/verdicts")
+        assert get_status == 200
+        assert "P3/death_year" in verdicts
+        assert verdicts["P3/death_year"]["verdict"] == "incorrect"
+    finally:
+        httpd2.shutdown()
+        httpd2.server_close()
+        t2.join(timeout=5)
+
+
+def test_verdict_delete_clears(verdict_server):
+    """DELETE /api/verdicts/<fact_id> appends a tombstone; GET no longer
+    includes the fact_id in resolved verdicts."""
+    from urllib.parse import quote as urlquote
+    srv = verdict_server
+    # Write a verdict first.
+    body = json.dumps({
+        "fact_id": "P1/birth_place", "verdict": "correct",
+        "comment": "", "person_id": "P1", "fact_kind": "vital",
+    }).encode("utf-8")
+    _raw_post(srv.port, "/api/verdicts", body)
+
+    # Delete it.
+    fact_id_encoded = urlquote("P1/birth_place", safe="")
+    del_status, _, del_payload = _raw_delete(srv.port, f"/api/verdicts/{fact_id_encoded}")
+    assert del_status == 200
+    assert del_payload["fact_id"] == "P1/birth_place"
+    assert del_payload["verdict"] is None
+
+    # GET /api/verdicts must not include it any more.
+    _, _, verdicts = _json(srv.base + "/api/verdicts")
+    assert "P1/birth_place" not in verdicts
+
+
+def test_verdict_unknown_fact_id_400(verdict_server):
+    """POST with a fact_id that is not in the session answers 400."""
+    body = json.dumps({
+        "fact_id": "P99/nonexistent", "verdict": "correct",
+        "comment": "", "person_id": "", "fact_kind": "",
+    }).encode("utf-8")
+    status, _, payload = _raw_post(verdict_server.port, "/api/verdicts", body)
+    assert status == 400
+    assert "P99/nonexistent" in payload["error"]
+
+
+def test_verdict_non_json_content_type_415(verdict_server):
+    """POST with Content-Type text/plain answers 415."""
+    body = b'{"fact_id": "P1/birth_year", "verdict": "correct", "comment": "", "person_id": "", "fact_kind": ""}'
+    status, _, payload = _raw_post(
+        verdict_server.port, "/api/verdicts", body,
+        headers={"Content-Type": "text/plain"},
+    )
+    assert status == 415
+    assert "application/json" in payload["error"]
+
+
+def test_verdict_cross_origin_403(verdict_server):
+    """POST with a cross-origin Origin header answers 403."""
+    body = json.dumps({
+        "fact_id": "P1/birth_year", "verdict": "correct",
+        "comment": "", "person_id": "", "fact_kind": "",
+    }).encode("utf-8")
+    status, _, payload = _raw_post(
+        verdict_server.port, "/api/verdicts", body,
+        headers={"Origin": "http://evil.example.com"},
+    )
+    assert status == 403
+    assert "same-origin" in payload["error"].lower() or "origin" in payload["error"].lower()
+
+
+def test_verdict_foreign_host_post_403(verdict_server):
+    """POST with a non-loopback Host answers 403 (DNS-rebinding guard)."""
+    body = json.dumps({
+        "fact_id": "P1/birth_year", "verdict": "correct",
+        "comment": "", "person_id": "", "fact_kind": "",
+    }).encode("utf-8")
+    status, _, payload = _raw_post(
+        verdict_server.port, "/api/verdicts", body,
+        headers={"Host": "evil.example.com"},
+    )
+    assert status == 403
+    assert "loopback" in payload["error"]
+
+
+def test_verdict_malformed_json_400(verdict_server):
+    """POST with a malformed JSON body answers 400."""
+    status, _, payload = _raw_post(verdict_server.port, "/api/verdicts", b"{not valid json")
+    assert status == 400
+    assert "JSON" in payload["error"]
+
+
+def test_verdict_oversized_body_rejected(verdict_server):
+    """POST with a Content-Length above the 64 KiB cap answers 413."""
+    oversized = b"x" * (65536 + 1)
+    status, _, payload = _raw_post(verdict_server.port, "/api/verdicts", oversized)
+    assert status == 413
+
+
+def test_verdict_post_to_api_session_still_405(verdict_server):
+    """POST to /api/session (non-verdict path) must still answer 405."""
+    body = json.dumps({"fact_id": "P1/birth_year"}).encode("utf-8")
+    status, _, payload = _raw_post(verdict_server.port, "/api/session", body)
+    assert status == 405
+    assert payload["status"] == 405
+
+# ----------------------------------------------------------------------
+# R-snip + app-frame shell contract: the snippet-vs-store matcher, the
+# display-only evidence note, and the viewport-filling layout.
+# ----------------------------------------------------------------------
+
+
+def test_shell_renders_the_evidence_note_as_display_only_context():
+    """The parser-added inference marker reaches the page through the
+    note field, next to the evidence -- never inside the matched
+    snippet."""
+    shell = review_explorer._SHELL_HTML
+    assert 'fact.evidence_note' in shell
+    assert 'evidence.evidence_note' in shell
+    assert 'display-only' in shell
+
+
+def test_shell_marks_verbatim_first_then_normalized_fallback():
+    """Matching is exact-substring first (the export contract), with a
+    whitespace-normalized fallback that maps the hit back into the raw
+    text -- never a guessed position."""
+    shell = review_explorer._SHELL_HTML
+    assert "text.indexOf(needle)" in shell
+    assert "function normalizedFind(" in shell
+    assert "map[at]" in shell
+
+
+def test_shell_says_why_a_truncated_store_cannot_mark():
+    """A truncated store keeps only a prefix: the note names the real
+    gap (stored vs full chars) instead of a bare not-found line."""
+    shell = review_explorer._SHELL_HTML
+    assert "lies beyond the stored text" in shell
+    assert "doc.stored_chars" in shell
+    assert "doc.full_chars" in shell
+
+
+def test_shell_layout_fills_the_viewport_and_opens_text_beside_facts():
+    """App-frame layout: the workbench fills the window (header + flex
+    row under it), each pane scrolls independently, and the stored-text
+    view is a side column, not a section appended below the facts."""
+    shell = review_explorer._SHELL_HTML
+    assert "html { height: 100%; }" in shell
+    assert "flex-direction: column; overflow: hidden;" in shell
+    assert "#document-view[hidden] { display: none; }" in shell
+    assert "flex: 0 0 clamp(320px, 38vw, 720px);" in shell
+    assert "flex-wrap: wrap" not in shell.split("<style>")[1].split("</style>")[0]
+    # the old fixed-fraction scroll caps are gone: the panes scroll
+    assert "max-height: 72vh" not in shell
+    assert "max-height: 60vh" not in shell
+
+
+# -- warnings as verdict targets (INV-03 notes, reviewer-labelable) ------
+
+
+def test_warning_items_export_and_validate_as_verdict_targets(verdict_server):
+    """Every INV-03 note exports as a stable `warn/...` item with its
+    source citation; the session accepts the warning fact id on the
+    verdict write path and the person payload carries the warnings."""
+    srv = verdict_server
+    index = json.loads(srv.index_path.read_text(encoding="utf-8"))
+    warned = next(p for p in index["people"] if p.get("warnings"))
+    warning = warned["warnings"][0]
+    assert warning["text"] == (
+        "Same-named person whose document never linked back to the subject "
+        "-- verify separately."
+    )
+    assert warning["document_url"] is None and warning["document"] is None
+
+    status, _, person = _json(srv.base + "/api/people/" + warned["id"])
+    assert status == 200
+    assert person["warnings"] == warned["warnings"]
+
+    body = json.dumps({
+        "fact_id": warning["fact_id"], "verdict": "incorrect",
+        "comment": "false-positive rejection", "person_id": warned["id"],
+        "fact_kind": "warning",
+    }).encode("utf-8")
+    post_status, _, post_payload = _raw_post(srv.port, "/api/verdicts", body)
+    assert post_status == 200
+    assert post_payload["fact_id"] == warning["fact_id"]
+
+    get_status, _, verdicts = _json(srv.base + "/api/verdicts")
+    assert get_status == 200
+    assert verdicts[warning["fact_id"]]["verdict"] == "incorrect"
+
+
+def test_shell_renders_the_warnings_section_with_verdict_controls():
+    """The INV-03 warnings section: every crawler-withheld judgment shows
+    with its stable fact id, provenance, and the same verdict controls a
+    derived fact gets."""
+    shell = review_explorer._SHELL_HTML
+    assert "function warningsSection(" in shell
+    assert "warnings -- judgments the crawler withheld or flagged" in shell
+    assert 'verdictCell(warning.fact_id || null, personId || "", "warning")' in shell
+    assert 'warningsSection(person.warnings, person.id)' in shell

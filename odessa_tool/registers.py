@@ -508,12 +508,20 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         ):
             if not parent_name:
                 continue
+            # R-snip: the evidence snippet stays a plain substring of the
+            # document text -- the inference marker is display-only
+            # provenance and rides separately (evidence_note), so the
+            # explorer and every snippet consumer can match the row
+            # verbatim against what was stored.
             evidence = row.raw[:400]
-            if inferred and len(row.father.split()) == 1:
-                evidence += "\n(father's surname inferred from the family surname)"
+            evidence_note = (
+                "(father's surname inferred from the family surname)"
+                if inferred and len(row.father.split()) == 1 else ""
+            )
             result.parent_child_facts.append(ParentChildFact(
                 parent_name, full_name, document_url, evidence,
                 child_birth_year=row.birth_year, child_birth_place=row.birth_place,
+                evidence_note=evidence_note,
             ))
             # The parent becomes a named individual in their own right, so
             # graph.families() can fill its HUSB/WIFE slots from the sex
@@ -527,10 +535,13 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
             # (D-14/D-16: sex comes from the labelled column, never the
             # name text), so the fact cites the same row -- plus the same
             # inference marker the ParentChildFact above carries, when one
-            # applies. Strings are copied out of the frozen, memoized _Row;
-            # nothing is written to it.
+            # applies -- now as the display-only evidence note, never as
+            # part of the matched snippet (R-snip). Strings are copied out
+            # of the frozen, memoized _Row; nothing is written to it.
             result.person_facts.append(PersonFact(
-                raw_name=parent_name, sex=sex, document_url=document_url, evidence={"sex": evidence},
+                raw_name=parent_name, sex=sex, document_url=document_url,
+                evidence={"sex": evidence},
+                evidence_notes={"sex": evidence_note} if evidence_note else {},
             ))
 
     if non_name_father_count:

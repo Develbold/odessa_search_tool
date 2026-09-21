@@ -1,0 +1,518 @@
+"""Tests for the review export (R036): index content and provenance
+honesty, the documents store (document/snippet/absent kinds, sha1 keys,
+byte-exact round-trip), truncation honesty, determinism, the fact-id
+contract, and the self-containment pin (no .odessa_cache anywhere in the
+serialized index).
+
+Graphs are hand-built through the real PersonGraph API
+(get_or_create_person + merge_person_attrs with fact_sources +
+add_relationship + record_marriage) against synthetic pool names only --
+the always-on fixture-shape audit enforces this."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from odessa_tool.config import CrawlConfig
+from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Evidence, FactSource, Relationship
+from odessa_tool.normalization import load_variant_table
+from odessa_tool.review_export import export_review
+
+import pytest
+
+VARIANTS = load_variant_table()
+
+URL_FAMILY = "https://example.invalid/docs/family-sheet.txt"
+URL_REGISTER = "https://example.invalid/docs/register.txt"
+URL_UNFETCHED = "https://example.invalid/docs/search-snippet-only.txt"
+URL_ABSENT = "https://example.invalid/docs/cited-never-seen.txt"
+URL_UNCITED_SNIPPET = "https://example.invalid/docs/uncited-snippet.txt"
+
+FAMILY_TEXT = "family sheet: Wilhelm Gruneberg b. 1891 Sarata, wife Anna Gruneberg\nchild row: Jakob Brauer\n"
+REGISTER_TEXT = "register rows: GRUNEBERG, Wilhelm -- father: JAKOB BRAUER\n"
+SNIPPET_TEXT = "engine-processed snippet mentioning Wilhelm Gruneberg"
+
+SUBJECT = {"subject_given": "Wilhelm", "subject_surname": "Gruneberg"}
+
+
+def _build_graph() -> PersonGraph:
+    """One fetched family sheet + one fetched register + one snippet-only
+    hit + one cited-but-textless URL, covering every provenance shape:
+    full provenance, honest absence (no FactSource), and empty evidence."""
+    g = PersonGraph()
+    wilhelm = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
+    anna = g.get_or_create_person("Anna", "Gruneberg", VARIANTS, 0)
+    jakob = g.get_or_create_person("Jakob", "Brauer", VARIANTS, 1)
+
+    g.merge_person_attrs(
+        wilhelm.id,
+        birth_year="1891",
+        birth_place="Sarata",
+        fact_sources={
+            "birth_year": FactSource(URL_FAMILY, "b. 1891"),
+            "birth_place": FactSource(URL_FAMILY, "b. 1891 Sarata"),
+        },
+    )
+    g.merge_person_attrs(jakob.id, death_year="1972")  # no provenance: honest absence
+    g.merge_person_attrs(
+        anna.id, sex="F", fact_sources={"sex": FactSource(URL_ABSENT, "wife: Anna Gruneberg")}
+    )
+
+    g.add_relationship(
+        Relationship(
+            type="parent-child",
+            person_a=wilhelm.id,
+            person_b=jakob.id,
+            confidence=0.9,
+            evidence=Evidence(
+                document_url=URL_REGISTER,
+                search_name="Wilhelm Gruneberg",
+                category="Family Histories",
+                snippet_text="father: Jakob Brauer",
+                pattern_name="father_row",
+            ),
+        )
+    )
+    g.add_relationship(
+        Relationship(
+            type="spouse",
+            person_a=wilhelm.id,
+            person_b=anna.id,
+            confidence=0.8,
+            evidence=Evidence(
+                document_url=URL_FAMILY,
+                search_name="Wilhelm Gruneberg",
+                category="",
+                snippet_text="",
+                pattern_name="spouse_row",
+            ),
+        )
+    )
+
+    g.record_marriage(
+        wilhelm.id,
+        anna.id,
+        "1920",
+        "Sarata",
+        fact_sources={
+            "marriage_year": FactSource(URL_FAMILY, "married 1920"),
+            "marriage_place": FactSource(URL_UNFETCHED, "at Sarata"),
+        },
+    )
+    g.record_marriage(jakob.id, anna.id, None, "Farnwald")  # no provenance at all
+
+    # A rejected same-named person: gets a node, never an edge (INV-03) --
+    # the review export deliberately covers her too, with generation null
+    # and the note that explains why she is unlinked.
+    elisabeth = g.get_or_create_person("Elisabeth", "Brauer", VARIANTS, 3)
+    g.merge_person_attrs(
+        elisabeth.id,
+        notes=["Same-named person whose document never linked back to the subject -- verify separately."],
+    )
+
+    g.set_generation_root(wilhelm.id)
+    return g
+
+
+def _export(graph: PersonGraph, root: Path, **kwargs):
+    index_path = root / "subject_review.json"
+    documents_dir = root / "subject_review_documents"
+    summary = export_review(
+        graph, kwargs.pop("document_texts", {}), kwargs.pop("snippet_texts", {}),
+        index_path, documents_dir, **SUBJECT, **kwargs,
+    )
+    return summary, index_path, documents_dir
+
+
+def _read_index(index_path: Path) -> dict:
+    return json.loads(index_path.read_text(encoding="utf-8"))
+
+
+def _document_payload(documents_dir: Path, filename: str) -> dict:
+    return json.loads((documents_dir / filename).read_text(encoding="utf-8"))
+
+
+def _person(index: dict, person_id: str) -> dict:
+    return next(p for p in index["people"] if p["id"] == person_id)
+
+
+def _fact(person: dict, field: str) -> dict:
+    return next(f for f in person["facts"] if f["field"] == field)
+
+
+def _document_entry(index: dict, url: str) -> dict:
+    return next(d for d in index["documents"] if d["url"] == url)
+
+
+def _all_fact_ids(index: dict) -> list[str]:
+    ids = []
+    for person in index["people"]:
+        ids.extend(f["fact_id"] for f in person["facts"])
+    ids.extend(rel["fact_id"] for rel in index["relationships"])
+    for marriage in index["marriages"]:
+        ids.extend(f["fact_id"] for f in marriage["facts"])
+    return ids
+
+
+def test_index_carries_every_fact_with_provenance_and_fact_id(tmp_path: Path):
+    summary, index_path, documents_dir = _export(
+        _build_graph(),
+        tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    index = _read_index(index_path)
+
+    wilhelm = _person(index, "P1")
+    assert wilhelm["primary_given"] == "Wilhelm"
+    assert wilhelm["given_names"] == ["Wilhelm"]
+    assert wilhelm["surnames"] == ["Gruneberg"]
+    assert wilhelm["depth_discovered"] == 0
+    assert wilhelm["generation"] == 0
+    birth = _fact(wilhelm, "birth_year")
+    assert birth["fact_id"] == "P1/birth_year"
+    assert birth["value"] == "1891"
+    assert birth["document_url"] == URL_FAMILY
+    assert birth["evidence_text"] == "b. 1891"
+    assert birth["document"] == f"{hashlib.sha1(URL_FAMILY.encode()).hexdigest()}.json"
+    place = _fact(wilhelm, "birth_place")
+    assert place["fact_id"] == "P1/birth_place" and place["value"] == "Sarata"
+
+    # Jakob: a fact merged WITHOUT provenance exports all-null provenance
+    # fields -- honest absence, never a fabricated citation.
+    jakob = _person(index, "P3")
+    death = _fact(jakob, "death_year")
+    assert death["fact_id"] == "P3/death_year"
+    assert death["value"] == "1972"
+    assert death["document_url"] is None
+    assert death["evidence_text"] is None
+    assert death["document"] is None
+    assert jakob["generation"] == -1  # one parent-child hop below the subject
+
+    # Anna: a FactSource whose URL held no text anywhere still names the
+    # URL honestly while document stays None (kind=absent, no file).
+    anna = _person(index, "P2")
+    sex = _fact(anna, "sex")
+    assert sex["value"] == "F"
+    assert sex["document_url"] == URL_ABSENT
+    assert sex["evidence_text"] == "wife: Anna Gruneberg"
+    assert sex["document"] is None
+    assert anna["generation"] == 0  # one sideways spouse hop from the subject
+
+    # Elisabeth: created but never linked -- generation null, notes as-is.
+    elisabeth = _person(index, "P4")
+    assert elisabeth["generation"] is None
+    assert elisabeth["notes"] == [
+        "Same-named person whose document never linked back to the subject -- verify separately."
+    ]
+    assert elisabeth["facts"] == []
+
+    # People sorted by id; sources carried through as-is.
+    assert [p["id"] for p in index["people"]] == ["P1", "P2", "P3", "P4"]
+    assert wilhelm["notes"] == [] and wilhelm["sources"] == []
+
+    assert summary["people"] == 4
+    assert summary["relationships"] == 2
+    assert summary["marriages"] == 2
+
+
+def test_relationship_entry_carries_full_evidence(tmp_path: Path):
+    _, index_path, _ = _export(
+        _build_graph(), tmp_path, document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    )
+    index = _read_index(index_path)
+    rel = next(r for r in index["relationships"] if r["type"] == "parent-child")
+    digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
+    assert rel["fact_id"] == f"rel/parent-child/P1/P3/{digest}"
+    assert rel["person_a"] == "P1" and rel["person_a_name"] == "Wilhelm Gruneberg"
+    assert rel["person_b"] == "P3" and rel["person_b_name"] == "Jakob Brauer"
+    assert rel["confidence"] == 0.9
+    assert rel["evidence"]["document_url"] == URL_REGISTER
+    assert rel["evidence"]["evidence_text"] == "father: Jakob Brauer"
+    assert rel["evidence"]["pattern_name"] == "father_row"
+    assert rel["evidence"]["search_name"] == "Wilhelm Gruneberg"
+    assert rel["evidence"]["category"] == "Family Histories"
+    assert rel["evidence"]["document"] == f"{hashlib.sha1(URL_REGISTER.encode()).hexdigest()}.json"
+
+    # The spouse edge's snippet_text is "" -- exported as "" (a visible
+    # gap, the GEDCOM exporter's empty-TEXT rule), never dropped.
+    spouse = next(r for r in index["relationships"] if r["type"] == "spouse")
+    assert spouse["evidence"]["evidence_text"] == ""
+    # Sorted by (person_a, person_b, ...): the spouse edge (P1, P2) sorts
+    # before the parent-child edge (P1, P3).
+    assert [(r["person_a"], r["person_b"], r["type"]) for r in index["relationships"]] == [
+        ("P1", "P2", "spouse"),
+        ("P1", "P3", "parent-child"),
+    ]
+
+
+def test_marriage_facts_carry_per_field_provenance(tmp_path: Path):
+    _, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT}, snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    index = _read_index(index_path)
+    marriage = next(m for m in index["marriages"] if m["person_a"] == "P1" and m["person_b"] == "P2")
+    year = next(f for f in marriage["facts"] if f["field"] == "marriage_year")
+    assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    assert year["value"] == "1920"
+    assert year["document_url"] == URL_FAMILY
+    assert year["evidence_text"] == "married 1920"
+    place = next(f for f in marriage["facts"] if f["field"] == "marriage_place")
+    assert place["fact_id"] == "marriage/P1/P2/marriage_place"
+    assert place["document_url"] == URL_UNFETCHED
+    assert place["document"] == f"{hashlib.sha1(URL_UNFETCHED.encode()).hexdigest()}.json"
+
+    # The provenance-less marriage records its value but exports honest
+    # nulls, and a field with no value gets no fact object at all.
+    other = next(m for m in index["marriages"] if "P3" in (m["person_a"], m["person_b"]))
+    place_only = other["facts"]
+    assert [f["field"] for f in place_only] == ["marriage_place"]
+    assert place_only[0]["value"] == "Farnwald"
+    assert place_only[0]["document_url"] is None
+    assert place_only[0]["evidence_text"] is None
+    assert place_only[0]["document"] is None
+
+
+def test_document_store_kinds_and_files(tmp_path: Path):
+    summary, index_path, documents_dir = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT, URL_UNCITED_SNIPPET: "never cited"},
+    )
+    index = _read_index(index_path)
+    by_url = {d["url"]: d for d in index["documents"]}
+
+    # Every cited URL (and every fetched URL) has an entry; the uncited
+    # snippet cites nothing and is deliberately not in the store.
+    assert set(by_url) == {URL_FAMILY, URL_REGISTER, URL_UNFETCHED, URL_ABSENT}
+    assert URL_UNCITED_SNIPPET not in by_url
+
+    family = by_url[URL_FAMILY]
+    assert family["kind"] == "document"
+    assert family["document"] == f"{hashlib.sha1(URL_FAMILY.encode()).hexdigest()}.json"
+    assert family["truncated"] is False
+    assert family["stored_chars"] == len(FAMILY_TEXT)
+    assert family["full_chars"] == len(FAMILY_TEXT)
+    payload = _document_payload(documents_dir, family["document"])
+    assert payload["text"] == FAMILY_TEXT  # byte-exact round-trip
+    assert payload["kind"] == "document" and payload["url"] == URL_FAMILY
+
+    snippet = by_url[URL_UNFETCHED]
+    assert snippet["kind"] == "snippet"
+    assert _document_payload(documents_dir, snippet["document"])["text"] == SNIPPET_TEXT
+
+    absent = by_url[URL_ABSENT]
+    assert absent["kind"] == "absent"
+    assert absent["document"] is None
+    assert absent["stored_chars"] is None and absent["full_chars"] is None
+    assert absent["truncated"] is None
+    assert not (documents_dir / f"{hashlib.sha1(URL_ABSENT.encode()).hexdigest()}.json").exists()
+
+    assert summary["documents"] == 3  # family + register + snippet files written
+    assert summary["snippet"] == 1
+    assert summary["absent"] == 1
+    assert summary["truncated"] == 0
+
+    # Every non-absent entry's file exists and sha1-names match its URL.
+    for entry in index["documents"]:
+        if entry["document"] is None:
+            continue
+        path = documents_dir / entry["document"]
+        assert path.exists()
+        assert entry["document"] == f"{hashlib.sha1(entry['url'].encode()).hexdigest()}.json"
+
+
+def test_fetched_text_wins_over_snippet_for_same_url(tmp_path: Path):
+    g = PersonGraph()
+    p = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(
+        p.id, birth_year="1891", fact_sources={"birth_year": FactSource(URL_FAMILY, "b. 1891")}
+    )
+    summary, index_path, documents_dir = _export(
+        g, tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT},
+        snippet_texts={URL_FAMILY: "stale engine snippet"},
+    )
+    entry = _document_payload(documents_dir, f"{hashlib.sha1(URL_FAMILY.encode()).hexdigest()}.json")
+    assert entry["kind"] == "document"
+    assert entry["text"] == FAMILY_TEXT  # fetched full text wins
+    assert summary["snippet"] == 0 and summary["documents"] == 1
+
+
+def test_truncation_is_honest_in_file_and_index(tmp_path: Path):
+    text = "row: Wilhelm Gruneberg b. 1891\n" * 20
+    summary, index_path, documents_dir = _export(
+        _tiny_graph(), tmp_path,
+        document_texts={URL_FAMILY: text}, max_document_chars=40,
+    )
+    index = _read_index(index_path)
+    entry = _document_payload(documents_dir, index["documents"][0]["document"])
+    assert entry["truncated"] is True
+    assert entry["stored_chars"] == 40
+    assert entry["full_chars"] == len(text)
+    assert entry["text"] == text[:40]  # stored text is the prefix
+    index_entry = index["documents"][0]
+    assert index_entry["truncated"] is True
+    assert index_entry["stored_chars"] == 40 and index_entry["full_chars"] == len(text)
+    assert summary["truncated"] == 1 and summary["documents"] == 1
+
+
+def test_zero_cap_stores_whole_documents(tmp_path: Path):
+    text = "row: Wilhelm Gruneberg b. 1891\n" * 20
+    _, index_path, documents_dir = _export(
+        _tiny_graph(), tmp_path, document_texts={URL_FAMILY: text}, max_document_chars=0,
+    )
+    index = _read_index(index_path)
+    assert index["documents"][0]["truncated"] is False
+    assert index["documents"][0]["stored_chars"] == len(text)
+    assert _document_payload(documents_dir, index["documents"][0]["document"])["text"] == text
+
+
+def _tiny_graph() -> PersonGraph:
+    g = PersonGraph()
+    p = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(
+        p.id, birth_year="1891", fact_sources={"birth_year": FactSource(URL_FAMILY, "b. 1891")}
+    )
+    return g
+
+
+def test_every_cited_url_resolves_inside_the_index(tmp_path: Path):
+    _, index_path, documents_dir = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    index = _read_index(index_path)
+    store_urls = {d["url"] for d in index["documents"]}
+    cited: set[str] = set()
+    for person in index["people"]:
+        for fact in person["facts"]:
+            if fact["document_url"] is not None:
+                cited.add(fact["document_url"])
+                if fact["document"] is not None:
+                    assert (documents_dir / fact["document"]).exists()
+    for rel in index["relationships"]:
+        if rel["evidence"]["document_url"] is not None:
+            cited.add(rel["evidence"]["document_url"])
+    for marriage in index["marriages"]:
+        for fact in marriage["facts"]:
+            if fact["document_url"] is not None:
+                cited.add(fact["document_url"])
+    assert cited.issubset(store_urls), "every cited URL must have a documents entry"
+    # ... and every index document reference resolves to a real store file.
+    for entry in index["documents"]:
+        if entry["document"] is not None:
+            assert (documents_dir / entry["document"]).exists()
+    assert index["documents_dir"] == documents_dir.name
+
+
+def test_export_is_byte_deterministic(tmp_path: Path):
+    graph = _build_graph()
+    document_texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    snippet_texts = {URL_UNFETCHED: SNIPPET_TEXT}
+    one, two = tmp_path / "one", tmp_path / "two"
+    export_review(graph, document_texts, snippet_texts, one / "review.json", one / "docs", **SUBJECT)
+    export_review(graph, document_texts, snippet_texts, two / "review.json", two / "docs", **SUBJECT)
+    assert (one / "review.json").read_bytes() == (two / "review.json").read_bytes()
+    assert sorted(p.name for p in (one / "docs").iterdir()) == sorted(p.name for p in (two / "docs").iterdir())
+    for name in (p.name for p in (one / "docs").iterdir()):
+        assert (one / "docs" / name).read_bytes() == (two / "docs" / name).read_bytes()
+
+
+def test_fact_ids_unique_across_people_relationships_and_marriages(tmp_path: Path):
+    _, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    ids = _all_fact_ids(_read_index(index_path))
+    assert len(ids) == len(set(ids)), f"duplicate fact ids: {sorted(ids)}"
+
+
+def test_empty_graph_and_empty_text_stores_produce_a_valid_index(tmp_path: Path):
+    summary, index_path, documents_dir = _export(PersonGraph(), tmp_path)
+    index = _read_index(index_path)
+    assert index["schema_version"] == 1
+    assert index["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
+    assert index["people"] == []
+    assert index["relationships"] == []
+    assert index["marriages"] == []
+    assert index["documents"] == []
+    assert summary == {
+        "documents": 0, "truncated": 0, "snippet": 0, "absent": 0,
+        "people": 0, "relationships": 0, "marriages": 0,
+    }
+    assert list(documents_dir.iterdir()) == []
+
+
+def test_serialized_index_contains_no_cache_path(tmp_path: Path):
+    _, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT}, snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    serialized = index_path.read_text(encoding="utf-8")
+    assert ".odessa_cache" not in serialized
+    # And no absolute paths: the index names the documents dir relatively,
+    # which is what makes a copied output dir a complete session.
+    assert str(tmp_path) not in serialized
+
+
+def test_unwritable_output_dir_raises_loudly(tmp_path: Path):
+    """Q5: a blocked output path surfaces as an exception at the export
+    step -- mkdir(parents=True) fails loudly, like every other exporter;
+    a half-written review is never silently dropped."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where the output dir should be")
+    with pytest.raises(OSError):
+        export_review(
+            _tiny_graph(), {}, {},
+            blocker / "nested" / "review.json", blocker / "docs", **SUBJECT,
+        )
+
+
+def test_config_default_matches_the_exporter_default():
+    from odessa_tool.review_export import DEFAULT_MAX_DOCUMENT_CHARS
+
+    assert CrawlConfig.review_document_max_chars == DEFAULT_MAX_DOCUMENT_CHARS
+
+def test_person_notes_export_as_reviewable_warnings_with_stable_ids(tmp_path: Path):
+    """The INV-03 notes (the crawler's withheld/flagged judgments, the
+    warnings logged during the search) export as stable, verdict-able
+    warning items: `warn/<person id>/<sha1>` keyed on the note text, the
+    cited source document parsed out of the note's own tail when it
+    carries one, document None when it does not -- and the ids are
+    deterministic across exports."""
+    g = PersonGraph()
+    wilhelm = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(
+        wilhelm.id,
+        notes=[
+            f"Not linking X Y as parent of Wilhelm Gruneberg: child already has 2 recorded parents "
+            f"(pattern family_sheet_parent_child_fact, source {URL_FAMILY})",
+            "inferred family grouping: no direct spousal evidence between parents",
+        ],
+    )
+    _export(g, tmp_path, document_texts={URL_FAMILY: "family sheet text"})
+    index = _read_index(tmp_path / "subject_review.json")
+    person = _person(index, wilhelm.id)
+    warnings = person["warnings"]
+    assert len(warnings) == 2
+    cited = next(w for w in warnings if w["text"].startswith("Not linking X Y as parent"))
+    # The cited note resolves its source document; the plain note cites none.
+    assert cited["document_url"] == URL_FAMILY
+    assert cited["document"] is not None
+    assert cited["fact_id"].startswith(f"warn/{wilhelm.id}/")
+    plain = next(w for w in warnings if w["text"].startswith("inferred family grouping"))
+    assert plain["document_url"] is None
+    assert plain["document"] is None
+    # Deterministic: a second export of the same graph yields the same ids.
+    again = tmp_path / "again"
+    again.mkdir()
+    _export(g, again)
+    warnings2 = _person(_read_index(again / "subject_review.json"), wilhelm.id)["warnings"]
+    assert [w["fact_id"] for w in warnings2] == [w["fact_id"] for w in warnings]

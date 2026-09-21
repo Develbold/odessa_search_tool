@@ -183,3 +183,67 @@ def test_pcf_only_birth_data_carries_the_block_snippet_citation(monkeypatch):
     assert georg.birth_year == "12 Jun 1825"
     src = georg.fact_provenance["birth_year"]
     assert src == FactSource(_SHEET_URL, "\n".join(_BLOCK1)[:400])
+
+# ---------------------------------------------------------------------------
+# Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage
+# remark states the year and place must leave both fields' FactSource on
+# graph.recorded_marriages(), citing the document and the block snippet
+# the marriage rows were parsed from (D030: a marriage is a pair of rows,
+# so the block is the honest granularity).
+# ---------------------------------------------------------------------------
+
+_MARRIAGE_SHEET_URL = "https://example.invalid/marriage_sheet.txt"
+
+# Same column geometry as _BLOCK2; the m. remark sits on the husband row,
+# exercising the "wife row first, husband row fallback" rule.
+_MARRIAGE_BLOCK = [
+    "husband:   Brenner        Otto              1902 Sterbweideenstal            m. 1932 in Sterbweideenstal",
+    "wife:      Weber          Anna              1910 Neu Arzis",
+    "children:                 Hans              1930 Sterbweideenstal",
+]
+_MARRIAGE_SHEET = "\n".join(_MARRIAGE_BLOCK)
+
+
+def _run_crawl_marriage(monkeypatch) -> PersonGraph:
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits, state=None
+    ):
+        if (given, surname) == ("Otto", "Brenner"):
+            return [SearchHit(document_url=_MARRIAGE_SHEET_URL, snippet=_MARRIAGE_SHEET)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {_MARRIAGE_SHEET_URL: _MARRIAGE_SHEET}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Brenner",
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    return crawl.run_crawl(config, logging.getLogger("test_crawl_fact_provenance"))
+
+
+def test_marriage_provenance_carries_url_and_block_snippet(monkeypatch):
+    graph = _run_crawl_marriage(monkeypatch)
+    recorded = graph.recorded_marriages()
+    assert len(recorded) == 1, f"expected exactly one recorded marriage, got {recorded}"
+    a_id, b_id, year, place, prov = recorded[0]
+    assert (year, place) == ("1932", "Sterbweideenstal")
+    names = {graph.get_person(pid).display_name() for pid in (a_id, b_id)}
+    assert names == {"Otto Brenner", "Anna Weber"}, f"wrong couple recorded: {names}"
+    # Both fields cite the MarriageFact's own document and the block
+    # snippet it was parsed from -- the same shape as the
+    # parent_child_facts merges.
+    assert prov == {
+        "marriage_year": FactSource(_MARRIAGE_SHEET_URL, "\n".join(_MARRIAGE_BLOCK)[:400]),
+        "marriage_place": FactSource(_MARRIAGE_SHEET_URL, "\n".join(_MARRIAGE_BLOCK)[:400]),
+    }

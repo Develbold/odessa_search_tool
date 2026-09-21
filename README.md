@@ -103,7 +103,8 @@ Key options:
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
-| `--formats` | Any of `gedcom graphml dot png csv` (default: `gedcom graphml csv`) |
+| `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
+| `--review-max-document-chars` | Per-document truncation budget, in characters, for the review documents store (default 200000, chosen by measurement). `0` stores whole documents. See [The review export](#the-review-export) |
 | `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
 | `--cache-dir` | On-disk HTTP response cache directory (default `.odessa_cache`), shared across runs/output dirs |
 | `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it. Also makes the `--max-requests` overshoot worse (see above) |
@@ -111,6 +112,231 @@ Key options:
 
 Output files land in `--output-dir` (default `odessa_results/`), named
 after the starting person, plus a timestamped log file.
+
+### The review export
+
+When `review` is among `--formats` (it is by default), the run also
+writes a self-contained review session into `--output-dir`:
+
+- `<base>_review.json` -- the machine-readable review index. For every
+  person it lists the vital facts that were extracted (birth/death year
+  and place, sex), each with the document URL the value came from and
+  the evidence snippet that matched. For every relationship edge it
+  carries the full Evidence (document URL, matched pattern name, search
+  name, search category, snippet text). For every recorded marriage it
+  carries the year/place provenance. Each reviewable item has a stable
+  **fact id**: person facts are `<person id>/<field>` (e.g.
+  `P3/birth_year`), relationship edges are
+  `rel/<type>/<person a>/<person b>/<12-char digest of url|pattern>`
+  (e.g. `rel/spouse/P1/P4/9a8b7c6d5e4f`), and marriages are
+  `marriage/<person a>/<person b>/<field>` (e.g.
+  `marriage/P1/P4/marriage_year`). The ids are deterministic -- the same
+  input produces the same ids -- so a review tool or replay harness can
+  record a verdict against a fact id and find the same fact again later.
+- `<base>_review_documents/` -- one stdlib-JSON file per document the
+  crawl processed, named `sha1(url).json`. Each file holds the raw
+  response text of the document (`kind: "document"`); for a cited URL
+  that was never fetched as a full document, the search-result snippet
+  the engine actually processed (`kind: "snippet"`); and a cited URL
+  whose text was never held gets only an index entry (`kind: "absent"`,
+  no file) -- the gap is visible, nothing is invented.
+
+The store is deliberately independent of the `.odessa_cache` response
+format: reading a review session needs no cache access and no network. A
+fresh copy of `odessa_results/` **is** a complete review session -- every
+extracted fact, the exact text it was extracted from, and the URL it came
+from.
+
+Each stored document is truncated at `--review-max-document-chars`
+(default 200000 characters; `0` stores whole documents). Truncation is
+honest, never silent: the document file and its index entry carry
+`truncated: true`, `stored_chars`, and the true `full_chars`, so you can
+always see how much of the original document you are looking at.
+
+To skip the review export, pass `--formats gedcom graphml csv` (or
+replace `review` with any other format list).
+
+**Privacy (INV-05).** Review exports contain real family data -- names,
+dates, and places of real people. `odessa_results/` is gitignored and
+must never be committed to git. The tool itself logs only URLs and
+counts, never row text; the committed measurement script
+(`scripts/measure_review_export_cost.py`) uses synthetic data only.
+
+### The review explorer
+
+The review export is a self-contained review session; the review
+explorer is how you read it. Point the tool at an existing export's
+review index:
+
+```
+odessa-tool review-serve odessa_results/GruneWoltdamm_Wilhelm_review.json
+```
+
+and open the URL it prints -- http://127.0.0.1:8765 by default (`--port`
+picks another). The explorer is a single web page served straight out of
+the export:
+
+- **Search people by name.** Every whitespace-separated token must
+  appear in the person's name, in any order, so `Karl Stumpp` finds
+  `Stumpp Karl` -- the same dual-name-order behaviour the tool itself
+  searches with.
+- **Open a person** to see every derived fact -- vital facts,
+  relationships (parents, spouses, children, siblings) and marriages --
+  each with the evidence snippet it was extracted from, its stable fact
+  id, and a link to the exact stored response text it was derived from.
+  Honest gaps stay visible: a fact with no provenance says so, and a
+  cited URL whose text was never held is marked as having no stored text.
+- **Label the warnings** -- every judgment the crawler withheld or
+  flagged during the search (a rejected parent-child edge, a refused
+  merge, an inferred grouping) is listed per person, exactly as it was
+  logged, with its cited source document. Each carries a stable fact id,
+  so you mark it correct (the withholding was right) or incorrect (a
+  false-positive rejection) exactly like a derived fact; the labels land
+  in the same verdict store.
+- **Open a stored document** to read the response text itself, with the
+  fact's evidence snippet highlighted where it really appears -- matched
+  verbatim first, then whitespace-normalized when only spacing differs.
+  Where nothing can be marked the page says so honestly instead of
+  guessing: a truncated store names the real gap ("the store keeps the
+  first N of the full M characters -- this fact's evidence lies beyond
+  the stored text"), anything else reports the snippet as not found.
+  The document's own honesty markers (`kind`, `truncated`,
+  `stored_chars`, `full_chars`) are shown. Parser annotations that are
+  not part of the source text (e.g. a surname-inference marker on a
+  register sex fact) render as a note beside the evidence and are never
+  treated as part of the snippet.
+
+Guarantees, all structural rather than defaults:
+
+- **127.0.0.1 only.** The server binds the loopback and refuses any
+  request whose Host header is not 127.0.0.1 or localhost. There is no
+  option to expose it to other machines -- a review session is nobody
+  else's business.
+- **One write path.** The review index and the documents store are
+  opened read-only and never modified.  The one write path is the
+  verdict sidecar (`<base>_review_verdicts.jsonl`); it is gitignored
+  and append-only.  No other export file -- GEDCOM, CSV, GraphML -- is
+  ever touched.
+- **It never issues a request.** The explorer is stdlib-only and holds no
+  client-network code; the only network activity is it *listening* on
+  127.0.0.1. The page it serves references no external URLs either -- no
+  CDN, no fonts, no images -- so it works with the network cable
+  unplugged.
+- **Fully offline.** Serving needs only the export files: no cache
+  access, no network, no extra dependencies.
+
+A missing, corrupt, or future-schema export fails loudly before the
+server starts (exit 2, naming the file); a taken port fails loudly
+naming the port; Ctrl-C stops it cleanly. As with every command, the
+console shows metadata only -- counts and the bound URL, never names or
+document text.
+
+#### Marking facts
+
+Click **correct** or **incorrect** next to any fact in the table.
+Optionally type a free-text comment in the input field before clicking
+(useful for noting why a fact looks wrong, e.g. "birth year off by a
+decade").  Click **clear** to retract a verdict without losing it from
+the store.
+
+Verdicts are written to a sidecar file named
+`<base>_review_verdicts.jsonl` -- a sibling of the review index in the
+same directory.  For example, if your review index is
+`odessa_results/Kessler_Lydia_review.json`, the store is
+`odessa_results/Kessler_Lydia_review_verdicts.jsonl`.
+
+The store is:
+
+- **Append-only.** Every verdict and every clear lands as a new line;
+  nothing is ever overwritten.  The file doubles as an audit trail.
+- **Gitignored.**  `*_review_verdicts.jsonl` is in `.gitignore`, so the
+  store is never committed -- neither the verdicts themselves nor any
+  free-text comments that might name real people.
+- **Annotation-only.**  Writing a verdict changes only the sidecar.  The
+  review index, the documents store, and every other export file
+  (GEDCOM, CSV, GraphML) are read-only; the graph itself is never
+  modified.
+- **Resumable.**  Stop the server with Ctrl-C and restart it on the same
+  index: every verdict is loaded from the sidecar and shown against its
+  fact immediately.  There is nothing to save or export; the file is the
+  session.
+
+### The review harness
+
+Verdicts become useful feedback the moment they can be measured against
+the engine that produced them.  The review harness replays your verdict
+corpus offline: it re-derives every exported person's facts from the raw
+response text the review export stored, using the *current* extraction
+engine, and reports for each recorded verdict whether that engine still
+derives the exact fact you judged:
+
+```
+odessa-tool review-harness odessa_results/GruneWoltdamm_Wilhelm_review.json
+```
+
+The report starts with one counts line -- how many incorrect verdicts
+are still-wrong, fixed, or unreplayable, whether any previously-correct
+fact is no longer derived, and how many verdicts name a fact id this
+export lacks -- followed by one line per case.  `--json` prints the same
+report as machine-readable JSON instead (schema_version 1), for scripted
+before/after measurement.
+
+The refinement workflow this exists for:
+
+1. Review a run in the explorer: mark facts correct or incorrect, with
+   comments where they help.
+2. Run the harness.  The **still-wrong count is the measure**: every
+   incorrect verdict the engine still reproduces is still in the corpus.
+3. Refine the extraction engine.
+4. Run the harness again.  The count drops as cases flip to `fixed`;
+   `--json` gives you the before/after numbers to compare.
+
+A stored incorrect verdict counts as **fixed** when the current engine
+no longer derives that exact fact from *any* stored document, with *any*
+exported person as the extraction subject -- matching is exact, the same
+identity-key machinery the crawl used (person facts by
+`person_identity_key` + field + value, marriages by the sorted
+identity-key pair + field + value, relationships by type + evidence
+pattern + endpoints, ordered for parent-child).  When the engine now
+derives a *different* value for that field, the case also counts as
+fixed, and the report shows what it derives now (`derived_now`).
+
+The honest statuses:
+
+- **still-wrong** -- the engine still derives the exact fact you marked
+  incorrect; the refinement has not reached this case yet.
+- **fixed** -- the engine no longer derives it (or derives a different
+  value, shown as `derived_now`).
+- **unreplayable** -- no replay could honestly answer: the fact cites a
+  document whose text was never stored, the stored text was truncated
+  before the cited evidence, the verdict records no source at all, or
+  the verdict names a fact this export does not contain.  Never guessed;
+  the reason is printed.
+- **no-longer-derived** (regression flag) -- a fact you marked *correct*
+  that the engine no longer derives anywhere: your own change broke it.
+
+The direction is deliberately conservative: a case stays in the corpus
+until it is provably gone from *every* stored document under *every*
+subject.  And one scope honesty: the harness replays the extraction
+layer only -- it answers "is the fact still *derived* from the stored
+text", never "is it still *linked*" (the sanity and identity layers need
+whole-graph state a per-document replay does not have), so a
+relationship the engine still derives but sanity would reject still
+reports still-wrong.
+
+The cost model: replay work grows with (exported people) x (stored
+documents) -- every exported person is used as an extraction subject
+against every stored document, with results cached per person+document.
+A typical reviewed session replays in seconds, a full village export in
+minutes.  It is fully offline: zero requests -- the network cable can
+stay unplugged.
+
+Privacy: the report goes to stdout and nothing is ever written -- no
+file, no log, no socket.  The human report includes your comments; the
+`--json` report is comment-free; fact ids carry no names, so both forms
+are safe to share.  A broken export (missing, unreadable, corrupt, or
+future-schema index; missing documents store) exits 2 naming the file,
+exactly like review-serve.
 
 ### Watching a run with `--tui`
 
@@ -428,6 +654,10 @@ flowchart TD
     Link --> Loop
 ```
 
+When `review` is among the formats, the export step additionally writes
+the self-contained review index and documents store -- see
+[The review export](#the-review-export) under Usage.
+
 This is inherently noisy. Known limitations:
 
 - **Cross-family attribution errors.** Multi-family compilation documents
@@ -496,6 +726,22 @@ This prints baseline vs matched-row vs block GEDCOM sizes and percentages.
 The measured numbers for the ~46k corpus live in `docs/open_tasks.md`
 section 4; once a real warm-cache run is available, update that section
 with the actual export delta.
+
+To measure the per-document truncation budget of the review documents
+store the same way (offline, synthetic documents only, temp dir only,
+runs the real export at each candidate cap):
+
+```bash
+python scripts/measure_review_export_cost.py          # default 60 documents
+python scripts/measure_review_export_cost.py --documents 8   # quick smoke-check
+```
+
+This prints the documents-store size, truncated-document count, and
+percent of corpus characters retained at each candidate cap, plus the
+recommendation the default `--review-max-document-chars` was chosen from.
+The measured numbers live in `docs/open_tasks.md` section 15; the
+real-corpus re-measure (where the real `.odessa_cache` exists) is an
+operator step recorded there.
 
 ## Package layout
 

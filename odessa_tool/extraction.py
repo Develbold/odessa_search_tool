@@ -530,6 +530,11 @@ class PersonFact:
     # without provenance -- absence is honest, never fabricated.
     document_url: str = ""
     evidence: dict[str, str] = field(default_factory=dict)
+    # Parser-added provenance annotations keyed like ``evidence`` (e.g.
+    # a surname-inference marker for the sex column): display-only
+    # context. Every snippet value in ``evidence`` itself stays a plain
+    # substring of the document text the fact was derived from.
+    evidence_notes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -556,6 +561,12 @@ class MarriageFact:
     spouse_a_birth_place: str | None = None
     spouse_b_birth_year: str | None = None
     spouse_b_birth_place: str | None = None
+    # The block snippet this marriage was parsed from (D030: a marriage is
+    # a pair of rows -- year from one, place possibly from the other -- so
+    # the block, not either row alone, is the honest granularity of the
+    # text that states it). Empty when the layer that built this fact had
+    # no text to attribute -- an honest gap, never a guessed row.
+    evidence_snippet: str = ""
 
 
 @dataclass
@@ -573,6 +584,11 @@ class ParentChildFact:
     document_url: str
     evidence_snippet: str
     child_identity_suffix: str | None = None
+    # A parser-added provenance annotation (e.g. a surname-inference
+    # marker) that is NOT part of the source text: evidence_snippet
+    # stays a plain substring of the document text, the note is exported
+    # and displayed next to it but never matched against the store.
+    evidence_note: str = ""
     # Each side's own birth data, so the crawl can independently check
     # each of parent_name/child_name for a conflict against whatever's
     # already recorded under that name -- self-contained per fact,
@@ -816,6 +832,7 @@ def _family_sheet_candidates(
                             h_name, w_name, m_year, m_place, document_url,
                             spouse_a_birth_year=h_row.birth_year, spouse_a_birth_place=h_row.birth_place,
                             spouse_b_birth_year=w_row.birth_year, spouse_b_birth_place=w_row.birth_place,
+                            evidence_snippet=snippet,
                         ))
 
         if is_husband:

@@ -233,6 +233,12 @@ class PersonGraph:
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
+        # Marriage provenance (R016/R031): per couple, the FactSource of
+        # each marriage field that WON the merge -- recorded exactly when
+        # the call's value is the one that survives, never for a losing
+        # value, and only for fields the winning call actually supplied
+        # provenance for (absent/None = honest gap, never fabricated).
+        self._marriage_provenance: dict[frozenset[str], dict[str, FactSource]] = {}
         # A parent-child-only view, kept separate from self.g (which also
         # holds spouse/sibling edges that don't imply ancestry), so cycle
         # detection can run a plain reachability check on just descent.
@@ -495,13 +501,53 @@ class PersonGraph:
                 person.notes.append(conflict_note)
 
     def record_marriage(
-        self, person_a_id: str, person_b_id: str, year: str | None, place: str | None
+        self, person_a_id: str, person_b_id: str, year: str | None, place: str | None,
+        fact_sources: dict[str, FactSource] | None = None,
     ) -> None:
         if not year and not place:
             return
         key = frozenset({person_a_id, person_b_id})
         existing_year, existing_place = self._marriages.get(key, (None, None))
         self._marriages[key] = (existing_year or year, existing_place or place)
+        # Provenance (R016), mirroring merge_person_attrs' winner-record
+        # rule: recorded exactly when this call's value wins the merge --
+        # here that means the slot was empty, since marriage merging is
+        # first-set only (no date-refinement path). A call whose value
+        # loses never replaces the incumbent's provenance, and a winning
+        # field absent from fact_sources (or None there) records nothing
+        # and overwrites nothing -- the honest-gap case, exported without
+        # a citation rather than a fabricated one.
+        if fact_sources:
+            for field_name, value, existing_value in (
+                ("marriage_year", year, existing_year),
+                ("marriage_place", place, existing_place),
+            ):
+                new_source = fact_sources.get(field_name)
+                if value and not existing_value and new_source is not None:
+                    self._marriage_provenance.setdefault(key, {})[field_name] = new_source
+
+    def recorded_marriages(self) -> list[tuple[str, str, str | None, str | None, dict[str, FactSource]]]:
+        """Every recorded marriage, in a deterministic order, with the
+        provenance of each field a winning call supplied.
+
+        Returns one ``(person_a_id, person_b_id, marriage_year,
+        marriage_place, fact_sources)`` tuple per recorded marriage: the
+        id pair is sorted within itself and the list is sorted, so a
+        downstream export stays byte-deterministic regardless of the
+        order record_marriage happened to be called in. The provenance
+        dict is a copy -- mutating a returned dict must not corrupt the
+        graph. Every recorded marriage is included, whatever the
+        structural-family confidence that produced it: the review
+        session covers all derivations, confident and not.
+        """
+        rows = []
+        for key, (year, place) in self._marriages.items():
+            ids = sorted(key)
+            person_a = ids[0]
+            person_b = ids[1] if len(ids) > 1 else ids[0]
+            rows.append((person_a, person_b, year, place, dict(self._marriage_provenance.get(key, {}))))
+        rows.sort(key=lambda row: (row[0], row[1]))
+        return rows
 
     def would_create_cycle(self, parent_id: str, child_id: str) -> bool:
         """Would a parent_id -> child_id parent-child edge make someone

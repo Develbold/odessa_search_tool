@@ -562,3 +562,152 @@ pair -- one woman or two -- requires `open_problem.md`, a warm
 cache is gitignored and the problem file untracked). The rule above is what
 the tool does mechanically from here on; which branch the recorded pair
 actually falls into stays open until a live run against the warm cache.
+
+## 14. GEDCOM MARR citations (extend `_emit_citations` to MARR once provenance rides FamilyGroup) -- deferred from M003/S01; the review index carries marriage provenance
+
+M003/S01 T01 plumbed marriage provenance end to end -- `MarriageFact`
+carries `evidence_snippet` (the family-sheet block snippet, D030: a
+marriage is a pair of rows, so the block is the honest granularity) and
+`crawl.py` passes `FactSource(document_url, evidence_snippet)` for
+`marriage_year`/`marriage_place` into `PersonGraph.record_marriage`,
+which stores it under merge_person_attrs' winner-record semantics and
+serves it through `recorded_marriages()` -- so the review export (R036)
+and R031's "every derived fact traceable to the exact HTTP response"
+hold for marriages without touching GEDCOM output.
+
+What stays open is the GEDCOM side: R017's citation scope is
+BIRT/DEAT/SEX only (`_emit_citations` is called with
+`person.fact_provenance` in `gedcom_export.py`), and MARR year/place are
+derived facts of the export -- they live in
+`PersonGraph._marriages`/`_marriage_provenance`, keyed by the couple's
+frozenset, while a MARR `SOUR` record would be emitted from a
+`FamilyGroup` in `graph.families()`. The extension point is therefore to
+carry the provenance onto `FamilyGroup` the same way
+`group.marriage_year`/`group.marriage_place` are set from
+`self._marriages[key]` (graph.py, `families()`), then call
+`_emit_citations` from the MARR emit path with the family-level
+provenance. Until that lands, the GEDCOM MARR record has no SOUR lines
+and the provenance is only visible through the review export -- a
+deliberate deferral, not a gap in R036.
+
+## 15. Review documents store: measured truncation budget (R036, D022, M003/S01 T04)
+
+The review export (R036, M003/S01) writes two things under `--output-dir`:
+`<base>_review.json` -- the machine-readable review index (per-fact
+provenance for person vital facts, the full Evidence of every
+relationship edge, and recorded-marriage provenance, each item under a
+stable deterministic fact id) -- and `<base>_review_documents/` -- one
+stdlib-JSON file per document the crawl processed, keyed by `sha1(url)`,
+holding the raw response text (`kind=document`), the snippet the engine
+actually processed for a cited-but-unfetched URL (`kind=snippet`), or an
+index-only entry with no file for a cited URL whose text was never held
+(`kind=absent`). The store is deliberately independent of
+`.odessa_cache` and of cache_store's format: a fresh checkout with zero
+cache access and zero network can serve a complete review session from
+`odessa_results/` alone (proven offline end to end in
+`tests/test_review_export_e2e.py`).
+
+Each stored document is truncated at
+`CrawlConfig.review_document_max_chars` (default 200_000,
+`--review-max-document-chars`; 0 stores whole documents). Truncation is
+honest: the file and its index entry carry `truncated`, `stored_chars`,
+and the true `full_chars`.
+
+**Per-cap cost, measured on a synthetic 60-document corpus**
+(`scripts/measure_review_export_cost.py`; size ladder anchored to the
+committed cache census of sections 5-6 -- smallest ~5 KB, median ~175
+KB, largest 3.3 MB; 35,161,670 corpus chars; the REAL `export_review`
+runs at each cap):
+
+    cap 50000    store  2,500,407 bytes    42 truncated     7.0% retained
+    cap 100000   store  4,431,818 bytes    35 truncated    12.4% retained
+    cap 200000   store  7,640,140 bytes    29 truncated    21.4% retained
+    cap 400000   store 12,702,190 bytes    22 truncated    35.6% retained
+    cap 0        store 35,693,214 bytes     0 truncated   100.0% retained
+
+**200_000 chosen** against the measured table: the smallest candidate
+cap that stores the anchor-corpus median document (174,680 chars)
+whole, so the typical document is reviewed without a truncation gap
+while the 3.3 MB tail is capped (35.7 MB -> 7.6 MB stored, 4.7x
+smaller). The numbers do not argue for 100_000 (the median document
+would be truncated) or for 400_000 (~5 MB more stored bytes for tail
+evidence that beyond 200k chars is mostly repeated register rows). The
+low retained percentages are the heavy size tail dominating the byte
+count, not a loss for typical documents: at 200_000 every document at
+or under 200k chars is stored whole (31 of 60 in the ladder). The
+recommendation is derived from the numbers, not asserted:
+tests/test_measure_review_export_cost.py pins that the script's output
+and `CrawlConfig.review_document_max_chars` stay in sync, so if the
+anchors move, the script, the config default, and
+`tests/test_review_export.py`'s sync pin must move together.
+
+**What remains is the operator step** (the section-8 precedent): where
+the real `.odessa_cache` exists, re-measure on the real corpus -- run a
+warm-cache crawl with the review export, record the actual
+`<base>_review_documents/` size and truncated-document count here, and
+if the real median document is far from the ~175 KB anchor, revisit the
+default via `scripts/measure_review_export_cost.py` (update
+`CrawlConfig.review_document_max_chars` and the sync-pin tests, and
+record the new table in this section). INV-05 applies as everywhere:
+the committed script uses synthetic data only, and real review exports
+live only under the gitignored `odessa_results/`.
+
+## 16. Review store truncation vs cited snippets: close before the next milestone (R036/D-22 follow-up, M003 live UAT)
+
+**Found during the first live-reviewed export (M003 milestone UAT,
+2026-09-21; name-free here -- real data stays in the gitignored
+`odessa_results/`).** Section 15's blind prefix truncation has a cost
+the anchor-corpus ladder did not surface: a cited snippet that sits
+beyond the stored prefix can never be matched against what was stored.
+On the first live-reviewed export, at the default 200_000 cap, **145 of
+566 cited snippets sat beyond the prefix** of three Koblenz registers
+(full texts 601k / 939k / 1,196k chars -- the real corpus's reviewable
+evidence is dominated by documents far larger than section 15's ~175 KB
+median anchor). The explorer showed a flat "snippet not found in stored
+text" line; the harness classified the same cases `unreplayable --
+stored text truncated`.
+
+**Shipped in the same session (2026-09-21):**
+
+- Surname-inference markers moved out of the matched snippet into a
+  display-only `evidence_note` (`registers.py`, `FactSource.note`,
+  `Evidence.note`, exported as `evidence_note`); the substring-vs-store
+  contract is pinned for person facts, relationship edges and marriage
+  facts alike by `_assert_facts_cite_held_text` in
+  `tests/test_review_export_e2e.py` (a register-path e2e test fires the
+  marker end to end).
+- The explorer matches verbatim first, then whitespace-normalized, and
+  on a truncated store names the real gap ("the store keeps the first N
+  of the full M characters -- this fact's evidence lies beyond the
+  stored text") instead of a bare not-found line.
+
+**Mitigation applied (the interim state this section requires closure
+on):** the reviewed export was regenerated with
+`--review-max-document-chars 1500000`. With the on-disk cache replaying
+(32 of 63 lookups served from cache, zero site requests beyond the
+original run's budget), the cost is disk only: the store grew from
+18 stored / 9 truncated to **31 stored / 1 truncated** (one 1.58M-char
+document), the index to ~471 KB / store ~14.8 MB, and all 566 cited
+snippets now match verbatim. Until the root fix lands, running future
+reviewed sessions on this corpus with that flag is the standing
+mitigation.
+
+**Root fix candidate (open, decides the closure):** evidence-windowed
+storage -- instead of (or on top of) a blind prefix, store merged
+windows (+/- N chars) around every position a cited snippet occupies,
+within the same total budget, so the largest registers stay fully
+reviewable without raising the cap. Design points to settle: the
+`truncated`/`stored_chars`/`full_chars` honesty markers keep their
+meaning (a stored text with holes is no longer a prefix);
+`review_harness`/`review_explorer` replay and honest-gap logic; the
+D-22 measured-budget interplay (re-run
+`scripts/measure_review_export_cost.py` with a windowed variant); the
+R-snip substring guard stays green. The cheaper closure alternative:
+keep the flag as standing operator policy for reviewed sessions on this
+corpus and record that choice here.
+
+**Closure directive (operator, 2026-09-21):** closed before the next
+milestone is planned -- either implemented (windowed storage, with the
+guard test extended to cover windowed stores) or the mitigation
+close-out recorded in this section. The section-15 operator step
+(re-measure on the real corpus) is discharged by the numbers above.

@@ -61,13 +61,19 @@ class Person:
 
 @dataclass
 class Evidence:
-    """The source text/location a relationship claim was extracted from."""
+    """The source text/location a relationship claim was extracted from.
+
+    ``note`` carries a parser-added provenance annotation that is NOT
+    part of ``snippet_text`` -- the snippet stays a plain substring of
+    the stored response text, the note is display-only context.
+    """
 
     document_url: str
     search_name: str
     category: str
     snippet_text: str
     pattern_name: str
+    note: str = ""
 
 
 @dataclass
@@ -81,10 +87,16 @@ class FactSource:
     the empty string when the layer that supplied the value had no text
     to attribute -- an honest gap, exported as an empty TEXT line rather
     than a fabricated citation.
+
+    ``note`` carries parser-added provenance annotations that are NOT
+    part of the source text (e.g. a surname-inference marker): it is
+    exported and displayed next to the evidence, but never participates
+    in matching the snippet against the stored document text.
     """
 
     document_url: str
     evidence_text: str
+    note: str = ""
 
 
 @dataclass

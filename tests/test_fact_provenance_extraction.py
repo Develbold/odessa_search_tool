@@ -126,17 +126,19 @@ def test_register_subject_fact_cites_the_row_it_parsed():
     # The register states the subject's birth date and place -- both cite
     # the row's own raw line. It states no sex, so the fact cites none.
     assert magdalene.evidence == {"birth_year": _MAGDALENE_ROW, "birth_place": _MAGDALENE_ROW}
+    assert magdalene.evidence_notes == {}
 
 
 def test_register_parent_sex_fact_cites_the_row_with_the_inference_marker():
     result = _register_facts()
     father = next(f for f in result.person_facts if f.raw_name == "Sterbweiderich Steinmark" and f.sex == "M")
     assert father.document_url == _REG_URL
-    # The row IS the evidence for the column-stated sex, plus the same
-    # inference marker the ParentChildFact carries -- the father cell was
-    # a single word, so the surname was inferred from the family surname.
-    assert father.evidence == {
-        "sex": _MAGDALENE_ROW[:400] + "\n(father's surname inferred from the family surname)"
+    # The row IS the evidence for the column-stated sex -- the bare row,
+    # a plain substring of the stored text (R-snip). The inference marker
+    # the ParentChildFact carries rides separately, display-only.
+    assert father.evidence == {"sex": _MAGDALENE_ROW[:400]}
+    assert father.evidence_notes == {
+        "sex": "(father's surname inferred from the family surname)"
     }
 
 
@@ -145,4 +147,5 @@ def test_register_mother_sex_fact_cites_the_row_without_the_inference_marker():
     mother = next(f for f in result.person_facts if f.raw_name == "Christiana Quellenfeld" and f.sex == "F")
     assert mother.document_url == _REG_URL
     # The mother's surname is stated outright -- no inference, no marker.
+    assert mother.evidence_notes == {}
     assert mother.evidence == {"sex": _MAGDALENE_ROW}

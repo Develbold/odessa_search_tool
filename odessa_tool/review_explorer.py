@@ -1,0 +1,1447 @@
+"""Review explorer (slice 03-02 T01, S03 T02): a stdlib-only localhost
+server that turns an existing review export (S01's ``<base>_review.json``
+plus its documents store) into an addressable read/write surface for a
+reviewer's browser.
+
+The contract is structural, not a matter of defaults:
+
+- Loopback only: ``build_server`` binds ``("127.0.0.1", port)``
+  unconditionally -- the signature has no host parameter at all, so this
+  server can never listen on any other address, and a request whose Host
+  header is not 127.0.0.1/localhost is refused with 403 (a
+  DNS-rebinding guard, checked before any route runs).
+- The review index and documents store remain read-only and are never
+  modified.  The ONLY write path is the verdict sidecar, owned entirely
+  by ``review_verdicts.VerdictStore``; it is a gitignored sibling file
+  next to the index (MEM046).  A full request session that makes no
+  verdict writes changes no byte on disk (pinned by a narrowed
+  directory-snapshot test in the suite).
+- Never issues a request: the module imports no client-network module
+  and opens no outbound connection of any kind (pinned by a source-level
+  test); the only network activity is ``http.server`` listening on
+  127.0.0.1.
+
+Endpoints:
+
+- ``GET /``                     the embedded single-file explorer shell
+                                (``_SHELL_HTML``): vanilla HTML/CSS/JS, no
+                                framework, zero external references of any
+                                kind (no CDN, no fonts, no images, no URL
+                                literals) -- the review session renders with
+                                the network cable unplugged. Every dynamic
+                                value reaches the page through
+                                ``textContent``/``createElement`` -- markup
+                                is never built from data: the stored document
+                                text is real site data, not trusted markup,
+                                and XSS is the one injection surface this
+                                page has; it stays closed.
+- ``GET /api/session``          schema_version, subject, counts
+- ``GET /api/people``           compact person list sorted by id, with an
+                                optional ``?q=`` name filter carrying the
+                                cache CLI's token semantics (every
+                                whitespace-separated token
+                                casefold-contained, order-insensitive)
+- ``GET /api/people/<id>``      the index's person entry plus ``family``
+                                (parents / children / spouses / siblings,
+                                every edge carrying its stable fact_id,
+                                confidence and evidence provenance) plus
+                                the person's marriages with their facts
+                                and the other spouse
+- ``GET /api/documents/<name>`` one stored response text, served only when
+                                the name is a documents-store filename
+                                (40 lowercase hex chars + ``.json``) that
+                                exists inside the export's documents dir
+                                -- the traversal guard; ``kind=absent``
+                                entries have no file by design and 404
+                                honestly
+- ``GET /api/verdicts``         resolved (non-cleared) verdicts as a JSON
+                                object keyed by fact_id
+- ``POST /api/verdicts``        body ``{fact_id, verdict, comment,
+                                person_id, fact_kind}``; validates and
+                                appends via ``VerdictStore``; answers the
+                                stored record with status 200
+- ``DELETE /api/verdicts/<id>`` appends a cleared tombstone for the
+                                fact_id; answers ``{"fact_id": ...,
+                                "verdict": null}``
+
+Unknown ids and unknown routes answer 404 with an honest JSON error
+body; every response carries ``application/json; charset=utf-8``,
+``X-Content-Type-Options: nosniff`` and ``Cache-Control: no-store``. The
+stderr access log stays BaseHTTPRequestHandler's own (method, path,
+status -- metadata only, INV-05: no names, no document text ever reach
+the console; the HTTP surface intentionally carries the full review
+session to the loopback browser, which is the workbench's purpose).
+
+Data flows one way: review_export.py wrote the session; this module reads
+it and hands it to the browser. S03's verdict UI and S04's replay harness
+key on the fact_ids these payloads already carry.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from . import review_verdicts
+
+#: A documents-store filename: sha1(url).hexdigest() + ".json". This is
+#: the only shape the /api/documents/ route ever hands to the filesystem
+#: (the traversal guard: an unvalidated name never reaches the disk).
+_DOCUMENT_NAME_RE = re.compile(r"^[0-9a-f]{40}\.json$")
+
+#: Host header values the local browser may present. Anything else --
+#: another name, a suffix lookalike, an IPv6 loopback the server is not
+#: even bound to -- is refused with 403.
+_ALLOWED_HOST_NAMES = frozenset({"127.0.0.1", "localhost"})
+
+_PARENT_CHILD = "parent-child"
+#: A schema_version 1 index holds exactly these relationship types (the
+#: exporter writes what PersonGraph.relationships() holds); anything else
+#: is a loud load error, never a guessed bucket.
+_SYMMETRIC_BUCKETS = {"spouse": "spouses", "sibling": "siblings"}
+_FAMILY_BUCKETS = ("parents", "children", "spouses", "siblings")
+
+_ERROR_ECHO_LIMIT = 120
+_BODY_CAP = 65536  # 64 KiB -- cap for POST request bodies
+
+
+def _echo(text: str, limit: int = _ERROR_ECHO_LIMIT) -> str:
+    """The offending token for an honest error body, length-capped so a
+    junk path cannot flood an error message."""
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+class ReviewSession:
+    """In-memory view of one review export: the parsed index plus the
+    lookups the API needs (people by id, family adjacency, marriages by
+    sorted person pair, document entries by store filename).
+
+    Built once per server by :func:`build_server`; read-only afterwards
+    and safe to share across the server's handler threads.
+    """
+
+    def __init__(self, index: dict, index_path: Path, documents_dir: Path) -> None:
+        self.index = index
+        self.index_path = index_path
+        self.documents_dir = documents_dir
+        self.schema_version = index["schema_version"]
+        self.subject = index["subject"]
+        self.people = index["people"]
+        self.relationships = index["relationships"]
+        self.marriages = index["marriages"]
+        self.documents = index["documents"]
+        self.people_by_id: dict[str, dict] = {
+            person["id"]: person for person in self.people
+        }
+        self.documents_by_filename: dict[str, dict] = {
+            entry["document"]: entry
+            for entry in self.documents
+            if entry.get("document")
+        }
+        # kind=absent entries hold no filename (document is None): their
+        # store filename is still derivable -- sha1 of the cited url -- so
+        # a hand-visited document link can 404 with the honest reason.
+        self.absent_filenames: set[str] = {
+            f"{hashlib.sha1(entry['url'].encode('utf-8')).hexdigest()}.json"
+            for entry in self.documents
+            if entry.get("kind") == "absent" and entry.get("url")
+        }
+        self.marriages_by_pair: dict[tuple[str, str], dict] = {}
+        for marriage in self.marriages:
+            pair = tuple(sorted((marriage["person_a"], marriage["person_b"])))
+            self.marriages_by_pair.setdefault(pair, marriage)
+        self._adjacency = self._build_adjacency()
+        self.valid_fact_ids: frozenset[str] = self._collect_fact_ids()
+        self.verdicts: review_verdicts.VerdictStore | None = None
+
+    @classmethod
+    def load(cls, index_path: Path | str) -> "ReviewSession":
+        """Load and validate one review index -- loudly, before any bind.
+
+        A missing or unreadable file raises OSError naming the file; a
+        corrupt or future-schema index raises ValueError naming the file.
+        Both happen in ``load``, so a broken export can never produce a
+        half-serving server.
+        """
+        index_path = Path(index_path)
+        raw = index_path.read_text(encoding="utf-8")  # missing file: loud OSError
+        try:
+            index = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{index_path}: corrupt review index JSON ({exc})") from exc
+        if not isinstance(index, dict):
+            raise ValueError(f"{index_path}: review index is not a JSON object")
+        version = index.get("schema_version")
+        if version != 1:
+            raise ValueError(
+                f"{index_path}: unsupported schema_version {version!r} -- this explorer "
+                "serves schema_version 1 review exports only (regenerate the export)"
+            )
+        documents_dir_name = index.get("documents_dir")
+        if (
+            not isinstance(documents_dir_name, str)
+            or not documents_dir_name
+            or documents_dir_name in (".", "..")
+            or Path(documents_dir_name).name != documents_dir_name
+        ):
+            raise ValueError(
+                f"{index_path}: the index does not name its documents dir as a bare "
+                f"sibling directory name (got {documents_dir_name!r})"
+            )
+        if not isinstance(index.get("subject"), dict):
+            raise ValueError(f"{index_path}: the index 'subject' is not an object")
+        for key in ("people", "relationships", "marriages", "documents"):
+            if not isinstance(index.get(key), list):
+                raise ValueError(f"{index_path}: the index '{key}' is not a list")
+        for person in index["people"]:
+            if not isinstance(person, dict) or not isinstance(person.get("id"), str):
+                raise ValueError(f"{index_path}: a person entry lacks a string 'id'")
+        for rel in index["relationships"]:
+            if not isinstance(rel, dict) or not all(
+                isinstance(rel.get(key), str) for key in ("type", "person_a", "person_b")
+            ):
+                raise ValueError(
+                    f"{index_path}: a relationship entry lacks 'type'/'person_a'/'person_b'"
+                )
+        for marriage in index["marriages"]:
+            if not isinstance(marriage, dict) or not all(
+                isinstance(marriage.get(key), str) for key in ("person_a", "person_b")
+            ):
+                raise ValueError(
+                    f"{index_path}: a marriage entry lacks 'person_a'/'person_b'"
+                )
+        session = cls(index, index_path, index_path.parent / documents_dir_name)
+        session.verdicts = review_verdicts.VerdictStore.for_index(index_path)
+        return session
+
+    # -- lookups ------------------------------------------------------
+
+    def _build_adjacency(self) -> dict[str, dict[str, list[dict]]]:
+        """Per-person family buckets built from the index's relationships.
+
+        A parent-child edge is directional (person_a is the parent,
+        person_b the child); spouse and sibling edges are symmetric. The
+        direction rule is the one thing a family view must not get wrong,
+        so it is pinned by a dedicated test.
+        """
+        adjacency = {
+            person_id: {bucket: [] for bucket in _FAMILY_BUCKETS}
+            for person_id in self.people_by_id
+        }
+        for rel in self.relationships:
+            rel_type = rel["type"]
+            a_id, b_id = rel["person_a"], rel["person_b"]
+            for endpoint in (a_id, b_id):
+                if endpoint not in adjacency:
+                    raise ValueError(
+                        f"{self.index_path}: relationship {rel.get('fact_id')!r} references "
+                        f"person {endpoint!r}, who the index does not list"
+                    )
+            edge_from_a = self._family_edge(rel, b_id, rel.get("person_b_name"))
+            edge_from_b = self._family_edge(rel, a_id, rel.get("person_a_name"))
+            if rel_type == _PARENT_CHILD:
+                adjacency[a_id]["children"].append(edge_from_a)
+                adjacency[b_id]["parents"].append(edge_from_b)
+            elif rel_type in _SYMMETRIC_BUCKETS:
+                bucket = _SYMMETRIC_BUCKETS[rel_type]
+                adjacency[a_id][bucket].append(edge_from_a)
+                adjacency[b_id][bucket].append(edge_from_b)
+            else:
+                raise ValueError(
+                    f"{self.index_path}: relationship {rel.get('fact_id')!r} has unsupported "
+                    f"type {rel_type!r} -- a schema_version 1 index holds only parent-child, "
+                    "spouse and sibling edges"
+                )
+        return adjacency
+
+    def _collect_fact_ids(self) -> frozenset[str]:
+        """All valid fact_ids in this session: person facts, relationship
+        facts, marriage facts, and the INV-03 warning items (the crawler's
+        withheld/flagged judgments).  The POST route rejects unknown ids."""
+        ids: set[str] = set()
+        for person in self.people:
+            for fact in (person.get("facts") or []):
+                fid = fact.get("fact_id")
+                if fid:
+                    ids.add(fid)
+            for warning in (person.get("warnings") or []):
+                fid = warning.get("fact_id")
+                if fid:
+                    ids.add(fid)
+        for rel in self.relationships:
+            fid = rel.get("fact_id")
+            if fid:
+                ids.add(fid)
+        for marriage in self.marriages:
+            for fact in (marriage.get("facts") or []):
+                fid = fact.get("fact_id")
+                if fid:
+                    ids.add(fid)
+        return frozenset(ids)
+
+    @staticmethod
+    def _family_edge(rel: dict, person_id: str, person_name: str | None) -> dict:
+        """One directed family edge pointing at ``person_id``, carrying the
+        stable fact_id and provenance S03's verdicts Siedkamp key on."""
+        evidence = rel.get("evidence") or {}
+        return {
+            "id": person_id,
+            "name": person_name,
+            "type": rel.get("type"),
+            "fact_id": rel.get("fact_id"),
+            "confidence": rel.get("confidence"),
+            "evidence": {
+                "document_url": evidence.get("document_url"),
+                "evidence_text": evidence.get("evidence_text"),
+                "pattern_name": evidence.get("pattern_name"),
+                "document": evidence.get("document"),
+            },
+        }
+
+    # -- endpoint payloads --------------------------------------------
+
+    def session_payload(self) -> dict:
+        by_kind: dict[str, int] = {}
+        truncated = 0
+        for entry in self.documents:
+            kind = str(entry.get("kind"))
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+            if entry.get("truncated"):
+                truncated += 1
+        counts = {"document": 0, "snippet": 0, "absent": 0}
+        counts.update(by_kind)
+        counts["truncated"] = truncated
+        return {
+            "schema_version": self.schema_version,
+            "subject": self.subject,
+            "counts": {
+                "people": len(self.people),
+                "relationships": len(self.relationships),
+                "marriages": len(self.marriages),
+                "documents": counts,
+            },
+        }
+
+    def people_payload(self, q: str | None) -> list[dict]:
+        """The compact person list, sorted by id (the index's own order).
+
+        ``q`` filters with the cache CLI's name semantics: every
+        whitespace-separated token must appear casefold-contained,
+        order-insensitively, in the person's names (display name plus
+        every given name and surname variant the index holds, so a
+        variant spelling finds the person too).
+        """
+        tokens = (q or "").split()
+        payload = []
+        for person in sorted(self.people, key=lambda p: p["id"]):
+            if tokens and not self._name_query_matches(person, tokens):
+                continue
+            payload.append({
+                "id": person["id"],
+                "name": self._person_name(person),
+                "generation": person.get("generation"),
+                "depth_discovered": person.get("depth_discovered"),
+                "fact_count": len(person.get("facts") or []),
+                "note_count": len(person.get("notes") or []),
+            })
+        return payload
+
+    @staticmethod
+    def _person_name(person: dict) -> str:
+        return (
+            f"{person.get('primary_given') or ''} {person.get('primary_surname') or ''}"
+        ).strip()
+
+    @classmethod
+    def _name_query_matches(cls, person: dict, tokens: list[str]) -> bool:
+        parts = [
+            cls._person_name(person),
+            *(person.get("given_names") or []),
+            *(person.get("surnames") or []),
+        ]
+        haystack = " ".join(part for part in parts if part).casefold()
+        return all(token.casefold() in haystack for token in tokens)
+
+    def person_payload(self, person_id: str) -> dict:
+        """The index's own person entry, plus family adjacency and the
+        marriages involving the person. Unknown ids never reach here (the
+        handler 404s them)."""
+        entry = json.loads(json.dumps(self.people_by_id[person_id]))
+        entry["family"] = json.loads(json.dumps(self._adjacency[person_id]))
+        entry["marriages"] = [
+            json.loads(json.dumps(self._marriage_view(marriage, person_id)))
+            for marriage in self.marriages
+            if person_id in (marriage.get("person_a"), marriage.get("person_b"))
+        ]
+        return entry
+
+    @staticmethod
+    def _marriage_view(marriage: dict, person_id: str) -> dict:
+        a_id = marriage.get("person_a")
+        if person_id == a_id:
+            other_id, other_name = marriage.get("person_b"), marriage.get("person_b_name")
+        else:
+            other_id, other_name = a_id, marriage.get("person_a_name")
+        return {
+            "other_spouse": {"id": other_id, "name": other_name},
+            "facts": marriage.get("facts") or [],
+        }
+
+    def document_read(self, name: str) -> tuple[int, str | None, bytes]:
+        """(status, error_message, body) for GET /api/documents/<name>.
+
+        The name must be a documents-store filename and must resolve
+        inside the export's documents dir; anything else is an honest
+        404. An index entry of kind=absent has no file by design and 404s
+        with the reason spelled out.
+        """
+        if not _DOCUMENT_NAME_RE.fullmatch(name):
+            return 404, (
+                f"no documents-store file named {_echo(name)!r} -- documents-store "
+                "filenames are 40 lowercase hex chars plus '.json' (sha1 of the url)"
+            ), b""
+        path = self.documents_dir / name
+        if path.resolve().parent != self.documents_dir.resolve():
+            return 404, (
+                f"refusing to serve {_echo(name)!r}: outside this export's documents dir"
+            ), b""
+        try:
+            return 200, None, path.read_bytes()
+        except FileNotFoundError:
+            if name in self.documents_by_filename:
+                return 404, (
+                    f"the export is incomplete: the index names document {name} but its "
+                    "file is missing from the documents dir"
+                ), b""
+            if name in self.absent_filenames:
+                return 404, (
+                    "this document is cited by the index but held no stored text "
+                    "(kind=absent: the export deliberately wrote no file for it)"
+                ), b""
+            return 404, f"no documents-store file named {name} in this export", b""
+        except OSError as exc:
+            return 500, f"cannot read the document file {name}: {exc}", b""
+
+
+class ReviewRequestHandler(BaseHTTPRequestHandler):
+    """GET-only JSON API over the ReviewSession attached to the server as
+    ``server.session`` by :func:`build_server`."""
+
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def session(self) -> ReviewSession:
+        return self.server.session
+
+    # -- dispatch ------------------------------------------------------
+
+    def do_GET(self) -> None:
+        try:
+            self._route_get()
+        except OSError:
+            pass  # the browser connection died mid-response; nothing to answer
+        except Exception:
+            self.log_error("internal error serving %r", self.requestline[:200])
+            try:
+                self._send_json_error(500, "internal error while serving this request")
+            except OSError:
+                pass
+
+    def _method_not_allowed(self) -> None:
+        if not self._host_allowed():
+            self._send_forbidden()
+            return
+        self._send_json_error(
+            405,
+            f"method {self.command!r} is not allowed on this route",
+        )
+
+    do_PUT = do_PATCH = do_OPTIONS = do_HEAD = _method_not_allowed
+
+    def do_POST(self) -> None:
+        try:
+            parsed = urlsplit(self.path)
+            segments = [unquote(part) for part in parsed.path.split("/")]
+            if segments == ["", "api", "verdicts"]:
+                self._handle_post_verdicts()
+                return
+            self._method_not_allowed()
+        except OSError:
+            pass
+        except Exception:
+            self.log_error("internal error serving %r", self.requestline[:200])
+            try:
+                self._send_json_error(500, "internal error while serving this request")
+            except OSError:
+                pass
+
+    def do_DELETE(self) -> None:
+        try:
+            parsed = urlsplit(self.path)
+            segments = [unquote(part) for part in parsed.path.split("/")]
+            if len(segments) == 4 and segments[1] == "api" and segments[2] == "verdicts":
+                self._handle_delete_verdict(segments[3])
+                return
+            self._method_not_allowed()
+        except OSError:
+            pass
+        except Exception:
+            self.log_error("internal error serving %r", self.requestline[:200])
+            try:
+                self._send_json_error(500, "internal error while serving this request")
+            except OSError:
+                pass
+
+    def __getattr__(self, name):
+        # Any verb without an explicit do_* alias (do_TRACE, do_BREW, ...)
+        # resolves here: every non-GET method is 405 with the honest JSON
+        # error body, never http.server's default 501 with an HTML page.
+        if name.startswith("do_"):
+            return self._method_not_allowed
+        raise AttributeError(name)
+
+    def send_error(self, code, message=None, explain=None) -> None:
+        """Failure paths http.server raises on its own (bad request line,
+        unsupported version, ...) answer as honest JSON too, never the
+        default HTML error page."""
+        self._send_json(
+            {"error": message or f"request failed with status {code}", "status": code},
+            code,
+        )
+
+    # -- routing ------------------------------------------------------
+
+    def _host_allowed(self) -> bool:
+        host_header = (self.headers.get("Host") or "").strip().casefold()
+        if not host_header:
+            return False
+        if ":" in host_header and not host_header.endswith("]"):
+            host_name = host_header.rsplit(":", 1)[0]
+        else:
+            host_name = host_header
+        return host_name in _ALLOWED_HOST_NAMES
+
+    def _route_get(self) -> None:
+        if not self._host_allowed():
+            self._send_forbidden()
+            return
+        parsed = urlsplit(self.path)
+        segments = [unquote(part) for part in parsed.path.split("/")]
+        if segments == ["", ""]:
+            self._send_bytes(_SHELL_HTML.encode("utf-8"), 200, "text/html; charset=utf-8")
+            return
+        if segments == ["", "api", "session"]:
+            self._send_json(self.session.session_payload())
+            return
+        if segments == ["", "api", "people"]:
+            query = parse_qs(parsed.query)
+            self._send_json(self.session.people_payload((query.get("q") or [""])[0]))
+            return
+        if len(segments) == 4 and segments[1] == "api" and segments[2] == "people":
+            person_id = segments[3]
+            if person_id in self.session.people_by_id:
+                self._send_json(self.session.person_payload(person_id))
+            else:
+                self._send_json_error(
+                    404,
+                    f"no person with id {_echo(person_id)!r} in this review session",
+                )
+            return
+        if len(segments) == 4 and segments[1] == "api" and segments[2] == "documents":
+            status, message, body = self.session.document_read(segments[3])
+            if status == 200:
+                self._send_bytes(body, 200, "application/json; charset=utf-8")
+            else:
+                self._send_json_error(status, message or "request failed")
+            return
+        if segments == ["", "api", "verdicts"]:
+            self._send_json(self.session.verdicts.resolved())
+            return
+        self._send_json_error(
+            404,
+            f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
+            "explorer shell), /api/session, /api/people, /api/people/<id>, "
+            "/api/documents/<name>, /api/verdicts",
+        )
+
+    # -- responses ------------------------------------------------------
+
+    def _send_forbidden(self) -> None:
+        self._send_json_error(
+            403,
+            "forbidden: Host header is not 127.0.0.1 or localhost -- this explorer "
+            "serves the loopback only (DNS-rebinding guard)",
+        )
+
+    # -- write-path guards (POST/DELETE only) --------------------------
+
+    def _same_origin_allowed(self) -> bool:
+        """Return False when Origin or Referer is present but its host is
+        not 127.0.0.1/localhost.  Absent headers are allowed (a plain
+        fetch from the shell may omit Origin on same-origin requests)."""
+        for header_name in ("Origin", "Referer"):
+            value = (self.headers.get(header_name) or "").strip()
+            if not value:
+                continue
+            netloc = urlsplit(value).netloc
+            if not netloc:
+                return False
+            host_name = (
+                netloc.rsplit(":", 1)[0]
+                if ":" in netloc and not netloc.endswith("]")
+                else netloc
+            )
+            if host_name.casefold() not in _ALLOWED_HOST_NAMES:
+                return False
+        return True
+
+    def _check_write_guards(self) -> bool:
+        """Run host + same-origin guards; send the error and return False
+        if either fails."""
+        if not self._host_allowed():
+            self._send_forbidden()
+            return False
+        if not self._same_origin_allowed():
+            self._send_json_error(
+                403,
+                "forbidden: Origin/Referer host is not 127.0.0.1 or localhost "
+                "(same-origin guard -- a cross-origin page cannot write verdicts)",
+            )
+            return False
+        return True
+
+    def _read_json_body(self) -> tuple[bool, dict | None]:
+        """Read + parse the POST body; on any error send the response and
+        return (False, None).  On success return (True, parsed_dict)."""
+        ct = (self.headers.get("Content-Type") or "").strip().casefold()
+        if not (ct == "application/json" or ct.startswith("application/json;")):
+            self._send_json_error(415, "Content-Type must be application/json")
+            return False, None
+        length_str = (self.headers.get("Content-Length") or "").strip()
+        if not length_str:
+            self._send_json_error(400, "Content-Length is required for write requests")
+            return False, None
+        try:
+            length = int(length_str)
+        except ValueError:
+            self._send_json_error(400, "Content-Length is not a valid integer")
+            return False, None
+        if length < 0 or length > _BODY_CAP:
+            self._send_json_error(
+                413,
+                f"request body too large ({length} bytes; cap is {_BODY_CAP})",
+            )
+            return False, None
+        raw = self.rfile.read(length)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            self._send_json_error(400, f"request body is not valid JSON ({_echo(str(exc))})")
+            return False, None
+        if not isinstance(body, dict):
+            self._send_json_error(400, "request body must be a JSON object")
+            return False, None
+        return True, body
+
+    def _handle_post_verdicts(self) -> None:
+        if not self._check_write_guards():
+            return
+        ok, body = self._read_json_body()
+        if not ok:
+            return
+        fact_id = body.get("fact_id", "")
+        if not fact_id or not isinstance(fact_id, str):
+            self._send_json_error(400, "fact_id is required and must be a non-empty string")
+            return
+        if fact_id not in self.session.valid_fact_ids:
+            self._send_json_error(
+                400,
+                f"unknown fact_id {_echo(fact_id)!r} -- not a fact in this review session",
+            )
+            return
+        verdict = body.get("verdict", "")
+        comment = body.get("comment", "")
+        person_id = body.get("person_id", "")
+        fact_kind = body.get("fact_kind", "")
+        if not isinstance(comment, str):
+            comment = ""
+        if not isinstance(person_id, str):
+            person_id = ""
+        if not isinstance(fact_kind, str):
+            fact_kind = ""
+        try:
+            record = self.session.verdicts.record(
+                fact_id=fact_id, verdict=verdict, comment=comment,
+                person_id=person_id, fact_kind=fact_kind,
+            )
+        except ValueError as exc:
+            self._send_json_error(400, str(exc))
+            return
+        self._send_json(record)
+
+    def _handle_delete_verdict(self, fact_id: str) -> None:
+        if not self._check_write_guards():
+            return
+        if not fact_id or fact_id not in self.session.valid_fact_ids:
+            self._send_json_error(
+                400,
+                f"unknown fact_id {_echo(fact_id)!r} -- not a fact in this review session",
+            )
+            return
+        existing = self.session.verdicts.resolved().get(fact_id, {})
+        self.session.verdicts.clear(
+            fact_id=fact_id,
+            person_id=existing.get("person_id", ""),
+            fact_kind=existing.get("fact_kind", ""),
+        )
+        self._send_json({"fact_id": fact_id, "verdict": None})
+
+    def _send_json(self, payload, status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(body, status, "application/json; charset=utf-8")
+
+    def _send_json_error(self, status: int, message: str) -> None:
+        self._send_json({"error": message, "status": status}, status)
+
+    def _send_bytes(self, body: bytes, status: int, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        if status != 200:
+            self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if getattr(self, "command", None) != "HEAD":
+            self.wfile.write(body)
+
+
+def build_server(index_path: Path | str, port: int) -> ThreadingHTTPServer:
+    """Build the explorer's server for one review export.
+
+    The session is loaded and validated BEFORE the bind, so a missing,
+    corrupt or future-schema index fails loudly without ever opening a
+    port. The bind address is ``("127.0.0.1", port)`` unconditionally --
+    there is deliberately no host parameter in this signature; a taken
+    port raises a loud OSError naming the port.
+
+    The returned ThreadingHTTPServer has not started serving yet; the
+    caller runs ``serve_forever`` (the CLI) or drives it in a thread
+    (tests). The session rides on the server instance, so the handler
+    class itself stays free of global state.
+    """
+    session = ReviewSession.load(Path(index_path))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), ReviewRequestHandler)
+    except OSError as exc:
+        raise OSError(
+            f"cannot bind the review explorer to 127.0.0.1:{port} -- the port is "
+            f"taken or unavailable ({exc})"
+        ) from exc
+    server.session = session
+    return server
+
+
+# -- operator entry point (T03) -----------------------------------------
+
+
+def register(subparsers: argparse._SubParsersAction) -> None:
+    """Add the ``review-serve`` parser to the CLI, the exact cache_cli
+    pattern (set_defaults(command=...), dispatched in cli.main before any
+    crawl-argument validation). The arguments are deliberately minimal:
+    the export path and a port. No host argument exists -- loopback-only
+    is structural, not a default (see :func:`build_server`)."""
+    parser = subparsers.add_parser(
+        "review-serve",
+        help="Serve the review explorer for an existing review export",
+        description="Serve a read-only, offline explorer for an existing review export "
+                    "(a <base>_review.json index plus its documents store, written by a "
+                    "run with 'review' among --formats). Binds 127.0.0.1 only -- there is "
+                    "no host override -- serves GET only, never issues a request and "
+                    "never writes a file",
+    )
+    parser.set_defaults(command="review-serve")
+    parser.add_argument(
+        "index", type=Path,
+        help="Path to a <base>_review.json review index (its documents store is resolved "
+             "as the sibling directory the index names)",
+    )
+    parser.add_argument(
+        "--port", type=int, default=8765,
+        help="Port to serve on, at 127.0.0.1 only (default 8765)",
+    )
+
+
+def serve(args: argparse.Namespace) -> int:
+    """Run ``review-serve``: load the export, bind, serve until Ctrl-C.
+
+    Deliberately thin over :func:`build_server`, which loads and validates
+    the session BEFORE the bind: a missing, corrupt or future-schema index
+    fails here with exit 2 naming the file -- never a half-serving server
+    -- and a taken port fails loudly naming the port. Ctrl-C is a clean
+    exit 0. Like the cache commands, this path never needs
+    --given/--surname/--contact, never creates odessa_results, and never
+    touches the network or the crawl; the startup lines are metadata only
+    (counts and the bound URL -- no names, no document text, INV-05).
+    """
+    try:
+        server = build_server(args.index, args.port)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    port = server.server_address[1]
+    counts = server.session.session_payload()["counts"]
+    documents = counts["documents"]
+    verdict_count = len(server.session.verdicts.resolved())
+    print(f"serving review explorer at http://127.0.0.1:{port} (Ctrl-C to stop)")
+    print(
+        f"  {counts['people']} people, {counts['relationships']} relationships, "
+        f"{counts['marriages']} marriages; documents: {documents['document']} stored, "
+        f"{documents['snippet']} snippet, {documents['absent']} cited without text, "
+        f"{documents['truncated']} truncated; {verdict_count} verdicts loaded"
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+#: The embedded single-file explorer shell (T02): one HTML page with
+#: inline CSS and vanilla JS, served at ``GET /`` as the only static
+#: route. Self-contained like the export itself -- zero external
+#: references of any kind (no CDN, no fonts, no images, no URL literals:
+#: the review session renders with the network cable unplugged), no
+#: framework, and every dynamic value reaches the page through
+#: ``textContent``/``createElement`` -- markup is never built from data
+#: (the stored document text is real site data, not trusted markup; XSS
+#: is the one injection surface this page has, and it stays closed).
+_SHELL_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Odessa review explorer</title>
+<style>
+* { box-sizing: border-box; }
+html { height: 100%; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #f4f1ea; color: #22261f; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+header { flex: 0 0 auto; background: #2f3b2f; color: #f4f1ea; padding: 0.6rem 1rem; }
+header h1 { margin: 0 0 0.2rem; font-size: 1.05rem; }
+#session-line { margin: 0; font-size: 0.85rem; opacity: 0.9; }
+/* App frame: the workbench fills the window at any size -- the layout
+   row gets exactly the space under the header, each pane is its own
+   scroll region, and the stored-text view opens beside the facts, not
+   below them. Window resizes reflow the whole frame. */
+#layout { display: flex; flex: 1 1 auto; min-height: 0; gap: 1rem; padding: 1rem; }
+#people-pane { flex: 0 0 300px; max-width: 100%; background: #fff; border: 1px solid #d8d2c4; border-radius: 6px; padding: 0.6rem; display: flex; flex-direction: column; overflow: hidden; }
+#detail-pane { flex: 1 1 auto; min-width: 320px; display: flex; gap: 1rem; align-items: stretch; min-height: 0; }
+#person-view { background: #fff; border: 1px solid #d8d2c4; border-radius: 6px; padding: 0.8rem; flex: 1 1 auto; min-width: 0; overflow-y: auto; }
+label[for=search] { font-size: 0.8rem; color: #6b6353; }
+#search { width: 100%; margin-top: 0.2rem; padding: 0.4rem; font-size: 0.95rem; border: 1px solid #b9b29f; border-radius: 4px; }
+#people-count { margin: 0.4rem 0 0.2rem; }
+#people-list { list-style: none; margin: 0; padding: 0; flex: 1 1 auto; overflow-y: auto; }
+#people-list li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; }
+#people-list li button:hover { background: #ece6d8; }
+#people-list li.selected button { background: #2f3b2f; color: #f4f1ea; }
+.hint { color: #77705f; font-style: italic; font-size: 0.85rem; }
+.missing { color: #8a3b2e; font-size: 0.85rem; }
+.fact-id { font-family: ui-monospace, monospace; font-size: 0.75rem; color: #6b6353; }
+table { border-collapse: collapse; width: 100%; margin: 0.3rem 0 0.9rem; background: #fff; }
+th, td { border: 1px solid #d8d2c4; padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; font-size: 0.87rem; }
+th { background: #ece6d8; }
+td code { font-family: ui-monospace, monospace; font-size: 0.82rem; }
+button.doc-btn { font: inherit; font-size: 0.82rem; cursor: pointer; background: #e7eede; border: 1px solid #9fae91; border-radius: 4px; padding: 0.1rem 0.45rem; }
+button.doc-btn:hover { background: #d5e0c6; }
+button.person-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
+.note { color: #7a6a3a; font-size: 0.82rem; font-style: italic; }
+h2 { margin: 0.1rem 0 0.2rem; }
+h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
+.doc-view { background: #fff; border: 1px solid #d8d2c4; border-radius: 6px; padding: 0.8rem; flex: 0 0 clamp(320px, 38vw, 720px); min-width: 320px; overflow-y: auto; }
+#document-view[hidden] { display: none; }
+.doc-view pre { white-space: pre-wrap; word-break: break-word; background: #f8f6ef; border: 1px solid #e2dccd; border-radius: 4px; padding: 0.6rem; font-size: 0.83rem; margin: 0.5rem 0; }
+.doc-view mark { background: #ffd75e; }
+button.close-btn { float: right; background: none; border: 1px solid #b9b29f; border-radius: 4px; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.verdict-cell { min-width: 160px; }
+.verdict-badge { display: inline-block; font-size: 0.78rem; font-weight: bold; padding: 0.1rem 0.3rem; border-radius: 3px; margin-right: 0.3rem; }
+.verdict-correct { background: #d4f4dd; color: #1a6630; }
+.verdict-incorrect { background: #f4d4d4; color: #6b1a1a; }
+.verdict-comment-text { font-size: 0.78rem; color: #4a3f2f; font-style: italic; display: block; margin-bottom: 0.2rem; }
+.verdict-input { font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 100px; }
+.verdict-btn { font: inherit; font-size: 0.75rem; cursor: pointer; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.1rem 0.35rem; margin-left: 2px; }
+.v-correct { background: #e8f4e8; border-color: #7fb07f; }
+.v-correct:hover { background: #d0e8d0; }
+.v-incorrect { background: #f4e8e8; border-color: #b07f7f; }
+.v-incorrect:hover { background: #e8d0d0; }
+.v-clear { background: #f0f0f0; }
+.v-clear:hover { background: #e0e0e0; }
+.verdict-err { color: #8a3b2e; font-size: 0.75rem; display: block; margin-top: 0.1rem; }
+</style>
+</head>
+<body>
+<header>
+<h1>Odessa review explorer</h1>
+<p id="session-line" class="hint">loading the review session…</p>
+</header>
+<div id="layout">
+<nav id="people-pane">
+<label for="search">filter people by name</label>
+<input id="search" type="search" placeholder="every token must appear, any order" autocomplete="off">
+<p id="people-count" class="hint"></p>
+<ul id="people-list"><li class="hint">loading…</li></ul>
+</nav>
+<main id="detail-pane">
+<section id="person-view"><p class="hint">choose a person on the left; every derived fact appears next to the exact response text it was derived from.</p></section>
+<section id="document-view" class="doc-view" hidden></section>
+</main>
+</div>
+<script>
+"use strict";
+/* Rendering rule: every dynamic value reaches the page through
+   textContent or createTextNode -- markup is never built from data. The
+   stored document text is real site data, not trusted markup, and this
+   is the one injection surface this page has; it stays closed. */
+
+var people = [];
+var selectedId = null;
+var searchTimer = null;
+var verdicts = {};
+
+function el(tag, cls, text) {
+  var node = document.createElement(tag);
+  if (cls) { node.className = cls; }
+  if (text !== undefined && text !== null) { node.textContent = String(text); }
+  return node;
+}
+
+function actionButton(label, handler, cls) {
+  var b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", handler);
+  return b;
+}
+
+function getJSON(path) {
+  return fetch(path).then(function (resp) {
+    return resp.json().then(function (payload) {
+      return { status: resp.status, payload: payload };
+    });
+  });
+}
+
+/* Verdict controls: mark correct/incorrect with a free-text comment, or
+   clear. Every element is built with el()/createElement -- no markup is
+   ever built from user data. The verdicts map is the single source of
+   truth; fillVerdictCell re-renders the cell in place after each write. */
+
+function verdictCell(factId, personId, factKind) {
+  var cell = el("td", "verdict-cell");
+  if (!factId) {
+    cell.appendChild(el("span", "note", "no fact_id"));
+    return cell;
+  }
+  fillVerdictCell(cell, factId, personId, factKind);
+  return cell;
+}
+
+function fillVerdictCell(cell, factId, personId, factKind) {
+  cell.textContent = "";
+  var current = verdicts[factId] || null;
+  if (current) {
+    cell.appendChild(el("span", "verdict-badge verdict-" + current.verdict, current.verdict));
+    if (current.comment) {
+      cell.appendChild(el("span", "verdict-comment-text", current.comment));
+    }
+  }
+  var commentInput = document.createElement("input");
+  commentInput.type = "text";
+  commentInput.className = "verdict-input";
+  commentInput.placeholder = "comment";
+  commentInput.value = (current && current.comment) ? current.comment : "";
+  cell.appendChild(commentInput);
+  cell.appendChild(document.createTextNode(" "));
+  cell.appendChild(actionButton("correct", function () {
+    submitVerdict(cell, factId, "correct", commentInput.value, personId, factKind);
+  }, "verdict-btn v-correct"));
+  cell.appendChild(document.createTextNode(" "));
+  cell.appendChild(actionButton("incorrect", function () {
+    submitVerdict(cell, factId, "incorrect", commentInput.value, personId, factKind);
+  }, "verdict-btn v-incorrect"));
+  if (current) {
+    cell.appendChild(document.createTextNode(" "));
+    cell.appendChild(actionButton("clear", function () {
+      clearVerdictAction(cell, factId, personId, factKind);
+    }, "verdict-btn v-clear"));
+  }
+  cell.appendChild(el("span", "verdict-err", ""));
+}
+
+function submitVerdict(cell, factId, verdict, comment, personId, factKind) {
+  var body = JSON.stringify({
+    fact_id: factId, verdict: verdict, comment: comment,
+    person_id: personId, fact_kind: factKind
+  });
+  fetch("/api/verdicts", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: body
+  }).then(function (resp) {
+    return resp.json().then(function (payload) { return { status: resp.status, payload: payload }; });
+  }).then(function (result) {
+    if (result.status === 200) {
+      verdicts[factId] = result.payload;
+      fillVerdictCell(cell, factId, personId, factKind);
+    } else {
+      var errSpan = cell.querySelector(".verdict-err");
+      if (errSpan) {
+        errSpan.textContent = (result.payload && result.payload.error)
+          ? result.payload.error : "write failed (status " + result.status + ")";
+      }
+    }
+  }).catch(function () {
+    var errSpan = cell.querySelector(".verdict-err");
+    if (errSpan) { errSpan.textContent = "write failed: network error"; }
+  });
+}
+
+function clearVerdictAction(cell, factId, personId, factKind) {
+  fetch("/api/verdicts/" + encodeURIComponent(factId), { method: "DELETE" })
+  .then(function (resp) {
+    return resp.json().then(function (payload) { return { status: resp.status, payload: payload }; });
+  }).then(function (result) {
+    if (result.status === 200) {
+      delete verdicts[factId];
+      fillVerdictCell(cell, factId, personId, factKind);
+    } else {
+      var errSpan = cell.querySelector(".verdict-err");
+      if (errSpan) {
+        errSpan.textContent = (result.payload && result.payload.error)
+          ? result.payload.error : "clear failed (status " + result.status + ")";
+      }
+    }
+  }).catch(function () {
+    var errSpan = cell.querySelector(".verdict-err");
+    if (errSpan) { errSpan.textContent = "clear failed: network error"; }
+  });
+}
+
+function tokens(query) {
+  return query.split(/\s+/)
+    .filter(function (t) { return t.length > 0; })
+    .map(function (t) { return t.toLowerCase(); });
+}
+
+/* The search filter carries the same rule as the server's ?q=: every
+   whitespace-separated token must appear, casefold-contained and
+   order-insensitively. The client applies it to the display names the
+   people list carries; the server's ?q= stays available for variant
+   spellings beyond the display name. */
+function renderPeople() {
+  var wanted = tokens(document.getElementById("search").value);
+  var list = document.getElementById("people-list");
+  var count = document.getElementById("people-count");
+  list.textContent = "";
+  var shown = people.filter(function (p) {
+    var hay = (p.name || "").toLowerCase();
+    return wanted.every(function (t) { return hay.indexOf(t) !== -1; });
+  });
+  if (people.length === 0) {
+    list.appendChild(el("li", "hint", "no people in this review session"));
+  } else if (shown.length === 0) {
+    list.appendChild(el("li", "hint", "no person matches this filter"));
+  }
+  shown.forEach(function (p) {
+    var li = document.createElement("li");
+    if (p.id === selectedId) { li.className = "selected"; }
+    li.appendChild(actionButton(p.name || p.id, function () { showPerson(p.id); }));
+    list.appendChild(li);
+  });
+  count.textContent = shown.length + " of " + people.length + " people shown";
+}
+
+/* Debounced search input: one render per pause in typing, and no request
+   at all -- the filter runs over the list already in memory. */
+var searchBox = document.getElementById("search");
+searchBox.addEventListener("input", function () {
+  if (searchTimer !== null) { window.clearTimeout(searchTimer); }
+  searchTimer = window.setTimeout(function () {
+    searchTimer = null;
+    renderPeople();
+  }, 150);
+});
+
+function showPerson(id) {
+  selectedId = id;
+  renderPeople();
+  closeDocumentView();  // a document view belongs to the fact it was opened from
+  getJSON("/api/people/" + encodeURIComponent(id)).then(function (result) {
+    if (result.status !== 200) {
+      renderPersonError(id, result.payload);
+      return;
+    }
+    renderPerson(result.payload);
+  }).catch(function () {
+    renderPersonError(id, null);
+  });
+}
+
+function renderPersonError(id, payload) {
+  var view = document.getElementById("person-view");
+  view.textContent = "";
+  view.appendChild(el("h2", null, id));
+  view.appendChild(el("p", "missing",
+    payload && payload.error ? payload.error : "the person could not be fetched"));
+}
+
+function evidenceCell(evidenceText, evidenceNote) {
+  var cell = el("td");
+  if (typeof evidenceText === "string" && evidenceText.length > 0) {
+    cell.appendChild(el("code", null, evidenceText));
+  } else if (typeof evidenceText === "string") {
+    cell.appendChild(el("span", "note", "(empty evidence text)"));  // the export keeps "" as a visible gap
+  } else {
+    cell.appendChild(el("span", "note", "no evidence text"));
+  }
+  if (evidenceNote) {
+    // Parser-added provenance annotation (e.g. a surname-inference
+    // marker): display-only context, deliberately NOT part of the
+    // matched snippet.
+    cell.appendChild(el("div", "note", evidenceNote));
+  }
+  return cell;
+}
+
+/* The honest provenance cell shared by person facts, marriage facts and
+   family edges: a stored-text button when the export holds the file, a
+   kind=absent note when a url was cited but held no text, and a plain
+   no-provenance note when nothing was cited at all. */
+function provenanceCell(docName, docUrl, evidenceText) {
+  var cell = el("td");
+  if (docName) {
+    var open = actionButton("stored text", function () {
+      showDocument(docName, evidenceText);
+    }, "doc-btn");
+    if (docUrl) { open.title = docUrl; }
+    cell.appendChild(open);
+  } else if (docUrl) {
+    cell.appendChild(el("span", "missing", "no stored text (cited url is kind=absent)"));
+  } else {
+    cell.appendChild(el("span", "note", "no provenance"));
+  }
+  return cell;
+}
+
+function factsTable(facts, personId, factKind) {
+  var table = document.createElement("table");
+  var head = document.createElement("tr");
+  ["field", "value", "evidence text", "document", "verdict"].forEach(function (label) {
+    head.appendChild(el("th", null, label));
+  });
+  table.appendChild(head);
+  facts.forEach(function (fact) {
+    var row = document.createElement("tr");
+    var fieldCell = el("td", null, fact.field);
+    if (fact.fact_id) { fieldCell.appendChild(el("div", "fact-id", fact.fact_id)); }
+    row.appendChild(fieldCell);
+    row.appendChild(el("td", null, fact.value));
+    row.appendChild(evidenceCell(fact.evidence_text, fact.evidence_note));
+    row.appendChild(provenanceCell(fact.document, fact.document_url, fact.evidence_text));
+    row.appendChild(verdictCell(fact.fact_id || null, personId || "", factKind || "person"));
+    table.appendChild(row);
+  });
+  return table;
+}
+
+function familySection(bucket, edges, personId) {
+  var box = el("div", "family");
+  box.appendChild(el("h3", null, bucket));
+  if (!edges.length) {
+    box.appendChild(el("p", "hint", "none"));
+    return box;
+  }
+  var table = document.createElement("table");
+  var head = document.createElement("tr");
+  ["person", "confidence", "evidence text", "document", "verdict"].forEach(function (label) {
+    head.appendChild(el("th", null, label));
+  });
+  table.appendChild(head);
+  edges.forEach(function (edge) {
+    var row = document.createElement("tr");
+    var personCell = el("td");
+    personCell.appendChild(actionButton(edge.name || edge.id, function () {
+      showPerson(edge.id);
+    }, "person-link"));
+    if (edge.fact_id) { personCell.appendChild(el("div", "fact-id", edge.fact_id)); }
+    row.appendChild(personCell);
+    row.appendChild(el("td", null,
+      edge.confidence === undefined || edge.confidence === null
+        ? "no confidence recorded" : edge.confidence));
+    var evidence = edge.evidence || {};
+    row.appendChild(evidenceCell(evidence.evidence_text, evidence.evidence_note));
+    row.appendChild(provenanceCell(evidence.document, evidence.document_url, evidence.evidence_text));
+    row.appendChild(verdictCell(edge.fact_id || null, personId || "", "relationship"));
+    table.appendChild(row);
+  });
+  box.appendChild(table);
+  return box;
+}
+
+function marriagesSection(marriages, personId) {
+  var box = el("div", "family");
+  box.appendChild(el("h3", null, "marriages"));
+  if (!marriages.length) {
+    box.appendChild(el("p", "hint", "no marriages recorded"));
+    return box;
+  }
+  marriages.forEach(function (marriage) {
+    var other = marriage.other_spouse || {};
+    var line = el("p");
+    line.appendChild(el("strong", null, "married to "));
+    line.appendChild(actionButton(other.name || other.id, function () {
+      showPerson(other.id);
+    }, "person-link"));
+    box.appendChild(line);
+    box.appendChild(factsTable(marriage.facts || [], personId || "", "marriage"));
+  });
+  return box;
+}
+
+/* The INV-03 warnings: every judgment the crawler withheld or flagged
+   during the search (a rejected parent-child edge, a refused merge, an
+   inferred grouping), exactly as it was logged. Each carries a stable
+   fact id, so the reviewer labels it correct (the withholding was
+   right) or incorrect (a false-positive rejection the engine should
+   revisit) exactly like a derived fact. */
+function warningsSection(warnings, personId) {
+  var box = el("div", "family");
+  if (!warnings || !warnings.length) { return box; }
+  box.appendChild(el("h3", null,
+    "warnings -- judgments the crawler withheld or flagged; label each correct or incorrect"));
+  var table = document.createElement("table");
+  var head = document.createElement("tr");
+  ["warning", "document", "verdict"].forEach(function (label) {
+    head.appendChild(el("th", null, label));
+  });
+  table.appendChild(head);
+  warnings.forEach(function (warning) {
+    var row = document.createElement("tr");
+    var textCell = el("td");
+    textCell.appendChild(el("code", null, warning.text || ""));
+    if (warning.fact_id) { textCell.appendChild(el("div", "fact-id", warning.fact_id)); }
+    row.appendChild(textCell);
+    row.appendChild(provenanceCell(warning.document, warning.document_url, null));
+    row.appendChild(verdictCell(warning.fact_id || null, personId || "", "warning"));
+    table.appendChild(row);
+  });
+  box.appendChild(table);
+  return box;
+}
+
+function listSection(title, items) {
+  var box = el("div");
+  box.appendChild(el("h3", null, title));
+  if (!items || !items.length) {
+    box.appendChild(el("p", "hint", "none"));
+    return box;
+  }
+  var list = document.createElement("ul");
+  items.forEach(function (item) { list.appendChild(el("li", null, item)); });
+  box.appendChild(list);
+  return box;
+}
+
+function renderPerson(person) {
+  var view = document.getElementById("person-view");
+  view.textContent = "";
+  var name = [person.primary_given, person.primary_surname]
+    .filter(function (part) { return part; }).join(" ");
+  view.appendChild(el("h2", null, name || person.id));
+  var meta = "id " + person.id + " — " +
+    (person.generation === undefined || person.generation === null
+      ? "generation not recorded" : "generation " + person.generation);
+  if (person.depth_discovered !== undefined && person.depth_discovered !== null) {
+    meta += ", discovered at depth " + person.depth_discovered;
+  }
+  view.appendChild(el("p", "hint", meta));
+  view.appendChild(listSection("notes", person.notes));
+  view.appendChild(listSection("sources", person.sources));
+  view.appendChild(warningsSection(person.warnings, person.id));
+  view.appendChild(el("h3", null, "derived vital facts"));
+  if (person.facts && person.facts.length) {
+    view.appendChild(factsTable(person.facts, person.id, "person"));
+  } else {
+    view.appendChild(el("p", "hint", "no vital facts with values were derived"));
+  }
+  var family = person.family || {};
+  view.appendChild(familySection("parents", family.parents || [], person.id));
+  view.appendChild(familySection("spouses", family.spouses || [], person.id));
+  view.appendChild(familySection("children", family.children || [], person.id));
+  view.appendChild(familySection("siblings", family.siblings || [], person.id));
+  view.appendChild(marriagesSection(person.marriages || [], person.id));
+}
+
+function closeDocumentView() {
+  var view = document.getElementById("document-view");
+  view.hidden = true;
+  view.textContent = "";
+}
+
+function showDocument(name, evidenceText) {
+  getJSON("/api/documents/" + encodeURIComponent(name)).then(function (result) {
+    var view = document.getElementById("document-view");
+    view.hidden = false;
+    view.textContent = "";
+    view.appendChild(actionButton("close", closeDocumentView, "close-btn"));
+    view.appendChild(el("h3", null, "stored response text"));
+    if (result.status !== 200) {
+      view.appendChild(el("p", "missing", result.payload && result.payload.error
+        ? result.payload.error
+        : "the document did not resolve (status " + result.status + ")"));
+      return;
+    }
+    var doc = result.payload;
+    view.appendChild(el("p", "fact-id",
+      "kind: " + doc.kind + " — truncated: " + doc.truncated +
+      " — stored_chars: " + doc.stored_chars + " — full_chars: " + doc.full_chars));
+    if (doc.url) { view.appendChild(el("p", "fact-id", doc.url)); }
+    if (doc.truncated) {
+      view.appendChild(el("p", "note",
+        "the stored text is a truncated prefix of the full response"));
+    }
+    renderStoredText(view, doc, evidenceText);
+  }).catch(function () {
+    var view = document.getElementById("document-view");
+    view.hidden = false;
+    view.textContent = "";
+    view.appendChild(el("p", "missing", "the document could not be fetched"));
+  });
+}
+
+/* The snippet-vs-store contract: every exported snippet is recorded as a
+   plain substring of the stored document text, so matching is exact
+   first. When that fails, fall back to a whitespace-normalized match
+   (the same run of spaces/line breaks may differ between the recorded
+   row and the store) and mark the mapped raw range. When nothing can
+   be marked, say honestly why -- a truncated store keeps only a prefix
+   of the full response, so evidence recorded from beyond that prefix
+   cannot be shown. */
+function normalizedFind(text, needle) {
+  var map = [];
+  var nt = "";
+  var pendingSpace = false;
+  for (var i = 0; i < text.length; i++) {
+    var ch = text.charAt(i);
+    if (/\s/.test(ch)) {
+      if (!pendingSpace) { pendingSpace = true; nt += " "; map.push(i); }
+      /* further whitespace of the same run has no normalized position */
+    } else {
+      pendingSpace = false;
+      nt += ch;
+      map.push(i);
+    }
+  }
+  var nn = needle.replace(/\s+/g, " ");
+  if (!nn.replace(/ /g, "").length) { return null; }
+  var at = nt.indexOf(nn);
+  if (at === -1) { return null; }
+  var start = map[at];
+  var end = (at + nn.length - 1 < map.length) ? map[at + nn.length - 1] + 1 : text.length;
+  return [start, end];
+}
+
+function renderStoredText(view, doc, evidenceText) {
+  var text = doc.text;
+  var pre = document.createElement("pre");
+  var needle = typeof evidenceText === "string" ? evidenceText : "";
+  if (needle.length === 0) {
+    pre.textContent = text;
+    view.appendChild(pre);
+    return;
+  }
+  var span = null;
+  var at = text.indexOf(needle);
+  if (at !== -1) {
+    span = [at, at + needle.length];
+  } else {
+    span = normalizedFind(text, needle);
+  }
+  if (span === null) {
+    pre.textContent = text;
+    view.appendChild(pre);
+    if (doc.truncated) {
+      view.appendChild(el("p", "note",
+        "this fact's evidence lies beyond the stored text: the store keeps the first " +
+        (doc.stored_chars != null ? doc.stored_chars : "truncated") +
+        " of the full " + (doc.full_chars != null ? doc.full_chars : "unbounded") +
+        " characters of the response"));
+    } else {
+      view.appendChild(el("p", "note", "snippet not found in stored text"));
+    }
+    return;
+  }
+  if (span[0] > 0) { pre.appendChild(document.createTextNode(text.slice(0, span[0]))); }
+  pre.appendChild(el("mark", null, text.slice(span[0], span[1])));
+  if (span[1] < text.length) { pre.appendChild(document.createTextNode(text.slice(span[1]))); }
+  view.appendChild(pre);
+  var mark = pre.querySelector("mark");
+  if (mark && mark.scrollIntoView) {
+    mark.scrollIntoView({ block: "center" });
+  }
+}
+
+function renderSession(session) {
+  var line = document.getElementById("session-line");
+  line.textContent = "";
+  var subject = session.subject || {};
+  var counts = session.counts || {};
+  var docs = counts.documents || {};
+  line.appendChild(el("strong", null,
+    "review session: " + (subject.given || "") + " " + (subject.surname || "")));
+  line.appendChild(document.createTextNode(" — " +
+    counts.people + " people, " + counts.relationships + " relationships, " +
+    counts.marriages + " marriages; documents: " + docs.document + " stored, " +
+    docs.snippet + " snippet, " + docs.absent + " cited without text, " +
+    docs.truncated + " truncated"));
+}
+
+function renderSessionError(payload) {
+  var line = document.getElementById("session-line");
+  line.textContent = "";
+  line.appendChild(el("span", "missing", payload && payload.error
+    ? payload.error : "the review session could not be fetched"));
+}
+
+/* Boot: the header from /api/session, the list from /api/people, and the
+   persisted verdicts from /api/verdicts -- the three requests the shell
+   makes on its own; everything after that is one request per click. */
+getJSON("/api/session").then(function (result) {
+  if (result.status === 200) { renderSession(result.payload); }
+  else { renderSessionError(result.payload); }
+}).catch(function () { renderSessionError(null); });
+
+getJSON("/api/people").then(function (result) {
+  if (result.status === 200) {
+    people = result.payload || [];
+    renderPeople();
+  }
+}).catch(function () {
+  var list = document.getElementById("people-list");
+  list.textContent = "";
+  list.appendChild(el("li", "missing", "the people list could not be fetched"));
+});
+
+getJSON("/api/verdicts").then(function (result) {
+  if (result.status === 200) { verdicts = result.payload || {}; }
+}).catch(function () {});
+</script>
+</body>
+</html>
+"""

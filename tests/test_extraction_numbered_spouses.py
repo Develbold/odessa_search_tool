@@ -190,6 +190,47 @@ def test_multi_wife_marriage_years_distinct():
     assert "1880" in years, f"wife 2 marriage year missing from {years}"
 
 
+def test_marriage_facts_carry_document_url_and_block_snippet():
+    """Every MarriageFact carries its document_url plus the block snippet
+    the marriage rows were parsed from (R031: the review index must be
+    able to show which response a marriage date came from; D030: a
+    marriage is a pair of rows, so the block is the honest granularity
+    -- no single row states the pair)."""
+    url = "https://example.invalid/doc.txt"
+    result = extract_relatives(MULTI_WIFE_SHEET, "Georg", "Quellenfeld", url)
+    blocks = _segment_family_group_sheets(MULTI_WIFE_SHEET)
+    expected_snippet = "\n".join(blocks[0])[:400]
+    assert len(result.marriages) == 2, (
+        f"Expected 2 MarriageFacts, got {len(result.marriages)}: {result.marriages}"
+    )
+    for m in result.marriages:
+        assert m.document_url == url
+        assert m.evidence_snippet == expected_snippet, (
+            f"evidence_snippet mismatch for {m.spouse_a} x {m.spouse_b}: "
+            f"{m.evidence_snippet!r} != {expected_snippet!r}"
+        )
+
+
+def test_multi_husband_marriage_facts_carry_the_block_snippet():
+    """Same block-snippet provenance for a two-husbands sheet: each
+    MarriageFact cites the one block its pair of rows was parsed from."""
+    url = "https://example.invalid/doc.txt"
+    result = extract_relatives(MULTI_HUSBAND_SHEET, "Maria", "Dornbrunn", url)
+    blocks = _segment_family_group_sheets(MULTI_HUSBAND_SHEET)
+    expected_snippet = "\n".join(blocks[0])[:400]
+    assert len(result.marriages) == 2
+    for m in result.marriages:
+        assert m.document_url == url
+        assert m.evidence_snippet == expected_snippet
+
+
+def test_marriage_fact_without_snippet_defaults_to_empty_honest_gap():
+    """A MarriageFact built with no snippet carries '' -- absence is
+    honest, never a guessed row (the same rule as person facts)."""
+    m = MarriageFact("Quellenfeld", "Dornbrunn", "1872", None, "https://example.invalid/doc.txt")
+    assert m.evidence_snippet == ""
+
+
 # ---------------------------------------------------------------------------
 # (d) husband 1:/husband 2: sheet parsed whole
 # ---------------------------------------------------------------------------

@@ -21,12 +21,35 @@ _FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place
 
 
 def run_crawl(
-    config: CrawlConfig, logger: logging.Logger, state: CrawlState | None = None,
+    config: CrawlConfig,
+    logger: logging.Logger,
+    state: CrawlState | None = None,
+    document_texts: dict[str, str] | None = None,
+    snippet_texts: dict[str, str] | None = None,
 ) -> PersonGraph:
     """Search the starting person, follow their relatives, and return the
     graph. ``state``, when given, is populated with live references to
     this run's working set for the status display (see tui.py); leaving
-    it None changes nothing about the crawl."""
+    it None changes nothing about the crawl.
+
+    ``document_texts`` and ``snippet_texts`` are output parameters, read
+    by the caller after the run (the CrawlState populate pattern: pass a
+    dict, read it after). When ``document_texts`` is None a fresh store
+    is allocated exactly as before -- zero change for existing callers;
+    otherwise the caller's dict IS this run's working store, and the
+    crawl owns it for the run's duration: every fetched document's
+    url -> full response text lands in it (INV-01's free re-read store;
+    only the allocation moves, the semantics do not). It is deliberately
+    NOT published into the CrawlState -- the status display has no use
+    for whole documents, and tui.py stays a pure observer.
+
+    ``snippet_texts`` collects the snippet the engine actually processed
+    (url -> snippet) wherever a hit's processed text stayed the snippet:
+    full-document fetching off, a fetch that returned nothing, or the
+    per-person document cap reached. The first processed snippet wins
+    (setdefault); a later fetched full text supersedes it at review-
+    export time (review_export.py's precedence). Left None, no snippets
+    are recorded -- callers that don't want them pay nothing."""
     session = PoliteSession(config, logger)
     graph = PersonGraph()
     variant_table = load_variant_table()
@@ -43,7 +66,8 @@ def run_crawl(
     # whose search turns it up, rather than being consumed by whichever
     # one reaches it first. Holding the text means those re-reads cost no
     # request, no delay and no budget slot.
-    document_texts: dict[str, str] = {}
+    if document_texts is None:
+        document_texts = {}
     queue: deque[tuple[str, str, int]] = deque([(config.given_name, config.surname, 0)])
 
     root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
@@ -103,6 +127,7 @@ def run_crawl(
             graph.merge_person_attrs(person.id, sources=[hit.document_url])
 
             text = hit.snippet
+            got_full_text = False
             if config.fetch_full_documents and hit.document_url:
                 doc_text = document_texts.get(hit.document_url)
                 # Only a document nobody has fetched yet costs anything,
@@ -135,6 +160,20 @@ def run_crawl(
                         document_texts[hit.document_url] = doc_text
                 if doc_text:
                     text = doc_text
+                    got_full_text = True
+
+            # R036: when this hit's processed text stayed the snippet
+            # (fetching off, the fetch returned nothing, or the per-person
+            # document cap was reached), record the snippet so the review
+            # export can serve the text the facts were actually derived
+            # from. First processed snippet wins (setdefault); a fetched
+            # full text always supersedes it at export time. An empty
+            # snippet held no text at all, so it is not recorded -- a
+            # cited URL with nothing held stays an honest kind=absent
+            # entry, and an empty document_url is not a URL (no document
+            # to record).
+            if snippet_texts is not None and not got_full_text and hit.document_url and hit.snippet:
+                snippet_texts.setdefault(hit.document_url, hit.snippet)
 
             extraction = extract_relatives(text, given, surname, hit.document_url)
 
@@ -204,7 +243,10 @@ def run_crawl(
                 # evidence key is absent becomes an empty evidence_text --
                 # the honest-gap case, still attributed to the document.
                 fact_sources = {
-                    field_name: FactSource(pf.document_url, pf.evidence.get(field_name, ""))
+                    field_name: FactSource(
+                        pf.document_url, pf.evidence.get(field_name, ""),
+                        note=(pf.evidence_notes.get(field_name, "") if pf.evidence_notes else ""),
+                    )
                     for field_name in _FACT_EVIDENCE_FIELDS
                     if getattr(pf, field_name)
                 }
@@ -335,7 +377,7 @@ def run_crawl(
                     parent_person.id,
                     birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
                     fact_sources={
-                        f: FactSource(pcf.document_url, pcf.evidence_snippet)
+                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
                         for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
                     } or None,
                 )
@@ -343,7 +385,7 @@ def run_crawl(
                     child_person.id,
                     birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
                     fact_sources={
-                        f: FactSource(pcf.document_url, pcf.evidence_snippet)
+                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
                         for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
                     } or None,
                 )
@@ -378,6 +420,7 @@ def run_crawl(
                         category="",
                         snippet_text=pcf.evidence_snippet,
                         pattern_name="family_sheet_parent_child_fact",
+                        note=pcf.evidence_note,
                     ),
                 ))
 
@@ -437,7 +480,18 @@ def run_crawl(
                     graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
                     graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
                     continue
-                graph.record_marriage(person_a.id, person_b.id, mf.marriage_year, mf.marriage_place)
+                graph.record_marriage(
+                    person_a.id, person_b.id, mf.marriage_year, mf.marriage_place,
+                    # Provenance (R016/R031): the marriage year/place cite
+                    # the MarriageFact's own document and the block snippet
+                    # it was parsed from -- the same shape as the
+                    # parent_child_facts merges above (D030: a marriage is a
+                    # pair of rows, so the block is the honest granularity).
+                    fact_sources={
+                        f: FactSource(mf.document_url, mf.evidence_snippet)
+                        for f in ("marriage_year", "marriage_place") if getattr(mf, f)
+                    } or None,
+                )
 
             for candidate in ([] if subject_relationship_conflict else extraction.relatives):
                 rel_given, rel_surname = split_full_name(candidate.raw_name)

@@ -1,0 +1,81 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 890,
+      "beforeUrl": "about:blank",
+      "afterUrl": "http://127.0.0.1:8899/",
+      "line": "#1 | browser_navigate | success | 890ms | screenshot=true, url=\"http://127.0.0.1:8899/\" | URL changed to http://127.0.0.1:8899/; title changed to Odessa review explorer; landmarks 0→5; buttons 0→6 | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 2,
+      "tool": "browser_batch",
+      "status": "error",
+      "durationMs": 240,
+      "beforeUrl": "http://127.0.0.1:8899/",
+      "afterUrl": "http://127.0.0.1:8899/",
+      "line": "#2 | browser_batch | error | 240ms | steps=[3] | Stopped at step 2 (wait_for) | focus changed; buttons 6→2; visible text changed",
+      "batchSteps": [
+        {
+          "action": "fill_ref",
+          "ok": true
+        },
+        {
+          "action": "wait_for",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 279,
+      "beforeUrl": "http://127.0.0.1:8899/",
+      "afterUrl": "http://127.0.0.1:8899/",
+      "line": "#3 | browser_click | success | 279ms | selector=\"#people-list li:first-child button\" | SOFT-FAIL (no observable state change) | focus changed; buttons 2→23; inputs 1→6; headings changed"
+    },
+    {
+      "id": 4,
+      "tool": "browser_batch",
+      "status": "error",
+      "durationMs": 401,
+      "beforeUrl": "http://127.0.0.1:8899/",
+      "afterUrl": "http://127.0.0.1:8899/",
+      "line": "#4 | browser_batch | error | 401ms | steps=[4] | Stopped at step 4 (assert) | visible text changed",
+      "batchSteps": [
+        {
+          "action": "type",
+          "ok": true
+        },
+        {
+          "action": "click",
+          "ok": true
+        },
+        {
+          "action": "wait_for",
+          "ok": true
+        },
+        {
+          "action": "assert",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 164,
+      "beforeUrl": "http://127.0.0.1:8899/",
+      "afterUrl": "http://127.0.0.1:8899/",
+      "line": "#5 | browser_click | success | 164ms | selector=\"section#person-view table tr:nth-child(2) button.doc-btn\" | SOFT-FAIL (no observable state change) | focus changed; buttons 23→24; visible text changed"
+    }
+  ],
+  "retained": 5,
+  "totalRecorded": 5,
+  "bounded": false,
+  "summary": "Timeline: 5 browser actions recorded."
+}

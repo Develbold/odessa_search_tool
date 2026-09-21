@@ -1,7 +1,7 @@
 import pytest
 
 from odessa_tool.graph import PersonGraph, build_relationship
-from odessa_tool.models import Evidence, RelationCandidate, Relationship
+from odessa_tool.models import Evidence, FactSource, RelationCandidate, Relationship
 from odessa_tool.normalization import load_variant_table
 
 VARIANTS = load_variant_table()
@@ -783,3 +783,121 @@ def test_connected_people_root_with_no_edges_is_just_itself():
     g = PersonGraph()
     root = g.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
     assert g.connected_people(root.id) == {root.id}
+
+
+# ---------------------------------------------------------------------------
+# record_marriage provenance (R016/R031): winner-record semantics, mirroring
+# merge_person_attrs -- recorded exactly when the call's value wins the
+# merge, never for a losing value, never fabricated.
+# ---------------------------------------------------------------------------
+
+def test_record_marriage_records_provenance_for_fields_that_won():
+    g = PersonGraph()
+    a = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    src = FactSource("https://example.invalid/sheet.txt", "wife row with the m. remark")
+    g.record_marriage(
+        a.id, b.id, "1932", "Sterbweideenstal",
+        fact_sources={"marriage_year": src, "marriage_place": src},
+    )
+    ((a_id, b_id, year, place, prov),) = g.recorded_marriages()
+    assert (a_id, b_id) == (a.id, b.id)
+    assert (year, place) == ("1932", "Sterbweideenstal")
+    assert prov["marriage_year"] == src
+    assert prov["marriage_place"] == src
+
+
+def test_record_marriage_second_call_supplying_the_missing_place_records_only_place_provenance():
+    g = PersonGraph()
+    a = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    year_src = FactSource("https://example.invalid/s1.txt", "husband row")
+    place_src = FactSource("https://example.invalid/s2.txt", "wife row")
+    g.record_marriage(a.id, b.id, "1932", None, fact_sources={"marriage_year": year_src})
+    # The second call's year loses (incumbent present; equal value keeps
+    # the incumbent's citation), while its place wins the empty slot and
+    # records its own provenance alongside it.
+    g.record_marriage(a.id, b.id, "1932", "Neu Arzis", fact_sources={"marriage_place": place_src})
+    ((_, _, year, place, prov),) = g.recorded_marriages()
+    assert (year, place) == ("1932", "Neu Arzis")
+    assert prov == {"marriage_year": year_src, "marriage_place": place_src}
+
+
+def test_record_marriage_losing_year_never_overwrites_value_or_provenance():
+    g = PersonGraph()
+    a = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    b = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 1)
+    incumbent = FactSource("https://example.invalid/first.txt", "first block")
+    loser = FactSource("https://example.invalid/second.txt", "second block")
+    g.record_marriage(
+        a.id, b.id, "1872", "Sterbweideenstal",
+        fact_sources={"marriage_year": incumbent, "marriage_place": incumbent},
+    )
+    # A later document disagrees on the year: first-set wins -- neither
+    # the value nor the incumbent's provenance may move.
+    g.record_marriage(
+        a.id, b.id, "1880", "Sterbweideenstal",
+        fact_sources={"marriage_year": loser, "marriage_place": loser},
+    )
+    ((_, _, year, place, prov),) = g.recorded_marriages()
+    assert (year, place) == ("1872", "Sterbweideenstal")
+    assert prov == {"marriage_year": incumbent, "marriage_place": incumbent}
+
+
+def test_record_marriage_without_fact_sources_records_nothing():
+    """Provenance is never fabricated: a call with no fact_sources leaves
+    the marriage recorded but its provenance honestly empty."""
+    g = PersonGraph()
+    a = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    g.record_marriage(a.id, b.id, "1932", "Sterbweideenstal")
+    g.record_marriage(a.id, b.id, "1932", None)  # repeat, still no provenance
+    ((_, _, year, place, prov),) = g.recorded_marriages()
+    assert (year, place) == ("1932", "Sterbweideenstal")
+    assert prov == {}
+
+
+def test_record_marriage_empty_evidence_text_stays_empty_honest_gap():
+    """A FactSource carrying no text (an empty block snippet from the
+    extraction layer) is recorded as-is: '' stays '' -- the honest-gap
+    case, never a guessed row."""
+    g = PersonGraph()
+    a = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    empty_src = FactSource("https://example.invalid/sheet.txt", "")
+    g.record_marriage(a.id, b.id, "1932", None, fact_sources={"marriage_year": empty_src})
+    ((_, _, year, _, prov),) = g.recorded_marriages()
+    assert year == "1932"
+    assert prov["marriage_year"] == FactSource("https://example.invalid/sheet.txt", "")
+
+
+def test_recorded_marriages_is_deterministically_sorted_regardless_of_call_order():
+    g = PersonGraph()
+    # Two couples, recorded in reverse pair order, the first one with its
+    # id arguments swapped -- the accessor must still emit a canonical
+    # order: the pair sorted within itself, the list sorted, so a
+    # downstream export stays byte-deterministic.
+    c1 = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    d1 = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 1)
+    c2 = g.get_or_create_person("Sterbweiderich", "Woltdammholz", VARIANTS, 1)
+    d2 = g.get_or_create_person("Anna", "Tannberg", VARIANTS, 2)
+    g.record_marriage(c2.id, d2.id, "1880", None)
+    g.record_marriage(d1.id, c1.id, "1872", None)  # same couple, id args swapped
+    rows = g.recorded_marriages()
+    assert [(r[0], r[1]) for r in rows] == [(c1.id, d1.id), (c2.id, d2.id)]
+    assert [r[2] for r in rows] == ["1872", "1880"]
+
+
+def test_recorded_marriages_returns_a_copy_of_the_provenance():
+    """Mutating a returned provenance dict must not corrupt the graph."""
+    g = PersonGraph()
+    a = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    src = FactSource("https://example.invalid/sheet.txt", "wife row")
+    g.record_marriage(a.id, b.id, "1932", "Sterbweideenstal", fact_sources={"marriage_year": src, "marriage_place": src})
+    ((_, _, _, _, prov),) = g.recorded_marriages()
+    prov["marriage_year"] = FactSource("https://example.invalid/forged.txt", "forged")
+    prov["marriage_place"] = None
+    ((_, _, _, _, prov_again),) = g.recorded_marriages()
+    assert prov_again["marriage_year"] == src
+    assert prov_again["marriage_place"] == src

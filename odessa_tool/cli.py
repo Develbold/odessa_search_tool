@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from . import cache_cli
+from . import review_explorer
+from . import review_harness
 from .config import CrawlConfig
 from .crawl import run_crawl
 from .csv_export import export_csv
@@ -15,6 +17,7 @@ from .graph_export import export_dot, export_graphml, render_png
 from .http_client import confirm_robots_disclosure
 from .logging_setup import setup_logging
 from .normalization import load_variant_table
+from .review_export import export_review
 from .tui import CrawlState, TuiUnavailable, tui_display
 
 
@@ -74,11 +77,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-cache", action="store_true", help="Disable the HTTP response cache entirely (always fetch live, never read or write it)")
     parser.add_argument("--refresh-cache", action="store_true", help="Ignore cached responses (always fetch live), but still overwrite the cache with fresh results")
     parser.add_argument(
-        "--formats", nargs="+", default=["gedcom", "graphml", "csv"],
-        choices=["gedcom", "graphml", "dot", "png", "csv"], help="Which output formats to write",
+        "--formats", nargs="+", default=["gedcom", "graphml", "csv", "review"],
+        choices=["gedcom", "graphml", "dot", "png", "csv", "review"],
+        help="Which output formats to write. 'review' adds the machine-readable review index "
+             "(<base>_review.json) plus the documents store (<base>_review_documents/) that "
+             "together form a self-contained review session -- it is a default member; pass "
+             "--formats explicitly without it to skip",
+    )
+    parser.add_argument(
+        "--review-max-document-chars", type=int, default=200_000,
+        help="Per-document truncation budget for the review documents store (default 200000); "
+             "0 stores whole documents. Truncation is always visible in the export",
     )
     subparsers = parser.add_subparsers(dest="command")
     cache_cli.register(subparsers)
+    review_explorer.register(subparsers)
+    review_harness.register(subparsers)
     return parser
 
 
@@ -101,6 +115,21 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "command", None) == "cache":
         return cache_cli.dispatch(args)
 
+    # The review explorer (S02 T03) dispatches before anything crawl-shaped
+    # happens, exactly like the cache commands: it reads an existing export
+    # and so never needs --given/--surname/--contact, never creates an
+    # odessa_results dir, never prompts about robots.txt, never fetches.
+    if getattr(args, "command", None) == "review-serve":
+        return review_explorer.serve(args)
+
+    # The review harness (S04 T02) dispatches on the same pre-crawl terms
+    # as review-serve (D040): it replays the current extraction engine
+    # over an existing export's stored text, so it never needs
+    # --given/--surname/--contact, never creates an odessa_results dir,
+    # never prompts about robots.txt, and never fetches.
+    if getattr(args, "command", None) == "review-harness":
+        return review_harness.run(args)
+
     missing = _missing_crawl_args(args)
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
@@ -122,18 +151,28 @@ def main(argv: list[str] | None = None) -> int:
         cache_dir=args.cache_dir,
         use_cache=not args.no_cache,
         refresh_cache=args.refresh_cache,
+        review_document_max_chars=args.review_max_document_chars,
     )
 
     logger = setup_logging(config.output_dir)
     confirm_robots_disclosure(config, logger, assume_yes=args.yes)
 
+    # The review export (R036) consumes the crawl's own working stores:
+    # pass dicts in, read them after -- the same populate pattern the
+    # CrawlState observer uses. When "review" is not among the export
+    # formats the dicts are still filled (the crawl owns them for the
+    # run either way); the export step below simply never reads them.
+    document_texts: dict[str, str] = {}
+    snippet_texts: dict[str, str] = {}
     state = CrawlState() if args.tui else None
     if state is None:
-        graph = run_crawl(config, logger)
+        graph = run_crawl(config, logger, document_texts=document_texts, snippet_texts=snippet_texts)
     else:
         try:
             with tui_display(logger, state):
-                graph = run_crawl(config, logger, state=state)
+                graph = run_crawl(
+                    config, logger, state=state, document_texts=document_texts, snippet_texts=snippet_texts,
+                )
         except TuiUnavailable as exc:
             # Before any request is spent: a run started for its display
             # is not worth the site's bandwidth without one.
@@ -181,6 +220,24 @@ def main(argv: list[str] | None = None) -> int:
         export_csv(graph, people_path, rel_path, config.min_confidence_for_structural_fam)
         logger.info("Wrote CSV: %s", people_path)
         logger.info("Wrote CSV: %s", rel_path)
+    if "review" in config.export_formats:
+        # The review export deliberately covers ALL people -- there is no
+        # _linked variant: reviewing rejected/unlinked same-named people
+        # and identity splits is part of the session, and their notes
+        # explain why they are unlinked.
+        review_index_path = config.output_dir / f"{base_name}_review.json"
+        review_documents_dir = config.output_dir / f"{base_name}_review_documents"
+        counts = export_review(
+            graph, document_texts, snippet_texts, review_index_path, review_documents_dir,
+            subject_given=config.given_name, subject_surname=config.surname,
+            max_document_chars=config.review_document_max_chars,
+        )
+        logger.info("Wrote review index: %s", review_index_path)
+        logger.info(
+            "Wrote review documents store: %s (%d stored, %d truncated, %d snippet, %d absent)",
+            review_documents_dir, counts["documents"], counts["truncated"],
+            counts["snippet"], counts["absent"],
+        )
 
     return 0
 

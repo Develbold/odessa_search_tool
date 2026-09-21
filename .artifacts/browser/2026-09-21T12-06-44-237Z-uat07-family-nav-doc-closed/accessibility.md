@@ -1,0 +1,104 @@
+- banner:
+  - heading "Odessa review explorer" [level=1]
+  - paragraph:
+    - strong: "review session: Wilhelm Gruneberg"
+    - text: "— 3 people, 3 relationships, 1 marriages; documents: 2 stored, 0 snippet, 0 cited without text, 0 truncated"
+- navigation:
+  - text: filter people by name
+  - searchbox "filter people by name"
+  - paragraph: 3 of 3 people shown
+  - list:
+    - listitem:
+      - button "Wilhelm Gruneberg"
+    - listitem:
+      - button "Anna Brauer"
+    - listitem:
+      - button "Heinrich Gruneberg"
+- main:
+  - heading "Anna Brauer" [level=2]
+  - paragraph: id P2 — generation 0, discovered at depth 1
+  - heading "notes" [level=3]
+  - paragraph: none
+  - heading "sources" [level=3]
+  - paragraph: none
+  - heading "derived vital facts" [level=3]
+  - table:
+    - row "field value evidence text document":
+      - columnheader "field"
+      - columnheader "value"
+      - columnheader "evidence text"
+      - columnheader "document"
+    - 'row "birth_year P2/birth_year 3 Mar 1901 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 stored text"':
+      - cell "birth_year P2/birth_year"
+      - cell "3 Mar 1901"
+      - 'cell "wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922"':
+        - code: "wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922"
+      - cell "stored text":
+        - button "stored text"
+    - 'row "birth_place P2/birth_place Tarutino wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 stored text"':
+      - cell "birth_place P2/birth_place"
+      - cell "Tarutino"
+      - 'cell "wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922"':
+        - code: "wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922"
+      - cell "stored text":
+        - button "stored text"
+    - 'row "sex P2/sex F wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 stored text"':
+      - cell "sex P2/sex"
+      - cell "F"
+      - 'cell "wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922"':
+        - code: "wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922"
+      - cell "stored text":
+        - button "stored text"
+  - heading "parents" [level=3]
+  - paragraph: none
+  - heading "spouses" [level=3]
+  - table:
+    - row "person confidence evidence text document":
+      - columnheader "person"
+      - columnheader "confidence"
+      - columnheader "evidence text"
+      - columnheader "document"
+    - 'row "Wilhelm Gruneberg rel/spouse/P1/P2/292e9daf55d9 0.85 husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim stored text"':
+      - cell "Wilhelm Gruneberg rel/spouse/P1/P2/292e9daf55d9":
+        - button "Wilhelm Gruneberg"
+        - text: rel/spouse/P1/P2/292e9daf55d9
+      - cell "0.85"
+      - 'cell "husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim"':
+        - code: "husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim"
+      - cell "stored text":
+        - button "stored text"
+  - heading "children" [level=3]
+  - table:
+    - row "person confidence evidence text document":
+      - columnheader "person"
+      - columnheader "confidence"
+      - columnheader "evidence text"
+      - columnheader "document"
+    - 'row "Heinrich Gruneberg rel/parent-child/P2/P3/0df721657aca 0.85 husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim stored text"':
+      - cell "Heinrich Gruneberg rel/parent-child/P2/P3/0df721657aca":
+        - button "Heinrich Gruneberg"
+        - text: rel/parent-child/P2/P3/0df721657aca
+      - cell "0.85"
+      - 'cell "husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim"':
+        - code: "husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim"
+      - cell "stored text":
+        - button "stored text"
+  - heading "siblings" [level=3]
+  - paragraph: none
+  - heading "marriages" [level=3]
+  - paragraph:
+    - strong: married to
+    - button "Wilhelm Gruneberg"
+  - table:
+    - row "field value evidence text document":
+      - columnheader "field"
+      - columnheader "value"
+      - columnheader "evidence text"
+      - columnheader "document"
+    - 'row "marriage_year marriage/P1/P2/marriage_year 1922 husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim stored text"':
+      - cell "marriage_year marriage/P1/P2/marriage_year"
+      - cell "1922"
+      - 'cell "husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim"':
+        - code: "husband: Gruneberg Wilhelm 15 Dec 1895 Waldheim d. 1942 wife: Brauer Anna 3 Mar 1901 Tarutino m. 1922 children: Heinrich 12 Jul 1923 Waldheim"
+      - cell "stored text":
+        - button "stored text"

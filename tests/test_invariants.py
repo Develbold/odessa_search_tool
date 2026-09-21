@@ -17,6 +17,8 @@ from __future__ import annotations
 import ast
 import importlib.util
 import logging
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -921,6 +923,43 @@ def test_inv_05_no_real_personal_data_in_tracked_files():
         f"{len(hits)} watchlist hit(s) across {len({hit.source for hit in hits})} "
         "tracked file(s) -- run `python scripts/scan_personal_data.py --tree` for "
         "the file:line inventory (stdout is never committed)."
+    )
+
+
+def test_inv_05_verdict_store_is_gitignored():
+    """The _review_verdicts.jsonl sidecar must be gitignored regardless of
+    where the output directory is -- both the default odessa_results/ location
+    and an arbitrary path outside it.
+
+    Skips gracefully when git is unavailable (mirrors the existing INV-05
+    guards' style)."""
+    if shutil.which("git") is None:
+        pytest.skip("git not available -- cannot run git check-ignore")
+
+    repo_root = Path(__file__).parent.parent
+
+    # Standard location, covered by `odessa_results/` catch-all.
+    standard = "odessa_results/X_review_verdicts.jsonl"
+    result_standard = subprocess.run(
+        ["git", "check-ignore", "-q", standard],
+        cwd=repo_root,
+        capture_output=True,
+    )
+    assert result_standard.returncode == 0, (
+        f"{standard!r} is NOT gitignored -- the verdict store in odessa_results/ "
+        "would be committed, violating INV-05"
+    )
+
+    # Arbitrary location covered by the explicit `*_review_verdicts.jsonl` line.
+    elsewhere = "some_other_dir/family_review_verdicts.jsonl"
+    result_elsewhere = subprocess.run(
+        ["git", "check-ignore", "-q", elsewhere],
+        cwd=repo_root,
+        capture_output=True,
+    )
+    assert result_elsewhere.returncode == 0, (
+        f"{elsewhere!r} is NOT gitignored -- a verdict store outside odessa_results/ "
+        "would be committed when --output-dir points elsewhere, violating INV-05"
     )
 
 
