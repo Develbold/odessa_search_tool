@@ -990,3 +990,87 @@ questions landed, the identity index does not exist, and the four
 identity-note kinds still classify unreplayable with the identity-note
 reason.  The natural landing surface remains the GraphReplay/replay
 module this slice built on.
+
+## 21. First full review session against the M004 engine: four defect classes, 25 incorrect verdicts (2026-09-22, operator review; fixes queued as the next milestone)
+
+**Found during the first complete person-by-person review of one
+export** (2844 people / 4425 relationships / 126 stored documents,
+whole-document store, all names here deliberately omitted -- the real
+facts live in the gitignored `odessa_results/*_review.json` index and
+`*_review_verdicts.jsonl` sidecar, INV-05).  113 verdicts filed:
+84 correct, 25 incorrect (17 distinct fact ids), 3 recall reports,
+1 cleared.  The 25 incorrect verdicts resolve to four defect classes,
+each with a fix queued as a slice of the next milestone (name-free
+fact ids below are export-local and deterministic for the same input):
+
+- **Class 1 -- a different same-named man's entire family sheet
+  attached to the subject identity (11 facts).**  One Koblenz register
+  sheet states its husband's birth data (day-month-year + place) in
+  the row; the subject identity's recorded birth data positively
+  conflicts with it (different year AND different place), yet
+  `family_sheet_spouse`, `family_sheet_grandparent_spouse` and
+  `family_sheet_parent_child_fact` attached the sheet's wife and four
+  children to the subject because emission matches by name only
+  (INV-01 subject-relative extraction + INV-02 name-only identity).
+  Two `en_wife_of` prose matches on differently-surnamed sheets
+  produced two male-male spouse edges; the wrong record also supplied
+  a death year 17 years before the subject's birth (INV-03 flagged it,
+  correctly, but kept the fact).  Fixes queued: (a) birth-data
+  agreement gate at family-sheet emission -- a sheet row's stated
+  birth data that conflicts with the target identity's recorded birth
+  data routes the emitted facts through `resolve_identity_suffix` (the
+  D045 choke point) or withholds them with an INV-03 note; (b)
+  birth-place conflict becomes an identity-split trigger at
+  `get_or_create_person` (extends finding 13's year-gap-only rule;
+  conservative, split never merge); (c) same-sex spouse-edge guard --
+  withhold spouse/marriage edges between two identities with recorded
+  same sex, INFO-coded (INV-03 class).
+
+- **Class 2 -- a place pair missing from the curated place groups
+  over-split three identities (3 facts).**  `Sterbweideenstal` and
+  `Sterbweideenstahl` are one place per the reviewer; the curated
+  place_groups merge `Neu Arzis`/`Neu Arcis` but not this pair, so the
+  identity suffix (D045 canonicalization) differs and two Magdalena
+  same-named splits and one Karl same-named split stayed separate --
+  the reviewer marked the three "Identity kept distinct ... verify
+  this split" warnings incorrect.  Fix queued: add the pair to
+  `odessa_tool/data/name_variants.json` AND
+  `docs/place_groups_review.txt` together (the drift test
+  `test_place_groups_match_the_reviewed_list` pins both); both splits
+  dissolve via canonicalization.  (A month-level day disagreement in
+  one of the pairs stays one person per finding 13's rule.)
+
+- **Class 3 -- day/year-level disagreement keeps the first-read value
+  even when the majority of citations disagrees (3 facts).**  A birth
+  year was recorded from the first document read while two later
+  citations disagree; the reviewer confirmed the majority value and
+  marked the fact and its two "Sources disagree ... keeping the
+  first" warnings incorrect.  This is the deliberate D-08/finding 13
+  keep-first policy, not a parsing bug (extraction itself confirmed
+  correct).  Fix queued: when day/year-level values disagree and
+  multiple distinct citations exist, record every cited value in the
+  note and keep the plurality value (supersedes keep-first for this
+  case only; the identity-split threshold rule is untouched).
+
+- **Class 4 -- a prose pattern fired on a columnar birth index (1
+  fact).**  `en_wife_of` matched an Arcis-columnar register row
+  (child, birth date, place, father-given, mother surname+given,
+  film) and produced a male-male spouse edge between a minted
+  father-name identity and an export person.  Fixes queued: the
+  Class 1 same-sex guard catches the edge; additionally prose
+  patterns must not bind on columnar register classes (the
+  `docs/vital_record_formats.md` survey's un-parsed formats) --
+  verify the matched `pattern_name` before emitting spouse facts
+  from them.
+
+**Measurement note.**  The verdicts are the review harness's input:
+after the fixes land, re-export on warm cache and run
+`odessa-tool review-harness --json` -- the incorrect verdicts replay
+to `rejection_lifted`/`still_rejected`, giving the before/after counts
+(17 distinct facts is the baseline; the 3 recall reports ride the same
+run per finding 20c).  The export for this session was regenerated
+with `--review-max-document-chars 0` (whole documents) because the
+whole-store readability gate withholds every lift claim while any
+store file is truncated -- 126 stored, 0 truncated.  The finding-16
+standing mitigation (1500000) remains for ordinary reviewed sessions;
+whole-document storage is the replay-measurement shape.
