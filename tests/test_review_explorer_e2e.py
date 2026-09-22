@@ -204,6 +204,7 @@ def test_serving_changes_no_byte_of_the_export(served):
         fact["document"] for fact in person["facts"] if fact["document"]
     )
     _get(served.base, f"/api/documents/{cited}")
+    _get(served.base, "/api/recalls")
     try:
         urllib.request.urlopen(served.base + "/api/people/P999", timeout=10)
     except urllib.error.HTTPError:
@@ -378,3 +379,132 @@ def test_verdicts_survive_explorer_restart(monkeypatch, tmp_path):
         record = json.loads(line)  # raises if malformed
         missing = required_fields - record.keys()
         assert not missing, f"store line {i+1} missing fields: {missing}"
+
+def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
+    """The S04 mirror of test_verdicts_survive_explorer_restart: recall
+    reports POSTed to a running explorer (a person-kind report anchored to
+    a real export person, a fact-kind report naming that person) are live
+    in GET /api/recalls when a second explorer is started from the same
+    index, and absent from GET /api/verdicts (the resolved() exclusion).
+    Annotation-only (MEM046) still holds: the index and documents store
+    are byte-identical; the only new path is the _review_verdicts.jsonl
+    sidecar, and every recall line carries the required fields."""
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Wilhelm", "Gruneberg"):
+            from odessa_tool.models import SearchHit
+            return [
+                SearchHit(document_url=_FGS_URL, snippet=_FGS_TEXT),
+                SearchHit(document_url=_REG_URL, snippet=_REG_TEXT),
+            ]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {_FGS_URL: _FGS_TEXT, _REG_URL: _REG_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+
+    index_path = tmp_path / _INDEX_NAME
+    assert index_path.is_file()
+
+    before_snapshot = _snapshot(tmp_path)
+
+    httpd1 = build_server(index_path, 0)
+    port1 = httpd1.server_address[1]
+    base1 = f"http://127.0.0.1:{port1}"
+    t1 = threading.Thread(target=httpd1.serve_forever, name="recall-restart-srv1", daemon=True)
+    t1.start()
+
+    try:
+        _, _, people_body = _get(base1, "/api/people")
+        anchor_id = json.loads(people_body)[0]["id"]
+        filings = [
+            {
+                "recall_kind": "person", "given": "Sterbweiderich", "surname": "Steinmark",
+                "relation": "sibling", "anchor_person_id": anchor_id,
+                "comment": "the brother the export never derived",
+            },
+            {
+                "recall_kind": "fact", "person_id": anchor_id, "field": "birth_year",
+                "value": "1893", "comment": "off by a decade in the sheet",
+            },
+        ]
+        posted = []
+        for payload in filings:
+            status, _, rbody = _post(base1, "/api/recalls", payload)
+            assert status == 200, f"POST /api/recalls returned {status}"
+            posted.append(json.loads(rbody))
+
+        _, _, rbody1 = _get(base1, "/api/recalls")
+        live1 = json.loads(rbody1)
+        for record in posted:
+            assert record["fact_id"] in live1
+            assert live1[record["fact_id"]]["comment"] == record["comment"]
+    finally:
+        httpd1.shutdown()
+        httpd1.server_close()
+        t1.join(timeout=5)
+
+    # The restart: a second explorer from the same index.
+    httpd2 = build_server(index_path, 0)
+    port2 = httpd2.server_address[1]
+    base2 = f"http://127.0.0.1:{port2}"
+    t2 = threading.Thread(target=httpd2.serve_forever, name="recall-restart-srv2", daemon=True)
+    t2.start()
+    try:
+        _, _, rbody2 = _get(base2, "/api/recalls")
+        resumed = json.loads(rbody2)
+        for record in posted:
+            assert record["fact_id"] in resumed, (
+                f"recall {record['fact_id']!r} lost after restart"
+            )
+            assert resumed[record["fact_id"]]["comment"] == record["comment"]
+            assert resumed[record["fact_id"]]["recall_kind"] == record["recall_kind"]
+        # The verdict route stays pure: no recall id leaks into it.
+        _, _, vbody2 = _get(base2, "/api/verdicts")
+        verdicts = json.loads(vbody2)
+        for record in posted:
+            assert record["fact_id"] not in verdicts
+    finally:
+        httpd2.shutdown()
+        httpd2.server_close()
+        t2.join(timeout=5)
+
+    # Annotation-only (MEM046): the only new path is the sidecar.
+    after_snapshot = _snapshot(tmp_path)
+    store_path = store_path_for_index(index_path)
+    store_rel = str(store_path.relative_to(tmp_path))
+    new_paths = {rel for rel, sz, mt in after_snapshot} - {rel for rel, sz, mt in before_snapshot}
+    assert new_paths == {store_rel}, (
+        f"unexpected new/changed files after the recall session: {new_paths - {store_rel}}"
+    )
+    for rel, sz, mt in before_snapshot:
+        after_entry = next((a for a in after_snapshot if a[0] == rel), None)
+        assert after_entry is not None, f"{rel} disappeared after the recall session"
+        assert after_entry[1] == sz and after_entry[2] == mt, (
+            f"{rel} was mutated by the recall session (annotation-only violation)"
+        )
+
+    # Every sidecar line parses and carries the required fields; the two
+    # recall lines carry the recall fact_kinds and schema_version 2.
+    lines = [json.loads(line) for line in store_path.read_text(encoding="utf-8").splitlines()]
+    required = {"schema_version", "fact_id", "verdict", "comment", "recorded_at"}
+    for line in lines:
+        assert not (required - line.keys()), f"store line missing fields: {required - line.keys()}"
+    by_id = {line["fact_id"]: line for line in lines}
+    for record in posted:
+        stored = by_id[record["fact_id"]]
+        assert stored["verdict"] == "missing"
+        assert stored["schema_version"] == 2
+        expected_kind = "recall_person" if record["recall_kind"] == "person" else "recall_fact"
+        assert stored["fact_kind"] == expected_kind

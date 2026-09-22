@@ -63,6 +63,25 @@ Endpoints:
 - ``DELETE /api/verdicts/<id>`` appends a cleared tombstone for the
                                 fact_id; answers ``{"fact_id": ...,
                                 "verdict": null}``
+- ``GET /api/recalls``          live recall reports (S04: a person or vital
+                                fact the reviewer knows is missing, verdict
+                                "missing") as a JSON object keyed by fact_id
+- ``POST /api/recalls``         body ``{recall_kind: "person"|"fact", ...}``
+                                -- person kind: given/surname with at least
+                                one non-empty part, relation and
+                                anchor_person_id both-or-neither (the anchor
+                                must be a person of this session); fact kind:
+                                person_id (must exist), field from the vital
+                                vocabulary, non-empty value; validated
+                                guard-by-guard with honest 400s, then appended
+                                via ``VerdictStore.record_recall_*``; answers
+                                the stored record with status 200
+- ``DELETE /api/recalls/<id>``  appends a cleared tombstone for the recall id
+                                -- recall ids carry a slash (``missing/<hex>``)
+                                so the id must be percent-encoded in the path,
+                                exactly like verdict fact_ids (the handler
+                                splits path segments before unquoting);
+                                answers ``{"fact_id": ..., "verdict": null}``
 
 Unknown ids and unknown routes answer 404 with an honest JSON error
 body; every response carries ``application/json; charset=utf-8``,
@@ -109,6 +128,14 @@ _FAMILY_BUCKETS = ("parents", "children", "spouses", "siblings")
 
 _ERROR_ECHO_LIMIT = 120
 _BODY_CAP = 65536  # 64 KiB -- cap for POST request bodies
+
+#: Recall-report vocabularies (S04), restated from the store module the
+#: same way the store restates ``review_export._VITAL_FIELDS``: each
+#: module keeps its own constant and the test suite pins the chain
+#: (explorer <-> store <-> export) so the three cannot drift apart.
+_RECALL_KINDS = frozenset({"person", "fact"})
+_RECALL_RELATIONS = frozenset({"parent", "child", "sibling", "spouse"})
+_RECALL_FACT_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
 
 
 def _echo(text: str, limit: int = _ERROR_ECHO_LIMIT) -> str:
@@ -430,8 +457,10 @@ class ReviewSession:
 
 
 class ReviewRequestHandler(BaseHTTPRequestHandler):
-    """GET-only JSON API over the ReviewSession attached to the server as
-    ``server.session`` by :func:`build_server`."""
+    """JSON API over the ReviewSession attached to the server as
+    ``server.session`` by :func:`build_server`: the GET routes below plus
+    the verdict and recall write routes (POST/DELETE); every other verb
+    answers 405 with the honest JSON body."""
 
     protocol_version = "HTTP/1.1"
 
@@ -471,6 +500,9 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             if segments == ["", "api", "verdicts"]:
                 self._handle_post_verdicts()
                 return
+            if segments == ["", "api", "recalls"]:
+                self._handle_post_recalls()
+                return
             self._method_not_allowed()
         except OSError:
             pass
@@ -487,6 +519,9 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             segments = [unquote(part) for part in parsed.path.split("/")]
             if len(segments) == 4 and segments[1] == "api" and segments[2] == "verdicts":
                 self._handle_delete_verdict(segments[3])
+                return
+            if len(segments) == 4 and segments[1] == "api" and segments[2] == "recalls":
+                self._handle_delete_recall(segments[3])
                 return
             self._method_not_allowed()
         except OSError:
@@ -563,11 +598,14 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if segments == ["", "api", "verdicts"]:
             self._send_json(self.session.verdicts.resolved())
             return
+        if segments == ["", "api", "recalls"]:
+            self._send_json(self.session.verdicts.recalls())
+            return
         self._send_json_error(
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
-            "/api/documents/<name>, /api/verdicts",
+            "/api/documents/<name>, /api/verdicts, /api/recalls",
         )
 
     # -- responses ------------------------------------------------------
@@ -702,6 +740,142 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         )
         self._send_json({"fact_id": fact_id, "verdict": None})
 
+    # -- recall reports (S04) ------------------------------------------
+
+    def _handle_post_recalls(self) -> None:
+        """POST /api/recalls: file a missing-person or missing-fact recall
+        report.  The same guards-first battery as POST /api/verdicts
+        (host, same-origin, content-type, body cap, JSON shape), then
+        per-guard schema validation -- each guard answers its own honest
+        400 before any state is touched -- and finally the append through
+        ``VerdictStore.record_recall_*`` (the sole write path; this module
+        still never opens the store itself)."""
+        if not self._check_write_guards():
+            return
+        ok, body = self._read_json_body()
+        if not ok:
+            return
+        recall_kind = body.get("recall_kind", "")
+        if recall_kind not in _RECALL_KINDS:
+            self._send_json_error(
+                400,
+                f"recall_kind must be one of {sorted(_RECALL_KINDS)}, "
+                f"got {_echo(str(recall_kind))!r}",
+            )
+            return
+        comment = body.get("comment", "")
+        if not isinstance(comment, str):
+            comment = ""
+        try:
+            if recall_kind == "person":
+                record = self._recall_person_from_body(body, comment)
+            else:
+                record = self._recall_fact_from_body(body, comment)
+        except ValueError as exc:
+            self._send_json_error(400, str(exc))
+            return
+        self._send_json(record)
+
+    def _recall_person_from_body(self, body: dict, comment: str) -> dict:
+        """Validate a person-kind recall body and append it via the store.
+
+        Raises ValueError with an honest message for every schema
+        violation; the unknown-anchor guard runs here because only this
+        module knows the session's people.  Falsy relation/anchor values
+        count as absent (the store's both-or-neither truthiness)."""
+        given = body.get("given", "")
+        surname = body.get("surname", "")
+        if not isinstance(given, str) or not isinstance(surname, str):
+            raise ValueError("given and surname must be strings")
+        if not given and not surname:
+            raise ValueError(
+                "a missing-person recall needs at least one non-empty name part "
+                "(given or surname)"
+            )
+        relation = body.get("relation") or None
+        anchor = body.get("anchor_person_id") or None
+        if (relation is not None and not isinstance(relation, str)) or (
+            anchor is not None and not isinstance(anchor, str)
+        ):
+            raise ValueError("relation and anchor_person_id must be strings")
+        if bool(relation) != bool(anchor):
+            raise ValueError(
+                "relation and anchor_person_id are both-or-neither: file the relation "
+                "together with the person it is relative to, or neither for an "
+                f"unanchored report (got relation={relation!r}, "
+                f"anchor_person_id={anchor!r})"
+            )
+        if relation is not None and relation not in _RECALL_RELATIONS:
+            raise ValueError(
+                f"Invalid relation {relation!r}; allowed: {sorted(_RECALL_RELATIONS)}"
+            )
+        if anchor is not None and anchor not in self.session.people_by_id:
+            raise ValueError(
+                f"unknown anchor_person_id {_echo(anchor)!r} -- not a person in this "
+                "review session"
+            )
+        return self.session.verdicts.record_recall_person(
+            given=given,
+            surname=surname,
+            relation=relation,
+            anchor_person_id=anchor,
+            comment=comment,
+        )
+
+    def _recall_fact_from_body(self, body: dict, comment: str) -> dict:
+        """Validate a fact-kind recall body and append it via the store.
+
+        The unknown-person guard runs here (the session's people), the
+        vital-field vocabulary against this module's restated constant
+        (pinned against the store's), then the store's own validation as
+        the last line of defense."""
+        person_id = body.get("person_id", "")
+        field = body.get("field", "")
+        value = body.get("value", "")
+        if not isinstance(person_id, str) or not person_id:
+            raise ValueError("person_id is required and must be a non-empty string")
+        if person_id not in self.session.people_by_id:
+            raise ValueError(
+                f"unknown person_id {_echo(person_id)!r} -- not a person in this "
+                "review session"
+            )
+        if not isinstance(field, str) or field not in _RECALL_FACT_FIELDS:
+            raise ValueError(
+                f"Invalid recall field {_echo(str(field))!r}; "
+                f"allowed: {list(_RECALL_FACT_FIELDS)}"
+            )
+        if not isinstance(value, str) or not value:
+            raise ValueError("value must be a non-empty string")
+        return self.session.verdicts.record_recall_fact(
+            person_id=person_id,
+            field=field,
+            value=value,
+            comment=comment,
+        )
+
+    def _handle_delete_recall(self, recall_id: str) -> None:
+        """DELETE /api/recalls/<id>: tombstone one live recall report via
+        the store's clear path, with person_id/fact_kind taken from the
+        existing record (the _handle_delete_verdict pattern).  The id must
+        be a live recall -- unknown or already-tombstoned ids answer 400."""
+        if not self._check_write_guards():
+            return
+        live = self.session.verdicts.recalls()
+        if not recall_id or recall_id not in live:
+            self._send_json_error(
+                400,
+                f"unknown recall id {_echo(recall_id)!r} -- not a live recall report "
+                "in this review session",
+            )
+            return
+        existing = live.get(recall_id, {})
+        self.session.verdicts.clear(
+            fact_id=recall_id,
+            person_id=existing.get("person_id", ""),
+            fact_kind=existing.get("fact_kind", ""),
+        )
+        self._send_json({"fact_id": recall_id, "verdict": None})
+
     def _send_json(self, payload, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send_bytes(body, status, "application/json; charset=utf-8")
@@ -763,8 +937,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         description="Serve a read-only, offline explorer for an existing review export "
                     "(a <base>_review.json index plus its documents store, written by a "
                     "run with 'review' among --formats). Binds 127.0.0.1 only -- there is "
-                    "no host override -- serves GET only, never issues a request and "
-                    "never writes a file",
+                    "no host override -- never issues a request and never modifies the "
+                    "export (verdict and recall writes ride the gitignored sidecar only)",
     )
     parser.set_defaults(command="review-serve")
     parser.add_argument(
@@ -884,6 +1058,14 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .v-clear { background: #f0f0f0; }
 .v-clear:hover { background: #e0e0e0; }
 .verdict-err { color: #8a3b2e; font-size: 0.75rem; display: block; margin-top: 0.1rem; }
+.recall-form { margin: 0.2rem 0 0.5rem; }
+.recall-title { margin: 0.4rem 0 0.15rem; font-weight: bold; font-size: 0.87rem; }
+.recall-line { margin: 0.15rem 0; }
+.recall-label { display: inline-block; min-width: 160px; font-size: 0.8rem; color: #6b6353; vertical-align: top; }
+.recall-input { font-size: 0.82rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 240px; }
+.recall-row { margin: 0.3rem 0; font-size: 0.87rem; }
+.recall-text { margin-right: 0.4rem; }
+.recall-list { margin: 0.2rem 0; }
 </style>
 </head>
 <body>
@@ -914,6 +1096,7 @@ var people = [];
 var selectedId = null;
 var searchTimer = null;
 var verdicts = {};
+var recalls = {};
 
 function el(tag, cls, text) {
   var node = document.createElement(tag);
@@ -1031,6 +1214,206 @@ function clearVerdictAction(cell, factId, personId, factKind) {
     var errSpan = cell.querySelector(".verdict-err");
     if (errSpan) { errSpan.textContent = "clear failed: network error"; }
   });
+}
+
+/* Recall reports (S04): a missing person or a missing vital fact the
+   reviewer knows this export lacks.  Filing rides POST /api/recalls; the
+   list below shows this person's reports (person-kind reports anchored
+   here plus fact-kind reports naming this person) and clears them
+   through DELETE /api/recalls/<id> -- recall ids carry a slash
+   ("missing/<hex>"), so they are encodeURIComponent-ed in the path
+   exactly like verdict fact_ids.  Every value reaches the page through
+   el()/textContent: the given/surname and comment are reviewer input and
+   must never become markup. */
+var RECALL_FIELDS = ["birth_year", "birth_place", "death_year", "death_place", "sex"];
+
+function recallLabel(rec) {
+  if (rec.recall_kind === "person") {
+    var name = [rec.given, rec.surname].filter(function (part) { return part; }).join(" ");
+    var rel = rec.relation ? (" — " + rec.relation + " of this person") : "";
+    return "missing person: " + name + rel;
+  }
+  return "missing fact: " + rec.field + " = " + rec.value;
+}
+
+/* This person's recall reports: person-kind reports anchored here (the
+   store carries the anchor id in person_id) plus fact-kind reports naming
+   this person.  Unanchored person-kind reports (person_id "") belong to
+   no person page by design. */
+function recallListFor(personId) {
+  return Object.keys(recalls).map(function (id) { return recalls[id]; })
+    .filter(function (rec) {
+      return rec && rec.person_id === personId
+        && (rec.recall_kind === "person" || rec.recall_kind === "fact");
+    });
+}
+
+function fillRecallList(listEl, personId, errSpan) {
+  listEl.textContent = "";
+  var entries = recallListFor(personId);
+  if (!entries.length) {
+    listEl.appendChild(el("p", "hint", "no recall reports for this person"));
+    return;
+  }
+  entries.forEach(function (rec) {
+    var row = el("div", "recall-row");
+    row.appendChild(el("span", "recall-text", recallLabel(rec)));
+    row.appendChild(actionButton("clear", function () {
+      deleteRecall(rec.fact_id, errSpan, personId, listEl);
+    }, "verdict-btn v-clear"));
+    if (rec.comment) { row.appendChild(el("div", "verdict-comment-text", rec.comment)); }
+    row.appendChild(el("div", "fact-id", rec.fact_id || ""));
+    listEl.appendChild(row);
+  });
+}
+
+function postRecall(body, errSpan, onFiled) {
+  fetch("/api/recalls", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  }).then(function (resp) {
+    return resp.json().then(function (payload) { return { status: resp.status, payload: payload }; });
+  }).then(function (result) {
+    if (result.status === 200) {
+      recalls[result.payload.fact_id] = result.payload;
+      errSpan.textContent = "";
+      onFiled(result.payload);
+    } else {
+      errSpan.textContent = (result.payload && result.payload.error)
+        ? result.payload.error : "report failed (status " + result.status + ")";
+    }
+  }).catch(function () {
+    errSpan.textContent = "report failed: network error";
+  });
+}
+
+function deleteRecall(id, errSpan, personId, listEl) {
+  fetch("/api/recalls/" + encodeURIComponent(id), { method: "DELETE" })
+  .then(function (resp) {
+    return resp.json().then(function (payload) { return { status: resp.status, payload: payload }; });
+  }).then(function (result) {
+    if (result.status === 200) {
+      delete recalls[id];
+      errSpan.textContent = "";
+      fillRecallList(listEl, personId, errSpan);
+    } else {
+      errSpan.textContent = (result.payload && result.payload.error)
+        ? result.payload.error : "clear failed (status " + result.status + ")";
+    }
+  }).catch(function () {
+    errSpan.textContent = "clear failed: network error";
+  });
+}
+
+function recallFormRow(labelText, input) {
+  var line = el("div", "recall-line");
+  var label = el("label", "recall-label", labelText);
+  if (input.id) { label.htmlFor = input.id; }
+  line.appendChild(label);
+  line.appendChild(input);
+  return line;
+}
+
+function recallPersonForm(personId, errSpan, listEl) {
+  var form = el("div", "recall-form");
+  form.appendChild(el("p", "recall-title", "report a missing person"));
+  var given = document.createElement("input");
+  given.type = "text"; given.id = "recall-person-given";
+  given.className = "recall-input"; given.placeholder = "given name";
+  var surname = document.createElement("input");
+  surname.type = "text"; surname.id = "recall-person-surname";
+  surname.className = "recall-input"; surname.placeholder = "surname";
+  var relation = document.createElement("select");
+  relation.id = "recall-person-relation";
+  relation.className = "recall-input";
+  var unanchored = el("option", null, "not related to this person");
+  unanchored.value = "";
+  relation.appendChild(unanchored);
+  ["sibling", "spouse", "parent", "child"].forEach(function (rel) {
+    var opt = el("option", null, rel + " of this person");
+    opt.value = rel;
+    relation.appendChild(opt);
+  });
+  var comment = document.createElement("input");
+  comment.type = "text"; comment.id = "recall-person-comment";
+  comment.className = "recall-input"; comment.placeholder = "comment";
+  form.appendChild(recallFormRow("given", given));
+  form.appendChild(recallFormRow("surname", surname));
+  form.appendChild(recallFormRow("relation to this person", relation));
+  form.appendChild(recallFormRow("comment", comment));
+  form.appendChild(actionButton("report missing person", function () {
+    var body = {
+      recall_kind: "person",
+      given: given.value, surname: surname.value, comment: comment.value
+    };
+    if (relation.value) {
+      body.relation = relation.value;
+      body.anchor_person_id = personId;
+    }
+    postRecall(body, errSpan, function () {
+      given.value = ""; surname.value = ""; relation.value = ""; comment.value = "";
+      fillRecallList(listEl, personId, errSpan);
+    });
+  }, "verdict-btn v-correct"));
+  return form;
+}
+
+function recallFactForm(personId, errSpan, listEl) {
+  var form = el("div", "recall-form");
+  form.appendChild(el("p", "recall-title", "report a missing fact"));
+  var field = document.createElement("select");
+  field.id = "recall-fact-field";
+  field.className = "recall-input";
+  RECALL_FIELDS.forEach(function (name) {
+    var opt = el("option", null, name);
+    opt.value = name;
+    field.appendChild(opt);
+  });
+  var value = document.createElement("input");
+  value.type = "text"; value.id = "recall-fact-value";
+  value.className = "recall-input";
+  value.placeholder = "value the export should carry";
+  var comment = document.createElement("input");
+  comment.type = "text"; comment.id = "recall-fact-comment";
+  comment.className = "recall-input"; comment.placeholder = "comment";
+  form.appendChild(recallFormRow("field", field));
+  form.appendChild(recallFormRow("value", value));
+  form.appendChild(recallFormRow("comment", comment));
+  form.appendChild(actionButton("report missing fact", function () {
+    postRecall({
+      recall_kind: "fact", person_id: personId,
+      field: field.value, value: value.value, comment: comment.value
+    }, errSpan, function () {
+      value.value = ""; comment.value = "";
+      fillRecallList(listEl, personId, errSpan);
+    });
+  }, "verdict-btn v-correct"));
+  return form;
+}
+
+function recallSection(personId) {
+  var box = el("div", "family");
+  box.id = "recall-area";
+  box.appendChild(el("h3", null,
+    "recall reports -- name a person or a vital fact you know is missing from these results"));
+  var errSpan = el("span", "verdict-err recall-err", "");
+  var listEl = el("div", "recall-list");
+  fillRecallList(listEl, personId, errSpan);
+  box.appendChild(recallPersonForm(personId, errSpan, listEl));
+  box.appendChild(recallFactForm(personId, errSpan, listEl));
+  box.appendChild(el("p", "recall-label", "filed reports for this person"));
+  box.appendChild(listEl);
+  box.appendChild(errSpan);
+  return box;
+}
+
+/* A person opened before /api/recalls answered gets its recall section
+   rebuilt in place once the recall map arrives. */
+function refreshRecallSection() {
+  if (selectedId === null) { return; }
+  var existing = document.getElementById("recall-area");
+  if (existing) { existing.replaceWith(recallSection(selectedId)); }
 }
 
 function tokens(query) {
@@ -1286,6 +1669,7 @@ function renderPerson(person) {
   view.appendChild(familySection("children", family.children || [], person.id));
   view.appendChild(familySection("siblings", family.siblings || [], person.id));
   view.appendChild(marriagesSection(person.marriages || [], person.id));
+  view.appendChild(recallSection(person.id));
 }
 
 function closeDocumentView() {
@@ -1440,6 +1824,13 @@ getJSON("/api/people").then(function (result) {
 
 getJSON("/api/verdicts").then(function (result) {
   if (result.status === 200) { verdicts = result.payload || {}; }
+}).catch(function () {});
+
+getJSON("/api/recalls").then(function (result) {
+  if (result.status === 200) {
+    recalls = result.payload || {};
+    refreshRecallSection();
+  }
 }).catch(function () {});
 </script>
 </body>

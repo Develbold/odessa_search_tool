@@ -27,6 +27,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from odessa_tool import crawl, invariants, site
+from odessa_tool.extraction import extract_relatives
 from odessa_tool.config import ODESSA_SEARCH_PAGE, CrawlConfig
 from odessa_tool.models import SearchHit
 from odessa_tool.tui import CrawlState
@@ -104,6 +105,83 @@ def test_inv_01_a_document_is_re_read_for_every_subject_that_finds_it(monkeypatc
     # Second half: that re-read cost no request, no delay and no budget
     # slot -- the document was fetched exactly once across the whole run.
     assert fetches.count(_DOC_URL) == 1, (
+        f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    )
+
+
+# -- INV-01, couple-level (M004/S01 T02's widening): one multi-family -----
+#
+# sheet, two families; each subject must receive only their own couple's
+# spouse candidate and grandparent pair. Own synthetic surnames
+# (Morgenbach/Dornfeld/Heidekamp/Vennhaus/Lichtenfeld, SYNTHETIC_POOL), so
+# this scenario shares no data with the crawl-level scenario above.
+_TWO_FAMILY_SHEET = (
+    "husband:  Morgenbach   Johann     1880 Sterbweideenstal\n"
+    "wife:     Dornfeld     Anna       1884 Arzis\n"
+    "children: Emil                    1905\n"
+    "father:   Morgenbach   Peter      1850 Sterbweideenstal\n"
+    "mother:   Vennhaus     Maria      1855 Arzis\n"
+    "husband:  Morgenbach   Sterbweiderich  1878 Tarutino\n"
+    "wife:     Heidekamp    Emma       1882 Tarutino\n"
+    "father:   Morgenbach   Wilhelm    1845 Sterbweideenstal\n"
+    "mother:   Lichtenfeld  Sophie     1848 Sterbweideenstal\n"
+)
+_TWO_FAMILY_URL = "https://example.invalid/morgenbach-zwei-familien.txt"
+
+
+def test_inv_01_a_multi_family_sheet_yields_each_subject_its_own_couple():
+    """The stronger form of INV-01 (M004/S01 T02): the same sheet yields not
+    just different families per subject but the CORRECT couple per subject.
+    Extraction-level guard, through the same ``extract_relatives`` surface
+    the crawl consumes: for each of the two same-surname husbands, the
+    parent edges and the spouse candidate must come only from that
+    subject's own couple -- no cross-couple edge in either direction."""
+    johann = extract_relatives(
+        _TWO_FAMILY_SHEET, "Johann", "Morgenbach", _TWO_FAMILY_URL
+    )
+    Sterbweiderich = extract_relatives(
+        _TWO_FAMILY_SHEET, "Sterbweiderich", "Morgenbach", _TWO_FAMILY_URL
+    )
+
+    # Johann: parents are exactly his own pair (Peter Morgenbach / Maria
+    # Vennhaus); Wilhelm's pair belongs to Sterbweiderich's couple and must not
+    # reach Johann in either direction.
+    johann_parents = [
+        pcf.parent_name for pcf in johann.parent_child_facts
+        if pcf.child_name and "Johann" in pcf.child_name
+    ]
+    assert len(johann_parents) == 2 and (
+        any("Peter" in n for n in johann_parents)
+        and any("Maria" in n for n in johann_parents)
+    ), f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    assert not any("Wilhelm" in n or "Sophie" in n for n in johann_parents), (
+        f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    )
+    johann_spouses = [
+        rc.raw_name for rc in johann.relatives if rc.relation_type == "spouse"
+    ]
+    assert len(johann_spouses) == 1 and "Dornfeld" in johann_spouses[0], (
+        f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    )
+
+    # Sterbweiderich, same document text: HIS pair (Wilhelm Morgenbach / Sophie
+    # Lichtenfeld) and his only wife (Emma Heidekamp) -- none of Johann's
+    # couple's facts.
+    Sterbweiderich_parents = [
+        pcf.parent_name for pcf in Sterbweiderich.parent_child_facts
+        if pcf.child_name and "Sterbweiderich" in pcf.child_name
+    ]
+    assert len(Sterbweiderich_parents) == 2 and (
+        any("Wilhelm" in n for n in Sterbweiderich_parents)
+        and any("Sophie" in n for n in Sterbweiderich_parents)
+    ), f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    assert not any("Peter" in n or "Maria" in n for n in Sterbweiderich_parents), (
+        f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    )
+    Sterbweiderich_spouses = [
+        rc.raw_name for rc in Sterbweiderich.relatives if rc.relation_type == "spouse"
+    ]
+    assert len(Sterbweiderich_spouses) == 1 and "Heidekamp" in Sterbweiderich_spouses[0], (
         f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
     )
 
@@ -532,6 +610,149 @@ def test_inv_02_two_same_named_people_with_different_birth_data_stay_distinct(mo
         "the two Amalies' parent sets must be disjoint, or one has silently absorbed the "
         f"other's family. {invariants.INV_02.consequence}"
     )
+
+
+# -- INV-02 behavioural half, the rejoin direction (M004/S02): the same ---
+# name-only rule runs both ways on a repeated name, so the rejoin must be
+# pinned as INV-02-compliant behaviour, not left an unguarded
+# implementation detail. Shaped like the distinct-people guard above, not
+# its data: root Bernhard Krieger's grandmother "Amalie Braun" -- born
+# 1882 in Sarata -- and an unrelated wife of the same name born 1862 in
+# Glueckstal (all SYNTHETIC_POOL names).
+_INV02_DOC_KRIEGER_URL = "https://example.invalid/krieger_family.txt"
+_INV02_DOC_FISCHER_URL = "https://example.invalid/fischer_family.txt"
+_INV02_DOC_REPEAT_URL = "https://example.invalid/fischer_repeat.txt"
+
+_INV02_DOC_KRIEGER_TEXT = (
+    "husband:   Krieger         Bernhard         1 Jan 1905 Kulm\n"
+    "wife:      Voigt           Ida              1 Jan 1907 Kulm\n"
+    "father:    Krieger         Adolf            1 Jan 1880 Sarata\n"
+    "mother:    Braun           Amalie           1 Jan 1882 Sarata\n"
+)
+# The unrelated same-named wife: her birth data conflicts with the
+# grandmother's on both fields, so she is split off under the 1862
+# identity.
+_INV02_DOC_FISCHER_TEXT = (
+    "husband:   Fischer         Ludwig           1 Jan 1858 Kassel\n"
+    "wife:      Braun           Amalie           1 Jan 1862 Glueckstal\n"
+    "children:                  Otto             1 Jan 1888 Kassel\n"
+)
+# The repeat mention: the SAME 1862 person, stated at a different
+# precision (bare year beside the unchanged place) with a marriage remark
+# so the rejoining document's fact has a relationship surface. Pre-widening
+# this minted a third Amalie Braun fragment node.
+_INV02_DOC_REPEAT_TEXT = (
+    "husband:   Fischer         Ludwig           1 Jan 1858 Kassel\n"
+    "wife:      Braun           Amalie           1862 Glueckstal      m. 20 Apr 1885\n"
+)
+
+
+def test_inv_02_a_differently_stated_repeat_mention_rejoins_the_split_identity(monkeypatch, caplog):
+    """The widened statement's rejoin half, end to end through the real
+    orchestrator (the same crawl-stub scaffolding as the guard above): a
+    repeat mention of a split-off same-named identity, stating the same
+    birth data at a different precision, must rejoin that identity --
+    exactly two Amalie Braun nodes with the repeat's marriage on the
+    rejoined node -- because positive agreement is exact data comparison
+    only (same year or same normalized place, conflict-free elsewhere),
+    and the validated split it rejoins into stays untouched."""
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        if (given, surname) == ("Bernhard", "Krieger"):
+            return [SearchHit(document_url=_INV02_DOC_KRIEGER_URL, snippet=_INV02_DOC_KRIEGER_TEXT)]
+        if (given, surname) == ("Amalie", "Braun"):
+            return [
+                SearchHit(document_url=_INV02_DOC_FISCHER_URL, snippet=_INV02_DOC_FISCHER_TEXT),
+                SearchHit(document_url=_INV02_DOC_REPEAT_URL, snippet=_INV02_DOC_REPEAT_TEXT),
+            ]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {
+            _INV02_DOC_KRIEGER_URL: _INV02_DOC_KRIEGER_TEXT,
+            _INV02_DOC_FISCHER_URL: _INV02_DOC_FISCHER_TEXT,
+            _INV02_DOC_REPEAT_URL: _INV02_DOC_REPEAT_TEXT,
+        }.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Bernhard", surname="Krieger",
+        max_tree_search_depth=1, max_requests=50, contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_invariants")
+    with caplog.at_level(logging.INFO):
+        graph = crawl.run_crawl(config, logger)
+
+    brauns = [
+        p for p in graph.people()
+        if p.primary_given == "Amalie" and p.primary_surname == "Braun"
+    ]
+    assert len(brauns) == 2, (
+        "the differently-stated repeat mention must rejoin the split-off 1862 identity "
+        "instead of minting a third Amalie Braun fragment node. "
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+    grandmother = next(p for p in brauns if p.birth_place == "Sarata")
+    fischer_wife = next(p for p in brauns if p.birth_place == "Glueckstal")
+
+    # The rejoined node holds the split document's full date (first-seen
+    # wins; the repeat's bare year adds no precision) and its provenance
+    # still cites the document whose value won.
+    assert fischer_wife.birth_year == "1 Jan 1862", (
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+    assert fischer_wife.fact_provenance["birth_year"].document_url == _INV02_DOC_FISCHER_URL
+    assert any("kept distinct" in note for note in fischer_wife.notes), (
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+
+    # The rejoining document's marriage attaches to the rejoined node, and
+    # there is no third same-named node left to dangle it on.
+    ludwig = next(p for p in graph.people() if p.primary_given == "Ludwig")
+    repeat_marriage = next(
+        row for row in graph.recorded_marriages() if row[2] == "20 Apr 1885"
+    )
+    assert {repeat_marriage[0], repeat_marriage[1]} == {fischer_wife.id, ludwig.id}, (
+        "the repeat mention's relationship must land on the rejoined identity, "
+        f"not on a minted fragment. {invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+    assert repeat_marriage[4]["marriage_year"].document_url == _INV02_DOC_REPEAT_URL
+
+    # The validated split survives untouched: the grandmother's birth data
+    # and family, and the 1862 person's own child, are exactly as the
+    # splitting document recorded them.
+    assert grandmother.birth_year == "1 Jan 1882"
+    assert grandmother.fact_provenance["birth_year"].document_url == _INV02_DOC_KRIEGER_URL
+    otto = next(p for p in graph.people() if p.primary_given == "Otto")
+    bernhard = next(p for p in graph.people() if p.primary_given == "Bernhard")
+    ottos_parents = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == otto.id
+    }
+    bernhards_parents = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == bernhard.id
+    }
+    assert ottos_parents == {fischer_wife.id, ludwig.id}, (
+        f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
+    )
+    assert grandmother.id in bernhards_parents and fischer_wife.id not in bernhards_parents
+
+    # The rejoin is countable: the [identity-rejoined] reason code names
+    # the person and the canonical variant suffix it rejoined.
+    rejoined = [m for m in caplog.messages if "[identity-rejoined]" in m]
+    assert rejoined, (
+        "a routed rejoin must emit its [identity-rejoined] reason code, or the "
+        f"rejoin is not observable from a crawl log. {invariants.INV_02.consequence}"
+    )
+    assert all("Amalie Braun" in m for m in rejoined)
+    assert any("split-off identity suffix '1862'" in m for m in rejoined)
 
 
 # -- INV-04 crawl guard: a real PoliteSession, stubbed one layer below ----

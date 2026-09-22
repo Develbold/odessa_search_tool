@@ -34,12 +34,20 @@ INV_01 = Invariant(
         "Extraction is subject-relative: a family-sheet document only yields facts "
         "relative to whichever subject is currently being searched, so the same "
         "document must be re-read for every subject whose search turns it up, "
-        "rather than consumed once by whoever finds it first."
+        "rather than consumed once by whoever finds it first -- and within a sheet "
+        "holding several families, a subject's facts come from the subject's own "
+        "couple (its own husband/wife rows and the grandparent pair whose stated "
+        "surnames reconcile to that couple), never from another couple on the same "
+        "sheet."
     ),
     consequence=(
         "Consuming a document once, for whoever found it first, drops the rest of "
         "that document's families -- every person named only on a later-matched "
-        "sheet silently never reaches the graph or the export."
+        "sheet silently never reaches the graph or the export. And without "
+        "per-couple grouping, a subject on a multi-family compilation sheet "
+        "inherits the first family's slots: other couples' wives arrive as spouse "
+        "candidates and other men's grandparent pairs attach to the first "
+        "husband/wife pair, all silently plausible."
     ),
 )
 
@@ -49,13 +57,25 @@ INV_02 = Invariant(
         "Identity matching is name-only and never fuzzy: normalization handles "
         "case, diacritics, punctuation and the curated name-variant groups, but no "
         "edit distance or other fuzzy comparison ever decides whether two names "
-        "are the same person."
+        "are the same person -- and the same exact-comparison rule governs both "
+        "directions of a repeated name: same-named people are split apart by "
+        "conflicting birth data, and a repeat mention whose stated birth data "
+        "positively agrees with exactly one already-split-off identity is "
+        "rejoined to it (the split suffix canonicalized to the stated year when "
+        "a year is parseable, the normalized place otherwise), so birth data "
+        "decides both the split and the rejoin and no fuzzy comparison ever does."
     ),
     consequence=(
         "Introducing edit-distance or otherwise fuzzy identity matching silently "
         "merges two real people into one node -- worse than leaving duplicates for "
         "a human to merge by hand in Gramps, and not reversible from the export "
-        "alone."
+        "alone. The rejoin direction is equally exposed: routing a repeat mention "
+        "to a split-off identity on anything looser than exact data comparison "
+        "(a within-threshold year gap alone, or a fuzzy place match) merges two "
+        "real same-named people just as silently -- while ambiguity must stay "
+        "conservative: zero or multiple positively agreeing variants keep minting "
+        "a separate node, because the duplicate a human merges by hand beats a "
+        "wrong merge."
     ),
 )
 

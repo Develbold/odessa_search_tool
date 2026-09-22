@@ -711,3 +711,282 @@ milestone is planned -- either implemented (windowed storage, with the
 guard test extended to cover windowed stores) or the mitigation
 close-out recorded in this section. The section-15 operator step
 (re-measure on the real corpus) is discharged by the numbers above.
+
+## 17. Grandparent-reconciliation ambiguity classes the engine deliberately leaves undecided (M004/S01 T02/T04, INV-02/INV-03)
+
+**Found while replacing positional grandparent slotting with per-couple
+reconciliation (M004/S01).** A compilation sheet's `father:`/`mother:` pair
+is now reconciled to one spouse of the subject's couple by the father row's
+stated surname, exact-match after normalization (INV-02: no edit distance),
+with arrival order inside the couple as tiebreak. Two ambiguity classes
+remain undecided, deliberately:
+
+1. **A grandparent surname that matches both spouses.** A same-surname
+   marriage (or a one-surname village sheet) makes the father row's surname
+   equal both the husband's and the wife's stated surname. The pair then
+   falls to the arrival-order tiebreak and can attach to the wrong side
+   with no warning at all: the decision is by convention, not evidence, so
+   neither INV-03's chronology nor the structural checks may catch it.
+2. **A wife whose `wife:` row carries a married instead of maiden
+   surname.** Her parents' surname then matches neither stated surname, so
+   the pair is withheld: persons kept, parent edge lost (INV-03), and one
+   INFO line per sheet (`unreconcilable-grandparent-pair`, naming the
+   document URL). This is the recall cost of INV-02's no-fuzzy rule -- the
+   right trade by the invariant, but a real recall gap for
+   married-surname sheets.
+
+**Measured count.** Class 2 is countable from any crawl or replay log:
+`grep -c unreconcilable-grandparent-pair`. No corpus-level count is
+recorded here yet: when this slice closed (2026-09-22) the acceptance
+corpus's review index and verdict sidecar were not present in the
+environment (the gitignored `odessa_results/` held export files only, no
+`*_review.json` / `*_review_verdicts.jsonl`), so the measured
+`still_wrong 8 -> 0` acceptance run of the M004 roadmap could not be
+re-run here. Take the count on the next reviewed session -- and record the
+"no edge because the sheet was ambiguous" vs "no edge because extraction
+missed it" distinction in tooling where S04's honest-gap work lands.
+
+Also open on the same surface: a third `father:`/`mother:` pair inside ONE
+couple (both sides already filled) is treated as unreconcilable rather
+than guessed onto a side -- correct for multi-family sheets, but a genuine
+three-grandparent-couple sheet (e.g. a widowed grandparent remarried)
+would lose its third pair's edge.
+
+## 18. Same-name split rejoin: ambiguity classes the engine deliberately leaves undecided, and the corpus measurement still owed (M004/S02 T04, INV-02)
+
+**Found while documenting the M004/S02 rejoin fix.** A same-named identity
+that was legitimately split off from the default one by conflicting birth
+(`docs/open_tasks.md` finding 13's split) is now rejoined by repeat
+mentions instead of minting fragment nodes: the identity suffix is
+canonicalized at the `get_or_create_person` index choke point (the stated
+year when a year is parseable, the normalized place otherwise) and a fact
+whose stated birth data positively agrees with exactly one split-off
+variant routes to that variant's identity. "Positively agrees" is exact
+data comparison only (MEM122): every birth-data pair both sides state is
+conflict-free under the existing `_describe_conflict` predicates, and at
+least one stated pair is EQUAL under the machinery's own comparison (same
+extracted year, or `normalize_place`-equal place) -- the
+within-threshold year tolerance is the conflict-free condition only and
+never by itself routes a rejoin, because a genuinely different second
+person sits inside the same tolerance. Zero or multiple agreeing variants
+keep minting a new identity. All of this is INV-02-compliant behaviour,
+pinned by the widened INV-02 statement (`odessa_tool/invariants.py`) and
+its behavioural guards (`tests/test_identity_split_rejoin.py`, the crawl-
+level guards in `tests/test_crawl_identity_conflict.py` and
+`tests/test_invariants.py`).
+
+**Deliberately-open ambiguity classes** (each is the conservative
+ direction by INV-02's own lesser-evil; a fix for any of them must not
+ turn into fuzzy matching):
+
+1. **Multiple positively-agreeing variants stay a new identity.** A fact
+   that agrees with two or more split-off variants is ambiguous -- the
+   engine mints a new identity (a conservative duplicate) rather than
+   silently picking between two real people. A future disambiguator would
+   need new evidence (e.g. the repeat document's spouse/children overlap),
+   not a relaxation of the comparison.
+2. **A fact with no positively-agreeing variant stays a new identity.**
+   Includes the near-miss shapes: a repeat whose only stated pair falls
+   inside the year tolerance but is not exactly equal and shares no equal
+   place pair (the crowded-cluster case), and a repeat stated with data
+   the variant never recorded.
+3. **The no-conflict path still routes to the default identity even when
+   split-off variants exist** (the crowded-cluster residual): a fact that
+   does not conflict with the default never consults the variants, so in
+   a name crowded with several split identities a fact may land on the
+   default node though a split-off variant's data matches it more
+   precisely. Keeping the hot path scan-free was deliberate (T02); any
+   change here must preserve that.
+4. **Data-less variants are never rejoined.** Positive agreement requires
+   at least one stated pair, so a split-off identity whose birth data was
+   never recorded cannot be a rejoin target; its repeat mentions mint new
+   identities (duplicates) until a human merges them.
+
+**Measured count and honest state.** Class 1-2 outcomes are countable
+only as "separate nodes minted"; the rejoin direction is countable from
+any crawl or replay log: `grep -c identity-rejoined` (one INFO line per
+routed rejoin, naming the person and the canonical variant suffix it
+rejoined -- the S01 `unreconcilable-grandparent-pair` precedent). No
+corpus-level count is recorded here yet: when this slice closed
+(2026-09-22) the reviewer's verdict sidecar was again absent from the
+environment -- a pruned, count-shaped probe across the home tree found 0
+`*_review_verdicts.jsonl` files anywhere, so the verdict-driven
+measurement has nothing to replay. The only review indexes present are
+two probe-named synthetic artifacts (schema 1, 4 people / 4 stored
+documents each, `probe`-named documents store, one in the worktree's
+untracked output dir and one outside the project) left by an earlier
+engine-path probe -- not the reviewer's Gotthilf corpus -- and running
+the harness against one of them with no verdict sidecar yields an
+all-zero report (exit 0, every count 0), which is a run but not a
+measurement. So the reviewer's Gotthilf-specific before/after (3 nodes
+for 2 people pre-fix, per the plan-time probes `.gsd/exec/e4f0e982`
+and `.gsd/exec/2712e711`) and the warm-cache regenerated export
+re-verification are milestone-level reviewer work, exactly as finding 17
+recorded for its own 8-fact measurement. The offline proof actually
+obtained is the suite: the 6 fragment reproductions (red at T01, green
+after T02), the 4 conservative guards, the crawl-level rejoin and
+conservative-guard proofs (T03), and the INV-02 widened-contract guard
+(T04, red under an in-process pre-T02 engine simulation, green on the
+shipped engine). Take the `identity-rejoined` count on the next reviewed
+session against the real corpus, and record the corpus-level
+before/after node counts there.
+
+## 19. Warning-verdict replay: the identity-note residual, the url-less-kind truncation coupling, and the corpus measurement still owed (M004/S03 T04)
+
+**What shipped (M004/S03):** the review harness's warning verdicts -- the
+five INV-03 judgment kinds (family-sheet parent-child rejection
+"Not linked as parent-child to ...", relative-edge rejection
+"Not linked as {type} to ...", marriage refusal
+"Marriage to ... not recorded", visit-conflict withholding
+"Relatives from {url} not linked to this person", lifespan flag
+"Sanity check: ...") -- are classified by an offline whole-graph replay
+(`odessa_tool/review_replay.py`: a deterministic subject x document
+cross-product rebuild through `crawl.process_search_hit`, the per-hit
+seam extracted in the same slice) into still_rejected / rejection_lifted
+/ not-derived, with both honesty gates and warning-inclusive counts
+(REPORT_SCHEMA_VERSION 2; README section "The review harness" documents
+the semantics).  Three things stay deliberately open:
+
+**(a) The identity-note replay residual.**  The four identity-layer note
+kinds -- "Identity kept distinct", "Possible distinct person merged:",
+"Sources disagree on", "Place spellings merged:" (the prefix strings at
+`review_replay.py:129-132`) -- classify unreplayable with
+REASON_IDENTITY_NOTE because no replay question is defined for
+split/rejoin/merge judgments.  This is a deliberate refusal, not a parse
+failure: the parser recognizes all four and gives them a kind marker
+(the distinction from REASON_UNRECOGNIZED_NOTE).  It is also genuinely a
+different question from the five judgment kinds: a rejection is a single
+withholding that can be reproduced or lifted, while a split/rejoin/merge
+is a state of the identity layer -- "these two mentions are the same
+person" / "they are not".  A changed `CONFLICTING_YEAR_GAP_THRESHOLD`
+(graph.py) moves a split, so "still split" is mechanically answerable,
+but the harness has no identity index to answer it against and no
+defined question shape for which side of a split the reviewer was
+approving.  Deliberately open; the natural S04 follow-up surface once
+the recall-gap questions land -- the slice's GraphReplay surface is
+exactly where an identity index would be added.  Until then the reason
+is honest: no question, no answer, never guessed.
+
+**(b) The url-less-kind truncation coupling.**  Lift claims for judgments
+that cite no url (marriage refusals and lifespan flags -- the other
+three kinds carry the note's url and the per-judgment `_replay_blocker`
+gate) are gated only on the whole store's readability
+(`GraphReplay.corpus_readability` empty: no truncated, no rotted store
+file).  So for those two kinds a single truncated document anywhere in
+the store withholds every lift claim, even when the flagged person's
+own documents are fully readable.  The interplay with finding 16's
+closure directive: if the root fix lands as evidence-windowed storage,
+`corpus_readability` must be re-derived for windowed stores (a stored
+text with holes is no longer a prefix, so "truncated" would have to mean
+"unreadable", not "shorter than full"); if instead the standing
+mitigation stays operator policy (`--review-max-document-chars`), this
+gate stays as shipped and the coupling is a note, not an open bug.
+Either closure path must keep the gate's invariant (MEM110: lost
+evidence is never improvement) -- it exists because graph state is
+corpus-global, so ANY unreadable document can fabricate a lift.
+
+**(c) The honest measured state.**  The verdict sidecar is still absent
+in this environment: a pruned probe across the project tree and the home
+workspace tree found 0 `*_review_verdicts.jsonl` files (the MEM124
+state, re-verified 2026-09-22 when this slice closed; the only review
+indexes present are the two `probe`-named synthetic artifacts finding 18
+already recorded).  So the real corpus's false-positive parent-child
+rejection -- the verdict that motivated the slice -- is classified as
+milestone-level reviewer work, exactly as finding 18 recorded for its
+own measurement: review the export in the explorer, then run the
+harness.  The offline proof actually obtained is the suite: the
+rule-change demo battery (a deliberately changed sanity bound moves an
+incorrect verdict from still_rejected counted still_wrong to
+rejection_lifted counted fixed, and a correct-verdict rejection to
+rejection_lifted counted regressions -- `tests/test_review_harness.py`),
+the deterministic replay tests (`tests/test_review_replay.py`: every
+judgment kind reproduced, byte-for-byte determinism, honest superset,
+truncation/rot readability flags, logger silence, annotation-only), and
+the seam tests (`tests/test_crawl_replay_seam.py`).  The count to take
+on the next reviewed session is the harness's own still-wrong / fixed /
+regressions counts over the reviewer's sidecar: warning verdicts now
+join the same three buckets, so one harness run measures both the fact
+and the judgment layers.
+
+## 20. Recall reports: same-export answering, same-key INV-02 semantics, and the measured state still owed (M004/S04 T04)
+
+**What shipped (M004/S04):** the reviewer records a recall gap as a
+structured report in the existing append-only verdict sidecar -- no new
+file format, `verdict == "missing"` written only by the store's
+`record_recall_person`/`record_recall_fact` (id a content digest
+`missing/<12 hex>` that excludes the comment, so re-filing the same gap
+updates the same record): report a missing person (at least one name
+part; optionally anchored to an export person with relation
+parent/child/sibling/spouse, relation and anchor both-or-neither -- or
+unanchored) or a missing vital fact (field from the vital vocabulary +
+value) for an export person, free-text comment, clear a report through
+the same tombstone path.  The explorer files both kinds through the
+POST/GET/DELETE /api/recalls trio and shows them on the person page;
+the harness answers every live report by riding S03's whole-graph
+replay with the same honesty gates the warning classification obeys --
+`still_missing` gate-free and conservative, `now_found` gated on
+`corpus_readability` being empty, misfiled reports answering
+"already in this export" (REPORT_SCHEMA_VERSION 3; README "The review
+explorer"/"Marking facts"/"The review harness" document the
+semantics).  Four things stay deliberately open:
+
+**(a) Recall answers are same-export only.**  The question is answered
+against the export the sidecar belongs to: the frozen stored corpus is
+what the whole-graph replay rebuilds, so "still missing" means "not
+derivable from the stored documents", never "not on the site".  The
+two kinds also key differently, which makes them differently stable
+across a regenerated export: a person-kind report keys on identity
+keys (name-derived, stable for the same corpus), while a fact-kind
+report keys on the export-local person id (P3-style, assigned in graph
+construction order -- deterministic for the same input, but not stable
+across re-runs whose extraction order differs, so an engine change can
+renumber person ids).  Re-running the crawl that produces the export
+can therefore land a fact-kind report on a different person or answer
+unknown-person against the new export.  This is the known S03-era
+id-stability scoping applied to recall reports; nothing re-keys a
+fact-kind report automatically, and the honest failure is the
+unreplayable unknown-person reason, never a misclassification.
+
+**(b) The same-key INV-02 semantics.**  Matching is identity-key exact
+by design (INV-02: no similarity measures, ever), so a same-named
+person already in the results is indistinguishable from the missing
+one: a report for a name the export already carries answers
+already-present against that person, and a report for a genuinely
+different same-named person is answered against every identity key the
+export and the replay carry.  This is the intended conservative
+direction (merging two real people is worse than leaving duplicates
+for a human), but it means the recall question cannot disambiguate
+same-named gaps; if that ever matters, the answer is the identity
+index (finding 19a), never edit distance.
+
+**(c) The honest measured state.**  The reviewer's sidecar is still
+absent in this environment: the closeout probe found 0
+`*_review_verdicts.jsonl` files across the project tree and the home
+workspace tree (the MEM124 state, re-verified 2026-09-22 when this
+slice closed; the only review indexes present are the probe-named
+synthetic artifact `.gsd-exec-tmp-s02/probe_review.json` that finding
+18 recorded, plus this worktree's copy of it).  So classifying the real
+missing-sibling report -- the gap that motivated the slice -- remains
+milestone-level reviewer work: review the export in the explorer, file
+the recall report in the person page's recall section, run the
+harness.  The offline proof obtained is the suite: the recall battery
+in `tests/test_review_harness.py` + `tests/test_review_harness_e2e.py`
+(both directions of the roadmap demo through the real CLI --
+still_missing at baseline, now_found after a deliberately changed
+engine rule with the counts moving; the honest-superset now_found with
+zero engine change; misfiled reports both ways answering
+already-present; ordered/unordered direction semantics; the truncation
+gate; partial-name/unknown-person/malformed honesty; cleared
+tombstones; the counts and summary-line pins) and the explorer filing
+battery in `tests/test_review_explorer.py` +
+`tests/test_review_explorer_e2e.py`.  The count to take on the next
+reviewed session is the harness's own still-missing / now-found counts
+over the reviewer's sidecar: recall reports join the same
+one-harness-run measurement.
+
+**(d) The identity-note residual stays open.**  Finding 19a's
+identity-layer replay question is untouched by this slice: the recall
+questions landed, the identity index does not exist, and the four
+identity-note kinds still classify unreplayable with the identity-note
+reason.  The natural landing surface remains the GraphReplay/replay
+module this slice built on.

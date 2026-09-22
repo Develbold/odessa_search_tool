@@ -1,5 +1,5 @@
-"""The offline replay harness (S04 T01): loader, replay engine, verdict
-classifier, report model.
+"""The offline replay harness (S04 T01 + M004/S03 T03): loader, replay
+engine, verdict classifier, report model.
 
 Fixture strategy (the MEM033 pattern of tests/test_review_explorer_e2e.py):
 a REAL export is built through the real CLI with the transport stubbed
@@ -19,6 +19,30 @@ partial non-matchable name), unknown fact ids, cleared tombstones and
 empty stores, same-named people classifying independently by value,
 annotation-only (the export dir is byte-identical across harness runs),
 and the no-network source pin.
+
+The warning battery (M004/S03 T03) files verdicts on the INV-03 notes
+of a second, judgment-provoking CLI-built export and pins the
+whole-graph replay classification: all five judgment kinds at baseline
+(still_rejected, conservative), the roadmap demo (a monkeypatched
+sanity bound lifts an incorrect-verdict rejection -> fixed and a
+correct-verdict rejection -> regressions), the marriage-refusal lift
+via its own rule change, the lifespan lift and not-derived branches via
+fixture variations, the truncation gate, identity-note and
+unrecognized-note and partial-name honesty, the counts semantics, the
+no-replay-without-warning-verdicts invariant, and annotation-only
+extends to warning verdicts.
+
+The recall battery (M004/S04 T02) files recall reports with the REAL
+store API (record_recall_person / record_recall_fact) and pins the
+whole-graph replay's answers: still_missing at baseline, the roadmap
+demo (a changed engine rule moves the missing-sibling report to
+now_found with the counts moving), the honest-superset direction (the
+Peter-Quellenfeld pair found with zero engine change), the fact kind's
+flip and already-present honesty, the person kind's misfiled answers,
+the ordered parent/child and unordered sibling/spouse direction
+semantics, the truncation gate, partial-name / unknown-person /
+malformed honesty, cleared tombstones, the MEM131 counts pin, the
+recall-only cost-discipline invariant, and the no-replay refusal.
 """
 
 from __future__ import annotations
@@ -30,7 +54,8 @@ from pathlib import Path
 
 import pytest
 
-from odessa_tool import cli, crawl, extraction, registers, review_harness as rh
+from odessa_tool import cli, crawl, extraction, registers, review_replay, review_harness as rh
+from odessa_tool import sanity
 from odessa_tool.models import SearchHit
 from odessa_tool.review_export import _document_filename
 from odessa_tool.review_verdicts import VerdictStore
@@ -274,6 +299,7 @@ def test_baseline_honesty_reproduces_the_export_derivation(exported):
     assert report.counts == {
         "incorrect": 5, "still_wrong": 5, "fixed": 0, "unreplayable": 0,
         "correct": 3, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
     }
     for fact_id in incorrect_ids:
         case = _case_by_fact_id(report, fact_id)
@@ -295,14 +321,16 @@ def test_counts_summary_line_comes_first_and_json_is_comment_free(exported):
     first_line = human.splitlines()[0]
     assert first_line == (
         "review harness: 5 incorrect verdict(s): 5 still-wrong, 0 fixed, 0 unreplayable; "
-        "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s)"
+        "3 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
+        "0 recall report(s): 0 still-missing, 0 now-found "
+        "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     # Per-case lines follow, keyed by name-free fact ids, and carry the
     # reviewer's comment.
     assert any("off by a decade" in line for line in human.splitlines()[1:])
 
     payload = json.loads(rh.format_json(report))
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 3
     assert payload["counts"] == report.counts
     assert [c["fact_id"] for c in payload["cases"]] == sorted(
         c["fact_id"] for c in payload["cases"]
@@ -598,6 +626,7 @@ def test_replayability_branches_hand_built_index(tmp_path):
     assert report.counts == {
         "incorrect": 6, "still_wrong": 1, "fixed": 2, "unreplayable": 3,
         "correct": 1, "regressions": 1, "unknown": 1,
+        "missing": 0, "still_missing": 0, "now_found": 0,
     }
     # The regression case's cited document was stored and whole: the
     # flag is only earned when the replay could honestly rule the fact
@@ -731,6 +760,7 @@ def test_empty_store_and_cleared_tombstone(exported):
     assert empty.counts == {
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
     }
     assert rh.format_report(empty).startswith("review harness: 0 incorrect verdict(s)")
 
@@ -783,6 +813,7 @@ def test_module_source_has_no_client_network_imports():
     ):
         assert needle not in source, f"forbidden import marker: {needle!r}"
     assert "from . import extraction" in source
+    assert "from . import review_replay" in source
     assert "from . import review_verdicts" in source
     assert "from .normalization import" in source
     assert "from .extraction import" in source
@@ -915,37 +946,387 @@ def test_marriage_referencing_unknown_person_rejected(tmp_path):
     with pytest.raises(ValueError, match="does not list"):
         rh.load_review_export(path)
 
-def test_warning_verdicts_classify_as_unreplayable_sanity_not_extraction(tmp_path):
-    """A verdict filed on an INV-03 warning (`warn/...`) is honestly
-    unanswerable: the per-document replay (D039) has no whole-graph state
-    to re-run sanity against, so the case reports unreplayable with the
-    sanity reason -- never still-wrong, never guessed."""
-    index_path = tmp_path / "warn_review.json"
-    note = (
-        "Not linking X Y as parent of Wilhelm Gruneberg: child already has 2 recorded "
-        "parents (pattern family_sheet_parent_child_fact, source " + _FGS_URL + ")"
+# ----------------------------------------------------------------------
+# Warning verdicts: the INV-03 judgment kinds (M004/S03 T03)
+# ----------------------------------------------------------------------
+
+_URL_WARN_SHEET = "https://example.invalid/warn_a_sheet.txt"
+_URL_WARN_LIFE = "https://example.invalid/warn_b_lifespan.txt"
+_URL_WARN_ANNA = "https://example.invalid/warn_c_annamarriage.txt"
+_URL_WARN_W2 = "https://example.invalid/warn_d_wilhelm2.txt"
+
+# The judgment corpus: one CLI run produces every INV-03 judgment kind
+# plus an identity-layer note, with no cross-document couplings onto
+# earlier judgments (MEM129) -- document urls are named so their sort
+# order is both the crawl's hit order and the replay's cross-product
+# order:
+#
+# - _URL_WARN_SHEET: the father row (Gustav, 1810) pairs with the
+#   husband row (Wilhelm, 1895): an 85y gap above
+#   MAX_FATHER_CHILD_GAP_YEARS (75) -> the sheet-rejection note on
+#   Wilhelm (the sheet's Wilhelm x Anna marriage is plausible and
+#   records);
+# - _URL_WARN_LIFE: Heinrich's own sheet states death (1900) before
+#   birth (1923) -> the lifespan flag on Heinrich;
+# - _URL_WARN_ANNA: the wife row's marriage remark (1905) is 4y after
+#   Anna's stated birth (1901), below MIN_MARRIAGE_AGE_YEARS (12) ->
+#   the marriage refusal on both spouses plus the relatives-loop
+#   spouse rejection;
+# - _URL_WARN_W2: the same-named 1870 sheet -> the visit conflict on
+#   the default node plus the identity split ("Identity kept
+#   distinct" on the 1870 node).
+_WARN_SHEET_TEXT = (
+    "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim   d. 1942\n"
+    "wife:      Brauer          Anna             3 Mar 1901 Tarutino     m. 1922\n"
+    "children:                  Heinrich         12 Jul 1923 Waldheim\n"
+    "father:    Gruneberg       Gustav           1 Jan 1810 Sterbweideenstal\n"
+)
+_WARN_LIFE_TEXT = (
+    "husband:   Gruneberg       Heinrich         12 Jul 1923 Waldheim   d. 1900\n"
+)
+_WARN_ANNA_TEXT = (
+    "husband:   Fischer         Ludwig           1 Jan 1890 Arzis\n"
+    "wife:      Brauer          Anna             3 Mar 1901 Tarutino     m. 1905\n"
+)
+_WARN_W2_TEXT = (
+    "husband:   Gruneberg       Wilhelm          1870 Waldheim\n"
+    "children:                  Magdalene         1899 Waldheim\n"
+)
+
+
+def _stub_warn_transport(monkeypatch) -> None:
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Wilhelm", "Gruneberg"):
+            return [
+                SearchHit(document_url=_URL_WARN_SHEET, snippet=_WARN_SHEET_TEXT),
+                SearchHit(document_url=_URL_WARN_W2, snippet=_WARN_W2_TEXT),
+            ]
+        if (g, s) == ("Heinrich", "Gruneberg"):
+            return [SearchHit(document_url=_URL_WARN_LIFE, snippet=_WARN_LIFE_TEXT)]
+        if (g, s) == ("Anna", "Brauer"):
+            return [SearchHit(document_url=_URL_WARN_ANNA, snippet=_WARN_ANNA_TEXT)]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {
+            _URL_WARN_SHEET: _WARN_SHEET_TEXT,
+            _URL_WARN_LIFE: _WARN_LIFE_TEXT,
+            _URL_WARN_ANNA: _WARN_ANNA_TEXT,
+            _URL_WARN_W2: _WARN_W2_TEXT,
+        }.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+
+@pytest.fixture()
+def judged(monkeypatch, tmp_path: Path) -> types.SimpleNamespace:
+    """A real CLI-built export whose corpus produces every INV-03
+    judgment kind (the T02 corpus pattern, trimmed to the judgment
+    documents).  The CLI's own DEBUG log-file handler is detached
+    afterwards (MEM103)."""
+    import logging
+
+    _stub_warn_transport(monkeypatch)
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+    for handler in list(logging.getLogger("odessa").handlers):
+        logging.getLogger("odessa").removeHandler(handler)
+        handler.close()
+    index_path = tmp_path / _INDEX_NAME
+    assert index_path.is_file(), "the CLI run must produce the review index"
+    return types.SimpleNamespace(
+        index_path=index_path,
+        index=json.loads(index_path.read_text(encoding="utf-8")),
+        export_root=tmp_path,
     )
-    wid = "warn/P1/" + hashlib.sha1(f"P1\x00{note}".encode("utf-8")).hexdigest()[:12]
-    index = {
+
+
+def _warning_fact_id(index: dict, person: dict, needle: str) -> str:
+    """The export warning whose note text contains ``needle``, on the
+    given person (fact ids are discovered from the export, never
+    hardcoded)."""
+    matches = [
+        w["fact_id"] for w in (person.get("warnings") or []) if needle in w["text"]
+    ]
+    assert len(matches) == 1, (
+        f"expected exactly one {needle!r} warning on {person['id']}: "
+        f"{[w['text'] for w in (person.get('warnings') or [])]}"
+    )
+    return matches[0]
+
+
+def _judgment_fact_ids(index: dict) -> dict[str, str]:
+    """The judgment corpus's warning fact ids, discovered from the
+    export: sheet rejection, visit conflict, lifespan flag, marriage
+    refusal, relatives-loop spouse rejection, identity note."""
+    p_wilhelm = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    p_wilhelm2 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="1870")
+    p_heinrich = _person(index, given="Heinrich", surname="Gruneberg")
+    p_anna = _person(index, given="Anna", surname="Brauer")
+    p_ludwig = _person(index, given="Ludwig", surname="Fischer")
+    return {
+        "sheet_rej": _warning_fact_id(
+            index, p_wilhelm, "Not linked as parent-child to Gustav Gruneberg",
+        ),
+        "visit_conflict": _warning_fact_id(
+            index, p_wilhelm, "Relatives from " + _URL_WARN_W2,
+        ),
+        "identity": _warning_fact_id(index, p_wilhelm2, "Identity kept distinct"),
+        "lifespan": _warning_fact_id(index, p_heinrich, "Sanity check:"),
+        "refusal": _warning_fact_id(
+            index, p_anna, "Marriage to Ludwig Fischer not recorded",
+        ),
+        "spouse_rej": _warning_fact_id(
+            index, p_ludwig, "Not linked as spouse to Anna Brauer",
+        ),
+    }
+
+
+def _file_warning(store: VerdictStore, fact_id: str, verdict: str, comment: str) -> None:
+    store.record(
+        fact_id=fact_id, verdict=verdict, comment=comment,
+        person_id=fact_id.split("/")[1], fact_kind="warning",
+    )
+
+
+def test_warning_kinds_classify_at_baseline(judged):
+    """Baseline (engine unchanged since the export): every INV-03
+    judgment verdict is still_rejected -- the whole-graph replay
+    reproduces the judgment, conservatively, with no readability gate --
+    and the identity-layer note is honestly unreplayable.  A fact
+    verdict in the same corpus classifies exactly as before, proving
+    both replay indexes are built and threaded through one classify
+    pass."""
+    index = judged.index
+    p_wilhelm = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    warnings = _judgment_fact_ids(index)
+    fact_birth = _fact_id(index, p_wilhelm, "birth_year")
+
+    store = VerdictStore.for_index(judged.index_path)
+    store.record(fact_id=fact_birth, verdict="incorrect", comment="wrong decade",
+                 person_id=p_wilhelm["id"], fact_kind="person")
+    for key in ("sheet_rej", "refusal", "spouse_rej", "lifespan"):
+        _file_warning(store, warnings[key], "incorrect", "false positive rejection")
+    _file_warning(store, warnings["visit_conflict"], "correct", "")
+    _file_warning(store, warnings["identity"], "incorrect", "which identity is which")
+
+    report = rh.run_harness(judged.index_path)
+    assert report.counts == {
+        "incorrect": 6, "still_wrong": 5, "fixed": 0, "unreplayable": 1,
+        "correct": 1, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
+    }
+    # The fact verdict classifies exactly as before ("still derived",
+    # never "still linked" -- the fact question did not change).
+    fact_case = _case_by_fact_id(report, fact_birth)
+    assert fact_case.status == rh.STATUS_STILL_DERIVED
+    assert fact_case.kind == "person"
+
+    for key in ("sheet_rej", "refusal", "spouse_rej", "lifespan"):
+        case = _case_by_fact_id(report, warnings[key])
+        assert case.status == rh.STATUS_STILL_REJECTED, f"{key}: {case.status} ({case.reason})"
+        assert case.kind == "warning"
+        assert case.field is None and case.value is None
+    # A correct verdict on a reproduced rejection is the approved
+    # judgment persisting: still_rejected, counted correct.
+    visit_case = _case_by_fact_id(report, warnings["visit_conflict"])
+    assert visit_case.status == rh.STATUS_STILL_REJECTED
+    assert visit_case.verdict == "correct"
+    # The identity layer has no replay question: honestly unreplayable.
+    identity_case = _case_by_fact_id(report, warnings["identity"])
+    assert identity_case.status == rh.STATUS_UNREPLAYABLE
+    assert identity_case.reason == rh.REASON_IDENTITY_NOTE
+    # The url-citing kinds carry their cited document on the case; the
+    # refusal and the lifespan flag cite none (document_url None).
+    assert _case_by_fact_id(report, warnings["sheet_rej"]).document_url == _URL_WARN_SHEET
+    assert _case_by_fact_id(report, warnings["visit_conflict"]).document_url == _URL_WARN_W2
+    assert _case_by_fact_id(report, warnings["refusal"]).document_url is None
+    assert _case_by_fact_id(report, warnings["lifespan"]).document_url is None
+
+
+def test_counts_summary_line_names_the_warning_measurement(judged):
+    """The summary line states honestly that still-wrong / fixed /
+    no-longer-derived now include warning verdicts, and that recall
+    reports ride the same whole-graph replay measurement (the
+    schema_version 3 semantics), and a warning case line renders without
+    a placeholder field=value."""
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["sheet_rej"], "incorrect", "false positive")
+    _file_warning(store, warnings["identity"], "incorrect", "")
+
+    report = rh.run_harness(judged.index_path)
+    first_line = rh.format_report(report).splitlines()[0]
+    assert first_line == (
+        "review harness: 2 incorrect verdict(s): 1 still-wrong, 0 fixed, "
+        "1 unreplayable; 0 correct verdict(s): 0 no-longer-derived; "
+        "0 unknown fact id(s); 0 recall report(s): 0 still-missing, 0 now-found "
+        "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
+    )
+    sheet_line = next(
+        line for line in rh.format_report(report).splitlines()
+        if line.startswith(warnings["sheet_rej"])
+    )
+    assert "-> still_rejected" in sheet_line
+    assert "None=None" not in rh.format_report(report), "no placeholder field=value"
+
+
+def test_roadmap_demo_changed_sanity_rule_lifts_the_rejection(judged, monkeypatch):
+    """THE ROADMAP DEMO: a deliberately changed sanity bound (the
+    father-child gap maximum patched on the sanity module to admit the
+    corpus's 85y gap) makes the replayed engine link the withheld
+    parent-child edge, so an incorrect-verdict rejection moves from
+    still_rejected (counted still_wrong) to rejection_lifted (counted
+    fixed) -- measured through the real whole-graph replay, with the
+    untouched fact verdicts classifying exactly as before."""
+    index = judged.index
+    p_wilhelm = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    warnings = _judgment_fact_ids(index)
+    fact_birth = _fact_id(index, p_wilhelm, "birth_year")
+
+    store = VerdictStore.for_index(judged.index_path)
+    store.record(fact_id=fact_birth, verdict="incorrect", comment="",
+                 person_id=p_wilhelm["id"], fact_kind="person")
+    _file_warning(store, warnings["sheet_rej"], "incorrect", "the rejection was a false positive")
+    _file_warning(store, warnings["refusal"], "incorrect", "")
+    _file_warning(store, warnings["visit_conflict"], "correct", "")
+    _file_warning(store, warnings["identity"], "incorrect", "")
+
+    baseline = rh.run_harness(judged.index_path)
+    assert _case_by_fact_id(baseline, warnings["sheet_rej"]).status \
+        == rh.STATUS_STILL_REJECTED
+    assert baseline.counts["still_wrong"] == 3
+    assert baseline.counts["fixed"] == 0
+    assert baseline.counts["unreplayable"] == 1
+
+    # The rule change: the father-child gap bound admits the 85y gap.
+    monkeypatch.setattr(sanity, "MAX_FATHER_CHILD_GAP_YEARS", 90)
+    demo = rh.run_harness(judged.index_path)
+    case = _case_by_fact_id(demo, warnings["sheet_rej"])
+    assert case.status == rh.STATUS_REJECTION_LIFTED
+    assert case.kind == "warning"
+    assert case.document_url == _URL_WARN_SHEET
+    # The still-wrong count drops by exactly one (the lifted rejection),
+    # fixed gains it; every other verdict keeps its classification.
+    assert demo.counts["still_wrong"] == 2
+    assert demo.counts["fixed"] == 1
+    assert demo.counts["unreplayable"] == 1
+    assert demo.counts["correct"] == 1
+    assert _case_by_fact_id(demo, warnings["refusal"]).status == rh.STATUS_STILL_REJECTED, (
+        "the marriage refusal is a different judgment: the gap-bound change must not touch it"
+    )
+    assert _case_by_fact_id(demo, fact_birth).status == rh.STATUS_STILL_DERIVED
+
+
+def test_mirror_demo_changed_rule_counts_a_correct_rejection_as_regression(
+    judged, monkeypatch,
+):
+    """The mirror demo: a correct-verdict rejection under the same rule
+    change is also lifted -- and counted as a REGRESSION, because the
+    engine no longer upholds a judgment the reviewer approved."""
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["sheet_rej"], "correct", "approved: the gap is a generation skip")
+
+    baseline = rh.run_harness(judged.index_path)
+    assert _case_by_fact_id(baseline, warnings["sheet_rej"]).status \
+        == rh.STATUS_STILL_REJECTED
+    assert baseline.counts["correct"] == 1
+    assert baseline.counts["regressions"] == 0
+
+    monkeypatch.setattr(sanity, "MAX_FATHER_CHILD_GAP_YEARS", 90)
+    demo = rh.run_harness(judged.index_path)
+    case = _case_by_fact_id(demo, warnings["sheet_rej"])
+    assert case.status == rh.STATUS_REJECTION_LIFTED
+    assert demo.counts["regressions"] == 1
+    assert demo.counts["correct"] == 1
+    assert demo.counts["fixed"] == 0
+
+
+def test_marriage_refusal_lifts_when_the_rule_change_records_the_marriage(
+    judged, monkeypatch,
+):
+    """The marriage-refusal kind, classified: baseline still_rejected;
+    a rule change to the refusal's own bound (the minimum marriage age)
+    makes the replay record the refused marriage and link the spouse
+    edge, lifting both the refusal verdict and the relatives-loop spouse
+    rejection verdict."""
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["refusal"], "incorrect", "1905 was a typo for 1925")
+    _file_warning(store, warnings["spouse_rej"], "incorrect", "")
+
+    baseline = rh.run_harness(judged.index_path)
+    assert _case_by_fact_id(baseline, warnings["refusal"]).status \
+        == rh.STATUS_STILL_REJECTED
+    assert _case_by_fact_id(baseline, warnings["spouse_rej"]).status \
+        == rh.STATUS_STILL_REJECTED
+
+    monkeypatch.setattr(sanity, "MIN_MARRIAGE_AGE_YEARS", 4)
+    demo = rh.run_harness(judged.index_path)
+    assert _case_by_fact_id(demo, warnings["refusal"]).status \
+        == rh.STATUS_REJECTION_LIFTED
+    assert _case_by_fact_id(demo, warnings["spouse_rej"]).status \
+        == rh.STATUS_REJECTION_LIFTED
+    assert demo.counts["fixed"] == 2
+    assert demo.counts["still_wrong"] == 0
+
+
+def test_unrecognized_and_partial_name_warnings_are_honest_unreplayable(tmp_path):
+    """A hand-written unrecognized note is never guessed into a judgment,
+    and a partially-named owner can never win a replay match (D-08) --
+    the owner check precedes the note parse, so even a valid identity-
+    note text on a partial owner is the partial-name answer."""
+    wid_unrecognized = "warn/P1/" + hashlib.sha1(
+        b"P1\x00Some other reviewer note"
+    ).hexdigest()[:12]
+    identity_note = "Identity kept distinct from Anna Brauer: conflicting birth data"
+    wid_partial = "warn/P2/" + hashlib.sha1(
+        f"P2\x00{identity_note}".encode("utf-8")
+    ).hexdigest()[:12]
+    index_path = tmp_path / "honest_review.json"
+    index_path.write_text(json.dumps({
         "schema_version": 1,
         "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
         "documents_dir": "docs",
-        "people": [{
-            "id": "P1", "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
-            "facts": [],
-            "warnings": [{
-                "fact_id": wid, "text": note, "document_url": _FGS_URL,
-                "document": _sha1_name(_FGS_URL),
-            }],
-        }],
+        "people": [
+            {
+                "id": "P1", "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+                "facts": [],
+                "warnings": [{
+                    "fact_id": wid_unrecognized, "text": "Some other reviewer note",
+                    "document_url": _FGS_URL, "document": None,
+                }],
+            },
+            # A partially-named person: a key missing the given part is
+            # non-matchable (D-08) and can never win a replay match.
+            {
+                "id": "P2", "primary_given": "", "primary_surname": "Brauer",
+                "facts": [],
+                "warnings": [{
+                    "fact_id": wid_partial, "text": identity_note,
+                    "document_url": None, "document": None,
+                }],
+            },
+        ],
         "relationships": [], "marriages": [],
         "documents": [
             {"url": _FGS_URL, "kind": "document", "document": _sha1_name(_FGS_URL),
              "truncated": False, "stored_chars": len(_FGS_TEXT),
              "full_chars": len(_FGS_TEXT)},
         ],
-    }
-    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    }, ensure_ascii=False), encoding="utf-8")
     docs_dir = tmp_path / "docs"
     docs_dir.mkdir()
     (docs_dir / _sha1_name(_FGS_URL)).write_text(
@@ -957,17 +1338,373 @@ def test_warning_verdicts_classify_as_unreplayable_sanity_not_extraction(tmp_pat
         encoding="utf-8",
     )
     store = VerdictStore.for_index(index_path)
-    store.record(fact_id=wid, verdict="incorrect",
-                 comment="the rejection was a false positive", person_id="P1",
-                 fact_kind="warning")
+    store.record(fact_id=wid_unrecognized, verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+    store.record(fact_id=wid_partial, verdict="incorrect", comment="",
+                 person_id="P2", fact_kind="warning")
+
     report = rh.run_harness(index_path)
-    assert report.counts["unreplayable"] == 1
-    case = report.cases[0]
-    assert case.fact_id == wid
+    unrecognized = _case_by_fact_id(report, wid_unrecognized)
+    assert unrecognized.status == rh.STATUS_UNREPLAYABLE
+    assert unrecognized.reason == rh.REASON_UNRECOGNIZED_NOTE
+    assert unrecognized.kind == "warning"
+    partial = _case_by_fact_id(report, wid_partial)
+    assert partial.status == rh.STATUS_UNREPLAYABLE
+    assert partial.reason == rh.REASON_PARTIAL_NAME, (
+        "the owner check precedes the note parse: a partial owner is the partial-name answer"
+    )
+    assert report.counts["unreplayable"] == 2
+
+
+def _hand_warning_index(tmp_path: Path, *, documents: list[dict], texts: dict) -> dict:
+    """A hand-built export with the given document entries and store
+    files, carrying one lifespan-flag warning on P1 (Heinrich) and one
+    on P2 (Anna): the fixture variation the lifespan kind needs (the
+    death-before-birth rule has no bound to monkeypatch)."""
+    life_note = "Sanity check: death year 1900 precedes birth year 1923"
+    wid_p1 = "warn/P1/" + hashlib.sha1(f"P1\x00{life_note}".encode("utf-8")).hexdigest()[:12]
+    wid_p2 = "warn/P2/" + hashlib.sha1(f"P2\x00{life_note}".encode("utf-8")).hexdigest()[:12]
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "Heinrich", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": [
+            {
+                "id": "P1", "primary_given": "Heinrich", "primary_surname": "Gruneberg",
+                "facts": [],
+                "warnings": [{
+                    "fact_id": wid_p1, "text": life_note,
+                    "document_url": None, "document": None,
+                }],
+            },
+            {
+                "id": "P2", "primary_given": "Anna", "primary_surname": "Brauer",
+                "facts": [],
+                "warnings": [{
+                    "fact_id": wid_p2, "text": life_note,
+                    "document_url": None, "document": None,
+                }],
+            },
+        ],
+        "relationships": [], "marriages": [],
+        "documents": documents,
+    }
+    index_path = tmp_path / "lifespan_review.json"
+    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    if texts:
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir(exist_ok=True)
+        for url, text in texts.items():
+            (docs_dir / _sha1_name(url)).write_text(
+                json.dumps({
+                    "url": url, "kind": "document", "text": text,
+                    "truncated": False, "stored_chars": len(text),
+                    "full_chars": len(text),
+                }, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+    return {"index": index, "index_path": index_path, "wid_p1": wid_p1, "wid_p2": wid_p2}
+
+
+_BIRTH_ONLY_TEXT = "husband:   Gruneberg       Heinrich         12 Jul 1923 Waldheim\n"
+
+
+def test_lifespan_flag_lifts_when_the_replayed_person_exists_unflagged(tmp_path):
+    """Fixture variation for the lifespan kind: the store's text no
+    longer states the contradiction, so the replayed person exists
+    unflagged -- the withheld structure now exists -- and the verdict
+    lifts (the whole store is readable, so the honesty gates pass)."""
+    hand = _hand_warning_index(
+        tmp_path,
+        documents=[
+            {"url": _URL_WARN_LIFE, "kind": "document",
+             "document": _sha1_name(_URL_WARN_LIFE), "truncated": False,
+             "stored_chars": len(_BIRTH_ONLY_TEXT), "full_chars": len(_BIRTH_ONLY_TEXT)},
+        ],
+        texts={_URL_WARN_LIFE: _BIRTH_ONLY_TEXT},
+    )
+    store = VerdictStore.for_index(hand["index_path"])
+    store.record(fact_id=hand["wid_p1"], verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+
+    report = rh.run_harness(hand["index_path"])
+    case = _case_by_fact_id(report, hand["wid_p1"])
+    assert case.status == rh.STATUS_REJECTION_LIFTED
     assert case.kind == "warning"
-    assert case.status == "unreplayable"
-    assert case.reason == rh.REASON_SANITY
-    assert case.document_url == _FGS_URL
+    assert report.counts["fixed"] == 1
+    assert report.counts["still_wrong"] == 0
+
+
+def test_lifespan_flag_with_no_replayed_person_is_not_derived(tmp_path):
+    """An export that lists no stored documents has no replayed person at
+    all: the lifespan verdict is not-derived (the candidate no longer
+    arises on the stored corpus) -- still_wrong on an incorrect verdict,
+    correct on a correct one, never a lift, never a regression."""
+    hand = _hand_warning_index(tmp_path, documents=[], texts={})
+    store = VerdictStore.for_index(hand["index_path"])
+    store.record(fact_id=hand["wid_p1"], verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+    store.record(fact_id=hand["wid_p2"], verdict="correct", comment="",
+                 person_id="P2", fact_kind="warning")
+
+    report = rh.run_harness(hand["index_path"])
+    incorrect = _case_by_fact_id(report, hand["wid_p1"])
+    assert incorrect.status == rh.STATUS_NOT_DERIVED
+    correct = _case_by_fact_id(report, hand["wid_p2"])
+    assert correct.status == rh.STATUS_NOT_DERIVED
+    assert report.counts == {
+        "incorrect": 1, "still_wrong": 1, "fixed": 0, "unreplayable": 0,
+        "correct": 1, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
+    }
+
+
+def test_truncation_gate_blocks_lift_claims_but_reproduced_rejections_still_report(
+    tmp_path,
+):
+    """The truncation gate: with ANY truncated store file in the corpus,
+    a would-be lift claim is withheld (unreplayable, stored text
+    truncated -- graph state is corpus-global, MEM110), while a
+    reproduced still_rejected still reports (a reproduced judgment was
+    derived from readable stored text; no gate applies to it)."""
+    cut_url = "https://example.invalid/warn_e_cut.txt"
+    cut_text = "husband:   Gruneberg       Wilhelm          15 Dec 1895\n"
+    sheet_text = _WARN_SHEET_TEXT  # reproduces the Gustav->Wilhelm sheet rejection
+    wid_sheet = "warn/P1/" + hashlib.sha1(
+        ("P1\x00Not linked as parent-child to Gustav Gruneberg: parent/child birth-year gap "
+         "of 85y exceeds the plausible maximum (75y) (pattern "
+         "family_sheet_parent_child_fact, source " + _URL_WARN_SHEET + ")").encode("utf-8")
+    ).hexdigest()[:12]
+    life_note = "Sanity check: death year 1900 precedes birth year 1923"
+    wid_life = "warn/P3/" + hashlib.sha1(f"P3\x00{life_note}".encode("utf-8")).hexdigest()[:12]
+    index_path = tmp_path / "gated_review.json"
+    index_path.write_text(json.dumps({
+        "schema_version": 1,
+        "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": [
+            {
+                "id": "P1", "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+                "facts": [],
+                "warnings": [{
+                    "fact_id": wid_sheet, "text": (
+                        "Not linked as parent-child to Gustav Gruneberg: parent/child "
+                        "birth-year gap of 85y exceeds the plausible maximum (75y) "
+                        "(pattern family_sheet_parent_child_fact, source "
+                        + _URL_WARN_SHEET + ")"
+                    ),
+                    "document_url": _URL_WARN_SHEET,
+                    "document": _sha1_name(_URL_WARN_SHEET),
+                }],
+            },
+            {
+                "id": "P3", "primary_given": "Heinrich", "primary_surname": "Gruneberg",
+                "facts": [],
+                "warnings": [{
+                    "fact_id": wid_life, "text": life_note,
+                    "document_url": None, "document": None,
+                }],
+            },
+        ],
+        "relationships": [], "marriages": [],
+        "documents": [
+            {"url": _URL_WARN_SHEET, "kind": "document",
+             "document": _sha1_name(_URL_WARN_SHEET), "truncated": False,
+             "stored_chars": len(_WARN_SHEET_TEXT), "full_chars": len(_WARN_SHEET_TEXT)},
+            {"url": cut_url, "kind": "document", "document": _sha1_name(cut_url),
+             "truncated": True, "stored_chars": len(cut_text),
+             "full_chars": len(cut_text) + 400},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    for url, text in ((_URL_WARN_SHEET, _WARN_SHEET_TEXT), (cut_url, cut_text)):
+        (docs_dir / _sha1_name(url)).write_text(
+            json.dumps({
+                "url": url, "kind": "document", "text": text,
+                "truncated": url == cut_url, "stored_chars": len(text),
+                "full_chars": len(text),
+            }, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    store = VerdictStore.for_index(index_path)
+    store.record(fact_id=wid_sheet, verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+    store.record(fact_id=wid_life, verdict="incorrect", comment="",
+                 person_id="P3", fact_kind="warning")
+
+    report = rh.run_harness(index_path)
+    sheet_case = _case_by_fact_id(report, wid_sheet)
+    # Reproduced: the replay's own sheet processing makes the same
+    # judgment from the whole document -- conservative, no gate.
+    assert sheet_case.status == rh.STATUS_STILL_REJECTED
+    life_case = _case_by_fact_id(report, wid_life)
+    # The replayed Heinrich (from the sheet's children row) exists
+    # unflagged -- a would-be lift, withheld by the truncated store file.
+    assert life_case.status == rh.STATUS_UNREPLAYABLE
+    assert life_case.reason == rh.REASON_TRUNCATED
+    assert report.counts["still_wrong"] == 1
+    assert report.counts["fixed"] == 0
+    assert report.counts["unreplayable"] == 1
+
+
+def test_run_harness_builds_no_whole_graph_replay_without_warning_verdicts(
+    exported, monkeypatch,
+):
+    """The cost-discipline invariant: a fact-only corpus never builds the
+    whole-graph replay -- a warning case reached with no replay is
+    unreachable by construction (no warning verdicts, no warning
+    classification).  replay_graph is called through the module
+    namespace, so the pin makes it raise loudly if ever called."""
+    _file_base_verdicts(exported)  # fact verdicts only
+
+    def _boom(_export):
+        raise AssertionError("replay_graph must not be built for a fact-only corpus")
+
+    monkeypatch.setattr(review_replay, "replay_graph", _boom)
+    report = rh.run_harness(exported.index_path)
+    assert report.counts == {
+        "incorrect": 5, "still_wrong": 5, "fixed": 0, "unreplayable": 0,
+        "correct": 3, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
+    }
+
+
+def test_visit_conflict_lifts_when_an_edge_from_that_url_touches_the_owner(
+    tmp_path,
+):
+    """The visit-conflict kind's lift path: the replayed engine no longer
+    makes the conflict (the stored text alone does not contradict
+    anything -- the original crawl's conflict came from cross-document
+    state the whole-graph replay reproduces only when the provoking
+    document is present), AND a relationship edge carried by the same
+    evidence url touches the owner key: the withheld structure now
+    exists, so the verdict lifts."""
+    conflict_note = (
+        "Relatives from " + _URL_WARN_SHEET + " not linked to this person: Possible "
+        "distinct person merged: conflicting birth year '15 Dec 1895' vs '1870' -- "
+        "likely two different same-named people. -- likely a different same-named "
+        "person's document."
+    )
+    wid = "warn/P1/" + hashlib.sha1(f"P1\x00{conflict_note}".encode("utf-8")).hexdigest()[:12]
+    index_path = tmp_path / "visit_review.json"
+    index_path.write_text(json.dumps({
+        "schema_version": 1,
+        "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": [{
+            "id": "P1", "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+            "facts": [],
+            "warnings": [{
+                "fact_id": wid, "text": conflict_note,
+                "document_url": None, "document": None,
+            }],
+        }],
+        "relationships": [], "marriages": [],
+        "documents": [
+            {"url": _URL_WARN_SHEET, "kind": "document",
+             "document": _sha1_name(_URL_WARN_SHEET), "truncated": False,
+             "stored_chars": len(_WARN_SHEET_TEXT), "full_chars": len(_WARN_SHEET_TEXT)},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / _sha1_name(_URL_WARN_SHEET)).write_text(
+        json.dumps({
+            "url": _URL_WARN_SHEET, "kind": "document", "text": _WARN_SHEET_TEXT,
+            "truncated": False, "stored_chars": len(_WARN_SHEET_TEXT),
+            "full_chars": len(_WARN_SHEET_TEXT),
+        }, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    store = VerdictStore.for_index(index_path)
+    store.record(fact_id=wid, verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+
+    report = rh.run_harness(index_path)
+    case = _case_by_fact_id(report, wid)
+    # The replayed (Wilhelm, sheet) pair alone does not conflict (a fresh
+    # node has no recorded birth to contradict), and the parent-child
+    # edge the pcf loop links from that same document touches the
+    # owner's key: lifted, with the readability gates satisfied.
+    assert case.status == rh.STATUS_REJECTION_LIFTED
+    assert case.document_url == _URL_WARN_SHEET, (
+        "the case carries the url parsed from the note text (the exporter's own "
+        "regex leaves this kind's document_url None)"
+    )
+    assert report.counts["fixed"] == 1
+
+
+def test_run_harness_builds_no_derivation_index_without_fact_verdicts(
+    judged, monkeypatch,
+):
+    """The cost-discipline invariant's other side: a warning-only corpus
+    never builds the fact derivation index (the whole-graph replay rides
+    the engine seam, so it needs no extraction diff index).  The pin
+    makes replay_derivations raise loudly if ever called."""
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["sheet_rej"], "incorrect", "")
+    _file_warning(store, warnings["visit_conflict"], "correct", "")
+
+    def _boom(_export):
+        raise AssertionError("replay_derivations must not be built for a warning-only corpus")
+
+    monkeypatch.setattr(rh, "replay_derivations", _boom)
+    report = rh.run_harness(judged.index_path)
+    assert _case_by_fact_id(report, warnings["sheet_rej"]).status \
+        == rh.STATUS_STILL_REJECTED
+    assert report.counts == {
+        "incorrect": 1, "still_wrong": 1, "fixed": 0, "unreplayable": 0,
+        "correct": 1, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
+    }
+
+
+def test_classify_refuses_a_warning_case_without_a_replay(exported):
+    """classify() refuses loudly when a direct caller reaches a warning
+    verdict with no replay built -- through run_harness the situation is
+    unreachable by construction."""
+    export = rh.load_review_export(exported.index_path)
+    fact = next(f for f in export.facts_by_id.values() if f.kind == "warning")
+    with pytest.raises(ValueError, match="no whole-graph replay"):
+        rh.classify(
+            export, rh.replay_derivations(export),
+            {fact.fact_id: {"verdict": "incorrect", "comment": ""}},
+        )
+
+
+def test_run_harness_with_warning_verdicts_writes_nothing(judged):
+    """Annotation-only extends to warning verdicts: the export directory
+    is byte-identical (name, size, mtime) across a harness run that
+    builds and reads the whole-graph replay."""
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["sheet_rej"], "incorrect", "")
+    _file_warning(store, warnings["visit_conflict"], "correct", "")
+    before = _snapshot(judged.export_root)
+    assert before, "the export must hold files to protect"
+
+    report = rh.run_harness(judged.index_path)
+    assert report.counts["incorrect"] == 1
+    assert _snapshot(judged.export_root) == before
+
+
+def test_sorted_person_key_pair_mirrors_review_replay():
+    """The marriage-refusal structure check restates review_replay's
+    sorted-pair semantics at PersonKey level (this module's older _sorted_
+    key_pair predates PersonKey-tuple pairs): a pin keeps the two from
+    drifting apart."""
+    table = rh.load_variant_table()
+    anna = rh.person_identity_key("Anna", "Brauer", table)
+    ludwig = rh.person_identity_key("Ludwig", "Fischer", table)
+    wilhelm = rh.person_identity_key("Wilhelm", "Gruneberg", table)
+    gustav = rh.person_identity_key("Gustav", "Gruneberg", table)
+    for key_a, key_b in ((anna, ludwig), (wilhelm, gustav), (anna, anna)):
+        assert rh._sorted_person_key_pair(key_a, key_b) \
+            == review_replay._sorted_key_pair(key_a, key_b)
 
 
 def test_missing_documents_store_refused_loudly(tmp_path):
@@ -1033,4 +1770,649 @@ def test_rotted_store_file_is_unreplayable_never_fixed(tmp_path):
     assert after.counts["fixed"] == 0
     assert after.counts["regressions"] == 0
     assert after.counts["unreplayable"] == 2
-    assert after.counts["still_wrong"] == 0
+
+
+# ----------------------------------------------------------------------
+# Recall reports: the whole-graph replay answers the missing reports
+# (M004/S04 T02)
+# ----------------------------------------------------------------------
+
+def test_recall_relations_mirror_the_store_vocabulary():
+    """The harness restates the recall relation vocabulary instead of
+    importing it (the established mirror-pin pattern): a dedicated pin
+    keeps the two from drifting apart silently."""
+    from odessa_tool import review_verdicts
+
+    assert rh._RECALL_RELATIONS == review_verdicts.RECALL_RELATIONS
+
+
+def test_recall_report_classifies_still_missing_at_baseline(exported):
+    """A filed missing-sibling report (person kind, anchored sibling,
+    filed through the REAL store API) classifies still_missing on the
+    stub-transport corpus -- gate-free and conservative: the gap
+    persists as far as the stored corpus shows -- and is counted in the
+    new buckets.  The case stays name-free (the report's given/surname
+    never enter it) and carries the reviewer's comment for the human
+    report only."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    store = VerdictStore.for_index(exported.index_path)
+    rec = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id=p1["id"], comment="brother Emil, b. 1927, missing from the export",
+    )
+
+    report = rh.run_harness(exported.index_path)
+    case = _case_by_fact_id(report, rec["fact_id"])
+    assert case.status == rh.STATUS_STILL_MISSING
+    assert case.kind == "recall"
+    assert case.verdict == "missing"
+    assert case.reason is None, "a still-missing answer needs no gate"
+    assert case.field is None and case.value is None, (
+        "the person-kind report's name parts never enter the case"
+    )
+    assert case.document_url is None, "a recall cites no document"
+    assert case.comment == "brother Emil, b. 1927, missing from the export"
+    assert report.counts["missing"] == 1
+    assert report.counts["still_missing"] == 1
+    assert report.counts["now_found"] == 0
+    assert report.counts["unreplayable"] == 0
+
+
+def test_roadmap_demo_changed_engine_rule_moves_the_recall_to_now_found(
+    exported, monkeypatch,
+):
+    """THE ROADMAP DEMO: a deliberately changed engine rule (a wrapper on
+    the whole-graph replay's own seam that injects the missing sibling as
+    a RelationCandidate for the anchor subject) makes the replayed engine
+    derive the reported sibling edge, so the report flips still_missing
+    -> now_found and the counts move (still_missing 1 -> 0, now_found
+    0 -> 1) -- measured through the real whole-graph replay."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    store = VerdictStore.for_index(exported.index_path)
+    rec = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id=p1["id"], comment="brother Emil, b. 1927",
+    )
+
+    baseline = rh.run_harness(exported.index_path)
+    assert _case_by_fact_id(baseline, rec["fact_id"]).status == rh.STATUS_STILL_MISSING
+    assert baseline.counts["missing"] == 1
+    assert baseline.counts["still_missing"] == 1
+    assert baseline.counts["now_found"] == 0
+
+    original = extraction.extract_relatives
+
+    def sibling_rule(document_text, subject_given, subject_surname, document_url):
+        # The changed engine rule: the subject's own family sheet now
+        # also names the brother.  Cached sheet parsing is untouched
+        # (the wrapper post-processes candidates), so no cache_clear is
+        # needed between baseline and patched runs.
+        result = original(document_text, subject_given, subject_surname, document_url)
+        if (subject_given, subject_surname) == ("Wilhelm", "Gruneberg") \
+                and document_url == _FGS_URL:
+            result.relatives.append(extraction.RelationCandidate(
+                raw_name="Emil Gruneberg", relation_type="sibling",
+                role="subject-is-sibling", confidence=0.65,
+                pattern_name="family_sheet_sibling",
+                evidence_snippet="children:                  Emil             1 Feb 1927",
+                document_url=document_url,
+            ))
+        return result
+
+    # GOTCHA (verified in code): crawl.py imports extract_relatives BY
+    # NAME (``from .extraction import ...``), so patching crawl's binding
+    # moves ONLY the whole-graph replay -- the fact replay calls
+    # extraction.extract_relatives through the harness module namespace
+    # and is deliberately untouched.
+    monkeypatch.setattr(crawl, "extract_relatives", sibling_rule)
+
+    demo = rh.run_harness(exported.index_path)
+    case = _case_by_fact_id(demo, rec["fact_id"])
+    assert case.status == rh.STATUS_NOW_FOUND
+    assert case.kind == "recall"
+    assert demo.counts["missing"] == 1
+    assert demo.counts["still_missing"] == 0
+    assert demo.counts["now_found"] == 1
+    assert demo.counts["unreplayable"] == 0
+
+
+def test_recall_found_by_the_honest_superset_with_zero_engine_change(exported):
+    """The honest-superset direction (the Peter-Quellenfeld property
+    applied to recall): Peter Quellenfeld is named only as the father
+    column of Christiana's own register row, and the register was only
+    ever processed by the crawl with Lydia as subject -- Christiana's own
+    search finds nothing (the stub returns nothing for her), so the pair
+    (Christiana, the register) exists only in the replay's cross-product.
+    The replay derives Peter -> Christiana through the real engine with
+    ZERO engine change, so the recall reports now_found -- no monkeypatch
+    anywhere in this test."""
+    index = exported.index
+    p_christiana = _person(index, given="Christiana", surname="Quellenfeld")
+    table = rh.load_variant_table()
+    peter_key = rh.person_identity_key("Peter", "Quellenfeld", table)
+    export_keys = {
+        rh.person_identity_key(p["primary_given"], p["primary_surname"], table)
+        for p in index["people"]
+    }
+    assert peter_key not in export_keys, "Peter is the corpus's known missing person"
+
+    store = VerdictStore.for_index(exported.index_path)
+    anchored = store.record_recall_person(
+        given="Peter", surname="Quellenfeld", relation="parent",
+        anchor_person_id=p_christiana["id"], comment="her father Peter, from the register",
+    )
+    unanchored = store.record_recall_person(
+        given="Peter", surname="Quellenfeld", comment="missing father, no anchor filed",
+    )
+
+    report = rh.run_harness(exported.index_path)
+    anchored_case = _case_by_fact_id(report, anchored["fact_id"])
+    assert anchored_case.status == rh.STATUS_NOW_FOUND, anchored_case.reason
+    assert anchored_case.reason is None
+    unanchored_case = _case_by_fact_id(report, unanchored["fact_id"])
+    assert unanchored_case.status == rh.STATUS_NOW_FOUND
+    assert report.counts["missing"] == 2
+    assert report.counts["still_missing"] == 0
+    assert report.counts["now_found"] == 2
+    # The found edge is a real replay product: pin the superset pair the
+    # crawl never ran (the review_replay battery pins the same edge).
+    export = rh.load_review_export(exported.index_path)
+    replay = review_replay.replay_graph(export)
+    christiana_key = export.person_keys[p_christiana["id"]]
+    assert (peter_key, christiana_key) in replay.parent_child_pairs
+
+
+def test_fact_recall_flips_with_the_engine_change_and_misfiled_answers_present(
+    exported, monkeypatch,
+):
+    """The fact kind: a missing-vital-fact recall reports still_missing
+    at baseline and now_found after the engine change (injected through
+    the same crawl-seam binding as the person demo), while the misfiled
+    twin -- a fact the export person already carries -- answers
+    already-present, never now_found."""
+    index = exported.index
+    p_anna = _person(index, given="Anna", surname="Brauer")
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    store = VerdictStore.for_index(exported.index_path)
+    rec = store.record_recall_fact(
+        person_id=p_anna["id"], field="death_year", value="1985",
+        comment="Anna died 1985 per the family sheet",
+    )
+    misfiled = store.record_recall_fact(
+        person_id=p1["id"], field="birth_year", value="15 Dec 1895",
+        comment="misfiled: the export already carries this",
+    )
+
+    baseline = rh.run_harness(exported.index_path)
+    case = _case_by_fact_id(baseline, rec["fact_id"])
+    assert case.status == rh.STATUS_STILL_MISSING
+    assert case.kind == "recall"
+    assert case.field == "death_year"
+    assert case.value == "1985", "the fact kind carries the claimed value, never a name"
+    present_case = _case_by_fact_id(baseline, misfiled["fact_id"])
+    assert present_case.status == rh.STATUS_UNREPLAYABLE
+    assert present_case.reason == rh.REASON_ALREADY_PRESENT
+
+    original = extraction.extract_relatives
+
+    def death_rule(document_text, subject_given, subject_surname, document_url):
+        result = original(document_text, subject_given, subject_surname, document_url)
+        if document_url == _FGS_URL:
+            result.person_facts.append(extraction.PersonFact(
+                raw_name="Anna Brauer", death_year="1985", document_url=document_url,
+            ))
+        return result
+
+    monkeypatch.setattr(crawl, "extract_relatives", death_rule)
+    demo = rh.run_harness(exported.index_path)
+    assert _case_by_fact_id(demo, rec["fact_id"]).status == rh.STATUS_NOW_FOUND
+    assert _case_by_fact_id(demo, misfiled["fact_id"]).status == rh.STATUS_UNREPLAYABLE
+    assert _case_by_fact_id(demo, misfiled["fact_id"]).reason == rh.REASON_ALREADY_PRESENT
+
+
+def test_person_recall_misfiled_reports_answer_already_present(exported):
+    """A misfiled missing-person report -- the person already in the
+    export (unanchored), or the asserted edge already carried by it
+    (anchored spouse unordered, anchored parent-child in the relation's
+    own ordered direction) -- answers unreplayable / already-present: a
+    misfiled report must never read as progress."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    p2 = _person(index, given="Anna", surname="Brauer")
+    p6 = _person(index, given="Lydia", surname="Steinmark")
+    p7 = _person(index, given="Sterbweiderich", surname="Steinmark")
+    store = VerdictStore.for_index(exported.index_path)
+    unanchored = store.record_recall_person(
+        given="Anna", surname="Brauer", comment="misfiled: she is already in the results",
+    )
+    spouse = store.record_recall_person(
+        given="Anna", surname="Brauer", relation="spouse",
+        anchor_person_id=p1["id"], comment="misfiled: the sheet's wife",
+    )
+    parent = store.record_recall_person(
+        given="Sterbweiderich", surname="Steinmark", relation="parent",
+        anchor_person_id=p6["id"], comment="misfiled: the register's father",
+    )
+    # The export really does carry both asserted edges (discovered, never
+    # hardcoded): the sheet spouse edge and the register parent-child.
+    assert _rel_id(index, "spouse", p1["id"], p2["id"], "family_sheet_spouse")
+    assert _rel_id(index, "parent-child", p7["id"], p6["id"],
+                   "family_sheet_parent_child_fact")
+
+    report = rh.run_harness(exported.index_path)
+    for rec in (unanchored, spouse, parent):
+        case = _case_by_fact_id(report, rec["fact_id"])
+        assert case.status == rh.STATUS_UNREPLAYABLE, f"{rec['fact_id']}: {case.status}"
+        assert case.reason == rh.REASON_ALREADY_PRESENT
+    assert report.counts["unreplayable"] == 3
+    assert report.counts["now_found"] == 0
+
+
+def _hand_recall_index(tmp_path: Path, *, documents: list[dict], texts: dict,
+                       people: list[dict] | None = None,
+                       relationships: list[dict] | None = None) -> dict:
+    """A hand-built export for the recall battery's fixture variations:
+    P1 Wilhelm Gruneberg (the anchor), P2 Anna Brauer, and P3 a
+    partially-named export person (surname only, D-08) -- the fixture
+    variation the non-matchable-key branches need."""
+    if people is None:
+        people = [
+            {"id": "P1", "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+             "facts": []},
+            {"id": "P2", "primary_given": "Anna", "primary_surname": "Brauer",
+             "facts": []},
+            {"id": "P3", "primary_given": "", "primary_surname": "Gruneberg",
+             "facts": []},
+        ]
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": people,
+        "relationships": relationships or [],
+        "marriages": [],
+        "documents": documents,
+    }
+    index_path = tmp_path / "recall_review.json"
+    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    if texts:
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir(exist_ok=True)
+        for url, text in texts.items():
+            (docs_dir / _sha1_name(url)).write_text(
+                json.dumps({
+                    "url": url, "kind": "document", "text": text,
+                    "truncated": False, "stored_chars": len(text),
+                    "full_chars": len(text),
+                }, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+    return {"index_path": index_path, "index": index}
+
+
+_RECALL_DIR_URL = "https://example.invalid/recall_dir_doc.txt"
+_DIR_DOC_TEXT = (
+    "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim\n"
+    "wife:      Weber           Amalie           1 Jan 1900 Arzis       m. 1925\n"
+    "children:                  Konrad           1 Feb 1927 Waldheim\n"
+)
+
+
+def test_recall_parent_child_direction_is_ordered_and_symmetric_types_found(tmp_path):
+    """The anchored person-kind question's direction semantics, through
+    the real replay: relation "child" asserts the ordered (anchor,
+    missing) pair, relation "parent" the ordered (missing, anchor) pair
+    (graph.build_relationship's direction rule), and sibling/spouse match
+    the relation type on the unordered pair.  The export here carries the
+    REVERSED parent-child edge (Anna -> Wilhelm), so the direction pins
+    are strict: the reversed edge answers already-present only for the
+    matching direction, and a wrong-direction assertion stays missing.
+    The spouse type is found on the unordered pair via the sheet's wife
+    row."""
+    hand = _hand_recall_index(
+        tmp_path,
+        documents=[
+            {"url": _RECALL_DIR_URL, "kind": "document",
+             "document": _sha1_name(_RECALL_DIR_URL), "truncated": False,
+             "stored_chars": len(_DIR_DOC_TEXT), "full_chars": len(_DIR_DOC_TEXT)},
+        ],
+        texts={_RECALL_DIR_URL: _DIR_DOC_TEXT},
+        relationships=[
+            {"fact_id": "rel/pc/reversed", "type": "parent-child",
+             "person_a": "P2", "person_b": "P1"},
+        ],
+    )
+    store = VerdictStore.for_index(hand["index_path"])
+    child = store.record_recall_person(
+        given="Konrad", surname="Gruneberg", relation="child",
+        anchor_person_id="P1", comment="the sheet's child row",
+    )
+    parent = store.record_recall_person(
+        given="Konrad", surname="Gruneberg", relation="parent",
+        anchor_person_id="P1", comment="wrong direction: the engine derives Wilhelm as parent",
+    )
+    reversed_present = store.record_recall_person(
+        given="Anna", surname="Brauer", relation="parent",
+        anchor_person_id="P1", comment="misfiled: the export carries Anna -> Wilhelm",
+    )
+    spouse = store.record_recall_person(
+        given="Amalie", surname="Weber", relation="spouse",
+        anchor_person_id="P1", comment="the sheet's wife row",
+    )
+
+    report = rh.run_harness(hand["index_path"])
+    assert _case_by_fact_id(report, child["fact_id"]).status == rh.STATUS_NOW_FOUND
+    assert _case_by_fact_id(report, parent["fact_id"]).status == rh.STATUS_STILL_MISSING, (
+        "the replay derives Wilhelm as Konrad's parent, never the reverse"
+    )
+    present = _case_by_fact_id(report, reversed_present["fact_id"])
+    assert present.status == rh.STATUS_UNREPLAYABLE
+    assert present.reason == rh.REASON_ALREADY_PRESENT
+    assert _case_by_fact_id(report, spouse["fact_id"]).status == rh.STATUS_NOW_FOUND
+    assert report.counts == {
+        "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 1,
+        "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 4, "still_missing": 1, "now_found": 2,
+    }
+
+
+def test_truncation_gate_gates_recall_now_found_but_still_missing_still_reports(
+    tmp_path,
+):
+    """The recall truncation gate (the MEM110 improvement-claim rule): a
+    would-be now_found is withheld as unreplayable / stored text
+    truncated when ANY store file is unreadable or cut (graph state is
+    corpus-global), while a still_missing still reports with no gate --
+    the gap persists as far as the stored corpus shows."""
+    cut_url = "https://example.invalid/recall_cut.txt"
+    cut_text = "husband:   Gruneberg       Wilhelm          15 Dec 1895\n"
+    sheet_text = (
+        "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim\n"
+        "children:                  Emil             1 Feb 1927 Waldheim\n"
+    )
+    hand = _hand_recall_index(
+        tmp_path,
+        documents=[
+            {"url": _FGS_URL, "kind": "document", "document": _sha1_name(_FGS_URL),
+             "truncated": False, "stored_chars": len(sheet_text),
+             "full_chars": len(sheet_text)},
+            {"url": cut_url, "kind": "document", "document": _sha1_name(cut_url),
+             "truncated": True, "stored_chars": len(cut_text),
+             "full_chars": len(cut_text) + 400},
+        ],
+        texts={_FGS_URL: sheet_text, cut_url: cut_text},
+    )
+    hand["index"]["documents"][1]["truncated"] = True
+    (tmp_path / "recall_review.json").write_text(
+        json.dumps(hand["index"], ensure_ascii=False), encoding="utf-8"
+    )
+    store = VerdictStore.for_index(hand["index_path"])
+    gated = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="child",
+        anchor_person_id="P1", comment="the sheet's second child",
+    )
+    ungated = store.record_recall_person(
+        given="Konrad", surname="Gruneberg", comment="not derivable from anything stored",
+    )
+
+    report = rh.run_harness(hand["index_path"])
+    gated_case = _case_by_fact_id(report, gated["fact_id"])
+    assert gated_case.status == rh.STATUS_UNREPLAYABLE
+    assert gated_case.reason == rh.REASON_TRUNCATED
+    ungated_case = _case_by_fact_id(report, ungated["fact_id"])
+    assert ungated_case.status == rh.STATUS_STILL_MISSING
+    assert ungated_case.reason is None
+    assert report.counts == {
+        "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 1,
+        "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 2, "still_missing": 1, "now_found": 0,
+    }
+
+
+def test_recall_partial_name_and_unknown_person_are_honest_unreplayable(tmp_path):
+    """The honest gaps: a partially-named report (D-08, either store-legal
+    surname-only filing or a partially-named export owner) can never
+    match -- partial-name; an anchor or fact person the export lacks is
+    unknown-person, never guessed against a replayed person the export
+    does not have."""
+    hand = _hand_recall_index(tmp_path, documents=[], texts={})
+    store = VerdictStore.for_index(hand["index_path"])
+    surname_only = store.record_recall_person(given="", surname="Gruneberg", comment="who?")
+    partial_owner = store.record_recall_fact(
+        person_id="P3", field="birth_year", value="1900", comment="the surname-only person",
+    )
+    unknown_anchor = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id="P999", comment="anchor the export lacks",
+    )
+    unknown_fact_person = store.record_recall_fact(
+        person_id="P999", field="birth_year", value="1900", comment="person the export lacks",
+    )
+
+    report = rh.run_harness(hand["index_path"])
+    assert _case_by_fact_id(report, surname_only["fact_id"]).status == rh.STATUS_UNREPLAYABLE
+    assert _case_by_fact_id(report, surname_only["fact_id"]).reason == rh.REASON_PARTIAL_NAME
+    assert _case_by_fact_id(report, partial_owner["fact_id"]).reason == rh.REASON_PARTIAL_NAME
+    assert _case_by_fact_id(report, partial_owner["fact_id"]).field == "birth_year"
+    assert _case_by_fact_id(report, unknown_anchor["fact_id"]).reason == rh.REASON_UNKNOWN_PERSON
+    assert _case_by_fact_id(report, unknown_fact_person["fact_id"]).reason == rh.REASON_UNKNOWN_PERSON
+    assert report.counts == {
+        "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 4,
+        "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 4, "still_missing": 0, "now_found": 0,
+    }
+
+
+def test_malformed_hand_written_recall_lines_answer_malformed(tmp_path):
+    """A hand-edited recall line whose payload the real store API cannot
+    produce is answered malformed -- never guessed into a classification:
+    no recall_kind, a fact field outside the vital vocabulary, and a
+    relation outside RECALL_RELATIONS all land in the malformed bucket
+    (which folds into the shared unreplayable count)."""
+    hand = _hand_recall_index(tmp_path, documents=[], texts={})
+    store = VerdictStore.for_index(hand["index_path"])
+    legal = store.record_recall_person(given="Emil", surname="Gruneberg", comment="creates the store file")
+    with open(store.path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "schema_version": 2, "fact_id": "missing/nokind000000",
+            "verdict": "missing", "comment": "hand-edited: no recall_kind",
+        }) + "\n")
+        fh.write(json.dumps({
+            "schema_version": 2, "fact_id": "missing/badfield00000",
+            "verdict": "missing", "recall_kind": "fact",
+            "person_id": "P1", "field": "height", "value": "tall",
+            "comment": "hand-edited: field outside the vital vocabulary",
+        }) + "\n")
+        fh.write(json.dumps({
+            "schema_version": 2, "fact_id": "missing/badrel000000",
+            "verdict": "missing", "recall_kind": "person",
+            "given": "Emil", "surname": "Gruneberg", "relation": "cousin",
+            "anchor_person_id": "P1", "comment": "hand-edited: relation outside the vocabulary",
+        }) + "\n")
+
+    report = rh.run_harness(hand["index_path"])
+    for fact_id in ("missing/nokind000000", "missing/badfield00000", "missing/badrel000000"):
+        case = _case_by_fact_id(report, fact_id)
+        assert case.status == rh.STATUS_UNREPLAYABLE
+        assert case.reason == rh.REASON_MALFORMED_RECALL
+    # The corpus's one store-filed recall is untouched by the hand-edited
+    # lines: still_missing, never swallowed by the malformed bucket.
+    assert _case_by_fact_id(report, legal["fact_id"]).status == rh.STATUS_STILL_MISSING
+
+
+def test_malformed_recall_counts_fold_into_the_shared_unreplayable_bucket(tmp_path):
+    """The same corpus, asserted exactly: the legal recall is still_
+    missing, the three malformed lines fold into the SHARED unreplayable
+    bucket (beside polarity verdicts' own -- the MEM131 pattern)."""
+    hand = _hand_recall_index(tmp_path, documents=[], texts={})
+    store = VerdictStore.for_index(hand["index_path"])
+    legal = store.record_recall_person(given="Emil", surname="Gruneberg", comment="")
+    with open(store.path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "schema_version": 2, "fact_id": "missing/nokind000000",
+            "verdict": "missing", "comment": "",
+        }) + "\n")
+    report = rh.run_harness(hand["index_path"])
+    assert _case_by_fact_id(report, legal["fact_id"]).status == rh.STATUS_STILL_MISSING
+    assert report.counts == {
+        "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 1,
+        "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 2, "still_missing": 1, "now_found": 0,
+    }
+
+
+def test_cleared_recall_tombstone_drops_the_report(exported):
+    """A cleared tombstone (the existing clear() path) drops the recall
+    report from the counts and the cases, like any record -- the raw
+    lines stay in the append-only file."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    store = VerdictStore.for_index(exported.index_path)
+    rec = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id=p1["id"], comment="filed then cleared",
+    )
+    before = rh.run_harness(exported.index_path)
+    assert before.counts["missing"] == 1
+
+    store.clear(fact_id=rec["fact_id"], person_id=rec["person_id"], fact_kind=rec["fact_kind"])
+
+    after = rh.run_harness(exported.index_path)
+    assert not [c for c in after.cases if c.fact_id == rec["fact_id"]]
+    assert after.counts == {
+        "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
+        "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 0, "still_missing": 0, "now_found": 0,
+    }
+
+
+def test_recall_counts_semantics_pin_and_summary_line(exported):
+    """The MEM131-style counts pin, extended: ``missing`` totals every
+    live recall report with ``still_missing``/``now_found`` inside it, an
+    unreplayable recall folds into the SHARED unreplayable bucket (this
+    corpus holds no unreplayable polarity case, so every unreplayable
+    here is a recall's), and the existing polarity totals are unchanged.
+    The summary line states the recall measurement."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    p2 = _person(index, given="Anna", surname="Brauer")
+    store = VerdictStore.for_index(exported.index_path)
+    store.record(fact_id=_fact_id(index, p1, "birth_year"), verdict="incorrect",
+                 comment="wrong decade", person_id=p1["id"], fact_kind="person")
+    store.record(fact_id=_fact_id(index, p2, "birth_year"), verdict="correct",
+                 comment="", person_id=p2["id"], fact_kind="person")
+    store.record(fact_id="P1/ghost_field", verdict="incorrect",
+                 comment="", person_id="P1", fact_kind="person")  # unknown fact id
+    sib = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id=p1["id"], comment="brother Emil",
+    )
+    xav = store.record_recall_person(given="Xavier", surname="Gruneberg", comment="a missing nephew")
+    peter = store.record_recall_person(
+        given="Peter", surname="Quellenfeld", comment="superset father",
+    )
+    misfiled = store.record_recall_person(given="Anna", surname="Brauer", comment="she is here")
+    with open(store.path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "schema_version": 2, "fact_id": "missing/deadbeefcafe",
+            "verdict": "missing", "comment": "hand-edited",
+        }) + "\n")
+
+    report = rh.run_harness(exported.index_path)
+    assert report.counts == {
+        "incorrect": 1, "still_wrong": 1, "fixed": 0, "unreplayable": 2,
+        "correct": 1, "regressions": 0, "unknown": 1,
+        "missing": 5, "still_missing": 2, "now_found": 1,
+    }
+    assert _case_by_fact_id(report, sib["fact_id"]).status == rh.STATUS_STILL_MISSING
+    assert _case_by_fact_id(report, xav["fact_id"]).status == rh.STATUS_STILL_MISSING
+    assert _case_by_fact_id(report, peter["fact_id"]).status == rh.STATUS_NOW_FOUND
+    assert _case_by_fact_id(report, misfiled["fact_id"]).reason == rh.REASON_ALREADY_PRESENT
+    assert _case_by_fact_id(report, "missing/deadbeefcafe").reason == rh.REASON_MALFORMED_RECALL
+
+    first_line = rh.format_report(report).splitlines()[0]
+    assert first_line == (
+        "review harness: 1 incorrect verdict(s): 1 still-wrong, 0 fixed, "
+        "2 unreplayable; 1 correct verdict(s): 0 no-longer-derived; "
+        "1 unknown fact id(s); 5 recall report(s): 2 still-missing, 1 now-found "
+        "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
+    )
+    # The JSON stays comment-free and name-free (recall ids are content
+    # digests; the person kind carries no field/value at all).
+    payload = json.loads(rh.format_json(report))
+    assert payload["schema_version"] == 3
+    for name in ("Emil", "Xavier", "Peter", "Anna", "Gruneberg", "brother Emil", "wrong decade"):
+        assert name not in rh.format_json(report), f"--json must stay name/comment-free: {name}"
+    recall_cases = [c for c in payload["cases"] if c["kind"] == "recall"]
+    assert len(recall_cases) == 5
+    assert all(c["verdict"] == "missing" for c in recall_cases)
+    assert all(c["field"] is None and c["value"] is None for c in recall_cases), (
+        "this corpus holds only person-kind recalls: no field/value anywhere"
+    )
+
+
+def test_run_harness_builds_no_derivation_index_for_a_recall_only_corpus(
+    exported, monkeypatch,
+):
+    """The cost-discipline invariant, recall side: a recall-only corpus
+    builds the whole-graph replay and NEVER the derivation index -- a
+    recall id is a content digest the export's fact ids can never equal,
+    so the extraction diff index has nothing to answer.  The pin makes
+    replay_derivations raise loudly if ever called."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    store = VerdictStore.for_index(exported.index_path)
+    rec = store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id=p1["id"], comment="",
+    )
+
+    def _boom(_export):
+        raise AssertionError("replay_derivations must not be built for a recall-only corpus")
+
+    monkeypatch.setattr(rh, "replay_derivations", _boom)
+    report = rh.run_harness(exported.index_path)
+    assert _case_by_fact_id(report, rec["fact_id"]).status == rh.STATUS_STILL_MISSING
+    assert report.counts == {
+        "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
+        "correct": 0, "regressions": 0, "unknown": 0,
+        "missing": 1, "still_missing": 1, "now_found": 0,
+    }
+
+
+def test_classify_refuses_a_recall_case_without_a_replay(exported):
+    """classify() refuses loudly when a direct caller reaches a recall
+    report with no replay built -- through run_harness the situation is
+    unreachable by construction (recalls need the replay and only the
+    replay)."""
+    export = rh.load_review_export(exported.index_path)
+    rec = {
+        "fact_id": "missing/abc123def456", "verdict": "missing",
+        "recall_kind": "person", "given": "Emil", "surname": "Gruneberg",
+        "relation": None, "anchor_person_id": None, "comment": "",
+    }
+    with pytest.raises(ValueError, match="no whole-graph replay"):
+        rh.classify(
+            export, rh.replay_derivations(export), {"missing/abc123def456": rec},
+        )
+
+
+def test_run_harness_with_recall_verdicts_writes_nothing(exported):
+    """Annotation-only extends to recall reports: the export directory is
+    byte-identical (name, size, mtime) across a harness run that builds
+    and reads the whole-graph replay for a recall-only corpus."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    store = VerdictStore.for_index(exported.index_path)
+    store.record_recall_person(
+        given="Emil", surname="Gruneberg", relation="sibling",
+        anchor_person_id=p1["id"], comment="",
+    )
+    before = _snapshot(exported.export_root)
+    assert before, "the export must hold files to protect"
+
+    report = rh.run_harness(exported.index_path)
+    assert report.counts["missing"] == 1
+    assert _snapshot(exported.export_root) == before

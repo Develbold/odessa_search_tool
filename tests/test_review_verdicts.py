@@ -6,6 +6,7 @@ tests/test_review_explorer_e2e.py is reused; no real surnames are introduced.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,6 +14,9 @@ import pytest
 
 from odessa_tool.review_verdicts import (
     ALLOWED_VERDICTS,
+    RECALL_FACT_FIELDS,
+    RECALL_RELATIONS,
+    VERDICT_MISSING,
     VERDICT_SCHEMA_VERSION,
     VerdictStore,
     store_path_for_index,
@@ -266,3 +270,369 @@ def test_allowed_verdicts_contains_required_values() -> None:
     assert "correct" in ALLOWED_VERDICTS
     assert "incorrect" in ALLOWED_VERDICTS
     assert "cleared" in ALLOWED_VERDICTS
+
+
+# ---------------------------------------------------------------------------
+# Recall reports — module constants
+# ---------------------------------------------------------------------------
+
+
+def test_recall_relations_vocabulary() -> None:
+    assert RECALL_RELATIONS == frozenset({"parent", "child", "sibling", "spouse"})
+
+
+def test_recall_fact_fields_mirror_review_export_vital_fields() -> None:
+    """The store restates review_export._VITAL_FIELDS (the store module
+    stays stdlib-only and imports no odessa_tool module); a pin here
+    keeps the two from drifting apart."""
+    from odessa_tool import review_export
+
+    assert RECALL_FACT_FIELDS == review_export._VITAL_FIELDS
+
+
+def test_missing_verdict_is_not_a_polarity_verdict(tmp_path: Path) -> None:
+    """``"missing"`` is written only by the record_recall_* methods: the
+    generic record() path — and therefore the explorer's POST
+    /api/verdicts route, which passes the body's verdict straight
+    through — can never fabricate a recall record."""
+    assert VERDICT_MISSING not in ALLOWED_VERDICTS
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="Invalid verdict"):
+        store.record(
+            fact_id=_FACT_ID, verdict=VERDICT_MISSING,
+            comment="", person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+        )
+    assert store.load() == {}  # nothing was appended
+
+
+def test_schema_version_bumped_for_the_record_kind() -> None:
+    assert VERDICT_SCHEMA_VERSION == 2
+
+
+# ---------------------------------------------------------------------------
+# Recall reports — person kind
+# ---------------------------------------------------------------------------
+
+
+def test_recall_person_record_shape_with_anchor(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg",
+        relation="sibling", anchor_person_id=_PERSON_ID,
+        comment="the 1898 sheet names an unnamed brother",
+    )
+    assert entry["schema_version"] == 2
+    assert entry["verdict"] == "missing"
+    assert entry["recall_kind"] == "person"
+    assert entry["given"] == "Heinrich"
+    assert entry["surname"] == "Gruneberg"
+    assert entry["relation"] == "sibling"
+    assert entry["anchor_person_id"] == _PERSON_ID
+    assert entry["person_id"] == _PERSON_ID  # anchored recalls carry the anchor id
+    assert entry["fact_kind"] == "recall_person"
+    assert entry["comment"] == "the 1898 sheet names an unnamed brother"
+    assert "recorded_at" in entry
+    assert set(store.load()) == {entry["fact_id"]}
+    assert entry["fact_id"].startswith("missing/")
+
+
+def test_recall_person_record_shape_without_anchor(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg", comment="surname-only lead"
+    )
+    assert entry["relation"] is None
+    assert entry["anchor_person_id"] is None
+    assert entry["person_id"] == ""  # no anchor: the common person_id is empty
+    assert entry["fact_kind"] == "recall_person"
+
+
+def test_recall_person_id_matches_the_literal_digest(tmp_path: Path) -> None:
+    """Pin the digest contract independently of the store: sha1 over the
+    kind-tagged NUL-joined payload, first 12 hex chars, comment excluded."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg",
+        relation="sibling", anchor_person_id=_PERSON_ID,
+        comment="comment must not matter for the id",
+    )
+    payload = "person\x00Heinrich\x00Gruneberg\x00sibling\x00" + _PERSON_ID
+    expected = "missing/" + hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+    assert entry["fact_id"] == expected
+
+
+def test_recall_person_id_deterministic_across_stores(tmp_path: Path) -> None:
+    a = VerdictStore(tmp_path / "a.jsonl").record_recall_person(
+        given="Heinrich", surname="Gruneberg", comment="one"
+    )
+    b = VerdictStore(tmp_path / "b.jsonl").record_recall_person(
+        given="Heinrich", surname="Gruneberg", comment="two"
+    )
+    assert a["fact_id"] == b["fact_id"]
+
+
+def test_recall_person_refile_with_new_comment_updates_same_id(tmp_path: Path) -> None:
+    """The comment is excluded from the digest: re-filing the same gap
+    with a new comment lands on the same id and last-line-wins, while
+    both physical lines stay on disk (append-only)."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    first = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg",
+        relation="sibling", anchor_person_id=_PERSON_ID, comment="first filing",
+    )
+    second = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg",
+        relation="sibling", anchor_person_id=_PERSON_ID,
+        comment="second filing with more detail",
+    )
+    assert first["fact_id"] == second["fact_id"]
+    loaded = store.load()
+    assert len(loaded) == 1
+    assert loaded[first["fact_id"]]["comment"] == "second filing with more detail"
+    lines = (tmp_path / "v.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+
+
+def test_recall_person_distinct_gaps_get_distinct_ids(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    a = store.record_recall_person(given="Heinrich", surname="Gruneberg")
+    b = store.record_recall_person(given="Anna", surname="Brauer")
+    c = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg",
+        relation="parent", anchor_person_id=_PERSON_ID,
+    )
+    assert a["fact_id"] != b["fact_id"]
+    assert a["fact_id"] != c["fact_id"]  # relation + anchor join the digest
+
+
+def test_recall_person_comment_with_newline_is_one_line(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    comment = "see the 1902 family sheet\nsecond line\nthird line"
+    store.record_recall_person(given="Heinrich", surname="Gruneberg", comment=comment)
+    raw = (tmp_path / "v.jsonl").read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["comment"] == comment
+
+
+# ---------------------------------------------------------------------------
+# Recall reports — fact kind
+# ---------------------------------------------------------------------------
+
+
+def test_recall_fact_record_shape(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_place",
+        value="Steinmark", comment="the 1895 register page states the birthplace",
+    )
+    assert entry["schema_version"] == 2
+    assert entry["verdict"] == "missing"
+    assert entry["recall_kind"] == "fact"
+    assert entry["person_id"] == _PERSON_ID
+    assert entry["field"] == "birth_place"
+    assert entry["value"] == "Steinmark"
+    assert entry["fact_kind"] == "recall_fact"
+    assert entry["comment"] == "the 1895 register page states the birthplace"
+    assert "recorded_at" in entry
+    assert set(store.load()) == {entry["fact_id"]}
+    assert entry["fact_id"].startswith("missing/")
+
+
+def test_recall_fact_id_matches_the_literal_digest(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_year", value="1895",
+        comment="comment must not matter for the id",
+    )
+    payload = "fact\x00" + _PERSON_ID + "\x00birth_year\x001895"
+    expected = "missing/" + hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+    assert entry["fact_id"] == expected
+
+
+def test_recall_fact_refile_with_new_comment_updates_same_id(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    first = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_year", value="1895", comment="first"
+    )
+    second = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_year", value="1895",
+        comment="second, corrected wording",
+    )
+    assert first["fact_id"] == second["fact_id"]
+    loaded = store.load()
+    assert len(loaded) == 1
+    assert loaded[first["fact_id"]]["comment"] == "second, corrected wording"
+    lines = (tmp_path / "v.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+
+
+def test_recall_fact_different_values_get_different_ids(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    a = store.record_recall_fact(person_id=_PERSON_ID, field="birth_place", value="Steinmark")
+    b = store.record_recall_fact(person_id=_PERSON_ID, field="birth_place", value="Brauerdorf")
+    assert a["fact_id"] != b["fact_id"]
+
+
+# ---------------------------------------------------------------------------
+# Recall reports — validation (every ValueError branch, before any append)
+# ---------------------------------------------------------------------------
+
+
+def test_recall_person_both_name_parts_empty_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="name part"):
+        store.record_recall_person(given="", surname="", comment="nothing to match")
+    assert store.load() == {}  # rejected before any append
+
+
+def test_recall_person_one_name_part_alone_is_allowed(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_person(given="", surname="Gruneberg")
+    assert entry["given"] == ""
+    assert entry["surname"] == "Gruneberg"
+
+
+def test_recall_person_relation_without_anchor_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="both-or-neither"):
+        store.record_recall_person(given="Heinrich", surname="Gruneberg", relation="parent")
+    assert store.load() == {}
+
+
+def test_recall_person_anchor_without_relation_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="both-or-neither"):
+        store.record_recall_person(
+            given="Heinrich", surname="Gruneberg", anchor_person_id=_PERSON_ID
+        )
+    assert store.load() == {}
+
+
+def test_recall_person_relation_outside_vocabulary_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="Invalid relation"):
+        store.record_recall_person(
+            given="Heinrich", surname="Gruneberg",
+            relation="cousin", anchor_person_id=_PERSON_ID,
+        )
+    assert store.load() == {}
+
+
+def test_recall_fact_empty_person_id_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="person_id"):
+        store.record_recall_fact(person_id="", field="birth_year", value="1895")
+    assert store.load() == {}
+
+
+def test_recall_fact_field_outside_vocabulary_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="Invalid recall field"):
+        store.record_recall_fact(person_id=_PERSON_ID, field="occupation", value="farmer")
+    assert store.load() == {}
+
+
+def test_recall_fact_empty_value_raises(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    with pytest.raises(ValueError, match="value"):
+        store.record_recall_fact(person_id=_PERSON_ID, field="birth_year", value="")
+    assert store.load() == {}
+
+
+# ---------------------------------------------------------------------------
+# Recall reports — reading side: resolved() / recalls() / load() partition
+# ---------------------------------------------------------------------------
+
+
+def test_resolved_and_recalls_partition_the_store(tmp_path: Path) -> None:
+    """One verdict + one live recall + one cleared recall: resolved()
+    answers the verdict only, recalls() the live recall only, and
+    load() answers all three ids."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID, verdict="correct", comment="",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    live = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_year", value="1895", comment=""
+    )
+    cleared = store.record_recall_fact(
+        person_id=_PERSON_ID, field="death_year", value="1960", comment=""
+    )
+    store.clear(
+        fact_id=cleared["fact_id"],
+        person_id=cleared["person_id"],
+        fact_kind=cleared["fact_kind"],
+    )
+
+    assert set(store.resolved()) == {_FACT_ID}
+    assert set(store.recalls()) == {live["fact_id"]}
+    assert set(store.load()) == {_FACT_ID, live["fact_id"], cleared["fact_id"]}
+    # The live recall keeps its shape on the recall side
+    assert store.recalls()[live["fact_id"]]["recall_kind"] == "fact"
+    assert store.recalls()[live["fact_id"]]["value"] == "1895"
+
+
+def test_recall_tombstone_via_clear(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    recall = store.record_recall_person(
+        given="Heinrich", surname="Gruneberg", comment=""
+    )
+    store.clear(
+        fact_id=recall["fact_id"],
+        person_id=recall["person_id"],
+        fact_kind=recall["fact_kind"],
+    )
+    assert recall["fact_id"] not in store.recalls()
+    assert recall["fact_id"] not in store.resolved()
+    lines = (tmp_path / "v.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2  # the raw lines stay on disk
+    assert json.loads(lines[-1])["verdict"] == "cleared"
+
+
+def test_resolved_excludes_recall_records_even_without_tombstone(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record_recall_person(given="Anna", surname="Brauer")
+    store.record(
+        fact_id=_FACT_ID, verdict="incorrect", comment="",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    resolved = store.resolved()
+    assert set(resolved) == {_FACT_ID}
+    assert all(rec["verdict"] != VERDICT_MISSING for rec in resolved.values())
+
+
+def test_malformed_line_skipped_on_the_recall_side(tmp_path: Path, capsys) -> None:
+    """Malformed-line skip behavior is unchanged for the recall readers:
+    the warning names the line, never the content (INV-05)."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID, field="death_place", value="Brauerdorf",
+        comment="SECRET_RECALL_COMMENT",
+    )
+    path = tmp_path / "v.jsonl"
+    path.write_text("NOT VALID JSON\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    assert set(store.recalls()) == {entry["fact_id"]}
+    assert set(store.resolved()) == set()
+    captured = capsys.readouterr()
+    assert "skipping malformed line" in captured.err
+    assert "SECRET_RECALL_COMMENT" not in captured.err
+
+
+def test_old_schema_version_lines_still_load(tmp_path: Path) -> None:
+    """A schema_version-1 verdict line written before the record kind
+    existed loads unchanged; load() only requires a fact_id."""
+    store_path = tmp_path / "v.jsonl"
+    old_line = json.dumps({
+        "schema_version": 1, "fact_id": "fact-002", "verdict": "correct",
+        "comment": "pre-recall verdict", "person_id": _PERSON_ID,
+        "fact_kind": _FACT_KIND, "recorded_at": "2026-01-01T00:00:00+00:00",
+    })
+    store_path.write_text(old_line + "\n", encoding="utf-8")
+
+    store = VerdictStore(store_path)
+    assert set(store.resolved()) == {"fact-002"}
+    assert store.recalls() == {}
+    assert store.load()["fact-002"]["schema_version"] == 1

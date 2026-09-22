@@ -255,6 +255,34 @@ def _raw_delete(
         connection.close()
 
 
+def _raw_request(
+    port: int, method: str, path: str, body: bytes | None = None,
+    headers: dict | None = None,
+) -> tuple[int, dict, object]:
+    """Raw request with an arbitrary verb (the verb-discipline battery):
+    default loopback Host, and application/json + Content-Length when a
+    body is given. Explicit Content-Length overrides pass through
+    untouched (http.client only auto-fills it when the header is absent)."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        h = {"Host": f"127.0.0.1:{port}"}
+        if body is not None:
+            h["Content-Type"] = "application/json"
+            h["Content-Length"] = str(len(body))
+        if headers:
+            h.update(headers)
+        connection.request(method, path, body=body, headers=h)
+        response = connection.getresponse()
+        body_resp = response.read()
+        try:
+            payload = json.loads(body_resp.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            payload = body_resp
+        return response.status, dict(response.getheaders()), payload
+    finally:
+        connection.close()
+
+
 @pytest.fixture(scope="module")
 def verdict_export(tmp_path_factory) -> tuple[Path, Path]:
     """A second, separate export used by all verdict write-path tests."""
@@ -648,6 +676,7 @@ def test_export_dir_untouched_by_requests(verdict_server):
     _json(srv.base + "/api/people/P3")
     _json(srv.base + f"/api/documents/{_sha1_name(URL_REGISTER)}")
     _json(srv.base + "/api/people/P999")
+    _json(srv.base + "/api/recalls")
     _raw_get(srv.port, "/api/documents/..%2Fx.json")
     _raw_get(srv.port, "/api/session", headers={"Host": "evil.example.com"})
 
@@ -715,12 +744,14 @@ def test_shell_references_only_implemented_api_routes():
     assert literals, "the shell must drive the explorer through the JSON API"
     for literal in literals:
         assert literal.startswith(
-            ("/api/session", "/api/people", "/api/documents/", "/api/verdicts")
+            ("/api/session", "/api/people", "/api/documents/", "/api/verdicts", "/api/recalls")
         ), f"shell references an unimplemented API route: {literal}"
-    # The shell must actively reference all three verdict routes.
-    assert any(lit.startswith("/api/verdicts") for lit in literals), (
-        "the shell must reference /api/verdicts"
-    )
+    # The shell must actively reference all three verdict routes and all
+    # three recall routes (S04: POST, DELETE and the boot GET).
+    for route in ("/api/verdicts", "/api/recalls"):
+        assert any(lit.startswith(route) for lit in literals), (
+            f"the shell must reference {route}"
+        )
 
 
 def test_shell_verdict_post_sends_json_content_type():
@@ -1012,3 +1043,321 @@ def test_shell_renders_the_warnings_section_with_verdict_controls():
     assert "warnings -- judgments the crawler withheld or flagged" in shell
     assert 'verdictCell(warning.fact_id || null, personId || "", "warning")' in shell
     assert 'warningsSection(person.warnings, person.id)' in shell
+
+
+# -- recall routes (S04 T03): POST/GET/DELETE /api/recalls -----------------
+#
+# The recall route trio mirrors the verdict routes' guards-first battery
+# (MEM113): host -> same-origin -> content-type -> body cap -> JSON shape
+# -> per-guard schema validation, each guard answering its own honest
+# error status before any state is touched, then the append through the
+# store's record_recall_* methods (the sole write path; this module never
+# opens the store itself).  Recall ids carry a slash ("missing/<hex>"), so
+# every DELETE path carries the id percent-encoded exactly like the
+# DELETE /api/verdicts/<fact_id> precedent.
+
+
+_RECALL_PERSON_BODY = {
+    "recall_kind": "person", "given": "Sterbweiderich", "surname": "Steinmark",
+    "relation": "sibling", "anchor_person_id": "P1",
+    "comment": "the brother the family sheet never mentions",
+}
+
+
+def test_recall_post_person_anchored_round_trip(verdict_server):
+    """POST a person-kind recall anchored to P1: 200 with the stored
+    record (digest id, verdict "missing", the uniform person_id = anchor),
+    and GET /api/recalls lists it.  Re-filing with a new comment lands on
+    the same id (comment excluded from the digest) with the new comment
+    live (last-line-wins)."""
+    srv = verdict_server
+    status, _, record = _raw_post(srv.port, "/api/recalls", json.dumps(_RECALL_PERSON_BODY).encode("utf-8"))
+    assert status == 200
+    assert record["fact_id"].startswith("missing/")
+    assert record["verdict"] == "missing"
+    assert record["recall_kind"] == "person"
+    assert record["given"] == "Sterbweiderich" and record["surname"] == "Steinmark"
+    assert record["relation"] == "sibling"
+    assert record["anchor_person_id"] == "P1"
+    assert record["person_id"] == "P1"  # uniform person key: the anchor
+    assert record["fact_kind"] == "recall_person"
+    assert record["schema_version"] == review_verdicts.VERDICT_SCHEMA_VERSION
+    assert record["recorded_at"]
+
+    refile = dict(_RECALL_PERSON_BODY, comment="corrected comment, same gap")
+    status, _, record2 = _raw_post(srv.port, "/api/recalls", json.dumps(refile).encode("utf-8"))
+    assert status == 200 and record2["fact_id"] == record["fact_id"]
+
+    get_status, _, recalls = _json(srv.base + "/api/recalls")
+    assert get_status == 200
+    assert recalls[record["fact_id"]]["comment"] == "corrected comment, same gap"
+
+
+def test_recall_post_person_unanchored_round_trip(verdict_server):
+    """POST a person-kind recall with no relation and no anchor: 200, the
+    record carries relation/anchor_person_id None and person_id ""."""
+    srv = verdict_server
+    body = json.dumps({
+        "recall_kind": "person", "given": "Konrad", "surname": "Vogt",
+        "comment": "seen in a register row, never linked to the subject",
+    }).encode("utf-8")
+    status, _, record = _raw_post(srv.port, "/api/recalls", body)
+    assert status == 200
+    assert record["recall_kind"] == "person"
+    assert record["relation"] is None and record["anchor_person_id"] is None
+    assert record["person_id"] == ""  # unanchored: no person page owns it
+    assert record["fact_kind"] == "recall_person"
+
+    _, _, recalls = _json(srv.base + "/api/recalls")
+    assert record["fact_id"] in recalls
+
+
+def test_recall_post_fact_round_trip(verdict_server):
+    """POST a fact-kind recall for P3 (whose export entry has no birth
+    place): 200 with the stored record; GET /api/recalls lists it."""
+    srv = verdict_server
+    body = json.dumps({
+        "recall_kind": "fact", "person_id": "P3", "field": "birth_place",
+        "value": "Farnwald", "comment": "named in the family sheet header",
+    }).encode("utf-8")
+    status, _, record = _raw_post(srv.port, "/api/recalls", body)
+    assert status == 200
+    assert record["fact_id"].startswith("missing/")
+    assert record["verdict"] == "missing"
+    assert record["recall_kind"] == "fact"
+    assert record["person_id"] == "P3"
+    assert record["field"] == "birth_place" and record["value"] == "Farnwald"
+    assert record["fact_kind"] == "recall_fact"
+    assert record["schema_version"] == review_verdicts.VERDICT_SCHEMA_VERSION
+
+    _, _, recalls = _json(srv.base + "/api/recalls")
+    assert record["fact_id"] in recalls
+
+
+def test_recall_post_guard_battery(verdict_server):
+    """The guards-first battery on POST /api/recalls, mirroring the
+    verdict POST battery: each guard answers its own honest error status
+    before any state is touched."""
+    srv = verdict_server
+    body = json.dumps({
+        "recall_kind": "fact", "person_id": "P3", "field": "birth_year", "value": "1888",
+    }).encode("utf-8")
+    # foreign Host (DNS-rebinding guard)
+    status, _, err = _raw_post(srv.port, "/api/recalls", body, headers={"Host": "evil.example.com"})
+    assert status == 403 and "loopback" in err["error"]
+    # cross-origin Origin
+    status, _, err = _raw_post(srv.port, "/api/recalls", body, headers={"Origin": "http://evil.example.com"})
+    assert status == 403 and "same-origin" in err["error"].lower()
+    # cross-origin Referer
+    status, _, err = _raw_post(srv.port, "/api/recalls", body, headers={"Referer": "http://evil.example.com/page"})
+    assert status == 403 and "same-origin" in err["error"].lower()
+    # wrong Content-Type
+    status, _, err = _raw_post(srv.port, "/api/recalls", body, headers={"Content-Type": "text/plain"})
+    assert status == 415 and "application/json" in err["error"]
+    # missing Content-Length (explicit empty header, the same server branch)
+    status, _, err = _raw_post(srv.port, "/api/recalls", body, headers={"Content-Length": ""})
+    assert status == 400 and "Content-Length is required" in err["error"]
+    # invalid Content-Length
+    status, _, err = _raw_post(srv.port, "/api/recalls", body, headers={"Content-Length": "abc"})
+    assert status == 400 and "not a valid integer" in err["error"]
+    # over-cap body
+    status, _, err = _raw_post(srv.port, "/api/recalls", b"x" * (65536 + 1))
+    assert status == 413
+    # malformed JSON
+    status, _, err = _raw_post(srv.port, "/api/recalls", b"{not json")
+    assert status == 400 and "JSON" in err["error"]
+    # JSON but not an object
+    status, _, err = _raw_post(srv.port, "/api/recalls", b"[1, 2]")
+    assert status == 400 and "JSON object" in err["error"]
+
+
+@pytest.mark.parametrize("payload,needle", [
+    ({"recall_kind": "missing"}, "recall_kind must be one of"),
+    ({"recall_kind": "person", "given": "", "surname": ""}, "at least one non-empty name part"),
+    ({"recall_kind": "person", "given": "Konrad", "surname": "Vogt", "relation": "parent"},
+     "both-or-neither"),
+    ({"recall_kind": "person", "given": "Konrad", "surname": "Vogt", "anchor_person_id": "P1"},
+     "both-or-neither"),
+    ({"recall_kind": "person", "given": "Konrad", "surname": "Vogt", "relation": "cousin",
+      "anchor_person_id": "P1"}, "Invalid relation"),
+    ({"recall_kind": "person", "given": "Konrad", "surname": "Vogt", "relation": "parent",
+      "anchor_person_id": "P999"}, "unknown anchor_person_id"),
+    ({"recall_kind": "fact", "person_id": "P999", "field": "birth_year", "value": "1888"},
+     "unknown person_id"),
+    ({"recall_kind": "fact", "person_id": "P3", "field": "occupation", "value": "farmer"},
+     "Invalid recall field"),
+    ({"recall_kind": "fact", "person_id": "P3", "field": "birth_year", "value": ""},
+     "value must be a non-empty string"),
+    ({"recall_kind": "fact", "person_id": "", "field": "birth_year", "value": "1888"},
+     "person_id is required"),
+])
+def test_recall_post_schema_violations_answer_400(verdict_server, payload, needle):
+    """Every per-guard schema violation answers 400 with an honest message
+    naming its own guard."""
+    status, _, err = _raw_post(verdict_server.port, "/api/recalls", json.dumps(payload).encode("utf-8"))
+    assert status == 400, f"{payload!r} did not answer 400"
+    assert needle in err["error"], f"guard message lacks {needle!r}: {err['error']}"
+
+
+def test_recall_post_rejection_appends_nothing(verdict_server):
+    """A rejected recall POST leaves the sidecar byte-identical: the
+    guards answer before any state is touched."""
+    srv = verdict_server
+    store_path = review_verdicts.store_path_for_index(srv.index_path)
+    before = store_path.read_bytes() if store_path.exists() else b""
+    bad = json.dumps({
+        "recall_kind": "person", "given": "", "surname": "",
+        "relation": "parent", "anchor_person_id": "P1",
+    }).encode("utf-8")
+    status, _, err = _raw_post(srv.port, "/api/recalls", bad)
+    assert status == 400
+    after = store_path.read_bytes() if store_path.exists() else b""
+    assert after == before, "a rejected recall POST must not touch the sidecar"
+
+
+def test_recall_delete_clears_unknown_id_400(verdict_server):
+    """DELETE /api/recalls/<encoded id> tombstones via the store's clear
+    path (person_id/fact_kind from the existing record, the
+    _handle_delete_verdict pattern); the raw lines stay on disk
+    (append-only); unknown and already-cleared ids answer 400; a foreign
+    Host answers 403 before the id check."""
+    from urllib.parse import quote as urlquote
+    srv = verdict_server
+    body = json.dumps({
+        "recall_kind": "person", "given": "Amalie", "surname": "Kessler",
+        "relation": "spouse", "anchor_person_id": "P2", "comment": "",
+    }).encode("utf-8")
+    status, _, record = _raw_post(srv.port, "/api/recalls", body)
+    assert status == 200
+    recall_id = record["fact_id"]
+
+    # A foreign Host is refused before the id is even looked at.
+    status, _, err = _raw_delete(srv.port, "/api/recalls/" + urlquote(recall_id, safe=""),
+                                 headers={"Host": "evil.example.com"})
+    assert status == 403 and "loopback" in err["error"]
+
+    status, _, payload = _raw_delete(srv.port, "/api/recalls/" + urlquote(recall_id, safe=""))
+    assert status == 200
+    assert payload == {"fact_id": recall_id, "verdict": None}
+
+    _, _, recalls = _json(srv.base + "/api/recalls")
+    assert recall_id not in recalls
+
+    # Unknown id -> 400; already-cleared id -> 400 (no longer live).
+    status, _, err = _raw_delete(srv.port, "/api/recalls/" + urlquote("missing/deadbeef1234", safe=""))
+    assert status == 400 and "unknown recall id" in err["error"]
+    status, _, err = _raw_delete(srv.port, "/api/recalls/" + urlquote(recall_id, safe=""))
+    assert status == 400
+
+    # Append-only: both the recall line and the tombstone stay on disk,
+    # and the tombstone carries the existing record's person_id/fact_kind.
+    store_path = review_verdicts.store_path_for_index(srv.index_path)
+    lines = [json.loads(line) for line in store_path.read_text(encoding="utf-8").splitlines()]
+    mine = [line for line in lines if line["fact_id"] == recall_id]
+    assert [line["verdict"] for line in mine] == ["missing", "cleared"]
+    assert mine[1]["person_id"] == "P2" and mine[1]["fact_kind"] == "recall_person"
+
+
+def test_recall_delete_with_unencoded_slash_id_is_405(verdict_server):
+    """Recall ids carry a slash, so the request path must carry the id
+    percent-encoded (the handler splits path segments before unquoting).
+    The unencoded shape is five path segments, not a served route: 405,
+    never a write and never a guessed id."""
+    status, _, payload = _raw_delete(
+        verdict_server.port, "/api/recalls/missing/abcdef123456"
+    )
+    assert status == 405 and payload["status"] == 405
+
+
+def test_recall_records_do_not_leak_into_get_verdicts(verdict_server):
+    """The resolved() exclusion, pinned at route level: a filed recall is
+    live in GET /api/recalls and absent from GET /api/verdicts."""
+    srv = verdict_server
+    body = json.dumps({
+        "recall_kind": "fact", "person_id": "P2", "field": "birth_year",
+        "value": "1903", "comment": "",
+    }).encode("utf-8")
+    status, _, record = _raw_post(srv.port, "/api/recalls", body)
+    assert status == 200
+    _, _, verdicts = _json(srv.base + "/api/verdicts")
+    assert record["fact_id"] not in verdicts
+    _, _, recalls = _json(srv.base + "/api/recalls")
+    assert record["fact_id"] in recalls
+
+
+def test_verdict_post_still_refuses_missing_verdict(verdict_server):
+    """ALLOWED_VERDICTS is unchanged: the generic verdict POST route can
+    never fabricate a recall record -- verdict="missing" answers 400."""
+    body = json.dumps({
+        "fact_id": "P1/birth_year", "verdict": "missing",
+        "comment": "", "person_id": "P1", "fact_kind": "vital",
+    }).encode("utf-8")
+    status, _, err = _raw_post(verdict_server.port, "/api/verdicts", body)
+    assert status == 400 and "Invalid verdict" in err["error"]
+
+
+def test_recall_routes_verb_discipline(verdict_server):
+    """PUT/PATCH/OPTIONS/HEAD on the recall routes answer 405 with the
+    honest JSON body (the do_* alias pattern); HEAD answers 405 with an
+    empty body like every other route."""
+    srv = verdict_server
+    for method in ("PUT", "PATCH", "OPTIONS", "HEAD"):
+        body = b"{}" if method in ("PUT", "PATCH") else None
+        status, _, payload = _raw_request(srv.port, method, "/api/recalls", body=body)
+        assert status == 405, f"{method} on /api/recalls did not answer 405"
+        if method == "HEAD":
+            assert payload == b""
+        else:
+            assert payload["status"] == 405 and "not allowed" in payload["error"]
+    # The id route, too.
+    status, _, payload = _raw_request(
+        srv.port, "PUT", "/api/recalls/missing%2Fabcdef123456", body=b"{}"
+    )
+    assert status == 405 and payload["status"] == 405
+
+
+def test_recall_vocabulary_mirrors_the_store():
+    """The explorer restates the store's recall vocabularies for its route
+    guards (the store restates review_export._VITAL_FIELDS the same way);
+    this pin keeps the chain from drifting."""
+    assert review_explorer._RECALL_KINDS == frozenset({"person", "fact"})
+    assert review_explorer._RECALL_RELATIONS == review_verdicts.RECALL_RELATIONS
+    assert list(review_explorer._RECALL_FACT_FIELDS) == list(review_verdicts.RECALL_FACT_FIELDS)
+
+
+# -- the shell's recall section --------------------------------------------
+
+
+def test_shell_renders_the_recall_section():
+    """The person page gains the recall section: a report-a-missing-person
+    form (given, surname, relation select with the unanchored option,
+    comment), a report-a-missing-fact form (field select, value, comment),
+    and the filed-reports list -- appended in renderPerson."""
+    shell = review_explorer._SHELL_HTML
+    assert "report a missing person" in shell
+    assert "report a missing fact" in shell
+    assert "not related to this person" in shell  # the unanchored option
+    assert '["sibling", "spouse", "parent", "child"]' in shell
+    assert "function recallSection(" in shell
+    assert "view.appendChild(recallSection(person.id));" in shell
+    assert "no recall reports for this person" in shell
+
+
+def test_shell_recall_forms_target_the_recall_routes():
+    """The recall forms POST /api/recalls with a JSON content type, the
+    clear buttons DELETE the percent-encoded id, and the boot block loads
+    the recall map beside /api/verdicts."""
+    shell = review_explorer._SHELL_HTML
+    assert 'fetch("/api/recalls", {' in shell
+    assert '"/api/recalls/" + encodeURIComponent(' in shell
+    assert 'getJSON("/api/recalls")' in shell
+
+
+def test_shell_recall_fact_fields_mirror_the_store():
+    """The shell's fact-kind field select is built from a literal
+    RECALL_FIELDS array that must equal the store's vital vocabulary."""
+    shell = review_explorer._SHELL_HTML
+    match = re.search(r"var RECALL_FIELDS = \[(.*?)\];", shell, re.DOTALL)
+    assert match, "the shell must build the field select from a literal RECALL_FIELDS"
+    fields = [item.strip().strip('"') for item in match.group(1).split(",")]
+    assert fields == list(review_verdicts.RECALL_FACT_FIELDS)

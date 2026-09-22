@@ -459,7 +459,9 @@ def test_review_harness_reports_filed_verdicts_in_human_form(monkeypatch, tmp_pa
 
 def test_review_harness_json_report_is_comment_free(monkeypatch, tmp_path, capsys):
     """--json is for scripted before/after measurement: it parses, carries
-    the counts, and holds none of the reviewer's comment text."""
+    the counts (schema_version 3: recall reports joined the status
+    vocabulary and the counts gained the recall total with its subsets),
+    and holds none of the reviewer's comment text."""
     index_path = _harness_export(monkeypatch, tmp_path, capsys)
 
     exit_code = cli.main(["review-harness", str(index_path), "--json"])
@@ -469,7 +471,7 @@ def test_review_harness_json_report_is_comment_free(monkeypatch, tmp_path, capsy
     assert _HARNESS_COMMENT_P not in out
     assert _HARNESS_COMMENT_M not in out
     payload = json.loads(out)
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 3
     counts = payload["counts"]
     assert counts["incorrect"] == 2 and counts["still_wrong"] == 2
     assert counts["correct"] == 1 and counts["regressions"] == 0

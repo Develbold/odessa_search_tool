@@ -10,14 +10,454 @@ from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import PersonGraph, build_relationship
 from .http_client import PoliteSession, RequestBudgetExceeded
-from .models import Evidence, FactSource, Relationship, SearchHit
-from .normalization import load_variant_table, person_identity_key
+from .models import Evidence, FactSource, Person, Relationship, SearchHit
+from .normalization import VariantTable, load_variant_table, person_identity_key
 from .site import discover_form, fetch_document, search_all_categories
 from .tui import CrawlState, Phase
 
 # The PersonFact fields that can carry provenance (R016) -- the same
 # vocabulary extraction.py's per-field evidence dict is keyed by.
 _FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
+
+
+def process_search_hit(
+    graph: PersonGraph,
+    person: Person,
+    given: str,
+    surname: str,
+    text: str,
+    document_url: str,
+    depth: int,
+    config: CrawlConfig | None,
+    variant_table: VariantTable,
+    logger: logging.Logger,
+    queue: deque[tuple[str, str, int]] | None = None,
+    visited_identities: set[tuple[str, str]] | None = None,
+) -> None:
+    """Process one search hit: the per-(subject, document) engine unit --
+    everything run_crawl does with a hit once its text is resolved, with
+    no transport concerns. This is the seam the offline review replay
+    rides (review_replay.py, M004/S03): the replay calls it once per
+    (subject, document) cross-product pair, so the REAL engine
+    (extraction -> identity resolution -> sanity -> structural
+    integrity -> graph mutations) serves both the live crawl and the
+    replay from exactly one place -- future engine changes flow into the
+    replay automatically.
+
+    Extracted verbatim from run_crawl's hit loop, behavior-preserving:
+    run_crawl passes its real ``queue`` and ``visited_identities``, so
+    the two BFS queue-growth gates below behave exactly as before.
+
+    With ``queue=None`` (the offline replay) no BFS growth happens: the
+    two queue-growth gates are guarded on ``queue is not None``, which
+    also means ``config`` is never read on that path -- a queue-less
+    caller may pass ``config=None`` (the caller owns depth bookkeeping;
+    judgments do not consult generations). ``visited_identities`` is
+    likewise only read inside those gates."""
+    graph.merge_person_attrs(person.id, sources=[document_url])
+
+    subject_key = person_identity_key(given, surname, variant_table)
+    identity = (subject_key.given, subject_key.surname)
+
+    extraction = extract_relatives(text, given, surname, document_url)
+
+    if extraction.self_surname_aliases:
+        graph.merge_person_attrs(person.id, surnames=extraction.self_surname_aliases)
+
+    # Birth/death facts are merged first so the plausibility checks
+    # below have both people's vital dates available, whichever
+    # document originally supplied them.
+    #
+    # Some of these facts describe a child who also appears in this
+    # same document's parent_child_facts (every family-sheet child
+    # gets both). Index parent_child_facts by child name so that
+    # case can be resolved the same parent-conflict-aware way the
+    # parent_child_facts loop below does -- plain resolve_identity_
+    # suffix's birth-year/place tolerance alone isn't enough to
+    # catch two different same-named children (from unrelated
+    # families) born close enough together, and without this a
+    # fact like a death date would silently attach to the *wrong*
+    # one once the parent_child_facts loop does split them.
+    children_parents: dict[tuple[str, str], list[tuple[str, str, str | None, str | None]]] = {}
+    for pcf in extraction.parent_child_facts:
+        c_given, c_surname = split_full_name(pcf.child_name)
+        p_given, p_surname = split_full_name(pcf.parent_name)
+        if c_given and c_surname and p_given and p_surname:
+            children_parents.setdefault((c_given, c_surname), []).append(
+                (p_given, p_surname, pcf.parent_birth_year, pcf.parent_birth_place)
+            )
+
+    for pf in extraction.person_facts:
+        if pf.explicit_parts is not None:
+            fact_given, fact_surname = pf.explicit_parts
+        else:
+            fact_given, fact_surname = split_full_name(pf.raw_name)
+        # Skip rows with neither name part usable.
+        if not fact_given and not fact_surname:
+            continue
+        # A same-sheet collision (extraction.py) already carries its
+        # own suffix; otherwise, check whether this fact's own birth
+        # data conflicts with whatever's already recorded under this
+        # name -- e.g. two different people sharing a name across
+        # entirely unrelated documents -- and split there too, not
+        # just leave a note after the fact.
+        identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
+            fact_given, fact_surname, variant_table, pf.birth_year, pf.birth_place,
+        )
+        if not identity_suffix:
+            for parent_given, parent_surname, parent_birth_year, parent_birth_place in children_parents.get(
+                (fact_given, fact_surname), []
+            ):
+                parent_person = graph.get_or_create_person(
+                    parent_given, parent_surname, variant_table, depth + 1,
+                    identity_suffix=graph.resolve_identity_suffix(
+                        parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                    ),
+                )
+                identity_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
+                    fact_given, fact_surname, variant_table, parent_person.id, pf.birth_year, pf.birth_place,
+                )
+                if identity_suffix:
+                    break
+        fact_person = graph.get_or_create_person(
+            fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
+        )
+        # R016: per-field provenance for exactly the fields this
+        # fact supplies. A field the fact carries but whose
+        # evidence key is absent becomes an empty evidence_text --
+        # the honest-gap case, still attributed to the document.
+        fact_sources = {
+            field_name: FactSource(
+                pf.document_url, pf.evidence.get(field_name, ""),
+                note=(pf.evidence_notes.get(field_name, "") if pf.evidence_notes else ""),
+            )
+            for field_name in _FACT_EVIDENCE_FIELDS
+            if getattr(pf, field_name)
+        }
+        graph.merge_person_attrs(
+            fact_person.id,
+            birth_year=pf.birth_year,
+            birth_place=pf.birth_place,
+            death_year=pf.death_year,
+            death_place=pf.death_place,
+            sex=pf.sex,
+            fact_sources=fact_sources or None,
+        )
+        violation = sanity.check_lifespan(fact_person)
+        if violation:
+            logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)
+            graph.merge_person_attrs(fact_person.id, notes=[f"Sanity check: {violation.reason}"])
+
+    # The BFS queue only stores (given, surname, depth) -- no
+    # identity_suffix -- so `person` above was resolved back to
+    # whichever identity is the *default* one for this name, not
+    # necessarily the one this document is actually about, if this
+    # name has already been split into multiple identities
+    # elsewhere. Check this document's own account of the subject
+    # (its husband/wife/child row matching this name) against
+    # `person`'s already-recorded birth data before trusting any
+    # relationship the *relatives* loop below builds directly from
+    # `person`'s perspective as subject: a conflict here means this
+    # document is very likely about a different same-named
+    # individual, so those candidates are skipped for this visit
+    # rather than attached to the wrong node. (parent_child_facts
+    # and marriages below are unaffected -- both carry their own
+    # per-side birth data and resolve every name independently
+    # via resolve_identity_suffix, never relying on `person`
+    # itself, so they're not vulnerable to this the same way.)
+    subject_relationship_conflict: str | None = None
+    subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
+    if subject_fact is not None:
+        subject_relationship_conflict = graph.subject_visit_conflict(
+            person.id, subject_fact.birth_year, subject_fact.birth_place,
+        )
+        if subject_relationship_conflict:
+            logger.warning(
+                "[depth %d] Not linking relatives to %s from %s: %s",
+                depth, person.display_name(), document_url, subject_relationship_conflict,
+            )
+            graph.merge_person_attrs(
+                person.id,
+                notes=[
+                    f"Relatives from {document_url} not linked to this person: "
+                    f"{subject_relationship_conflict} -- likely a different same-named "
+                    "person's document."
+                ],
+            )
+
+    # Parent-child pairs pulled directly off a family sheet, not
+    # tied to whichever family member the crawl subject matched --
+    # this is what lets both parents get linked to every child
+    # from a single visit, instead of only the parent who happens
+    # to be the subject. Processed before the relatives loop below
+    # (which includes sibling/spouse candidates) so a structural
+    # parent-child link gets first claim on any pair: when a name
+    # collision (e.g. a son named after his father) makes the same
+    # Person node look like both someone's parent and someone's
+    # sibling, the parent-child link is the one that becomes real
+    # GEDCOM FAM structure, while a conflicting sibling/spouse
+    # candidate only ever becomes a NOTE anyway -- so it should be
+    # the one that loses the tie, not whichever happened to be
+    # processed first.
+    for pcf in extraction.parent_child_facts:
+        parent_given, parent_surname = split_full_name(pcf.parent_name)
+        child_given, child_surname = split_full_name(pcf.child_name)
+        if not (parent_given and parent_surname and child_given and child_surname):
+            continue
+        parent_key = person_identity_key(parent_given, parent_surname, variant_table)
+        child_key = person_identity_key(child_given, child_surname, variant_table)
+
+        # Each side carries its own birth data (extraction.py), so
+        # both can be resolved independently here -- checked against
+        # whatever's already recorded under that name, the same way
+        # the person_facts loop above does -- without depending on
+        # some other fact processed earlier/later in this same
+        # document to have already resolved (and correctly kept
+        # track of) it.
+        parent_person = graph.get_or_create_person(
+            parent_given, parent_surname, variant_table, depth + 1,
+            identity_suffix=graph.resolve_identity_suffix(
+                parent_given, parent_surname, variant_table, pcf.parent_birth_year, pcf.parent_birth_place,
+            ),
+        )
+        # child_identity_suffix (set when this child shares a name
+        # with the husband/wife/a grandparent in this same sheet)
+        # keeps them a distinct Person here even though parent_person
+        # was just looked up under the identical (given, surname).
+        # resolve_child_identity_suffix_for_parent_conflict catches
+        # a case the birth-year/place check alone misses: two
+        # different same-named children (e.g. cousins named after
+        # the same grandparent) born close enough together to fall
+        # within that check's typo tolerance, but whose already-
+        # recorded parents make clear they're not the same child.
+        child_identity_suffix = (
+            pcf.child_identity_suffix
+            or graph.resolve_identity_suffix(
+                child_given, child_surname, variant_table, pcf.child_birth_year, pcf.child_birth_place,
+            )
+            or graph.resolve_child_identity_suffix_for_parent_conflict(
+                child_given, child_surname, variant_table, parent_person.id,
+                pcf.child_birth_year, pcf.child_birth_place,
+            )
+        )
+        child_person = graph.get_or_create_person(
+            child_given, child_surname, variant_table, depth + 1,
+            identity_suffix=child_identity_suffix,
+        )
+        if parent_person.id == child_person.id:
+            continue  # guard against a genuinely degenerate same-identity parent/child pair
+
+        # The parent's own birth data (e.g. a grandparent, who --
+        # unlike husband/wife/children -- has no other pathway that
+        # records their vital facts) was used above only to decide
+        # identity_suffix; persist it here too, or it's lost even
+        # though it was right there. The child's own facts are
+        # already merged by the person_facts loop above, but doing
+        # it again here is harmless (same values, no new conflict).
+        # Both merges cite this fact's document and block snippet
+        # (D030: the pcf path carries no isolated row) per supplied
+        # field (R016).
+        graph.merge_person_attrs(
+            parent_person.id,
+            birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
+            fact_sources={
+                f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+                for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
+            } or None,
+        )
+        graph.merge_person_attrs(
+            child_person.id,
+            birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
+            fact_sources={
+                f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+                for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
+            } or None,
+        )
+
+        violation = sanity.check_parent_child(parent_person, child_person)
+        if violation is None:
+            structural_reason = graph.check_structural_integrity(parent_person.id, child_person.id, "parent-child")
+            if structural_reason:
+                violation = sanity.SanityViolation(structural_reason)
+        if violation is not None:
+            logger.warning(
+                "[depth %d] Not linking %s as parent of %s: %s",
+                depth, parent_person.display_name(), child_person.display_name(), violation.reason,
+            )
+            graph.merge_person_attrs(
+                child_person.id,
+                notes=[
+                    f"Not linked as parent-child to {parent_person.display_name()}: {violation.reason} "
+                    f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
+                ],
+            )
+            continue
+
+        graph.add_relationship(Relationship(
+            type="parent-child",
+            person_a=parent_person.id,
+            person_b=child_person.id,
+            confidence=0.85,
+            evidence=Evidence(
+                document_url=pcf.document_url,
+                search_name=person.display_name(),
+                category="",
+                snippet_text=pcf.evidence_snippet,
+                pattern_name="family_sheet_parent_child_fact",
+                note=pcf.evidence_note,
+            ),
+        ))
+
+        for key, key_given, key_surname, key_id in (
+            (parent_key, parent_given, parent_surname, parent_person.id),
+            (child_key, child_given, child_surname, child_person.id),
+        ):
+            key_identity = (key.given, key.surname)
+            if (
+                queue is not None
+                and depth + 1 <= config.max_tree_search_depth
+                and graph.within_generation_limit(key_id, config.max_generations)
+                and key_identity not in visited_identities
+            ):
+                queue.append((key_given, key_surname, depth + 1))
+
+    # Husband x wife marriages pulled off a family sheet, handled
+    # here -- before the relatives loop below -- so the spouse
+    # candidates there can look up the marriage year/place of the
+    # couple they actually belong to. Indexed by resolved Person
+    # id pair, not by name pair: two same-named couples in one
+    # document (e.g. a grandson married to a woman with his
+    # grandmother's name) would otherwise share one index entry
+    # and get each other's marriage year checked against their
+    # own birth dates.
+    marriage_by_pair: dict[frozenset[str], MarriageFact] = {}
+    for mf in extraction.marriages:
+        a_given, a_surname = split_full_name(mf.spouse_a)
+        b_given, b_surname = split_full_name(mf.spouse_b)
+        if not (a_given and a_surname and b_given and b_surname):
+            continue
+        # Both spouses carry their own birth data (extraction.py),
+        # so each is resolved independently -- the same way the
+        # parent_child_facts loop above resolves its two sides --
+        # rather than falling back on the default identity for
+        # the name, which after a split is somebody else.
+        person_a = graph.get_or_create_person(
+            a_given, a_surname, variant_table, depth + 1,
+            identity_suffix=graph.resolve_identity_suffix(
+                a_given, a_surname, variant_table, mf.spouse_a_birth_year, mf.spouse_a_birth_place,
+            ),
+        )
+        person_b = graph.get_or_create_person(
+            b_given, b_surname, variant_table, depth + 1,
+            identity_suffix=graph.resolve_identity_suffix(
+                b_given, b_surname, variant_table, mf.spouse_b_birth_year, mf.spouse_b_birth_place,
+            ),
+        )
+        marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
+
+        violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
+        if violation is not None:
+            logger.warning(
+                "[depth %d] Not recording marriage %s x %s: %s",
+                depth, person_a.display_name(), person_b.display_name(), violation.reason,
+            )
+            note = f"Marriage to {{}} not recorded: {violation.reason}"
+            graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
+            graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
+            continue
+        graph.record_marriage(
+            person_a.id, person_b.id, mf.marriage_year, mf.marriage_place,
+            # Provenance (R016/R031): the marriage year/place cite
+            # the MarriageFact's own document and the block snippet
+            # it was parsed from -- the same shape as the
+            # parent_child_facts merges above (D030: a marriage is a
+            # pair of rows, so the block is the honest granularity).
+            fact_sources={
+                f: FactSource(mf.document_url, mf.evidence_snippet)
+                for f in ("marriage_year", "marriage_place") if getattr(mf, f)
+            } or None,
+        )
+
+    for candidate in ([] if subject_relationship_conflict else extraction.relatives):
+        rel_given, rel_surname = split_full_name(candidate.raw_name)
+        if not rel_given or not rel_surname:
+            # A bare single-word match (only a given name, or only a
+            # surname) is too ambiguous to safely spawn a distinct
+            # person -- it's usually a table cell where the other
+            # half of the name was inherited/blank in the source,
+            # not a genuinely one-word identity.
+            continue
+        rel_key = person_identity_key(rel_given, rel_surname, variant_table)
+        if (rel_key.given, rel_key.surname) == identity:
+            continue  # pattern matched the subject's own name; skip self-edges
+
+        # candidate.birth_year/place (only ever set for a family-
+        # sheet spouse row) lets this resolve to a distinct Person
+        # when it conflicts with whatever's already recorded under
+        # this name -- the same check/persist pattern used for
+        # parent_child_facts, so a spouse link doesn't attach to
+        # the wrong one of two different same-named people.
+        relative = graph.get_or_create_person(
+            rel_given, rel_surname, variant_table, depth + 1,
+            identity_suffix=graph.resolve_identity_suffix(
+                rel_given, rel_surname, variant_table, candidate.birth_year, candidate.birth_place,
+            ),
+        )
+        if candidate.birth_year or candidate.birth_place:
+            graph.merge_person_attrs(
+                relative.id,
+                birth_year=candidate.birth_year, birth_place=candidate.birth_place,
+                fact_sources={
+                    f: FactSource(candidate.document_url, candidate.evidence_snippet)
+                    for f in ("birth_year", "birth_place") if getattr(candidate, f)
+                } or None,
+            )
+        rel = build_relationship(person, relative, candidate)
+
+        if candidate.relation_type == "parent-child":
+            violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
+        elif candidate.relation_type == "sibling":
+            violation = sanity.check_siblings(person, relative)
+        elif candidate.relation_type == "spouse":
+            mf = marriage_by_pair.get(frozenset({person.id, relative.id}))
+            violation = sanity.check_marriage(person, relative, mf.marriage_year) if mf else None
+        else:
+            violation = None
+
+        if violation is None:
+            structural_reason = graph.check_structural_integrity(rel.person_a, rel.person_b, rel.type)
+            if structural_reason:
+                violation = sanity.SanityViolation(structural_reason)
+
+        if violation is not None:
+            # Recorded as a person (so a GEDCOM entry still exists
+            # for manual review) but not linked to the subject, and
+            # not walked any further -- the mismatched vital dates
+            # are evidence this candidate is very likely a
+            # different, same-named person.
+            logger.warning(
+                "[depth %d] Not linking %s as %s to %s: %s",
+                depth, relative.display_name(), candidate.relation_type, person.display_name(), violation.reason,
+            )
+            graph.merge_person_attrs(
+                relative.id,
+                notes=[
+                    f"Not linked as {candidate.relation_type} to {person.display_name()}: "
+                    f"{violation.reason} (pattern {candidate.pattern_name}, source {candidate.document_url})"
+                ],
+            )
+            continue
+
+        graph.add_relationship(rel)
+
+        rel_identity = (rel_key.given, rel_key.surname)
+        if (
+            queue is not None
+            and depth + 1 <= config.max_tree_search_depth
+            and graph.within_generation_limit(relative.id, config.max_generations)
+            and rel_identity not in visited_identities
+        ):
+            queue.append((rel_given, rel_surname, depth + 1))
 
 
 def run_crawl(
@@ -124,7 +564,6 @@ def run_crawl(
         for hit_index, hit in enumerate(hits, start=1):
             if state is not None:
                 state.phase = Phase("reading", hit_index, len(hits))
-            graph.merge_person_attrs(person.id, sources=[hit.document_url])
 
             text = hit.snippet
             got_full_text = False
@@ -175,403 +614,11 @@ def run_crawl(
             if snippet_texts is not None and not got_full_text and hit.document_url and hit.snippet:
                 snippet_texts.setdefault(hit.document_url, hit.snippet)
 
-            extraction = extract_relatives(text, given, surname, hit.document_url)
-
-            if extraction.self_surname_aliases:
-                graph.merge_person_attrs(person.id, surnames=extraction.self_surname_aliases)
-
-            # Birth/death facts are merged first so the plausibility checks
-            # below have both people's vital dates available, whichever
-            # document originally supplied them.
-            #
-            # Some of these facts describe a child who also appears in this
-            # same document's parent_child_facts (every family-sheet child
-            # gets both). Index parent_child_facts by child name so that
-            # case can be resolved the same parent-conflict-aware way the
-            # parent_child_facts loop below does -- plain resolve_identity_
-            # suffix's birth-year/place tolerance alone isn't enough to
-            # catch two different same-named children (from unrelated
-            # families) born close enough together, and without this a
-            # fact like a death date would silently attach to the *wrong*
-            # one once the parent_child_facts loop does split them.
-            children_parents: dict[tuple[str, str], list[tuple[str, str, str | None, str | None]]] = {}
-            for pcf in extraction.parent_child_facts:
-                c_given, c_surname = split_full_name(pcf.child_name)
-                p_given, p_surname = split_full_name(pcf.parent_name)
-                if c_given and c_surname and p_given and p_surname:
-                    children_parents.setdefault((c_given, c_surname), []).append(
-                        (p_given, p_surname, pcf.parent_birth_year, pcf.parent_birth_place)
-                    )
-
-            for pf in extraction.person_facts:
-                if pf.explicit_parts is not None:
-                    fact_given, fact_surname = pf.explicit_parts
-                else:
-                    fact_given, fact_surname = split_full_name(pf.raw_name)
-                # Skip rows with neither name part usable.
-                if not fact_given and not fact_surname:
-                    continue
-                # A same-sheet collision (extraction.py) already carries its
-                # own suffix; otherwise, check whether this fact's own birth
-                # data conflicts with whatever's already recorded under this
-                # name -- e.g. two different people sharing a name across
-                # entirely unrelated documents -- and split there too, not
-                # just leave a note after the fact.
-                identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
-                    fact_given, fact_surname, variant_table, pf.birth_year, pf.birth_place,
-                )
-                if not identity_suffix:
-                    for parent_given, parent_surname, parent_birth_year, parent_birth_place in children_parents.get(
-                        (fact_given, fact_surname), []
-                    ):
-                        parent_person = graph.get_or_create_person(
-                            parent_given, parent_surname, variant_table, depth + 1,
-                            identity_suffix=graph.resolve_identity_suffix(
-                                parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
-                            ),
-                        )
-                        identity_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
-                            fact_given, fact_surname, variant_table, parent_person.id, pf.birth_year, pf.birth_place,
-                        )
-                        if identity_suffix:
-                            break
-                fact_person = graph.get_or_create_person(
-                    fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
-                )
-                # R016: per-field provenance for exactly the fields this
-                # fact supplies. A field the fact carries but whose
-                # evidence key is absent becomes an empty evidence_text --
-                # the honest-gap case, still attributed to the document.
-                fact_sources = {
-                    field_name: FactSource(
-                        pf.document_url, pf.evidence.get(field_name, ""),
-                        note=(pf.evidence_notes.get(field_name, "") if pf.evidence_notes else ""),
-                    )
-                    for field_name in _FACT_EVIDENCE_FIELDS
-                    if getattr(pf, field_name)
-                }
-                graph.merge_person_attrs(
-                    fact_person.id,
-                    birth_year=pf.birth_year,
-                    birth_place=pf.birth_place,
-                    death_year=pf.death_year,
-                    death_place=pf.death_place,
-                    sex=pf.sex,
-                    fact_sources=fact_sources or None,
-                )
-                violation = sanity.check_lifespan(fact_person)
-                if violation:
-                    logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)
-                    graph.merge_person_attrs(fact_person.id, notes=[f"Sanity check: {violation.reason}"])
-
-            # The BFS queue only stores (given, surname, depth) -- no
-            # identity_suffix -- so `person` above was resolved back to
-            # whichever identity is the *default* one for this name, not
-            # necessarily the one this document is actually about, if this
-            # name has already been split into multiple identities
-            # elsewhere. Check this document's own account of the subject
-            # (its husband/wife/child row matching this name) against
-            # `person`'s already-recorded birth data before trusting any
-            # relationship the *relatives* loop below builds directly from
-            # `person`'s perspective as subject: a conflict here means this
-            # document is very likely about a different same-named
-            # individual, so those candidates are skipped for this visit
-            # rather than attached to the wrong node. (parent_child_facts
-            # and marriages below are unaffected -- both carry their own
-            # per-side birth data and resolve every name independently
-            # via resolve_identity_suffix, never relying on `person`
-            # itself, so they're not vulnerable to this the same way.)
-            subject_relationship_conflict: str | None = None
-            subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
-            if subject_fact is not None:
-                subject_relationship_conflict = graph.subject_visit_conflict(
-                    person.id, subject_fact.birth_year, subject_fact.birth_place,
-                )
-                if subject_relationship_conflict:
-                    logger.warning(
-                        "[depth %d] Not linking relatives to %s from %s: %s",
-                        depth, person.display_name(), hit.document_url, subject_relationship_conflict,
-                    )
-                    graph.merge_person_attrs(
-                        person.id,
-                        notes=[
-                            f"Relatives from {hit.document_url} not linked to this person: "
-                            f"{subject_relationship_conflict} -- likely a different same-named "
-                            "person's document."
-                        ],
-                    )
-
-            # Parent-child pairs pulled directly off a family sheet, not
-            # tied to whichever family member the crawl subject matched --
-            # this is what lets both parents get linked to every child
-            # from a single visit, instead of only the parent who happens
-            # to be the subject. Processed before the relatives loop below
-            # (which includes sibling/spouse candidates) so a structural
-            # parent-child link gets first claim on any pair: when a name
-            # collision (e.g. a son named after his father) makes the same
-            # Person node look like both someone's parent and someone's
-            # sibling, the parent-child link is the one that becomes real
-            # GEDCOM FAM structure, while a conflicting sibling/spouse
-            # candidate only ever becomes a NOTE anyway -- so it should be
-            # the one that loses the tie, not whichever happened to be
-            # processed first.
-            for pcf in extraction.parent_child_facts:
-                parent_given, parent_surname = split_full_name(pcf.parent_name)
-                child_given, child_surname = split_full_name(pcf.child_name)
-                if not (parent_given and parent_surname and child_given and child_surname):
-                    continue
-                parent_key = person_identity_key(parent_given, parent_surname, variant_table)
-                child_key = person_identity_key(child_given, child_surname, variant_table)
-
-                # Each side carries its own birth data (extraction.py), so
-                # both can be resolved independently here -- checked against
-                # whatever's already recorded under that name, the same way
-                # the person_facts loop above does -- without depending on
-                # some other fact processed earlier/later in this same
-                # document to have already resolved (and correctly kept
-                # track of) it.
-                parent_person = graph.get_or_create_person(
-                    parent_given, parent_surname, variant_table, depth + 1,
-                    identity_suffix=graph.resolve_identity_suffix(
-                        parent_given, parent_surname, variant_table, pcf.parent_birth_year, pcf.parent_birth_place,
-                    ),
-                )
-                # child_identity_suffix (set when this child shares a name
-                # with the husband/wife/a grandparent in this same sheet)
-                # keeps them a distinct Person here even though parent_person
-                # was just looked up under the identical (given, surname).
-                # resolve_child_identity_suffix_for_parent_conflict catches
-                # a case the birth-year/place check alone misses: two
-                # different same-named children (e.g. cousins named after
-                # the same grandparent) born close enough together to fall
-                # within that check's typo tolerance, but whose already-
-                # recorded parents make clear they're not the same child.
-                child_identity_suffix = (
-                    pcf.child_identity_suffix
-                    or graph.resolve_identity_suffix(
-                        child_given, child_surname, variant_table, pcf.child_birth_year, pcf.child_birth_place,
-                    )
-                    or graph.resolve_child_identity_suffix_for_parent_conflict(
-                        child_given, child_surname, variant_table, parent_person.id,
-                        pcf.child_birth_year, pcf.child_birth_place,
-                    )
-                )
-                child_person = graph.get_or_create_person(
-                    child_given, child_surname, variant_table, depth + 1,
-                    identity_suffix=child_identity_suffix,
-                )
-                if parent_person.id == child_person.id:
-                    continue  # guard against a genuinely degenerate same-identity parent/child pair
-
-                # The parent's own birth data (e.g. a grandparent, who --
-                # unlike husband/wife/children -- has no other pathway that
-                # records their vital facts) was used above only to decide
-                # identity_suffix; persist it here too, or it's lost even
-                # though it was right there. The child's own facts are
-                # already merged by the person_facts loop above, but doing
-                # it again here is harmless (same values, no new conflict).
-                # Both merges cite this fact's document and block snippet
-                # (D030: the pcf path carries no isolated row) per supplied
-                # field (R016).
-                graph.merge_person_attrs(
-                    parent_person.id,
-                    birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
-                    fact_sources={
-                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                        for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
-                    } or None,
-                )
-                graph.merge_person_attrs(
-                    child_person.id,
-                    birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
-                    fact_sources={
-                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                        for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
-                    } or None,
-                )
-
-                violation = sanity.check_parent_child(parent_person, child_person)
-                if violation is None:
-                    structural_reason = graph.check_structural_integrity(parent_person.id, child_person.id, "parent-child")
-                    if structural_reason:
-                        violation = sanity.SanityViolation(structural_reason)
-                if violation is not None:
-                    logger.warning(
-                        "[depth %d] Not linking %s as parent of %s: %s",
-                        depth, parent_person.display_name(), child_person.display_name(), violation.reason,
-                    )
-                    graph.merge_person_attrs(
-                        child_person.id,
-                        notes=[
-                            f"Not linked as parent-child to {parent_person.display_name()}: {violation.reason} "
-                            f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
-                        ],
-                    )
-                    continue
-
-                graph.add_relationship(Relationship(
-                    type="parent-child",
-                    person_a=parent_person.id,
-                    person_b=child_person.id,
-                    confidence=0.85,
-                    evidence=Evidence(
-                        document_url=pcf.document_url,
-                        search_name=person.display_name(),
-                        category="",
-                        snippet_text=pcf.evidence_snippet,
-                        pattern_name="family_sheet_parent_child_fact",
-                        note=pcf.evidence_note,
-                    ),
-                ))
-
-                for key, key_given, key_surname, key_id in (
-                    (parent_key, parent_given, parent_surname, parent_person.id),
-                    (child_key, child_given, child_surname, child_person.id),
-                ):
-                    key_identity = (key.given, key.surname)
-                    if (
-                        depth + 1 <= config.max_tree_search_depth
-                        and graph.within_generation_limit(key_id, config.max_generations)
-                        and key_identity not in visited_identities
-                    ):
-                        queue.append((key_given, key_surname, depth + 1))
-
-            # Husband x wife marriages pulled off a family sheet, handled
-            # here -- before the relatives loop below -- so the spouse
-            # candidates there can look up the marriage year/place of the
-            # couple they actually belong to. Indexed by resolved Person
-            # id pair, not by name pair: two same-named couples in one
-            # document (e.g. a grandson married to a woman with his
-            # grandmother's name) would otherwise share one index entry
-            # and get each other's marriage year checked against their
-            # own birth dates.
-            marriage_by_pair: dict[frozenset[str], MarriageFact] = {}
-            for mf in extraction.marriages:
-                a_given, a_surname = split_full_name(mf.spouse_a)
-                b_given, b_surname = split_full_name(mf.spouse_b)
-                if not (a_given and a_surname and b_given and b_surname):
-                    continue
-                # Both spouses carry their own birth data (extraction.py),
-                # so each is resolved independently -- the same way the
-                # parent_child_facts loop above resolves its two sides --
-                # rather than falling back on the default identity for
-                # the name, which after a split is somebody else.
-                person_a = graph.get_or_create_person(
-                    a_given, a_surname, variant_table, depth + 1,
-                    identity_suffix=graph.resolve_identity_suffix(
-                        a_given, a_surname, variant_table, mf.spouse_a_birth_year, mf.spouse_a_birth_place,
-                    ),
-                )
-                person_b = graph.get_or_create_person(
-                    b_given, b_surname, variant_table, depth + 1,
-                    identity_suffix=graph.resolve_identity_suffix(
-                        b_given, b_surname, variant_table, mf.spouse_b_birth_year, mf.spouse_b_birth_place,
-                    ),
-                )
-                marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
-
-                violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
-                if violation is not None:
-                    logger.warning(
-                        "[depth %d] Not recording marriage %s x %s: %s",
-                        depth, person_a.display_name(), person_b.display_name(), violation.reason,
-                    )
-                    note = f"Marriage to {{}} not recorded: {violation.reason}"
-                    graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
-                    graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
-                    continue
-                graph.record_marriage(
-                    person_a.id, person_b.id, mf.marriage_year, mf.marriage_place,
-                    # Provenance (R016/R031): the marriage year/place cite
-                    # the MarriageFact's own document and the block snippet
-                    # it was parsed from -- the same shape as the
-                    # parent_child_facts merges above (D030: a marriage is a
-                    # pair of rows, so the block is the honest granularity).
-                    fact_sources={
-                        f: FactSource(mf.document_url, mf.evidence_snippet)
-                        for f in ("marriage_year", "marriage_place") if getattr(mf, f)
-                    } or None,
-                )
-
-            for candidate in ([] if subject_relationship_conflict else extraction.relatives):
-                rel_given, rel_surname = split_full_name(candidate.raw_name)
-                if not rel_given or not rel_surname:
-                    # A bare single-word match (only a given name, or only a
-                    # surname) is too ambiguous to safely spawn a distinct
-                    # person -- it's usually a table cell where the other
-                    # half of the name was inherited/blank in the source,
-                    # not a genuinely one-word identity.
-                    continue
-                rel_key = person_identity_key(rel_given, rel_surname, variant_table)
-                if (rel_key.given, rel_key.surname) == identity:
-                    continue  # pattern matched the subject's own name; skip self-edges
-
-                # candidate.birth_year/place (only ever set for a family-
-                # sheet spouse row) lets this resolve to a distinct Person
-                # when it conflicts with whatever's already recorded under
-                # this name -- the same check/persist pattern used for
-                # parent_child_facts, so a spouse link doesn't attach to
-                # the wrong one of two different same-named people.
-                relative = graph.get_or_create_person(
-                    rel_given, rel_surname, variant_table, depth + 1,
-                    identity_suffix=graph.resolve_identity_suffix(
-                        rel_given, rel_surname, variant_table, candidate.birth_year, candidate.birth_place,
-                    ),
-                )
-                if candidate.birth_year or candidate.birth_place:
-                    graph.merge_person_attrs(
-                        relative.id,
-                        birth_year=candidate.birth_year, birth_place=candidate.birth_place,
-                        fact_sources={
-                            f: FactSource(candidate.document_url, candidate.evidence_snippet)
-                            for f in ("birth_year", "birth_place") if getattr(candidate, f)
-                        } or None,
-                    )
-                rel = build_relationship(person, relative, candidate)
-
-                if candidate.relation_type == "parent-child":
-                    violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
-                elif candidate.relation_type == "sibling":
-                    violation = sanity.check_siblings(person, relative)
-                elif candidate.relation_type == "spouse":
-                    mf = marriage_by_pair.get(frozenset({person.id, relative.id}))
-                    violation = sanity.check_marriage(person, relative, mf.marriage_year) if mf else None
-                else:
-                    violation = None
-
-                if violation is None:
-                    structural_reason = graph.check_structural_integrity(rel.person_a, rel.person_b, rel.type)
-                    if structural_reason:
-                        violation = sanity.SanityViolation(structural_reason)
-
-                if violation is not None:
-                    # Recorded as a person (so a GEDCOM entry still exists
-                    # for manual review) but not linked to the subject, and
-                    # not walked any further -- the mismatched vital dates
-                    # are evidence this candidate is very likely a
-                    # different, same-named person.
-                    logger.warning(
-                        "[depth %d] Not linking %s as %s to %s: %s",
-                        depth, relative.display_name(), candidate.relation_type, person.display_name(), violation.reason,
-                    )
-                    graph.merge_person_attrs(
-                        relative.id,
-                        notes=[
-                            f"Not linked as {candidate.relation_type} to {person.display_name()}: "
-                            f"{violation.reason} (pattern {candidate.pattern_name}, source {candidate.document_url})"
-                        ],
-                    )
-                    continue
-
-                graph.add_relationship(rel)
-
-                rel_identity = (rel_key.given, rel_key.surname)
-                if (
-                    depth + 1 <= config.max_tree_search_depth
-                    and graph.within_generation_limit(relative.id, config.max_generations)
-                    and rel_identity not in visited_identities
-                ):
-                    queue.append((rel_given, rel_surname, depth + 1))
+            process_search_hit(
+                graph, person, given, surname, text, hit.document_url, depth,
+                config, variant_table, logger, queue=queue,
+                visited_identities=visited_identities,
+            )
 
         if budget_exhausted:
             break

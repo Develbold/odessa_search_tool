@@ -56,7 +56,7 @@ MULTI_HUSBAND_SHEET = (
 MOTHER2_SHEET = (
     "husband:  Quellenfeld      Georg             1848 Sterbweideenstal\n"
     "wife:     Dornbrunn        Maria             1850 Arzis\n"
-    "father:   Ahornbeck        Adam              1820 Sterbweideenstal\n"
+    "father:   Quellenfeld      Adam              1820 Sterbweideenstal\n"
     "mother:   Winteraue        Elisabeth         1823 Arzis\n"
     "mother 2: Silberaue        Katharina         1826 Leipzig\n"
 )

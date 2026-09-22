@@ -193,6 +193,15 @@ the export:
   so you mark it correct (the withholding was right) or incorrect (a
   false-positive rejection) exactly like a derived fact; the labels land
   in the same verdict store.
+- **Report a recall gap.**  When the review knows someone the export is
+  missing, the person page carries a recall section: report a missing
+  person by name -- optionally anchored to the open person, asserting
+  they are a sibling, spouse, parent or child of that person -- or
+  unanchored when no anchor fits; report a missing vital fact for the
+  open person; and clear a filed report again.  Reports land in the
+  same verdict sidecar, and the harness measures them (below).  The
+  tool never suggests a missing person itself: the reviewer names the
+  gap, the engine never guesses one.
 - **Open a stored document** to read the response text itself, with the
   fact's evidence snippet highlighted where it really appears -- matched
   verbatim first, then whitespace-normalized when only spacing differs.
@@ -261,14 +270,63 @@ The store is:
   fact immediately.  There is nothing to save or export; the file is the
   session.
 
+#### Reporting a recall gap
+
+A verdict labels something the export *has*; a recall report records
+something the review knows the export is *missing* -- a person the
+search never found, or a vital fact the export should carry for a
+person it does have.  The person page's recall section files both:
+
+- **Report a missing person.**  Give the person's given and/or surname
+  (at least one part).  Optionally anchor the report to the open
+  person: choosing a relation -- sibling, spouse, parent or child --
+  asserts exactly that the missing person stands in that relation to
+  the open person.  Filed without an anchor, the report is unanchored
+  and belongs to no person page.
+- **Report a missing vital fact.**  Pick the field (birth/death year,
+  birth/death place, or sex) and enter the value the export should
+  carry for the open person.
+
+Both forms take a free-text comment (why you believe the gap is real,
+e.g. "brother REDACTED, b. 1927, named on the family sheet").  The section
+lists the reports filed here -- missing-person reports anchored to
+this person and missing-fact reports naming this person -- each with a
+**clear** button; clearing retracts a report exactly like clearing a
+verdict, without losing it from the store.
+
+Recall reports use the same verdict store, and the sidecar story is
+unchanged: **append-only**, **gitignored**, **annotation-only**,
+**resumable** -- a recall report is just another record kind in
+`<base>_review_verdicts.jsonl`, alongside the polarity verdicts.  A
+report's id is a content digest of its claim (`missing/` + 12 hex
+chars, the comment excluded), so re-filing the same gap with a new
+comment updates the same report instead of duplicating it.  What the
+harness then answers about a report -- still-missing or now-found --
+is documented under "The review harness".
+
 ### The review harness
 
 Verdicts become useful feedback the moment they can be measured against
 the engine that produced them.  The review harness replays your verdict
-corpus offline: it re-derives every exported person's facts from the raw
-response text the review export stored, using the *current* extraction
-engine, and reports for each recorded verdict whether that engine still
-derives the exact fact you judged:
+corpus offline and answers one question per record, of three kinds:
+
+- **Fact verdicts** (person facts, marriages, relationships): the
+  harness re-derives every exported person's facts from the raw response
+  text the review export stored, using the *current* extraction engine,
+  and reports whether that engine still *derives* the exact fact you
+  judged.
+- **Warning verdicts** (the INV-03 notes: a withheld parent-child or
+  relative edge, a refused marriage, a visit-conflict withholding, a
+  lifespan sanity flag): the harness rebuilds the whole graph from the
+  stored corpus through the real engine and reports whether the engine
+  *still makes the judgment* you reviewed -- the linking question the
+  extraction-only fact replay cannot answer.
+- **Recall reports** (the missing-person and missing-fact reports filed
+  in the explorer): the harness rides the same whole-graph replay the
+  warning question uses and asks whether the current engine, replaying
+  the stored corpus, now derives the reported missing person, their
+  asserted relation to the anchor, or the reported vital fact --
+  still-missing or now-found.
 
 ```
 odessa-tool review-harness odessa_results/GruneWoltdamm_Wilhelm_review.json
@@ -276,15 +334,19 @@ odessa-tool review-harness odessa_results/GruneWoltdamm_Wilhelm_review.json
 
 The report starts with one counts line -- how many incorrect verdicts
 are still-wrong, fixed, or unreplayable, whether any previously-correct
-fact is no longer derived, and how many verdicts name a fact id this
-export lacks -- followed by one line per case.  `--json` prints the same
-report as machine-readable JSON instead (schema_version 1), for scripted
+verdict is no longer upheld, how many verdicts name a fact id this
+export lacks, and how the recall reports divide into still-missing and
+now-found -- followed by one line per case.  The counts fold in the
+warning verdicts and the recall reports, and the line says so ("counts
+include warning verdicts and recall reports, both answered by
+whole-graph replay").  `--json` prints the same report as
+machine-readable JSON instead (schema_version 3), for scripted
 before/after measurement.
 
 The refinement workflow this exists for:
 
-1. Review a run in the explorer: mark facts correct or incorrect, with
-   comments where they help.
+1. Review a run in the explorer: mark facts and withheld/flagged
+   judgments correct or incorrect, with comments where they help.
 2. Run the harness.  The **still-wrong count is the measure**: every
    incorrect verdict the engine still reproduces is still in the corpus.
 3. Refine the extraction engine.
@@ -301,7 +363,136 @@ pattern + endpoints, ordered for parent-child).  When the engine now
 derives a *different* value for that field, the case also counts as
 fixed, and the report shows what it derives now (`derived_now`).
 
-The honest statuses:
+**Warning verdicts: is the judgment still made?**  A warning verdict
+labels a judgment the engine withheld or flagged during the search.
+Five kinds are asked one question: does the current engine, replaying
+the stored corpus, still make this judgment?
+
+- a family-sheet parent-child rejection ("Not linked as parent-child
+  to ...: ... (pattern family_sheet_parent_child_fact, source <url>)"),
+- a relative-edge rejection ("Not linked as parent-child / spouse /
+  sibling to ...: ... (pattern <pattern>, source <url>)"),
+- a refused marriage ("Marriage to ... not recorded: ..."),
+- a visit-conflict withholding ("Relatives from <url> not linked to
+  this person: ..."),
+- a lifespan sanity flag ("Sanity check: ...").
+
+The answer comes from a whole-graph replay: every exported identity is
+reprocessed against every stored document through the same engine path
+the crawl runs (extraction -> identity resolution -> sanity ->
+structural integrity -> graph mutations), deterministically, and the
+replayed graph's notes, edges and marriages are matched against the
+judgment (by identity key, never node id; the judgment's reason text is
+excluded from matching, so a changed sanity rule stating a different
+reason cannot make a reproduced judgment look lifted).
+
+The three warning statuses:
+
+- **still_rejected** -- the replay reproduces the judgment: the same
+  withholding is made again from the stored text.  Deliberately
+  conservative and reportable whenever reproduced, with no gates.  An
+  incorrect verdict here counts as still-wrong; a correct one counts
+  as correct (the approved judgment persists).
+- **rejection_lifted** -- the judgment no longer arises AND the
+  structure it withheld now exists (the parent-child edge is linked,
+  a relative edge of that type exists, the marriage is recorded, the
+  flagged person exists unflagged, or a relationship edge from the
+  visit's evidence document touches the person) AND both honesty gates
+  pass (below).  An incorrect verdict counts as fixed; a correct one
+  counts as a regression -- a judgment you approved was silently
+  dropped.
+- **not-derived** -- the candidate no longer arises on the stored
+  corpus at all: no matching judgment, and no withheld structure
+  either.  Nothing the reviewer disapproved entered the graph, so a
+  correct verdict here counts as correct -- deliberately NOT a
+  regression; an incorrect one still counts as still-wrong (the
+  complaint persists, by a different cause).
+
+The honesty gates on a lift claim: the judgment's cited document must
+be stored, whole, and readable, AND the entire documents store must be
+untruncated and readable.  Graph state is corpus-global -- any
+unreadable document can change a judgment anywhere in the graph -- so
+a single truncated or unreadable store file withholds every lift claim
+as unreplayable ("stored text truncated") while a reproduced
+still_rejected still reports.  (Marriage refusals and lifespan flags
+cite no url, so only the whole-store gate applies to them.)  The
+standing mitigation for reviewed sessions whose documents exceed the
+default cap is re-exporting with `--review-max-document-chars 1500000`
+(see the truncation finding in `docs/open_tasks.md`).
+
+Two judgment shapes are never answered on a guess.  The four
+identity-layer notes ("Identity kept distinct ...", "Possible distinct
+person merged: ...", "Sources disagree on ...", "Place spellings
+merged: ...") have no replay question defined yet and classify
+unreplayable (the identity-note reason -- deliberately open,
+`docs/open_tasks.md` finding 19); a note format the engine does not
+produce classifies unreplayable as unrecognized; and a partially-named
+person can never win a replay match, so its verdicts are unreplayable
+rather than claimed lifted.  Matching is exact throughout -- no edit
+distance, ever (the same INV-02 rule the crawl obeys).
+
+**Recall reports: is the gap still a gap?**  A recall report records
+something the export is missing -- a person (optionally anchored to a
+person the export has, with the asserted relation: parent, child,
+sibling or spouse) or a vital fact for a person the export has.  One
+question per report: does the current engine, replaying the whole
+stored corpus -- the same whole-graph replay the warning question
+rides -- now derive the reported person, their asserted relation, or
+the fact?  Two statuses:
+
+- **still_missing** -- the replay does not derive it.  Deliberately
+  gate-free and conservative (the not-derived precedent): the gap
+  persists as far as the stored corpus shows.
+- **now_found** -- the replayed graph now carries it.  This is an
+  improvement claim, so it is gated like every other one: under a
+  truncated or rotted documents store the claim is withheld as
+  unreplayable ("stored text truncated") -- lost evidence is never
+  improvement.
+
+Both answers are scoped honestly: **still-missing means "not derivable
+from the stored documents", never "not on the site"** -- the frozen
+stored corpus is what is measured, and a person the site has but the
+stored documents never mention stays still-missing.
+
+Five reports are never answered on a guess, and answer unreplayable
+with the reason printed instead: the report names only part of a name
+("partial name" -- a partial name can never win an identity-key
+match), it names a person or anchor id this export does not list
+("recall names a person this export does not list"), it names a
+person, asserted relation or fact the export already carries ("already
+in this export" -- a misfiled report must never read as progress), its
+sidecar line is malformed ("malformed recall record" -- only possible
+in a hand-edited store), or a would-be now_found claim meets the
+truncation gate ("stored text truncated").
+
+Matching is identity-key exact (the same INV-02 rule as everywhere
+else), which fixes what a recall can distinguish: a same-named person
+already in the results is indistinguishable from the missing one, so a
+report for a person the export already carries under that name answers
+"already in this export", never now_found.  A parent relation asserts
+the missing person is the anchor's parent (a child relation the
+reverse), and the direction is checked in the engine's own terms: a
+report asserting the wrong direction stays still-missing even when the
+reversed edge exists.  And the engine never suggests a missing person
+itself -- the reviewer names the gap, the harness answers only what
+was filed (the same no-guessing rule the crawl obeys).
+
+**The counts semantics.**  Warning verdicts join the same three buckets
+as facts.  **still-wrong** counts every incorrect verdict whose
+complaint persists: the engine still derives the fact
+(`still_derived`), still makes the judgment (`still_rejected`), or the
+candidate no longer arises (`not-derived`).  **fixed** counts incorrect
+verdicts the engine moved past (`fixed`, `rejection_lifted`).  The
+regression count counts correct verdicts the engine no longer upholds
+(`no-longer-derived` fact regressions and `rejection_lifted` warning
+regressions) -- a correct `not-derived` verdict is not a regression.
+Recall reports follow the same polarity-total-with-subsets shape:
+**missing** totals every live recall report, with **still-missing**
+and **now-found** inside it as the outcomes, and an unreplayable
+recall folds into the shared **unreplayable** bucket rather than a
+private one.
+
+The honest statuses for fact verdicts:
 
 - **still-wrong** -- the engine still derives the exact fact you marked
   incorrect; the refinement has not reached this case yet.
@@ -311,30 +502,41 @@ The honest statuses:
   document whose text was never stored, the stored text was truncated
   before the cited evidence, the verdict records no source at all, or
   the verdict names a fact this export does not contain.  Never guessed;
-  the reason is printed.
+  the reason is printed.  (Warning verdicts and recall reports share the
+  status and add their own honesty gaps: the identity-note,
+  unrecognized-note and partial-name reasons for warnings; the recall
+  reasons listed above.)
 - **no-longer-derived** (regression flag) -- a fact you marked *correct*
   that the engine no longer derives anywhere: your own change broke it.
 
-The direction is deliberately conservative: a case stays in the corpus
+The direction is deliberately conservative: a fact stays in the corpus
 until it is provably gone from *every* stored document under *every*
-subject.  And one scope honesty: the harness replays the extraction
-layer only -- it answers "is the fact still *derived* from the stored
-text", never "is it still *linked*" (the sanity and identity layers need
-whole-graph state a per-document replay does not have), so a
-relationship the engine still derives but sanity would reject still
-reports still-wrong.
+subject, and a judgment stays reportable whenever the replay
+reproduces it.  And one question distinction to keep straight: fact
+verdicts answer "is this fact still *derived* from the stored text" --
+never "is it still *linked*" (a relationship the engine still derives
+but sanity would reject still reports still-wrong).  It is the warning
+question that knows about linking: that is exactly what the whole-graph
+replay adds.
 
 The cost model: replay work grows with (exported people) x (stored
 documents) -- every exported person is used as an extraction subject
 against every stored document, with results cached per person+document.
 A typical reviewed session replays in seconds, a full village export in
-minutes.  It is fully offline: zero requests -- the network cable can
-stay unplugged.
+minutes.  The whole-graph replay is the same size again and is built
+only when warning verdicts or recall reports exist -- a corpus holding
+only recall reports builds the whole-graph replay, never the
+extraction-layer derivation index, and a fact-only corpus runs at
+today's speed.  It is fully offline: zero requests -- the network cable
+can stay unplugged.
 
 Privacy: the report goes to stdout and nothing is ever written -- no
 file, no log, no socket.  The human report includes your comments; the
-`--json` report is comment-free; fact ids carry no names, so both forms
-are safe to share.  A broken export (missing, unreadable, corrupt, or
+`--json` report is comment-free and name-free -- fact ids carry no
+names, and a recall report's id is a content digest of its claim, so
+the reported person's name appears only in the reviewer's comment,
+which the human report echoes and `--json` drops.  Both forms are safe
+to share.  A broken export (missing, unreadable, corrupt, or
 future-schema index; missing documents store) exits 2 naming the file,
 exactly like review-serve.
 
@@ -588,6 +790,24 @@ distance matching, since silently merging two different people is worse
 for a genealogy tool than leaving duplicate nodes for a human to merge by
 hand in Gramps.
 
+The same exact-data rule runs in both directions on a repeated name. Two
+different real people who share a name are **split apart** by their
+conflicting birth data: each keeps its own node, distinguished by a
+*canonical* identity suffix (the stated year when a year is parseable,
+the normalized birth place otherwise), so a repeat mention of the same
+person lands on the same node however its birth data happens to be
+stated. A later mention whose stated birth data **positively agrees**
+with exactly one split-off identity -- every birth-data pair both sides
+state is conflict-free, and at least one stated pair is exactly equal
+(same year, or same place after normalization) -- is **rejoined** to that
+existing node instead of minting a duplicate fragment. Reconciliation is
+exact data comparison only (the same no-edit-distance rule as name
+matching); when no split-off identity positively agrees -- or more than
+one does -- the engine keeps minting a separate node: an ambiguous
+duplicate you merge by hand in Gramps beats silently merging two real
+people. Every rejoin is visible and countable in the run log as one
+`[identity-rejoined]` INFO line.
+
 ### Sanity checks
 
 Real source documents contain typos, misaligned table columns, and (most
@@ -661,12 +881,30 @@ the self-contained review index and documents store -- see
 This is inherently noisy. Known limitations:
 
 - **Cross-family attribution errors.** Multi-family compilation documents
-  (cemetery, village, church records) can misattribute a nearby but
-  unrelated family's relatives to the person you searched for, especially
-  when a given name repeats across generations in one village. The sanity
-  checks above catch this whenever it produces an implausible date or an
-  impossible graph shape, but a misattribution that happens to look
-  chronologically and structurally fine Mueller still get through.
+  (cemetery, village, church records) are no longer treated as one family:
+  the parser splits such a sheet into couples -- each ordinal-1 `husband:`
+  row opens a new couple, and the following `wife:`, `children:`, `father:`
+  and `mother:` rows attach to that couple -- and emits your subject's
+  spouse candidates and grandparent links only from the couple the subject
+  actually belongs to. Within a couple, each `father:`/`mother:` pair is
+  attached to the spouse its *stated* surname reconciles with (the corpus's
+  `wife:` rows carry the maiden surname, which is what makes this
+  decidable), falling back to first-pair/second-pair order inside the
+  couple only when surname evidence is absent or agrees with both spouses.
+  Reconciliation is exact-match after normalization only -- the same
+  no-edit-distance rule as name matching -- so a pair whose surname matches
+  neither stated surname is never guessed onto a side: its two persons are
+  still emitted as nodes, but the parent edge is withheld, and one INFO log
+  line per sheet (`unreconcilable-grandparent-pair`, naming the document
+  URL) tells you the sheet was ambiguous rather than the extraction having
+  missed it. What reconciliation still cannot decide: a grandparent surname
+  that matches both spouses (the order tiebreak then decides, possibly
+  wrongly), and a wife whose row carries a married rather than maiden
+  surname (her parents' pair is then withheld -- `docs/open_tasks.md`
+  records the trade-off). The sanity checks above catch a wrong attachment
+  whenever it produces an implausible date or an impossible graph shape,
+  but a misattribution that happens to look chronologically and
+  structurally fine can still get through.
 - **Confidence gating.** A relationship only becomes a structural
   `HUSB`/`WIFE`/`CHIL` link in the GEDCOM file if its confidence is at or
   above `min_confidence_for_structural_fam` (default 0.5, in
@@ -682,7 +920,11 @@ This is inherently noisy. Known limitations:
   is exact-match-after-normalization plus an explicit variant table you
   can extend -- there's no fuzzy matching, so two spellings not listed
   together Mueller show up as separate (duplicate) people for you to merge
-  by hand in Gramps.
+  by hand in Gramps. The same conservatism bounds the birth-data rejoin
+  described under identity matching above: a repeat mention rejoins a
+  split same-named identity only when its stated birth data exactly
+  agrees with that one identity -- anything ambiguous stays a separate
+  duplicate node for you to merge by hand.
 - **Partial results by design.** The request budget means a
   well-documented family can exhaust `--max-requests` before
   `--max-tree-search-depth` is reached. The crawl always returns what it has found so far rather

@@ -1,9 +1,24 @@
-"""Verdict store for the review workbench (S03).
+"""Verdict store for the review workbench (S03; recall reports S04).
 
 Contract:
 - Append-only: records are never overwritten or deleted from disk; a
-  ``"cleared"`` tombstone is the only way to retract a verdict, and the
-  raw line stays in the file as history.
+  ``"cleared"`` tombstone is the only way to retract a verdict or a
+  recall report, and the raw line stays in the file as history.
+- One JSON line per record, and exactly one physical line per write call
+  even when the comment contains newline characters; malformed lines are
+  skipped with a stderr warning that names the line number and the store
+  path but never echoes the line's content (INV-05: comments may carry
+  real family data).
+- Two record kinds share this sidecar (no new file format): polarity
+  verdicts (``verdict`` in ALLOWED_VERDICTS, keyed by an export fact_id)
+  and recall reports (``verdict == "missing"``, written only by
+  ``record_recall_person`` / ``record_recall_fact`` with a
+  ``missing/<12 hex>`` id digest that excludes the comment, so re-filing
+  the same gap with a new comment lands on the same id and
+  last-line-wins makes the newest filing the live one).
+- Reading side: ``resolved()`` returns live (non-cleared) polarity
+  verdicts only, ``recalls()`` returns live recall records only, and
+  ``load()`` returns every record keyed by fact_id (last line wins).
 - Annotation-only: this module never mutates the PersonGraph, any export
   file, or any other artefact — it only writes to the sidecar JSONL store
   (MEM046).
@@ -17,15 +32,43 @@ Contract:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERDICT_SCHEMA_VERSION = 1
+VERDICT_SCHEMA_VERSION = 2
 
 ALLOWED_VERDICTS: frozenset[str] = frozenset({"correct", "incorrect", "cleared"})
+
+# Recall reports carry verdict "missing" but it is deliberately NOT in
+# ALLOWED_VERDICTS: the generic record() path — and therefore the
+# explorer's POST /api/verdicts route, which passes the body's verdict
+# straight through — can never fabricate a recall record.  Only the
+# record_recall_* methods below write it.
+VERDICT_MISSING = "missing"
+
+# Relationship vocabulary for a missing-person recall: the relation of
+# the missing person to the anchor person.  Given together with the
+# anchor or not at all (both-or-neither).
+RECALL_RELATIONS: frozenset[str] = frozenset(
+    {"parent", "child", "sibling", "spouse"}
+)
+
+# Vital fields a missing-fact recall may name.  Restated from
+# review_export._VITAL_FIELDS: this module is stdlib-only and imports no
+# odessa_tool module, so tests/test_review_verdicts.py pins the two lists
+# against each other instead (the same mirror-pin pattern as the harness
+# role buckets).
+RECALL_FACT_FIELDS: tuple[str, ...] = (
+    "birth_year",
+    "birth_place",
+    "death_year",
+    "death_place",
+    "sex",
+)
 
 
 def store_path_for_index(index_path: Path) -> Path:
@@ -42,6 +85,42 @@ def store_path_for_index(index_path: Path) -> Path:
         stem = name[: -len("_review.json")]
         return index_path.parent / f"{stem}_review_verdicts.jsonl"
     return index_path.parent / f"{index_path.stem}_verdicts.jsonl"
+
+
+def _recall_digest_id(payload: str) -> str:
+    """Content-digest recall id: ``missing/`` + first 12 hex of sha1."""
+    digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return f"missing/{digest[:12]}"
+
+
+def _recall_person_id(
+    given: str, surname: str, relation: str | None, anchor_person_id: str | None
+) -> str:
+    """Deterministic id for a missing-person recall report.
+
+    sha1 over the kind-tagged NUL-joined payload (the literal string
+    "person", then given, surname, relation and anchor_person_id, each
+    pair separated by a NUL byte), first 12 hex chars; absent parts
+    digest as the empty string.  The comment is deliberately excluded so
+    re-filing the same gap with a new comment lands on the same id
+    (last-line-wins) and identical filings are idempotent.
+    """
+    return _recall_digest_id(
+        "\x00".join(
+            ("person", given or "", surname or "", relation or "", anchor_person_id or "")
+        )
+    )
+
+
+def _recall_fact_id(person_id: str, field: str, value: str) -> str:
+    """Deterministic id for a missing-fact recall report.
+
+    sha1 over the kind-tagged NUL-joined payload (the literal string
+    "fact", then person_id, field and value, each pair separated by a
+    NUL byte), first 12 hex chars; the comment is deliberately excluded
+    (see ``_recall_person_id``).
+    """
+    return _recall_digest_id("\x00".join(("fact", person_id or "", field, str(value))))
 
 
 class VerdictStore:
@@ -94,11 +173,30 @@ class VerdictStore:
         return records
 
     def resolved(self) -> dict[str, dict]:
-        """Return only live (non-cleared) verdicts."""
+        """Return only live (non-cleared) polarity verdicts.
+
+        Recall reports (``verdict == "missing"``) are excluded so the
+        verdict consumers — the explorer's ``GET /api/verdicts`` and the
+        harness verdict path — stay pure; live recalls come from
+        ``recalls()``.  ``load()`` still answers every record.
+        """
         return {
             fid: rec
             for fid, rec in self.load().items()
-            if rec.get("verdict") != "cleared"
+            if rec.get("verdict") not in (VERDICT_MISSING, "cleared")
+        }
+
+    def recalls(self) -> dict[str, dict]:
+        """Return live (non-cleared) recall reports keyed by fact_id.
+
+        A recall tombstoned via ``clear()`` drops out here (its last
+        line carries ``verdict == "cleared"``); the raw lines stay in
+        the file, as for any record (append-only).
+        """
+        return {
+            fid: rec
+            for fid, rec in self.load().items()
+            if rec.get("verdict") == VERDICT_MISSING
         }
 
     # ------------------------------------------------------------------
@@ -140,7 +238,12 @@ class VerdictStore:
         return entry
 
     def clear(self, *, fact_id: str, person_id: str, fact_kind: str) -> dict:
-        """Append a ``"cleared"`` tombstone for *fact_id*; return the record."""
+        """Append a ``"cleared"`` tombstone for *fact_id*; return the record.
+
+        Also the tombstone path for recall reports: passing a recall's
+        fact_id/person_id/fact_kind appends ``verdict == "cleared"`` on
+        that id, which ``recalls()`` then drops.
+        """
         return self.record(
             fact_id=fact_id,
             verdict="cleared",
@@ -148,6 +251,107 @@ class VerdictStore:
             person_id=person_id,
             fact_kind=fact_kind,
         )
+
+    # ------------------------------------------------------------------
+    # Recall reports (S04) — the only writers of verdict "missing"
+    # ------------------------------------------------------------------
+
+    def record_recall_person(
+        self,
+        *,
+        given: str,
+        surname: str,
+        relation: str | None = None,
+        anchor_person_id: str | None = None,
+        comment: str = "",
+    ) -> dict:
+        """Validate and append a missing-person recall; return the record.
+
+        Reports a person the review knows is missing from the export: at
+        least one name part is required, and ``relation`` (the missing
+        person's relationship to the anchor) and ``anchor_person_id`` (a
+        person the export does have) are both-or-neither.  The id is a
+        content digest that excludes the comment, so re-filing the same
+        gap with a new comment updates the same id (last-line-wins).
+        Validation happens before any append: a rejected report leaves
+        the file untouched.
+
+        Raises ValueError for empty name parts, a relation/anchor
+        mismatch, or a relation outside RECALL_RELATIONS.
+        """
+        if not given and not surname:
+            raise ValueError(
+                "a missing-person recall needs at least one non-empty name part"
+            )
+        if bool(relation) != bool(anchor_person_id):
+            raise ValueError(
+                "relation and anchor_person_id are both-or-neither: got "
+                f"relation={relation!r}, anchor_person_id={anchor_person_id!r}"
+            )
+        if relation is not None and relation not in RECALL_RELATIONS:
+            raise ValueError(
+                f"Invalid relation {relation!r}; allowed: {sorted(RECALL_RELATIONS)}"
+            )
+
+        entry = {
+            "schema_version": VERDICT_SCHEMA_VERSION,
+            "fact_id": _recall_person_id(given, surname, relation, anchor_person_id),
+            "verdict": VERDICT_MISSING,
+            "recall_kind": "person",
+            "given": given,
+            "surname": surname,
+            "relation": relation,
+            "anchor_person_id": anchor_person_id,
+            "comment": comment,
+            "person_id": anchor_person_id or "",
+            "fact_kind": "recall_person",
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._append(entry)
+        return entry
+
+    def record_recall_fact(
+        self,
+        *,
+        person_id: str,
+        field: str,
+        value: str,
+        comment: str = "",
+    ) -> dict:
+        """Validate and append a missing-fact recall; return the record.
+
+        Reports a vital fact the review knows is missing for a person
+        the export does have: *field* must be one of RECALL_FACT_FIELDS
+        and *value* is the claimed value the export should carry.  The
+        id is a content digest that excludes the comment; validation
+        happens before any append.
+
+        Raises ValueError for an empty person_id, a field outside the
+        vital vocabulary, or an empty value.
+        """
+        if not person_id:
+            raise ValueError("person_id must be a non-empty string")
+        if field not in RECALL_FACT_FIELDS:
+            raise ValueError(
+                f"Invalid recall field {field!r}; allowed: {list(RECALL_FACT_FIELDS)}"
+            )
+        if not value:
+            raise ValueError("value must be a non-empty string")
+
+        entry = {
+            "schema_version": VERDICT_SCHEMA_VERSION,
+            "fact_id": _recall_fact_id(person_id, field, value),
+            "verdict": VERDICT_MISSING,
+            "recall_kind": "fact",
+            "person_id": person_id,
+            "field": field,
+            "value": value,
+            "comment": comment,
+            "fact_kind": "recall_fact",
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._append(entry)
+        return entry
 
     # ------------------------------------------------------------------
     # Internal

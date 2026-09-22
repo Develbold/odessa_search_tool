@@ -1,52 +1,136 @@
-"""Offline replay harness for the review verdict corpus (S04, D039).
+"""Offline replay harness for the review verdict corpus (S04, D039;
+warning verdicts and recall reports via whole-graph replay, M004).
 
-For every live verdict in the ``<base>_review_verdicts.jsonl`` sidecar
-(S03), this module answers one question against the current extraction
-engine: *does the engine still derive this exact fact from the raw
-response text the review export stored?*  The verdicts become a
-regression corpus: ``still_derived`` means the engine still produces the
-exact wrong fact (the refinement has not reached it), ``fixed`` means
-the engine no longer produces it, and the honest ``unreplayable``
-statuses cover the cases where no replay could honestly answer.
+For every live record in the ``<base>_review_verdicts.jsonl`` sidecar
+-- polarity verdicts (S03) and recall reports (S04) -- this module
+answers one question per record against the current engine, offline,
+from the review export's stored documents only:
 
-Honest scope (D039):
+- *Fact* verdicts (person facts, marriages, relationships): does the
+  engine still DERIVE this exact fact from the raw response text the
+  export stored?  ``still_derived`` means the engine still produces the
+  exact wrong fact (the refinement has not reached it), ``fixed`` that
+  it no longer does, and ``no-longer-derived`` flags a formerly-correct
+  fact the engine stopped deriving.  The harness answers "still
+  derived", never "still linked" -- the linking question is the warning
+  question below.
+- *Warning* verdicts (the INV-03 notes: parent-child/relative edge
+  rejections, marriage refusals, visit-conflict withholdings, lifespan
+  flags): does the engine, replaying the WHOLE stored corpus, still
+  make this judgment?  Answered by the whole-graph replay
+  (``review_replay.replay_graph``, which rebuilds the PersonGraph
+  through the real engine seam ``crawl.process_search_hit``):
+  ``still_rejected`` when the replay reproduces the judgment,
+  ``rejection_lifted`` when it no longer does AND the structure the
+  judgment withheld now exists AND both honesty gates pass, and
+  ``not-derived`` when the candidate no longer arises on the stored
+  corpus (nothing the reviewer disapproved entered the graph).
+- *Recall* reports (M004/S04; verdict ``missing``, keyed by a
+  ``missing/<12 hex>`` content-digest id the export's fact ids can
+  never equal): does the current engine, replaying the WHOLE stored
+  corpus (the same ``review_replay.replay_graph`` rebuild the warning
+  question rides), now derive the reported missing person, their
+  asserted relation to the anchor, or the reported vital fact?
+  ``still_missing`` means it does not -- gate-free and conservative,
+  the gap persists as far as the stored corpus shows (the not-derived
+  precedent) -- and ``now_found`` means the replayed graph now carries
+  it, gated on ``corpus_readability`` being empty like every
+  improvement claim (MEM110).  A report whose person, asserted edge or
+  fact the export already carries is honestly unreplayable
+  (already-present): a misfiled report must never read as progress.
 
-- The harness replays the *extraction layer only*.  It re-runs
+Counts semantics (REPORT_SCHEMA_VERSION 3; warning verdicts joined in
+M004/S03, recall reports in M004/S04): ``still_wrong`` counts incorrect
+verdicts whose judgment or value persists (still_derived, still_
+rejected, not-derived -- the reviewer's complaint is not resolved, by
+whichever cause); ``fixed`` counts incorrect verdicts the engine moved
+past (fixed, rejection_lifted); ``regressions`` counts correct verdicts
+the engine no longer upholds (no-longer-derived, rejection_lifted); a
+correct verdict otherwise counts ``correct`` (a correct still_rejected
+is the approved judgment persisting).  A not-derived warning on a
+correct verdict is deliberately NOT a regression: nothing the reviewer
+disapproved entered the graph.  ``missing`` totals every live recall
+report with ``still_missing``/``now_found`` as its outcome subsets, and
+an unreplayable recall case folds into the shared ``unreplayable``
+bucket -- the same polarity-total-with-subsets shape as the warning
+totals (MEM131).
+
+Honest scope (D039 as amended by M004/S03):
+
+- The fact replay is the *extraction layer only*: it re-runs
   ``extraction.extract_relatives`` over the export's stored text with
   every exported person as extraction subject and diffs the values that
-  fall out against each recorded verdict.  The sanity, structural-
-  integrity and identity-suffix layers are NOT replayed: they need
-  whole-graph state (already-recorded birth data, node splits, edge
-  history) that a per-document replay does not have.  A relationship
-  that the engine still derives but that sanity would reject is
-  therefore reported ``still_derived`` -- the harness answers "still
-  derived", never "still linked".
+  fall out against each recorded verdict.  The harness answers "still
+  derived", never "still linked" -- that distinction stays, and is
+  exactly why the warning question is new and separate.
+- D039's "sanity, structural-integrity and identity-suffix layers are
+  NOT replayed" is superseded for the five INV-03 judgment kinds by the
+  whole-graph replay: those judgments are re-made by the real engine
+  (extraction -> identity resolution -> sanity -> structural integrity
+  -> graph mutations) through ``crawl.process_search_hit``.  The
+  identity layer stays outside: split/merge/rejoin notes ("Identity
+  kept distinct", "Possible distinct person merged", "Sources
+  disagree on", "Place spellings merged") classify ``unreplayable``
+  with the identity-note reason -- no replay question is defined for
+  them yet (docs/open_tasks.md finding 19) -- and an unrecognized note
+  format is never guessed (the unrecognized-note reason).
+- Lift claims are gated honestly: the judgment's cited document must be
+  stored, whole and readable (the ``_replay_blocker`` vocabulary, for
+  the url-citing kinds), AND the whole store must be readable and
+  untruncated (``review_replay.GraphReplay.corpus_readability`` empty:
+  graph state is corpus-global, so ANY unreadable document can
+  fabricate a lift -- MEM110, lost evidence is never improvement;
+  the standing mitigation on reviewed sessions is
+  ``--review-max-document-chars``).  ``still_rejected`` is
+  conservative and reportable whenever the replay reproduces the
+  judgment, with no gate: a reproduced judgment was derived from
+  readable stored text.
 - Ties resolve conservative: when the exported fact could match more
   than one replayed derivation (same-named people, the same pair seen
-  in several documents), the classification favours ``still_derived``.
-  An incorrect verdict only leaves the corpus when the engine provably
-  no longer derives that exact value from ANY stored document; a
-  correct verdict only earns the ``no-longer-derived`` regression flag
-  when the engine provably no longer derives it anywhere.
+  in several documents), the classification favours ``still_derived``
+  for facts and ``still_rejected`` for warnings (the same precedent);
+  warning judgments match by identity KEY, never node id, because the
+  replay's cross-product processing order is not the crawl's.
 - Matching is exact (INV-02: no similarity measures, ever): person
   facts by ``person_identity_key`` + field + value; marriages by sorted
   identity-key pair + field + value; relationship facts by type +
   evidence pattern + endpoint keys (ordered for parent-child, per
-  ``graph.build_relationship``'s direction rule).  A partially-named
-  person (D-08: a key missing either part) can never match, so its
-  verdicts are honestly ``unreplayable`` -- never claimed fixed.
+  ``graph.build_relationship``'s direction rule); warning judgments by
+  kind + endpoints + type + url + pattern, the engine's reason text
+  deliberately excluded (a changed sanity rule states a different
+  reason but is still the same judgment, so a rule change cannot make
+  a reproduced judgment look lifted).  A partially-named person (D-08:
+  a key missing either part) can never match, so its verdicts are
+  honestly ``unreplayable`` -- never claimed fixed or lifted.
+- Recall gates, the same honesty pattern (M004/S04): a report keyed to
+  an export person id (fact kind) or an anchor id (person kind) that
+  the export lacks is ``unreplayable`` / unknown-person, never guessed
+  against a replayed person the export does not have; a partially-named
+  report (D-08) can never match -- partial-name; a report naming a
+  person, asserted edge or fact the export already carries answers
+  already-present, so a misfiled report can never fabricate a now_found
+  claim; and a hand-edited recall line whose payload the real store API
+  cannot produce is ``unreplayable`` / malformed, never classified by
+  guessing.
 - Annotation-only: the module reads the export and the verdict sidecar
   and writes nothing anywhere -- no file, no log, no socket, no
-  subprocess.  The report is returned as a value; the CLI (T02) prints
-  it to stdout.  ``review_verdicts`` stays the only review-stack
-  dependency: the HTTP-serving explorer layer is never imported.
+  subprocess.  The report is returned as a value; the CLI prints it to
+  stdout.  The replay's own logger is silent by construction
+  (review_replay's NullHandler).  ``review_verdicts`` and
+  ``review_replay`` stay the only review-stack dependencies: the
+  HTTP-serving explorer layer is never imported.
 
-The replay calls ``extraction.extract_relatives`` through the module
-namespace (``extraction.extract_relatives(...)``), so refinements in
-``extraction.py``/``registers.py`` -- and test monkeypatches at
-``odessa_tool.extraction.*`` or ``odessa_tool.registers.register_
-candidates`` -- are picked up with zero harness changes
-(``extract_relatives`` imports ``register_candidates`` at call time).
+Both replays are called through the module namespace (the fact replay
+``extraction.extract_relatives(...)``, the whole-graph replay
+``review_replay.replay_graph(...)``), so engine refinements -- and test
+monkeypatches at ``odessa_tool.extraction.*``,
+``odessa_tool.registers.register_candidates``, ``odessa_tool.sanity.*``
+or ``odessa_tool.review_replay`` -- are picked up with zero harness
+changes.  ``run_harness`` builds each index lazily and only when records
+of its kind exist (cost discipline: a fact-only corpus runs at today's
+speed; a recall-only corpus builds the whole-graph replay and never the
+derivation index, because a recall report's id is a content digest the
+export's fact ids can never equal).
 """
 
 from __future__ import annotations
@@ -58,32 +142,53 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import extraction
+from . import review_replay
 from . import review_verdicts
 from .extraction import split_full_name
 from .normalization import load_variant_table, person_identity_key
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 3
 
-# The five case statuses.  The must-have vocabulary, verbatim.
+# The case statuses.  Fact verdicts keep the schema_version 1 vocabulary
+# verbatim ("still derived", never "still linked"); warning verdicts
+# gained their own whole-graph-replay statuses in M004/S03 (REPORT_
+# SCHEMA_VERSION 2); recall reports joined in M004/S04 (REPORT_SCHEMA_
+# VERSION 3: the recall statuses and the recall counts keys changed
+# machine-readable meaning).
 STATUS_STILL_DERIVED = "still_derived"
 STATUS_FIXED = "fixed"
 STATUS_UNREPLAYABLE = "unreplayable"
 STATUS_NO_LONGER_DERIVED = "no-longer-derived"
 STATUS_UNKNOWN_FACT = "unknown-fact"
+STATUS_STILL_REJECTED = "still_rejected"
+STATUS_REJECTION_LIFTED = "rejection_lifted"
+STATUS_NOT_DERIVED = "not-derived"
+STATUS_STILL_MISSING = "still_missing"
+STATUS_NOW_FOUND = "now_found"
 
 # Why a case could not be replayed honestly.  A case is only ever called
 # unreplayable when the stored evidence cannot answer the question --
-# never as a synonym for "the engine disagrees".
+# never as a synonym for "the engine disagrees".  (The schema_version 1
+# blanket sanity reason is retired: warning verdicts are classified by
+# the whole-graph replay, so no case reports it anymore.)
 REASON_NO_SOURCE = "no recorded source"
 REASON_ABSENT_TEXT = "cited without stored text"
 REASON_TRUNCATED = "stored text truncated"
 REASON_PARTIAL_NAME = "partial name"
-REASON_SANITY = "sanity warning: not an extraction fact (the harness replays extraction only)"
+REASON_IDENTITY_NOTE = "identity-layer note: no replay question defined"
+REASON_UNRECOGNIZED_NOTE = "unrecognized warning note format"
+REASON_UNKNOWN_PERSON = "recall names a person this export does not list"
+REASON_ALREADY_PRESENT = "already in this export"
+REASON_MALFORMED_RECALL = "malformed recall record"
 
 # The verdict values classify() accepts; anything else is store drift
 # (the real VerdictStore API cannot produce it) and is skipped with a
-# stderr warning rather than misreported.
-_CLASSIFIABLE_VERDICTS = frozenset({"correct", "incorrect"})
+# stderr warning rather than misreported.  Recall reports ride the same
+# classification contract: their verdict value "missing" is written only
+# by the store's record_recall_* methods (review_verdicts keeps it out
+# of ALLOWED_VERDICTS), so a "missing" record reaching classify() is a
+# recall report by construction and routes to _classify_recall.
+_CLASSIFIABLE_VERDICTS = frozenset({"correct", "incorrect", "missing"})
 
 # The person vital fields one index fact object is exported per, and the
 # marriage fields -- identical to review_export.py's own lists.
@@ -102,6 +207,12 @@ _SUBJECT_IS_PARENT_ROLES = frozenset({"subject-is-parent-list"})
 # A schema_version 1 index holds exactly these relationship types -- the
 # same bucket check the explorer's adjacency builder enforces.
 _RELATIONSHIP_TYPES = frozenset({"parent-child", "spouse", "sibling"})
+
+# The recall relation vocabulary (review_verdicts.RECALL_RELATIONS,
+# restated per this module's mirror-pin pattern so the two cannot drift
+# apart silently): the relation of the reported missing person to the
+# anchor person.  Given together with the anchor or not at all.
+_RECALL_RELATIONS = frozenset({"parent", "child", "sibling", "spouse"})
 
 
 # ----------------------------------------------------------------------
@@ -538,21 +649,381 @@ def _derived_now_value(values: set) -> str | None:
     return " | ".join(strings) if strings else None
 
 
+def _sorted_person_key_pair(key_a, key_b) -> tuple:
+    """A deterministic ordered pair of PersonKeys, sorted by their
+    (given, surname) strings -- the same unordered-pair semantics
+    review_replay applies to recorded marriages, restated here because
+    this module's older ``_sorted_key_pair`` (kept for the fact replay's
+    string-keyed marriage values) returns bare (given, surname) tuples,
+    not PersonKeys.  A pin test keeps the two from drifting apart."""
+    a, b = (key_a.given, key_a.surname), (key_b.given, key_b.surname)
+    return (key_a, key_b) if a <= b else (key_b, key_a)
+
+
+def _warning_edges_by_url(replay) -> dict:
+    """Evidence url -> the unordered identity-key pairs of every replayed
+    relationship edge that cites it -- the visit-conflict lift question's
+    structure index ("any relationship edge carried by that evidence url
+    touching the owner key").  Computed once per classify() call."""
+    by_url: dict = {}
+    for rel in replay.graph.relationships():
+        by_url.setdefault(rel.evidence.document_url, set()).add(
+            frozenset((replay.person_keys[rel.person_a], replay.person_keys[rel.person_b]))
+        )
+    return {url: frozenset(pairs) for url, pairs in by_url.items()}
+
+
+def _replay_persons_by_key(replay) -> dict:
+    """Replayed identity key -> every replayed person carrying it -- the
+    recall fact question's structure index ("any replayed person with
+    that key carries the reported value").  Same-named split identities
+    share one key (INV-02: they are different people), so the index holds
+    every node per key and the question is answered by any of them.
+    Computed once per classify() call (the _warning_edges_by_url
+    precedent)."""
+    by_key: dict = {}
+    for person in replay.graph.people():
+        by_key.setdefault(replay.person_keys[person.id], []).append(person)
+    return by_key
+
+
+def _recall_case(fact_id: str, status: str, reason: str | None, comment: str,
+                 field_name: str | None = None, value: str | None = None) -> HarnessCase:
+    """One classified recall report.  kind="recall"; the reported
+    field/value are carried ONLY for the fact kind (a claimed vital
+    value, never a name -- the person-kind report's given/surname never
+    enter a case, and recall ids are content digests, so both report
+    forms stay name-free).  A recall cites no document."""
+    return HarnessCase(
+        fact_id, "missing", status, "recall", field_name, value,
+        reason, None, None, comment,
+    )
+
+
+def _export_edge_present(export: ReviewExport, wanted_pair: frozenset,
+                         rel_type: str | None, ordered: tuple | None) -> bool:
+    """Whether the export already carries the asserted relationship edge:
+    ordered (parent_key, child_key) exact match for parent-child edges
+    (graph.build_relationship's direction rule: parent-child edges always
+    point parent -> child), unordered type match for sibling/spouse.
+    The misfiled-report guard: a report whose edge the export already
+    carries answers already-present, never now_found."""
+    for rel in export.index["relationships"]:
+        if rel.get("type") != rel_type and rel_type is not None:
+            continue
+        key_a = export.person_keys.get(rel.get("person_a"))
+        key_b = export.person_keys.get(rel.get("person_b"))
+        if key_a is None or key_b is None:
+            continue
+        if ordered is not None:
+            if (key_a, key_b) == ordered:
+                return True
+        elif frozenset((key_a, key_b)) == wanted_pair:
+            return True
+    return False
+
+
+def _classify_recall_person(export: ReviewExport, replay, rec: dict) -> HarnessCase:
+    """One missing-person recall: the reported (given, surname) resolves
+    through the export's variant table to an identity key (INV-02: exact
+    normalization only), and the question is whether the replayed graph
+    now carries that person or their asserted relation to the anchor.
+
+    Unanchored: already-present when the key is among the export person
+    keys (a misfiled report must never read as progress); found when the
+    key is among the replayed person keys the export lacks -- the honest
+    superset property (the replay's cross-product re-runs (subject,
+    document) pairs the crawl never ran, so the engine can derive the
+    reported person with zero engine change).
+
+    Anchored: the anchor must be a person the export lists (unknown-person
+    otherwise); the asserted edge is already-present when the export
+    carries it in the relation's own direction (ordered parent/child per
+    build_relationship, unordered sibling/spouse); found when the replayed
+    graph carries that edge -- ordered (missing, anchor) or (anchor,
+    missing) for parent/child, the relation type on the unordered pair for
+    sibling/spouse."""
+    fact_id = rec["fact_id"]
+    comment = rec.get("comment") or ""
+    given = rec.get("given")
+    surname = rec.get("surname")
+    relation = rec.get("relation")
+    anchor_id = rec.get("anchor_person_id")
+    if (
+        not isinstance(given, str) or not isinstance(surname, str)
+        or not (given or surname)
+        or (relation is None) != (anchor_id is None)
+        or (relation is not None and relation not in _RECALL_RELATIONS)
+    ):
+        # Unreachable through the real store API (record_recall_person
+        # validates name parts, both-or-neither and the relation
+        # vocabulary before appending): only a hand-edited sidecar gets
+        # here, and it is never guessed into an answer.
+        return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_MALFORMED_RECALL, comment)
+    key = person_identity_key(given, surname, export.variant_table)
+    if not key.is_matchable:
+        # D-08: a report with only one name part can never match.
+        return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_PARTIAL_NAME, comment)
+
+    if relation is None:
+        export_keys = frozenset(export.person_keys.values())
+        if key in export_keys:
+            return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_ALREADY_PRESENT, comment)
+        replay_keys = frozenset(replay.person_keys.values())
+        if key in replay_keys - export_keys:
+            if replay.corpus_readability:
+                return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_TRUNCATED, comment)
+            return _recall_case(fact_id, STATUS_NOW_FOUND, None, comment)
+        return _recall_case(fact_id, STATUS_STILL_MISSING, None, comment)
+
+    anchor_key = export.person_keys.get(anchor_id)
+    if anchor_key is None:
+        # The store cannot validate an anchor against the export (it is
+        # export-agnostic), so this is reachable through the real API
+        # whenever the export changed under the sidecar: honest gap.
+        return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_UNKNOWN_PERSON, comment)
+    if relation in ("parent", "child"):
+        # relation is the reported person's relation TO the anchor, so the
+        # asserted ordered parent->child pair follows the engine's
+        # direction rule: "parent" puts the reported person above the
+        # anchor, "child" below it.
+        ordered = (key, anchor_key) if relation == "parent" else (anchor_key, key)
+        if _export_edge_present(export, frozenset(), "parent-child", ordered):
+            return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_ALREADY_PRESENT, comment)
+        if ordered in replay.parent_child_pairs:
+            if replay.corpus_readability:
+                return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_TRUNCATED, comment)
+            return _recall_case(fact_id, STATUS_NOW_FOUND, None, comment)
+        return _recall_case(fact_id, STATUS_STILL_MISSING, None, comment)
+    # sibling / spouse: symmetric, unordered.
+    pair = frozenset((key, anchor_key))
+    if _export_edge_present(export, pair, relation, None):
+        return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_ALREADY_PRESENT, comment)
+    if relation in replay.edge_types_by_pair.get(pair, frozenset()):
+        if replay.corpus_readability:
+            return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_TRUNCATED, comment)
+        return _recall_case(fact_id, STATUS_NOW_FOUND, None, comment)
+    return _recall_case(fact_id, STATUS_STILL_MISSING, None, comment)
+
+
+def _classify_recall_fact(export: ReviewExport, replay, rec: dict,
+                          persons_by_key: dict) -> HarnessCase:
+    """One missing-vital-fact recall: the reported (field, value) against
+    the export person it names, then against the replayed graph.
+
+    The report keys on an export person id, so a person the export lacks
+    is honestly unknown-person (never guessed against a replayed person);
+    a partially-named owner (D-08) can never match -- partial-name.
+    Already-present when the export person's own facts carry exactly
+    (field, value): a misfiled report must never read as progress.  Found
+    when ANY replayed person with that key carries the reported value (a
+    same-named split identity shares the key, and any of its nodes
+    answering is an honest derivation)."""
+    fact_id = rec["fact_id"]
+    comment = rec.get("comment") or ""
+    person_id = rec.get("person_id")
+    field_name = rec.get("field")
+    value = rec.get("value")
+    if (
+        not isinstance(person_id, str) or not person_id
+        or field_name not in _PERSON_FACT_FIELDS
+        or not isinstance(value, str) or not value
+    ):
+        # Unreachable through the real store API (record_recall_fact
+        # validates person_id, the vital-field vocabulary and the
+        # non-empty value before appending): hand-edited sidecar only.
+        return _recall_case(fact_id, STATUS_UNREPLAYABLE, REASON_MALFORMED_RECALL, comment)
+    person = export.people_by_id.get(person_id)
+    if person is None:
+        return _recall_case(
+            fact_id, STATUS_UNREPLAYABLE, REASON_UNKNOWN_PERSON, comment, field_name, value,
+        )
+    key = export.person_keys[person_id]
+    if not key.is_matchable:
+        return _recall_case(
+            fact_id, STATUS_UNREPLAYABLE, REASON_PARTIAL_NAME, comment, field_name, value,
+        )
+    if any(
+        fact.get("field") == field_name and fact.get("value") == value
+        for fact in (person.get("facts") or [])
+    ):
+        return _recall_case(
+            fact_id, STATUS_UNREPLAYABLE, REASON_ALREADY_PRESENT, comment, field_name, value,
+        )
+    if any(getattr(p, field_name) == value for p in persons_by_key.get(key, ())):
+        if replay.corpus_readability:
+            return _recall_case(
+                fact_id, STATUS_UNREPLAYABLE, REASON_TRUNCATED, comment, field_name, value,
+            )
+        return _recall_case(fact_id, STATUS_NOW_FOUND, None, comment, field_name, value)
+    return _recall_case(
+        fact_id, STATUS_STILL_MISSING, None, comment, field_name, value,
+    )
+
+
+def _classify_recall(export: ReviewExport, replay, rec: dict,
+                     persons_by_key: dict) -> HarnessCase:
+    """Classify one live recall report (verdict ``missing``) against the
+    whole-graph replay.  The kind comes from the record's store-validated
+    ``recall_kind``; a record whose payload the real store API cannot
+    produce (only possible in a hand-edited sidecar) is malformed, never
+    guessed."""
+    recall_kind = rec.get("recall_kind")
+    if recall_kind == "person":
+        return _classify_recall_person(export, replay, rec)
+    if recall_kind == "fact":
+        return _classify_recall_fact(export, replay, rec, persons_by_key)
+    return _recall_case(
+        rec["fact_id"], STATUS_UNREPLAYABLE, REASON_MALFORMED_RECALL, rec.get("comment") or "",
+    )
+
+
+def _classify_warning(export: ReviewExport, replay, fact: FactEntry,
+                      rec: dict, edges_by_url: dict) -> HarnessCase:
+    """Classify one resolved verdict on an INV-03 warning against the
+    whole-graph replay.
+
+    The question, per judgment kind: does the current engine, replaying
+    the stored corpus, still make this judgment?
+
+    - ``still_rejected`` -- the replayed graph's judgment indexes carry
+      the matching judgment.  Conservative, reportable whenever
+      reproduced: a reproduced judgment was derived from readable stored
+      text, and ties across same-named split identities resolve this way
+      (the D039 precedent).
+    - ``rejection_lifted`` -- no matching judgment AND the structure the
+      judgment withheld now exists AND both honesty gates pass: the
+      judgment's cited document readable and whole (the url-citing
+      kinds only -- refusals and lifespan flags cite no url), and the
+      whole store untruncated and readable (``corpus_readability``
+      empty: graph state is corpus-global, so ANY unreadable document
+      can fabricate a lift -- MEM110).
+    - ``not-derived`` -- the candidate no longer arises on the stored
+      corpus: no matching judgment, no withheld structure.  On incorrect
+      verdicts this still counts still_wrong (the reviewer's missing
+      edge/flag persists, by a different cause); on correct verdicts it
+      counts correct -- NOT a regression.
+
+    Judgments whose note cannot be honestly answered never reach the
+    indexes: a partially-named owner (D-08) can never win a match, an
+    identity-layer note has no replay question yet, and an unrecognized
+    note format is never guessed.
+    """
+    verdict = rec["verdict"]
+    comment = rec.get("comment") or ""
+    entry = fact.entry
+    note = entry.get("text") or ""
+    document_url = entry.get("document_url")
+
+    owner = export.person_keys.get(fact.owner.get("id"))
+    if owner is None or not owner.is_matchable:
+        # D-08: a key missing either part matches nothing -- such a
+        # judgment can never win a replay match, so it is never claimed
+        # lifted (the honest answer, not a synonym for disagreement).
+        return HarnessCase(
+            fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+            REASON_PARTIAL_NAME, document_url, None, comment,
+        )
+    parsed = review_replay.parse_warning_note(note, export.variant_table)
+    if parsed is None:
+        # An unrecognized note format is never guessed into a judgment:
+        # the harness only answers the note formats it knows the engine
+        # produces.
+        return HarnessCase(
+            fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+            REASON_UNRECOGNIZED_NOTE, document_url, None, comment,
+        )
+    if parsed.kind == review_replay.KIND_IDENTITY_NOTE:
+        # The identity layer (split/merge/rejoin judgments) has no
+        # replay question defined yet -- deliberately open
+        # (docs/open_tasks.md finding 19).
+        return HarnessCase(
+            fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+            REASON_IDENTITY_NOTE, document_url, None, comment,
+        )
+
+    if parsed.kind == review_replay.KIND_PARENT_CHILD_REJECTION:
+        # The note's carrier is the child; the rejected edge was the
+        # ordered (parent -> child) pair on the judgment's cited
+        # document (the fixed family-sheet path).
+        parent_key = parsed.endpoints[0]
+        still = (parent_key, owner, parsed.url) in replay.sheet_rejections
+        structure = (parent_key, owner) in replay.parent_child_pairs
+        blocker = _replay_blocker(export.documents, parsed.url)
+    elif parsed.kind == review_replay.KIND_RELATIVE_REJECTION:
+        # The carrier is the relative; the withheld edge is of that
+        # type on the unordered pair (the note does not know which
+        # side build_relationship made the parent, and neither does
+        # the lift question need to: edge_types_by_pair is unordered).
+        pair = frozenset((owner, parsed.endpoints[0]))
+        still = (
+            parsed.rel_type, parsed.pattern, parsed.url, pair
+        ) in replay.relative_rejections
+        structure = parsed.rel_type in replay.edge_types_by_pair.get(pair, frozenset())
+        blocker = _replay_blocker(export.documents, parsed.url)
+    elif parsed.kind == review_replay.KIND_MARRIAGE_REFUSAL:
+        # The engine records the refusal on BOTH spouses, each naming
+        # the other; the refused marriage is the unordered pair.
+        pair = frozenset((owner, parsed.endpoints[0]))
+        still = pair in replay.marriage_refusals
+        structure = (
+            _sorted_person_key_pair(owner, parsed.endpoints[0])
+            in replay.recorded_marriages
+        )
+        blocker = None  # a refusal cites no url: no per-judgment gate
+    elif parsed.kind == review_replay.KIND_LIFESPAN_FLAG:
+        # The flag is the person's own "Sanity check:" note (any such
+        # note on the owner key is the same judgment: the reason is an
+        # opaque blob).  The withheld structure is the person existing
+        # unflagged; no replayed person at all is not a lift.
+        still = owner in replay.lifespan_flags
+        structure = owner in frozenset(replay.person_keys.values())
+        blocker = None  # a flag cites no url: no per-judgment gate
+    else:  # review_replay.KIND_VISIT_CONFLICT
+        # The conflict withheld the document's relatives from the
+        # subject; the structure is any relationship edge carried by
+        # that same evidence url touching the owner key.
+        still = (owner, parsed.url) in replay.visit_conflicts
+        structure = parsed.url is not None and any(
+            owner in pair for pair in edges_by_url.get(parsed.url, frozenset())
+        )
+        blocker = _replay_blocker(export.documents, parsed.url)
+
+    case_url = parsed.url or document_url
+    if still:
+        return HarnessCase(
+            fact.fact_id, verdict, STATUS_STILL_REJECTED, fact.kind, None, None,
+            None, case_url, None, comment,
+        )
+    if structure:
+        if blocker is not None:
+            return HarnessCase(
+                fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+                blocker, case_url, None, comment,
+            )
+        if replay.corpus_readability:
+            # Any unreadable store file (truncated or rotted) can have
+            # fabricated the graph state a lift claim would rest on:
+            # the claim is withheld, never guessed (MEM110).
+            return HarnessCase(
+                fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+                REASON_TRUNCATED, case_url, None, comment,
+            )
+        return HarnessCase(
+            fact.fact_id, verdict, STATUS_REJECTION_LIFTED, fact.kind, None, None,
+            None, case_url, None, comment,
+        )
+    return HarnessCase(
+        fact.fact_id, verdict, STATUS_NOT_DERIVED, fact.kind, None, None,
+        None, case_url, None, comment,
+    )
+
+
 def _classify_fact(export: ReviewExport, derived: DerivedIndex, fact: FactEntry,
                    rec: dict) -> HarnessCase:
     """Classify one resolved verdict against the replayed derivation."""
     verdict = rec["verdict"]
     comment = rec.get("comment") or ""
-    if fact.kind == "warning":
-        # A sanity/identity judgment, not an extraction fact: the
-        # per-document replay (D039) has no whole-graph state to re-run
-        # sanity against, so no replay can honestly answer -- never
-        # guessed, the reason says what it is.
-        entry = fact.entry
-        return HarnessCase(
-            fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
-            REASON_SANITY, entry.get("document_url"), None, comment,
-        )
     if fact.kind == "person":
         field_name = fact.entry.get("field")
         value = fact.entry.get("value")
@@ -677,18 +1148,31 @@ def _classify_fact(export: ReviewExport, derived: DerivedIndex, fact: FactEntry,
     )
 
 
-def classify(export: ReviewExport, derived: DerivedIndex,
-             verdicts: dict[str, dict]) -> list[HarnessCase]:
-    """Classify every resolved verdict against the replayed derivation.
+def classify(export: ReviewExport, derived, verdicts: dict[str, dict],
+             replay=None) -> list[HarnessCase]:
+    """Classify every resolved record against the replays.
 
     Iterates ``review_verdicts.VerdictStore.for_index(...).resolved()``
-    output (cleared tombstones already dropped).  The fact kind comes
-    from the index, never from the verdict record's free-form
-    ``fact_kind`` (S03 known limitation 2).  A verdict for a fact id the
-    export lacks is real sidecar drift (the store's ``record`` does not
-    validate against the index) and is reported ``unknown-fact``.
-    """
+    plus ``.recalls()`` output (cleared tombstones already dropped).
+    The fact kind comes from the index, never from the verdict record's
+    free-form ``fact_kind`` (S03 known limitation 2).  A verdict for a
+    fact id the export lacks is real sidecar drift (the store's
+    ``record`` does not validate against the index) and is reported
+    ``unknown-fact``.  A recall report (verdict ``missing``) routes to
+    the recall classification BEFORE the export.facts_by_id lookup: a
+    recall id is a content digest the export's fact ids can never equal,
+    so the unknown-fact branch must never swallow it.
+
+    ``derived`` (the extraction-level derivation index) is required by
+    fact-kind verdicts, ``replay`` (the whole-graph replay) by warning-
+    kind verdicts AND recall reports; run_harness builds each only when
+    records of its kind exist, so through run_harness a warning case or
+    a recall case is never reached with no replay built and a fact case
+    never with no derivation index.  A direct caller violating that
+    contract is refused loudly rather than misreported."""
     cases: list[HarnessCase] = []
+    edges_by_url = _warning_edges_by_url(replay) if replay is not None else None
+    persons_by_key = _replay_persons_by_key(replay) if replay is not None else None
     for fact_id, rec in sorted(verdicts.items()):
         verdict = rec.get("verdict")
         if verdict not in _CLASSIFIABLE_VERDICTS:
@@ -701,16 +1185,59 @@ def classify(export: ReviewExport, derived: DerivedIndex,
                 file=sys.stderr,
             )
             continue
+        if verdict == "missing":
+            # A recall report: never an export fact id (the store's
+            # record_recall_* methods digest the id, and "missing" is
+            # deliberately outside ALLOWED_VERDICTS) -- route BEFORE the
+            # facts_by_id lookup so unknown-fact cannot swallow it.
+            if replay is None:
+                raise ValueError(
+                    f"{export.index_path}: recall report {fact_id} reached with no "
+                    "whole-graph replay built -- run_harness builds one whenever "
+                    "recall reports exist (direct callers must pass replay)"
+                )
+            cases.append(_classify_recall(export, replay, rec, persons_by_key))
+            continue
         fact = export.facts_by_id.get(fact_id)
         if fact is None:
             cases.append(HarnessCase(fact_id, verdict or "", STATUS_UNKNOWN_FACT))
             continue
-        cases.append(_classify_fact(export, derived, fact, rec))
+        if fact.kind == "warning":
+            if replay is None:
+                raise ValueError(
+                    f"{export.index_path}: warning verdict {fact_id} reached with no "
+                    "whole-graph replay built -- run_harness builds one whenever "
+                    "warning-kind verdicts exist (direct callers must pass replay)"
+                )
+            cases.append(_classify_warning(export, replay, fact, rec, edges_by_url))
+        else:
+            if derived is None:
+                raise ValueError(
+                    f"{export.index_path}: fact verdict {fact_id} reached with no "
+                    "derivation index built -- run_harness builds one whenever "
+                    "fact-kind verdicts exist (direct callers must pass derived)"
+                )
+            cases.append(_classify_fact(export, derived, fact, rec))
     cases.sort(key=lambda case: case.fact_id)
     return cases
 
 
 def _count_cases(cases: list[HarnessCase]) -> dict[str, int]:
+    """The report's counts.  Fact and warning verdicts are counted
+    together (REPORT_SCHEMA_VERSION 2): the reviewer's question -- is
+    the engine still wrong, fixed, or regressing -- is one question per
+    verdict, whichever replay answered it.  incorrect + still_rejected
+    and incorrect + not-derived are still_wrong (the reviewer's missing
+    edge/flag persists); incorrect + rejection_lifted is fixed; correct
+    + rejection_lifted is a regression; a correct still_rejected or a
+    correct not-derived is correct (the approved judgment persists /
+    nothing disapproved entered the graph).
+
+    REPORT_SCHEMA_VERSION 3 adds the recall counts (M004/S04, the
+    MEM131 pattern extended): ``missing`` totals every live recall
+    report, ``still_missing``/``now_found`` are its outcome subsets,
+    and an unreplayable recall case folds into the existing shared
+    ``unreplayable`` bucket beside polarity verdicts' own."""
     counts = {
         "incorrect": 0,
         "still_wrong": 0,
@@ -719,21 +1246,37 @@ def _count_cases(cases: list[HarnessCase]) -> dict[str, int]:
         "correct": 0,
         "regressions": 0,
         "unknown": 0,
+        "missing": 0,
+        "still_missing": 0,
+        "now_found": 0,
     }
     for case in cases:
         if case.status == STATUS_UNKNOWN_FACT:
             counts["unknown"] += 1
+        elif case.verdict == "missing":
+            counts["missing"] += 1
+            if case.status == STATUS_STILL_MISSING:
+                counts["still_missing"] += 1
+            elif case.status == STATUS_NOW_FOUND:
+                counts["now_found"] += 1
+            elif case.status == STATUS_UNREPLAYABLE:
+                counts["unreplayable"] += 1
         elif case.verdict == "incorrect":
             counts["incorrect"] += 1
-            if case.status == STATUS_STILL_DERIVED:
+            if case.status in (STATUS_STILL_DERIVED, STATUS_STILL_REJECTED,
+                               STATUS_NOT_DERIVED):
                 counts["still_wrong"] += 1
             elif case.status == STATUS_FIXED:
+                counts["fixed"] += 1
+            elif case.status == STATUS_REJECTION_LIFTED:
                 counts["fixed"] += 1
             elif case.status == STATUS_UNREPLAYABLE:
                 counts["unreplayable"] += 1
         else:
             counts["correct"] += 1
             if case.status == STATUS_NO_LONGER_DERIVED:
+                counts["regressions"] += 1
+            elif case.status == STATUS_REJECTION_LIFTED:
                 counts["regressions"] += 1
             elif case.status == STATUS_UNREPLAYABLE:
                 counts["unreplayable"] += 1
@@ -746,12 +1289,25 @@ def _count_cases(cases: list[HarnessCase]) -> dict[str, int]:
 
 
 def run_harness(index_path: Path | str) -> HarnessReport:
-    """Load the export, replay the current engine's derivations, and
-    classify every resolved verdict.  Reads only; writes nothing."""
+    """Load the export, replay the current engine (extraction derivations
+    for fact verdicts, the whole-graph rebuild for warning verdicts and
+    recall reports), and classify every resolved record.  Reads only;
+    writes nothing.
+
+    Each replay index is built lazily and only when records of its kind
+    exist (cost discipline): a fact-only corpus never builds the whole-
+    graph replay, a warning-only or recall-only corpus never builds the
+    derivation index (a recall report's id is a content digest the
+    export's fact ids can never equal, so recall records need the replay
+    and only the replay).  A warning or recall case reached with no
+    replay is unreachable by construction -- classify() refuses the
+    impossible loudly if a direct caller ever violates the contract."""
     export = load_review_export(index_path)
-    verdicts = review_verdicts.VerdictStore.for_index(export.index_path).resolved()
+    store = review_verdicts.VerdictStore.for_index(export.index_path)
+    records = dict(store.resolved())
+    records.update(store.recalls())
     classifiable: dict[str, dict] = {}
-    for fact_id, rec in verdicts.items():
+    for fact_id, rec in records.items():
         if rec.get("verdict") in _CLASSIFIABLE_VERDICTS:
             classifiable[fact_id] = rec
         else:
@@ -764,20 +1320,39 @@ def run_harness(index_path: Path | str) -> HarnessReport:
             )
     cases: list[HarnessCase] = []
     if classifiable:
-        derived = replay_derivations(export)
-        cases = classify(export, derived, classifiable)
+        # Partition the resolvable records by index fact kind (unknown
+        # fact ids need neither index; recall reports need only the
+        # whole-graph replay -- their id is never an export fact id).  A
+        # fact-only corpus runs at today's speed: no whole-graph replay
+        # is built for it.
+        needs_derived = needs_replay = False
+        for fact_id, rec in classifiable.items():
+            if rec.get("verdict") == "missing":
+                needs_replay = True
+                continue
+            fact = export.facts_by_id.get(fact_id)
+            if fact is None:
+                continue
+            if fact.kind == "warning":
+                needs_replay = True
+            else:
+                needs_derived = True
+        derived = replay_derivations(export) if needs_derived else None
+        replay = review_replay.replay_graph(export) if needs_replay else None
+        cases = classify(export, derived, classifiable, replay)
     return HarnessReport(counts=_count_cases(cases), cases=cases)
 
 
 def _case_line(case: HarnessCase) -> str:
     if case.status == STATUS_UNKNOWN_FACT:
         return f"{case.fact_id} -> unknown-fact (verdict for a fact this export lacks)"
-    parts = [
-        case.fact_id,
-        f"[{case.kind}]",
-        f"{case.field}={case.value}",
-        f"-> {case.status}",
-    ]
+    parts = [case.fact_id, f"[{case.kind}]"]
+    if case.field is not None or case.value is not None:
+        # A warning verdict carries no field/value (its status and
+        # reason carry the answer), and a relationship fact has no
+        # field/value either: the placeholder would read "None=None".
+        parts.append(f"{case.field}={case.value}")
+    parts.append(f"-> {case.status}")
     if case.reason:
         parts.append(f"({case.reason})")
     if case.document_url:
@@ -790,17 +1365,23 @@ def _case_line(case: HarnessCase) -> str:
 
 
 def format_report(report: HarnessReport) -> str:
-    """The human report: one counts summary line first, then one line per
-    case (fact id, kind, field=value, status, cited document, and the
-    reviewer's comment where there is one).  Fact ids carry no names, so
-    the whole report is INV-05-safe console output."""
+    """The human report: one counts summary line first (the counts
+    include warning verdicts and recall reports, both classified by the
+    whole-graph replay -- stated on the line, so a v2-era reader cannot
+    mistake the semantics), then one line per case (record id, kind,
+    field=value, status, cited document, and the reviewer's comment
+    where there is one).  Record ids carry no names, so the whole report
+    is INV-05-safe console output."""
     counts = report.counts
     summary = (
         f"review harness: {counts['incorrect']} incorrect verdict(s): "
         f"{counts['still_wrong']} still-wrong, {counts['fixed']} fixed, "
         f"{counts['unreplayable']} unreplayable; "
         f"{counts['correct']} correct verdict(s): {counts['regressions']} no-longer-derived; "
-        f"{counts['unknown']} unknown fact id(s)"
+        f"{counts['unknown']} unknown fact id(s); "
+        f"{counts['missing']} recall report(s): {counts['still_missing']} still-missing, "
+        f"{counts['now_found']} now-found "
+        "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
     lines = [summary]
     lines.extend(_case_line(case) for case in report.cases)
@@ -808,10 +1389,15 @@ def format_report(report: HarnessReport) -> str:
 
 
 def format_json(report: HarnessReport) -> str:
-    """A schema_version 1 machine-readable report -- WITHOUT comments
+    """A schema_version 3 machine-readable report -- WITHOUT comments
     (the human report is where a reviewer's free text belongs; the JSON
     is for scripted before/after measurement and must stay name-free and
-    comment-free)."""
+    comment-free).  Version 3 bumps the machine-readable meaning: the
+    recall statuses (still_missing / now_found) joined the vocabulary
+    and the counts gained the recall total with its subsets.  Recall
+    cases keep kind="recall" with the fact kind's field/value (a claimed
+    vital value, never a name -- recall ids are content digests) and
+    verdict="missing"; status and reason carry the answer."""
     payload = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "counts": dict(report.counts),
@@ -863,7 +1449,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--json", action="store_true",
-        help="Print a schema_version-1 JSON report instead of the human report "
+        help="Print a schema_version-3 JSON report instead of the human report "
              "(machine-readable before/after measurement; comment-free)",
     )
 

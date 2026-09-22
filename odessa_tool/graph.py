@@ -10,6 +10,7 @@ all data" deliverable, distinct from the (confidence-gated) GEDCOM file.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import deque
 
@@ -42,12 +43,46 @@ CONFLICTING_YEAR_GAP_THRESHOLD = 18
 
 _YEAR_RE = re.compile(r"(\d{3,4})")
 
+logger = logging.getLogger(__name__)
+
 
 def _extract_year(text: str | None) -> int | None:
     if not text:
         return None
     m = _YEAR_RE.search(text)
     return int(m.group(1)) if m else None
+
+
+def _canonical_identity_suffix(value: str | None) -> str | None:
+    """The identity index's one canonical form for an identity suffix.
+
+    Suffixes reach get_or_create_person from several producers -- a raw
+    birth-year string from extraction's same-sheet collision handling,
+    the raw birth_year or birth_place resolve_identity_suffix falls back
+    to, the "distinct-from-Pn" fallback -- which can state the same
+    person's disambiguating data at different shapes: a full date vs the
+    bare year, a noisy year, a place with case/punctuation noise.
+    Indexing the raw string would mint one Person per stated shape for
+    one real person.
+
+    The comparison vocabulary is the machinery's own, not a new
+    primitive: a year is compared through _extract_year (which reads one
+    3-4 digit run out of any date text -- the same extraction the
+    conflict checks use), and a place through normalize_place (which
+    folds case/punctuation noise and the curated place groups). The
+    suffix simply joins them: the stated year when the value contains
+    one, the normalized place otherwise, so two mentions of the same
+    person hash to the same index key no matter which shape their facts
+    arrived in. No edit distance, ever (INV-02): canonicalization only
+    ever merges suffixes whose underlying birth data was already equal
+    under exactly these comparisons, and it is idempotent --
+    canonicalizing twice yields the same string."""
+    if value is None:
+        return None
+    year = _extract_year(value)
+    if year is not None:
+        return str(year)
+    return normalize_place(value)
 
 
 _CONFLICT_FIELD_LABELS = {
@@ -94,6 +129,52 @@ def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
         f"Possible distinct person merged: conflicting {label} {existing!r} vs {new!r} "
         "-- likely two different same-named people."
     )
+
+
+def _fact_positively_agrees_with_variant(
+    variant: Person, birth_year: str | None, birth_place: str | None,
+) -> bool:
+    """Does a fact's stated birth data positively agree with what this
+    split-off variant of the same (given, surname) has recorded, judged
+    by exactly the comparisons _describe_conflict uses?
+
+    Two conditions, both from the machinery's own vocabulary (no new
+    comparison, no edit distance, INV-02):
+
+    - every pair of values the fact and the variant BOTH state must be
+      conflict-free (a stated year pair within
+      CONFLICTING_YEAR_GAP_THRESHOLD, a stated place pair
+      normalize_place-equal) -- a stated pair that conflicts is a
+      disagreement, not an agreement, and disqualifies the rejoin;
+    - at least one stated pair must be EQUAL under the machinery's own
+      comparison (the same extracted year, or the same normalized
+      place), because the within-threshold tolerance alone cannot be
+      the rejoin signal: two genuinely different same-named people born
+      a few years apart sit inside that same tolerance too, and
+      rejoining on tolerance alone would merge them -- exactly the
+      over-merge
+      test_identity_split_rejoin.test_multiple_agreeing_variants_stay_conservative
+      pins. Equality is what distinguishes a repeat mention of the same
+      person (a noisy year beside an unchanged place, or a fuller date
+      carrying the same year) from a second person who merely falls
+      inside the noise margin. A fact and a variant that share no
+      stated pair never rejoin either: the rejoin is always backed by a
+      real comparison between two stated values, never by missing data."""
+    stated = False
+    equal_pair = False
+    for field_name, new_value, existing_value in (
+        ("birth_year", birth_year, variant.birth_year),
+        ("birth_place", birth_place, variant.birth_place),
+    ):
+        if new_value and existing_value:
+            if _describe_conflict(field_name, existing_value, new_value):
+                return False
+            stated = True
+            if field_name in ("birth_year", "death_year"):
+                equal_pair = equal_pair or _extract_year(existing_value) == _extract_year(new_value)
+            else:
+                equal_pair = equal_pair or normalize_place(existing_value) == normalize_place(new_value)
+    return stated and equal_pair
 
 # Fields holding a date, where two values can differ in *precision*
 # ("1902" vs "20 Oct 1902") rather than in substance.
@@ -272,9 +353,15 @@ class PersonGraph:
         # identity_suffix (typically a birth year) is folded into the
         # dedup key only when the caller explicitly supplies one -- e.g.
         # a child named after their own parent/grandparent within one
-        # family sheet -- to keep the two apart. It never appears in any
-        # displayed/exported name, only here as an index disambiguator.
-        index_key = (key.given, key.surname, identity_suffix)
+        # family sheet, or a split-off repeat mention -- to keep the two
+        # apart. It never appears in any displayed/exported name, only
+        # here as an index disambiguator. The suffix is canonicalized
+        # first (_canonical_identity_suffix): suffixes arrive from
+        # several producers stating the same person's disambiguating
+        # birth data at different shapes (a full date vs the bare year,
+        # a place with punctuation noise), and indexing the raw string
+        # would mint one Person per stated shape for one real person.
+        index_key = (key.given, key.surname, _canonical_identity_suffix(identity_suffix))
 
         # D-08 / INV-02: a key missing either name part is non-matchable.
         # Never read from or write to _identity_index for such a key; two
@@ -315,19 +402,49 @@ class PersonGraph:
         """Would merging a fact with this birth_year/birth_place into the
         *existing* default (unsuffixed) person under (given, surname)
         create the same kind of conflict merge_person_attrs would flag
-        with a note? If so, return an identity_suffix (birth_year,
-        falling back to birth_place) for the caller to pass to
-        get_or_create_person instead -- routing this fact, and any
-        relationship built from the same document, to a distinct Person
+        with a note? If so, return an identity suffix for the caller to
+        pass to get_or_create_person instead -- routing this fact, and
+        any relationship built from the same document, to a distinct Person
         rather than silently blending two different same-named people
         across unrelated source documents (a note alone doesn't stop
         their families' relationships from merging into one node).
 
-        Only ever compared against the *default* identity -- not other
-        already-split-off variants -- since get_or_create_person's own
-        index lookup already reunites repeat mentions of the same
-        distinct person once their suffix (e.g. matching birth year)
-        is computed the same way again."""
+        The returned suffix is always canonical
+        (_canonical_identity_suffix), so repeat mentions of the same
+        split-off person hash to the same index key however their birth
+        data happens to be stated -- the full date "22 Sep 1899" and the
+        bare year "1899", or a place stated with case/punctuation noise,
+        are one split identity, not one node per stated shape.
+
+        Before minting a Woltbrook-new suffix on the conflict path, the
+        split-off variants already recorded under this (given, surname)
+        are consulted with the machinery's own predicates
+        (_fact_positively_agrees_with_variant -- no new comparison, no
+        edit distance, INV-02): a variant positively agrees when every
+        stated pair is conflict-free and at least one stated pair is
+        EQUAL under the machinery's own comparison (same extracted year,
+        or same normalized place) -- the within-threshold tolerance
+        alone never routes a rejoin, because a genuinely different
+        second person sits inside it too. Exactly one variant
+        positively agreeing with the fact's stated data means this fact
+        is a repeat mention of that same person: it rejoins that
+        variant's identity (logged at INFO as [identity-rejoined])
+        instead of minting a fragment node. With zero, or two or more,
+        agreeing variants the engine keeps minting a new identity -- a
+        conservative duplicate a human merges in Gramps is the lesser
+        evil (INV-02's own rationale); a silent pick between two real
+        people is not. The same consultation runs when no default
+        identity exists at all (extraction's same-sheet collision
+        suffixes can leave a name with split-off variants only): exactly
+        one agreeing variant rejoins it -- otherwise the fact would
+        mint a fresh competing default node for a person who already
+        exists -- and anything else keeps the current behaviour. When
+        the default identity exists and the fact does NOT conflict with
+        it, no variant consultation happens at all: the fact routes to
+        the default identity exactly as before, because without a
+        conflict there is no signal that it belongs to anyone else
+        (this residual stays conservative and is deliberately recorded
+        as open work in docs/open_tasks.md)."""
         if not birth_year and not birth_place:
             return None
         given = normalize_display_casing(given)
@@ -335,15 +452,74 @@ class PersonGraph:
         key = person_identity_key(given, surname, variant_table)
         existing_id = self._identity_index.get((key.given, key.surname, None))
         if existing_id is None:
+            # No default identity under this name -- e.g. a name that
+            # only ever appeared inside a same-sheet collision, which
+            # carries its own suffix. Without a default to conflict
+            # against, exactly one positively agreeing variant is the
+            # only thing that stops this fact minting a fresh competing
+            # default node for a person who already exists. (This is a
+            # split decision, so scanning the identity index here is
+            # acceptable -- see the comment on _split_off_variants.)
+            agreeing = [
+                (suffix, person)
+                for suffix, person in self._split_off_variants(key.given, key.surname)
+                if _fact_positively_agrees_with_variant(person, birth_year, birth_place)
+            ]
+            if len(agreeing) == 1:
+                return self._log_identity_rejoined(agreeing[0])
             return None
         existing = self._people[existing_id]
-        for field_name, new_value, existing_value in (
-            ("birth_year", birth_year, existing.birth_year),
-            ("birth_place", birth_place, existing.birth_place),
-        ):
-            if new_value and existing_value and _describe_conflict(field_name, existing_value, new_value):
-                return birth_year or birth_place
-        return None
+        conflicts_with_default = any(
+            new_value and existing_value
+            and _describe_conflict(field_name, existing_value, new_value)
+            for field_name, new_value, existing_value in (
+                ("birth_year", birth_year, existing.birth_year),
+                ("birth_place", birth_place, existing.birth_place),
+            )
+        )
+        if not conflicts_with_default:
+            # The fact belongs to the default identity exactly as before.
+            # Deliberately no variant preference here: without a conflict
+            # there is no signal this fact is anything but the default
+            # person (see tests/test_identity_split_rejoin.py's guards).
+            # This is the hot path (an ordinary repeat mention), so it
+            # must not pay for the variant scan below.
+            return None
+        # Split-off variants under this name. Scanning the identity index
+        # is acceptable here: this only runs once a conflict against the
+        # default made a split decision necessary -- the ordinary dedup
+        # path never reaches it.
+        agreeing = [
+            (suffix, person)
+            for suffix, person in self._split_off_variants(key.given, key.surname)
+            if _fact_positively_agrees_with_variant(person, birth_year, birth_place)
+        ]
+        if len(agreeing) == 1:
+            return self._log_identity_rejoined(agreeing[0])
+        return _canonical_identity_suffix(birth_year or birth_place)
+
+    def _split_off_variants(self, given_key: str, surname_key: str) -> list[tuple[str, Person]]:
+        """The (canonical suffix, person) pairs of every split-off identity
+        already recorded under this canonical (given, surname) -- a scan
+        of the identity index, acceptable because only a split decision
+        (a conflict with the default, or no default at all) consults it."""
+        return [
+            (suffix, self._people[person_id])
+            for (v_given, v_surname, suffix), person_id in self._identity_index.items()
+            if v_given == given_key and v_surname == surname_key and suffix is not None
+        ]
+
+    def _log_identity_rejoined(self, agreed: tuple[str, Person]) -> str:
+        """Emit the [identity-rejoined] INFO line and return the agreed
+        variant's canonical suffix (already the index's stored form), so
+        both rejoin paths share one log format."""
+        suffix, person = agreed
+        logger.info(
+            "[identity-rejoined] %s (split-off identity suffix %r): repeat birth fact "
+            "rejoins the existing person instead of minting a new identity",
+            person.display_name(), suffix,
+        )
+        return suffix
 
     def resolve_child_identity_suffix_for_parent_conflict(
         self, given: str, surname: str, variant_table: VariantTable,
