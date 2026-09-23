@@ -1039,6 +1039,10 @@ fact ids below are export-local and deterministic for the same input):
   `test_place_groups_match_the_reviewed_list` pins both); both splits
   dissolve via canonicalization.  (A month-level day disagreement in
   one of the pairs stays one person per finding 13's rule.)
+  Operator extension (D054, M006/S02): the pair generalizes to a
+  systematic rule -- every curated place ending in "tal" gains its
+  explicit "tahl" variant (25 groups today), recorded by the sweep
+  task M006/S02/T01 with a guard test pinning the rule.
 
 - **Class 3 -- day/year-level disagreement keeps the first-read value
   even when the majority of citations disagrees (3 facts).**  A birth
