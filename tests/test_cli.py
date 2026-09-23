@@ -74,6 +74,66 @@ def test_categories_reach_the_crawl_config(tmp_path, monkeypatch):
     assert captured["config"].categories == ["Bessarabian Collection", "Cemetery Records"]
 
 
+# ---------------------------------------------------------------------------
+# --strategy wiring (M005 S02 T03): direct-first is the default, bfs is
+# selectable, the value reaches CrawlConfig.search_strategy, and an invalid
+# value is rejected before the crawl starts.
+# ---------------------------------------------------------------------------
+
+
+def test_strategy_defaults_to_direct_first():
+    assert _parse().strategy == "direct-first"
+
+
+def test_strategy_bfs_parses():
+    assert _parse("--strategy", "bfs").strategy == "bfs"
+
+
+def test_strategy_invalid_value_exits_2(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        _parse("--strategy", "random-order")
+    assert excinfo.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_strategy_reaches_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--strategy", "bfs", "--output-dir", str(tmp_path), "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].search_strategy == "bfs"
+
+
+def test_strategy_direct_first_reaches_crawl_config_as_default(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--output-dir", str(tmp_path), "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].search_strategy == "direct-first"
+
+
 def test_tui_is_off_by_default():
     assert _parse().tui is False
 

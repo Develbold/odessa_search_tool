@@ -273,6 +273,101 @@ def test_tui_handler_redraws_on_every_record():
 # -- refusing to run half-configured -----------------------------------
 
 
+# -- queue_by_tier and tier line ------------------------------------------
+
+
+def test_queue_by_tier_returns_empty_for_plain_deque():
+    """Plain deque (pre-SearchQueue) must not raise; fallback is empty list."""
+    state = _state()  # queue is a plain deque
+    assert state.queue_by_tier() == []
+
+
+def test_queue_by_tier_returns_empty_when_queue_is_none():
+    state = _state(queue=None)
+    assert state.queue_by_tier() == []
+
+
+def test_queue_by_tier_classifies_pending_entries():
+    from odessa_tool.models import Relationship
+    from odessa_tool.search_order import SearchQueue
+
+    graph = PersonGraph()
+    root = graph.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
+    parent = graph.get_or_create_person("Johann", "Steinmark", VARIANTS, 0)
+    graph.add_relationship(Relationship("parent-child", parent.id, root.id, 0.9, _evidence()))
+    graph.set_generation_root(root.id)
+
+    # Build name->id map using the known person objects (given_names is a set).
+    name_map = {("Lydia", "Steinmark"): root.id, ("Johann", "Steinmark"): parent.id}
+
+    def resolve(g: str, s: str) -> str | None:
+        return name_map.get((g, s))
+
+    sq = SearchQueue(graph, strategy="direct-first", resolve=resolve)
+    sq.append(("Johann", "Steinmark", 1))   # ancestor
+    sq.append(("Unknown", "Person", 2))     # unconnected
+
+    state = CrawlState(
+        graph=graph,
+        root_id=root.id,
+        queue=sq,
+        visited=set(),
+        variant_table=VARIANTS,
+    )
+
+    by_tier = state.queue_by_tier()
+    assert ("ancestor", 1) in by_tier
+    assert ("unconnected", 1) in by_tier
+    # ancestor comes before unconnected (TIER_ORDER: self/ancestor/descendant/collateral/unconnected)
+    tiers = [t for t, _ in by_tier]
+    assert tiers.index("ancestor") < tiers.index("unconnected")
+
+
+def test_render_shows_per_tier_breakdown_when_search_queue_used():
+    from odessa_tool.models import Relationship
+    from odessa_tool.search_order import SearchQueue
+
+    graph = PersonGraph()
+    root = graph.get_or_create_person("Lydia", "Steinmark", VARIANTS, 0)
+    parent = graph.get_or_create_person("Johann", "Steinmark", VARIANTS, 0)
+    graph.add_relationship(Relationship("parent-child", parent.id, root.id, 0.9, _evidence()))
+    graph.set_generation_root(root.id)
+
+    name_map = {("Lydia", "Steinmark"): root.id, ("Johann", "Steinmark"): parent.id}
+
+    sq = SearchQueue(graph, strategy="direct-first", resolve=lambda g, s: name_map.get((g, s)))
+    sq.append(("Johann", "Steinmark", 1))
+
+    state = CrawlState(
+        root_name="Lydia Steinmark",
+        max_tree_search_depth=5,
+        max_generations=5,
+        variant_table=VARIANTS,
+        graph=graph,
+        root_id=root.id,
+        queue=sq,
+        visited=set(),
+    )
+
+    out = render(state)
+    assert "ancestor" in out
+    assert "waiting" in out
+
+
+def test_render_queue_with_plain_deque_still_shows_depth_line():
+    """Existing depth breakdown must still appear when queue is a plain deque."""
+    out = render(_state(
+        queue=deque([("Johannes", "Steinmark", 3), ("Rosina", "Ehrenhold", 4)]),
+        visited=set(),
+    ))
+    assert "2 waiting" in out
+    assert "1 at depth 3" in out
+    assert "1 at depth 4" in out
+
+
+# -- refusing to run half-configured -----------------------------------
+
+
 def test_tui_display_refuses_to_start_without_rich(monkeypatch):
     # --tui is an explicit request. Degrading to plain logging buries the
     # reason under the crawl's own output and leaves a long run without

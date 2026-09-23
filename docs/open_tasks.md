@@ -1078,3 +1078,76 @@ whole-store readability gate withholds every lift claim while any
 store file is truncated -- 126 stored, 0 truncated.  The finding-16
 standing mitigation (1500000) remains for ordinary reviewed sessions;
 whole-document storage is the replay-measurement shape.
+
+## 22. Search-order acceptance proof is offline/cache-only; the live warm-cache head-to-head is an operator step, and tier ordering still has no persisted metric (M005/S03 T03)
+
+**Found during M005/S03.**  The slice's acceptance proof for
+`search_strategy` shipped as `scripts/compare_search_order.py`, a dev
+harness in the `scripts/measure_*_cost.py` precedent (offline,
+synthetic by default, printed comparison table).  It runs the real
+`crawl.run_crawl` under one identical budget twice -- `--strategy
+direct-first` then `--strategy bfs` -- and prints per strategy the
+searched sequence in order with each person's tier (read from the
+per-pop `[depth N] Searching for <name> (tier: ...)` log lines, not
+re-derived from the graph), the counts per tier, the requests spent,
+and the set of ancestors reached, then a verdict block.  Two modes,
+both network-free by construction:
+
+- `--mode synthetic` (default) stubs `crawl.discover_form`,
+  `crawl.search_all_categories` and `crawl.fetch_document` exactly the
+  way `tests/test_crawl_direct_first.py` does, over a fixed fixture
+  family (root + parents + grandparents on the direct line, three
+  siblings as collateral), sized so a handful of person-searches lets
+  bfs exhaust the budget laterally while direct-first reaches the
+  grandparents.  Exits non-zero unless direct-first reached strictly
+  more ancestors than bfs under the same budget, so the script doubles
+  as a regression check.
+- `--mode cache --cache-dir <dir>` replays against a real warm
+  `.odessa_cache` through a cache-only session subclass (the underlying
+  `requests.Session` is replaced by a sentinel that raises on any use,
+  and a cache miss returns an empty 404-like response instead of
+  touching the network -- the script prints cache hits/misses and
+  cannot fall back live).  It exits 2 with an explanatory message if
+  the search form is not already cached.  Cache mode reports only and
+  always exits 0: a real cache's shape is not controllable, so it is
+  not asserted against.
+
+**What is still owed.**
+
+- *(operator step, owner: Hans)*  The genuinely live warm-cache run
+  against odessa3.org was not executed by this task -- the engine-side
+  proof is offline/cache-only by design, and no real personal-data
+  output may enter tracked files (INV-05).  The operator step, both
+  commands against the same shared warm `.odessa_cache` (the second
+  replay's already-cached responses for free, `delay=0` equivalent
+  comes from cache reads): pick a subject from `docs/test_subjects.md`
+  and run
+
+  ```bash
+  odessa-tool --given <G> --surname <S> --contact you@example.com \
+    --strategy direct-first --max-requests 40 --max-tree-search-depth 2 \
+    --categories "<one category>" --yes
+  odessa-tool --given <G> --surname <S> --contact you@example.com \
+    --strategy bfs --max-requests 40 --max-tree-search-depth 2 \
+    --categories "<one category>" --yes
+  ```
+
+  then compare the two runs' `[depth N] Searching for <name> (tier:
+  ...)` log lines: under the same budget, direct-first should reach the
+  direct line's ancestors while bfs spends its budget laterally
+  (collateral/spouse siblings); note the ancestors reached, the
+  requests each strategy spent, and whether the budget cut either run
+  off mid-person (INV-04's soft budget allows that).  A cheap smoke
+  check without a live request after the two runs exist:
+  `python scripts/compare_search_order.py --mode cache --cache-dir
+  .odessa_cache --given <G> --surname <S>` (exits 2 if the search form
+  is not yet in that cache).
+
+- *(S02's recorded monitoring gap, still open after this slice)*  Tier
+  ordering is observable only in the log stream and the TUI Queue row:
+  nothing persists a per-run metric, and no post-run tier summary is
+  printed or written.  Until something does, the only way to produce
+  the numbers this section's operator step asks for is to read logs by
+  hand or run `compare_search_order.py --mode cache` as a one-off.
+  A future slice could persist a tier histogram next to the sanity
+  summary (the graph already carries every person's tier).

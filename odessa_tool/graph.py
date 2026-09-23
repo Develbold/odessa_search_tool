@@ -13,10 +13,13 @@ from __future__ import annotations
 import logging
 import re
 from collections import deque
+from typing import Literal
 
 import networkx as nx
 
 from .models import Evidence, FactSource, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
+
+Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
 from .normalization import (
     VariantTable,
     normalize_display_casing,
@@ -330,6 +333,7 @@ class PersonGraph:
         # "no relationship path back to the subject" -- an unrelated
         # same-named person, not generation 0.
         self._generation: dict[str, int] = {}
+        self._generation_root: str | None = None
         self._next_id = 1
 
     def _new_id(self) -> str:
@@ -744,6 +748,7 @@ class PersonGraph:
         """Anchor generation counting on the crawl subject, who is
         generation 0 by definition. Everyone else is placed relative to
         them as relationship edges arrive."""
+        self._generation_root = person_id
         self._assign_generation(person_id, 0)
 
     def generation(self, person_id: str) -> int | None:
@@ -803,6 +808,42 @@ class PersonGraph:
         like everyone else."""
         generation = self._generation.get(person_id)
         return generation is None or generation <= max_generations
+
+    def lineage(self, person_id: str) -> Lineage:
+        """Classify ``person_id`` relative to the crawl root using
+        parent-child reachability only.
+
+        Spouse and sibling edges never confer ancestry: a sibling of the
+        root is ``"collateral"``, not ``"ancestor"``, regardless of any
+        generation label. The generation number is deliberately not
+        consulted because it conflates an uncle (generation +1, same as a
+        parent) with a direct ancestor.
+
+        ``"unconnected"`` is an honest "no known parent-child path yet" --
+        a normal state during an incomplete crawl. S02 must keep this
+        distinct from ``"collateral"``: ``"unconnected"`` means *no
+        parent-child edge at all*, while ``"collateral"`` means *reachable
+        via a shared ancestor or lateral edge, but not on the direct
+        line*."""
+        root = self._generation_root
+        if root is None:
+            return "unconnected"
+        if person_id == root:
+            return "self"
+        # Check direct-line ancestry on the parent-child-only graph.
+        pcg = self._parent_child_graph
+        if pcg.has_node(person_id) and pcg.has_node(root):
+            if nx.has_path(pcg, person_id, root):
+                return "ancestor"
+            if nx.has_path(pcg, root, person_id):
+                return "descendant"
+        # Person is neither ancestor nor descendant. Distinguish "connected
+        # to the tree via lateral edges" (collateral) from "no edge to the
+        # tree at all" (unconnected) using the full relationship graph.
+        undirected = self.g.to_undirected()
+        if undirected.has_node(person_id) and undirected.has_node(root) and nx.has_path(undirected, person_id, root):
+            return "collateral"
+        return "unconnected"
 
     def relation_types_between(self, person_a_id: str, person_b_id: str) -> set[str]:
         """Every relationship type already recorded between these two

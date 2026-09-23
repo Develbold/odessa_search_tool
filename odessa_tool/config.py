@@ -74,6 +74,13 @@ class CrawlConfig:
     max_tree_search_depth: int = 2
     max_generations: int = 5
     max_requests: int = 100
+
+    # Search order strategy -- ordering only: changes who is searched first,
+    # never who is eligible (eligibility stays in crawl.py's enqueue gates).
+    # "direct-first" serves ancestors before descendants before collateral;
+    # "bfs" preserves the original FIFO order.  Does not interact with either
+    # crawl bound.
+    search_strategy: str = "direct-first"
     max_hits_per_category: int = 20
     max_docs_per_person: int = 10
 

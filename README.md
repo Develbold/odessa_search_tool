@@ -95,6 +95,7 @@ Key options:
 | `--given` / `--surname` | Starting person (required) |
 | `--max-tree-search-depth` | How many relationship hops to follow out from the starting person (default 2). This is what bounds *sideways* spread: spouse and sibling links cost no generations at all, so a chain of marriages walks the whole village if nothing stops it |
 | `--max-generations` | How many generations *above* the starting person to search (default 5). An ancestor further up is still recorded when a searched relative's document names them, it is just not searched in its own right. Descendants are deliberately not bounded by this -- following a line forward is limited only by `--max-tree-search-depth` |
+| `--strategy` | Search order: `direct-first` (default) or `bfs`. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins. `bfs` is the plain breadth-first hop order the tool used before. Both orders search exactly the same people and both `--max-tree-search-depth` and `--max-generations` bounds still apply -- the flag changes only who is searched first |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 2.5) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
@@ -551,7 +552,7 @@ Searching   REDACTED REDACTED   ·  depth 3 / 5
 Progress    searching  [######--------]  7/16  Bessarabian Collection
 Requests    68 / 100  (+142 from cache)
 Found       19 people · 7 relatives of REDACTED REDACTED
-Queue       7 waiting · 2 at depth 3, 4 at depth 4, 1 at depth 5
+Queue       7 waiting · 3 ancestor, 2 descendant, 2 collateral · 2 at depth 3, 4 at depth 4, 1 at depth 5
 Up next     REDACTED REDACTED (3) · REDACTED Weber (3) · REDACTED Roth (4)
             · REDACTED Zimmer (4) · REDACTED Falk (4)
 ```
@@ -579,7 +580,10 @@ Read it as follows.
   it meant kinship.
 - **Queue** counts only people who Mueller really be searched. The crawl
   discards already-seen people when it pops them rather than when it
-  enqueues them, so the raw queue is longer than the work remaining.
+  enqueues them, so the raw queue is longer than the work remaining. The
+  tier counts (`N ancestor, M descendant, ...`) show how many pending
+  people currently sit in each tier; this segment is absent when the
+  queue is a plain deque (e.g. under `--strategy bfs`).
 - **Requests** can pass the budget and say so: a run that exhausts
   `--max-requests` finishes the person it is on (see above).
 - The bar restarting at `1/16` with `over budget` shown is that same
@@ -697,8 +701,11 @@ odessa3.org.
 
 ### The search
 
-The crawl is a breadth-first walk starting from `--given`/`--surname`, at
-depth 0. For each person popped off the queue:
+The crawl starts from `--given`/`--surname`, at depth 0, and pops people off
+a queue one at a time. Under the default `--strategy direct-first` the queue
+is tiered: ancestors are drained first, then descendants, then collateral
+relatives (siblings, spouses, cousins). Under `--strategy bfs` the queue is a
+plain FIFO -- the order the tool used before. For each person popped:
 
 1. **Search every category twice.** ODESSA's search matches the query as a
    literal, word-order-sensitive phrase, not a word-order-independent
@@ -735,7 +742,11 @@ depth 0. For each person popped off the queue:
 5. Every newly-discovered relative is added to the queue at `depth + 1`,
    until `--max-tree-search-depth` or `--max-requests` is reached. An
    ancestor more than `--max-generations` above the starting person is
-   recorded but never queued.
+   recorded but never queued. Under `--strategy direct-first` the queue
+   is not a plain FIFO: the tier each entry belongs to is recomputed at
+   pop time (see [Search order](#search-order) below), so a person who
+   was queued as collateral can be promoted to a direct-line tier if the
+   graph grows to show a path before their turn comes.
 
 The two bounds do different jobs and you need both. A person's
 *generation* is their signed distance from the starting person along
@@ -746,6 +757,40 @@ sister -> her husband -> her husband's sister runs arbitrarily far
 without ever leaving generation 0. `--max-tree-search-depth` is what
 contains that; `--max-generations` stops a single lineage being climbed
 forever.
+
+#### Search order
+
+Under `--strategy direct-first` (the default) the queue has five tiers,
+drained most-direct-first: **self** → **ancestor** → **descendant** →
+**collateral** → **unconnected**. Within a tier, arrival order is preserved,
+so two ancestors discovered at the same step are searched in the order they
+were found.
+
+Directness is computed from parent-child paths to the starting person in
+the *growing* graph -- it is never guessed from relationship labels. Because
+the graph grows as the crawl runs, a person can move to a closer tier between
+when they were enqueued and when they are actually popped. The tier is
+recomputed at pop time, which is exactly what promotes a direct-line person
+who was first discovered while only a collateral path was known. This
+promotion is visible in the log as:
+
+```
+Re-promoted REDACTED REDACTED: collateral -> ancestor
+```
+
+The set of people eligible for search is identical under both strategies:
+`--strategy` does not add or remove anyone. Both `--max-tree-search-depth`
+and `--max-generations` bound the search space exactly as before. A person
+the classifier cannot place (no known path to the starting person yet) lands
+in the `unconnected` tier and is served last -- it is never dropped.
+
+Every pop logs the tier it used:
+
+```
+[depth 2] Searching for REDACTED REDACTED (tier: ancestor)
+```
+
+That log line is the durable record of the actual search order a run used.
 
 ### How relationships get established
 
@@ -855,7 +900,7 @@ flowchart TD
     Start(["CLI: --given / --surname / ..."]) --> Init["Build CrawlConfig,<br/>seed queue with root person"]
     Init --> Loop{"Queue empty,<br/>or budget exhausted?"}
     Loop -- yes --> Export["Write GEDCOM / GraphML / CSV"]
-    Loop -- no --> Pop["Pop next (given, surname, depth)"]
+    Loop -- no --> Pop["Pop next (given, surname, depth)<br/>— most-direct pending tier first<br/>(tier recomputed at pop time)"]
     Pop --> Visited{"Already visited?"}
     Visited -- yes --> Loop
     Visited -- no --> Search["Search each selected category<br/>(all 16 unless --categories),<br/>both name orders<br/>(cache checked first)"]
@@ -1007,7 +1052,9 @@ odessa_tool/
   gedcom_export.py   hand-rolled GEDCOM 5.5.1 writer
   graph_export.py    GraphML / DOT / PNG export
   csv_export.py      flat people/relationships CSV export
-  crawl.py           BFS orchestrator tying it all together
+  search_order.py    tiered search queue: pop-time lineage classification,
+                      direct-first / bfs strategies
+  crawl.py           crawl orchestrator tying it all together
   tui.py             live status display for a running crawl (--tui)
   cli.py             command-line entry point
 ```

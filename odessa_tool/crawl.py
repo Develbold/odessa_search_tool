@@ -12,6 +12,7 @@ from .graph import PersonGraph, build_relationship
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .models import Evidence, FactSource, Person, Relationship, SearchHit
 from .normalization import VariantTable, load_variant_table, person_identity_key
+from .search_order import SearchQueue
 from .site import discover_form, fetch_document, search_all_categories
 from .tui import CrawlState, Phase
 
@@ -31,7 +32,7 @@ def process_search_hit(
     config: CrawlConfig | None,
     variant_table: VariantTable,
     logger: logging.Logger,
-    queue: deque[tuple[str, str, int]] | None = None,
+    queue: "deque[tuple[str, str, int]] | SearchQueue | None" = None,
     visited_identities: set[tuple[str, str]] | None = None,
 ) -> None:
     """Process one search hit: the per-(subject, document) engine unit --
@@ -508,10 +509,19 @@ def run_crawl(
     # request, no delay and no budget slot.
     if document_texts is None:
         document_texts = {}
-    queue: deque[tuple[str, str, int]] = deque([(config.given_name, config.surname, 0)])
 
     root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
     graph.set_generation_root(root_person.id)
+
+    def _resolve_person_id(given: str, surname: str) -> str | None:
+        key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            return None
+        return graph._identity_index.get((key.given, key.surname, None))
+
+    queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
+    queue.append((config.given_name, config.surname, 0))
+
     if state is not None:
         state.session = session
         state.graph = graph
@@ -531,17 +541,28 @@ def run_crawl(
     budget_exhausted = False
 
     while queue and not budget_exhausted:
-        given, surname, depth = queue.popleft()
+        entry = (given, surname, depth) = queue.popleft()
         key = person_identity_key(given, surname, variant_table)
         identity = (key.given, key.surname)
         if identity in visited_identities:
+            queue.append_tier.pop(entry, None)
             continue
         visited_identities.add(identity)
 
         person = graph.get_or_create_person(given, surname, variant_table, depth)
         if state is not None:
             state.current = (given, surname, depth)
-        logger.info("[depth %d] Searching for %s", depth, person.display_name())
+        pop_tier = queue.peek_tier(entry)
+        old_tier = queue.append_tier.pop(entry, pop_tier)
+        if old_tier != pop_tier and (
+            ("ancestor" == pop_tier and old_tier in ("descendant", "collateral", "unconnected"))
+            or ("descendant" == pop_tier and old_tier in ("collateral", "unconnected"))
+        ):
+            logger.info(
+                "[depth %d] Re-promoted %s: %s -> %s",
+                depth, person.display_name(), old_tier, pop_tier,
+            )
+        logger.info("[depth %d] Searching for %s (tier: %s)", depth, person.display_name(), pop_tier)
 
         search_args = (session, form_config, given, surname, logger, config.village_filter,
                        config.max_hits_per_category, state)

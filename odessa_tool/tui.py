@@ -27,6 +27,7 @@ from .normalization import VariantTable, normalize_name, person_identity_key
 if TYPE_CHECKING:  # display-only; importing these at runtime would tie
     from .graph import PersonGraph  # the status block to the crawl's layers
     from .http_client import PoliteSession
+    from .search_order import SearchQueue
 
 LOG_LINES = 10
 _LABEL_WIDTH = 12
@@ -64,7 +65,7 @@ class CrawlState:
     session: "PoliteSession | None" = None
     graph: "PersonGraph | None" = None
     root_id: str | None = None
-    queue: deque[tuple[str, str, int]] | None = None
+    queue: deque[tuple[str, str, int]] | SearchQueue | None = None
     visited: set[tuple[str, str]] | None = None
     current: tuple[str, str, int] | None = None
     phase: Phase | None = None
@@ -109,6 +110,21 @@ class CrawlState:
         for _, _, depth in self._pending():
             counts[depth] = counts.get(depth, 0) + 1
         return sorted(counts.items())
+
+    def queue_by_tier(self) -> list[tuple[str, int]]:
+        """Per-tier pending counts as (tier_name, count) pairs, most-direct first.
+
+        Falls back to an empty list when the queue is a plain deque (used by
+        tests that pre-date SearchQueue) or when the queue is None, so a plain
+        deque state still renders without raising."""
+        if self.queue is None or not hasattr(self.queue, "peek_tier"):
+            return []
+        from .search_order import TIER_ORDER
+        counts: dict[str, int] = {}
+        for entry in self._pending():
+            tier = self.queue.peek_tier(entry)
+            counts[tier] = counts.get(tier, 0) + 1
+        return [(t, counts[t]) for t in TIER_ORDER if counts.get(t, 0) > 0]
 
     def counts(self) -> tuple[int, int]:
         """(people found, relatives of the starting person).
@@ -186,8 +202,12 @@ def _queue_line(state: CrawlState) -> str:
     pending = state.pending_count()
     if not pending:
         return "empty"
-    by_depth = ", ".join(f"{n} at depth {d}" for d, n in state.queue_by_depth())
-    return f"{pending} waiting · {by_depth}"
+    parts = [f"{pending} waiting"]
+    by_tier = state.queue_by_tier()
+    if by_tier:
+        parts.append(", ".join(f"{n} {t}" for t, n in by_tier))
+    parts.append(", ".join(f"{n} at depth {d}" for d, n in state.queue_by_depth()))
+    return " · ".join(parts)
 
 
 def _up_next_line(state: CrawlState) -> str:

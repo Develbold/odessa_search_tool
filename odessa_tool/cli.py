@@ -11,6 +11,7 @@ from . import review_explorer
 from . import review_harness
 from .config import CrawlConfig
 from .crawl import run_crawl
+from . import search_order
 from .csv_export import export_csv
 from .gedcom_export import write_gedcom
 from .graph_export import export_dot, export_graphml, render_png
@@ -43,6 +44,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "further up than this is still recorded when a searched relative's document names "
              "them, but is not searched in their own right. Descendants are not bounded by this "
              "-- following a line forward is limited only by --max-tree-search-depth",
+    )
+    parser.add_argument(
+        "--strategy", choices=search_order.STRATEGIES, default="direct-first",
+        help="Search order strategy (default: direct-first). direct-first searches the direct "
+             "line before collateral relatives — ancestors first, then descendants, then "
+             "siblings, spouses, and cousins; bfs is the plain breadth-first hop order the "
+             "tool used before. Both orders search exactly the same people; this flag changes "
+             "only who is searched first. Both crawl bounds still apply.",
     )
     parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 2 requests per searched category plus --max-docs-per-person more -- 42 with the defaults, 12 with a single --categories")
     parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
@@ -140,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         max_tree_search_depth=args.max_tree_search_depth,
         max_generations=args.max_generations,
         max_requests=args.max_requests,
+        search_strategy=args.strategy,
         request_delay_seconds=args.delay,
         max_docs_per_person=args.max_docs_per_person,
         categories=args.categories,
