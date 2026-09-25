@@ -1134,6 +1134,21 @@ def _family_sheet_candidates(
 
 _LIST_SPLIT_RE = re.compile(r"\s*(?:,|;|\band\b|\bund\b|&)\s*")
 
+# D053: the prose narrative spouse patterns. On a columnar vital-register
+# document (registers.is_columnar_register, the survey's un-parsed families
+# plus the parsed REG-FM class) these patterns' windows are table rows, and
+# a "wife of" captured from a row's remarks column names a relation to
+# whichever same-named person matched the window's name column -- the
+# measured Class-4 defect (a male-male spouse edge minted between a minted
+# father-name identity and an export person). Spouse edges are the scope
+# because they are the measured defect class AND the only relation type
+# with no date-based sanity backstop (parent-child and sibling prose
+# matches keep their existing gap checks). The structured label patterns
+# (label_spouse, de_label_*) are deliberately not prose and are not gated.
+_PROSE_SPOUSE_PATTERNS = frozenset({
+    "en_wife_of", "en_husband_of", "en_married", "de_ehefrau", "de_ehemann",
+})
+
 _MAX_NAME_WORDS = 5
 _MAX_NAME_LEN = 60
 _NOT_A_NAME = {"no entry", "unknown", "n/a", "none", "?"}
@@ -1285,6 +1300,13 @@ def extract_relatives(
     if not document_text:
         return result
 
+    # D053: prose narrative spouse patterns must not bind on a columnar
+    # vital-register document. Resolved once per call, before the pattern
+    # loop -- the gate is a document-shape property, not a window property.
+    from .registers import is_columnar_register  # circular at module scope
+    register_class_document = is_columnar_register(document_text)
+    withheld_spouse_candidates = 0
+
     windows = _context_windows(document_text, subject_given, subject_surname)
     seen: set[tuple[str, str, str]] = set()
 
@@ -1304,6 +1326,12 @@ def extract_relatives(
                 for one_name in names:
                     if not _looks_like_name(one_name):
                         continue
+                    if register_class_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
+                        # D053: withheld before emission -- the candidate
+                        # never enters the list, so no person is minted
+                        # from it and no spouse edge can arise.
+                        withheld_spouse_candidates += 1
+                        continue
                     dedup_key = (pattern.name, normalize_name(one_name), document_url)
                     if dedup_key in seen:
                         continue
@@ -1319,6 +1347,13 @@ def extract_relatives(
                             document_url=document_url,
                         )
                     )
+
+    if withheld_spouse_candidates:
+        _log.info(
+            "register-class document: withheld %d prose spouse candidate(s) "
+            "(D053 columnar register class): %s",
+            withheld_spouse_candidates, document_url,
+        )
 
     sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
     for candidate in sheet_result.candidates:

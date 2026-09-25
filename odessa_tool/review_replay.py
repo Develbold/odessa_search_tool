@@ -401,6 +401,7 @@ class GraphReplay:
     lifespan_flags: frozenset
     visit_conflicts: frozenset
     corpus_readability: frozenset
+    identity_key_counts: dict  # PersonKey -> number of replayed persons with that key
 
 
 def replay_graph(export) -> GraphReplay:
@@ -495,6 +496,10 @@ def replay_graph(export) -> GraphReplay:
         if export.documents.truncated(url) or export.documents.text(url) is None
     )
 
+    identity_key_counts: dict = {}
+    for pk in person_keys.values():
+        identity_key_counts[pk] = identity_key_counts.get(pk, 0) + 1
+
     return GraphReplay(
         graph=graph,
         person_keys=person_keys,
@@ -514,4 +519,5 @@ def replay_graph(export) -> GraphReplay:
         lifespan_flags=lifespan_flags,
         visit_conflicts=visit_conflicts,
         corpus_readability=corpus_readability,
+        identity_key_counts=identity_key_counts,
     )

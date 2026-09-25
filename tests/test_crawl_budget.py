@@ -1,7 +1,8 @@
-"""Integration test: when the request budget runs out mid-search for one
-person, the crawl should finish that person's own search/document-fetch
-pass (rather than leaving them partially searched) and only then stop --
-never starting a new person afterward."""
+"""Crawl-level engine batteries: the request-budget softness (INV-04) and
+the D050c same-sex spouse-edge guard, both through the real orchestrator
+(stub transport) and the process_search_hit seam.
+
+All names are SYNTHETIC_POOL names (INV-05)."""
 
 from __future__ import annotations
 
@@ -65,3 +66,188 @@ def test_run_crawl_finishes_current_persons_search_before_stopping_on_budget(mon
     # (Otto himself is searched twice -- the failed attempt, then the
     # retry that completes once allow_over_budget is set).
     assert set(search_calls) == {("Otto", "Weber")}
+
+# ----------------------------------------------------------------------
+# D050c: the same-sex spouse-edge guard (finding 21 Class 1c)
+# ----------------------------------------------------------------------
+
+from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Evidence, Relationship
+from odessa_tool.normalization import load_variant_table
+
+_SEAM_LOGGER = logging.getLogger("test_crawl_budget_seam")
+_SEAM_LOGGER.addHandler(logging.NullHandler())
+
+# Doc A: the subject Otto Weber appears on a husband: row, so the visited
+# identity records sex M from the row label.
+_SHEET_HUSBAND = (
+    "husband:   Weber           Otto             1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna             1 Jan 1902 Arzis\n"
+    "children:                  Karl             1 Jan 1925 Arzis\n"
+)
+
+# Doc B: the SAME subject name sits on a wife: row of another couple, with
+# a marriage remark so the couple's MarriageFact is emitted. The row label
+# records the row's own role sex (F) on the wife-row fact, but Otto's
+# identity already carries the recorded M from doc A (first-seen wins), so
+# the MarriageFact resolves to two recorded-M people and the spouse
+# candidate resolves the same way -- both D050c paths.
+_SHEET_WIFE_ROW = (
+    "husband:   Woltdammmann        Jakob            1 Jan 1898 Tarutino\n"
+    "wife:      Weber           Otto             1 Jan 1900 Arzis   m. 3 Jun 1921 in Tarutino\n"
+)
+
+# The prose variant of the incident (finding 21's en_wife_of matches): the
+# subject named as somebody's wife in prose.
+_PROSE_WIFE_OF = (
+    "Otto Weber, wife of Jakob Woltdammmann, appears in the 1930 Arzis list.\n"
+)
+
+
+def _visit(graph, given, surname, text, url, table, depth=0):
+    person = graph.get_or_create_person(given, surname, table, depth)
+    crawl.process_search_hit(
+        graph, person, given, surname, text, url, depth,
+        None, table, _SEAM_LOGGER, queue=None,
+    )
+    return person
+
+
+def _spouse_edges_between(graph, id_a, id_b):
+    return [
+        r for r in graph.relationships()
+        if r.type == "spouse" and {r.person_a, r.person_b} == {id_a, id_b}
+    ]
+
+
+def test_same_sex_spouse_edge_and_marriage_are_withheld_with_notes():
+    table = load_variant_table()
+    graph = PersonGraph()
+
+    otto = _visit(graph, "Otto", "Weber", _SHEET_HUSBAND, "https://example.invalid/a.txt", table)
+    assert otto.sex == "M"  # recorded from doc A's husband: row label
+
+    _visit(graph, "Otto", "Weber", _SHEET_WIFE_ROW, "https://example.invalid/b.txt", table)
+    people = {p.primary_given: p for p in graph.people()}
+    jakob = people["Jakob"]
+    assert jakob.sex == "M"  # doc B's husband: row label
+    otto = graph.get_person(otto.id)
+
+    # INV-03: both person nodes stay; only the spouse edge and the
+    # marriage are withheld.
+    assert _spouse_edges_between(graph, otto.id, jakob.id) == []
+    assert graph.recorded_marriages() == []
+
+    # The marriage refusal (KIND_MARRIAGE_REFUSAL shape) rides both
+    # spouses, each naming the other, with the D050c reason phrase.
+    refusal_reason = "both spouses carry the same recorded sex (M)"
+    assert any(
+        n == f"Marriage to Jakob Woltdammmann not recorded: {refusal_reason}"
+        for n in otto.notes
+    ), otto.notes
+    assert any(
+        n == f"Marriage to Otto Weber not recorded: {refusal_reason}"
+        for n in jakob.notes
+    ), jakob.notes
+
+    # The spouse-edge withhold (KIND_RELATIVE_REJECTION shape) rides the
+    # relative, naming the subject, with the same D050c reason phrase.
+    assert any(
+        n.startswith("Not linked as spouse to Otto Weber: ") and refusal_reason in n
+        and "(pattern family_sheet_spouse, source https://example.invalid/b.txt)" in n
+        for n in jakob.notes
+    ), jakob.notes
+
+
+def test_same_sex_withhold_logs_at_info_not_warning(caplog):
+    """D050c: INFO-coded, deliberately distinct from the engine's WARNING
+    rejections."""
+    table = load_variant_table()
+    graph = PersonGraph()
+    with caplog.at_level(logging.INFO, logger="test_crawl_budget_seam"):
+        _visit(graph, "Otto", "Weber", _SHEET_HUSBAND, "https://example.invalid/a.txt", table)
+        _visit(graph, "Otto", "Weber", _SHEET_WIFE_ROW, "https://example.invalid/b.txt", table)
+    records = [
+        r for r in caplog.records
+        if ("Not recording marriage" in r.getMessage() or "Not linking" in r.getMessage())
+        and "same recorded sex" in r.getMessage()
+    ]
+    assert records, "the same-sex withhold must log"
+    assert all(r.levelname == "INFO" for r in records)
+
+
+def test_prose_wife_of_spouse_edge_is_withheld_between_two_recorded_men():
+    """The finding's own shape: en_wife_of prose matches produced male-male
+    spouse edges. The guard withholds the edge with the INV-03 note; the
+    person node stays (never dropped). Both sides carry a RECORDED sex:
+    Otto from his husband: row, Jakob from his own husband: row."""
+    table = load_variant_table()
+    graph = PersonGraph()
+    otto = _visit(graph, "Otto", "Weber", _SHEET_HUSBAND, "https://example.invalid/a.txt", table)
+    _visit(graph, "Jakob", "Woltdammmann",
+           "husband:   Woltdammmann        Jakob            1 Jan 1898 Tarutino\n",
+           "https://example.invalid/d.txt", table)
+    _visit(graph, "Otto", "Weber", _PROSE_WIFE_OF, "https://example.invalid/c.txt", table)
+
+    people = {p.primary_given: p for p in graph.people()}
+    jakob = people["Jakob"]
+    assert jakob.sex == "M"
+    assert _spouse_edges_between(graph, otto.id, jakob.id) == []
+    assert any(
+        "Not linked as spouse to Otto Weber" in n and "same recorded sex (M)" in n
+        and "pattern en_wife_of" in n and "https://example.invalid/c.txt" in n
+        for n in jakob.notes
+    ), jakob.notes
+
+
+def test_unrecorded_sex_stays_the_ordinary_missing_data_case():
+    """No same-sex pair: the spouse edge and the marriage still link, the
+    ordinary missing-data path unchanged -- no guard, no note."""
+    table = load_variant_table()
+    graph = PersonGraph()
+    otto = _visit(graph, "Otto", "Weber", _SHEET_WIFE_ROW, "https://example.invalid/b.txt", table)
+    # Doc B alone: Otto's wife-row fact records sex F (his own row label),
+    # Jakob's husband row records M -- different sexes, ordinary case.
+    people = {p.primary_given: p for p in graph.people()}
+    jakob = people["Jakob"]
+    assert len(_spouse_edges_between(graph, otto.id, jakob.id)) == 1
+    assert graph.recorded_marriages(), "the marriage is recorded"
+    assert not any("same recorded sex" in n for n in jakob.notes)
+    assert not any("not recorded" in n for n in otto.notes)
+
+
+def test_guard_note_phrases_are_distinct_from_the_families_same_sex_note():
+    """D050c: the guard's note phrase shares no leading phrase with
+    graph.families()' two-parent same-sex HUSB/WIFE note."""
+    table = load_variant_table()
+    graph = PersonGraph()
+    otto = _visit(graph, "Otto", "Weber", _SHEET_HUSBAND, "https://example.invalid/a.txt", table)
+    _visit(graph, "Otto", "Weber", _SHEET_WIFE_ROW, "https://example.invalid/b.txt", table)
+    guard_notes = [
+        n for p in graph.people() for n in p.notes if "same recorded sex" in n
+    ]
+    assert guard_notes, "the battery must have produced the guard notes"
+
+    # A fresh two-parent family with both parents recorded M: families()
+    # emits its own same-sex slotting note.
+    parent_a = graph.get_or_create_person("Gustav", "Weber", table, 1)
+    graph.merge_person_attrs(parent_a.id, sex="M")
+    parent_b = graph.get_or_create_person("Gustav", "Dornbrunn", table, 1)
+    graph.merge_person_attrs(parent_b.id, sex="M")
+    child = graph.get_or_create_person("Berta", "Weber", table, 1)
+    for parent in (parent_a, parent_b):
+        graph.add_relationship(Relationship(
+            type="parent-child", person_a=parent.id, person_b=child.id, confidence=0.9,
+            evidence=Evidence(document_url="https://example.invalid/fam.txt",
+                              search_name="Berta Weber", category="", snippet_text="x",
+                              pattern_name="family_sheet_parent_child_fact", note=""),
+        ))
+    family_notes = [
+        n for group in graph.families() for n in group.notes if "same recorded sex" in n
+    ]
+    assert family_notes, "families() must have emitted its own same-sex note"
+    for guard in guard_notes:
+        for family in family_notes:
+            assert guard.split(":")[0].strip() != family.split(":")[0].strip(), (
+                "the guard phrase must be distinguishable from the families() phrase"
+            )

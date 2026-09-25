@@ -167,16 +167,60 @@ def process_search_hit(
     # via resolve_identity_suffix, never relying on `person`
     # itself, so they're not vulnerable to this the same way.)
     subject_relationship_conflict: str | None = None
+    # D050(a): which identity this document's subject-relative emission
+    # anchors at. The visited subject resolved back to the *default*
+    # identity under its name (the BFS queue stores no identity_suffix),
+    # so when the document's own subject row states birth data that
+    # positively conflicts with the default's recorded birth data, the
+    # document is about a different same-named individual -- and the
+    # sheet's spouse/sibling candidates must not anchor at the default.
+    # Pre-M006 they were suppressed wholesale, which split the sheet
+    # inconsistently: its parent-child facts and marriage still routed
+    # through resolve_identity_suffix to the split-off identity while the
+    # spouse edge was dropped entirely (the reproduction banked at
+    # .gsd/exec/3dad0847). The gate routes instead: the subject row's
+    # stated data resolves through resolve_identity_suffix (the D045
+    # choke point) to the same split-off identity it already minted for
+    # the subject fact one loop above (rejoin or fresh suffix -- one
+    # canonical suffix, so every loop converges on one node), and the
+    # relatives anchor there. Split, never merge (INV-02); the default
+    # identity keeps its explanatory note and only the attachment moves
+    # (INV-03); a non-conflicting document keeps the visited identity as
+    # its anchor exactly as before (INV-01), and nothing here touches the
+    # request budget (INV-04).
+    document_subject = person
     subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
     if subject_fact is not None:
         subject_relationship_conflict = graph.subject_visit_conflict(
             person.id, subject_fact.birth_year, subject_fact.birth_place,
         )
         if subject_relationship_conflict:
-            logger.warning(
-                "[depth %d] Not linking relatives to %s from %s: %s",
-                depth, person.display_name(), document_url, subject_relationship_conflict,
+            subject_row_suffix = graph.resolve_identity_suffix(
+                given, surname, variant_table, subject_fact.birth_year, subject_fact.birth_place,
             )
+            if subject_row_suffix is not None:
+                document_subject = graph.get_or_create_person(
+                    given, surname, variant_table, depth + 1,
+                    identity_suffix=subject_row_suffix,
+                )
+                logger.info(
+                    "[depth %d] Subject row on %s conflicts with %s's recorded birth "
+                    "data (%s); routing this document's relatives to the distinct "
+                    "same-named identity %s.",
+                    depth, document_url, person.display_name(),
+                    subject_relationship_conflict, document_subject.display_name(),
+                )
+            else:
+                # Defensive fallback: a conflict was detected but no split
+                # identity could be resolved from the row's stated data
+                # (not reachable with the current predicates -- both
+                # dispositions compare the same two stated values). Keep
+                # the pre-M006 disposition -- withhold the sheet's
+                # subject-relative candidates entirely (below).
+                logger.warning(
+                    "[depth %d] Not linking relatives to %s from %s: %s",
+                    depth, person.display_name(), document_url, subject_relationship_conflict,
+                )
             graph.merge_person_attrs(
                 person.id,
                 notes=[
@@ -354,6 +398,26 @@ def process_search_hit(
                 b_given, b_surname, variant_table, mf.spouse_b_birth_year, mf.spouse_b_birth_place,
             ),
         )
+        # D050c: the same-sex spouse-edge guard. Sex is only ever recorded
+        # from an explicit structured label (never guessed from a name), so
+        # two endpoints both carrying a recorded sex, and the same one, is
+        # positive evidence the attachment is wrong -- withhold the
+        # marriage: no record_marriage, no marriage_by_pair entry, both
+        # person nodes stay with the marriage-refusal note on each, and the
+        # log line is INFO (deliberately not the engine's WARNING: a
+        # date-free soft guard, finding 21 Class 1c). An unrecorded sex on
+        # either side takes the ordinary missing-data path below untouched.
+        sex_violation = sanity.check_spouse_sex(person_a, person_b)
+        if sex_violation is not None:
+            logger.info(
+                "[depth %d] Not recording marriage %s x %s: %s",
+                depth, person_a.display_name(), person_b.display_name(), sex_violation.reason,
+            )
+            note = f"Marriage to {{}} not recorded: {sex_violation.reason}"
+            graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
+            graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
+            continue
+
         marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
 
         violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
@@ -379,7 +443,7 @@ def process_search_hit(
             } or None,
         )
 
-    for candidate in ([] if subject_relationship_conflict else extraction.relatives):
+    for candidate in ([] if document_subject is None else extraction.relatives):
         rel_given, rel_surname = split_full_name(candidate.raw_name)
         if not rel_given or not rel_surname:
             # A bare single-word match (only a given name, or only a
@@ -413,15 +477,37 @@ def process_search_hit(
                     for f in ("birth_year", "birth_place") if getattr(candidate, f)
                 } or None,
             )
-        rel = build_relationship(person, relative, candidate)
+        rel = build_relationship(document_subject, relative, candidate)
 
         if candidate.relation_type == "parent-child":
             violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
         elif candidate.relation_type == "sibling":
-            violation = sanity.check_siblings(person, relative)
+            violation = sanity.check_siblings(document_subject, relative)
         elif candidate.relation_type == "spouse":
-            mf = marriage_by_pair.get(frozenset({person.id, relative.id}))
-            violation = sanity.check_marriage(person, relative, mf.marriage_year) if mf else None
+            # D050c: the same-sex spouse-edge guard (the marriage loop's
+            # mirror, above). Both endpoints carrying a RECORDED sex, and
+            # the same one, withholds the edge with an INV-03 note and an
+            # INFO log (a soft, date-free guard -- deliberately not the
+            # WARNING rejection the chronological checks log); the person
+            # nodes stay, and the candidate is not walked further. An
+            # unrecorded sex on either side is the ordinary missing-data
+            # case and falls through to the date checks unchanged.
+            sex_violation = sanity.check_spouse_sex(document_subject, relative)
+            if sex_violation is not None:
+                logger.info(
+                    "[depth %d] Not linking %s as spouse to %s: %s",
+                    depth, relative.display_name(), document_subject.display_name(), sex_violation.reason,
+                )
+                graph.merge_person_attrs(
+                    relative.id,
+                    notes=[
+                        f"Not linked as spouse to {document_subject.display_name()}: {sex_violation.reason} "
+                        f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
+                    ],
+                )
+                continue
+            mf = marriage_by_pair.get(frozenset({document_subject.id, relative.id}))
+            violation = sanity.check_marriage(document_subject, relative, mf.marriage_year) if mf else None
         else:
             violation = None
 
@@ -443,7 +529,7 @@ def process_search_hit(
             graph.merge_person_attrs(
                 relative.id,
                 notes=[
-                    f"Not linked as {candidate.relation_type} to {person.display_name()}: "
+                    f"Not linked as {candidate.relation_type} to {document_subject.display_name()}: "
                     f"{violation.reason} (pattern {candidate.pattern_name}, source {candidate.document_url})"
                 ],
             )

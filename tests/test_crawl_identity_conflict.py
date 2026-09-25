@@ -247,8 +247,9 @@ def test_run_crawl_rejoins_repeat_mention_of_split_same_named_identity(caplog, m
     assert born_1899.birth_place == "Tarutino"
     assert born_1899.fact_provenance["birth_year"].document_url == _DOC_1899_A_URL
     assert any(
-        "Sources disagree on birth year: '22 Sep 1899' vs '1 Jan 1899'" in note
-        for note in born_1899.notes
+        n.startswith("Sources disagree on birth year") and
+        "'22 Sep 1899'" in n and "'1 Jan 1899'" in n
+        for n in born_1899.notes
     )
     assert any("Identity kept distinct" in note for note in born_1899.notes)
 
@@ -344,8 +345,9 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
     assert born_1871.birth_place == "Arzis"
     assert born_1899.birth_place == "Tarutino"
     assert any(
-        "Sources disagree on birth year: '22 Sep 1899' vs '1 Jan 1899'" in note
-        for note in born_1899.notes
+        n.startswith("Sources disagree on birth year") and
+        "'22 Sep 1899'" in n and "'1 Jan 1899'" in n
+        for n in born_1899.notes
     )
     pauline = _person(graph, "Pauline", "Woltdammholz")
     amalie = _person(graph, "Amalie", "Tannenberg")
@@ -357,3 +359,344 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
     erwin = _person(graph, "Erwin", "Quellenfeld")
     assert _parents_of(graph, wilhelm) == {born_1899.id, pauline.id}
     assert _parents_of(graph, erwin) == {born_1899.id, amalie.id}
+
+
+# --- M006/S01/T01: the family-sheet emission gate (D050a + D050b) ---------
+#
+# The review's largest defect class (finding 21 Class 1, D050a): a
+# different same-named man's entire family sheet attached to the subject
+# identity because the relatives loop anchored every family-sheet spouse
+# candidate at the visited (default) identity, gated only by the
+# all-or-nothing subject_visit_conflict suppression -- while the same
+# sheet's parent-child facts and marriages, which resolve every name
+# independently via resolve_identity_suffix, still routed to the
+# split-off identity. The reproduction (banked in the exec store at
+# 3dad0847-3ad3-4a87-b202-61d7666c5517 during the interrupted first
+# attempt) located the leak for all three visit orderings:
+#
+# - correct-first: the wrong sheet's subject row conflicts with the
+#   already-recorded birth data -> relatives suppressed wholesale -> the
+#   wrong wife's spouse edge DROPPED while her children still got parent
+#   edges on the split identity and the wrong marriage still recorded
+#   (inconsistent attachment);
+# - wrong-first: the wrong sheet arrives while nothing is recorded under
+#   the name -> nothing to compare at emission time -> it keeps the
+#   default identity (honest first-seen), and the later correct sheet's
+#   spouse edge was suppressed along with its relatives;
+# - wrong-only: no counter-evidence anywhere -> no split is possible and
+#   none may be invented (the no-over-splitting pin).
+#
+# The gate (D050a): on a visit conflict the sheet's relatives anchor at
+# resolve_identity_suffix's resolution of the subject row's own stated
+# birth data -- the split-off identity the D045 choke point already
+# routes the same sheet's parent-child facts and marriages to -- instead
+# of being suppressed. Split, never merge (INV-02); the default identity
+# keeps its explanatory note and only the attachment moves (INV-03);
+# emission stays subject-relative (INV-01) and no request/budget surface
+# is touched (INV-04). D050b pins birth-place conflict as a split
+# trigger equal to a far-apart year, and its conservative side: one
+# curated place never splits.
+#
+# All names are SYNTHETIC_POOL names (INV-05); the Koblenz/Arzis/Sarata
+# shapes mirror the banked reproduction's synthetic corpus.
+
+_GATE_1871_URL = "https://example.invalid/quellenfeld_gate_1871_arzis.txt"
+_GATE_1896_URL = "https://example.invalid/quellenfeld_gate_1896_koblenz.txt"
+_GATE_SARATA_URL = "https://example.invalid/quellenfeld_gate_1871_sarata.txt"
+_GATE_ARZIS2_URL = "https://example.invalid/quellenfeld_gate_neu_arzis_1871.txt"
+_GATE_ARCIS_URL = "https://example.invalid/quellenfeld_gate_neu_arcis_1893.txt"
+
+# The root's own family sheet (the 1871 Arzis man).
+_GATE_1871_TEXT = (
+    "husband:   Quellenfeld     August           1 Jan 1871 Arzis\n"
+    "wife:      Moosbeck        Marta            5 Mar 1873 Arzis\n"
+    "children:                  Otto             14 Feb 1896 Arzis\n"
+    "children:                  Adele            17 Aug 1898 Arzis\n"
+)
+# A different same-named man's sheet: birth day-month-year + place that
+# positively conflicts with the 1871 man's recorded birth data (different
+# year AND different place), a wife and four children behind it.
+_GATE_1896_TEXT = (
+    "husband:   Quellenfeld     August           23 May 1896 Koblenz\n"
+    "wife:      Tannenberg      ElSterbweidee         9 Apr 1899 Koblenz    m. 3 Jun 1921\n"
+    "children:                  Erwin            7 Jul 1922 Koblenz\n"
+    "children:                  Konrad           6 Jan 1924 Koblenz\n"
+    "children:                  Berta            11 Sep 1926 Koblenz\n"
+    "children:                  Emma             30 Dec 1928 Koblenz\n"
+)
+# The D050b pin: the same year, a different place -- a birth-place
+# conflict alone must split exactly like a far-apart year does.
+_GATE_SARATA_TEXT = (
+    "husband:   Quellenfeld     August           1 Jan 1871 Sarata\n"
+    "wife:      Woltdammmann        Ida              2 Feb 1874 Sarata     m. 5 Jun 1895\n"
+    "children:                  Johann           3 Mar 1896 Sarata\n"
+)
+# The no-over-blocking pin for D050b: two spellings the curated place
+# groups say are one village must not split -- the second sheet attaches.
+_GATE_ARZIS2_TEXT = (
+    "husband:   Quellenfeld     August           1 Jan 1871 Neu Arzis\n"
+    "wife:      Moosbeck        Marta            5 Mar 1873 Neu Arzis\n"
+    "children:                  Otto             14 Feb 1896 Neu Arzis\n"
+)
+_GATE_ARCIS_TEXT = (
+    "husband:   Quellenfeld     August           1 Jan 1871 Neu Arcis\n"
+    "wife:      Quirlbach       Christine        2 Feb 1874 Neu Arcis\n"
+    "children:                  Daniel           3 Mar 1897 Neu Arcis\n"
+)
+
+_GATE_DOCS = {
+    _GATE_1871_URL: _GATE_1871_TEXT,
+    _GATE_1896_URL: _GATE_1896_TEXT,
+    _GATE_SARATA_URL: _GATE_SARATA_TEXT,
+    _GATE_ARZIS2_URL: _GATE_ARZIS2_TEXT,
+    _GATE_ARCIS_URL: _GATE_ARCIS_TEXT,
+}
+
+_WRONG_CHILDREN_GIVEN = ("Erwin", "Konrad", "Berta", "Emma")
+
+
+def _run_gate_crawl(monkeypatch, document_urls):
+    """The established offline convention (see _run_quellenfeld_crawl
+    above and tests/test_crawl_budget.py): the real orchestrator against
+    a stub transport serving the given documents, in the given hit order,
+    during the root's own visit."""
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        if (given, surname) == ("August", "Quellenfeld"):
+            return [SearchHit(document_url=url, snippet=_GATE_DOCS[url]) for url in document_urls]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return _GATE_DOCS.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="August",
+        surname="Quellenfeld",
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_crawl_identity_conflict")
+    return crawl.run_crawl(config, logger)
+
+
+def _quellenfelds(graph):
+    return [
+        p for p in graph.people()
+        if p.primary_given == "August" and p.primary_surname == "Quellenfeld"
+    ]
+
+
+def _spouse_ids(graph, person):
+    return {
+        rel.person_a if rel.person_b == person.id else rel.person_b
+        for rel in graph.relationships()
+        if rel.type == "spouse" and person.id in (rel.person_a, rel.person_b)
+    }
+
+
+def _visit_conflict_note(graph, person, url):
+    """The exact INV-03 note the visit-conflict defense records on the
+    default identity (review_replay's KIND_VISIT_CONFLICT parses this
+    shape verbatim -- start and end pinned, the reason blob opaque)."""
+    return next(
+        (
+            note
+            for note in person.notes
+            if note.startswith(f"Relatives from {url} not linked to this person: ")
+            and note.endswith("-- likely a different same-named person's document.")
+        ),
+        None,
+    )
+
+
+def test_emission_gate_routes_the_whole_conflicting_sheet_to_the_split_identity(monkeypatch):
+    """Correct-first (the reviewer's incident shape): the root's own sheet
+    records his birth data first; the wrong same-named man's Koblenz
+    sheet arrives second. Post-gate the ENTIRE wrong family -- spouse
+    edge, parent-child edges and the recorded marriage -- attaches to the
+    split-off identity, and nothing of it touches the root identity."""
+    graph = _run_gate_crawl(monkeypatch, [_GATE_1871_URL, _GATE_1896_URL])
+
+    augusts = _quellenfelds(graph)
+    assert len(augusts) == 2, (
+        "the conflicting sheet's subject row states birth data that positively "
+        "conflicts with the root's recorded birth data: split, never merge (INV-02)"
+    )
+    born_1871 = next(p for p in augusts if p.birth_year == "1 Jan 1871")
+    born_1896 = next(p for p in augusts if p.birth_year == "23 May 1896")
+    assert born_1871.birth_place == "Arzis"
+    assert born_1896.birth_place == "Koblenz"
+    assert any("Identity kept distinct" in note for note in born_1896.notes)
+
+    # The root's own family stays on the root identity.
+    marta = _person(graph, "Marta", "Moosbeck")
+    otto = _person(graph, "Otto", "Quellenfeld")
+    adele = _person(graph, "Adele", "Quellenfeld")
+    assert marta.id in _spouse_ids(graph, born_1871)
+    assert _parents_of(graph, otto) == {born_1871.id, marta.id}
+    assert _parents_of(graph, adele) == {born_1871.id, marta.id}
+
+    # The ENTIRE wrong family attaches to the split-off identity --
+    # including the spouse edge the pre-gate engine dropped entirely while
+    # the same sheet's children still routed there.
+    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
+    wrong_children = [_person(graph, given, "Quellenfeld") for given in _WRONG_CHILDREN_GIVEN]
+    assert elSterbweidee.id in _spouse_ids(graph, born_1896)
+    for child in wrong_children:
+        assert _parents_of(graph, child) == {born_1896.id, elSterbweidee.id}
+    marriage = _marriage_with_year(graph, "3 Jun 1921")
+    assert {marriage[0], marriage[1]} == {born_1896.id, elSterbweidee.id}
+
+    # Nothing of the wrong family touches the root identity, and the
+    # INV-03 note stays on it verbatim (the harness's visit-conflict kind
+    # parses exactly this shape).
+    assert elSterbweidee.id not in _spouse_ids(graph, born_1871)
+    assert all(child.id not in _spouse_ids(graph, born_1871) for child in wrong_children)
+    assert all(born_1871.id not in _parents_of(graph, child) for child in wrong_children)
+    note = _visit_conflict_note(graph, born_1871, _GATE_1896_URL)
+    assert note is not None, "the default identity keeps its explanatory note (INV-03)"
+    assert "conflicting birth year '1 Jan 1871' vs '23 May 1896'" in note
+
+
+def test_emission_gate_routes_the_later_contradicting_sheet_off_the_captured_default(monkeypatch):
+    """Wrong-first: the wrong sheet arrives while nothing is recorded under
+    the name -- nothing to compare at emission time -- so it keeps the
+    default identity (honest first-seen; no counter-evidence existed yet,
+    and no edge may be retroactively re-routed). The gate's job here is
+    the LATER sheet: the root's own document is routed to the split-off
+    identity COMPLETE, its spouse edge included, instead of being
+    suppressed -- and the two families never cross-link."""
+    graph = _run_gate_crawl(monkeypatch, [_GATE_1896_URL, _GATE_1871_URL])
+
+    augusts = _quellenfelds(graph)
+    assert len(augusts) == 2
+    default_1896 = next(p for p in augusts if p.birth_year == "23 May 1896")
+    split_1871 = next(p for p in augusts if p.birth_year == "1 Jan 1871")
+    assert default_1896.birth_place == "Koblenz"
+    assert split_1871.birth_place == "Arzis"
+    assert any("Identity kept distinct" in note for note in split_1871.notes)
+
+    # The wrong sheet captured the default identity when nothing was
+    # recorded; its family stays there, whole.
+    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
+    wrong_children = [_person(graph, given, "Quellenfeld") for given in _WRONG_CHILDREN_GIVEN]
+    assert elSterbweidee.id in _spouse_ids(graph, default_1896)
+    for child in wrong_children:
+        assert _parents_of(graph, child) == {default_1896.id, elSterbweidee.id}
+    marriage = _marriage_with_year(graph, "3 Jun 1921")
+    assert {marriage[0], marriage[1]} == {default_1896.id, elSterbweidee.id}
+
+    # The later contradicting sheet routes to the split-off identity,
+    # complete: spouse edge included (pre-gate it was suppressed with the
+    # rest of the sheet's relatives).
+    marta = _person(graph, "Marta", "Moosbeck")
+    otto = _person(graph, "Otto", "Quellenfeld")
+    adele = _person(graph, "Adele", "Quellenfeld")
+    assert marta.id in _spouse_ids(graph, split_1871)
+    assert _parents_of(graph, otto) == {split_1871.id, marta.id}
+    assert _parents_of(graph, adele) == {split_1871.id, marta.id}
+
+    # INV-03 notes on both nodes: the routed-away default keeps the
+    # visit-conflict note citing the document that was routed away.
+    assert _visit_conflict_note(graph, default_1896, _GATE_1871_URL) is not None
+
+    # No cross-family edges anywhere.
+    assert marta.id not in _spouse_ids(graph, default_1896)
+    assert elSterbweidee.id not in _spouse_ids(graph, split_1871)
+    assert default_1896.id not in _parents_of(graph, otto)
+    assert split_1871.id not in _parents_of(graph, wrong_children[0])
+
+
+def test_emission_gate_attaches_a_conflicting_sheet_with_nothing_to_conflict_against(monkeypatch):
+    """Wrong-only: with no recorded birth data anywhere, no conflict signal
+    exists at any point -- the engine has no counter-evidence, so the
+    whole sheet attaches to the one identity and NO split may be invented
+    (INV-02's conservative side: a conflict-free split would be a guess,
+    not a comparison)."""
+    graph = _run_gate_crawl(monkeypatch, [_GATE_1896_URL])
+
+    augusts = _quellenfelds(graph)
+    assert len(augusts) == 1
+    single = augusts[0]
+    assert single.birth_year == "23 May 1896"
+    assert single.birth_place == "Koblenz"
+    assert not any("Identity kept distinct" in note for note in single.notes)
+    assert not any("not linked to this person" in note for note in single.notes)
+
+    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
+    assert elSterbweidee.id in _spouse_ids(graph, single)
+    for given in _WRONG_CHILDREN_GIVEN:
+        assert _parents_of(graph, _person(graph, given, "Quellenfeld")) == {single.id, elSterbweidee.id}
+    marriage = _marriage_with_year(graph, "3 Jun 1921")
+    assert {marriage[0], marriage[1]} == {single.id, elSterbweidee.id}
+
+
+def test_emission_gate_splits_on_a_birth_place_conflict_alone(monkeypatch):
+    """D050b (finding 21 1b): a stated birth place that conflicts
+    (normalize_place-unequal under the curated place groups) while the
+    stated years agree is an identity-split trigger exactly like a
+    far-apart year: the sheet routes to the split-off identity, its
+    family attached, its spouse edge included; the root's own family is
+    untouched. Finding 13's day-level note-only rule and the Class-2
+    month-level day disagreement (one person) live elsewhere and stay
+    untouched by this gate."""
+    graph = _run_gate_crawl(monkeypatch, [_GATE_1871_URL, _GATE_SARATA_URL])
+
+    augusts = _quellenfelds(graph)
+    assert len(augusts) == 2, (
+        "a conflicting birth place must split the identity exactly like a "
+        "far-apart birth year does (D050b)"
+    )
+    born_arzis = next(p for p in augusts if p.birth_place == "Arzis")
+    born_sarata = next(p for p in augusts if p.birth_place == "Sarata")
+    assert born_arzis.birth_year == "1 Jan 1871"
+    assert born_sarata.birth_year == "1 Jan 1871"
+    assert any("Identity kept distinct" in note for note in born_sarata.notes)
+
+    ida = _person(graph, "Ida", "Woltdammmann")
+    johann = _person(graph, "Johann", "Quellenfeld")
+    assert ida.id in _spouse_ids(graph, born_sarata)
+    assert _parents_of(graph, johann) == {born_sarata.id, ida.id}
+    marriage = _marriage_with_year(graph, "5 Jun 1895")
+    assert {marriage[0], marriage[1]} == {born_sarata.id, ida.id}
+
+    # The root's own family is untouched, and the INV-03 note names the
+    # place conflict.
+    marta = _person(graph, "Marta", "Moosbeck")
+    assert marta.id in _spouse_ids(graph, born_arzis)
+    assert ida.id not in _spouse_ids(graph, born_arzis)
+    note = _visit_conflict_note(graph, born_arzis, _GATE_SARATA_URL)
+    assert note is not None
+    assert "conflicting birth place" in note
+
+
+def test_emission_gate_does_not_split_when_the_two_places_are_one_curated_place(monkeypatch):
+    """D050b's conservative side: two spellings the curated place groups
+    say are one village must not split anything -- the agreeing sheet
+    still attaches to the one identity, spouse edges and all (no
+    over-blocking, no over-splitting)."""
+    graph = _run_gate_crawl(monkeypatch, [_GATE_ARZIS2_URL, _GATE_ARCIS_URL])
+
+    augusts = _quellenfelds(graph)
+    assert len(augusts) == 1, (
+        "Neu Arzis and Neu Arcis are one curated place: the second sheet's "
+        "subject row agrees, so nothing may split"
+    )
+    single = augusts[0]
+    assert not any("Identity kept distinct" in note for note in single.notes)
+    assert not any("not linked to this person" in note for note in single.notes)
+
+    marta = _person(graph, "Marta", "Moosbeck")
+    christine = _person(graph, "Christine", "Quirlbach")
+    assert marta.id in _spouse_ids(graph, single)
+    assert christine.id in _spouse_ids(graph, single)
+    assert _parents_of(graph, _person(graph, "Otto", "Quellenfeld")) == {single.id, marta.id}
+    assert _parents_of(graph, _person(graph, "Daniel", "Quellenfeld")) == {single.id, christine.id}

@@ -77,6 +77,10 @@ _NEAR_DATE_MONTH_CLASH = "18 Jun 1862"
 
 _DOC_A_URL = "https://example.invalid/date_conflict_a.txt"
 _DOC_B_URL = "https://example.invalid/date_conflict_b.txt"
+_DOC_C_URL = "https://example.invalid/date_conflict_c.txt"
+
+# A third child name for the three-sheet plurality scenario.
+_CHILD_C_GIVEN = "Konrad"
 
 
 def _sheet(child_given: str, child_year: str, wife_birth: str) -> str:
@@ -243,9 +247,9 @@ def test_branch_b_graph_month_disagreement_keeps_one_person_and_records_the_note
     assert _NEAR_DATE_FIRST in note and _NEAR_DATE_MONTH_CLASH in note
 
 
-def test_branch_b_graph_close_year_only_difference_is_silent_and_never_splits():
-    # Two close-but-different bare years are ordinary source noise (the
-    # CONFLICTING_YEAR_GAP_THRESHOLD rule): no note, no split, first wins.
+def test_branch_b_graph_close_year_only_difference_has_plurality_note_but_no_split():
+    # Two close-but-different bare years now trigger the plurality policy:
+    # a note is added and the majority value wins; identity is never split.
     g = PersonGraph()
     wife = g.get_or_create_person(_WIFE_GIVEN, _WIFE_SURNAME, VARIANTS, 0)
     g.merge_person_attrs(wife.id, birth_year="1862", birth_place=_PLACE)
@@ -253,8 +257,10 @@ def test_branch_b_graph_close_year_only_difference_is_silent_and_never_splits():
         _WIFE_GIVEN, _WIFE_SURNAME, VARIANTS, "1863", _PLACE
     ) is None
     g.merge_person_attrs(wife.id, birth_year="1863", birth_place=_PLACE)
-    assert wife.birth_year == "1862"
-    assert wife.notes == []
+    assert wife.birth_year == "1862"  # tie (1 source each, no FactSource), first wins
+    note = next((n for n in wife.notes if n.startswith("Sources disagree on birth year")), None)
+    assert note is not None, "a within-threshold year difference must now produce a Sources-disagree note"
+    assert "1862" in note and "1863" in note
 
 
 # ---------------------------------------------------------------------------
@@ -337,4 +343,87 @@ def test_branch_b_two_sheets_keep_one_wife_and_note_survives_into_the_gedcom(
     assert "Verify against the source documents" in note_line
     # The export carries the first-seen date (GEDCOM month code uppercased).
     assert "2 DATE 1 MAR 1862" in text
+    _assert_no_dangling_pointers(out)
+
+
+# ---------------------------------------------------------------------------
+# Branch C -- plurality swap: three sheets, first gives one date, next two
+# give a different date. The majority value must win and its note must survive
+# into the written GEDCOM.
+# ---------------------------------------------------------------------------
+
+
+def _run_three_sheet_crawl(monkeypatch, doc_a: str, doc_b: str, doc_c: str) -> PersonGraph:
+    """Like _run_two_sheet_crawl but with a third sheet -- same monkeypatch
+    protocol; the third document url is _DOC_C_URL."""
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits, state=None
+    ):
+        if (given, surname) == (_HUSBAND_GIVEN, _HUSBAND_SURNAME):
+            return [
+                SearchHit(document_url=_DOC_A_URL, snippet=doc_a),
+                SearchHit(document_url=_DOC_B_URL, snippet=doc_b),
+                SearchHit(document_url=_DOC_C_URL, snippet=doc_c),
+            ]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {_DOC_A_URL: doc_a, _DOC_B_URL: doc_b, _DOC_C_URL: doc_c}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name=_HUSBAND_GIVEN,
+        surname=_HUSBAND_SURNAME,
+        max_tree_search_depth=1,
+        max_requests=15,
+        contact="test@example.invalid",
+    )
+    return crawl.run_crawl(config, _LOG)
+
+
+def test_branch_c_plurality_swap_majority_date_wins_and_note_reaches_gedcom(
+    monkeypatch, tmp_path
+):
+    # Three sheets: doc_a gives _NEAR_DATE_FIRST (1 citation), docs b+c give
+    # _NEAR_DATE_SECOND (2 citations). The plurality policy must swap to the
+    # majority value and record it in the GEDCOM.
+    doc_a = _sheet(_CHILD_A_GIVEN, "1886", _NEAR_DATE_FIRST)
+    doc_b = _sheet(_CHILD_B_GIVEN, "1905", _NEAR_DATE_SECOND)
+    doc_c = _sheet(_CHILD_C_GIVEN, "1912", _NEAR_DATE_SECOND)
+    graph = _run_three_sheet_crawl(monkeypatch, doc_a, doc_b, doc_c)
+
+    wives = _people_named(graph, _WIFE_GIVEN, _WIFE_SURNAME)
+    assert len(wives) == 1, "plurality swap must never split the person (INV-02)"
+    wife = wives[0]
+    assert wife.birth_year == _NEAR_DATE_SECOND, (
+        "2 citations for the second date must win over 1 for the first"
+    )
+    note = next(
+        (n for n in wife.notes if n.startswith("Sources disagree on birth year")), None
+    )
+    assert note is not None
+    assert _NEAR_DATE_FIRST in note and _NEAR_DATE_SECOND in note
+    assert "2 sources" in note
+    assert "swapped to plurality value" in note
+
+    out = tmp_path / "branch_c.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+    assert text.count(f"1 NAME {_WIFE_GIVEN} /{_WIFE_SURNAME}/") == 1
+    note_line = next(
+        line for line in text.splitlines()
+        if line.startswith("1 NOTE Sources disagree on birth year")
+    )
+    assert _NEAR_DATE_FIRST in note_line and _NEAR_DATE_SECOND in note_line
+    assert "swapped to plurality value" in note_line
+    assert "Verify against the source documents" in note_line
+    # The export carries the plurality winner (GEDCOM month code uppercased).
+    assert "2 DATE 18 MAR 1862" in text
     _assert_no_dangling_pointers(out)

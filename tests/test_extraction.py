@@ -458,3 +458,119 @@ def test_extract_relatives_reads_a_columnar_register_document():
     assert magdalene.birth_place == "Neu Arcis"
     parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Steinmark"}
     assert parents == {"Sterbweiderich Steinmark", "Christiana Quellenfeld"}
+
+
+# ----------------------------------------------------------------------
+# D053: prose spouse patterns must not bind on columnar registers
+# ----------------------------------------------------------------------
+
+
+_REG_HEADER = "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge"
+
+
+def _register_doc_with_wife_of_remark() -> str:
+    """A REG-FM-shaped document whose remarks column carries wife-of prose
+    -- the measured Class-4 shape: the prose capture names a relation of
+    some row's person, attributed to whichever same-named person matched
+    the window's name column."""
+    return "\n".join([
+        "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)",
+        "",
+        _REG_HEADER,
+        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14  Wife/Sterbweiderich Weber",
+        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Woltdammmann",
+        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
+        "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
+        "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",
+    ])
+
+
+def test_a_columnar_register_row_wife_of_prose_mints_no_spouse_candidate():
+    """D053: en_wife_of on a columnar register row emits no spouse
+    candidate -- the Class-4 male-male spouse edge cannot arise from a
+    register document's remarks column."""
+    doc = _register_doc_with_wife_of_remark()
+    result = extract_relatives(doc, "Magdalene", "Steinmark", _URL)
+
+    spouses = [c for c in result.relatives if c.relation_type == "spouse"]
+    assert spouses == [], [c.pattern_name for c in spouses]
+    # The register's own row facts still flow (the register path is
+    # unaffected by the gate).
+    magdalene = next(pf for pf in result.person_facts if pf.raw_name == "Magdalene Steinmark")
+    assert magdalene.birth_year == "18 Jan 1908"
+    parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Steinmark"}
+    assert parents == {"Sterbweiderich Steinmark", "Christiana Quellenfeld"}
+
+
+def test_prose_spouse_patterns_still_bind_outside_columnar_registers():
+    """The gate is scoped to columnar-register documents: the same wife-of
+    prose on a narrative document still yields the spouse candidate."""
+    text = (
+        "Anna Mueller, wife of Otto Weber, was born 1 Jan 1902 in Arzis.\n"
+        "Her sister Berta, wife of Jakob Woltdammmann, lived nearby."
+    )
+    result = extract_relatives(text, "Anna", "Mueller", "https://example.invalid/prose.txt")
+    wife_of = [c for c in result.relatives if c.pattern_name == "en_wife_of"]
+    assert {c.raw_name for c in wife_of} == {"Otto Weber", "Jakob Woltdammmann"}
+
+
+def test_the_family_sheet_and_register_paths_are_unaffected_on_a_register_class_document():
+    """A document carrying BOTH a columnar header and a Koblenz sheet:
+    the D053 gate withholds prose spouse candidates only -- the structured
+    family-sheet candidates and the register's own row facts still flow.
+    The subject anchors both halves: the register row and the sheet's
+    wife row share her name."""
+    doc = "\n".join([
+        "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)",
+        "",
+        _REG_HEADER,
+        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Woltdammmann",
+        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
+        "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
+        "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",
+        "",
+        "husband:   Woltdammmann        Jakob            1 Jan 1898 Tarutino",
+        "wife:      Steinmark       Magdalene        18 Jan 1908 Neu Arcis",
+        "children:                  Berta            1 Jan 1930 Neu Arcis",
+    ])
+    result = extract_relatives(doc, "Magdalene", "Steinmark", _URL)
+    # The sheet's spouse candidate (structured path) is emitted.
+    assert any(c.pattern_name == "family_sheet_spouse" and c.raw_name == "Jakob Woltdammmann"
+               for c in result.relatives)
+    # The prose wife-of candidate (remarks column) is withheld.
+    assert not any(c.relation_type == "spouse" and c.pattern_name.startswith("en_")
+                   for c in result.relatives)
+    # The register's row facts still flow: the subject's own register row
+    # and both named parents from its columns.
+    magdalene = next(pf for pf in result.person_facts if pf.raw_name == "Magdalene Steinmark")
+    assert magdalene.birth_year == "18 Jan 1908"
+    register_parents = {p.parent_name for p in result.parent_child_facts
+                        if p.child_name == "Magdalene Steinmark"}
+    assert {"Sterbweiderich Steinmark", "Christiana Quellenfeld"} <= register_parents
+
+
+def test_non_spouse_prose_patterns_still_bind_on_columnar_registers():
+    """The recorded scope (extends D053): spouse prose patterns only.
+    Parent-child and sibling prose matches on a columnar register keep
+    their current behaviour -- their existing date-gap sanity backstops
+    cover them, and the review session measured no incorrect verdicts in
+    those classes."""
+    doc = "\n".join([
+        "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)",
+        "",
+        _REG_HEADER,
+        "Steinmark, Otto              1 Jan 1900 Arzis    Gustav          Weber, Anna              2766533/1 14  son of Gustav Weber; brother of Karl Weber",
+        "Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Pauline           25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
+        "Achterberg, Jakob             7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
+        "Quellenfeld, Christiana      23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",
+    ])
+    result = extract_relatives(doc, "Otto", "Steinmark", _URL)
+    patterns = {c.pattern_name for c in result.relatives}
+    assert "en_son_of" in patterns
+    assert "en_brother_of" in patterns
+    assert not any(c.relation_type == "spouse" for c in result.relatives)

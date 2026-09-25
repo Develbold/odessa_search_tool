@@ -1,0 +1,236 @@
+"""Cache-only re-export: replay a review export through the current engine.
+
+Regenerates an export (including the whole-document review index and
+documents store) against an already-warm on-disk response cache without
+issuing a single live network request -- the cache-replay re-export the
+review-harness measurement notes call for (docs/open_tasks.md section 21's
+measurement note). Modeled on scripts/compare_search_order.py's --mode
+cache: the crawl's PoliteSession is replaced by a cache-only session whose
+underlying ``requests.Session`` is a raising sentinel, so a live request is
+structurally impossible, not merely discouraged.
+
+Two miss policies:
+
+  --on-miss abort (default)  a cache miss raises immediately; the run ends
+                             loudly with the miss count and the first miss's
+                             method and URL (never the POST body: query
+                             strings carry the searched names, INV-05).
+  --on-miss empty404         a cache miss returns a minimal 404-like
+                             response so the run completes; the export is
+                             then DEGRADED -- report the miss count with it,
+                             never present it as a clean replay.
+
+Either way the runner afterwards re-reads the run's own search log and
+asserts it records zero live request lines ("GET  #N"/"POST #N" -- cache
+hits log "(cached)" instead), then prints the review-store counts the CLI
+logged, so a caller can verify "0 fetched documents, cache hits only" from
+the run's own log.
+
+Usage:
+  python scripts/reexport_cache_only.py --given <given> --surname <surname> \
+      --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
+      --max-requests 5000 --review-max-document-chars 0 \
+      --output-dir odessa_results --cache-dir .odessa_cache
+
+INV-05: this script is name-free -- the subject and contact arrive only as
+runtime arguments; nothing real is embedded here. All output files go to
+--output-dir, which must be a gitignored location (the default is).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+# Ensure the worktree source is found before an editable install that may
+# point at another checkout (same preamble as scripts/compare_search_order.py).
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from odessa_tool import cli, crawl
+from odessa_tool.cache_store import read_entry
+from odessa_tool.config import CrawlConfig
+from odessa_tool.http_client import PoliteSession, _CachedResponse
+
+
+class CacheMissError(RuntimeError):
+    """A cache-only replay needed a response the cache does not hold.
+
+    The message carries only the method and URL -- never the POST body,
+    whose query fields carry the searched person's name (INV-05).
+    """
+
+
+class _NoNetworkSentinel:
+    """Replaces PoliteSession's ``requests.Session``; raises on any use."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise AssertionError(
+            f"Cache-only re-export: attempted live network call via .{name}(). "
+            "No live request may be issued by this runner."
+        )
+
+
+class _CacheOnlyReplaySession(PoliteSession):
+    """Serves every request from the on-disk cache; never touches the net.
+
+    Cache hits are counted and cost no budget slot (PoliteSession's own
+    accounting). Misses either raise (``--on-miss abort``) or return a
+    404-like empty response (``--on-miss empty404``) -- a miss is never
+    written to the cache, so the operator's warm cache is left untouched.
+    """
+
+    def __init__(self, config: CrawlConfig, logger) -> None:
+        super().__init__(config, logger)
+        self.session = _NoNetworkSentinel()  # type: ignore[assignment]
+        self.cache_misses = 0
+        self.missed_urls: list[str] = []
+
+    def _serve(self, method: str, url: str, params: dict | None,
+               data: dict | None) -> _CachedResponse:
+        key = self._cache_key(method, url, params, data)
+        entry = read_entry(self.config.cache_dir, key)
+        if entry is not None:
+            self.cache_hit_count += 1
+            # The same '(cached)' debug line the live PoliteSession logs on
+            # a hit, so the run's search log keeps its cache-hit audit
+            # surface (a cache-only run's log must read "cache hits only").
+            self.logger.debug("%s (cached) %s", "GET " if method == "GET" else "POST", url)
+            return _CachedResponse(entry)
+        self.cache_misses += 1
+        if len(self.missed_urls) < 20:
+            self.missed_urls.append(f"{method} {url}")
+        if self._on_miss == "abort":
+            raise CacheMissError(
+                f"cache miss on {method} {url} -- the warm cache does not "
+                f"cover this replay; no live request was issued"
+            )
+        # The empty404 path consumes a budget slot exactly as a live request
+        # would, so --max-requests still polices a degraded replay.
+        self._check_budget(url)
+        self.request_count += 1
+        return _CachedResponse({"status_code": 404, "url": url, "text": "",
+                                "headers": {}})
+
+    _on_miss = "abort"
+
+    def get(self, url: str, **kwargs: Any) -> _CachedResponse:  # type: ignore[override]
+        return self._serve("GET", url, kwargs.get("params"), None)
+
+    def post(self, url: str, **kwargs: Any) -> _CachedResponse:  # type: ignore[override]
+        return self._serve("POST", url, kwargs.get("params"), kwargs.get("data"))
+
+
+def _newest_search_log(output_dir: Path) -> Path:
+    logs = sorted(output_dir.glob("search_log_*.txt"), key=lambda p: p.stat().st_mtime)
+    if not logs:
+        raise SystemExit(f"no search log written under {output_dir} -- the run did not start?")
+    return logs[-1]
+
+
+def _count_live_request_lines(log_path: Path) -> tuple[int, list[str]]:
+    """Live request lines are the engine's own 'GET  #N url'/'POST #N url'
+    debug lines; cache hits are logged with a '(cached)' marker instead."""
+    live_pattern = re.compile(r"(?:GET|POST) +#\d+ +https?://\S+")
+    hits = 0
+    samples: list[str] = []
+    with open(log_path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if live_pattern.search(line):
+                hits += 1
+                if len(samples) < 5:
+                    samples.append(line.strip())
+    return hits, samples
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Cache-replay re-export of a review session (no live requests).")
+    parser.add_argument("--given", required=True)
+    parser.add_argument("--surname", required=True)
+    parser.add_argument("--contact", required=True,
+                        help="User-Agent contact string (never stored by this script)")
+    parser.add_argument("--output-dir", default="odessa_results")
+    parser.add_argument("--cache-dir", default=".odessa_cache")
+    parser.add_argument("--max-tree-search-depth", type=int, default=2)
+    parser.add_argument("--max-generations", type=int, default=5)
+    parser.add_argument("--max-requests", type=int, default=5000,
+                        help="The budget guard the replay runs under; a fully "
+                             "cached replay never spends a slot (hits are free)")
+    parser.add_argument("--review-max-document-chars", type=int, default=0,
+                        help="0 stores whole documents -- the replay-measurement "
+                             "shape the whole-store readability gate requires")
+    parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
+                        help="abort: fail loudly on the first cache miss; "
+                             "empty404: complete the run degraded (report misses)")
+    args = parser.parse_args(argv)
+
+    argv_cli = [
+        "--given", args.given, "--surname", args.surname,
+        "--contact", args.contact,
+        "--max-tree-search-depth", str(args.max_tree_search_depth),
+        "--max-generations", str(args.max_generations),
+        "--max-requests", str(args.max_requests),
+        "--review-max-document-chars", str(args.review_max_document_chars),
+        "--delay", "0",  # cache reads: pacing is meaningless, no live request either way
+        "--output-dir", args.output_dir,
+        "--cache-dir", args.cache_dir,
+        "--yes",
+    ]
+
+    _CacheOnlyReplaySession._on_miss = args.on_miss
+    original = crawl.PoliteSession
+    holder: list[_CacheOnlyReplaySession] = []
+
+    class _Capturing(_CacheOnlyReplaySession):
+        def __init__(self, cfg: CrawlConfig, lgr) -> None:
+            super().__init__(cfg, lgr)
+            holder.append(self)
+
+    crawl.PoliteSession = _Capturing  # type: ignore[attr-defined]
+    rc = 0
+    try:
+        rc = cli.main(argv_cli)
+    except CacheMissError as exc:
+        print(f"reexport_cache_only: ABORTED on cache miss: {exc}")
+        rc = 1
+    finally:
+        crawl.PoliteSession = original  # type: ignore[attr-defined]
+
+    session = holder[0] if holder else None
+    print(f"reexport_cache_only: exit={rc}")
+    if session is not None:
+        print(f"reexport_cache_only: cache_hits={session.cache_hit_count} "
+              f"cache_misses={session.cache_misses} live_requests=0 (sentinel session)")
+        for missed in session.missed_urls:
+            print(f"reexport_cache_only: MISS {missed}")
+
+    log_path = _newest_search_log(Path(args.output_dir))
+    live, samples = _count_live_request_lines(log_path)
+    print(f"reexport_cache_only: search log {log_path.name} live-request lines={live}")
+    for sample in samples:
+        print(f"reexport_cache_only: LIVE LINE SAMPLE {sample}")
+
+    store_log = Path(args.output_dir)
+    review_lines = []
+    for log in sorted(store_log.glob("search_log_*.txt"), key=lambda p: p.stat().st_mtime):
+        text = log.read_text(encoding="utf-8", errors="replace")
+        review_lines = [line.strip() for line in text.splitlines()
+                        if "Wrote review" in line]
+        if review_lines:
+            break
+    for line in review_lines:
+        print(f"reexport_cache_only: {line}")
+
+    if rc != 0 or live != 0 or (session is not None and session.cache_misses and
+                                args.on_miss == "abort"):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

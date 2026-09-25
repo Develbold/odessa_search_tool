@@ -1151,3 +1151,150 @@ both network-free by construction:
   hand or run `compare_search_order.py --mode cache` as a one-off.
   A future slice could persist a tier histogram next to the sanity
   summary (the graph already carries every person's tier).
+
+## 23. M006/S01 fix state for section 21: the four fixes are landed and
+pinned offline; the 113-verdict replay measurement is staged and waiting on
+the verdict sidecar, which is operator state the isolated worktree cannot reach
+(2026-09-24, M006/S01 T06)
+
+**The four fixes are landed and pinned offline.**  Each class from
+section 21 has its demo battery in `tests/test_review_harness.py`
+(M006/S01 four-class demo battery section): a verdict filed against a
+deliberately-wrong engine state classifies `still_X` at the wrong-engine
+baseline, then the fix's effect is demonstrated with the zero-regression
+direction (counts of `regressions` stay 0 across both states) pinned in
+every test.  Two classes classify through the harness end to end
+(Class 2's identity-split note moves `still_rejected` ->
+`rejection_lifted` when the curated pair dissolves the split; Class 4's
+prose-spouse edge on a columnar register moves `still_derived` ->
+`fixed`).  Two classes document their honest harness-granularity
+residual: the Class 1 emission gate routes the wrong-sheet spouse edge
+to the split-off identity, which shares the wrong edge's PersonKey, so
+the replay classification stays `still_derived` and the gate is proven
+by the visit-conflict note plus the zero-regression direction; the
+Class 3 plurality swap is proven at the graph level (the rebuilt export
+stores the majority value and lists every cited value in the note)
+because the replay's derivation index is extraction-level and still
+finds the first-cited value in the stored corpus.  Full offline suite
+at the time of writing: 923 passed, 2 skipped, 1 xfailed (817 baseline
+plus the milestone's new pins).
+
+**The cache-only re-export.**  `scripts/reexport_cache_only.py`
+reconstructs the export command from the recorded search logs (subject
+and shape per section 21: tree-search depth 2, 5 generations up, request
+budget 5000, `--review-max-document-chars 0`) and replays it against the
+warm cache through a cache-only session whose underlying
+`requests.Session` is a raising sentinel, so a live request is
+structurally impossible; a cache miss either aborts loudly (default) or
+returns a 404-like response with the miss counted
+(`scripts/reexport_cache_only.py --help`).  The runner re-reads the
+run's own search log afterwards and counts the engine's live-request
+lines (`GET  #N` / `POST #N`; cache hits log `(cached)` instead), so the
+"zero fetched documents, cache hits only" confirmation is read from the
+run's log rather than claimed.  Offline unit tests for the runner live
+in `tests/test_reexport_cache_only.py` (miss policy, budget accounting
+on the degraded path, the never-a-query-body miss message, the live-line
+scan).  The exact command shape for re-running it against this review
+session's subject:
+
+```bash
+python scripts/reexport_cache_only.py --given <G> --surname <S> \
+  --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
+  --max-requests 5000 --review-max-document-chars 0 \
+  --output-dir odessa_results --cache-dir .odessa_cache
+```
+
+The first attempt at this run (three starts on 2026-09-24 before this
+task) wrote no export.  Correction recorded during T06's reconciliation
+(2026-09-24 ~21:36): the first two starts were recorded as killed but in
+fact survived as orphaned processes and ran for hours; T06 terminated
+them (verified: no odessa process remains) and the third start was
+already gone.  Their swept log copies (recoverable from commit
+`2c2ea99`'s tree) record the cache's state honestly -- 31 live / 867
+cached (first), 970 live / 3047 cached (second; the "952 by the second
+run's kill" figure was this counter mid-flight), 0 live / 2315 cached
+(third, a pure replay) -- and their final hours appended no new
+requests, only cached-document processing.  Together with the
+2026-09-22 session they warm the cache for this replay.
+
+**What the replay measurement still waits on.**  The 2026-09-22 verdict
+sidecar (`<base>_review_verdicts.jsonl`, 113 verdicts: 84 correct, 25
+incorrect over 17 distinct fact ids, 3 recall reports) is operator state
+under gitignore next to the operator's own `odessa_results/`.  The
+milestone's isolated worktree cannot see it: the worktree shares the
+warm `.odessa_cache` by symlink, but `odessa_results/` itself is not
+staged and reaching into the main checkout is barred by the isolation
+guard (both the shell wrapper and the exec runner refuse any path that
+resolves to the project root).  So T06's replay step
+(`review-harness --json` against the fresh export) did NOT run here and
+no measured counts are claimed.  Second correction recorded during
+T06's reconciliation: the 20:51 "staged" replay had in fact died with
+its session before writing any export -- its log
+(`search_log_20260924_205138.txt`) holds 1361 request lines, all
+cached, zero live-request lines by the runner's own
+`_count_live_request_lines`, and no "Wrote review" lines, so no review
+index or documents store existed.  A fresh cache-only replay was
+dispatched detached on 2026-09-24 21:38 (runner stdout
+`odessa_results/.reexport_runner_stdout_2.txt`, search log
+`search_log_20260924_213822.txt`) and ran cache-only at every poll,
+but it did NOT complete: the process was killed externally at
+23:07:44 local mid-crawl after ~89 minutes (runner stdout and search
+log both stop at that second; no runner footer, no "Wrote review"
+lines, no `*_review.json` or `*_review_documents/` artifacts on disk
+when checked 2026-09-25 morning) -- neither exit=0 nor a cache-miss
+abort, so the §2a completion check has no passing evidence and no miss
+count to record; zero live-request lines at every poll including the
+post-mortem scan.  The completion state, store counts, and the exact
+verification commands remain pinned in
+`.gsd/phases/06-review-fixes-identity-attribution-place/T06-S01-CLOSEOUT-RUNBOOK.md`
+(§2), which also restates why inline awaits kept killing sessions;
+the efficient resume is the same cache-only command run on the main
+checkout (which shares the warm cache through the symlink target), so
+one checkout pass completes export + sidecar staging + harness run
+together.  The
+sidecar's absence is the single remaining input for the measurement,
+and the run is one command once the sidecar is staged next to the
+fresh export (the harness resolves `<base>_review_verdicts.jsonl` as
+the review index's sibling).  Until
+then the per-class movement, the regressions-0 check on the 84 correct
+verdicts, and the 3 recall reports' classification (finding 20c) are
+proven offline by the demo battery, not by the real corpus -- recorded
+here as an open measurement, not a hidden one.
+
+- *(operator step, owner: Hans)*  Stage the verdict sidecar next to the
+  fresh `<base>_review.json` and run
+  `odessa-tool review-harness --json <fresh>_review.json`; record the
+  per-class movement, the regressions count on the 84 correct verdicts,
+  and the recall outcomes in section 21.
+
+**INV-05 incident, discovered and remediated during T06 (one commit of
+history rewrite still owed).**  A prior attempt of this task staged the
+re-export's search logs under `odessa_results_M006/` -- a directory name
+outside `.gitignore`'s `odessa_results/` pattern -- and the stop-hook
+auto-commit swept those three search logs (real register text, real
+names, the operator's contact string) plus the worktree's
+`.odessa_cache` symlink (an absolute machine path) into one commit
+(`2c2ea99`, 2026-09-24).  Remediation in the tree: the three logs are
+removed from the working tree, `.gitignore` now carries both
+`odessa_results_*/` (milestone-scoped staging) and a bare `.odessa_cache`
+line (a symlink is a file to git, so the directory pattern alone let one
+get committed), and the runner above plus its tests are name-free.  The
+leak remains in that one commit's tree and blobs until the history
+rewrite runs; the scan's `--history` gate on the machine that owns the
+watchlist is the check that Siedkamp name them.
+
+- *(operator step, owner: Hans)*  Run the history rewrite on the machine
+  with the watchlist (the scan's `--history` mode asserts it) so the
+  swept search logs leave `2c2ea99`'s tree; also untrack the committed
+  `.odessa_cache` symlink (`git rm --cached .odessa_cache`) -- the
+  absolute path blob is machine state, not project content (it is
+  still tracked as of T06's reconciliation).
+
+- *(operator step, owner: Hans)*  Triage the three pre-existing M001
+  token-replacement prose artifacts that remain in `README.md` (TUI
+  section, "Name splitting", "Name matching" -- the modal "may" was
+  swept by the history rewrite; section 10's residue class): do not
+  restore the tokens by hand (INV-05); check each against
+  `.gsd/pre-rewrite-backup.bundle` and reword name-free if the sentence
+  reads wrong.  The same artifact class may exist elsewhere in docs/ or
+  docstrings; do not sweep for it in this milestone.

@@ -78,6 +78,13 @@ def test_normalize_place_merges_known_place_spellings():
     assert normalize_place("Kloestitz") == normalize_place("Klostitz")
 
 
+def test_normalize_place_merges_Sterbweideenstal_Sterbweideensthahl():
+    # "Sterbweideensthahl" (double-h) caused identity splits because it was not in
+    # the curated group alongside "Sterbweideenstal" / "Sterbweideensthal".
+    assert normalize_place("Sterbweideenstal") == normalize_place("Sterbweideensthahl")
+    assert normalize_place("Sterbweideensthal") == normalize_place("Sterbweideensthahl")
+
+
 def test_normalize_place_keeps_different_villages_apart():
     # A differing Alt/Neu qualifier is a different village however close
     # the spelling -- these groups are curated for exactly this reason.
@@ -153,6 +160,30 @@ def test_no_place_belongs_to_two_groups():
         for name in group:
             assert name not in seen, f"{name!r} is in both {seen[name]} and {group}"
             seen[name] = group
+
+
+def test_every_tal_place_has_tahl_variant():
+    # Guard for the S02 tahl sweep (D054): every tal-ending member of every
+    # curated group must have its "tahl" sibling in the same group.
+    import re
+
+    for group in _reviewed_place_groups():
+        for member in group:
+            if re.search(r"tal\b", member):
+                tahl = re.sub(r"tal\b", "tahl", member)
+                assert tahl in group, (
+                    f"{member!r} has no tahl variant {tahl!r} in group {group}"
+                )
+
+
+def test_tahl_spelling_canonicalizes_to_same_place_as_tal():
+    # Unit test: a tahl spelling merges onto the same identity as its tal form.
+    assert normalize_place("Gnadentahl") == normalize_place("Gnadental")
+    assert normalize_place("Hoffnungstahl") == normalize_place("Hoffnungstal")
+    assert normalize_place("Freudentahl") == normalize_place("Freudental")
+    assert normalize_place("Korntahl") == normalize_place("Korntal")
+    assert normalize_place("Korntahl I") == normalize_place("Korntal I")
+    assert normalize_place("Sterbweideenstahl") == normalize_place("Sterbweideenstal")
 
 
 # ---------------------------------------------------------------------------

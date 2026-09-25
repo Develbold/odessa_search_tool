@@ -161,6 +161,37 @@ def check_siblings(sibling_a: Person, sibling_b: Person) -> SanityViolation | No
     return None
 
 
+def check_spouse_sex(spouse_a: Person, spouse_b: Person) -> SanityViolation | None:
+    """A spouse edge between two people whose RECORDED sexes are equal.
+
+    ``Person.sex`` is only ever set from an explicit structured label -- a
+    ``husband:``/``wife:``/``father:``/``mother:`` row on a family sheet or
+    a register's own Father/Mother column (D-14) -- never guessed from a
+    name. So two endpoints both carrying a recorded sex, and the same one,
+    is positive evidence that at least one of the two attachments is
+    wrong: a prose pattern matched a columnar table row's remarks column
+    (finding 21 Class 4), or two same-named people were blended into one
+    identity (finding 21 Class 1c). The edge is withheld (INV-03: the
+    check rejects the edge, never the person -- both nodes stay), and the
+    caller logs the refusal at INFO: unlike a chronological mismatch this
+    check cannot be confirmed from dates alone, so it is a soft guard,
+    deliberately distinct from the engine's WARNING rejections (the
+    finding's own wording).
+
+    An unrecorded sex on either side stays the ordinary missing-data case,
+    exactly like ``families()``' no-sex branch: absence means the source
+    never stated it, which is no evidence of anything, so no guard, no
+    note. The reason text deliberately shares no leading phrase with the
+    same-sex two-parent note graph.families() emits ("Both recorded
+    parents have the same recorded sex ...", the HUSB/WIFE slotting note)
+    so a reviewer can tell the two conditions apart by note text alone."""
+    if spouse_a.sex and spouse_b.sex and spouse_a.sex == spouse_b.sex:
+        return SanityViolation(
+            f"both spouses carry the same recorded sex ({spouse_a.sex})"
+        )
+    return None
+
+
 def check_marriage(spouse_a: Person, spouse_b: Person, marriage_year: str | None) -> SanityViolation | None:
     marriage = parse_date(marriage_year)
     if marriage is None:

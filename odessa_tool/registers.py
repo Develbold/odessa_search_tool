@@ -351,6 +351,57 @@ def _parse_rows(text: str) -> list[_Row]:
     return rows
 
 
+# D053's columnar register class: a document that presents as a columnar
+# vital-register table is a columnar register class even when
+# ``_refusal_reason`` refuses to parse it -- the docs/vital_record_formats.md
+# survey's un-parsed families (EWZ, MARR, REG-P, OTHERH, CEM, LAND, SPOUSE)
+# as well as the one class the parser handles, REG-FM. The survey's own
+# header sniffer is the classifier: a column-0 line with three or more runs
+# of two-or-more spaces (>= four columns) carrying one of the survey's
+# keywords. Precision is the safe direction here -- a false negative keeps
+# the pre-gate behavior (the same-sex guard, D050c, still catches the
+# residual same-sex edges), while a false positive would withhold genuine
+# prose candidates -- so the sniffer deliberately skips the Koblenz
+# family-sheet rows (label-prefixed lines are sheet rows, never column
+# headers) and the GEDLIST sigil list, which is not columnar at all.
+_COLUMNAR_HEADER_KEYWORDS = (
+    "film", "frame", "year", "reg", "pge", "page", "remarks", "born", "birth", "death",
+)
+_CLASS_SCAN_LINES = 60
+_SHEET_LABEL_LINE_RE = re.compile(r"(?i)^\s*(?:husband|wife|father|mother|children)\s*\d*\s*:")
+
+
+@lru_cache(maxsize=1024)
+def is_columnar_register(document_text: str) -> bool:
+    """Does this document present as a columnar vital-register table (D053)?
+
+    The docs/vital_record_formats.md survey's header sniffer, verbatim in
+    intent: the first line starting at column 0 with three or more runs of
+    two-or-more spaces that contains one of
+    Film/Frame/Year/Reg/Pge/Page/Remarks/Born/Birth/Death makes the
+    document a columnar register. This runs on every document the
+    extraction layer sees, including the ones ``_refusal_reason`` refuses
+    to parse -- the class question and the parse question are independent.
+
+    Memoized on the document text (D-01/D-02, the same rationale as
+    ``_parse_rows``): the caller is per-(subject, document) and
+    ``crawl.document_texts`` hands back the identical string object on
+    every re-read, so the large key is hashed once; bounded at the same
+    1024 as the other text-keyed memos.
+    """
+    for line in document_text.splitlines()[:_CLASS_SCAN_LINES]:
+        if not line or line[0].isspace():
+            continue  # the survey's sniffer: the header starts at column 0
+        if _SHEET_LABEL_LINE_RE.match(line):
+            continue  # a Koblenz family-sheet row, never a column header
+        if len(re.findall(r" {2,}", line)) < 3:
+            continue  # fewer than four columns -- not a table header
+        low = line.lower()
+        if any(keyword in low for keyword in _COLUMNAR_HEADER_KEYWORDS):
+            return True
+    return False
+
+
 def _refusal_reason(text: str) -> str | None:
     """Diagnose why ``_parse_rows`` returned [] for this document, or None
     when the document parses (or parses to zero usable rows for other

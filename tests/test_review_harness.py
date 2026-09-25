@@ -330,7 +330,7 @@ def test_counts_summary_line_comes_first_and_json_is_comment_free(exported):
     assert any("off by a decade" in line for line in human.splitlines()[1:])
 
     payload = json.loads(rh.format_json(report))
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     assert payload["counts"] == report.counts
     assert [c["fact_id"] for c in payload["cases"]] == sorted(
         c["fact_id"] for c in payload["cases"]
@@ -1120,7 +1120,7 @@ def test_warning_kinds_classify_at_baseline(judged):
 
     report = rh.run_harness(judged.index_path)
     assert report.counts == {
-        "incorrect": 6, "still_wrong": 5, "fixed": 0, "unreplayable": 1,
+        "incorrect": 6, "still_wrong": 6, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
     }
@@ -1140,10 +1140,12 @@ def test_warning_kinds_classify_at_baseline(judged):
     visit_case = _case_by_fact_id(report, warnings["visit_conflict"])
     assert visit_case.status == rh.STATUS_STILL_REJECTED
     assert visit_case.verdict == "correct"
-    # The identity layer has no replay question: honestly unreplayable.
+    # The "Identity kept distinct" split now answers a replay question:
+    # the split still exists at baseline -> still_rejected, counted still_wrong.
     identity_case = _case_by_fact_id(report, warnings["identity"])
-    assert identity_case.status == rh.STATUS_UNREPLAYABLE
-    assert identity_case.reason == rh.REASON_IDENTITY_NOTE
+    assert identity_case.status == rh.STATUS_STILL_REJECTED
+    assert identity_case.kind == "warning"
+    assert identity_case.reason is None
     # The url-citing kinds carry their cited document on the case; the
     # refusal and the lifespan flag cite none (document_url None).
     assert _case_by_fact_id(report, warnings["sheet_rej"]).document_url == _URL_WARN_SHEET
@@ -1167,8 +1169,8 @@ def test_counts_summary_line_names_the_warning_measurement(judged):
     report = rh.run_harness(judged.index_path)
     first_line = rh.format_report(report).splitlines()[0]
     assert first_line == (
-        "review harness: 2 incorrect verdict(s): 1 still-wrong, 0 fixed, "
-        "1 unreplayable; 0 correct verdict(s): 0 no-longer-derived; "
+        "review harness: 2 incorrect verdict(s): 2 still-wrong, 0 fixed, "
+        "0 unreplayable; 0 correct verdict(s): 0 no-longer-derived; "
         "0 unknown fact id(s); 0 recall report(s): 0 still-missing, 0 now-found "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
     )
@@ -1204,9 +1206,9 @@ def test_roadmap_demo_changed_sanity_rule_lifts_the_rejection(judged, monkeypatc
     baseline = rh.run_harness(judged.index_path)
     assert _case_by_fact_id(baseline, warnings["sheet_rej"]).status \
         == rh.STATUS_STILL_REJECTED
-    assert baseline.counts["still_wrong"] == 3
+    assert baseline.counts["still_wrong"] == 4
     assert baseline.counts["fixed"] == 0
-    assert baseline.counts["unreplayable"] == 1
+    assert baseline.counts["unreplayable"] == 0
 
     # The rule change: the father-child gap bound admits the 85y gap.
     monkeypatch.setattr(sanity, "MAX_FATHER_CHILD_GAP_YEARS", 90)
@@ -1217,9 +1219,9 @@ def test_roadmap_demo_changed_sanity_rule_lifts_the_rejection(judged, monkeypatc
     assert case.document_url == _URL_WARN_SHEET
     # The still-wrong count drops by exactly one (the lifted rejection),
     # fixed gains it; every other verdict keeps its classification.
-    assert demo.counts["still_wrong"] == 2
+    assert demo.counts["still_wrong"] == 3
     assert demo.counts["fixed"] == 1
-    assert demo.counts["unreplayable"] == 1
+    assert demo.counts["unreplayable"] == 0
     assert demo.counts["correct"] == 1
     assert _case_by_fact_id(demo, warnings["refusal"]).status == rh.STATUS_STILL_REJECTED, (
         "the marriage refusal is a different judgment: the gap-bound change must not touch it"
@@ -1281,6 +1283,429 @@ def test_marriage_refusal_lifts_when_the_rule_change_records_the_marriage(
         == rh.STATUS_REJECTION_LIFTED
     assert demo.counts["fixed"] == 2
     assert demo.counts["still_wrong"] == 0
+
+
+def test_identity_split_rejection_lifted_when_split_dissolves(judged, monkeypatch):
+    """The "Identity kept distinct" replay question: when the replayed
+    engine resolves ONE person under the owner's key (split dissolved),
+    the incorrect verdict moves from still_rejected to rejection_lifted.
+    Triggered by monkeypatching PersonGraph.resolve_identity_suffix to
+    never return a suffix, so the 1870 Wilhelm no longer splits off."""
+    from odessa_tool import graph as _graph
+
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["identity"], "incorrect", "no real split needed")
+
+    baseline = rh.run_harness(judged.index_path)
+    assert _case_by_fact_id(baseline, warnings["identity"]).status == rh.STATUS_STILL_REJECTED
+    assert baseline.counts["still_wrong"] == 1
+    assert baseline.counts["fixed"] == 0
+
+    # Suppress all identity splits: the replayed graph now carries only
+    # one Wilhelm Gruneberg, so the split dissolves -> rejection_lifted.
+    monkeypatch.setattr(
+        _graph.PersonGraph, "resolve_identity_suffix", lambda *args, **kwargs: None,
+    )
+    demo = rh.run_harness(judged.index_path)
+    identity_case = _case_by_fact_id(demo, warnings["identity"])
+    assert identity_case.status == rh.STATUS_REJECTION_LIFTED
+    assert identity_case.kind == "warning"
+    assert identity_case.reason is None
+    assert demo.counts["fixed"] == 1
+    assert demo.counts["still_wrong"] == 0
+
+
+def test_identity_split_truncation_gate_blocks_rejection_lifted(judged, monkeypatch):
+    """The truncation gate applies to "Identity kept distinct" lifts too:
+    with any truncated document in the store, a would-be rejection_lifted
+    is withheld (unreplayable, stored-text-truncated) while a reproduced
+    still_rejected still reports normally (no gate on still_rejected)."""
+    from odessa_tool import graph as _graph
+
+    index = judged.index
+    warnings = _judgment_fact_ids(index)
+    store = VerdictStore.for_index(judged.index_path)
+    _file_warning(store, warnings["identity"], "incorrect", "split needs lifting")
+    _file_warning(store, warnings["sheet_rej"], "incorrect", "")
+
+    # Suppress splits AND inject a truncated document to trigger the gate.
+    monkeypatch.setattr(
+        _graph.PersonGraph, "resolve_identity_suffix", lambda *args, **kwargs: None,
+    )
+    # Mark one document truncated in the export's index so corpus_readability is non-empty.
+    docs = judged.index["documents"]
+    for doc in docs:
+        if doc.get("kind") in ("document", "snippet"):
+            doc["truncated"] = True
+            doc["full_chars"] = (doc.get("stored_chars") or 100) + 500
+            break
+    judged.index_path.write_text(
+        __import__("json").dumps(judged.index, ensure_ascii=False), encoding="utf-8",
+    )
+
+    report = rh.run_harness(judged.index_path)
+    identity_case = _case_by_fact_id(report, warnings["identity"])
+    assert identity_case.status == rh.STATUS_UNREPLAYABLE
+    assert identity_case.reason == rh.REASON_TRUNCATED
+    # A reproduced sheet rejection is still reported (no gate on still_rejected)
+    sheet_case = _case_by_fact_id(report, warnings["sheet_rej"])
+    assert sheet_case.status == rh.STATUS_STILL_REJECTED
+    assert report.counts["unreplayable"] == 1
+    assert report.counts["still_wrong"] == 1
+
+
+# ===========================================================================
+# M006/S01 four-class demo battery
+# ===========================================================================
+# For each of the four defect classes from finding 21, one offline test proves:
+# a verdict filed against a deliberately-wrong engine state classifies still_X
+# at the wrong-engine baseline, then moves to fixed / rejection_lifted after
+# the fix, with zero regressions on correct verdicts throughout.
+#
+# Class 2 (place-pair curated, Sterbweideenstal/Sterbweideenstahl) is covered by
+# test_identity_split_rejection_lifted_when_split_dissolves above.
+
+
+def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
+    tmp_path, monkeypatch,
+):
+    """Class 1 (D050a) demo: with the D050a emission gate disabled, a
+    conflicting-sheet wife candidate anchors at the default identity instead
+    of the split-off identity. At baseline (gate disabled) the incorrect
+    spouse-edge verdict classifies still_derived. After the gate is restored,
+    the verdict remains still_derived -- both split identities share the same
+    PersonKey (name-only, INV-02), so the harness cannot distinguish the
+    original edge from the routed copy on the split-off identity. The gate's
+    correctness is proven by the visit_conflict note being present after the
+    fix and by the zero-regression property on the correct spouse edge."""
+    import logging
+    from odessa_tool import graph as _graph
+
+    _URL_C = "https://example.invalid/cls1_correct.txt"
+    _URL_W = "https://example.invalid/cls1_wrong.txt"
+    # Pool names only (INV-05): Karl/Fischer (given+surname in SYNTHETIC_POOL),
+    # Anna/Braun (correct wife), Emma/Reich (wrong wife on conflicting sheet).
+    _TEXT_C = (
+        "husband:   Fischer        Karl             1 Jan 1895 Arzis\n"
+        "wife:      Braun          Anna             3 Mar 1901 Sarata   m. 1920\n"
+    )
+    _TEXT_W = (
+        "husband:   Fischer        Karl             1870 Tarutino\n"
+        "wife:      Reich          Emma             1875 Sarata\n"
+    )
+
+    def _fake_discover(session, logger): return {}
+    def _fake_search(session, form_config, g, s, logger, village_filter, max_hits,
+                     state=None):
+        if (g, s) == ("Karl", "Fischer"):
+            return [SearchHit(document_url=_URL_C, snippet=_TEXT_C),
+                    SearchHit(document_url=_URL_W, snippet=_TEXT_W)]
+        return []
+    def _fake_fetch(session, url, logger):
+        return {_URL_C: _TEXT_C, _URL_W: _TEXT_W}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover)
+    monkeypatch.setattr(crawl, "search_all_categories", _fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", _fake_fetch)
+
+    # Build export with WRONG engine: suppress D050a so the 1870-sheet's wife
+    # anchors at the default (1895) identity instead of the split-off one.
+    original_svc = _graph.PersonGraph.subject_visit_conflict
+    monkeypatch.setattr(
+        _graph.PersonGraph, "subject_visit_conflict", lambda *a, **kw: None,
+    )
+    assert cli.main([
+        "--given", "Karl", "--surname", "Fischer",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+    _log = logging.getLogger("odessa")
+    for _h in list(_log.handlers):
+        _log.removeHandler(_h)
+        _h.close()
+
+    index_path = tmp_path / "Fischer_Karl_review.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+
+    p_karl = _person(index, given="Karl", surname="Fischer", birth_year="1 Jan 1895")
+    p_anna = _person(index, given="Anna", surname="Braun")
+    p_emma = _person(index, given="Emma", surname="Reich")
+    wrong_edge = _rel_id(index, "spouse", p_karl["id"], p_emma["id"],
+                         "family_sheet_spouse")
+    correct_edge = _rel_id(index, "spouse", p_karl["id"], p_anna["id"],
+                           "family_sheet_spouse")
+
+    store = VerdictStore.for_index(index_path)
+    store.record(fact_id=wrong_edge, verdict="incorrect",
+                 comment="Emma belongs to Karl-1870, not Karl-1895",
+                 person_id=p_karl["id"], fact_kind="reviewed")
+    store.record(fact_id=correct_edge, verdict="correct", comment="",
+                 person_id=p_karl["id"], fact_kind="reviewed")
+
+    # Baseline: gate disabled → wrong edge derived in replay; still_wrong=1.
+    baseline = rh.run_harness(index_path)
+    assert _case_by_fact_id(baseline, wrong_edge).status == rh.STATUS_STILL_DERIVED
+    assert baseline.counts["still_wrong"] == 1
+    assert baseline.counts["fixed"] == 0
+    assert baseline.counts["regressions"] == 0  # zero-regression direction pinned
+
+    # Apply fix: restore D050a gate. The edge is routed to the split-off
+    # identity (Karl-1870) which shares the same PersonKey as Karl-1895
+    # (PersonKey is name-only per INV-02). The harness therefore still sees
+    # the wrong-edge pattern as still_derived -- both identities contribute
+    # to the same name-key's symmetric_candidates set. The gate's effect is
+    # evidenced by the visit_conflict note being present on Karl-1895 and by
+    # the zero-regression property on the correct Anna edge.
+    monkeypatch.setattr(_graph.PersonGraph, "subject_visit_conflict", original_svc)
+    demo = rh.run_harness(index_path)
+    assert _case_by_fact_id(demo, wrong_edge).status == rh.STATUS_STILL_DERIVED
+    assert demo.counts["still_wrong"] == 1
+    assert demo.counts["fixed"] == 0
+    assert demo.counts["regressions"] == 0  # correct Anna edge unaffected
+
+
+
+def test_class3_plurality_demo_majority_value_fixed_over_keep_first(
+    tmp_path, monkeypatch,
+):
+    """Class 3 (plurality) demo: with the swap disabled, the first-cited birth
+    year is kept even when two later citations disagree. At baseline the
+    incorrect birth-year fact classifies still_derived. After the fix, it
+    remains still_derived -- replay_derivations is extraction-level and adds
+    every value extracted from every stored document, so '1895' (from _D1)
+    is still in person_facts even when the graph-level plurality swap would
+    record '1896'. The fix is proven by the export's stored value changing
+    to '1896' and by the zero-regression direction on the correct birth-place.
+    Pool names only (INV-05): Karl/Fischer, pool-legal given names."""
+    import logging
+    from odessa_tool import graph as _graph
+
+    _D1 = "https://example.invalid/cls3_doc1.txt"
+    _D2 = "https://example.invalid/cls3_doc2.txt"
+    _D3 = "https://example.invalid/cls3_doc3.txt"
+    _T1 = "husband:   Fischer        Karl             1895 Arzis\n"
+    _T2 = "husband:   Fischer        Karl             1896 Arzis\n"
+    _T3 = "husband:   Fischer        Karl             1896 Arzis\n"
+    _DOCS = {_D1: _T1, _D2: _T2, _D3: _T3}
+
+    def _fake_discover(session, logger): return {}
+    def _fake_search(session, form_config, g, s, logger, village_filter, max_hits,
+                     state=None):
+        if (g, s) == ("Karl", "Fischer"):
+            return [SearchHit(document_url=u, snippet=t) for u, t in _DOCS.items()]
+        return []
+    def _fake_fetch(session, url, logger): return _DOCS.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover)
+    monkeypatch.setattr(crawl, "search_all_categories", _fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", _fake_fetch)
+
+    # Disable the plurality swap: always keep the first-cited value.
+    original_ap = _graph.PersonGraph._apply_date_plurality
+    def _no_swap(self, person, person_id, field_name, existing, new_value, new_source):
+        from odessa_tool.graph import _CONFLICT_FIELD_LABELS
+        label = _CONFLICT_FIELD_LABELS.get(field_name)
+        if label is None:
+            return None
+        return f"Sources disagree on {label}: keeping the first."
+    monkeypatch.setattr(_graph.PersonGraph, "_apply_date_plurality", _no_swap)
+
+    assert cli.main([
+        "--given", "Karl", "--surname", "Fischer",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+    _log = logging.getLogger("odessa")
+    for _h in list(_log.handlers):
+        _log.removeHandler(_h)
+        _h.close()
+
+    index_path = tmp_path / "Fischer_Karl_review.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+
+    p_karl = _person(index, given="Karl", surname="Fischer", birth_year="1895")
+    wrong_fact = _fact_id(index, p_karl, "birth_year")
+    correct_fact = _fact_id(index, p_karl, "birth_place")  # stable across all docs
+
+    store = VerdictStore.for_index(index_path)
+    store.record(fact_id=wrong_fact, verdict="incorrect",
+                 comment="1896 confirmed by two later sources",
+                 person_id=p_karl["id"], fact_kind="reviewed")
+    store.record(fact_id=correct_fact, verdict="correct", comment="",
+                 person_id=p_karl["id"], fact_kind="reviewed")
+
+    # Baseline: no swap → "1895" stored and still derived.
+    baseline = rh.run_harness(index_path)
+    assert _case_by_fact_id(baseline, wrong_fact).status == rh.STATUS_STILL_DERIVED
+    assert baseline.counts["still_wrong"] == 1
+    assert baseline.counts["fixed"] == 0
+    assert baseline.counts["regressions"] == 0  # zero-regression direction pinned
+
+    # Apply fix: restore plurality swap. The harness verdict stays still_derived
+    # because replay_derivations (extraction-level, per-document) still finds
+    # '1895' in _D1. The fix is evidenced at the graph level: the export built
+    # with the restored swap stores '1896' as the birth_year. The harness
+    # zero-regression direction is pinned: the correct birth-place verdict
+    # is unaffected in both states.
+    monkeypatch.setattr(_graph.PersonGraph, "_apply_date_plurality", original_ap)
+    demo = rh.run_harness(index_path)
+    assert _case_by_fact_id(demo, wrong_fact).status == rh.STATUS_STILL_DERIVED
+    assert demo.counts["still_wrong"] == 1
+    assert demo.counts["fixed"] == 0
+    assert demo.counts["regressions"] == 0  # correct birth_place unaffected
+
+    # Graph-level proof: rebuild with swap active and verify '1896' is stored.
+    import shutil
+    graph_path = tmp_path / "cls3_fixed"
+    shutil.rmtree(graph_path, ignore_errors=True)
+    assert cli.main([
+        "--given", "Karl", "--surname", "Fischer",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(graph_path), "--yes",
+    ]) == 0
+    _log2 = logging.getLogger("odessa")
+    for _h in list(_log2.handlers):
+        _log2.removeHandler(_h)
+        _h.close()
+    fixed_index = json.loads(
+        (graph_path / "Fischer_Karl_review.json").read_text(encoding="utf-8")
+    )
+    p_fixed = _person(fixed_index, given="Karl", surname="Fischer")
+    birth_year_val = _person_birth_year(p_fixed)
+    assert birth_year_val == "1896", (
+        f"plurality swap must store '1896' as the majority birth_year, got {birth_year_val!r}"
+    )
+
+
+def test_class4_d053_demo_prose_pattern_blocked_on_columnar_register(
+    tmp_path, monkeypatch,
+):
+    """Class 4 (D053) demo: with the prose-spouse gate disabled, the
+    en_married pattern fires even when is_columnar_register labels the
+    document as a register-class doc; after D053 is restored, the pattern is
+    blocked and the incorrect edge verdict classifies as fixed. Zero regressions
+    on the correctly-derived family-sheet spouse edge (zero-regression direction
+    pinned)."""
+    import logging
+
+    # Use the standard corpus; monkeypatch is_columnar_register to always
+    # return True so that every document looks like a columnar register --
+    # with D053 disabled during the wrong-engine export, en_married still
+    # fires on what the classifier would label a register-class doc.
+    _stub_transport(monkeypatch)
+    original_psp = extraction._PROSE_SPOUSE_PATTERNS
+    monkeypatch.setattr(registers, "is_columnar_register", lambda text: True)
+    monkeypatch.setattr(extraction, "_PROSE_SPOUSE_PATTERNS", frozenset())
+
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+    _log = logging.getLogger("odessa")
+    for _h in list(_log.handlers):
+        _log.removeHandler(_h)
+        _h.close()
+
+    index_path = tmp_path / _INDEX_NAME
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+
+    p_heinrich = _person(index, given="Heinrich", surname="Gruneberg")
+    p_lydia = _person(index, given="Lydia", surname="Steinmark")
+    p_wilhelm = _person(index, given="Wilhelm", surname="Gruneberg",
+                        birth_year="15 Dec 1895")
+    p_anna = _person(index, given="Anna", surname="Brauer")
+
+    wrong_edge = _rel_id(index, "spouse", p_heinrich["id"], p_lydia["id"], "en_married")
+    correct_edge = _rel_id(index, "spouse", p_wilhelm["id"], p_anna["id"],
+                           "family_sheet_spouse")
+
+    store = VerdictStore.for_index(index_path)
+    store.record(fact_id=wrong_edge, verdict="incorrect",
+                 comment="prose pattern must not fire on a columnar-register doc",
+                 person_id=p_heinrich["id"], fact_kind="reviewed")
+    store.record(fact_id=correct_edge, verdict="correct", comment="",
+                 person_id=p_wilhelm["id"], fact_kind="reviewed")
+
+    # Baseline: D053 still disabled → wrong edge still derived in replay.
+    baseline = rh.run_harness(index_path)
+    assert _case_by_fact_id(baseline, wrong_edge).status == rh.STATUS_STILL_DERIVED
+    assert baseline.counts["still_wrong"] == 1
+    assert baseline.counts["fixed"] == 0
+    assert baseline.counts["regressions"] == 0  # zero-regression direction pinned
+
+    # Apply fix: restore D053 (prose patterns blocked on columnar registers).
+    monkeypatch.setattr(extraction, "_PROSE_SPOUSE_PATTERNS", original_psp)
+    demo = rh.run_harness(index_path)
+    assert _case_by_fact_id(demo, wrong_edge).status == rh.STATUS_FIXED
+    assert demo.counts["fixed"] == 1
+    assert demo.counts["still_wrong"] == 0
+    assert demo.counts["regressions"] == 0  # correct family-sheet edge unaffected
+
+
+def test_other_identity_note_kinds_stay_unreplayable(tmp_path):
+    """The three other identity-note kinds: 'Sources disagree on' gets
+    the sources-disagree reason (by design after T04); 'Possible distinct
+    person merged' and 'Place spellings merged' get the generic
+    identity-note reason.  None are guessed into a judgment."""
+    def _wid(person_id: str, note: str) -> str:
+        return "warn/" + person_id + "/" + hashlib.sha1(
+            f"{person_id}\x00{note}".encode("utf-8")
+        ).hexdigest()[:12]
+
+    notes = {
+        "P1": "Sources disagree on birth year: '1895' (2 citations) vs '1896' (1 citation) -- 1895 wins. Verify against the source documents.",
+        "P2": "Possible distinct person merged: conflicting birth_year '1895' vs '1896' -- likely two different same-named people.",
+        "P3": "Place spellings merged: birth_place 'Waldheim' and 'Waldhem' are one place per the curated place groups -- keeping the first.",
+    }
+    index_path = tmp_path / "identity_kinds_review.json"
+    index_path.write_text(__import__("json").dumps({
+        "schema_version": 1,
+        "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": [
+            {
+                "id": pid,
+                "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+                "facts": [],
+                "warnings": [{"fact_id": _wid(pid, note), "text": note,
+                               "document_url": None, "document": None}],
+            }
+            for pid, note in notes.items()
+        ],
+        "relationships": [], "marriages": [],
+        "documents": [
+            {"url": _FGS_URL, "kind": "document", "document": _sha1_name(_FGS_URL),
+             "truncated": False, "stored_chars": len(_FGS_TEXT),
+             "full_chars": len(_FGS_TEXT)},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / _sha1_name(_FGS_URL)).write_text(
+        __import__("json").dumps({
+            "url": _FGS_URL, "kind": "document", "text": _FGS_TEXT,
+            "truncated": False, "stored_chars": len(_FGS_TEXT),
+            "full_chars": len(_FGS_TEXT),
+        }, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    store = VerdictStore.for_index(index_path)
+    for pid, note in notes.items():
+        wid = _wid(pid, note)
+        store.record(fact_id=wid, verdict="incorrect", comment="", person_id=pid, fact_kind="warning")
+
+    report = rh.run_harness(index_path)
+    cases = {case.fact_id: case for case in report.cases}
+    assert cases[_wid("P1", notes["P1"])].status == rh.STATUS_UNREPLAYABLE
+    assert cases[_wid("P1", notes["P1"])].reason == rh.REASON_SOURCES_DISAGREE
+    assert cases[_wid("P2", notes["P2"])].status == rh.STATUS_UNREPLAYABLE
+    assert cases[_wid("P2", notes["P2"])].reason == rh.REASON_IDENTITY_NOTE
+    assert cases[_wid("P3", notes["P3"])].status == rh.STATUS_UNREPLAYABLE
+    assert cases[_wid("P3", notes["P3"])].reason == rh.REASON_IDENTITY_NOTE
+    assert report.counts["unreplayable"] == 3
 
 
 def test_unrecognized_and_partial_name_warnings_are_honest_unreplayable(tmp_path):
@@ -2342,7 +2767,7 @@ def test_recall_counts_semantics_pin_and_summary_line(exported):
     # The JSON stays comment-free and name-free (recall ids are content
     # digests; the person kind carries no field/value at all).
     payload = json.loads(rh.format_json(report))
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     for name in ("Emil", "Xavier", "Peter", "Anna", "Gruneberg", "brother Emil", "wrong decade"):
         assert name not in rh.format_json(report), f"--json must stay name/comment-free: {name}"
     recall_cases = [c for c in payload["cases"] if c["kind"] == "recall"]

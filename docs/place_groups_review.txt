@@ -37,27 +37,27 @@
 # 373 groups, 20,444 records rescued.
 
 neu arcis, neu arzis, neuarzis, neuarcis   # +1833
-gnadental, gnadenthal, gnadonthal   # +1128  vowel: gnadental~gnadonthal, gnadenthal~gnadonthal
+gnadental, gnadenthal, gnadonthal, gnadentahl   # +1128  vowel: gnadental~gnadonthal, gnadenthal~gnadonthal  # S02 tahl sweep
 alt arcis, alt arzis, altarcis, altarzis   # +1088
 kloestitz, klostitz   # +901
-lichtental, lichtenthal   # +835
-alt posttal, alt postal, alt posstal   # +729
-hoffnungstal, hoffnungsthal   # +719
-Sterbweideenstal, Sterbweideensthal   # +670
+lichtental, lichtenthal, lichtentahl   # +835  # S02 tahl sweep
+alt posttal, alt postal, alt posstal, alt posttahl, alt postahl, alt posstahl   # +729  # S02 tahl sweep
+hoffnungstal, hoffnungsthal, hoffnungstahl   # +719  # S02 tahl sweep
+Sterbweideenstal, Sterbweideensthal, Sterbweideensthahl, Sterbweideenstahl   # +670  # S02 T01 tal-to-tahl sweep re-touches this pair idempotently -- it must not duplicate the entry  # S02 tahl sweep
 teplitz, toeplitz   # +563  vowel: teplitz~toeplitz
 josefsdorf, josephsdorf   # +556
 schaba, schabo, schabbo   # +496  vowel: schaba~schabo
-sofiental, sophiental, sophienthal   # +450
-heimthal, heimtal   # +446
-blumental, blumenthal, blumanthal   # +337  vowel: blumanthal~blumental, blumanthal~blumenthal
-glueckstal, glucksthal, gluckstal, gleucksthal, gluecksthal   # +202  vowel: gleucksthal~gluckstal, gleucksthal~glucksthal, gleucksthal~glueckstal ...
+sofiental, sophiental, sophienthal, sofientahl, sophientahl   # +450  # S02 tahl sweep
+heimthal, heimtal, heimtahl   # +446  # S02 tahl sweep
+blumental, blumenthal, blumanthal, blumentahl   # +337  vowel: blumanthal~blumental, blumanthal~blumenthal  # S02 tahl sweep
+glueckstal, glucksthal, gluckstal, gleucksthal, gluecksthal, glueckstahl, gluckstahl   # +202  vowel: gleucksthal~gluckstal, gleucksthal~glucksthal, gleucksthal~glueckstal ...  # S02 tahl sweep
 schabolat, schabalatt, schabolatt, schabalat, schobalatt   # +197  vowel: schabalatt~schabolat, schabalatt~schabolatt, schabalatt~schobalatt ...
-seimental, seimenthal   # +197
+seimental, seimenthal, seimentahl   # +197  # S02 tahl sweep
 wittenberg, wittenburg, wittenbergi   # +184  vowel: wittenberg~wittenbergi, wittenberg~wittenburg
 antonowka, antonuwka, antoniewka, antoniuwka, antoniowka   # +184  vowel: antoniewka~antoniowka, antoniewka~antoniuwka, antoniowka~antoniuwka ...
 scholtoia, scholtoi, scholtoe   # +165  vowel: scholtoe~scholtoi, scholtoi~scholtoia
-jakobstal, jakobsthal, jacobstal, jacobsthal   # +164
-posttal, postthal, postal   # +148
+jakobstal, jakobsthal, jacobstal, jacobsthal, jakobstahl, jacobstahl   # +164  # S02 tahl sweep
+posttal, postthal, postal, posttahl, postahl   # +148  # S02 tahl sweep
 wolwachowka, walwachowka, wolwochowka, wolwachuwka, walwachowko, wolwochuwka   # +143  vowel: walwachowka~walwachowko, walwachowka~wolwachowka, wolwachowka~wolwachuwka ...
 josephine, josephiene, josefine, josephin, josephienne, josefin   # +136  vowel: josefin~josefine, josephiene~josephine, josephienne~josephine ...
 fuerstenfeld, fuerstenfeld i, fuerstenfeld ii   # +135
@@ -71,14 +71,14 @@ murawa, murawi, muerawa, mirawa, morawa, marawi   # +101  vowel: marawi~murawi, 
 ###altarcis, altarzis   # +98
 arzis, arcis   # +97
 rischkanowka, reschkanowka, raeschkanowka   # +97  vowel: raeschkanowka~reschkanowka, raeschkanowka~rischkanowka, reschkanowka~rischkanowka
-neu posttal, neu postal   # +94
-gruntal, grunthal, gruenthal   # +93
+neu posttal, neu postal, neu posttahl, neu postahl   # +94  # S02 tahl sweep
+gruntal, grunthal, gruenthal, gruntahl   # +93  # S02 tahl sweep
 dubrowka, dabrowka, dubruwka, dabruwka, dobruwka   # +88  vowel: dabrowka~dabruwka, dabrowka~dubrowka, dabruwka~dobruwka ...
 wysoki, wysoka, wysokie, wysocki, wysockie   # +88  vowel: wysockie~wysoki, wysocki~wysockie, wysocki~wysokie ...
 malojaroslawetz ii, malojaroslawetz i, malojaroslawetz   # +87
 helenowka, helenuwka   # +87  vowel: helenowka~helenuwka
 fedorowka, federowka, federuwka, feoderowka, feodorawka, feodorowka   # +81  vowel: federowka~federuwka, federowka~fedorowka, federowka~feoderowka ...
-korntal, korntal i, korntal ii   # +76
+korntal, korntal i, korntal ii, korntahl, korntahl i, korntahl ii   # +76  # S02 tahl sweep
 sofiewka, sophiewka, saphiuwka, sophiuwka   # +68  vowel: saphiuwka~sophiuwka, sophiewka~sophiuwka
 ### neuarzis, neuarcis   # +68
 dombrow, dombrowa, dombrowo, dembrowo, dambrow   # +68  vowel: dambrow~dombrow, dembrowo~dombrowo, dombrowa~dombrowo ...
@@ -94,7 +94,7 @@ dombrowka, dombruwka, dombrowko   # +49  vowel: dombrowka~dombrowko, dombrowka~d
 mannsburg, mannsberg, mansburg   # +48  vowel: mannsberg~mannsburg, mannsberg~mansburg
 nikolajewka, nicolajewka, nicolajowka, nikolaijewka, nikolaijowka, nicolaijewka   # +48  vowel: nicolaijewka~nicolajewka, nicolaijewka~nikolaijowka, nicolaijewka~nikolajewka ...
 tarnowole, tarnowola, tarnewole, tarnwole   # +48  vowel: tarnewole~tarnowole, tarnewole~tarnwole, tarnowola~tarnowole ...
-heimtal parish, heimthal parish   # +46
+heimtal parish, heimthal parish, heimtahl parish   # +46  # S02 tahl sweep
 krasnaja retschka, krassnaja retschka, krasnaja ritschka   # +44  vowel: krasnaja retschka~krasnaja ritschka, krasnaja ritschka~krassnaja retschka
 tomaschew, tomaschuw, tomaschewo, tomaschow   # +44  vowel: tomaschew~tomaschewo, tomaschew~tomaschow, tomaschew~tomaschuw ...
 slabotka, slobotka   # +42  vowel: slabotka~slobotka
@@ -108,14 +108,14 @@ jerusalimka, jerusalemka   # +37  vowel: jerusalemka~jerusalimka
 pallas, palas   # +36
 viktorowka, victorowka, victorawka, victorewka   # +35  vowel: victorawka~victorewka, victorawka~victorowka, victorawka~viktorowka ...
 glinisch, glinsche, glinische   # +35  vowel: glinische~glinsche, glinisch~glinische
-johannesthal, johannestal, johannisthal   # +34  vowel: johannestal~johannisthal, johannesthal~johannisthal
+johannesthal, johannestal, johannisthal, johannestahl   # +34  vowel: johannestal~johannisthal, johannesthal~johannisthal  # S02 tahl sweep
 fere champenoise ii, fere champenoise i, fere champenois ii   # +33  vowel: fere champenois ii~fere champenoise i, fere champenois ii~fere champenoise ii
 marianowka, marianuwka, marienowka   # +33  vowel: marianowka~marianuwka, marianowka~marienowka
 nedbajewka, nedbajuwka, nedbujuwka   # +32  vowel: nedbajewka~nedbajuwka, nedbajuwka~nedbujuwka
 kobadin, cobadin   # +31
 kischinev, kischenev   # +31  vowel: kischenev~kischinev
 pitschalowka, pitschaluwka, pitscholuwka   # +31  vowel: pitschalowka~pitschaluwka, pitschaluwka~pitscholuwka
-olgental, olgenthal   # +30
+olgental, olgenthal, olgentahl   # +30  # S02 tahl sweep
 strembeni, strimbeni   # +30  vowel: strembeni~strimbeni
 marianni, mariane, marianne   # +30  vowel: mariane~marianni, marianne~marianni
 horodischtsche, horadischtsche, horodischtsch   # +30  vowel: horadischtsche~horodischtsche, horodischtsch~horodischtsche
@@ -190,7 +190,7 @@ niespodzianka, niespdzianka   # +13  vowel: niespdzianka~niespodzianka
 hurodistsche, horodistsche   # +13  vowel: horodistsche~hurodistsche
 nebajufka, nebajofka, nebojufka   # +13  vowel: nebajofka~nebajufka, nebajufka~nebojufka
 tschimischli, tschmischli, tschimischlia   # +12  vowel: tschimischli~tschimischlia, tschimischli~tschmischli
-segensthal, segenstal   # +12
+segensthal, segenstal, segenstahl   # +12  # S02 tahl sweep
 roschischtsche, roschischtsch   # +12  vowel: roschischtsch~roschischtsche
 elisabethine, elisabethin, elisabetin   # +12  vowel: elisabethine~elisabetin, elisabethin~elisabethine
 brischtsche, brischtscha   # +12  vowel: brischtscha~brischtsche
@@ -201,7 +201,7 @@ Woltkuhle, Woltkuhlei   # +11  vowel: Woltkuhle~Woltkuhlei
 cogealac, kogealak, kogealac   # +11
 alexandrow, alexandrowa, alexandrew   # +11  vowel: alexandrew~alexandrow, alexandrow~alexandrowa
 annapol, anapol, annapoll   # +11
-altposttal, altpostal   # +11
+altposttal, altpostal, altposttahl, altpostahl   # +11  # S02 tahl sweep
 bronislaw, brunislaw   # +11  vowel: bronislaw~brunislaw
 neu teplitz, neu toeplitz   # +10  vowel: neu teplitz~neu toeplitz
 nikolajpol, nicolajpol   # +10
@@ -231,7 +231,7 @@ rudke, rudka   # +9  vowel: rudka~rudke
 chelinka, cholinka, cholunka   # +9  vowel: chelinka~cholinka, cholinka~cholunka
 neumannufka, neumanufka   # +9
 krassnajaratzke, krassnajaritzke   # +9  vowel: krassnajaratzke~krassnajaritzke
-peterstal, petersthal   # +8
+peterstal, petersthal, peterstahl   # +8  # S02 tahl sweep
 sangerowka, sangarowka   # +8  vowel: sangarowka~sangerowka
 saratzica, saratzika   # +8
 rielingshausen, rilingshausen   # +8  vowel: rielingshausen~rilingshausen
@@ -270,7 +270,7 @@ neudorf, neuedorf, neuderf   # +6  vowel: neuderf~neudorf, neuderf~neuedorf
 czernowitz, cernowitz   # +6
 luxemburg, luxemberg   # +6  vowel: luxemberg~luxemburg
 terrapol, terrapil, terepol   # +6  vowel: terepol~terrapol, terrapil~terrapol
-Sterbweiderichstal, Sterbweiderichsthal   # +6
+Sterbweiderichstal, Sterbweiderichsthal, Sterbweiderichstahl   # +6  # S02 tahl sweep
 bratuscheni, bratuschani   # +6  vowel: bratuschani~bratuscheni
 uschowo, uschowa, uschowe   # +6  vowel: uschowa~uschowe, uschowa~uschowo, uschowe~uschowo
 niespodsianka ii, niespodsianka iii   # +6
@@ -323,9 +323,9 @@ awarufka, uwarufka   # +5  vowel: awarufka~uwarufka
 kianka, kianki   # +5  vowel: kianka~kianki
 borodino, borodina   # +4  vowel: borodina~borodino
 tschemtschelly, tschemtschely   # +4
-helenental, helenenthal   # +4
+helenental, helenenthal, helenentahl   # +4  # S02 tahl sweep
 nowo nikolajewka, nowo nikolajowka   # +4  vowel: nowo nikolajewka~nowo nikolajowka
-zuerichtal krimm, zuerichtal krim   # +4
+zuerichtal krimm, zuerichtal krim, zuerichtahl krimm, zuerichtahl krim   # +4  # S02 tahl sweep
 strassburg, strasburg   # +4
 nikolaevka, nicolaevka   # +4
 michaelsfeld, michelsfeld   # +4  vowel: michaelsfeld~michelsfeld
@@ -339,7 +339,7 @@ belzi, baelzi   # +4  vowel: baelzi~belzi
 Sterbweidea, Sterbweide   # +4  vowel: Sterbweide~Sterbweidea
 pommerania, pomerania   # +4
 janufka, janofka   # +4  vowel: janofka~janufka
-Sterbweideenthal, Sterbweideental   # +4
+Sterbweideenthal, Sterbweideental, Sterbweideentahl   # +4  # S02 tahl sweep
 slobodka, slabodka   # +4  vowel: slabodka~slobodka
 werba, werbe   # +4  vowel: werba~werbe
 matschulek, matschulik   # +4  vowel: matschulek~matschulik
@@ -362,9 +362,9 @@ felocianow, felicianow   # +4  vowel: felicianow~felocianow
 sataschitz, satuschitz   # +4  vowel: sataschitz~satuschitz
 berestetschko, berestitschko   # +4  vowel: berestetschko~berestitschko
 felicianoff, felicianef   # +4  vowel: felicianef~felicianoff
-grossliebental, grossliebenthal   # +3
+grossliebental, grossliebenthal, grossliebentahl   # +3  # S02 tahl sweep
 freudenfeld, freidenfeld   # +3  vowel: freidenfeld~freudenfeld
-freudental, freudenthal   # +3
+freudental, freudenthal, freudentahl   # +3  # S02 tahl sweep
 bajusch, baijusch   # +3  vowel: baijusch~bajusch
 principera elena, prinzipera elena   # +3
 rischkanofka, reschkanofka   # +3  vowel: reschkanofka~rischkanofka

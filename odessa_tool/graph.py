@@ -335,6 +335,11 @@ class PersonGraph:
         self._generation: dict[str, int] = {}
         self._generation_root: str | None = None
         self._next_id = 1
+        # Per-person, per-field citation tallies for the plurality policy
+        # (T04): person_id -> field_name -> value_string -> set of document_urls
+        # that cited that value. Populated only for _DATE_FIELDS via
+        # merge_person_attrs when fact_sources carries a document_url.
+        self._date_tallies: dict[str, dict[str, dict[str, set[str]]]] = {}
 
     def _new_id(self) -> str:
         pid = f"P{self._next_id}"
@@ -614,6 +619,81 @@ class PersonGraph:
                     return conflict
         return None
 
+    def _add_date_tally(
+        self, person_id: str, field_name: str, value: str, url: str | None
+    ) -> None:
+        if url is None:
+            return
+        (
+            self._date_tallies
+            .setdefault(person_id, {})
+            .setdefault(field_name, {})
+            .setdefault(value, set())
+            .add(url)
+        )
+
+    def _date_tally_count(self, person_id: str, field_name: str, value: str) -> int:
+        count = len(
+            self._date_tallies.get(person_id, {}).get(field_name, {}).get(value, set())
+        )
+        return max(1, count)
+
+    def _apply_date_plurality(
+        self,
+        person: "Person",
+        person_id: str,
+        field_name: str,
+        existing: str,
+        new_value: str,
+        new_source: "FactSource | None",
+    ) -> str | None:
+        """Plurality citation policy for a day/month disagreement or within-
+        threshold year difference that does not trigger an identity split.
+
+        Tracks per-value distinct-document_url citation counts. When the
+        challenger's count strictly exceeds the incumbent's, swaps the stored
+        value and its provenance (the winner's citation becomes the recorded
+        one -- R016 winner-record rule). Ties keep the incumbent. Returns the
+        replacement note (always non-None when field_name is a date label),
+        listing every cited value with its source count and stating the verdict.
+        The 'Sources disagree on {label}: ' prefix is kept intact so
+        review_replay.parse_warning_note continues to recognise it."""
+        label = _CONFLICT_FIELD_LABELS.get(field_name)
+        if label is None:
+            return None
+        challenger_url = new_source.document_url if new_source else None
+        self._add_date_tally(person_id, field_name, new_value, challenger_url)
+        incumbent_count = self._date_tally_count(person_id, field_name, existing)
+        challenger_count = self._date_tally_count(person_id, field_name, new_value)
+        field_tallies = self._date_tallies.get(person_id, {}).get(field_name, {})
+        all_values: set[str] = set(field_tallies.keys()) | {existing, new_value}
+
+        def _fmt(v: str) -> str:
+            n = self._date_tally_count(person_id, field_name, v)
+            unit = "source" if n == 1 else "sources"
+            return f"{v!r} ({n} {unit})"
+
+        sorted_vals = sorted(
+            all_values,
+            key=lambda v: (-self._date_tally_count(person_id, field_name, v), v),
+        )
+        values_str = ", ".join(_fmt(v) for v in sorted_vals)
+
+        if challenger_count > incumbent_count:
+            setattr(person, field_name, new_value)
+            if new_source is not None:
+                person.fact_provenance[field_name] = new_source
+            verdict = f"swapped to plurality value {new_value!r}"
+        elif incumbent_count > 1:
+            verdict = "keeping the plurality value"
+        else:
+            verdict = "keeping the first"
+
+        return (
+            f"Sources disagree on {label}: {values_str} -- {verdict}. "
+            "Verify against the source documents."
+        )
+
     def merge_person_attrs(
         self,
         person_id: str,
@@ -640,24 +720,41 @@ class PersonGraph:
             if not value:
                 continue
             # Provenance (R016): recorded exactly when a value wins the
-            # merge -- first-set, or a date refinement that replaces it.
-            # An equal, conflicting, or place-merged second value never
-            # overwrites the incumbent's provenance (the citation must
-            # name the document whose value actually survives); a field
-            # absent from fact_sources (or None there) records nothing and
-            # overwrites nothing -- the honest-gap case, exported without
-            # a SOUR citation rather than a fabricated one.
+            # merge -- first-set, a date refinement, or a plurality swap
+            # that replaces it. An equal, conflicting, or place-merged
+            # second value never overwrites the incumbent's provenance (the
+            # citation must name the document whose value actually survives);
+            # a field absent from fact_sources (or None there) records
+            # nothing and overwrites nothing -- the honest-gap case,
+            # exported without a SOUR citation rather than a fabricated one.
             new_source = fact_sources.get(field_name) if fact_sources else None
             existing = getattr(person, field_name, None)
             if not existing:
                 setattr(person, field_name, value)
                 if new_source is not None:
                     person.fact_provenance[field_name] = new_source
+                    if field_name in _DATE_FIELDS:
+                        self._add_date_tally(
+                            person_id, field_name, value, new_source.document_url
+                        )
                 continue
             if value == existing:
+                if field_name in _DATE_FIELDS and new_source is not None:
+                    self._add_date_tally(
+                        person_id, field_name, existing, new_source.document_url
+                    )
                 continue  # incumbent's value and provenance both kept
             if field_name in _DATE_FIELDS and _date_refines(existing, value):
-                setattr(person, field_name, value)  # same date, stated more precisely
+                # Same date, stated more precisely. Migrate the incumbent's
+                # tally to the refined value key so future challengers
+                # compare against the right count.
+                if new_source is not None:
+                    p_tallies = self._date_tallies.setdefault(person_id, {})
+                    f_tallies = p_tallies.setdefault(field_name, {})
+                    old_tally = f_tallies.pop(existing, set())
+                    old_tally.add(new_source.document_url)
+                    f_tallies[value] = old_tally
+                setattr(person, field_name, value)
                 if new_source is not None:
                     person.fact_provenance[field_name] = new_source
                 # A refiner without provenance of its own leaves the
@@ -665,16 +762,31 @@ class PersonGraph:
                 # overwriting nothing is the honest choice when the more
                 # precise value carries no text to attribute.
                 continue
-            # A second, different value for a field that's already set is
-            # silently discarded (first-seen wins, as before) *unless* it
-            # looks enough like a genuinely different person's fact, like
-            # two sources contradicting each other about this one person,
-            # or like a place spelling this tool chose to merge, to be
-            # worth a human's attention -- none of them changes which
-            # value is kept or splits the Person, they only leave a trail.
+            if field_name in _DATE_FIELDS and _date_refines(value, existing):
+                # The new value is less precise than the incumbent (the
+                # incumbent already states this date at higher resolution):
+                # silently discard, no note, no tally change.
+                continue
+            # A second, different value for a field that's already set.
+            # Far-year differences are flagged as a possible merged identity
+            # (INV-02/INV-03) but never split here -- that is
+            # resolve_identity_suffix's job.  Day/month disagreements and
+            # within-threshold year differences apply the plurality policy:
+            # track citation counts, swap to the majority value when the
+            # challenger's distinct-document count exceeds the incumbent's,
+            # and replace the per-field note with the updated tally summary.
+            # Place-field disagreements leave a merge note unchanged.
             conflict_note = _describe_conflict(field_name, existing, value)
             if conflict_note is None and field_name in _DATE_FIELDS:
-                conflict_note = _describe_date_disagreement(field_name, existing, value)
+                plurality_note = self._apply_date_plurality(
+                    person, person_id, field_name, existing, value, new_source
+                )
+                if plurality_note:
+                    label = _CONFLICT_FIELD_LABELS[field_name]
+                    prefix = f"Sources disagree on {label}: "
+                    person.notes = [n for n in person.notes if not n.startswith(prefix)]
+                    person.notes.append(plurality_note)
+                continue
             if conflict_note is None and field_name in _PLACE_FIELDS:
                 conflict_note = _describe_place_merge(field_name, existing, value)
             if conflict_note and conflict_note not in person.notes:

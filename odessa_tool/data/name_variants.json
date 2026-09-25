@@ -69,7 +69,8 @@
     [
       "gnadental",
       "gnadenthal",
-      "gnadonthal"
+      "gnadonthal",
+      "gnadentahl"
     ],
     [
       "alt arcis",
@@ -83,20 +84,27 @@
     ],
     [
       "lichtental",
-      "lichtenthal"
+      "lichtenthal",
+      "lichtentahl"
     ],
     [
       "alt posttal",
       "alt postal",
-      "alt posstal"
+      "alt posstal",
+      "alt posttahl",
+      "alt postahl",
+      "alt posstahl"
     ],
     [
       "hoffnungstal",
-      "hoffnungsthal"
+      "hoffnungsthal",
+      "hoffnungstahl"
     ],
     [
       "Sterbweideenstal",
-      "Sterbweideensthal"
+      "Sterbweideensthal",
+      "Sterbweideensthahl",
+      "Sterbweideenstahl"
     ],
     [
       "teplitz",
@@ -114,23 +122,29 @@
     [
       "sofiental",
       "sophiental",
-      "sophienthal"
+      "sophienthal",
+      "sofientahl",
+      "sophientahl"
     ],
     [
       "heimthal",
-      "heimtal"
+      "heimtal",
+      "heimtahl"
     ],
     [
       "blumental",
       "blumenthal",
-      "blumanthal"
+      "blumanthal",
+      "blumentahl"
     ],
     [
       "glueckstal",
       "glucksthal",
       "gluckstal",
       "gleucksthal",
-      "gluecksthal"
+      "gluecksthal",
+      "glueckstahl",
+      "gluckstahl"
     ],
     [
       "schabolat",
@@ -141,7 +155,8 @@
     ],
     [
       "seimental",
-      "seimenthal"
+      "seimenthal",
+      "seimentahl"
     ],
     [
       "wittenberg",
@@ -164,12 +179,16 @@
       "jakobstal",
       "jakobsthal",
       "jacobstal",
-      "jacobsthal"
+      "jacobsthal",
+      "jakobstahl",
+      "jacobstahl"
     ],
     [
       "posttal",
       "postthal",
-      "postal"
+      "postal",
+      "posttahl",
+      "postahl"
     ],
     [
       "wolwachowka",
@@ -246,12 +265,15 @@
     ],
     [
       "neu posttal",
-      "neu postal"
+      "neu postal",
+      "neu posttahl",
+      "neu postahl"
     ],
     [
       "gruntal",
       "grunthal",
-      "gruenthal"
+      "gruenthal",
+      "gruntahl"
     ],
     [
       "dubrowka",
@@ -287,7 +309,10 @@
     [
       "korntal",
       "korntal i",
-      "korntal ii"
+      "korntal ii",
+      "korntahl",
+      "korntahl i",
+      "korntahl ii"
     ],
     [
       "sofiewka",
@@ -369,7 +394,8 @@
     ],
     [
       "heimtal parish",
-      "heimthal parish"
+      "heimthal parish",
+      "heimtahl parish"
     ],
     [
       "krasnaja retschka",
@@ -436,7 +462,8 @@
     [
       "johannesthal",
       "johannestal",
-      "johannisthal"
+      "johannisthal",
+      "johannestahl"
     ],
     [
       "fere champenoise ii",
@@ -468,7 +495,8 @@
     ],
     [
       "olgental",
-      "olgenthal"
+      "olgenthal",
+      "olgentahl"
     ],
     [
       "strembeni",
@@ -809,7 +837,8 @@
     ],
     [
       "segensthal",
-      "segenstal"
+      "segenstal",
+      "segenstahl"
     ],
     [
       "roschischtsche",
@@ -860,7 +889,9 @@
     ],
     [
       "altposttal",
-      "altpostal"
+      "altpostal",
+      "altposttahl",
+      "altpostahl"
     ],
     [
       "bronislaw",
@@ -990,7 +1021,8 @@
     ],
     [
       "peterstal",
-      "petersthal"
+      "petersthal",
+      "peterstahl"
     ],
     [
       "sangerowka",
@@ -1153,7 +1185,8 @@
     ],
     [
       "Sterbweiderichstal",
-      "Sterbweiderichsthal"
+      "Sterbweiderichsthal",
+      "Sterbweiderichstahl"
     ],
     [
       "bratuscheni",
@@ -1367,7 +1400,8 @@
     ],
     [
       "helenental",
-      "helenenthal"
+      "helenenthal",
+      "helenentahl"
     ],
     [
       "nowo nikolajewka",
@@ -1375,7 +1409,9 @@
     ],
     [
       "zuerichtal krimm",
-      "zuerichtal krim"
+      "zuerichtal krim",
+      "zuerichtahl krimm",
+      "zuerichtahl krim"
     ],
     [
       "strassburg",
@@ -1431,7 +1467,8 @@
     ],
     [
       "Sterbweideenthal",
-      "Sterbweideental"
+      "Sterbweideental",
+      "Sterbweideentahl"
     ],
     [
       "slobodka",
@@ -1523,7 +1560,8 @@
     ],
     [
       "grossliebental",
-      "grossliebenthal"
+      "grossliebenthal",
+      "grossliebentahl"
     ],
     [
       "freudenfeld",
@@ -1531,7 +1569,8 @@
     ],
     [
       "freudental",
-      "freudenthal"
+      "freudenthal",
+      "freudentahl"
     ],
     [
       "bajusch",

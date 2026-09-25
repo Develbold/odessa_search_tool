@@ -3,9 +3,17 @@ __pycache__/
 .venv/
 venv/
 odessa_results/
+# Milestone-scoped staging of operator corpus artifacts (search logs etc.):
+# the engine writes real personal data into these, so they must never be
+# tracked (INV-05) -- the trailing-slash form also matches staged directories.
+odessa_results_*/
 *.egg-info/
 .pytest_cache/
+# Both spellings: the trailing slash matches the cache directory, the bare
+# form matches the .odessa_cache symlink a worktree setup creates (a symlink
+# is a file to git, so the directory pattern alone let one get committed).
 .odessa_cache/
+.odessa_cache
 open_problem.md
 .gsd/
 *_review_verdicts.jsonl

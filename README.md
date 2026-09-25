@@ -421,16 +421,23 @@ standing mitigation for reviewed sessions whose documents exceed the
 default cap is re-exporting with `--review-max-document-chars 1500000`
 (see the truncation finding in `docs/open_tasks.md`).
 
-Two judgment shapes are never answered on a guess.  The four
-identity-layer notes ("Identity kept distinct ...", "Possible distinct
-person merged: ...", "Sources disagree on ...", "Place spellings
-merged: ...") have no replay question defined yet and classify
-unreplayable (the identity-note reason -- deliberately open,
-`docs/open_tasks.md` finding 19); a note format the engine does not
-produce classifies unreplayable as unrecognized; and a partially-named
-person can never win a replay match, so its verdicts are unreplayable
-rather than claimed lifted.  Matching is exact throughout -- no edit
-distance, ever (the same INV-02 rule the crawl obeys).
+Some judgment shapes are answered conservatively rather than on a guess.
+The "Identity kept distinct" split note now answers a replay question:
+`still_rejected` when the replayed graph still carries more than one
+person under the owner's key (split persists -- conservative, no
+readability gate); `rejection_lifted` when exactly one person exists
+under the key (split dissolved), gated on the whole-store readability
+gate (MEM110).  "Sources disagree on" notes classify unreplayable with
+the sources-disagree reason -- the note persists by design after the
+plurality policy fix (the fix is measured by the person-fact verdicts'
+`fixed` movement, not by the note's presence).  "Possible distinct
+person merged" and "Place spellings merged" notes have no replay
+question defined and classify unreplayable with the identity-note
+reason.  A note format the engine does not produce classifies
+unreplayable as unrecognized; a partially-named person can never win a
+replay match, so its verdicts are unreplayable rather than claimed
+lifted.  Matching is exact throughout -- no edit distance, ever (the
+same INV-02 rule the crawl obeys).
 
 **Recall reports: is the gap still a gap?**  A recall report records
 something the export is missing -- a person (optionally anchored to a
@@ -504,7 +511,7 @@ The honest statuses for fact verdicts:
   before the cited evidence, the verdict records no source at all, or
   the verdict names a fact this export does not contain.  Never guessed;
   the reason is printed.  (Warning verdicts and recall reports share the
-  status and add their own honesty gaps: the identity-note,
+  status and add their own honesty gaps: the sources-disagree, identity-note,
   unrecognized-note and partial-name reasons for warnings; the recall
   reasons listed above.)
 - **no-longer-derived** (regression flag) -- a fact you marked *correct*
@@ -827,6 +834,19 @@ document's text:
   not a lost person. The missing link can be supplied by a human
   reviewer in Gramps.
 
+  **Prose matches on columnar registers (D053).** The narrative spouse
+  phrases ("married", "wife of", and the like) only bind on documents
+  that read as prose. A document that presents as a columnar
+  vital-register table (the survey's un-parsed register formats -- rows
+  of child, date, place, father, mother) is a register class even when
+  the register parser refuses it for a missing header, and a register
+  row that happens to contain spouse-of text is not evidence of a
+  marriage: prose spouse patterns are gated off on such documents, so a
+  columnar birth-index row cannot mint a spouse edge. Label-based
+  patterns (the family-sheet `husband:`/`wife:` rows and their German
+  register-row equivalents) are deliberately not gated -- they are the
+  structured shapes those documents actually are.
+
 Every candidate relative becomes a graph node via **identity matching**:
 name normalization (case/diacritics/punctuation-insensitive) plus an
 explicit, user-maintained spelling-variant table
@@ -892,6 +912,18 @@ distinct real people sharing a name/generation are the single biggest
 source of bad data -- these checks catch the two ways that shows up
 (implausible dates, and impossible graph shapes) without trying to solve
 the harder identity-resolution problem itself.
+
+**Same-sex spouse/marriage guard.** Sex is only ever recorded from an
+explicit structured label (never guessed from a name), so two endpoints
+that both carry a *recorded* sex and the same one are positive evidence
+the attachment is wrong: the spouse edge or marriage is withheld, both
+person nodes stay with an explanatory note, and the edge is not walked
+further. The log line is INFO on purpose -- this is a soft, date-free
+guard (a same-sex couple is not a chronological impossibility, so it is
+not the WARNING-class rejection the date checks use), but a male-male or
+female-female spouse edge built from two explicit labels is positive
+evidence of a misattachment. A spouse whose sex was never recorded takes
+the ordinary missing-data path, unchanged.
 
 ### Script flow
 

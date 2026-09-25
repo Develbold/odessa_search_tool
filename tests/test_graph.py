@@ -901,3 +901,108 @@ def test_recorded_marriages_returns_a_copy_of_the_provenance():
     ((_, _, _, _, prov_again),) = g.recorded_marriages()
     assert prov_again["marriage_year"] == src
     assert prov_again["marriage_place"] == src
+
+
+# ---------------------------------------------------------------------------
+# Plurality citation policy (T04): day/month or within-threshold year
+# disagreements use majority-citation value instead of first-seen.
+# ---------------------------------------------------------------------------
+
+_SRC_A = FactSource("https://example.invalid/plur_a.txt", "row a")
+_SRC_B = FactSource("https://example.invalid/plur_b.txt", "row b")
+_SRC_C = FactSource("https://example.invalid/plur_c.txt", "row c")
+
+
+def test_plurality_swap_majority_value_wins():
+    """1 citation for incumbent, 2 for challenger: challenger wins the swap."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    assert p.birth_year == "1 Mar 1862"  # 1 vs 1, tie -- keep first
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_C})
+    assert p.birth_year == "18 Mar 1862", "2 citations must beat 1"
+
+
+def test_plurality_provenance_follows_winner():
+    """After a swap the recorded provenance is the winner's FactSource (R016)."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_C})
+    assert p.fact_provenance["birth_year"] == _SRC_C
+
+
+def test_plurality_note_lists_all_values_and_states_swap():
+    """The note after a swap lists every cited value and names the verdict."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_C})
+    note = next(n for n in p.notes if n.startswith("Sources disagree on birth year"))
+    assert "1 Mar 1862" in note and "18 Mar 1862" in note
+    assert "2 sources" in note
+    assert "swapped to plurality value" in note
+    assert "Verify against the source documents" in note
+    # Only one note per field -- the old note is replaced, not accumulated.
+    assert sum(1 for n in p.notes if n.startswith("Sources disagree on birth year")) == 1
+
+
+def test_plurality_tie_keeps_incumbent():
+    """Equal citation counts keep the incumbent; note says 'keeping the first'."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    assert p.birth_year == "1 Mar 1862"
+    note = next(n for n in p.notes if n.startswith("Sources disagree on birth year"))
+    assert "keeping the first" in note
+
+
+def test_plurality_single_citation_unchanged_note():
+    """Without FactSource both counts are anonymous-1, tie always holds."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862")
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862")
+    assert p.birth_year == "1 Mar 1862"
+    note = next(n for n in p.notes if n.startswith("Sources disagree on birth year"))
+    assert "1 Mar 1862" in note and "18 Mar 1862" in note
+    assert "keeping the first" in note
+
+
+def test_plurality_swap_never_splits_identity():
+    """A plurality swap must not create a second person node (INV-02)."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_C})
+    assert len(list(g.people())) == 1
+    assert not any("Identity kept distinct" in n for n in p.notes)
+
+
+def test_plurality_swap_does_not_disturb_threshold_split_rule():
+    """Far-year differences still produce the 'conflicting' note, not a swap."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1847", fact_sources={"birth_year": _SRC_A})
+    g.merge_person_attrs(p.id, birth_year="1891", fact_sources={"birth_year": _SRC_B})
+    g.merge_person_attrs(p.id, birth_year="1891", fact_sources={"birth_year": _SRC_C})
+    assert p.birth_year == "1847"  # far-year: no swap ever
+    assert any("conflicting birth year" in n for n in p.notes)
+    assert not any("Sources disagree" in n for n in p.notes)
+
+
+def test_plurality_same_url_counts_only_once():
+    """Duplicate citations from the same document_url count as one source."""
+    g = PersonGraph()
+    p = g.get_or_create_person("Dorothea", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
+    # Two calls with the same URL for the challenger -- should still be 1 source.
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
+    # Incumbent: 1 distinct URL, challenger: 1 distinct URL -- tie, no swap.
+    assert p.birth_year == "1 Mar 1862"

@@ -6,6 +6,7 @@ from odessa_tool.sanity import (
     check_marriage,
     check_parent_child,
     check_siblings,
+    check_spouse_sex,
 )
 
 
@@ -168,3 +169,38 @@ def test_check_marriage_skips_when_year_unparseable():
     spouse_a = _person(birth_year="1900")
     spouse_b = _person(birth_year="1880")
     assert check_marriage(spouse_a, spouse_b, None) is None
+
+
+# ----------------------------------------------------------------------
+# D050c: the same-sex spouse-edge guard (finding 21 Class 1c)
+# ----------------------------------------------------------------------
+
+
+def test_check_spouse_sex_flags_two_recorded_male_spouses():
+    violation = check_spouse_sex(
+        _person(given="Otto", surname="Weber", sex="M", birth_year="1890"),
+        _person(given="Jakob", surname="Woltdamm", sex="M", birth_year="1892"),
+    )
+    assert violation is not None
+    assert "same recorded sex" in violation.reason
+    assert "(M)" in violation.reason
+
+
+def test_check_spouse_sex_flags_two_recorded_female_spouses():
+    violation = check_spouse_sex(
+        _person(sex="F"), _person(sex="F"),
+    )
+    assert violation is not None
+    assert "(F)" in violation.reason
+
+
+def test_check_spouse_sex_keeps_an_unrecorded_sex_the_ordinary_missing_data_case():
+    """An unrecorded sex on either side is no evidence of anything: no
+    guard, no note (pinned per the task plan)."""
+    assert check_spouse_sex(_person(sex="M"), _person()) is None
+    assert check_spouse_sex(_person(), _person(sex="F")) is None
+    assert check_spouse_sex(_person(), _person()) is None
+
+
+def test_check_spouse_sex_keeps_two_differently_recorded_sexes():
+    assert check_spouse_sex(_person(sex="M"), _person(sex="F")) is None

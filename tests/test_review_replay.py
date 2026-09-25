@@ -666,13 +666,25 @@ def test_identity_note_producers_parse_to_identity_note_kind():
     assert parsed.kind == rr.KIND_IDENTITY_NOTE
     assert parsed.reason == merged_note
 
-    # "Sources disagree on ..." -- a day-level date disagreement.
+    # "Sources disagree on ..." -- a day-level date disagreement (new format
+    # with citation counts and plurality verdict, T04).
+    from odessa_tool.models import FactSource as _FS
     dates_graph = PersonGraph()
     dated = dates_graph.get_or_create_person("Wilhelm", "Gruneberg", variant_table, 0)
-    dates_graph.merge_person_attrs(dated.id, birth_year="1 Jan 1906")
-    dates_graph.merge_person_attrs(dated.id, birth_year="18 Jan 1908")
+    src_a = _FS("https://example.invalid/a.txt", "row a")
+    src_b = _FS("https://example.invalid/b.txt", "row b")
+    src_c = _FS("https://example.invalid/c.txt", "row c")
+    dates_graph.merge_person_attrs(dated.id, birth_year="1 Jan 1906", fact_sources={"birth_year": src_a})
+    dates_graph.merge_person_attrs(dated.id, birth_year="18 Jan 1908", fact_sources={"birth_year": src_b})
+    dates_graph.merge_person_attrs(dated.id, birth_year="18 Jan 1908", fact_sources={"birth_year": src_c})
     disagree_note = next(n for n in dated.notes if n.startswith("Sources disagree on"))
-    assert rr.parse_warning_note(disagree_note, variant_table).kind == rr.KIND_IDENTITY_NOTE
+    # The new note carries citation counts and a plurality verdict; the
+    # prefix is preserved so parse_warning_note still recognises it.
+    assert "2 sources" in disagree_note
+    assert "swapped to plurality value" in disagree_note
+    parsed = rr.parse_warning_note(disagree_note, variant_table)
+    assert parsed is not None
+    assert parsed.kind == rr.KIND_IDENTITY_NOTE
 
     # "Place spellings merged: ..." -- one village under two spellings.
     place_graph = PersonGraph()
@@ -784,3 +796,63 @@ def _table():
     """The shipped variant table (memoized; identical to what the loader
     builds)."""
     return load_variant_table()
+
+
+# ----------------------------------------------------------------------
+# D050c pins: the same-sex spouse-edge guard's producer formats
+# ----------------------------------------------------------------------
+
+
+def test_same_sex_marriage_withhold_note_parses_to_marriage_refusal():
+    """The same-sex guard reuses the engine's marriage-refusal format with
+    its own reason text (D050c): parsed, its own kind, never guessed."""
+    parsed = rr.parse_warning_note(
+        "Marriage to Jakob Woltdammmann not recorded: both spouses carry the same recorded sex (M)",
+        _table(),
+    )
+    assert parsed.kind == rr.KIND_MARRIAGE_REFUSAL
+    assert parsed.rel_type is None
+    assert parsed.endpoints == (person_identity_key("Jakob", "Woltdammmann", _table()),)
+    assert parsed.url is None and parsed.pattern is None
+    assert "same recorded sex" in parsed.reason
+
+
+def test_same_sex_spouse_edge_withhold_note_parses_to_relative_rejection():
+    """The spouse-edge withhold rides the engine's relatives-loop
+    rejection format (note carrier = the relative, naming the subject)."""
+    parsed = rr.parse_warning_note(
+        "Not linked as spouse to Otto Weber: both spouses carry the same recorded sex (M) "
+        "(pattern family_sheet_spouse, source " + _URL_A + ")",
+        _table(),
+    )
+    assert parsed.kind == rr.KIND_RELATIVE_REJECTION
+    assert parsed.rel_type == "spouse"
+    assert parsed.endpoints == (person_identity_key("Otto", "Weber", _table()),)
+    assert parsed.url == _URL_A
+    assert parsed.pattern == "family_sheet_spouse"
+
+
+def test_same_sex_spouse_withhold_from_the_prose_pattern_parses():
+    """The en_wife_of prose variant of the incident parses with its own
+    pattern name intact."""
+    parsed = rr.parse_warning_note(
+        "Not linked as spouse to Otto Weber: both spouses carry the same recorded sex (M) "
+        "(pattern en_wife_of, source " + _URL_C + ")",
+        _table(),
+    )
+    assert parsed.kind == rr.KIND_RELATIVE_REJECTION
+    assert parsed.pattern == "en_wife_of"
+
+
+def test_the_guard_reason_phrase_is_distinct_from_the_families_same_sex_note():
+    """D050c: the guard's reason shares no leading phrase with
+    graph.families()' two-parent same-sex note, so a reviewer can tell
+    the two conditions apart by note text alone."""
+    parsed = rr.parse_warning_note(
+        "Marriage to Jakob Woltdammmann not recorded: both spouses carry the same recorded sex (M)",
+        _table(),
+    )
+    assert parsed is not None
+    assert parsed.reason.startswith("both spouses carry the same recorded sex")
+    # graph.families()' note leads with a different phrase entirely.
+    assert not parsed.reason.startswith("Both recorded parents have the same recorded sex")

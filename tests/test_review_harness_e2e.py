@@ -388,7 +388,7 @@ def test_baseline_engine_unchanged_every_incorrect_verdict_still_wrong(reviewed,
 
     json_out = _run_harness(capsys, reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     assert payload["counts"] == _BASELINE_COUNTS
     assert [case["status"] for case in payload["cases"]] == [
         rh.STATUS_STILL_DERIVED
@@ -620,10 +620,10 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
     warn_reviewed, capsys,
 ):
     """A real ``review-harness --json`` run over the warning corpus: exit
-    0, valid JSON, schema_version 3, the warning cases classified with
-    the new statuses (still_rejected at baseline; the identity-layer
-    note honestly unreplayable), fact cases unchanged, and comment-free
-    stdout."""
+    0, valid JSON, schema_version 4, the warning cases classified with
+    the new statuses (still_rejected at baseline; the identity-split
+    note also still_rejected now that it has a replay question), fact
+    cases unchanged, and comment-free stdout."""
     index = warn_reviewed.index
     p_wilhelm = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
     p_wilhelm2 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="1870")
@@ -648,9 +648,9 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
 
     json_out = _run_harness(capsys, warn_reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     assert payload["counts"] == {
-        "incorrect": 4, "still_wrong": 3, "fixed": 0, "unreplayable": 1,
+        "incorrect": 4, "still_wrong": 4, "fixed": 0, "unreplayable": 0,
         "correct": 1, "regressions": 0, "unknown": 0,
         "missing": 0, "still_missing": 0, "now_found": 0,
     }
@@ -659,8 +659,8 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
     assert warn_cases[sheet_rej]["status"] == rh.STATUS_STILL_REJECTED
     assert warn_cases[visit_conflict]["status"] == rh.STATUS_STILL_REJECTED
     assert warn_cases[lifespan]["status"] == rh.STATUS_STILL_REJECTED
-    assert warn_cases[identity]["status"] == rh.STATUS_UNREPLAYABLE
-    assert warn_cases[identity]["reason"] == rh.REASON_IDENTITY_NOTE
+    assert warn_cases[identity]["status"] == rh.STATUS_STILL_REJECTED
+    assert warn_cases[identity]["reason"] is None
     for case in warn_cases.values():
         assert case["field"] is None and case["value"] is None, (
             "warnings keep kind=warning with field/value None; status and reason carry the answer"
@@ -674,7 +674,7 @@ def test_cli_review_harness_classifies_warning_verdicts_with_the_new_statuses(
     # the summary line and carries the reviewer's comments.
     human = _run_harness(capsys, warn_reviewed.index_path)
     assert human.splitlines()[0] == (
-        "review harness: 4 incorrect verdict(s): 3 still-wrong, 0 fixed, 1 unreplayable; "
+        "review harness: 4 incorrect verdict(s): 4 still-wrong, 0 fixed, 0 unreplayable; "
         "1 correct verdict(s): 0 no-longer-derived; 0 unknown fact id(s); "
         "0 recall report(s): 0 still-missing, 0 now-found "
         "(counts include warning verdicts and recall reports, both answered by whole-graph replay)"
@@ -745,17 +745,17 @@ def _install_sibling_rule(monkeypatch) -> None:
     monkeypatch.setattr(crawl, "extract_relatives", sibling_rule)
 
 
-def test_cli_review_harness_answers_recall_reports_with_schema_version_3(
+def test_cli_review_harness_answers_recall_reports_with_schema_version_4(
     recall_reviewed, capsys,
 ):
     """The recall workflow at the product surface: stub-transport crawl ->
     real VerdictStore.record_recall_person -> real review-harness --json
-    through the CLI.  schema_version 3, the recall case present with the
+    through the CLI.  schema_version 4, the recall case present with the
     right status and counts, and both report forms stay name-free and
     comment-free where the contract demands it."""
     json_out = _run_harness(capsys, recall_reviewed.index_path, json_mode=True)
     payload = json.loads(json_out)
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
     assert payload["counts"] == {
         "incorrect": 0, "still_wrong": 0, "fixed": 0, "unreplayable": 0,
         "correct": 0, "regressions": 0, "unknown": 0,
@@ -802,7 +802,7 @@ def test_cli_review_harness_moves_the_recall_to_now_found_after_the_engine_chang
     _install_sibling_rule(monkeypatch)
 
     demo = json.loads(_run_harness(capsys, recall_reviewed.index_path, json_mode=True))
-    assert demo["schema_version"] == 3
+    assert demo["schema_version"] == 4
     assert demo["counts"]["missing"] == 1
     assert demo["counts"]["still_missing"] == 0
     assert demo["counts"]["now_found"] == 1

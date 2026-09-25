@@ -39,8 +39,9 @@ from the review export's stored documents only:
   fact the export already carries is honestly unreplayable
   (already-present): a misfiled report must never read as progress.
 
-Counts semantics (REPORT_SCHEMA_VERSION 3; warning verdicts joined in
-M004/S03, recall reports in M004/S04): ``still_wrong`` counts incorrect
+Counts semantics (REPORT_SCHEMA_VERSION 4; warning verdicts joined in
+M004/S03, recall reports in M004/S04, identity-note split question in
+M006/S01): ``still_wrong`` counts incorrect
 verdicts whose judgment or value persists (still_derived, still_
 rejected, not-derived -- the reviewer's complaint is not resolved, by
 whichever cause); ``fixed`` counts incorrect verdicts the engine moved
@@ -68,12 +69,19 @@ Honest scope (D039 as amended by M004/S03):
   whole-graph replay: those judgments are re-made by the real engine
   (extraction -> identity resolution -> sanity -> structural integrity
   -> graph mutations) through ``crawl.process_search_hit``.  The
-  identity layer stays outside: split/merge/rejoin notes ("Identity
-  kept distinct", "Possible distinct person merged", "Sources
-  disagree on", "Place spellings merged") classify ``unreplayable``
-  with the identity-note reason -- no replay question is defined for
-  them yet (docs/open_tasks.md finding 19) -- and an unrecognized note
-  format is never guessed (the unrecognized-note reason).
+  "Identity kept distinct" split notes now answer a replay question
+  (finding 19a closed): ``still_rejected`` when the replayed graph
+  still carries > 1 person under the owner's key (split persists);
+  ``rejection_lifted`` when exactly 1 person exists under the key
+  (split dissolved), gated on ``corpus_readability`` being empty.
+  "Sources disagree on" notes classify ``unreplayable`` with the
+  sources-disagree reason: the note persists by design after the T04
+  plurality policy (the fix is measured by person-fact verdicts'
+  fixed movement, not by the note's presence).  "Possible distinct
+  person merged" and "Place spellings merged" have no replay question
+  defined and remain ``unreplayable`` with the identity-note reason.
+  An unrecognized note format is never guessed (the unrecognized-note
+  reason).
 - Lift claims are gated honestly: the judgment's cited document must be
   stored, whole and readable (the ``_replay_blocker`` vocabulary, for
   the url-citing kinds), AND the whole store must be readable and
@@ -147,14 +155,15 @@ from . import review_verdicts
 from .extraction import split_full_name
 from .normalization import load_variant_table, person_identity_key
 
-REPORT_SCHEMA_VERSION = 3
+REPORT_SCHEMA_VERSION = 4
 
 # The case statuses.  Fact verdicts keep the schema_version 1 vocabulary
 # verbatim ("still derived", never "still linked"); warning verdicts
 # gained their own whole-graph-replay statuses in M004/S03 (REPORT_
 # SCHEMA_VERSION 2); recall reports joined in M004/S04 (REPORT_SCHEMA_
 # VERSION 3: the recall statuses and the recall counts keys changed
-# machine-readable meaning).
+# machine-readable meaning); REPORT_SCHEMA_VERSION 4 closes finding 19a:
+# "Identity kept distinct" notes gained a replay question.
 STATUS_STILL_DERIVED = "still_derived"
 STATUS_FIXED = "fixed"
 STATUS_UNREPLAYABLE = "unreplayable"
@@ -176,6 +185,7 @@ REASON_ABSENT_TEXT = "cited without stored text"
 REASON_TRUNCATED = "stored text truncated"
 REASON_PARTIAL_NAME = "partial name"
 REASON_IDENTITY_NOTE = "identity-layer note: no replay question defined"
+REASON_SOURCES_DISAGREE = "sources-disagree note: value reproduced by design (plurality policy)"
 REASON_UNRECOGNIZED_NOTE = "unrecognized warning note format"
 REASON_UNKNOWN_PERSON = "recall names a person this export does not list"
 REASON_ALREADY_PRESENT = "already in this export"
@@ -934,9 +944,47 @@ def _classify_warning(export: ReviewExport, replay, fact: FactEntry,
             REASON_UNRECOGNIZED_NOTE, document_url, None, comment,
         )
     if parsed.kind == review_replay.KIND_IDENTITY_NOTE:
-        # The identity layer (split/merge/rejoin judgments) has no
-        # replay question defined yet -- deliberately open
-        # (docs/open_tasks.md finding 19).
+        note_text = parsed.reason or ""
+        if note_text.startswith("Identity kept distinct"):
+            # Replay question: how many persons does the replayed graph
+            # carry under the owner's identity key?  > 1 means the
+            # split persists (still_rejected, conservative); == 1 means
+            # the split dissolved (rejection_lifted, gated on
+            # corpus_readability); == 0 means absent (not-derived).
+            # No per-judgment url gate: this note cites no document.
+            count = replay.identity_key_counts.get(owner, 0)
+            if count > 1:
+                return HarnessCase(
+                    fact.fact_id, verdict, STATUS_STILL_REJECTED, fact.kind, None, None,
+                    None, document_url, None, comment,
+                )
+            if count == 1:
+                if replay.corpus_readability:
+                    return HarnessCase(
+                        fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+                        REASON_TRUNCATED, document_url, None, comment,
+                    )
+                return HarnessCase(
+                    fact.fact_id, verdict, STATUS_REJECTION_LIFTED, fact.kind, None, None,
+                    None, document_url, None, comment,
+                )
+            # count == 0: the person is absent from the replayed graph
+            return HarnessCase(
+                fact.fact_id, verdict, STATUS_NOT_DERIVED, fact.kind, None, None,
+                None, document_url, None, comment,
+            )
+        if note_text.startswith("Sources disagree on"):
+            # The plurality policy (T04) keeps this note by design: the
+            # note is updated to name the winning value but not removed.
+            # The fix is measured by person-fact verdicts' fixed movement
+            # (derived_now = the plurality value), not by the note's
+            # presence -- a lift claim the note cannot carry is never made.
+            return HarnessCase(
+                fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
+                REASON_SOURCES_DISAGREE, document_url, None, comment,
+            )
+        # "Possible distinct person merged:" and "Place spellings merged:"
+        # have no replay question defined: honestly unreplayable.
         return HarnessCase(
             fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
             REASON_IDENTITY_NOTE, document_url, None, comment,
@@ -1389,15 +1437,16 @@ def format_report(report: HarnessReport) -> str:
 
 
 def format_json(report: HarnessReport) -> str:
-    """A schema_version 3 machine-readable report -- WITHOUT comments
+    """A schema_version 4 machine-readable report -- WITHOUT comments
     (the human report is where a reviewer's free text belongs; the JSON
     is for scripted before/after measurement and must stay name-free and
-    comment-free).  Version 3 bumps the machine-readable meaning: the
-    recall statuses (still_missing / now_found) joined the vocabulary
-    and the counts gained the recall total with its subsets.  Recall
-    cases keep kind="recall" with the fact kind's field/value (a claimed
-    vital value, never a name -- recall ids are content digests) and
-    verdict="missing"; status and reason carry the answer."""
+    comment-free).  Version 4 closes finding 19a: "Identity kept
+    distinct" notes gain a replay question (still_rejected / rejection_
+    lifted) instead of always classifying unreplayable.  The case shape
+    is unchanged (kind="warning", field/value None, status and reason
+    carry the answer).  Recall cases keep kind="recall" with the fact
+    kind's field/value (a claimed vital value, never a name -- recall
+    ids are content digests) and verdict="missing"."""
     payload = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "counts": dict(report.counts),

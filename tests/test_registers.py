@@ -287,3 +287,96 @@ def test_register_candidates_over_empty_document_text_returns_an_empty_result_an
     assert not r.parent_child_facts
     assert not r.candidates
     assert not r.marriages
+
+
+# ----------------------------------------------------------------------
+# D053: the columnar-register document-shape classifier
+# ----------------------------------------------------------------------
+
+
+def test_a_parsed_register_document_classifies_as_columnar():
+    from odessa_tool.registers import is_columnar_register
+
+    assert is_columnar_register(_DOC) is True
+
+
+def _ewz_doc() -> str:
+    """An EWZ-shaped header (no Father/Mother columns): the classifier must
+    catch it even though the parser refuses it."""
+    return "\n".join([
+        "Resettlement Film Index",
+        "",
+        "Last, First                    D/M   Year Birth Place                Film            Frame Remarks",
+        "Weber, Barbara                 15 Aug 1871 Josefstal, Geb. Odessa   A3342EWZ50-E061 1698  geb. Schmidtheisler",
+        "Rehberg, Amalie                      1884 Karlsruhe                  A3342EWZ50-E062 1228",
+        "Dornfeld, Jakob                 7 May 1833  Neu Arcis               A3342EWZ50-E062 1230",
+        "Quellenfeld, August            23 Jun 1881 Neu Arcis               A3342EWZ50-E061 1700",
+        "Steinmark, Lydia               20 Oct 1904 Neu Arcis               A3342EWZ50-E061 1701",
+    ])
+
+
+def test_a_refused_columnar_document_still_classifies():
+    """The class question and the parse question are independent: an EWZ
+    document has no Father+Mother columns, so _refusal_reason refuses it,
+    but it is still a columnar register class (D053's own wording)."""
+    from odessa_tool import registers
+
+    doc = _ewz_doc()
+    assert registers.is_columnar_register(doc) is True
+    assert registers._refusal_reason(doc) is not None
+
+
+def test_a_marriage_register_header_classifies():
+    from odessa_tool.registers import is_columnar_register
+
+    doc = "\n".join([
+        "Alt Arcis Marriage Records",
+        "",
+        "Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg",
+        "Rehberg, Konrad       31 May 1940 Alt Arcis Quellenfeld, Maria  1198694 74 18",
+        "Dornfeld, Sterbweiderich   7 Oct 1937 Alt Arcis Woltdammmann, Emma      1198694 17 60",
+        "Ehrenfels, Jakob      9 Sep 1937 Alt Arcis Dornbrunn, Ida      1198694 14 49",
+    ])
+    assert is_columnar_register(doc) is True
+
+
+def test_a_koblenz_family_sheet_does_not_classify_as_columnar():
+    """The Koblenz family-sheet rows start with husband:/wife:/children:
+    labels -- the sniffer must never read a sheet row as a column header
+    (the family-sheet path is not part of the D053 class)."""
+    from odessa_tool.registers import is_columnar_register
+
+    sheet = "\n".join([
+        "husband:   Weber           Otto             1 Jan 1900 Arzis",
+        "wife:      Mueller         Anna             1 Jan 1902 Arzis",
+        "children:                  Karl             1 Jan 1925 Arzis",
+        "father:    Weber           Gustav           1 Jan 1875 Sterbweideenstal",
+        "mother:    Dornbrunn       Emma             1 Jan 1880 Tarutino",
+    ])
+    assert is_columnar_register(sheet) is False
+
+
+def test_prose_does_not_classify_as_columnar():
+    from odessa_tool.registers import is_columnar_register
+
+    prose = "\n".join([
+        "Otto Weber was born 1 Jan 1900 in Arzis.",
+        "He married Anna Mueller in 1922.",
+        "Anna was the wife of Otto Weber and the daughter of Gustav Dornbrunn.",
+        "The family lived in Arzis until 1940.",
+    ])
+    assert is_columnar_register(prose) is False
+
+
+def test_a_header_without_a_survey_keyword_does_not_classify():
+    """Precision over recall: a column-0 line with enough column gaps but
+    none of the survey's keywords is not evidence of a vital-register
+    table -- a false positive would withhold genuine prose candidates."""
+    from odessa_tool.registers import is_columnar_register
+
+    doc = "\n".join([
+        "Surname     Given Name     Village     Household     Notes",
+        "Weber       Otto           Arzis       14            something",
+        "Woltdamm        Jakob          Tarutino    2             something",
+    ])
+    assert is_columnar_register(doc) is False
