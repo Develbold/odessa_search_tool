@@ -381,6 +381,34 @@ def _tiny_graph() -> PersonGraph:
     return g
 
 
+def test_default_config_stores_evidence_past_old_200k_boundary(tmp_path: Path):
+    """The default export must not truncate documents at all (cap is 0),
+    so evidence text that sits past 200k characters is findable in the
+    stored text -- the fix for the section-16 highlighting bug."""
+    from odessa_tool.review_export import DEFAULT_MAX_DOCUMENT_CHARS
+    evidence_snippet = "b. 1891 in Sarata"
+    prefix = "x" * 250_000
+    text = prefix + evidence_snippet + "\ntrailing text\n"
+    g = PersonGraph()
+    p = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
+    g.merge_person_attrs(
+        p.id, birth_year="1891",
+        fact_sources={"birth_year": FactSource(URL_FAMILY, evidence_snippet)},
+    )
+    summary, index_path, documents_dir = _export(
+        g, tmp_path, document_texts={URL_FAMILY: text},
+    )
+    assert DEFAULT_MAX_DOCUMENT_CHARS == 0, (
+        "DEFAULT_MAX_DOCUMENT_CHARS must be 0 (no truncation) so evidence "
+        "past 200k chars is always stored and highlightable"
+    )
+    index = _read_index(index_path)
+    doc_entry = index["documents"][0]
+    assert doc_entry["truncated"] is False
+    stored = _document_payload(documents_dir, doc_entry["document"])
+    assert evidence_snippet in stored["text"]
+
+
 def test_every_cited_url_resolves_inside_the_index(tmp_path: Path):
     _, index_path, documents_dir = _export(
         _build_graph(), tmp_path,

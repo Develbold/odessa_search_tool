@@ -156,16 +156,14 @@ def _measure_cap(graph: PersonGraph, document_texts: dict[str, str], cap: int) -
 
 
 def _recommend_default() -> tuple[int, int]:
-    """The measured recommendation: the smallest candidate cap that stores
-    the anchor-corpus (60-document) median document whole.  Derived from
-    the numbers, not asserted -- if the anchors move, this moves and the
-    config/tests must be updated to match (see docs/open_tasks.md §15)."""
+    """The measured recommendation: 0 (no truncation).  Blind-prefix
+    truncation hides cited evidence past the boundary, breaking snippet
+    highlighting in the explorer (docs/open_tasks.md §16).  The measured
+    table above remains useful as a reference for operators who want to
+    trade reviewability for disk space via --review-max-document-chars."""
     anchor_sizes = sorted(_document_sizes(_N_DOCUMENTS))
     median_chars = statistics.median(anchor_sizes)
-    for cap in sorted(_CANDIDATE_CAPS):
-        if cap != 0 and cap >= median_chars:
-            return cap, median_chars
-    return 0, median_chars  # no candidate keeps the median whole
+    return 0, median_chars
 
 
 def _fmt_int(value: int) -> str:
@@ -212,10 +210,8 @@ def main(argv: list[str] | None = None) -> None:
 
     chosen, anchor_median = _recommend_default()
     rationale = (
-        f"smallest candidate cap storing the anchor-corpus median document "
-        f"({_fmt_int(round(anchor_median))} chars) whole"
-        if chosen else
-        "no candidate keeps the anchor-corpus median document whole"
+        "no truncation — blind-prefix truncation hides cited evidence "
+        "past the boundary, breaking snippet highlighting (§16)"
     )
     print(
         f"Recommendation: chosen default --review-max-document-chars = {chosen:,}"

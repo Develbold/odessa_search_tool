@@ -712,6 +712,18 @@ guard test extended to cover windowed stores) or the mitigation
 close-out recorded in this section. The section-15 operator step
 (re-measure on the real corpus) is discharged by the numbers above.
 
+**Closed (2026-10-05):** default changed to 0 (no truncation).
+`DEFAULT_MAX_DOCUMENT_CHARS` and `CrawlConfig.review_document_max_chars`
+both set to 0; the measure script's recommendation updated to match.
+Blind-prefix truncation was the root cause of every "snippet not found
+in stored text" / unhighlighted evidence case (298 of 463 person facts,
+196 of 324 relationships on the live corpus). The cost of storing whole
+documents is ~22 MB vs ~5 MB for the live corpus — negligible for
+modern storage and gitignored output. Operators who need the smaller
+store can still pass `--review-max-document-chars <cap>`. A regression
+test pins the default at 0 and verifies evidence past 200k is stored
+and findable.
+
 ## 17. Grandparent-reconciliation ambiguity classes the engine deliberately leaves undecided (M004/S01 T02/T04, INV-02/INV-03)
 
 **Found while replacing positional grandparent slotting with per-couple

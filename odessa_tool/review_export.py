@@ -82,8 +82,13 @@ _MARRIAGE_FIELDS = ("marriage_year", "marriage_place")
 
 # Mirrors CrawlConfig.review_document_max_chars (the operator-facing
 # surface); the literal here keeps the exporter importable and callable
-# standalone. 0 disables truncation.
-DEFAULT_MAX_DOCUMENT_CHARS = 200_000
+# standalone. 0 stores whole documents without truncation — the default
+# since the section-16 finding that blind-prefix truncation hides cited
+# evidence past the boundary, breaking snippet highlighting in the
+# explorer. The operator can still pass a nonzero cap via
+# --review-max-document-chars when disk space matters more than
+# reviewability.
+DEFAULT_MAX_DOCUMENT_CHARS = 0
 
 
 def _document_filename(url: str) -> str:

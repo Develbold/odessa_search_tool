@@ -117,14 +117,12 @@ class CrawlConfig:
 
     # Review export (R036): per-document truncation budget, in characters,
     # for the review documents store (<base>_review_documents/). Committed
-    # cache anchors (scripts/measure_evidence_cost.py constants; see
-    # docs/open_tasks.md sections 5-6): median cached document ~175 KB,
-    # largest 3.3 MB -- so the default keeps the typical document whole
-    # while capping the rare outlier. scripts/measure_review_export_cost.py
-    # runs the real documents-store writer at candidate caps and records
-    # the measured table and the chosen default in docs/open_tasks.md.
-    # 0 disables truncation and stores whole documents.
-    review_document_max_chars: int = 200_000
+    # 0 stores whole documents without truncation. Blind-prefix truncation
+    # hides cited evidence past the boundary (docs/open_tasks.md §16),
+    # breaking snippet highlighting in the explorer; the operator can
+    # still pass a nonzero cap via --review-max-document-chars when disk
+    # space matters more than reviewability.
+    review_document_max_chars: int = 0
 
     @property
     def user_agent(self) -> str:

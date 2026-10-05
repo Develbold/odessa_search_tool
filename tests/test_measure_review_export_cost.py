@@ -44,7 +44,7 @@ def test_all_candidate_caps_and_recommendation_printed(capsys):
 
     match = re.search(r"chosen default --review-max-document-chars = ([\d,]+)", out)
     assert match, f"recommendation line missing from output:\n{out}"
-    assert match.group(1) == "200,000"
+    assert match.group(1) == "0"
 
 
 def test_two_runs_are_identical(capsys):
