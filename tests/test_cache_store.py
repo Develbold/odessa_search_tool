@@ -242,6 +242,29 @@ def test_migrate_counts_gz_only_files_and_removes_stale_tmp(tmp_path):
     assert cache_store.read_entry(tmp_path, gz_key) is not None
 
 
+def test_write_heals_a_broken_symlink_at_the_cache_dir_path(tmp_path):
+    """A dangling or circular symlink at the cache-dir path is removed
+    and replaced with a real directory -- the symlink carries no data."""
+    cache_dir = tmp_path / "cache"
+    cache_dir.symlink_to(cache_dir)  # circular symlink
+    data = {"status_code": 200, "url": "https://odessa3.org/x.html", "text": "ok"}
+    key = cache_store.cache_key("GET", data["url"])
+    cache_store.write_entry(cache_dir, key, data)
+    assert cache_dir.is_dir()
+    assert cache_store.read_entry(cache_dir, key) == data
+
+
+def test_write_raises_when_cache_dir_is_a_regular_file(tmp_path):
+    """A regular file at the cache-dir path is a real conflict -- we
+    raise with a clear message, not a confusing pathlib traceback."""
+    cache_dir = tmp_path / "cache"
+    cache_dir.write_text("I am a file", encoding="utf-8")
+    data = {"status_code": 200, "url": "https://odessa3.org/x.html", "text": "ok"}
+    key = cache_store.cache_key("GET", data["url"])
+    with pytest.raises(FileExistsError, match="not a directory"):
+        cache_store.write_entry(cache_dir, key, data)
+
+
 def test_migrate_on_a_missing_dir_raises_file_not_found(tmp_path):
     with pytest.raises(FileNotFoundError):
         cache_store.migrate(tmp_path / "absent")

@@ -47,6 +47,28 @@ GZ_SUFFIX = ".json.gz"
 TMP_SUFFIX = GZ_SUFFIX + ".tmp"
 
 
+def _ensure_cache_dir(path: Path) -> None:
+    """Create ``path`` as a directory, healing a broken symlink at that path.
+
+    ``Path.mkdir(exist_ok=True)`` only suppresses the error when the
+    existing entry *is* a directory.  A dangling or circular symlink
+    (which ``is_dir()`` returns False for) still raises
+    ``FileExistsError``.  A broken symlink carries no data, so we
+    remove it and retry.  A non-symlink non-directory (regular file)
+    is a real conflict -- we raise with a clear message.
+    """
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        if path.is_symlink():
+            path.unlink()
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            raise FileExistsError(
+                f"cache path exists but is not a directory: {path}"
+            ) from None
+
+
 def cache_key(method: str, url: str, params: dict | None = None, data: dict | None = None) -> str:
     """The v1 cache key: sha256 of the sorted-JSON request identity.
 
@@ -118,7 +140,7 @@ def write_entry(cache_dir: Path | str | None, key: str, data: dict) -> None:
     if cache_dir is None:
         return
     gz_path, plain_path = entry_paths(cache_dir, key)
-    gz_path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_cache_dir(gz_path.parent)
     payload = gzip.compress(
         json.dumps(data, sort_keys=True).encode("utf-8"), compresslevel=9, mtime=0
     )
