@@ -16,7 +16,7 @@ before changing behaviour; this file covers what it doesn't.
 
 ```bash
 source .venv/bin/activate            # the venv already exists
-pip install -e ".[dev,dot,png,tui]"
+pip install -e ".[dev,dot,tui]"
 
 pytest                               # whole suite, offline, ~1s
 pytest tests/test_crawl_budget.py -k finishes_current_persons_search

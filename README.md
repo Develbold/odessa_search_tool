@@ -67,12 +67,13 @@ permission or a bulk-export/API option.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,dot,png,tui]"
+pip install -e ".[dev,dot,tui]"
 ```
 
-- `dot`/`png`/`tui` extras are optional (nicer graph exports, live
+- `matplotlib` is a core requirement (installed automatically) for the per-person review graphs.
+- `dot`/`tui` extras are optional (nicer Graphviz graph exports, live
   status display); the core tool only needs `requests`,
-  `beautifulsoup4`, `lxml`, `networkx`.
+  `beautifulsoup4`, `lxml`, `networkx`, `matplotlib`.
 - `dev` extra is only needed to run the test suite (`pytest`,
   `python-gedcom` for the round-trip GEDCOM validation test).
 
@@ -1028,7 +1029,7 @@ excluded, and this list is not wired into the automated test suite.
 ## Development
 
 ```bash
-pip install -e ".[dev,dot,png]"
+pip install -e ".[dev,dot]"
 pytest                       # offline unit tests only
 ODESSA_LIVE_TESTS=1 ODESSA_LIVE_TEST_CONTACT="you@example.com" pytest tests/test_live_integration.py
 ```
