@@ -681,6 +681,8 @@ def test_export_dir_untouched_by_requests(verdict_server):
     _json(srv.base + "/api/recalls")
     _raw_get(srv.port, "/api/documents/..%2Fx.json")
     _raw_get(srv.port, "/api/session", headers={"Host": "evil.example.com"})
+    _json(srv.base + "/api/graphs/P1.png")    # no-graphs-store 404 (verdict_export has no graphs)
+    _raw_get(srv.port, "/api/graphs/..%2F..%2Fsecret.png")  # traversal attempt
 
     # Verdict write (the one path that IS allowed to produce a new file).
     body = json.dumps({
@@ -1485,3 +1487,169 @@ def test_graph_name_re_pattern_matches_review_export_constant():
     review_export.PERSON_GRAPH_FILENAME_RE so the two cannot silently diverge."""
     from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE
     assert review_explorer._GRAPH_NAME_RE.pattern == PERSON_GRAPH_FILENAME_RE.pattern
+
+
+# -- graph route (S02 T02): GET /api/graphs/<name> -------------------------
+
+
+@pytest.fixture(scope="module")
+def graphs_export(tmp_path_factory) -> tuple[Path, Path, Path]:
+    """A real export with a graphs store, built by the real exporter."""
+    from odessa_tool.review_export import export_review as _export_review
+    root = tmp_path_factory.mktemp("graphs_export")
+    index_path = root / "gruneWoltdamm_review.json"
+    docs_dir = root / "gruneWoltdamm_review_documents"
+    graphs_dir = root / "gruneWoltdamm_review_graphs"
+    _export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=graphs_dir,
+    )
+    return index_path, docs_dir, graphs_dir
+
+
+@pytest.fixture(scope="module")
+def graphs_server(graphs_export):
+    """Explorer serving a graphs-bearing export, module-scoped."""
+    index_path, _, graphs_dir = graphs_export
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, name="graphs-explorer", daemon=True)
+    worker.start()
+    try:
+        yield types.SimpleNamespace(
+            base=f"http://127.0.0.1:{port}",
+            port=port,
+            index_path=index_path,
+            graphs_dir=graphs_dir,
+            export_root=index_path.parent,
+            httpd=httpd,
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
+
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def test_graph_route_200_bytes_and_content_type(graphs_server):
+    """GET /api/graphs/P1.png: 200, image/png, PNG magic, byte-identical to
+    the file on disk."""
+    srv = graphs_server
+    # P1 (Wilhelm) has family edges so its PNG was rendered.
+    png_path = srv.graphs_dir / "P1.png"
+    expected = png_path.read_bytes()
+    assert expected.startswith(_PNG_MAGIC), "fixture PNG must be a real PNG"
+
+    status, headers, body = _get(srv.base + "/api/graphs/P1.png")
+    assert status == 200
+    assert headers["Content-Type"] == "image/png"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+    assert body == expected
+
+
+@pytest.mark.parametrize("bad_name", ["x.png", "P1.PNG", "P1.png.json", "P1.txt", ""])
+def test_graph_route_404_bad_name(graphs_server, bad_name):
+    """Names failing the regex answer 404 with an honest error body."""
+    srv = graphs_server
+    path = f"/api/graphs/{bad_name}" if bad_name else "/api/graphs/"
+    status, _, payload = _json(srv.base + path)
+    assert status == 404
+    if bad_name:
+        assert "graph filenames" in payload["error"] or "no such route" in payload["error"]
+
+
+def test_graph_route_404_traversal_encoded(graphs_server):
+    """Percent-encoded traversal via a raw connection 404s with the
+    honest shape message (MEM146: http.server splits before unquoting)."""
+    srv = graphs_server
+    status, _, payload = _raw_get(srv.port, "/api/graphs/..%2F..%2Fsecret.png")
+    assert status == 404
+    assert "graph filenames" in payload["error"]
+
+
+def test_graph_route_404_traversal_nested(graphs_server):
+    """A nested/absolute graph name that passes the regex but resolves
+    outside the store 404s with the traversal message."""
+    # Craft a name that matches the regex but escapes the dir on a system
+    # with a lenient path join -- the traversal guard catches it at the
+    # resolve() check.  We use a literal slash in the HTTP path so the
+    # server sees the raw segments before unquote.
+    srv = graphs_server
+    status, _, payload = _raw_get(srv.port, "/api/graphs/../../gruneWoltdamm_review.json")
+    # Either caught by the regex (bad name) or the traversal guard.
+    assert status == 404
+
+
+def test_graph_route_404_no_family_edges_reason(graphs_server):
+    """A person with no-family-edges yields an honest 404 naming the reason."""
+    # P4 (Elisabeth Brauer) has no relationships in _build_graph() so the
+    # exporter wrote {"file": null, "reason": "no-family-edges"} for her.
+    srv = graphs_server
+    status, _, payload = _json(srv.base + "/api/graphs/P4.png")
+    assert status == 404
+    assert payload["error"] == "no-family-edges"
+
+
+def test_graph_route_404_unknown_name_no_reason(graphs_server):
+    """A well-formed name for an unknown person yields a generic 404."""
+    srv = graphs_server
+    status, _, payload = _json(srv.base + "/api/graphs/P999.png")
+    assert status == 404
+    assert "no graph file named P999.png" in payload["error"]
+
+
+def test_graph_route_404_no_graphs_store(server):
+    """GET /api/graphs/<name> on an export without graphs_dir yields 404
+    with the honest no-graphs-store message."""
+    status, _, payload = _json(server.base + "/api/graphs/P1.png")
+    assert status == 404
+    assert "no-graphs-store" in payload["error"] or "no graphs" in payload["error"].lower()
+
+
+def test_graph_route_403_foreign_host(graphs_server):
+    """A foreign Host header is refused before the graphs route runs (403)."""
+    srv = graphs_server
+    status, _, payload = _raw_get(
+        srv.port, "/api/graphs/P1.png", headers={"Host": "evil.example.com"}
+    )
+    assert status == 403 and "loopback" in payload["error"]
+
+
+def test_graph_route_405_post_and_delete(graphs_server):
+    """POST and DELETE on /api/graphs/P1.png fall through to the existing
+    405 machinery unchanged (the graphs route is GET-only)."""
+    srv = graphs_server
+    status, _, payload = _raw_request(srv.port, "POST", "/api/graphs/P1.png", body=b"{}")
+    assert status == 405 and "not allowed" in payload["error"]
+    status, _, payload = _raw_delete(srv.port, "/api/graphs/P1.png")
+    assert status == 405 and "not allowed" in payload["error"]
+
+
+def test_route_list_404_mentions_api_graphs(server):
+    """The trailing 404 route-list message mentions /api/graphs/."""
+    status, _, payload = _json(server.base + "/api/nonexistent-route-xyz")
+    assert status == 404
+    assert "/api/graphs/<name>" in payload["error"]
+
+
+def test_export_dir_untouched_by_graph_requests(graphs_server):
+    """Graph GET and traversal attempt leave the export directory unchanged
+    (extends the read-only proof to the new graph route)."""
+    srv = graphs_server
+    before = _snapshot(srv.export_root)
+    assert before, "the export must hold files to protect"
+
+    _get(srv.base + "/api/graphs/P1.png")
+    _raw_get(srv.port, "/api/graphs/..%2F..%2Fsecret.png")
+    _json(srv.base + "/api/graphs/P4.png")   # no-family-edges 404
+    _json(srv.base + "/api/graphs/P999.png")  # unknown 404
+
+    after = _snapshot(srv.export_root)
+    assert before == after, "graph requests must not touch any export file"

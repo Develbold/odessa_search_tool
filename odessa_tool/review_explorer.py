@@ -67,6 +67,14 @@ Endpoints:
                                 -- the traversal guard; ``kind=absent``
                                 entries have no file by design and 404
                                 honestly
+- ``GET /api/graphs/<name>``    one per-person immediate-family PNG, served
+                                only when the name matches the graphs-store
+                                filename pattern (``P<digits>.png``) and
+                                resolves inside the export's graphs dir;
+                                absent files and stores 404 with an honest
+                                reason drawn from the index vocabulary
+                                (no-family-edges / render-failed / no
+                                graphs store)
 - ``GET /api/verdicts``         resolved (non-cleared) verdicts as a JSON
                                 object keyed by fact_id
 - ``POST /api/verdicts``        body ``{fact_id, verdict, comment,
@@ -208,6 +216,13 @@ class ReviewSession:
         for marriage in self.marriages:
             pair = tuple(sorted((marriage["person_a"], marriage["person_b"])))
             self.marriages_by_pair.setdefault(pair, marriage)
+        # reason (e.g. "no-family-edges") per person id, for honest 404s in
+        # graph_read when a file is absent but the index explains why.
+        self.graph_reason_by_id: dict[str, str | None] = {
+            person["id"]: person["graph"].get("reason")
+            for person in self.people
+            if isinstance(person.get("graph"), dict)
+        }
         self._adjacency = self._build_adjacency()
         self.valid_fact_ids: frozenset[str] = self._collect_fact_ids()
         self.verdicts: review_verdicts.VerdictStore | None = None
@@ -515,6 +530,40 @@ class ReviewSession:
         except OSError as exc:
             return 500, f"cannot read the document file {name}: {exc}", b""
 
+    def graph_read(self, name: str) -> tuple[int, str | None, bytes]:
+        """(status, error_message, body) for GET /api/graphs/<name>.
+
+        The name must be a graphs-store filename (P<digits>.png) and must
+        resolve inside the export's graphs dir; anything else is a 404.
+        When a file is absent but the index records an honest reason for
+        that person (no-family-edges/render-failed), the 404 reports it.
+        """
+        if self.graphs_dir is None:
+            return 404, (
+                "this export has no per-person graphs store (its index names no "
+                "graphs_dir -- re-run the export to render them)"
+            ), b""
+        if not _GRAPH_NAME_RE.fullmatch(name):
+            return 404, (
+                f"no graph file named {_echo(name)!r} -- graph filenames are "
+                "'P' plus the person number plus '.png'"
+            ), b""
+        path = self.graphs_dir / name
+        if path.resolve().parent != self.graphs_dir.resolve():
+            return 404, (
+                f"refusing to serve {_echo(name)!r}: outside this export's graphs dir"
+            ), b""
+        try:
+            return 200, None, path.read_bytes()
+        except FileNotFoundError:
+            person_id = name[:-4]  # "P1.png" -> "P1"
+            reason = self.graph_reason_by_id.get(person_id)
+            if reason is not None:
+                return 404, reason, b""
+            return 404, f"no graph file named {name} in this export", b""
+        except OSError as exc:
+            return 500, f"cannot read the graph file {name}: {exc}", b""
+
 
 class ReviewRequestHandler(BaseHTTPRequestHandler):
     """JSON API over the ReviewSession attached to the server as
@@ -655,6 +704,13 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json_error(status, message or "request failed")
             return
+        if len(segments) == 4 and segments[1] == "api" and segments[2] == "graphs":
+            status, message, body = self.session.graph_read(segments[3])
+            if status == 200:
+                self._send_bytes(body, 200, "image/png")
+            else:
+                self._send_json_error(status, message or "request failed")
+            return
         if segments == ["", "api", "verdicts"]:
             self._send_json(self.session.verdicts.resolved())
             return
@@ -665,7 +721,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
-            "/api/documents/<name>, /api/verdicts, /api/recalls",
+            "/api/documents/<name>, /api/graphs/<name>, /api/verdicts, /api/recalls",
         )
 
     # -- responses ------------------------------------------------------
