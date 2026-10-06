@@ -142,6 +142,14 @@ writes a self-contained review session into `--output-dir`:
   the engine actually processed (`kind: "snippet"`); and a cited URL
   whose text was never held gets only an index entry (`kind: "absent"`,
   no file) -- the gap is visible, nothing is invented.
+- `<base>_review_graphs/` -- one PNG per person whose immediate-family
+  graph could be rendered at export time, named `P<n>.png`. The review
+  explorer serves these inline, automatically, above the family tables
+  when you open a person (see the "Open a person" bullet below). A
+  person with no graph (no recorded family edges, or a render failure
+  during export) shows an honest note with the reason instead of a
+  broken image. An export written before this store existed still serves
+  normally -- the explorer shows the honest note for every person.
 
 The store is deliberately independent of the `.odessa_cache` response
 format: reading a review session needs no cache access and no network. A
@@ -182,10 +190,16 @@ the export:
   appear in the person's name, in any order, so `Karl Stumpp` finds
   `Stumpp Karl` -- the same dual-name-order behaviour the tool itself
   searches with.
-- **Open a person** to see every derived fact -- vital facts,
-  relationships (parents, spouses, children, siblings) and marriages --
-  each with the evidence snippet it was extracted from, its stable fact
-  id, and a link to the exact stored response text it was derived from.
+- **Open a person** to see the person's immediate-family graph inline,
+  automatically, above the family tables -- a PNG rendered into
+  `<base>_review_graphs/` at export time (see the store list above).
+  A person with no graph shows an honest note with the reason (no
+  family edges / render failed / this export has no graphs store),
+  never a broken image; an export written before the graphs store still
+  serves. Below the graph: every derived vital fact, relationship
+  (parents, spouses, children, siblings) and marriage, each with the
+  evidence snippet it was extracted from, its stable fact id, and a
+  link to the exact stored response text it was derived from.
   Honest gaps stay visible: a fact with no provenance says so, and a
   cited URL whose text was never held is marked as having no stored text.
 - **Label the warnings** -- every judgment the crawler withheld or
