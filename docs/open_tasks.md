@@ -1310,3 +1310,67 @@ watchlist is the check that Siedkamp name them.
   `.gsd/pre-rewrite-backup.bundle` and reword name-free if the sentence
   reads wrong.  The same artifact class may exist elsewhere in docs/ or
   docstrings; do not sweep for it in this milestone.
+
+## 24. Per-person family PNG rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04)
+
+**What was measured (2026-10-06, `scripts/measure_review_graphs_cost.py --people 200`).**
+A deterministic synthetic graph of 199 people (28 three-generation family units of 7 people
+each + 10 isolated people; no real names, INV-05) was exported with `export_review` with
+`review_graphs_dir` enabled.  `render_person_png` was instrumented with a call-through timing
+proxy.  The matplotlib-fallback path was forced by suppressing the `dot` binary (`shutil.which`
+patched to return `None` for `"dot"`), matching the pip-guaranteed path after T03's matplotlib
+base-dependency promotion (D062; the worktree has no dot binary, making it the exact environment
+`pip install -e .` delivers).
+
+**Measured numbers (matplotlib-fallback path, forced, no dot binary):**
+
+    people  present  absent  mean ms/PNG  max ms/PNG  total wall s  disk bytes
+    199       189      10      47.5 ms     343.5 ms      8.99 s       7,854,254
+
+- **present** = people with at least one relationship edge → render called.
+- **absent** = isolated people with no family edges → honest index entry, no render.
+- **mean** and **max** are wall-clock milliseconds per `render_person_png` call.
+- **total** is the full graphs-step wall time (all renders + index writing).
+- **disk** is total PNG store bytes under `<base>_review_graphs/`.
+
+Per-person cost: ~47.5 ms/person → 10× corpus (~2 000 people) extrapolates to ~95 s on the
+matplotlib-fallback path at this machine's matplotlib / display-list overhead.
+
+**Toggle decision, derived from the numbers.**
+Threshold: total graphs-step wall time at ~200-person scale ≤ ~30 s (well under a live
+crawl's own minutes-long runtime; a cache replay pays it once per export).
+
+Measured total: **8.99 s ≤ 30 s** → **no skip toggle is needed** at current scale.
+No `--no-review-graphs` flag or `CrawlConfig` boolean is added.
+
+**Revisit threshold:** if a real corpus replay (see owed operator step below) shows total
+wall time > 30 s, or if the per-person cost rises above ~150 ms (matplotlib regression,
+larger graph, slower machine), add the minimal skip toggle at that point:
+`CrawlConfig.review_graphs` boolean + `--no-review-graphs` CLI flag + README flag-table row +
+a pin that the flag reaches the config and the export.  That work belongs in a dedicated
+task, not here.
+
+**Linear cost per person (for future extrapolation):** ~47.5 ms × N people total wall time,
+plus a small constant for index writing.  A 10× corpus (~2 000 people) would take ~95 s on
+the same path — above the revisit threshold; the toggle decision would be revisited then.
+
+**Owed operator step (not fabricated as done).**  The worktree cannot reach the gitignored
+`.odessa_cache`, so the warm-cache replay measurement (main checkout;
+`scripts/reexport_cache_only.py` detached-dispatch + poll per the section-23 runbook, then
+inspect the graphs-step cost on the real ~200-person export) is the OWED OPERATOR step.
+Record the real numbers in this section after the replay completes.  Exact command shape:
+
+```bash
+python scripts/reexport_cache_only.py --given <G> --surname <S> \
+  --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
+  --max-requests 5000 --review-max-document-chars 0 \
+  --output-dir odessa_results --cache-dir .odessa_cache
+# After the export completes, record the graphs-step wall time from the
+# run log or by checking the <base>_review_graphs/ directory size and
+# comparing with the present/absent counts in <base>_review.json.
+```
+
+The offline measurement (this section) replaces the ~60-second naive 200-person extrapolation
+from the prior spot context (exec run 9f7a24e2, wall_ms=299 for one fixture PNG).  The real
+per-call mean (47.5 ms) is consistent with the spot value; the decision is now derived from
+the measured total (8.99 s), not assumed.
