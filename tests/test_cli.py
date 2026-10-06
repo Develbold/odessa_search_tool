@@ -600,17 +600,20 @@ def test_review_max_document_chars_reaches_the_crawl_config(tmp_path, monkeypatc
 
 
 def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, capsys):
-    """A plain run (no --formats flag) writes the review index and the
-    documents store into --output-dir, with the cited document stored
-    under its sha1 key and the log naming the paths and counts."""
+    """A plain run (no --formats flag) writes the review index, the
+    documents store, and the graphs dir into --output-dir, with the cited
+    document stored under its sha1 key and the log naming the paths and
+    counts."""
     import json
 
     assert _review_run(monkeypatch, tmp_path) == 0
 
     index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
     documents_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_documents"
+    graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
     assert index_path.is_file(), "review index not written by a default run"
     assert documents_dir.is_dir(), "review documents store not written by a default run"
+    assert graphs_dir.is_dir(), "review graphs dir not written by a default run"
 
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert index["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
@@ -624,6 +627,63 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
     assert "Wrote review index" in out
     assert "Wrote review documents store" in out
     assert "1 stored, 0 truncated, 0 snippet, 0 absent" in out
+    assert "Wrote review graphs" in out
+    # The stub graph has one person (Wilhelm) with no family edges -> honest "0 present, 1 absent"
+    assert "0 present, 1 absent" in out
+
+
+def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, capsys):
+    """A run where the crawl graph includes a spouse edge writes at least
+    one PNG in the graphs dir and logs '1 present' (or more)."""
+    from odessa_tool.models import Evidence, Relationship
+
+    def _stubbed_with_spouse(config, logger, state=None, document_texts=None, snippet_texts=None):
+        graph = PersonGraph()
+        variants = load_variant_table()
+        person = graph.get_or_create_person("Wilhelm", "Gruneberg", variants, 0)
+        spouse = graph.get_or_create_person("Anna", "Gruneberg", variants, 0)
+        graph.merge_person_attrs(
+            person.id,
+            birth_year="1895",
+            fact_sources={"birth_year": FactSource(_REVIEW_DOC_URL, "husband row")},
+        )
+        graph.add_relationship(Relationship(
+            type="spouse",
+            person_a=person.id,
+            person_b=spouse.id,
+            confidence=0.9,
+            evidence=Evidence(
+                document_url=_REVIEW_DOC_URL,
+                search_name="Wilhelm Gruneberg",
+                category="",
+                snippet_text="wife: Anna",
+                pattern_name="spouse_row",
+            ),
+        ))
+        if document_texts is not None:
+            document_texts[_REVIEW_DOC_URL] = _REVIEW_DOC_TEXT
+        if snippet_texts is not None:
+            snippet_texts[_REVIEW_DOC_URL] = _REVIEW_DOC_TEXT
+        return graph
+
+    monkeypatch.setattr(cli, "run_crawl", _stubbed_with_spouse)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+    exit_code = cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg", "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ])
+    assert exit_code == 0
+    out = capsys.readouterr().out
+    assert "Wrote review graphs" in out
+    # Both Wilhelm and Anna have the spouse edge -> at least 1 present
+    import re
+    m = re.search(r"(\d+) present, (\d+) absent", out)
+    assert m, f"graphs count line not found in output:\n{out}"
+    assert int(m.group(1)) >= 1, "expected at least 1 PNG present when there are relationships"
+    graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
+    assert graphs_dir.is_dir()
+    pngs = list(graphs_dir.glob("*.png"))
+    assert len(pngs) >= 1
 
 
 def test_explicit_gedcom_formats_write_no_review_files(tmp_path, monkeypatch):

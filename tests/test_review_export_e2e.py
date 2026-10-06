@@ -51,6 +51,7 @@ _REG_TEXT = (
 
 _INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
 _DOCS_NAME = "GruneWoltdamm_Wilhelm_review_documents"
+_GRAPHS_NAME = "GruneWoltdamm_Wilhelm_review_graphs"
 
 
 def _stub_transport(monkeypatch, hits: list[SearchHit]) -> None:
@@ -190,8 +191,10 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
 
     index_path = tmp_path / _INDEX_NAME
     documents_dir = tmp_path / _DOCS_NAME
+    graphs_dir = tmp_path / _GRAPHS_NAME
     assert index_path.is_file(), "review index not written"
     assert documents_dir.is_dir(), "documents store not written"
+    assert graphs_dir.is_dir(), "review graphs dir not written"
 
     index_text = index_path.read_text(encoding="utf-8")
     index = json.loads(index_text)
@@ -225,20 +228,38 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
     # (c) every person fact's evidence/value appears in the stored text
     _assert_facts_cite_held_text(index, documents_dir)
 
+    # graphs store: index records graphs_dir and per-person graph entries;
+    # husband/wife/child have edges so they must have PNGs
+    assert index["graphs_dir"] == _GRAPHS_NAME
+    for person in index["people"]:
+        assert "graph" in person, f"person {person['id']} is missing a 'graph' key"
+    linked_people = [p for p in index["people"] if p["graph"]["file"] is not None]
+    assert linked_people, "fixture family has relationships -- at least one PNG expected"
+    for p in linked_people:
+        assert (graphs_dir / p["graph"]["file"]).exists(), (
+            f"PNG {p['graph']['file']!r} listed in index but not on disk"
+        )
+
     # (e) fresh-checkout simulation: copy ONLY the review artifacts to a
     # second directory and re-resolve every reference from the copy alone.
     fresh = tmp_path / "fresh_checkout"
     fresh.mkdir()
     index_copy = fresh / _INDEX_NAME
     docs_copy = fresh / _DOCS_NAME
+    graphs_copy = fresh / _GRAPHS_NAME
     shutil.copy2(index_path, index_copy)
     shutil.copytree(documents_dir, docs_copy)
+    shutil.copytree(graphs_dir, graphs_copy)
 
     copied_text = index_copy.read_text(encoding="utf-8")
     copied_index = json.loads(copied_text)
     _assert_self_contained(copied_text, [str(tmp_path), str(fresh)])
     _assert_every_citation_resolves(copied_index, docs_copy)
     _assert_facts_cite_held_text(copied_index, docs_copy)
+    # Graph files are present in the copy too
+    for p in copied_index["people"]:
+        if p["graph"]["file"] is not None:
+            assert (graphs_copy / p["graph"]["file"]).exists()
 
 
 def test_no_fetch_documents_run_serves_the_processed_snippets(monkeypatch, tmp_path):

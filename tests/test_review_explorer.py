@@ -144,6 +144,7 @@ def export(tmp_path_factory) -> tuple[Path, Path]:
         documents_dir,
         subject_given="Wilhelm",
         subject_surname="Gruneberg",
+        review_graphs_dir=None,
     )
     return index_path, documents_dir
 
@@ -297,6 +298,7 @@ def verdict_export(tmp_path_factory) -> tuple[Path, Path]:
         documents_dir,
         subject_given="Wilhelm",
         subject_surname="Gruneberg",
+        review_graphs_dir=None,
     )
     return index_path, documents_dir
 
@@ -821,6 +823,7 @@ def test_verdict_restart_persistence(tmp_path):
         {URL_UNFETCHED: SNIPPET_TEXT},
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=None,
     )
 
     # First server: write a verdict then shut down.
