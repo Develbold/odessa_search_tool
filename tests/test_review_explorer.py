@@ -748,7 +748,8 @@ def test_shell_references_only_implemented_api_routes():
     assert literals, "the shell must drive the explorer through the JSON API"
     for literal in literals:
         assert literal.startswith(
-            ("/api/session", "/api/people", "/api/documents/", "/api/verdicts", "/api/recalls")
+            ("/api/session", "/api/people", "/api/documents/", "/api/verdicts", "/api/recalls",
+             "/api/graphs/")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
     # three recall routes (S04: POST, DELETE and the boot GET).
@@ -1653,3 +1654,66 @@ def test_export_dir_untouched_by_graph_requests(graphs_server):
 
     after = _snapshot(srv.export_root)
     assert before == after, "graph requests must not touch any export file"
+
+
+# -- renderPerson() graph section (S02 T03) ---------------------------------
+
+
+def test_shell_contains_graph_api_path():
+    """The shell references /api/graphs/ to build the img src."""
+    assert '"/api/graphs/"' in review_explorer._SHELL_HTML
+
+
+def test_shell_creates_img_element():
+    """The shell uses createElement("img") to build the graph image."""
+    assert 'createElement("img")' in review_explorer._SHELL_HTML
+
+
+def test_shell_has_onerror_handler():
+    """The shell's img tag carries an onerror fallback handler."""
+    assert "img.onerror" in review_explorer._SHELL_HTML
+
+
+def test_shell_has_family_graph_class_on_img():
+    """The img element gets className = "family-graph"."""
+    assert '"family-graph"' in review_explorer._SHELL_HTML
+
+
+def test_shell_has_family_graph_css():
+    """The CSS block styles .family-graph."""
+    assert ".family-graph" in review_explorer._SHELL_HTML
+
+
+def test_shell_has_reason_strings():
+    """All four canonical reason strings appear in the shell."""
+    shell = review_explorer._SHELL_HTML
+    for reason in ("no-family-edges", "render-failed", "no-graphs-store", "not-in-index"):
+        assert reason in shell, f"reason string missing from shell: {reason!r}"
+
+
+def test_shell_graphsection_called_before_familysection_in_renderperson():
+    """graphSection(person) is called before the first familySection call
+    inside renderPerson, so the PNG appears above the family tables."""
+    shell = review_explorer._SHELL_HTML
+    graph_idx = shell.find("graphSection(person)")
+    family_idx = shell.find("familySection(")
+    assert graph_idx != -1, "graphSection(person) not found in shell"
+    assert family_idx != -1, "familySection( not found in shell"
+    assert graph_idx < family_idx, (
+        "graphSection(person) must appear before the first familySection call "
+        f"(graphSection at {graph_idx}, familySection at {family_idx})"
+    )
+
+
+def test_shell_has_no_external_references_after_t03():
+    """T03 changes must not introduce external URL literals."""
+    shell = review_explorer._SHELL_HTML
+    for needle in ("http://", "https://", "<script src", "<link ", "@import", "srcset"):
+        assert needle not in shell, f"external-reference marker in shell: {needle!r}"
+
+
+def test_shell_never_builds_html_from_data_after_t03():
+    """T03 changes must not introduce innerHTML/outerHTML."""
+    shell = review_explorer._SHELL_HTML
+    for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert needle not in shell, f"markup-building marker in shell: {needle!r}"

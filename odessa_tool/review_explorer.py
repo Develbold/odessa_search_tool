@@ -1182,6 +1182,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .recall-row { margin: 0.3rem 0; font-size: 0.87rem; }
 .recall-text { margin-right: 0.4rem; }
 .recall-list { margin: 0.2rem 0; }
+.family-graph { max-width: 100%; height: auto; display: block; border: 1px solid #c8c0af; margin: 0.4rem 0; }
 </style>
 </head>
 <body>
@@ -1659,6 +1660,42 @@ function factsTable(facts, personId, factKind) {
   return table;
 }
 
+function graphSection(person) {
+  var box = el("div", "family");
+  box.appendChild(el("h3", null, "immediate family graph"));
+  var g = person.graph || {file: null, reason: "not-in-index"};
+  if (g.file) {
+    var name = [person.primary_given, person.primary_surname]
+      .filter(function (part) { return part; }).join(" ") || person.id;
+    var img = document.createElement("img");
+    img.className = "family-graph";
+    img.alt = "immediate family graph for " + name;
+    img.src = "/api/graphs/" + encodeURIComponent(g.file);
+    img.onerror = function () {
+      var note = el("p", "missing",
+        "the graph file “" + g.file + "” did not load");
+      img.parentNode.replaceChild(note, img);
+    };
+    box.appendChild(img);
+  } else {
+    var reason = g.reason || "not-in-index";
+    var msg;
+    if (reason === "no-family-edges") {
+      msg = "no graph: this person has no recorded parents, spouses, children or siblings";
+    } else if (reason === "render-failed") {
+      msg = "no graph: rendering this person’s family graph failed during export (see the export log)";
+    } else if (reason === "no-graphs-store") {
+      msg = "no graph: this export was written without the per-person graphs store — re-run the export to render them";
+    } else if (reason === "not-in-index") {
+      msg = "no graph: the index records none for this person";
+    } else {
+      msg = "no graph: " + reason;
+    }
+    box.appendChild(el("p", "missing", msg));
+  }
+  return box;
+}
+
 function familySection(bucket, edges, personId) {
   var box = el("div", "family");
   box.appendChild(el("h3", null, bucket));
@@ -1779,6 +1816,7 @@ function renderPerson(person) {
   } else {
     view.appendChild(el("p", "hint", "no vital facts with values were derived"));
   }
+  view.appendChild(graphSection(person));
   var family = person.family || {};
   view.appendChild(familySection("parents", family.parents || [], person.id));
   view.appendChild(familySection("spouses", family.spouses || [], person.id));
