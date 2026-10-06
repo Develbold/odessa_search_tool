@@ -1,7 +1,7 @@
-"""Review explorer (slice 03-02 T01, S03 T02): a stdlib-only localhost
-server that turns an existing review export (S01's ``<base>_review.json``
-plus its documents store) into an addressable read/write surface for a
-reviewer's browser.
+"""Review explorer (slice 03-02 T01, S03 T02, S02 T01+T02): a stdlib-only
+localhost server that turns an existing review export (S01's
+``<base>_review.json`` plus its documents store and optional graphs store)
+into an addressable read/write surface for a reviewer's browser.
 
 The contract is structural, not a matter of defaults:
 
@@ -20,6 +20,17 @@ The contract is structural, not a matter of defaults:
   and opens no outbound connection of any kind (pinned by a source-level
   test); the only network activity is ``http.server`` listening on
   127.0.0.1.
+
+Stores:
+
+- Documents store: a sibling directory named by the ``documents_dir`` key
+  in the index (required; every schema_version 1 export has this key).
+- Graphs store (S02, optional): a sibling directory named by the
+  ``graphs_dir`` key in the index.  Pre-M007 exports that were written
+  without the graphs step carry NO ``graphs_dir`` key; they load fine and
+  serve honestly, with every person's ``graph`` payload carrying
+  ``{"file": null, "reason": "no-graphs-store"}``.  The explorer never
+  requires the graphs step to have run.
 
 Endpoints:
 
@@ -46,7 +57,9 @@ Endpoints:
                                 every edge carrying its stable fact_id,
                                 confidence and evidence provenance) plus
                                 the person's marriages with their facts
-                                and the other spouse
+                                and the other spouse, plus a ``graph``
+                                field (``{file, reason}``) for the
+                                person's immediate-family PNG
 - ``GET /api/documents/<name>`` one stored response text, served only when
                                 the name is a documents-store filename
                                 (40 lowercase hex chars + ``.json``) that
@@ -114,6 +127,14 @@ from . import review_verdicts
 #: (the traversal guard: an unvalidated name never reaches the disk).
 _DOCUMENT_NAME_RE = re.compile(r"^[0-9a-f]{40}\.json$")
 
+#: A graphs-store filename: P<digits>.png. Local restatement of
+#: review_export.PERSON_GRAPH_FILENAME_RE -- the explorer must NOT reach
+#: into the odessa_tool package (the source-pin test forbids outbound
+#: project imports other than review_verdicts). The drift pin in
+#: tests/test_review_explorer.py keeps the two patterns in sync, the same
+#: way _RECALL_KINDS restates the store's vocabulary.
+_GRAPH_NAME_RE = re.compile(r"^P\d+\.png$")
+
 #: Host header values the local browser may present. Anything else --
 #: another name, a suffix lookalike, an IPv6 loopback the server is not
 #: even bound to -- is refused with 403.
@@ -153,10 +174,14 @@ class ReviewSession:
     and safe to share across the server's handler threads.
     """
 
-    def __init__(self, index: dict, index_path: Path, documents_dir: Path) -> None:
+    def __init__(
+        self, index: dict, index_path: Path, documents_dir: Path,
+        graphs_dir: Path | None = None,
+    ) -> None:
         self.index = index
         self.index_path = index_path
         self.documents_dir = documents_dir
+        self.graphs_dir: Path | None = graphs_dir
         self.schema_version = index["schema_version"]
         self.subject = index["subject"]
         self.people = index["people"]
@@ -243,7 +268,21 @@ class ReviewSession:
                 raise ValueError(
                     f"{index_path}: a marriage entry lacks 'person_a'/'person_b'"
                 )
-        session = cls(index, index_path, index_path.parent / documents_dir_name)
+        graphs_dir: Path | None = None
+        graphs_dir_name = index.get("graphs_dir")
+        if graphs_dir_name is not None:
+            if (
+                not isinstance(graphs_dir_name, str)
+                or not graphs_dir_name
+                or graphs_dir_name in (".", "..")
+                or Path(graphs_dir_name).name != graphs_dir_name
+            ):
+                raise ValueError(
+                    f"{index_path}: the index does not name its graphs dir as a bare "
+                    f"sibling directory name (got {graphs_dir_name!r})"
+                )
+            graphs_dir = index_path.parent / graphs_dir_name
+        session = cls(index, index_path, index_path.parent / documents_dir_name, graphs_dir)
         session.verdicts = review_verdicts.VerdictStore.for_index(index_path)
         return session
 
@@ -395,9 +434,29 @@ class ReviewSession:
         haystack = " ".join(part for part in parts if part).casefold()
         return all(token.casefold() in haystack for token in tokens)
 
+    def person_graph(self, person_id: str) -> dict:
+        """Normalized ``{file, reason}`` graph entry for one person.
+
+        - No graphs store (pre-M007 export or step skipped):
+          ``{"file": None, "reason": "no-graphs-store"}``.
+        - Graphs store present, index entry has a dict ``graph`` with
+          ``file``/``reason``: pass it through unchanged (S01 vocabulary).
+        - Graphs store present but the person entry carries no ``graph``
+          key (or a non-dict): ``{"file": None, "reason": "not-in-index"}``.
+
+        Never raises: a malformed index entry rejects the graph, never
+        the person (INV-03 shape).
+        """
+        if self.graphs_dir is None:
+            return {"file": None, "reason": "no-graphs-store"}
+        raw = self.people_by_id.get(person_id, {}).get("graph")
+        if isinstance(raw, dict) and "file" in raw and "reason" in raw:
+            return {"file": raw["file"], "reason": raw["reason"]}
+        return {"file": None, "reason": "not-in-index"}
+
     def person_payload(self, person_id: str) -> dict:
-        """The index's own person entry, plus family adjacency and the
-        marriages involving the person. Unknown ids never reach here (the
+        """The index's own person entry, plus family adjacency, marriages,
+        and a normalized graph entry. Unknown ids never reach here (the
         handler 404s them)."""
         entry = json.loads(json.dumps(self.people_by_id[person_id]))
         entry["family"] = json.loads(json.dumps(self._adjacency[person_id]))
@@ -406,6 +465,7 @@ class ReviewSession:
             for marriage in self.marriages
             if person_id in (marriage.get("person_a"), marriage.get("person_b"))
         ]
+        entry["graph"] = self.person_graph(person_id)
         return entry
 
     @staticmethod

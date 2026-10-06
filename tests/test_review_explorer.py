@@ -1364,3 +1364,124 @@ def test_shell_recall_fact_fields_mirror_the_store():
     assert match, "the shell must build the field select from a literal RECALL_FIELDS"
     fields = [item.strip().strip('"') for item in match.group(1).split(",")]
     assert fields == list(review_verdicts.RECALL_FACT_FIELDS)
+
+
+# -- per-person graphs (S02 T01) -------------------------------------------
+
+
+def test_graphs_dir_absent_load_succeeds_and_every_person_no_graphs_store(tmp_path):
+    """Pre-M007 export (no graphs_dir key): load succeeds, graphs_dir is None,
+    every person payload carries {"file": None, "reason": "no-graphs-store"}."""
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=None,
+    )
+    # Confirm the index has no graphs_dir key (pre-M007 shape).
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    assert "graphs_dir" not in index
+
+    session = ReviewSession.load(index_path)
+    assert session.graphs_dir is None
+
+    for person in session.people:
+        payload = session.person_payload(person["id"])
+        assert payload["graph"] == {"file": None, "reason": "no-graphs-store"}, (
+            f"person {person['id']} should have no-graphs-store reason"
+        )
+
+
+def test_graphs_dir_present_resolves_to_sibling_and_entries_pass_through(tmp_path):
+    """Export with review_graphs_dir: graphs_dir resolves to the index's sibling,
+    and S01 graph entries (file/reason) pass through unchanged."""
+    from odessa_tool.review_export import export_review as _export_review
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    graphs_dir = tmp_path / "gruneWoltdamm_review_graphs"
+    _export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=graphs_dir,
+    )
+    # Confirm the index has graphs_dir.
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    assert "graphs_dir" in index
+
+    session = ReviewSession.load(index_path)
+    assert session.graphs_dir == graphs_dir
+
+    # Every person gets a graph entry; S01 entries (with file or reason) pass through.
+    for person_entry in index["people"]:
+        pid = person_entry["id"]
+        payload = session.person_payload(pid)
+        g = payload["graph"]
+        assert isinstance(g, dict) and "file" in g and "reason" in g, (
+            f"person {pid} graph must be a dict with file/reason"
+        )
+        # If S01 wrote a graph entry, the payload matches it exactly.
+        if isinstance(person_entry.get("graph"), dict):
+            assert g["file"] == person_entry["graph"]["file"]
+            assert g["reason"] == person_entry["graph"]["reason"]
+
+
+def test_person_entry_without_graph_key_under_graphs_bearing_index_is_not_in_index(tmp_path):
+    """A person entry with no graph key under a graphs-bearing index yields
+    {"file": None, "reason": "not-in-index"}."""
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    graphs_dir = tmp_path / "gruneWoltdamm_review_graphs"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=graphs_dir,
+    )
+    # Strip the graph key from P1 in the index to simulate a missing entry.
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    for pe in index["people"]:
+        if pe["id"] == "P1":
+            pe.pop("graph", None)
+    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+
+    session = ReviewSession.load(index_path)
+    payload = session.person_payload("P1")
+    assert payload["graph"] == {"file": None, "reason": "not-in-index"}
+
+
+@pytest.mark.parametrize("bad_name", ["", ".", "..", "a/b", "/abs", 123])
+def test_malformed_graphs_dir_raises_valueerror_naming_index(tmp_path, bad_name):
+    """A malformed graphs_dir value in the index raises ValueError naming the
+    index path."""
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=None,
+    )
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    index["graphs_dir"] = bad_name
+    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=str(index_path.name)):
+        ReviewSession.load(index_path)
+
+
+def test_graph_name_re_pattern_matches_review_export_constant():
+    """Drift pin: _GRAPH_NAME_RE must have the same pattern as
+    review_export.PERSON_GRAPH_FILENAME_RE so the two cannot silently diverge."""
+    from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE
+    assert review_explorer._GRAPH_NAME_RE.pattern == PERSON_GRAPH_FILENAME_RE.pattern
