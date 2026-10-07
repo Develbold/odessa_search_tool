@@ -60,3 +60,6 @@ coverage/
 .cache/
 tmp/
 .venv
+
+# ── GSD baseline (auto-generated) ──
+.claude/settings.local.json
