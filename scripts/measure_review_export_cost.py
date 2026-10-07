@@ -141,6 +141,7 @@ def _measure_cap(graph: PersonGraph, document_texts: dict[str, str], cap: int) -
             subject_surname="Stumpp",
             max_document_chars=cap,
             review_graphs_dir=None,  # this script measures the truncation budget, not graphs
+            linked_ids=None,
         )
         store_bytes = sum(path.stat().st_size for path in documents_dir.iterdir())
         entries = json.loads(index_path.read_text(encoding="utf-8"))["documents"]

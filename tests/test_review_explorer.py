@@ -145,6 +145,7 @@ def export(tmp_path_factory) -> tuple[Path, Path]:
         subject_given="Wilhelm",
         subject_surname="Gruneberg",
         review_graphs_dir=None,
+        linked_ids=None,
     )
     return index_path, documents_dir
 
@@ -299,6 +300,7 @@ def verdict_export(tmp_path_factory) -> tuple[Path, Path]:
         subject_given="Wilhelm",
         subject_surname="Gruneberg",
         review_graphs_dir=None,
+        linked_ids=None,
     )
     return index_path, documents_dir
 
@@ -827,6 +829,7 @@ def test_verdict_restart_persistence(tmp_path):
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=None,
+        linked_ids=None,
     )
 
     # First server: write a verdict then shut down.
@@ -1384,6 +1387,7 @@ def test_graphs_dir_absent_load_succeeds_and_every_person_no_graphs_store(tmp_pa
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=None,
+        linked_ids=None,
     )
     # Confirm the index has no graphs_dir key (pre-M007 shape).
     index = json.loads(index_path.read_text(encoding="utf-8"))
@@ -1413,6 +1417,7 @@ def test_graphs_dir_present_resolves_to_sibling_and_entries_pass_through(tmp_pat
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=graphs_dir,
+        linked_ids=None,
     )
     # Confirm the index has graphs_dir.
     index = json.loads(index_path.read_text(encoding="utf-8"))
@@ -1448,6 +1453,7 @@ def test_person_entry_without_graph_key_under_graphs_bearing_index_is_not_in_ind
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=graphs_dir,
+        linked_ids=None,
     )
     # Strip the graph key from P1 in the index to simulate a missing entry.
     index = json.loads(index_path.read_text(encoding="utf-8"))
@@ -1474,6 +1480,7 @@ def test_malformed_graphs_dir_raises_valueerror_naming_index(tmp_path, bad_name)
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=None,
+        linked_ids=None,
     )
     index = json.loads(index_path.read_text(encoding="utf-8"))
     index["graphs_dir"] = bad_name
@@ -1508,6 +1515,7 @@ def graphs_export(tmp_path_factory) -> tuple[Path, Path, Path]:
         index_path, docs_dir,
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=graphs_dir,
+        linked_ids=None,
     )
     return index_path, docs_dir, graphs_dir
 

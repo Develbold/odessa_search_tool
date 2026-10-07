@@ -452,10 +452,16 @@ def test_export_dot_carries_edge_labels_per_person_only(tmp_path: Path):
     marked = tmp_path / "family.dot"
     export_dot(per_person, marked)
     text = marked.read_text(encoding="utf-8")
+    # The writers disagree only on node-id quoting -- pydot writes bare ids,
+    # the manual writer quotes them -- so the id part tolerates both rather
+    # than silently pinning only the writer the running interpreter happens
+    # to have; the label value itself is quoted in both shapes and stays a
+    # hard pin.
     for u, v, _key, data in per_person.edges(data=True, keys=True):
         expected = _edge_label(data)
+        id_part = rf'"?{re.escape(u)}"?\s*->\s*"?{re.escape(v)}"?'
         assert re.search(
-            rf"{re.escape(u)}\s*->\s*{re.escape(v)}[^\n]*label\s*=\s*\"{re.escape(expected)}\"",
+            rf"{id_part}[^\n]*label\s*=\s*\"{re.escape(expected)}\"",
             text,
         ), (u, v, expected)
     if pydot_present:
