@@ -5,20 +5,46 @@ node attrs mirroring _flatten_graph, the small-graph renderer's
 best-effort never-raise contract, and the subject-only shape that
 T02's review export records as an honest absent entry.
 
+The renderer contract added by M007 T01 is also pinned here: one
+canonical edge-label string shared by both renderers, aggregated per
+unordered pair in the matplotlib fallback, a guarded dot header on the
+per-person sheet only, and a zero-overlap layout measured on the real
+painted geometry of every fixture family.
+
 Graphs are hand-built through the real PersonGraph API
 (get_or_create_person + add_relationship) against the committed
 synthetic pool only -- the always-on fixture-shape audit enforces it."""
 
 from __future__ import annotations
 
+import itertools
 import logging
+import math
+import re
 import shutil
 from pathlib import Path
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import networkx as nx
 import pytest
 
 from odessa_tool.graph import PersonGraph
-from odessa_tool.graph_export import _small_png_figsize, immediate_family, render_person_png
+from odessa_tool.graph_export import (
+    _aggregated_edge_labels,
+    _edge_label,
+    _person_family_figure,
+    _person_graph_positions,
+    _PERSON_NODE_SIZE,
+    _set_dot_layout_guards,
+    _small_png_figsize,
+    _write_dot_manual,
+    export_dot,
+    immediate_family,
+    render_person_png,
+)
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
 
@@ -156,6 +182,273 @@ def test_relationship_to_person_without_a_record_is_a_bare_node():
     sub = immediate_family(g, konrad.id)
     assert set(sub.nodes) == {konrad.id, "PX"}
     assert sub.nodes["PX"].get("label") is None  # bare node, no attrs to mirror
+
+
+# ------------------------------------------------------------- edge labels
+
+
+def test_edge_label_is_the_canonical_string_the_dot_path_writes(tmp_path: Path):
+    """The extracted _edge_label and the DOT writer label identically:
+    for every edge of a real fixture subgraph, the dot line
+    _write_dot_manual emits carries exactly the _edge_label string
+    (up to DOT quote-escaping)."""
+    g, ids = _family_graph()
+    sub = immediate_family(g, ids["Konrad"])
+    dot_path = tmp_path / "family.dot"
+    _write_dot_manual(sub, dot_path)
+    dot_lines = set(dot_path.read_text(encoding="utf-8").splitlines())
+    for u, v, _key, data in sub.edges(data=True, keys=True):
+        escaped = _edge_label(data).replace('"', '\\"')
+        assert f'  "{u}" -> "{v}" [label="{escaped}"];' in dot_lines
+    # and the canonical shape itself
+    assert _edge_label({"type": "spouse", "confidence": 0.9}) == "spouse (0.90)"
+    assert _edge_label({}) == " (0.00)"  # a bare edge still renders an honest label
+
+
+def test_aggregated_edge_labels_key_per_unordered_pair():
+    """A MultiDiGraph can carry both directions between the same two
+    people: the matplotlib fallback labels each unordered pair once,
+    joining the per-edge labels with ' / ' instead of stacking them."""
+    g = nx.MultiDiGraph()
+    g.add_edge("B", "A", type="spouse", confidence=0.9)
+    g.add_edge("A", "B", type="spouse", confidence=0.95)
+    g.add_edge("A", "C", type="parent-child", confidence=0.8)
+    assert _aggregated_edge_labels(g) == {
+        ("A", "B"): "spouse (0.90) / spouse (0.95)",
+        ("A", "C"): "parent-child (0.80)",
+    }
+
+
+def _edge_label_text_items(figure) -> list[str]:
+    """The drawn texts that are edge labels: draw_networkx_edge_labels
+    paints every label inside a bbox patch, node labels have none."""
+    renderer = figure.canvas.get_renderer()
+    texts = []
+    for text in figure.axes[0].texts:
+        if text.get_bbox_patch() is not None:
+            text.get_window_extent(renderer)  # forces layout: the text is really painted
+            texts.append(text.get_text())
+    return texts
+
+
+def test_matplotlib_fallback_labels_every_pair_like_the_dot_path():
+    """On this machine there is no dot binary: the per-person sheet is
+    produced by the matplotlib fallback, so the fixture family's edges
+    must be labeled there with exactly the DOT path's strings."""
+    g, ids = _family_graph()
+    sub = immediate_family(g, ids["Konrad"])
+    figure = _person_family_figure(sub)
+    try:
+        figure.canvas.draw()
+        texts = _edge_label_text_items(figure)
+        # each unordered pair labeled once, with the aggregated DOT strings
+        assert set(texts) == set(_aggregated_edge_labels(sub).values())
+        assert len(texts) == sub.number_of_edges()  # fixture: no parallel pairs
+        assert "spouse (0.90)" in texts
+        assert "sibling (0.90)" in texts
+        assert texts.count("parent-child (0.90)") == 6
+    finally:
+        plt.close(figure)
+
+
+# ------------------------------------------------------------------ layout
+
+
+def _fixture_families() -> list[tuple[str, nx.MultiDiGraph]]:
+    """Every synthetic fixture family in this test module: each
+    subject's one-hop subgraph of the three-generation family plus the
+    degenerate graphs (a lone subject, a bare-node relative)."""
+    g, _ids = _family_graph()
+    families = [
+        (f"steins/{person.display_name()}", immediate_family(g, person.id))
+        for person in sorted(g.people(), key=lambda p: p.id)
+    ]
+    lone = PersonGraph()
+    subject = lone.get_or_create_person("Bernhard", "Klein", VARIANTS, 0)
+    families.append(("klein/loner", immediate_family(lone, subject.id)))
+    odd = PersonGraph()
+    konrad = odd.get_or_create_person("Konrad", "Steinmark", VARIANTS, 0)
+    odd.add_relationship(Relationship(
+        "parent-child", "PX", konrad.id, 0.9,
+        Evidence(document_url=URL, search_name="", category="", snippet_text="s", pattern_name="p")))
+    families.append(("steinmark/bare-node-relative", immediate_family(odd, konrad.id)))
+    return families
+
+
+def _person_graph_positions_of(figure, sub: nx.MultiDiGraph) -> list[tuple[float, float]]:
+    """The painted node centers in display pixels: same seeded layout
+    the real draw path used, transformed through the same figure's
+    axes (its real autoscaled limits), not a re-simulation of one."""
+    figure.canvas.draw()  # final autoscale pass fills in the real limits
+    ax = figure.axes[0]
+    return [
+        tuple(ax.transData.transform(tuple(xy)))
+        for xy in _person_graph_positions(sub).values()
+    ]
+
+
+def test_every_fixture_family_keeps_edge_labels_clear_of_the_nodes():
+    """The same real geometry, label side: every painted relationship
+    label must stay fully clear of the nodes it does not describe --
+    never over a node's readable name (the measured placement pass keeps
+    every fixture at 0.0px overlap) and outside the drawn node circle
+    (the measured gap never dips below the radius itself, 27.1px at the
+    canvas dpi)."""
+    radius_px = math.sqrt(_PERSON_NODE_SIZE / math.pi) * 100 / 72.0  # canvas dpi
+    for name, sub in _fixture_families():
+        if sub.number_of_edges() == 0:
+            continue
+        figure = _person_family_figure(sub)
+        try:
+            figure.canvas.draw()
+            ax = figure.axes[0]
+            renderer = figure.canvas.get_renderer()
+            centers = [tuple(ax.transData.transform(tuple(xy))) for xy in _person_graph_positions(sub).values()]
+            label_boxes = [t.get_window_extent(renderer) for t in ax.texts if t.get_bbox_patch() is not None]
+            name_boxes = [t.get_window_extent(renderer) for t in ax.texts if t.get_bbox_patch() is None]
+            for box in label_boxes:
+                for cx, cy in centers:
+                    dx = max(box.x0 - cx, 0.0, cx - box.x1)
+                    dy = max(box.y0 - cy, 0.0, cy - box.y1)
+                    distance = math.hypot(dx, dy)
+                    assert distance > radius_px, (
+                        f"{name}: label box {box} within {distance:.1f}px of node center {int(cx)},{int(cy)} "
+                        f"(radius {radius_px:.1f}px)")
+                for name_box in name_boxes:
+                    overlap_x = min(box.x1, name_box.x1) - max(box.x0, name_box.x0)
+                    overlap_y = min(box.y1, name_box.y1) - max(box.y0, name_box.y0)
+                    assert overlap_x <= 0.0 or overlap_y <= 0.0, (
+                        f"{name}: edge label {box} overlaps a node's name {name_box}")
+        finally:
+            plt.close(figure)
+
+
+def test_every_fixture_family_renders_with_labeled_text_inside_the_figure():
+    """Every edge label the fallback paints must stay inside the small
+    sheet's canvas: bbox_inches='tight' grows the saved PNG for anything
+    outside, so a label beyond the figure bbox would silently break the
+    documented figure-size contract."""
+    for name, sub in _fixture_families():
+        figure = _person_family_figure(sub)
+        try:
+            figure.canvas.draw()
+            renderer = figure.canvas.get_renderer()
+            fig_box = figure.bbox
+            for text in figure.axes[0].texts:
+                if text.get_bbox_patch() is None:
+                    continue  # node labels are drawn by nx.draw, pre-existing
+                extent = text.get_window_extent(renderer)
+                assert (
+                    fig_box.x0 <= extent.x0 and extent.x1 <= fig_box.x1
+                    and fig_box.y0 <= extent.y0 and extent.y1 <= fig_box.y1
+                ), f"{name}: edge label {text.get_text()!r} leaves the figure"
+        finally:
+            plt.close(figure)
+
+
+def test_every_fixture_family_renders_without_node_overlap():
+    """The zero-overlap contract measured on the real painted geometry
+    (M007 T01): for every fixture family, the minimum distance between
+    node centers must exceed the node radius _PERSON_NODE_SIZE implies
+    -- two circles overlap when their centers are closer than one
+    diameter apart -- plus a small breathing margin."""
+    diameter = 2.0 * math.sqrt(_PERSON_NODE_SIZE / math.pi) * 100 / 72.0
+    for name, sub in _fixture_families():
+        if sub.number_of_nodes() < 2:
+            continue
+        figure = _person_family_figure(sub)
+        try:
+            centers = _person_graph_positions_of(figure, sub)
+        finally:
+            plt.close(figure)
+        closest = min(
+            math.hypot(a[0] - b[0], a[1] - b[1])
+            for (a, b) in itertools.combinations(centers, 2)
+        )
+        assert closest > 1.15 * diameter, (
+            f"{name}: {sub.number_of_nodes()}-node family overlaps "
+            f"({closest:.1f}px < {1.15 * diameter:.1f}px)"
+        )
+
+
+# ---------------------------------------------------- dot layout attributes
+
+
+def test_manual_dot_writer_emits_the_layout_guards_in_its_header(tmp_path: Path):
+    """When pydot is absent the manual writer still carries the guards
+    render_person_png set, in the digraph header."""
+    g, ids = _family_graph()
+    sub = immediate_family(g, ids["Konrad"])
+    _set_dot_layout_guards(sub)
+    out = tmp_path / "family.dot"
+    _write_dot_manual(sub, out)
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "digraph odessa_graph {"
+    assert lines[1] == "  graph [overlap=true, splines=true];"
+
+
+def test_manual_dot_writer_stays_whole_tree_identical_without_guards(tmp_path: Path):
+    """The whole-tree export sets no graph attributes: the manual writer
+    must not grow a graph-attribute line (golden shape pinned)."""
+    fresh = nx.MultiDiGraph()
+    fresh.add_node("A", label="Alpha")
+    fresh.add_edge("A", "B", type="parent-child", confidence=0.5)
+    out = tmp_path / "tree.dot"
+    _write_dot_manual(fresh, out)
+    assert out.read_text(encoding="utf-8").splitlines() == [
+        "digraph odessa_graph {",
+        '  "A" [label="Alpha"];',
+        '  "B" [label="B"];',
+        '  "A" -> "B" [label="parent-child (0.50)"];',
+        "}",
+    ]
+
+
+def test_export_dot_carries_the_guards_only_when_they_were_set(tmp_path: Path):
+    """Through the real export_dot (pydot is installed in the venv, but
+    both writers route through the same flat dict): the per-person sheet
+    with guards writes overlap/splines dot attrs; the whole-tree export
+    without them writes neither."""
+    g, ids = _family_graph()
+    per_person = immediate_family(g, ids["Konrad"])
+    _set_dot_layout_guards(per_person)
+    marked = tmp_path / "family.dot"
+    export_dot(per_person, marked)
+    text = marked.read_text(encoding="utf-8")
+    assert re.search(r"overlap\s*=\s*true", text), text[:400]
+    assert re.search(r"splines\s*=\s*true", text), text[:400]
+
+    whole_tree = tmp_path / "tree.dot"
+    export_dot(g, whole_tree)
+    tree_text = whole_tree.read_text(encoding="utf-8")
+    assert "overlap" not in tree_text and "splines" not in tree_text
+
+
+def test_render_person_png_sets_guards_before_the_dot_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """Even with dot absent (faked here: this machine has no dot), the
+    Graphviz branch sets the layout guards on its flat subgraph before
+    rendering, then degrades through the existing warning channel to the
+    matplotlib fallback -- the guards are no exception to best-effort."""
+    import odessa_tool.graph_export as gx
+
+    captured: dict = {}
+
+    def spy(flat, path):
+        captured["flat"] = flat
+        raise RuntimeError("no real dot on this machine")
+
+    monkeypatch.setattr(shutil, "which", lambda name: "dot")  # force the Graphviz branch
+    monkeypatch.setattr(gx, "export_dot", spy)
+    g, ids = _family_graph()
+    out = tmp_path / "P3.png"
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = render_person_png(g, ids["Konrad"], out, LOGGER)
+    assert result is True  # matplotlib fallback still produced the sheet
+    assert out.read_bytes().startswith(b"\x89PNG")
+    assert captured["flat"].graph.get("graph") == {"overlap": "true", "splines": "true"}
+    assert "Graphviz rendering failed" in caplog.text  # the honest warning fired
 
 
 # ---------------------------------------------------------------- rendering

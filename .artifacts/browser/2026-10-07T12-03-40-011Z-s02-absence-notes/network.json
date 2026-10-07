@@ -1,0 +1,201 @@
+[
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/",
+    "status": 200,
+    "resourceType": "document",
+    "timestamp": 1791374534050,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/api/verdicts",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374534065,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/api/people",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374534065,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/api/recalls",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374534065,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/api/session",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374534091,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/api/people/P1",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374540955,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:40061/api/graphs/P1.png",
+    "status": 200,
+    "resourceType": "image",
+    "timestamp": 1791374541002,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/",
+    "status": 200,
+    "resourceType": "document",
+    "timestamp": 1791374585348,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/people",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374585352,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/verdicts",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374585352,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/recalls",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374585352,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/session",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374585382,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/people/P2",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374589392,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/graphs/P2.png",
+    "status": 404,
+    "resourceType": "image",
+    "timestamp": 1791374589394,
+    "failed": false,
+    "pageId": 1,
+    "responseBody": "{\"error\": \"no graph file named P2.png in this export\", \"status\": 404}"
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/people/P3",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374603173,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/people/P4",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374609673,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:35147/api/people/P5",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374614939,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:46253/",
+    "status": 200,
+    "resourceType": "document",
+    "timestamp": 1791374620032,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:46253/api/people",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374620045,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:46253/api/verdicts",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374620045,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:46253/api/recalls",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374620045,
+    "failed": false,
+    "pageId": 1
+  },
+  {
+    "method": "GET",
+    "url": "http://127.0.0.1:46253/api/session",
+    "status": 200,
+    "resourceType": "fetch",
+    "timestamp": 1791374620072,
+    "failed": false,
+    "pageId": 1
+  }
+]
