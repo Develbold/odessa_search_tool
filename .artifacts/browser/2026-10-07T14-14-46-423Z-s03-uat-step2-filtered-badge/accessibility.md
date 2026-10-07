@@ -1,0 +1,16 @@
+- banner:
+  - heading "Odessa review explorer" [level=1]
+  - paragraph:
+    - strong: "review session: Wilhelm Gruneberg"
+    - text: "— 4 people, 2 relationships, 2 marriages; documents: 2 stored, 1 snippet, 1 cited without text, 0 truncated"
+- navigation:
+  - text: filter people by name
+  - searchbox "filter people by name": Brauer
+  - paragraph: 2 of 4 people shown
+  - list:
+    - listitem:
+      - button "in linked GEDCOM export Jakob Brauer": ged Jakob Brauer
+    - listitem:
+      - button "Elisabeth Brauer"
+- main:
+  - paragraph: choose a person on the left; every derived fact appears next to the exact response text it was derived from.

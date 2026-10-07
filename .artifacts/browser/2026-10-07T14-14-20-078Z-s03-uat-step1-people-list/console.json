@@ -1,0 +1,9 @@
+[
+  {
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "timestamp": 1791382446959,
+    "url": "http://127.0.0.1:4173/",
+    "pageId": 1
+  }
+]
