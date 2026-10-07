@@ -38,6 +38,7 @@ from odessa_tool.graph_export import (
     _person_family_figure,
     _person_graph_positions,
     _PERSON_NODE_SIZE,
+    _set_dot_edge_labels,
     _set_dot_layout_guards,
     _small_png_figsize,
     _write_dot_manual,
@@ -376,7 +377,9 @@ def test_every_fixture_family_renders_without_node_overlap():
 
 def test_manual_dot_writer_emits_the_layout_guards_in_its_header(tmp_path: Path):
     """When pydot is absent the manual writer still carries the guards
-    render_person_png set, in the digraph header."""
+    render_person_png set, in the digraph header -- with the Graphviz
+    semantics that forbid overlap (overlap=false) and keep the edges
+    straight (splines=false)."""
     g, ids = _family_graph()
     sub = immediate_family(g, ids["Konrad"])
     _set_dot_layout_guards(sub)
@@ -384,7 +387,7 @@ def test_manual_dot_writer_emits_the_layout_guards_in_its_header(tmp_path: Path)
     _write_dot_manual(sub, out)
     lines = out.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "digraph odessa_graph {"
-    assert lines[1] == "  graph [overlap=true, splines=true];"
+    assert lines[1] == "  graph [overlap=false, splines=false];"
 
 
 def test_manual_dot_writer_stays_whole_tree_identical_without_guards(tmp_path: Path):
@@ -407,16 +410,17 @@ def test_manual_dot_writer_stays_whole_tree_identical_without_guards(tmp_path: P
 def test_export_dot_carries_the_guards_only_when_they_were_set(tmp_path: Path):
     """Through the real export_dot (pydot is installed in the venv, but
     both writers route through the same flat dict): the per-person sheet
-    with guards writes overlap/splines dot attrs; the whole-tree export
-    without them writes neither."""
+    with guards writes overlap/splines dot attrs -- the false values in
+    the Graphviz semantics (overlap=false forbids what true permits);
+    the whole-tree export without them writes neither."""
     g, ids = _family_graph()
     per_person = immediate_family(g, ids["Konrad"])
     _set_dot_layout_guards(per_person)
     marked = tmp_path / "family.dot"
     export_dot(per_person, marked)
     text = marked.read_text(encoding="utf-8")
-    assert re.search(r"overlap\s*=\s*true", text), text[:400]
-    assert re.search(r"splines\s*=\s*true", text), text[:400]
+    assert re.search(r"overlap\s*=\s*false", text), text[:400]
+    assert re.search(r"splines\s*=\s*false", text), text[:400]
 
     whole_tree = tmp_path / "tree.dot"
     export_dot(g, whole_tree)
@@ -424,13 +428,54 @@ def test_export_dot_carries_the_guards_only_when_they_were_set(tmp_path: Path):
     assert "overlap" not in tree_text and "splines" not in tree_text
 
 
-def test_render_person_png_sets_guards_before_the_dot_render(
+def test_export_dot_carries_edge_labels_per_person_only(tmp_path: Path):
+    """Defect B pinned through the real export_dot (pydot is installed in
+    the venv): networkx's to_pydot copies edge attributes verbatim and
+    synthesizes no label, so the per-person sheet renders labeled edges
+    only because render_person_png stamps _set_dot_edge_labels first --
+    mirroring the Graphviz branch exactly. The whole-tree export never
+    runs the stamping: no whole-tree edge line carries a label
+    attribute (byte-identical to the pre-M007 shape). On a pydot-less
+    interpreter export_dot degrades to _write_dot_manual, which labels
+    every edge itself -- the per-person stamp assertion holds for both
+    writers, the whole-tree absence is the pydot path's pin."""
+    try:
+        import pydot  # noqa: F401
+        pydot_present = True
+    except ImportError:
+        pydot_present = False
+
+    g, ids = _family_graph()
+    per_person = immediate_family(g, ids["Konrad"])
+    _set_dot_layout_guards(per_person)
+    _set_dot_edge_labels(per_person)
+    marked = tmp_path / "family.dot"
+    export_dot(per_person, marked)
+    text = marked.read_text(encoding="utf-8")
+    for u, v, _key, data in per_person.edges(data=True, keys=True):
+        expected = _edge_label(data)
+        assert re.search(
+            rf"{re.escape(u)}\s*->\s*{re.escape(v)}[^\n]*label\s*=\s*\"{re.escape(expected)}\"",
+            text,
+        ), (u, v, expected)
+    if pydot_present:
+        whole_tree = tmp_path / "tree.dot"
+        export_dot(g, whole_tree)
+        tree_text = whole_tree.read_text(encoding="utf-8")
+        # node names are labeled (they always were); edge lines are not
+        edge_lines = [line for line in tree_text.splitlines() if "->" in line]
+        assert edge_lines
+        assert not any("label=" in line for line in edge_lines), edge_lines[:3]
+
+
+def test_render_person_png_sets_guards_and_edge_labels_before_the_dot_render(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
     """Even with dot absent (faked here: this machine has no dot), the
-    Graphviz branch sets the layout guards on its flat subgraph before
-    rendering, then degrades through the existing warning channel to the
-    matplotlib fallback -- the guards are no exception to best-effort."""
+    Graphviz branch sets the layout guards AND stamps the
+    relationship-type edge labels on its flat subgraph before rendering,
+    then degrades through the existing warning channel to the
+    matplotlib fallback -- the stamps are no exception to best-effort."""
     import odessa_tool.graph_export as gx
 
     captured: dict = {}
@@ -447,7 +492,12 @@ def test_render_person_png_sets_guards_before_the_dot_render(
         result = render_person_png(g, ids["Konrad"], out, LOGGER)
     assert result is True  # matplotlib fallback still produced the sheet
     assert out.read_bytes().startswith(b"\x89PNG")
-    assert captured["flat"].graph.get("graph") == {"overlap": "true", "splines": "true"}
+    flat = captured["flat"]
+    assert flat.graph.get("graph") == {"overlap": "false", "splines": "false"}
+    # defect B, per-person Graphviz path: every captured edge was stamped
+    # with _edge_label before the dot render was attempted
+    for u, v, _key, data in flat.edges(data=True, keys=True):
+        assert data["label"] == _edge_label(data), (u, v, data["label"])
     assert "Graphviz rendering failed" in caplog.text  # the honest warning fired
 
 

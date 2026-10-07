@@ -236,9 +236,30 @@ def _set_dot_layout_guards(flat: nx.MultiDiGraph) -> None:
     flat.graph["overlap"] would be silently ignored when pydot writes
     the file. _write_dot_manual reads the same dict, so the manual writer
     (executed when pydot is absent) emits them into the digraph header
-    too. Set only by render_person_png -- the whole-tree export_dot path
-    sets no graph attributes and its output stays byte-identical."""
-    flat.graph["graph"] = {key: "true" for key in ("overlap", "splines")}
+    too. Graphviz semantics: overlap=false forbids node overlap (true
+    would *permit* it) and splines=false keeps the edges straight. Set
+    only by render_person_png -- the whole-tree export_dot path sets no
+    graph attributes and its output stays byte-identical."""
+    flat.graph["graph"] = {key: "false" for key in ("overlap", "splines")}
+
+
+def _set_dot_edge_labels(flat: nx.MultiDiGraph) -> None:
+    """Stamp every edge of the per-person flat subgraph with its
+    relationship-type label (_edge_label) before export_dot. networkx's
+    to_pydot copies edge attributes verbatim and synthesizes no label,
+    and _relationship_edge_attrs deliberately carries no label key (it
+    is the shared whole-tree shape) -- without this stamp the
+    pydot-written per-person DOT rendered unlabeled edges, which only
+    went unnoticed while every per-person dot render degraded to the
+    matplotlib fallback on dot machines (see export_dot). Per-person
+    only, exactly like the layout guards: _write_dot_manual keeps
+    computing its own label string (it ignores a stamped label key),
+    and the whole-tree export_dot path never runs this helper, so its
+    DOT stays byte-identical. The matplotlib fallback reads its labels
+    from type/confidence via _edge_label too -- a stamped key cannot
+    drift them apart."""
+    for _u, _v, _key, data in flat.edges(data=True, keys=True):
+        data["label"] = _edge_label(data)
 
 
 def _small_png_figsize(node_count: int) -> tuple[float, float]:
@@ -528,10 +549,12 @@ def render_person_png(
     if dot_binary:
         tmp_path = Path(tempfile.mkstemp(suffix=".dot")[1])
         try:
-            # Graphviz-level layout guards for the small sheet (see
-            # _set_dot_layout_guards); set only on the per-person flat
+            # Graphviz-level layout guards and the relationship-type edge
+            # labels for the small sheet (see _set_dot_layout_guards /
+            # _set_dot_edge_labels); stamped only on the per-person flat
             # subgraph, never on the whole-tree export's graph.
             _set_dot_layout_guards(flat)
+            _set_dot_edge_labels(flat)
             export_dot(flat, tmp_path)
             # A bounded timeout: a <=15-node graph renders in milliseconds;
             # a hung dot process must degrade to the matplotlib fallback,
