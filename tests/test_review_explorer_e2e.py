@@ -189,8 +189,9 @@ def test_every_cited_document_serves_text_containing_its_evidence(served):
 
 def test_serving_changes_no_byte_of_the_export(served):
     """The read-only contract, over a real CLI-produced export: a full
-    request pass (shell, session, list, person, document, and an error
-    path) leaves every file byte-for-byte and mtime-for-mtime identical."""
+    request pass (shell, session, list, person, document, graph, and an
+    error path) leaves every file byte-for-byte and mtime-for-mtime
+    identical."""
     before = _snapshot(served.export_root)
     assert before, "the export must hold files to protect"
     _get(served.base, "/")
@@ -205,11 +206,193 @@ def test_serving_changes_no_byte_of_the_export(served):
     )
     _get(served.base, f"/api/documents/{cited}")
     _get(served.base, "/api/recalls")
+    # Graph GETs: one for the first person (present or absent), plus a
+    # traversal attempt -- both must leave the export untouched.
+    graph_file = person.get("graph", {}).get("file")
+    if graph_file:
+        _get(served.base, f"/api/graphs/{graph_file}")
+    try:
+        urllib.request.urlopen(
+            served.base + "/api/graphs/..%2F..%2Fsecret.txt", timeout=10
+        )
+    except urllib.error.HTTPError:
+        pass  # 404 expected
     try:
         urllib.request.urlopen(served.base + "/api/people/P999", timeout=10)
     except urllib.error.HTTPError:
         pass  # 404 expected
     assert _snapshot(served.export_root) == before
+
+
+# -- per-person graphs (S02 T04) ------------------------------------------------
+
+
+def test_export_contains_graphs_dir_and_index_summary(served):
+    """The CLI-produced export has a graphs directory and the index records
+    graphs_dir; the number of PNG files in the directory plus the count of
+    persons whose index graph.file is null equals the person count."""
+    index = served.index
+    assert "graphs_dir" in index, "index must carry a graphs_dir key"
+    graphs_dir = served.export_root / index["graphs_dir"]
+    assert graphs_dir.is_dir(), f"graphs dir {graphs_dir} must exist on disk"
+
+    person_count = len(index["people"])
+    png_count = sum(1 for f in graphs_dir.iterdir() if f.suffix == ".png")
+    # Persons with a null graph.file (no-family-edges or render-failed) have
+    # no PNG; persons with a file do.  present + absent == person_count.
+    absent_count = sum(
+        1 for p in index["people"]
+        if not (isinstance(p.get("graph"), dict) and p["graph"].get("file"))
+    )
+    assert png_count + absent_count == person_count, (
+        f"png files ({png_count}) + absent ({absent_count}) "
+        f"must equal person count ({person_count})"
+    )
+
+
+def test_every_person_payload_has_graph_entry(served):
+    """For every person in /api/people:
+    - GET /api/people/<id> carries a 'graph' dict with 'file' and 'reason'.
+    - When graph.file is set, GET /api/graphs/<file> returns 200, image/png,
+      bytes byte-identical to the file on disk, starting with the PNG magic.
+    - When graph.file is null, the reason is one of the honest vocabulary
+      values and GET /api/graphs/<id>.png 404s with a message.
+    """
+    _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+    _HONEST_REASONS = {"no-family-edges", "render-failed", "no-graphs-store", "not-in-index"}
+
+    _, _, body = _get(served.base, "/api/people")
+    people = json.loads(body)
+    assert people, "fixture must produce at least one person"
+
+    graphs_dir = (
+        served.export_root / served.index["graphs_dir"]
+        if "graphs_dir" in served.index
+        else None
+    )
+
+    for stub in people:
+        pid = stub["id"]
+        status, _, person_body = _get(served.base, f"/api/people/{pid}")
+        assert status == 200
+        person = json.loads(person_body)
+
+        assert "graph" in person, f"person {pid} payload must carry a graph key"
+        g = person["graph"]
+        assert isinstance(g, dict), f"person {pid} graph must be a dict"
+        assert "file" in g and "reason" in g, f"person {pid} graph must have file and reason"
+
+        if g["file"] is not None:
+            graph_file = g["file"]
+            gstatus, gheaders, gbody = _get(served.base, f"/api/graphs/{graph_file}")
+            assert gstatus == 200, (
+                f"GET /api/graphs/{graph_file} for {pid} returned {gstatus}"
+            )
+            assert gheaders.get("Content-Type") == "image/png", (
+                f"Content-Type for {graph_file} must be image/png"
+            )
+            assert gbody.startswith(_PNG_MAGIC), (
+                f"graph bytes for {pid} do not start with PNG magic"
+            )
+            if graphs_dir:
+                on_disk = (graphs_dir / graph_file).read_bytes()
+                assert gbody == on_disk, (
+                    f"served bytes for {graph_file} differ from on-disk file"
+                )
+        else:
+            assert g["reason"] in _HONEST_REASONS, (
+                f"person {pid} has graph.file=null but reason {g['reason']!r} "
+                f"is not in the honest vocabulary"
+            )
+            person_num = pid  # e.g. "P1" -> try "P1.png"
+            try:
+                urllib.request.urlopen(
+                    served.base + f"/api/graphs/{person_num}.png", timeout=10
+                )
+                assert False, f"GET /api/graphs/{person_num}.png should have 404'd"
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404, (
+                    f"GET /api/graphs/{person_num}.png must 404, got {exc.code}"
+                )
+                err = json.loads(exc.read())
+                assert "error" in err, "404 response must carry an error key"
+
+
+def test_pre_m007_export_serves_no_graphs_store(monkeypatch, tmp_path):
+    """Pre-M007 compatibility: an export without a graphs_dir key and without
+    the graphs directory still loads, every person payload reads
+    no-graphs-store, and /api/graphs/P1.png 404s honestly."""
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Wilhelm", "Gruneberg"):
+            from odessa_tool.models import SearchHit
+            return [
+                SearchHit(document_url=_FGS_URL, snippet=_FGS_TEXT),
+                SearchHit(document_url=_REG_URL, snippet=_REG_TEXT),
+            ]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {_FGS_URL: _FGS_TEXT, _REG_URL: _REG_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+
+    index_path = tmp_path / _INDEX_NAME
+    assert index_path.is_file()
+
+    # Simulate a pre-M007 export: strip graphs_dir from the index and
+    # delete the graphs directory.
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    index.pop("graphs_dir", None)
+    for person in index.get("people", []):
+        person.pop("graph", None)
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+
+    graphs_dir_name = f"GruneWoltdamm_Wilhelm_review_graphs"
+    graphs_dir = tmp_path / graphs_dir_name
+    if graphs_dir.exists():
+        import shutil
+        shutil.rmtree(graphs_dir)
+
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    worker = threading.Thread(target=httpd.serve_forever, name="pre-m007-compat-e2e", daemon=True)
+    worker.start()
+    try:
+        # Every person payload must carry no-graphs-store.
+        _, _, body = _get(base, "/api/people")
+        people = json.loads(body)
+        assert people, "fixture must produce at least one person"
+        for stub in people:
+            _, _, pbody = _get(base, f"/api/people/{stub['id']}")
+            person = json.loads(pbody)
+            assert person["graph"] == {"file": None, "reason": "no-graphs-store"}, (
+                f"person {stub['id']} must have no-graphs-store in pre-M007 export"
+            )
+
+        # /api/graphs/P1.png must 404 with an honest message.
+        try:
+            urllib.request.urlopen(base + "/api/graphs/P1.png", timeout=10)
+            assert False, "GET /api/graphs/P1.png should 404 for pre-M007 export"
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+            err = json.loads(exc.read())
+            assert "no per-person graphs store" in err["error"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
 
 
 def _collect_all_verdictable(base: str) -> list[dict]:

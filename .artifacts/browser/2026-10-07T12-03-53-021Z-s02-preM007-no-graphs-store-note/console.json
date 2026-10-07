@@ -1,0 +1,30 @@
+[
+  {
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "timestamp": 1791374534067,
+    "url": "http://127.0.0.1:40061/",
+    "pageId": 1
+  },
+  {
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "timestamp": 1791374585354,
+    "url": "http://127.0.0.1:35147/",
+    "pageId": 1
+  },
+  {
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "timestamp": 1791374589393,
+    "url": "http://127.0.0.1:35147/",
+    "pageId": 1
+  },
+  {
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "timestamp": 1791374620045,
+    "url": "http://127.0.0.1:46253/",
+    "pageId": 1
+  }
+]

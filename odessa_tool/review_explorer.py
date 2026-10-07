@@ -1,7 +1,7 @@
-"""Review explorer (slice 03-02 T01, S03 T02): a stdlib-only localhost
-server that turns an existing review export (S01's ``<base>_review.json``
-plus its documents store) into an addressable read/write surface for a
-reviewer's browser.
+"""Review explorer (slice 03-02 T01, S03 T02, S02 T01+T02): a stdlib-only
+localhost server that turns an existing review export (S01's
+``<base>_review.json`` plus its documents store and optional graphs store)
+into an addressable read/write surface for a reviewer's browser.
 
 The contract is structural, not a matter of defaults:
 
@@ -20,6 +20,17 @@ The contract is structural, not a matter of defaults:
   and opens no outbound connection of any kind (pinned by a source-level
   test); the only network activity is ``http.server`` listening on
   127.0.0.1.
+
+Stores:
+
+- Documents store: a sibling directory named by the ``documents_dir`` key
+  in the index (required; every schema_version 1 export has this key).
+- Graphs store (S02, optional): a sibling directory named by the
+  ``graphs_dir`` key in the index.  Pre-M007 exports that were written
+  without the graphs step carry NO ``graphs_dir`` key; they load fine and
+  serve honestly, with every person's ``graph`` payload carrying
+  ``{"file": null, "reason": "no-graphs-store"}``.  The explorer never
+  requires the graphs step to have run.
 
 Endpoints:
 
@@ -46,7 +57,9 @@ Endpoints:
                                 every edge carrying its stable fact_id,
                                 confidence and evidence provenance) plus
                                 the person's marriages with their facts
-                                and the other spouse
+                                and the other spouse, plus a ``graph``
+                                field (``{file, reason}``) for the
+                                person's immediate-family PNG
 - ``GET /api/documents/<name>`` one stored response text, served only when
                                 the name is a documents-store filename
                                 (40 lowercase hex chars + ``.json``) that
@@ -54,6 +67,14 @@ Endpoints:
                                 -- the traversal guard; ``kind=absent``
                                 entries have no file by design and 404
                                 honestly
+- ``GET /api/graphs/<name>``    one per-person immediate-family PNG, served
+                                only when the name matches the graphs-store
+                                filename pattern (``P<digits>.png``) and
+                                resolves inside the export's graphs dir;
+                                absent files and stores 404 with an honest
+                                reason drawn from the index vocabulary
+                                (no-family-edges / render-failed / no
+                                graphs store)
 - ``GET /api/verdicts``         resolved (non-cleared) verdicts as a JSON
                                 object keyed by fact_id
 - ``POST /api/verdicts``        body ``{fact_id, verdict, comment,
@@ -114,6 +135,14 @@ from . import review_verdicts
 #: (the traversal guard: an unvalidated name never reaches the disk).
 _DOCUMENT_NAME_RE = re.compile(r"^[0-9a-f]{40}\.json$")
 
+#: A graphs-store filename: P<digits>.png. Local restatement of
+#: review_export.PERSON_GRAPH_FILENAME_RE -- the explorer must NOT reach
+#: into the odessa_tool package (the source-pin test forbids outbound
+#: project imports other than review_verdicts). The drift pin in
+#: tests/test_review_explorer.py keeps the two patterns in sync, the same
+#: way _RECALL_KINDS restates the store's vocabulary.
+_GRAPH_NAME_RE = re.compile(r"^P\d+\.png$")
+
 #: Host header values the local browser may present. Anything else --
 #: another name, a suffix lookalike, an IPv6 loopback the server is not
 #: even bound to -- is refused with 403.
@@ -153,10 +182,14 @@ class ReviewSession:
     and safe to share across the server's handler threads.
     """
 
-    def __init__(self, index: dict, index_path: Path, documents_dir: Path) -> None:
+    def __init__(
+        self, index: dict, index_path: Path, documents_dir: Path,
+        graphs_dir: Path | None = None,
+    ) -> None:
         self.index = index
         self.index_path = index_path
         self.documents_dir = documents_dir
+        self.graphs_dir: Path | None = graphs_dir
         self.schema_version = index["schema_version"]
         self.subject = index["subject"]
         self.people = index["people"]
@@ -183,6 +216,13 @@ class ReviewSession:
         for marriage in self.marriages:
             pair = tuple(sorted((marriage["person_a"], marriage["person_b"])))
             self.marriages_by_pair.setdefault(pair, marriage)
+        # reason (e.g. "no-family-edges") per person id, for honest 404s in
+        # graph_read when a file is absent but the index explains why.
+        self.graph_reason_by_id: dict[str, str | None] = {
+            person["id"]: person["graph"].get("reason")
+            for person in self.people
+            if isinstance(person.get("graph"), dict)
+        }
         self._adjacency = self._build_adjacency()
         self.valid_fact_ids: frozenset[str] = self._collect_fact_ids()
         self.verdicts: review_verdicts.VerdictStore | None = None
@@ -243,7 +283,21 @@ class ReviewSession:
                 raise ValueError(
                     f"{index_path}: a marriage entry lacks 'person_a'/'person_b'"
                 )
-        session = cls(index, index_path, index_path.parent / documents_dir_name)
+        graphs_dir: Path | None = None
+        graphs_dir_name = index.get("graphs_dir")
+        if graphs_dir_name is not None:
+            if (
+                not isinstance(graphs_dir_name, str)
+                or not graphs_dir_name
+                or graphs_dir_name in (".", "..")
+                or Path(graphs_dir_name).name != graphs_dir_name
+            ):
+                raise ValueError(
+                    f"{index_path}: the index does not name its graphs dir as a bare "
+                    f"sibling directory name (got {graphs_dir_name!r})"
+                )
+            graphs_dir = index_path.parent / graphs_dir_name
+        session = cls(index, index_path, index_path.parent / documents_dir_name, graphs_dir)
         session.verdicts = review_verdicts.VerdictStore.for_index(index_path)
         return session
 
@@ -395,9 +449,29 @@ class ReviewSession:
         haystack = " ".join(part for part in parts if part).casefold()
         return all(token.casefold() in haystack for token in tokens)
 
+    def person_graph(self, person_id: str) -> dict:
+        """Normalized ``{file, reason}`` graph entry for one person.
+
+        - No graphs store (pre-M007 export or step skipped):
+          ``{"file": None, "reason": "no-graphs-store"}``.
+        - Graphs store present, index entry has a dict ``graph`` with
+          ``file``/``reason``: pass it through unchanged (S01 vocabulary).
+        - Graphs store present but the person entry carries no ``graph``
+          key (or a non-dict): ``{"file": None, "reason": "not-in-index"}``.
+
+        Never raises: a malformed index entry rejects the graph, never
+        the person (INV-03 shape).
+        """
+        if self.graphs_dir is None:
+            return {"file": None, "reason": "no-graphs-store"}
+        raw = self.people_by_id.get(person_id, {}).get("graph")
+        if isinstance(raw, dict) and "file" in raw and "reason" in raw:
+            return {"file": raw["file"], "reason": raw["reason"]}
+        return {"file": None, "reason": "not-in-index"}
+
     def person_payload(self, person_id: str) -> dict:
-        """The index's own person entry, plus family adjacency and the
-        marriages involving the person. Unknown ids never reach here (the
+        """The index's own person entry, plus family adjacency, marriages,
+        and a normalized graph entry. Unknown ids never reach here (the
         handler 404s them)."""
         entry = json.loads(json.dumps(self.people_by_id[person_id]))
         entry["family"] = json.loads(json.dumps(self._adjacency[person_id]))
@@ -406,6 +480,7 @@ class ReviewSession:
             for marriage in self.marriages
             if person_id in (marriage.get("person_a"), marriage.get("person_b"))
         ]
+        entry["graph"] = self.person_graph(person_id)
         return entry
 
     @staticmethod
@@ -454,6 +529,40 @@ class ReviewSession:
             return 404, f"no documents-store file named {name} in this export", b""
         except OSError as exc:
             return 500, f"cannot read the document file {name}: {exc}", b""
+
+    def graph_read(self, name: str) -> tuple[int, str | None, bytes]:
+        """(status, error_message, body) for GET /api/graphs/<name>.
+
+        The name must be a graphs-store filename (P<digits>.png) and must
+        resolve inside the export's graphs dir; anything else is a 404.
+        When a file is absent but the index records an honest reason for
+        that person (no-family-edges/render-failed), the 404 reports it.
+        """
+        if self.graphs_dir is None:
+            return 404, (
+                "this export has no per-person graphs store (its index names no "
+                "graphs_dir -- re-run the export to render them)"
+            ), b""
+        if not _GRAPH_NAME_RE.fullmatch(name):
+            return 404, (
+                f"no graph file named {_echo(name)!r} -- graph filenames are "
+                "'P' plus the person number plus '.png'"
+            ), b""
+        path = self.graphs_dir / name
+        if path.resolve().parent != self.graphs_dir.resolve():
+            return 404, (
+                f"refusing to serve {_echo(name)!r}: outside this export's graphs dir"
+            ), b""
+        try:
+            return 200, None, path.read_bytes()
+        except FileNotFoundError:
+            person_id = name[:-4]  # "P1.png" -> "P1"
+            reason = self.graph_reason_by_id.get(person_id)
+            if reason is not None:
+                return 404, reason, b""
+            return 404, f"no graph file named {name} in this export", b""
+        except OSError as exc:
+            return 500, f"cannot read the graph file {name}: {exc}", b""
 
 
 class ReviewRequestHandler(BaseHTTPRequestHandler):
@@ -595,6 +704,13 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json_error(status, message or "request failed")
             return
+        if len(segments) == 4 and segments[1] == "api" and segments[2] == "graphs":
+            status, message, body = self.session.graph_read(segments[3])
+            if status == 200:
+                self._send_bytes(body, 200, "image/png")
+            else:
+                self._send_json_error(status, message or "request failed")
+            return
         if segments == ["", "api", "verdicts"]:
             self._send_json(self.session.verdicts.resolved())
             return
@@ -605,7 +721,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
-            "/api/documents/<name>, /api/verdicts, /api/recalls",
+            "/api/documents/<name>, /api/graphs/<name>, /api/verdicts, /api/recalls",
         )
 
     # -- responses ------------------------------------------------------
@@ -1066,6 +1182,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .recall-row { margin: 0.3rem 0; font-size: 0.87rem; }
 .recall-text { margin-right: 0.4rem; }
 .recall-list { margin: 0.2rem 0; }
+.family-graph { max-width: 100%; height: auto; display: block; border: 1px solid #c8c0af; margin: 0.4rem 0; }
 </style>
 </head>
 <body>
@@ -1543,6 +1660,42 @@ function factsTable(facts, personId, factKind) {
   return table;
 }
 
+function graphSection(person) {
+  var box = el("div", "family");
+  box.appendChild(el("h3", null, "immediate family graph"));
+  var g = person.graph || {file: null, reason: "not-in-index"};
+  if (g.file) {
+    var name = [person.primary_given, person.primary_surname]
+      .filter(function (part) { return part; }).join(" ") || person.id;
+    var img = document.createElement("img");
+    img.className = "family-graph";
+    img.alt = "immediate family graph for " + name;
+    img.src = "/api/graphs/" + encodeURIComponent(g.file);
+    img.onerror = function () {
+      var note = el("p", "missing",
+        "the graph file “" + g.file + "” did not load");
+      img.parentNode.replaceChild(note, img);
+    };
+    box.appendChild(img);
+  } else {
+    var reason = g.reason || "not-in-index";
+    var msg;
+    if (reason === "no-family-edges") {
+      msg = "no graph: this person has no recorded parents, spouses, children or siblings";
+    } else if (reason === "render-failed") {
+      msg = "no graph: rendering this person’s family graph failed during export (see the export log)";
+    } else if (reason === "no-graphs-store") {
+      msg = "no graph: this export was written without the per-person graphs store — re-run the export to render them";
+    } else if (reason === "not-in-index") {
+      msg = "no graph: the index records none for this person";
+    } else {
+      msg = "no graph: " + reason;
+    }
+    box.appendChild(el("p", "missing", msg));
+  }
+  return box;
+}
+
 function familySection(bucket, edges, personId) {
   var box = el("div", "family");
   box.appendChild(el("h3", null, bucket));
@@ -1663,6 +1816,7 @@ function renderPerson(person) {
   } else {
     view.appendChild(el("p", "hint", "no vital facts with values were derived"));
   }
+  view.appendChild(graphSection(person));
   var family = person.family || {};
   view.appendChild(familySection("parents", family.parents || [], person.id));
   view.appendChild(familySection("spouses", family.spouses || [], person.id));

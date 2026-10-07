@@ -89,8 +89,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--formats", nargs="+", default=["gedcom", "graphml", "csv", "review"],
         choices=["gedcom", "graphml", "dot", "png", "csv", "review"],
         help="Which output formats to write. 'review' adds the machine-readable review index "
-             "(<base>_review.json) plus the documents store (<base>_review_documents/) that "
-             "together form a self-contained review session -- it is a default member; pass "
+             "(<base>_review.json) plus the documents store (<base>_review_documents/) and the "
+             "per-person family graphs directory (<base>_review_graphs/) that together form a "
+             "self-contained review session -- it is a default member; pass "
              "--formats explicitly without it to skip",
     )
     parser.add_argument(
@@ -237,16 +238,23 @@ def main(argv: list[str] | None = None) -> int:
         # explain why they are unlinked.
         review_index_path = config.output_dir / f"{base_name}_review.json"
         review_documents_dir = config.output_dir / f"{base_name}_review_documents"
+        review_graphs_dir = config.output_dir / f"{base_name}_review_graphs"
         counts = export_review(
             graph, document_texts, snippet_texts, review_index_path, review_documents_dir,
             subject_given=config.given_name, subject_surname=config.surname,
             max_document_chars=config.review_document_max_chars,
+            review_graphs_dir=review_graphs_dir,
+            logger=logger,
         )
         logger.info("Wrote review index: %s", review_index_path)
         logger.info(
             "Wrote review documents store: %s (%d stored, %d truncated, %d snippet, %d absent)",
             review_documents_dir, counts["documents"], counts["truncated"],
             counts["snippet"], counts["absent"],
+        )
+        logger.info(
+            "Wrote review graphs: %s (%d present, %d absent)",
+            review_graphs_dir, counts["graphs"]["present"], counts["graphs"]["absent"],
         )
 
     return 0

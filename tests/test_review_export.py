@@ -19,7 +19,7 @@ from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
-from odessa_tool.review_export import export_review
+from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE, export_review
 
 import pytest
 
@@ -120,9 +120,12 @@ def _build_graph() -> PersonGraph:
 def _export(graph: PersonGraph, root: Path, **kwargs):
     index_path = root / "subject_review.json"
     documents_dir = root / "subject_review_documents"
+    graphs_dir = root / "subject_review_graphs"
     summary = export_review(
         graph, kwargs.pop("document_texts", {}), kwargs.pop("snippet_texts", {}),
-        index_path, documents_dir, **SUBJECT, **kwargs,
+        index_path, documents_dir, **SUBJECT,
+        review_graphs_dir=kwargs.pop("review_graphs_dir", graphs_dir),
+        **kwargs,
     )
     return summary, index_path, documents_dir
 
@@ -444,12 +447,22 @@ def test_export_is_byte_deterministic(tmp_path: Path):
     document_texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
     snippet_texts = {URL_UNFETCHED: SNIPPET_TEXT}
     one, two = tmp_path / "one", tmp_path / "two"
-    export_review(graph, document_texts, snippet_texts, one / "review.json", one / "docs", **SUBJECT)
-    export_review(graph, document_texts, snippet_texts, two / "review.json", two / "docs", **SUBJECT)
+    export_review(
+        graph, document_texts, snippet_texts,
+        one / "review.json", one / "docs", **SUBJECT,
+        review_graphs_dir=one / "graphs",
+    )
+    export_review(
+        graph, document_texts, snippet_texts,
+        two / "review.json", two / "docs", **SUBJECT,
+        review_graphs_dir=two / "graphs",
+    )
     assert (one / "review.json").read_bytes() == (two / "review.json").read_bytes()
     assert sorted(p.name for p in (one / "docs").iterdir()) == sorted(p.name for p in (two / "docs").iterdir())
     for name in (p.name for p in (one / "docs").iterdir()):
         assert (one / "docs" / name).read_bytes() == (two / "docs" / name).read_bytes()
+    # Graphs dir: identical filename sets (PNG bytes are renderer-version-specific, not a contract).
+    assert sorted(p.name for p in (one / "graphs").iterdir()) == sorted(p.name for p in (two / "graphs").iterdir())
 
 
 def test_fact_ids_unique_across_people_relationships_and_marriages(tmp_path: Path):
@@ -474,6 +487,7 @@ def test_empty_graph_and_empty_text_stores_produce_a_valid_index(tmp_path: Path)
     assert summary == {
         "documents": 0, "truncated": 0, "snippet": 0, "absent": 0,
         "people": 0, "relationships": 0, "marriages": 0,
+        "graphs": {"present": 0, "absent": 0},
     }
     assert list(documents_dir.iterdir()) == []
 
@@ -500,6 +514,7 @@ def test_unwritable_output_dir_raises_loudly(tmp_path: Path):
         export_review(
             _tiny_graph(), {}, {},
             blocker / "nested" / "review.json", blocker / "docs", **SUBJECT,
+            review_graphs_dir=None,
         )
 
 
@@ -544,3 +559,186 @@ def test_person_notes_export_as_reviewable_warnings_with_stable_ids(tmp_path: Pa
     _export(g, again)
     warnings2 = _person(_read_index(again / "subject_review.json"), wilhelm.id)["warnings"]
     assert [w["fact_id"] for w in warnings2] == [w["fact_id"] for w in warnings]
+
+
+# ---------------------------------------------------------------------------
+# T02: per-person graphs store tests
+# ---------------------------------------------------------------------------
+
+
+def test_family_person_gets_png_and_index_entry(tmp_path: Path):
+    """(a) A person with family edges gets a PNG file in the graphs dir and
+    an index graph entry naming the file."""
+    summary, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+    )
+    index = _read_index(index_path)
+    graphs_dir = tmp_path / "subject_review_graphs"
+
+    # Wilhelm (P1) has relationships -> must have a PNG
+    wilhelm = _person(index, "P1")
+    assert "graph" in wilhelm
+    assert wilhelm["graph"]["reason"] is None
+    assert wilhelm["graph"]["file"] == "P1.png"
+    assert (graphs_dir / "P1.png").read_bytes()[:4] == b"\x89PNG", (
+        "P1.png must be a real PNG (magic bytes check)"
+    )
+    assert PERSON_GRAPH_FILENAME_RE.match(wilhelm["graph"]["file"])
+
+    # graphs_dir is the bare name in the index (R036 self-containment)
+    assert index["graphs_dir"] == "subject_review_graphs"
+
+    assert summary["graphs"]["present"] >= 1
+
+
+def test_unlinked_person_gets_no_file_and_no_family_edges_reason(tmp_path: Path):
+    """(b) The fixture's unlinked Elisabeth (no relationships) gets no
+    file and reason "no-family-edges"."""
+    _, index_path, _ = _export(_build_graph(), tmp_path)
+    index = _read_index(index_path)
+    graphs_dir = tmp_path / "subject_review_graphs"
+
+    # Elisabeth (P4) has no relationships
+    elisabeth = _person(index, "P4")
+    assert "graph" in elisabeth
+    assert elisabeth["graph"]["file"] is None
+    assert elisabeth["graph"]["reason"] == "no-family-edges"
+    assert not (graphs_dir / "P4.png").exists()
+
+
+def test_render_failure_degrades_to_absent_and_never_aborts(tmp_path: Path):
+    """(c) A forced renderer failure yields reason "render-failed" for
+    that person while the export completes and other persons are unaffected."""
+    import odessa_tool.review_export as re_mod
+
+    call_count = {"n": 0}
+
+    def fake_render(graph, person_id, png_path, logger):
+        call_count["n"] += 1
+        if person_id == "P1":
+            return False  # force failure for Wilhelm
+        return True
+
+    original = re_mod.render_person_png
+    re_mod.render_person_png = fake_render
+    try:
+        summary, index_path, _ = _export(
+            _build_graph(), tmp_path,
+            document_texts={URL_FAMILY: FAMILY_TEXT},
+        )
+    finally:
+        re_mod.render_person_png = original
+
+    index = _read_index(index_path)
+    graphs_dir = tmp_path / "subject_review_graphs"
+
+    # P1 forced failure
+    wilhelm = _person(index, "P1")
+    assert wilhelm["graph"]["file"] is None
+    assert wilhelm["graph"]["reason"] == "render-failed"
+    assert not (graphs_dir / "P1.png").exists()
+
+    # Other linked persons (P2, P3) succeed
+    anna = _person(index, "P2")
+    assert anna["graph"]["file"] == "P2.png"
+    assert anna["graph"]["reason"] is None
+
+    # Export completed and summary is present
+    assert "graphs" in summary
+    assert summary["graphs"]["absent"] >= 1
+
+
+def test_graphs_summary_counts_and_schema_version_with_graph_entries(tmp_path: Path):
+    """(d) Summary graphs counts present/absent, and SCHEMA_VERSION stays 1
+    even when graph entries are present."""
+    summary, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+    )
+    index = _read_index(index_path)
+
+    assert index["schema_version"] == 1
+    # Every person has a "graph" key when the step ran
+    for person in index["people"]:
+        assert "graph" in person
+
+    gs = summary["graphs"]
+    total = gs["present"] + gs["absent"]
+    assert total == 4  # 4 people in the fixture
+
+
+def test_graphs_self_containment(tmp_path: Path):
+    """(e) Self-containment: the serialized index contains no absolute path
+    and no .odessa_cache, graphs_dir is a bare name, every graph filename
+    matches PERSON_GRAPH_FILENAME_RE, and every non-null graph file exists
+    in the graphs dir."""
+    _, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT},
+    )
+    serialized = index_path.read_text(encoding="utf-8")
+    assert ".odessa_cache" not in serialized
+    assert str(tmp_path) not in serialized
+
+    index = _read_index(index_path)
+    graphs_dir = tmp_path / "subject_review_graphs"
+
+    assert "graphs_dir" in index
+    assert "/" not in index["graphs_dir"] and "\\" not in index["graphs_dir"], (
+        "graphs_dir must be a bare name, not a path"
+    )
+
+    for person in index["people"]:
+        g = person["graph"]
+        if g["file"] is not None:
+            assert PERSON_GRAPH_FILENAME_RE.match(g["file"]), (
+                f"graph filename {g['file']!r} does not match PERSON_GRAPH_FILENAME_RE"
+            )
+            assert (graphs_dir / g["file"]).exists()
+
+
+def test_empty_graph_with_graphs_dir_writes_empty_dir_and_zero_counts(tmp_path: Path):
+    """(g) An empty graph with a graphs dir produces an empty graphs dir
+    and 0/0 counts."""
+    summary, index_path, _ = _export(PersonGraph(), tmp_path)
+    graphs_dir = tmp_path / "subject_review_graphs"
+
+    assert graphs_dir.is_dir()
+    assert list(graphs_dir.iterdir()) == []
+    assert summary["graphs"] == {"present": 0, "absent": 0}
+
+    index = _read_index(index_path)
+    assert "graphs_dir" in index
+    assert index["people"] == []
+
+
+def test_unwritable_graphs_dir_raises_loudly(tmp_path: Path):
+    """(h) An unwritable graphs dir raises OSError before writing any
+    graphs -- mirrors the existing unwritable documents-dir test."""
+    blocker = tmp_path / "graphs_blocker"
+    blocker.write_text("a file where the graphs dir should be")
+    with pytest.raises(OSError):
+        export_review(
+            _tiny_graph(), {URL_FAMILY: FAMILY_TEXT}, {},
+            tmp_path / "review.json", tmp_path / "docs", **SUBJECT,
+            review_graphs_dir=blocker / "nested",
+        )
+
+
+def test_skipped_graphs_step_leaves_pre_m007_index_shape(tmp_path: Path):
+    """(i) When review_graphs_dir=None, the index carries no graphs_dir key
+    and no per-person graph keys -- byte-shape identical to pre-M007."""
+    summary, index_path, _ = _export(
+        _build_graph(), tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT},
+        review_graphs_dir=None,
+    )
+    index = _read_index(index_path)
+
+    assert "graphs_dir" not in index
+    for person in index["people"]:
+        assert "graph" not in person
+
+    # Summary always has graphs key, but 0/0 when skipped
+    assert summary["graphs"] == {"present": 0, "absent": 0}

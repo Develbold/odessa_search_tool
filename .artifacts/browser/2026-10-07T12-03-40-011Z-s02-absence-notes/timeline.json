@@ -1,0 +1,116 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 875,
+      "beforeUrl": "about:blank",
+      "afterUrl": "http://127.0.0.1:40061/",
+      "line": "#1 | browser_navigate | success | 875ms | url=\"http://127.0.0.1:40061/\" | URL changed to http://127.0.0.1:40061/; title changed to Odessa review explorer; landmarks 0→5; buttons 0→3 | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 2,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 122,
+      "beforeUrl": "http://127.0.0.1:40061/",
+      "afterUrl": "http://127.0.0.1:40061/",
+      "line": "#2 | browser_type | success | 122ms | selector=\"#search\", text=\"Wilhelm\" | PASS (value_equals_expected, value_contains_expected) | focus changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 3,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 215,
+      "beforeUrl": "http://127.0.0.1:40061/",
+      "afterUrl": "http://127.0.0.1:40061/",
+      "line": "#3 | browser_click | success | 215ms | selector=\"#people-list li button\" | SOFT-FAIL (no observable state change) | focus changed; buttons 1→27; inputs 1→15; headings changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 4,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 869,
+      "beforeUrl": "http://127.0.0.1:40061/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#4 | browser_navigate | success | 869ms | screenshot=true, url=\"http://127.0.0.1:35147/\" | URL changed to http://127.0.0.1:35147/; buttons 27→5; inputs 15→1; headings changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 5,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 109,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#5 | browser_type | success | 109ms | selector=\"#search\", text=\"Anna\" | PASS (value_equals_expected, value_contains_expected) | focus changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 6,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 197,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#6 | browser_click | success | 197ms | selector=\"#people-list li button\" | SOFT-FAIL (no observable state change) | focus changed; buttons 1→24; inputs 1→14; headings changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found) (x2)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 7,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 329,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#7 | browser_type | success | 329ms | selector=\"#search\", text=\"Heinrich\" | PASS (value_equals_expected, value_contains_expected) | focus changed; visible text changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 8,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 193,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#8 | browser_click | success | 193ms | selector=\"#people-list li button\" | SOFT-FAIL (no observable state change) | focus changed; buttons 24→17; inputs 14→12; headings changed"
+    },
+    {
+      "id": 9,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 93,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#9 | browser_type | success | 93ms | selector=\"#search\", text=\"Quinn\" | PASS (value_equals_expected, value_contains_expected) | focus changed"
+    },
+    {
+      "id": 10,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 193,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#10 | browser_click | success | 193ms | selector=\"#people-list li button\" | SOFT-FAIL (no observable state change) | focus changed; buttons 17→3; inputs 12→8; headings changed"
+    },
+    {
+      "id": 11,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 96,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#11 | browser_type | success | 96ms | selector=\"#search\", text=\"Rita\" | PASS (value_equals_expected, value_contains_expected) | focus changed"
+    },
+    {
+      "id": 12,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 206,
+      "beforeUrl": "http://127.0.0.1:35147/",
+      "afterUrl": "http://127.0.0.1:35147/",
+      "line": "#12 | browser_click | success | 206ms | selector=\"#people-list li button\" | SOFT-FAIL (no observable state change) | focus changed; headings changed; visible text changed"
+    }
+  ],
+  "retained": 12,
+  "totalRecorded": 12,
+  "bounded": false,
+  "summary": "Timeline: 12 browser actions recorded."
+}

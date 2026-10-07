@@ -1293,6 +1293,8 @@ source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "lxml" },
+    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -1308,10 +1310,6 @@ dev = [
 dot = [
     { name = "pydot" },
 ]
-png = [
-    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
 tui = [
     { name = "rich" },
 ]
@@ -1320,7 +1318,7 @@ tui = [
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "lxml", specifier = ">=5.0" },
-    { name = "matplotlib", marker = "extra == 'png'", specifier = ">=3.8" },
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "networkx", specifier = ">=3.2" },
     { name = "pydot", marker = "extra == 'dot'", specifier = ">=2.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
@@ -1329,7 +1327,7 @@ requires-dist = [
     { name = "rich", marker = "extra == 'dev'", specifier = ">=13" },
     { name = "rich", marker = "extra == 'tui'", specifier = ">=13" },
 ]
-provides-extras = ["dot", "png", "tui", "dev"]
+provides-extras = ["dot", "tui", "dev"]
 
 [[package]]
 name = "packaging"

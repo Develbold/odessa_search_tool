@@ -2,20 +2,41 @@
 derived fact with its provenance, plus the raw response text of every
 document the crawl processed, written under --output-dir as
 ``<base>_review.json`` plus one stdlib-JSON file per document in
-``<base>_review_documents/``.
+``<base>_review_documents/``, and (when review_graphs_dir is supplied)
+one per-person immediate-family PNG in ``<base>_review_graphs/``.
 
 The export is a pure function of (graph, document_texts, snippet_texts,
 paths, config): it reads no cache, touches no network, holds no module
-state, and pulls in no third-party dependency of its own (json, hashlib,
-pathlib are stdlib; graph/models are this project's own modules) -- so a
-fresh checkout with zero .odessa_cache access and zero network can serve
-the complete review session from the output directory alone. That
-self-containment is deliberate (R036): .odessa_cache is gitignored,
-absent in worktrees, and cache_store's on-disk format is versioned and
-free to change -- the review session must not depend on any of it. The
-serialized index carries no cache paths (pinned by test), and the only
-paths it names are relative to the index's own directory (the documents
-dir by name, each document by its store filename).
+state -- so a fresh checkout with zero .odessa_cache access and zero
+network can serve the complete review session from the output directory
+alone. That self-containment is deliberate (R036): .odessa_cache is
+gitignored, absent in worktrees, and cache_store's on-disk format is
+versioned and free to change -- the review session must not depend on any
+of it. The serialized index carries no cache paths (pinned by test), and
+the only paths it names are relative to the index's own directory (the
+documents dir by name, the graphs dir by bare name, each document by its
+store filename, each graph by its person-id filename).
+
+Graphs store (when review_graphs_dir is not None):
+
+- review_graphs_dir.mkdir(parents=True, exist_ok=True): an unwritable dir
+  raises loudly, mirroring documents_dir.
+- Every person in sorted order gets an honest entry in its index person
+  object ("graph": {"file": "<id>.png", "reason": null} on success, or
+  {"file": null, "reason": "no-family-edges"/"render-failed"} on absence).
+- render_person_png is called only for people who appear in at least one
+  relationship; unlinked people get reason "no-family-edges" without a
+  render call or a file.
+- A render failure degrades to reason "render-failed" and never aborts the
+  export; the renderer already logged the warning.
+- When review_graphs_dir is None (step skipped), the index carries NO
+  graphs_dir key and NO per-person graph keys -- byte-shape identical to
+  pre-M007 exports.
+- Graph filenames follow PERSON_GRAPH_FILENAME_RE (P<n>.png), which is the
+  shared write/serve contract for S02's explorer route.
+
+R036 self-containment: graphs_dir in the index is the bare directory name
+(no absolute path), matching the documents_dir convention.
 
 Honesty rules, mirroring the GEDCOM exporter's R017 handling:
 
@@ -63,13 +84,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 
 from .graph import PersonGraph
+from .graph_export import render_person_png
 from .models import FactSource
 
 SCHEMA_VERSION = 1
+
+# Shared write/serve contract for the graphs store: S02's explorer route
+# uses this regex to validate filenames when serving per-person PNGs.
+PERSON_GRAPH_FILENAME_RE = re.compile(r"^P\d+\.png$")
 
 # Person vital fields: one index fact object per field with a value. The
 # same field set the GEDCOM exporter emits SOUR citations for and
@@ -355,9 +382,11 @@ def export_review(
     subject_given: str,
     subject_surname: str,
     max_document_chars: int = DEFAULT_MAX_DOCUMENT_CHARS,
+    review_graphs_dir: Path | None,
+    logger: logging.Logger | None = None,
 ) -> dict:
-    """Write the review index and documents store; return summary counts
-    for the CLI log lines.
+    """Write the review index, documents store, and (optionally) per-person
+    graphs store; return summary counts for the CLI log lines.
 
     ``document_texts`` is the crawl's fetched full-text store (url ->
     response text); ``snippet_texts`` holds the snippet the engine
@@ -367,15 +396,26 @@ def export_review(
     truncated marker, stored_chars and the true full_chars stay visible
     in both the index and each document file.
 
+    ``review_graphs_dir`` is REQUIRED (no default). A Path value enables the
+    per-person graphs step; None skips it entirely, leaving the index
+    byte-identical to pre-M007 exports (no graphs_dir key, no per-person
+    graph keys). An unwritable graphs dir raises loudly (mkdir parents
+    first), mirroring documents_dir. ``logger`` defaults to the module
+    logger when None; the CLI passes its run logger so per-person render
+    warnings land in the search log.
+
     Returns {"documents", "truncated", "snippet", "absent", "people",
-    "relationships", "marriages"}: the document counts describe the
-    documents store (files written / truncated / kind=snippet /
-    kind=absent), the rest count index items. An unwritable output dir
-    raises loudly (mkdir parents first, like every other exporter); a
-    serialization error is loud, never a silent mangle -- every value
-    handed to json is a str, int, float, bool or None.
+    "relationships", "marriages", "graphs"}: the document counts describe
+    the documents store (files written / truncated / kind=snippet /
+    kind=absent), "graphs" is always {"present": n, "absent": n}
+    (0/0 when skipped or empty), the rest count index items. An unwritable
+    output dir raises loudly (mkdir parents first, like every other
+    exporter); a serialization error is loud, never a silent mangle --
+    every value handed to json is a str, int, float, bool or None.
     """
     documents_dir.mkdir(parents=True, exist_ok=True)
+
+    _logger = logger or logging.getLogger(__name__)
 
     cited_urls = _cited_urls(graph)
     document_entries, filename_by_url, document_counts = _write_documents(
@@ -386,6 +426,33 @@ def export_review(
         _person_entry(graph, person, filename_by_url)
         for person in sorted(graph.people(), key=lambda p: p.id)
     ]
+
+    # Graphs step: per-person immediate-family PNGs with honest absence entries.
+    graphs_present = 0
+    graphs_absent = 0
+    if review_graphs_dir is not None:
+        review_graphs_dir.mkdir(parents=True, exist_ok=True)
+        # Build the endpoint set: all person ids appearing in any relationship.
+        endpoint_ids: set[str] = set()
+        for rel in graph.relationships():
+            endpoint_ids.add(rel.person_a)
+            endpoint_ids.add(rel.person_b)
+        person_entry_by_id = {pe["id"]: pe for pe in people}
+        for person in sorted(graph.people(), key=lambda p: p.id):
+            pe = person_entry_by_id[person.id]
+            if person.id not in endpoint_ids:
+                pe["graph"] = {"file": None, "reason": "no-family-edges"}
+                graphs_absent += 1
+            else:
+                png_path = review_graphs_dir / f"{person.id}.png"
+                ok = render_person_png(graph, person.id, png_path, _logger)
+                if ok:
+                    pe["graph"] = {"file": f"{person.id}.png", "reason": None}
+                    graphs_present += 1
+                else:
+                    pe["graph"] = {"file": None, "reason": "render-failed"}
+                    graphs_absent += 1
+
     relationships = sorted(
         (_relationship_entry(graph, rel, filename_by_url) for rel in graph.relationships()),
         key=lambda entry: (
@@ -407,6 +474,8 @@ def export_review(
         "marriages": marriages,
         "documents": document_entries,
     }
+    if review_graphs_dir is not None:
+        index["graphs_dir"] = review_graphs_dir.name
     index_path.parent.mkdir(parents=True, exist_ok=True)
     index_path.write_text(
         json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8"
@@ -417,4 +486,5 @@ def export_review(
         "people": len(people),
         "relationships": len(relationships),
         "marriages": len(marriages),
+        "graphs": {"present": graphs_present, "absent": graphs_absent},
     }

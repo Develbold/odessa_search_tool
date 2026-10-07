@@ -12,11 +12,11 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "lxml>=5.0",
     "networkx>=3.2",
+    "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]
 dot = ["pydot>=2.0"]
-png = ["matplotlib>=3.8"]
 tui = ["rich>=13"]
 dev = ["pytest>=8.0", "python-gedcom>=1.0.0", "rich>=13"]
 
