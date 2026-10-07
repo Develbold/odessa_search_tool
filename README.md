@@ -190,6 +190,13 @@ the export:
   appear in the person's name, in any order, so `Karl Stumpp` finds
   `Stumpp Karl` -- the same dual-name-order behaviour the tool itself
   searches with.
+- **Badge the linked GEDCOM people.** When the run also wrote the linked
+  GEDCOM export (the subject's linked relatives only; `gedcom` is among
+  the default formats), the people list marks every person it Siedkamp
+  contain with a small `ged` badge, so a reviewer scrolling the list
+  sees at a glance who that export keeps and who it drops. An export
+  written without `gedcom` among the formats wrote no linked GEDCOM, so
+  its list serves unmarked.
 - **Open a person** to see the person's immediate-family graph inline,
   automatically, above the family tables -- a PNG rendered into
   `<base>_review_graphs/` at export time (see the store list above).

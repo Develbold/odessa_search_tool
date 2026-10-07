@@ -362,7 +362,12 @@ def test_people_list_shape_and_sort_order(server):
     assert status == 200
     assert [p["id"] for p in people] == ["P1", "P2", "P3", "P4"]
     p1 = people[0]
-    assert set(p1) == {"id", "name", "generation", "depth_discovered", "fact_count", "note_count"}
+    # linked_gedcom rides in the compact list too (S03): read straight off
+    # the index entry, which this fixture's review-only export never
+    # stamped -- every value reads None, the honest unmarked list.
+    assert set(p1) == {"id", "name", "generation", "depth_discovered", "fact_count",
+                       "note_count", "linked_gedcom"}
+    assert all(p["linked_gedcom"] is None for p in people)
     assert p1["name"] == "Wilhelm Gruneberg"
     assert p1["generation"] == 0 and p1["depth_discovered"] == 0
     assert p1["fact_count"] == 2 and p1["note_count"] == 0
@@ -791,6 +796,131 @@ def test_shell_never_builds_html_from_data():
     for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
         assert needle not in shell, f"markup-building marker in shell: {needle!r}"
     assert "textContent" in shell and "createElement" in shell
+
+
+# -- linked-GEDCOM membership badge (S03 T03) ---------------------------
+
+
+@pytest.fixture(scope="module")
+def linked_server(tmp_path_factory) -> types.SimpleNamespace:
+    """The badge's source, produced the way cli.py produces it: a review
+    index built by the real exporter with ``linked_ids`` set to the
+    subject's connected component -- exactly the frozenset cli.py hands
+    write_gedcom as only_person_ids ('gedcom' among the formats) -- then
+    loaded into the real ReviewSession.  The unit cases below read
+    people_payload / person_payload off it directly."""
+    root = tmp_path_factory.mktemp("review_export_linked")
+    graph = _build_graph()
+    # The CLI's idempotent subject lookup (same given/surname/variant
+    # table resolves back to the exact Person the crawl created).
+    root_id = graph.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0).id
+    linked_ids = frozenset(graph.connected_people(root_id))
+    index_path = root / "gruneWoltdamm_review.json"
+    documents_dir = root / "gruneWoltdamm_review_documents"
+    export_review(
+        graph,
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path,
+        documents_dir,
+        subject_given="Wilhelm",
+        subject_surname="Gruneberg",
+        review_graphs_dir=None,
+        linked_ids=linked_ids,
+    )
+    return types.SimpleNamespace(
+        session=ReviewSession.load(index_path),
+        linked_ids=linked_ids,
+        index_path=index_path,
+    )
+
+
+def test_people_payload_stamps_linked_gedcom_true_and_false(linked_server):
+    """A people_payload unit case carrying the field from an index built
+    via the real exporter: True for every person in the subject's
+    connected component (the root, spouse and child), False for the
+    same-named person whose document never linked back (INV-03) -- the
+    reviewer sees who the linked GEDCOM drops, never silence."""
+    payload = linked_server.session.people_payload(None)
+    marked = {p["id"]: p["linked_gedcom"] for p in payload}
+    assert {pid for pid, value in marked.items() if value} == set(linked_server.linked_ids)
+    # Every value is a real bool -- True and False alike, not only True.
+    assert all(isinstance(value, bool) for value in marked.values())
+    assert any(value for value in marked.values()) and any(
+        value is False for value in marked.values()
+    )
+    assert marked["P4"] is False  # Elisabeth Brauer, the unlinked node
+
+
+def test_people_payload_with_q_filter_keeps_linked_gedcom(linked_server):
+    """The name filter must not drop or blank the badge field: a filtered
+    list still carries every matched person's linked_gedcom."""
+    payload = linked_server.session.people_payload("Gruneberg")
+    assert payload
+    assert all(p["linked_gedcom"] is True for p in payload)
+
+
+def test_person_payload_passes_linked_gedcom_through(linked_server):
+    """The detail payload passes the field through verbatim: it equals the
+    index entry's own value for the same person -- no recomputation."""
+    for person in linked_server.session.people:
+        detail = linked_server.session.person_payload(person["id"])
+        assert detail["linked_gedcom"] == person["linked_gedcom"]
+        assert isinstance(detail["linked_gedcom"], bool)
+
+
+def test_person_payload_pre_s03_index_carries_no_linked_gedcom(server):
+    """Honest absence on the detail route: a review-only (pre-S03) index
+    entry names no linked GEDCOM, so the served person payload carries
+    the field nowhere -- pass-through, not fabricated False."""
+    session = ReviewSession.load(server.index_path)
+    detail = session.person_payload("P1")
+    assert "linked_gedcom" not in detail
+
+
+def test_shell_badges_linked_gedcom_strictly_on_true():
+    """The people-selection bar badges every person whose entry marks
+    them in the linked GEDCOM: a span.badge-linked with the short honest
+    'ged' text, the title/aria label, appended before the person's name
+    text -- and the check is strictly true, so a pre-S03 export (field
+    null or absent) and a stamped-out person (False) render no badge at
+    all (the whole feature is the strictly-true check)."""
+    shell = review_explorer._SHELL_HTML
+    strictly = re.search(r"p\.linked_gedcom\s*===\s*true", shell)
+    assert strictly, "the shell must badge strictly on p.linked_gedcom === true"
+    zone = shell[strictly.start(): strictly.start() + 700]
+    assert "badge-linked" in zone, "the badge span must be inside the true branch"
+    assert '"ged"' in zone, "the badge carries the short honest 'ged' text"
+    assert "in linked GEDCOM export" in zone, "the badge carries its title/aria label"
+    # Badge before the name text: the renderPeople body (up to the next
+    # named function declaration) must build the button's badge branch
+    # before appending the name text node.
+    render_start = shell.index("function renderPeople() {")
+    body = shell[render_start:shell.index("function showPerson(id) {")]
+    assert "badge-linked" in body, "renderPeople must render the badge"
+    assert body.index("badge-linked") < body.index("createTextNode"), (
+        "the badge element must be added before the name text"
+    )
+    assert re.search(r"if \(p\.linked_gedcom === true\)", body), (
+        "the badge itself must sit inside the strictly-true branch"
+    )
+
+
+def test_shell_badge_css_legible_on_both_backgrounds():
+    """The badge style lives in the shell's style block: one rule for the
+    normal surface and one for the selected button's dark background, so
+    the marker never vanishes from either state."""
+    shell = review_explorer._SHELL_HTML
+    style_start = shell.index("<style>")
+    style_end = shell.index("</style>")
+    style = shell[style_start:style_end]
+    assert "badge-linked" not in shell[:style_start], "badge styles belong in the style block"
+    assert re.search(r"\.badge-linked\s*\{[^}]*background[^}]*\}", style), (
+        "the normal-surface badge rule must be in the style block"
+    )
+    assert re.search(r"#people-list li\.selected button \.badge-linked\s*\{", style), (
+        "the selected dark-background badge rule must be in the style block"
+    )
 
 
 # -- verdict API (S03 T02) -----------------------------------------------

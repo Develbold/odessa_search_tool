@@ -224,6 +224,133 @@ def test_serving_changes_no_byte_of_the_export(served):
     assert _snapshot(served.export_root) == before
 
 
+# -- linked-GEDCOM membership badge (S03 T03) ---------------------------
+
+
+def _indi_names(ged_path: Path) -> set[str]:
+    """The INDI NAME strings ("Given /Surname/") of one GEDCOM file --
+    same extraction as tests/test_review_export_e2e.py's helper: NAME
+    lines are tracked per record, so the SUBM record's NAME never
+    pollutes the set."""
+    names = []
+    in_indi = False
+    for line in ged_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("0 "):
+            in_indi = line.endswith(" INDI")
+        elif in_indi and line.startswith("1 NAME "):
+            names.append(line[len("1 NAME "):])
+    return set(names)
+
+
+def test_api_people_exposes_linked_gedcom_agreeing_with_the_exported_ged(served):
+    """S03 T03: a gedcom+review run (the CLI defaults) serves every
+    /api/people entry with the linked_gedcom field, and the True set
+    agrees with the people the exported linked GEDCOM actually contains
+    -- the badge's source is the real membership.  Entry sets are
+    compared by exported NAME strings, because the GEDCOM remaps person
+    ids to @Ix@ xrefs."""
+    status, _, body = _get(served.base, "/api/people")
+    assert status == 200
+    people = json.loads(body)
+    assert people, "fixture must produce at least one person"
+    assert all("linked_gedcom" in person for person in people), (
+        "/api/people entries must expose the linked_gedcom field"
+    )
+    assert all(isinstance(person["linked_gedcom"], bool) for person in people)
+
+    # The badge's true set names exactly the linked GEDCOM's INDI contents.
+    index_by_id = {person["id"]: person for person in served.index["people"]}
+    true_names = {
+        f"{index_by_id[p['id']]['primary_given']} /{index_by_id[p['id']]['primary_surname']}/"
+        for p in people if p["linked_gedcom"]
+    }
+    assert true_names, "the subject at least is always linked"
+    exported = _indi_names(served.export_root / "GruneWoltdamm_Wilhelm_linked.ged")
+    assert exported == true_names, (
+        "the linked_gedcom-true /api/people entries must agree with the people "
+        "written into the exported linked GEDCOM"
+    )
+
+    # The detail payload passes the same bool through verbatim.
+    for stub in people:
+        _, _, person_body = _get(served.base, f"/api/people/{stub['id']}")
+        detail = json.loads(person_body)
+        assert detail["linked_gedcom"] == stub["linked_gedcom"], (
+            f"person {stub['id']} detail must pass linked_gedcom through unaltered"
+        )
+
+
+def test_s02_era_index_serves_the_list_unmarked_without_errors(monkeypatch, tmp_path):
+    """S03 T03: an S02-era index (stripped of the linked_gedcom stamps,
+    mimicking an export written before the feature) still serves: the
+    people list answers 200 with every entry unmarked (linked_gedcom
+    null -- never a guessed False), the person details answer 200 with
+    the field carried nowhere, and the shell still serves.  No silent
+    feature loss, no silent staleness, no errors."""
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Wilhelm", "Gruneberg"):
+            return [
+                SearchHit(document_url=_FGS_URL, snippet=_FGS_TEXT),
+                SearchHit(document_url=_REG_URL, snippet=_REG_TEXT),
+            ]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {_FGS_URL: _FGS_TEXT, _REG_URL: _REG_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+
+    # Degenerate the produced index to its S02-era shape: every person
+    # entry loses the linked_gedcom stamp.  (Same strip-test pattern as
+    # test_pre_m007_export_serves_no_graphs_store.)
+    index_path = tmp_path / _INDEX_NAME
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    for person in index.get("people", []):
+        person.pop("linked_gedcom", None)
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    worker = threading.Thread(target=httpd.serve_forever, name="s02-era-badge-e2e", daemon=True)
+    worker.start()
+    try:
+        assert _get(base, "/")[0] == 200, "the shell still serves"
+        status, _, people_body = _get(base, "/api/people")
+        assert status == 200
+        people = json.loads(people_body)
+        assert people, "fixture must produce at least one person"
+        assert all(person["linked_gedcom"] is None for person in people), (
+            "an S02-era index serves the list unmarked: null, never a guessed False"
+        )
+        assert not any(person["linked_gedcom"] for person in people), (
+            "no entry names a linked GEDCOM, so no badge can ever render"
+        )
+        for stub in people:
+            status, _, person_body = _get(base, f"/api/people/{stub['id']}")
+            assert status == 200, f"person {stub['id']} must serve without errors"
+            detail = json.loads(person_body)
+            assert "linked_gedcom" not in detail, (
+                "the detail payload passes the index entry through: an S02-era "
+                "entry carries the field nowhere"
+            )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
+
+
 # -- per-person graphs (S02 T04) ------------------------------------------------
 
 
