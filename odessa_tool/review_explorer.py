@@ -45,7 +45,25 @@ Endpoints:
                                 is never built from data: the stored document
                                 text is real site data, not trusted markup,
                                 and XSS is the one injection surface this
-                                page has; it stays closed.
+                                page has; it stays closed.  A person page
+                                INLINES the M008 clickable SVG (fetched as
+                                text from /api/graphs/ and parsed with
+                                DOMParser -- an SVG referenced via <img> is a
+                                non-interactive image context, so the
+                                per-node <a> anchors the exporter bakes are
+                                live only inside the page's own DOM;
+                                hover stays scoped by the SVG's own root
+                                class); pre-M008 ``.png`` entries keep the
+                                ``<img>`` image form, and both shapes
+                                degrade to the same honest did-not-load
+                                note.  The boot also honors the
+                                link-target contract: a ``?person=``
+                                query param (the href every SVG node
+                                carries, restated in the shell and
+                                drift-pinned against the exporter's
+                                template) opens that person on load -- a
+                                node click is a native page load of this
+                                same shell.
 - ``GET /api/session``          schema_version, subject, counts
 - ``GET /api/people``           compact person list sorted by id, with an
                                 optional ``?q=`` name filter carrying the
@@ -63,7 +81,9 @@ Endpoints:
                                 the person's marriages with their facts
                                 and the other spouse, plus a ``graph``
                                 field (``{file, reason}``) for the
-                                person's immediate-family PNG
+                                person's immediate-family graph
+                                (``P<n>.svg`` on M008 exports, ``P<n>.png``
+                                on pre-M008 stores)
 - ``GET /api/documents/<name>`` one stored response text, served only when
                                 the name is a documents-store filename
                                 (40 lowercase hex chars + ``.json``) that
@@ -71,14 +91,18 @@ Endpoints:
                                 -- the traversal guard; ``kind=absent``
                                 entries have no file by design and 404
                                 honestly
-- ``GET /api/graphs/<name>``    one per-person immediate-family PNG, served
+- ``GET /api/graphs/<name>``    one per-person immediate-family graph, served
                                 only when the name matches the graphs-store
-                                filename pattern (``P<digits>.png``) and
-                                resolves inside the export's graphs dir;
-                                absent files and stores 404 with an honest
-                                reason drawn from the index vocabulary
-                                (no-family-edges / render-failed / no
-                                graphs store)
+                                filename pattern (``P<digits>.svg``, the M008
+                                clickable-SVG contract, or ``P<digits>.png``,
+                                the pre-M008 stores) and resolves inside the
+                                export's graphs dir; the Content-Type follows
+                                the extension (``image/svg+xml`` / ``image/png``
+                                -- the old stores keep serving byte-identically
+                                through the same route); absent files and
+                                stores 404 with an honest reason drawn from
+                                the index vocabulary (no-family-edges /
+                                render-failed / no graphs store)
 - ``GET /api/verdicts``         resolved (non-cleared) verdicts as a JSON
                                 object keyed by fact_id
 - ``POST /api/verdicts``        body ``{fact_id, verdict, comment,
@@ -139,13 +163,28 @@ from . import review_verdicts
 #: (the traversal guard: an unvalidated name never reaches the disk).
 _DOCUMENT_NAME_RE = re.compile(r"^[0-9a-f]{40}\.json$")
 
-#: A graphs-store filename: P<digits>.png. Local restatement of
-#: review_export.PERSON_GRAPH_FILENAME_RE -- the explorer must NOT reach
-#: into the odessa_tool package (the source-pin test forbids outbound
-#: project imports other than review_verdicts). The drift pin in
-#: tests/test_review_explorer.py keeps the two patterns in sync, the same
-#: way _RECALL_KINDS restates the store's vocabulary.
-_GRAPH_NAME_RE = re.compile(r"^P\d+\.png$")
+#: A graphs-store filename: P<digits>.svg (the M008 clickable-SVG
+#: contract) or P<digits>.png (the pre-M008 stores the same route keeps
+#: serving). Local restatement of review_export.PERSON_GRAPH_FILENAME_RE
+#: -- the explorer must NOT reach into the odessa_tool package (the
+#: source-pin test forbids outbound project imports other than
+#: review_verdicts). The dual-extension drift pin in
+#: tests/test_review_explorer.py keeps the explorer's restatement in sync
+#: with the exporter's constant (every name the exporter writes stays
+#: servable) and with the retired PNG shape, the same way _RECALL_KINDS
+#: restates the store's vocabulary.
+_GRAPH_NAME_RE = re.compile(r"^P\d+\.(?:png|svg)$")
+
+
+def _graph_content_type(name: str) -> str:
+    """The Content-Type for one served graph, by extension: the M008
+    clickable-SVG contract (``P<n>.svg``) serves as ``image/svg+xml``;
+    the pre-M008 ``P<n>.png`` stores keep their ``image/png`` through the
+    same route. Only a name that matched :data:`_GRAPH_NAME_RE` ever
+    reaches a 200, so the ``.png`` default is exact, never a guess."""
+    if name.endswith(".svg"):
+        return "image/svg+xml"
+    return "image/png"
 
 #: Host header values the local browser may present. Anything else --
 #: another name, a suffix lookalike, an IPv6 loopback the server is not
@@ -549,10 +588,12 @@ class ReviewSession:
     def graph_read(self, name: str) -> tuple[int, str | None, bytes]:
         """(status, error_message, body) for GET /api/graphs/<name>.
 
-        The name must be a graphs-store filename (P<digits>.png) and must
-        resolve inside the export's graphs dir; anything else is a 404.
-        When a file is absent but the index records an honest reason for
-        that person (no-family-edges/render-failed), the 404 reports it.
+        The name must be a graphs-store filename (P<digits>.svg, the M008
+        clickable-SVG contract, or P<digits>.png, the pre-M008 stores the
+        same route keeps serving) and must resolve inside the export's
+        graphs dir; anything else is a 404. When a file is absent but the
+        index records an honest reason for that person
+        (no-family-edges/render-failed), the 404 reports it.
         """
         if self.graphs_dir is None:
             return 404, (
@@ -562,7 +603,7 @@ class ReviewSession:
         if not _GRAPH_NAME_RE.fullmatch(name):
             return 404, (
                 f"no graph file named {_echo(name)!r} -- graph filenames are "
-                "'P' plus the person number plus '.png'"
+                "'P' plus the person number plus '.svg' or '.png'"
             ), b""
         path = self.graphs_dir / name
         if path.resolve().parent != self.graphs_dir.resolve():
@@ -572,7 +613,10 @@ class ReviewSession:
         try:
             return 200, None, path.read_bytes()
         except FileNotFoundError:
-            person_id = name[:-4]  # "P1.png" -> "P1"
+            # Both extensions are 4 characters (".svg"/".png"), so the
+            # person-id suffix parse is extension-blind: "P1.png" and
+            # "P1.svg" both strip to "P1".
+            person_id = name[:-4]
             reason = self.graph_reason_by_id.get(person_id)
             if reason is not None:
                 return 404, reason, b""
@@ -723,7 +767,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if len(segments) == 4 and segments[1] == "api" and segments[2] == "graphs":
             status, message, body = self.session.graph_read(segments[3])
             if status == 200:
-                self._send_bytes(body, 200, "image/png")
+                self._send_bytes(body, 200, _graph_content_type(segments[3]))
             else:
                 self._send_json_error(status, message or "request failed")
             return
@@ -1696,23 +1740,68 @@ function factsTable(facts, personId, factKind) {
   return table;
 }
 
+/* The honest did-not-load note shared by both graph shapes: an <img>
+   whose file 404s (the onerror path) and an SVG whose fetch or parse
+   failed (the inline path below) degrade to the same note -- the
+   absence vocabulary never changes shape (M008 T05). */
+function graphFailedNote(fileName) {
+  return el("p", "missing", "the graph file “" + fileName + "” did not load");
+}
+
+/* M008 T05: a .svg graph entry names the clickable store -- the document
+   is fetched as text and INLINED through DOMParser, because an SVG
+   referenced via <img> is a non-interactive image context: the per-node
+   <a> anchors the exporter baked (the link-target contract) are live
+   only when the <svg> element sits in the page's own DOM.  The root
+   keeps its own class (the SVG's hover rules are scoped under it, so
+   once its internal <style> becomes document-global CSS only this
+   graph's nodes highlight) and gains the family-graph sizing class the
+   <img> path already styles.  A fetch, parse or shape failure -- and a
+   section whose person the reviewer has already navigated away from
+   (renderPerson tears the box down; an in-flight fetch must not paint
+   a detached one) -- leaves the page honest: the shared did-not-load
+   note, or nothing. */
+function inlineFamilySvg(box, fileName) {
+  fetch("/api/graphs/" + encodeURIComponent(fileName)).then(function (resp) {
+    if (!resp.ok) { throw new Error("status " + resp.status); }
+    return resp.text();
+  }).then(function (svgText) {
+    var doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+    var svg = doc.querySelector("svg");
+    if (!svg) { throw new Error("no <svg> element in the graph document"); }
+    if (!box.isConnected) { return; }
+    svg.setAttribute("class",
+      (svg.getAttribute("class") || "") + " family-graph");
+    box.appendChild(svg);
+  }).catch(function () {
+    if (!box.isConnected) { return; }
+    box.appendChild(graphFailedNote(fileName));
+  });
+}
+
 function graphSection(person) {
   var box = el("div", "family");
   box.appendChild(el("h3", null, "immediate family graph"));
   var g = person.graph || {file: null, reason: "not-in-index"};
   if (g.file) {
-    var name = [person.primary_given, person.primary_surname]
-      .filter(function (part) { return part; }).join(" ") || person.id;
-    var img = document.createElement("img");
-    img.className = "family-graph";
-    img.alt = "immediate family graph for " + name;
-    img.src = "/api/graphs/" + encodeURIComponent(g.file);
-    img.onerror = function () {
-      var note = el("p", "missing",
-        "the graph file “" + g.file + "” did not load");
-      img.parentNode.replaceChild(note, img);
-    };
-    box.appendChild(img);
+    if (String(g.file).slice(-4) === ".svg") {
+      inlineFamilySvg(box, g.file);
+    } else {
+      /* Pre-M008 store: the raster graph is an image, shown as one (the
+         <img> path, unchanged) -- only the .svg store is clickable. */
+      var name = [person.primary_given, person.primary_surname]
+        .filter(function (part) { return part; }).join(" ") || person.id;
+      var img = document.createElement("img");
+      img.className = "family-graph";
+      img.alt = "immediate family graph for " + name;
+      img.src = "/api/graphs/" + encodeURIComponent(g.file);
+      img.onerror = function () {
+        if (img.parentNode) {
+          img.parentNode.replaceChild(graphFailedNote(g.file), img);
+        }
+      };
+      box.appendChild(img);
+    }
   } else {
     var reason = g.reason || "not-in-index";
     var msg;
@@ -1993,6 +2082,23 @@ function renderSessionError(payload) {
     ? payload.error : "the review session could not be fetched"));
 }
 
+/* Link-target contract (M008 T05), restated here: every node of an
+   inlined family graph hyperlinks to the shell's person-selection URL --
+   a query param on the shell root (the exporter bakes "/?person=P<n>"
+   into each anchor; this module cannot import that constant -- the
+   source pin -- so the param name is restated below, and the drift pin
+   in the test suite holds it to the exporter's PERSON_PAGE_URL_TEMPLATE,
+   the _GRAPH_NAME_RE precedent).  A node click is a native page load of
+   this same shell; the boot re-opens the named person through the
+   existing showPerson -- no JS graph code, no history rewriting, and
+   the anchor works in a new tab exactly because it is a plain href. */
+var PERSON_URL_PARAM = "person";
+
+function personFromLocation() {
+  var id = new URLSearchParams(window.location.search).get(PERSON_URL_PARAM);
+  return id ? id : null;
+}
+
 /* Boot: the header from /api/session, the list from /api/people, and the
    persisted verdicts from /api/verdicts -- the three requests the shell
    makes on its own; everything after that is one request per click. */
@@ -2005,6 +2111,13 @@ getJSON("/api/people").then(function (result) {
   if (result.status === 200) {
     people = result.payload || [];
     renderPeople();
+    /* The shell may have been loaded through a graph node's href
+       (?person=P<n>, a native page load of this same page): open that
+       person once the list is in, so the selection highlight renders in
+       its first paint.  showPerson answers an unknown id with the
+       server's honest 404 message -- no silent swallow. */
+    var bootId = personFromLocation();
+    if (bootId !== null) { showPerson(bootId); }
   }
 }).catch(function () {
   var list = document.getElementById("people-list");

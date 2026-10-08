@@ -3,7 +3,7 @@ derived fact with its provenance, plus the raw response text of every
 document the crawl processed, written under --output-dir as
 ``<base>_review.json`` plus one stdlib-JSON file per document in
 ``<base>_review_documents/``, and (when review_graphs_dir is supplied)
-one per-person immediate-family PNG in ``<base>_review_graphs/``.
+one per-person immediate-family SVG in ``<base>_review_graphs/``.
 
 The export is a pure function of (graph, document_texts, snippet_texts,
 paths, config): it reads no cache, touches no network, holds no module
@@ -22,18 +22,24 @@ Graphs store (when review_graphs_dir is not None):
 - review_graphs_dir.mkdir(parents=True, exist_ok=True): an unwritable dir
   raises loudly, mirroring documents_dir.
 - Every person in sorted order gets an honest entry in its index person
-  object ("graph": {"file": "<id>.png", "reason": null} on success, or
+  object ("graph": {"file": "<id>.svg", "reason": null} on success, or
   {"file": null, "reason": "no-family-edges"/"render-failed"} on absence).
-- render_person_png is called only for people who appear in at least one
+- render_person_svg is called only for people who appear in at least one
   relationship; unlinked people get reason "no-family-edges" without a
   render call or a file.
 - A render failure degrades to reason "render-failed" and never aborts the
   export; the renderer already logged the warning.
+- Each SVG is the deterministic generational layout (parents top, the
+  subject centered with siblings flanking, the spouse heading the
+  children's row) with every node a live hyperlink to the explorer's
+  person page -- the clickable M008 store; the pre-M008 PNG renderer is
+  retired from this step (see graph_export.render_person_svg).
 - When review_graphs_dir is None (step skipped), the index carries NO
   graphs_dir key and NO per-person graph keys -- byte-shape identical to
   pre-M007 exports.
-- Graph filenames follow PERSON_GRAPH_FILENAME_RE (P<n>.png), which is the
-  shared write/serve contract for S02's explorer route.
+- Graph filenames follow PERSON_GRAPH_FILENAME_RE (P<n>.svg), the shared
+  write/serve contract handed to the explorer's serve route (pre-M008
+  stores wrote P<n>.png and keep serving through the same route).
 
 R036 self-containment: graphs_dir in the index is the bare directory name
 (no absolute path), matching the documents_dir convention.
@@ -54,9 +60,12 @@ Honesty rules, mirroring the GEDCOM exporter's R017 handling:
   GEDCOM exporter's empty TEXT line), never a guessed row;
 - a cited URL with no held text is a visible kind=absent index entry with
   no file, never a silent omission;
-- truncation is visible: both the index and each document file carry
-  truncated / stored_chars / full_chars, and full_chars is the document's
-  true length even when the stored text is the truncated prefix.
+- whole-response storage is honest: both the index and each document file
+  carry truncated / stored_chars / full_chars, and the writer always
+  stores the complete response -- truncated: false with
+  stored_chars == full_chars, the document's true length. Old capped
+  exports (written before the truncation mechanism was removed) keep
+  their honest truncated: true markers, which every reader tolerates.
 
 fact-id contract (S03 verdicts and S04 replay key on these; ids are
 stable within one export, which is what S02/S03 need -- cross-export
@@ -78,9 +87,9 @@ snippet_texts (kind="snippet" -- the text the engine actually processed
 when the full document was never fetched) UNION every remaining cited URL
 (kind="absent" -- index entry only, no file). Fetched full text always
 wins over a snippet for the same URL. One file per document keyed by
-sha1(url), truncated at max_document_chars (0 stores whole documents;
-see CrawlConfig.review_document_max_chars and
-scripts/measure_review_export_cost.py for the measured budget).
+sha1(url), always holding the complete response -- the write-side
+truncation mechanism is gone, so every cited snippet is
+verbatim-matchable in the stored text.
 
 Determinism: no timestamps, sorted iteration or json sort_keys
 everywhere; the index is pretty-printed (indent=2) so a human can grep it
@@ -96,14 +105,18 @@ import re
 from pathlib import Path
 
 from .graph import PersonGraph
-from .graph_export import render_person_png
+from .graph_export import render_person_svg
 from .models import FactSource
 
 SCHEMA_VERSION = 1
 
-# Shared write/serve contract for the graphs store: S02's explorer route
-# uses this regex to validate filenames when serving per-person PNGs.
-PERSON_GRAPH_FILENAME_RE = re.compile(r"^P\d+\.png$")
+# Shared write/serve contract for the graphs store, handed to the
+# explorer's serve route: the exporter writes one P<n>.svg per
+# family-edged person (M008 T03).  The explorer restates the shape
+# locally -- its stdlib-only source pin forbids importing this module --
+# and its restatement also accepts the pre-M008 P<n>.png stores it keeps
+# serving (the _GRAPH_NAME_RE precedent).
+PERSON_GRAPH_FILENAME_RE = re.compile(r"^P\d+\.svg$")
 
 # Person vital fields: one index fact object per field with a value. The
 # same field set the GEDCOM exporter emits SOUR citations for and
@@ -113,16 +126,6 @@ _VITAL_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex"
 # Marriage fields: one index fact object per field with a value, keyed
 # the same way Person.fact_provenance keys them.
 _MARRIAGE_FIELDS = ("marriage_year", "marriage_place")
-
-# Mirrors CrawlConfig.review_document_max_chars (the operator-facing
-# surface); the literal here keeps the exporter importable and callable
-# standalone. 0 stores whole documents without truncation — the default
-# since the section-16 finding that blind-prefix truncation hides cited
-# evidence past the boundary, breaking snippet highlighting in the
-# explorer. The operator can still pass a nonzero cap via
-# --review-max-document-chars when disk space matters more than
-# reviewability.
-DEFAULT_MAX_DOCUMENT_CHARS = 0
 
 
 def _document_filename(url: str) -> str:
@@ -172,13 +175,12 @@ def _write_documents(
     document_texts: dict[str, str],
     snippet_texts: dict[str, str],
     documents_dir: Path,
-    max_document_chars: int,
 ) -> tuple[list[dict], dict[str, str], dict[str, int]]:
     """Assemble and write the documents store; return the index entries,
     the url -> filename map, and the summary counts."""
     entries: list[dict] = []
     filename_by_url: dict[str, str] = {}
-    counts = {"documents": 0, "truncated": 0, "snippet": 0, "absent": 0}
+    counts = {"documents": 0, "snippet": 0, "absent": 0}
 
     # Every fetched URL is stored whether or not a fact cites it (the
     # store is "every document the crawl processed"); snippet and absent
@@ -207,16 +209,17 @@ def _write_documents(
             counts["absent"] += 1
             continue
 
+        # Always-full storage (the truncation mechanism is gone): the
+        # stored text is the whole response, so every cited snippet is
+        # verbatim-matchable in it -- truncated is honestly false.
         full_chars = len(text)
-        truncated = max_document_chars > 0 and full_chars > max_document_chars
-        stored_text = text[:max_document_chars] if truncated else text
         filename = _document_filename(url)
         payload = {
             "url": url,
             "kind": kind,
-            "text": stored_text,
-            "truncated": truncated,
-            "stored_chars": len(stored_text),
+            "text": text,
+            "truncated": False,
+            "stored_chars": full_chars,
             "full_chars": full_chars,
         }
         (documents_dir / filename).write_text(
@@ -226,14 +229,12 @@ def _write_documents(
             "url": url,
             "kind": kind,
             "document": filename,
-            "truncated": truncated,
-            "stored_chars": len(stored_text),
+            "truncated": False,
+            "stored_chars": full_chars,
             "full_chars": full_chars,
         })
         filename_by_url[url] = filename
         counts["documents"] += 1
-        if truncated:
-            counts["truncated"] += 1
         if kind == "snippet":
             counts["snippet"] += 1
 
@@ -389,7 +390,6 @@ def export_review(
     subject_given: str,
     subject_surname: str,
     linked_ids: frozenset[str] | None,
-    max_document_chars: int = DEFAULT_MAX_DOCUMENT_CHARS,
     review_graphs_dir: Path | None,
     logger: logging.Logger | None = None,
 ) -> dict:
@@ -399,10 +399,12 @@ def export_review(
     ``document_texts`` is the crawl's fetched full-text store (url ->
     response text); ``snippet_texts`` holds the snippet the engine
     actually processed for cited URLs that were never fetched. Both are
-    read, never mutated. ``max_document_chars`` truncates each stored
-    document to that many characters (0 stores whole documents); the
-    truncated marker, stored_chars and the true full_chars stay visible
-    in both the index and each document file.
+    read, never mutated. Every document is stored whole: the writer has
+    no truncation budget, so each stored text is the complete response
+    with truncated: false and stored_chars == full_chars in both the
+    index and each document file. Readers keep tolerating old capped
+    exports, whose honest truncated: true markers still mean exactly
+    what they say.
 
     ``review_graphs_dir`` is REQUIRED (no default). A Path value enables the
     per-person graphs step; None skips it entirely, leaving the index
@@ -422,10 +424,9 @@ def export_review(
     the index stays byte-identical to the pre-S03 shape. SCHEMA_VERSION
     stays 1: additive-only, exactly like the S01 graphs fields.
 
-    Returns {"documents", "truncated", "snippet", "absent", "people",
+    Returns {"documents", "snippet", "absent", "people",
     "relationships", "marriages", "graphs"}: the document counts describe
-    the documents store (files written / truncated / kind=snippet /
-    kind=absent), "graphs" is always {"present": n, "absent": n}
+    the documents store (files written / kind=snippet / kind=absent), "graphs" is always {"present": n, "absent": n}
     (0/0 when skipped or empty), the rest count index items. An unwritable
     output dir raises loudly (mkdir parents first, like every other
     exporter); a serialization error is loud, never a silent mangle --
@@ -437,7 +438,7 @@ def export_review(
 
     cited_urls = _cited_urls(graph)
     document_entries, filename_by_url, document_counts = _write_documents(
-        cited_urls, document_texts, snippet_texts, documents_dir, max_document_chars
+        cited_urls, document_texts, snippet_texts, documents_dir
     )
 
     people = [
@@ -456,7 +457,8 @@ def export_review(
         for pe in people:
             pe["linked_gedcom"] = pe["id"] in linked_ids
 
-    # Graphs step: per-person immediate-family PNGs with honest absence entries.
+    # Graphs step: per-person immediate-family SVGs with honest absence
+    # entries (the clickable M008 store; see the module docstring).
     graphs_present = 0
     graphs_absent = 0
     if review_graphs_dir is not None:
@@ -473,10 +475,10 @@ def export_review(
                 pe["graph"] = {"file": None, "reason": "no-family-edges"}
                 graphs_absent += 1
             else:
-                png_path = review_graphs_dir / f"{person.id}.png"
-                ok = render_person_png(graph, person.id, png_path, _logger)
+                svg_path = review_graphs_dir / f"{person.id}.svg"
+                ok = render_person_svg(graph, person.id, svg_path, _logger)
                 if ok:
-                    pe["graph"] = {"file": f"{person.id}.png", "reason": None}
+                    pe["graph"] = {"file": f"{person.id}.svg", "reason": None}
                     graphs_present += 1
                 else:
                     pe["graph"] = {"file": None, "reason": "render-failed"}

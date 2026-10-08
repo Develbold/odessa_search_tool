@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -276,11 +277,13 @@ def _small_png_figsize(node_count: int) -> tuple[float, float]:
     small families, 8pt at the ceiling sizes. The cap also bounds an
     unexpectedly large subgraph instead of growing the figure unbounded
     (past 15 nodes the one-hop contract has already broken somewhere;
-    the render stays honest, just compressed). spring_layout is seeded
-    (seed=42, as in the whole-tree renderer) so the same family always
+    the render stays honest, just compressed). The layout is the
+    deterministic generational slot computation
+    (_person_graph_positions) -- no RNG -- so the same family always
     draws the same picture. Nodes draw at the fixed _PERSON_NODE_SIZE
-    (matplotlib marker area, points^2); _person_graph_positions raises
-    the matching inter-node spacing so nothing overlaps at that size."""
+    (matplotlib marker area, points^2); _person_graph_positions keeps
+    same-row neighbors a full slot apart so nothing overlaps at that
+    size (measured in tests/test_person_graph_render.py)."""
     width = min(8.0, 3.0 + 0.35 * node_count)
     height = min(6.0, 2.2 + 0.25 * node_count)
     return width, height
@@ -444,35 +447,220 @@ def _place_edge_labels(flat: nx.MultiDiGraph, pos: dict, ax, label_font_size: in
         )
     return list(texts.values()) + nudged_artists
 
-def _person_graph_positions(flat: nx.MultiDiGraph) -> dict:
-    """Seeded deterministic spring layout for the per-person immediate
-    family, tuned for a zero-overlap sheet of the 1-15 node one-hop set
-    (measured against the rendered node diameter -- see the overlap test
-    in tests/test_person_graph_render.py):
-
-    - k=2.5: spring_layout's n-dependent default (1/sqrt(n), about 0.4
-      for a six-person family) lets the densest small families overlap;
-      raising k lifts the worst fixture family to about 1.7x the node
-      diameter;
-    - iterations=50, spring_layout's own default: the Fruchterman-
-      Reingold equilibrium that MORE iterations converge to pulls the
-      dense small graphs (6 nodes, 9-11 edges) INTO collapse -- under
-      converged, the seeded initial spread is what separates them. This
-      is not a bug: the fixed iterations bound is part of the tuning.
-
-    The seed stays 42 -- the same family always draws the same picture,
-    same as the whole-tree renderer; _small_png_figsize documents why
-    1-15 is the tuned range."""
-    return nx.spring_layout(flat, seed=42, k=2.5, iterations=50)
+# The three generational rows of the per-person sheet (see
+# _person_graph_positions): parents on top, the subject with its
+# siblings in the middle, the marriage(s) and children below. Fixed y
+# values one unit apart; x is a slot grid around the subject's column.
+_ROW_Y_PARENTS = 2.0
+_ROW_Y_MIDDLE = 1.0
+_ROW_Y_CHILDREN = 0.0
 
 
-def _person_family_figure(flat: nx.MultiDiGraph):
-    """Build the per-person immediate-family matplotlib figure: seeded
-    spaced-out positions, node labels, and every edge labeled with its
-    relationship type through the same _edge_label string the DOT path
-    writes -- aggregated per unordered pair and drawn once between the
-    two nodes, in a small horizontal font so the text stays legible and
-    inside the sheet.
+def _birth_year(attrs: dict) -> int | None:
+    """A node's recorded birth year as an int, or None when the
+    flattened birth_year attribute is absent (a bare node) or carries
+    no four-digit year. The first 4-digit run is the year ('abt 1905'
+    -> 1905); anything else honestly declines to order."""
+    match = re.search(r"\d{4}", str(attrs.get("birth_year") or ""))
+    return int(match.group()) if match else None
+
+
+def _birth_order(flat: nx.MultiDiGraph, nodes: list) -> list:
+    """The documented order rule for a row's flanking members: birth
+    year ascending where recorded (oldest left); a node whose year is
+    unknown follows every known year, in stable person-id order -- the
+    documented fallback, because ids are the only other stable key the
+    flattened node shape carries."""
+
+    def key(node):
+        year = _birth_year(flat.nodes[node])
+        return (0, year, node) if year is not None else (1, 0, node)
+
+    return sorted(nodes, key=key)
+
+
+def _flank_offsets(ordered: list) -> dict:
+    """Left/right slot offsets for an ordered (oldest-first) flanker
+    list around its anchor column: the older half ((n+1)//2 of them)
+    takes the left slots with the oldest farthest out, the younger half
+    the right slots nearest in -- so reading the row left to right
+    ascends the same order on both sides of the anchor, and the
+    anchor's own column is left free (the anchor node sits there)."""
+    left = ordered[: (len(ordered) + 1) // 2]
+    right = ordered[(len(ordered) + 1) // 2 :]
+    offsets = {node: float(-(len(left) - j)) for j, node in enumerate(left)}
+    offsets.update({node: float(j + 1) for j, node in enumerate(right)})
+    return offsets
+
+
+_ROLE_PRIORITY = ("parent", "spouse", "child", "sibling")
+
+
+def _subject_roles(flat: nx.MultiDiGraph, subject_id: str) -> dict:
+    """Every one-hop node classified by its edge(s) to the subject:
+    parent (a parent-child edge into the subject), spouse, child (a
+    parent-child edge out of the subject), sibling -- first match in
+    that fixed priority when messy data gives one node several kinds.
+    An edge of an unrecognized type parks its node in the sibling tier
+    (the honest last resort: it is a one-hop relative of unrecorded
+    kind, and the sibling flank is where unclassifiable company sits).
+    Returns role -> person-id-sorted node lists."""
+    kinds: dict[str, set] = {}
+    for u, v, data in flat.edges(data=True):
+        if u != subject_id and v != subject_id:
+            continue
+        other = v if u == subject_id else u
+        if other == subject_id:
+            continue  # defensive: a self-loop classifies nobody
+        edge_type = data.get("type")
+        if edge_type == "parent-child":
+            kind = "child" if u == subject_id else "parent"
+        elif edge_type == "spouse":
+            kind = "spouse"
+        else:  # "sibling", or an unrecognized type (see docstring)
+            kind = "sibling"
+        kinds.setdefault(other, set()).add(kind)
+    roles: dict[str, list] = {role: [] for role in _ROLE_PRIORITY}
+    for node in sorted(kinds):
+        for role in _ROLE_PRIORITY:
+            if role in kinds[node]:
+                roles[role].append(node)
+                break
+    return roles
+
+
+def _child_spouse_anchor(flat: nx.MultiDiGraph, child: str, spouses: list) -> str | None:
+    """The one spouse the subgraph itself anchors a child to: a
+    parent-child edge with the spouse as the parent (the stored
+    parent -> child direction) and this child as the child. None when
+    the shape Siedkamp not resolve -- no spouse in the sheet is the child's
+    parent, or more than one is (an ambiguous step-family) -- and the
+    conservative answer in both cases is to center the child under the
+    subject rather than guess which marriage it belongs to."""
+    anchors = {
+        u
+        for u, v, data in flat.edges(data=True)
+        if data.get("type") == "parent-child" and v == child and u in spouses
+    }
+    return next(iter(anchors)) if len(anchors) == 1 else None
+
+
+def _person_graph_positions(flat: nx.MultiDiGraph, subject_id: str) -> dict:
+    """Deterministic generational slot layout for the per-person
+    immediate family: three fixed rows computed purely from the
+    flattened one-hop subgraph and the subject id -- no RNG, no
+    iteration, no convergence, so two computations of the same family
+    yield identical positions (pinned by test; this replaced the
+    seeded spring_layout used through M007). Returns node id ->
+    (x, y), the shape nx.draw takes.
+
+    Rows (fixed y, x slots around the subject's column x=0):
+    - top row: the subject's parents, person-id order left to right,
+      centered as a group on the subject's column -- two parents sit
+      adjacent so their own spouse edge (present in the subgraph)
+      reads between them; a single parent sits alone at x=0.
+    - middle row: the subject alone at x=0, its siblings flanking left
+      and right in _birth_order (oldest farthest left; the older half
+      of the sibling list takes the left side).
+    - bottom row: the marriage(s) and children, the spouse(s)
+      anchoring the children's row. A single spouse with no unattached
+      children sits at x=0 so the marriage edge drops straight down
+      from the subject, its children flanking it in _birth_order. Each
+      child attaches to the one spouse the subgraph names as its
+      parent (_child_spouse_anchor); a child no spouse resolves to (or
+      an ambiguous step-family shape) joins the unattached children,
+      which center under the subject as a group -- they may occupy
+      x=0 itself, the subject sits a row above. With unattached
+      children present, or several spouses, the spouse groups pack
+      around that center in spouse order -- first half left, the rest
+      right, one empty slot between neighboring groups, the subject's
+      column kept clear between the two sides -- so reading the row
+      left to right is still spouse order.
+
+    Spouse order is stable person-id order: the flattened edge shape
+    (type/confidence/pattern/source_url/evidence) carries no marriage
+    year, so the marriage-year tier of the ordering rule has nothing
+    to read today -- the person-id fallback is the operative tier and
+    stays stable for the same family across runs.
+
+    A node carrying several relationship kinds to the subject takes
+    exactly one role, first match in the parent > spouse > child >
+    sibling priority (_subject_roles); a node whose edge type is
+    unrecognized flanks the subject like a sibling."""
+    roles = _subject_roles(flat, subject_id)
+    pos = {subject_id: (0.0, _ROW_Y_MIDDLE)}
+
+    # Top row: parents centered as a group on the subject's column.
+    parents = roles["parent"]  # already person-id sorted
+    for i, node in enumerate(parents):
+        pos[node] = (i - (len(parents) - 1) / 2.0, _ROW_Y_PARENTS)
+
+    # Middle row: siblings flank the subject, oldest farthest left.
+    for node, offset in _flank_offsets(_birth_order(flat, roles["sibling"])).items():
+        pos[node] = (offset, _ROW_Y_MIDDLE)
+
+    # Bottom row: spouse-anchored child groups around the unattached
+    # children's span.
+    spouses = roles["spouse"]
+    attached = {spouse: [] for spouse in spouses}
+    unattached = []
+    for child in roles["child"]:
+        anchor = _child_spouse_anchor(flat, child, spouses)
+        if anchor is None:
+            unattached.append(child)
+        else:
+            attached[anchor].append(child)
+    groups = [(spouse, _birth_order(flat, attached[spouse])) for spouse in spouses]
+    unattached = _birth_order(flat, unattached)
+
+    if not groups:
+        # No marriage in the sheet: the children (if any) center under
+        # the subject as a group, birth order left to right.
+        for i, node in enumerate(unattached):
+            pos[node] = (i - (len(unattached) - 1) / 2.0, _ROW_Y_CHILDREN)
+    elif not unattached and len(groups) == 1:
+        # The dominant real shape: the marriage drops straight down from
+        # the subject; the children flank their spouse.
+        spouse, kids = groups[0]
+        pos[spouse] = (0.0, _ROW_Y_CHILDREN)
+        for node, offset in _flank_offsets(kids).items():
+            pos[node] = (offset, _ROW_Y_CHILDREN)
+    else:
+        # Unattached children and/or several marriages: the unattached
+        # span centers on the subject's column; the spouse groups pack
+        # around it in spouse order, one empty slot between neighbors.
+        u_span = (len(unattached) - 1) / 2.0 if unattached else 0.0
+        for i, node in enumerate(unattached):
+            pos[node] = (i - u_span, _ROW_Y_CHILDREN)
+        groups_left = groups[: (len(groups) + 1) // 2]
+        groups_right = groups[(len(groups) + 1) // 2 :]
+        cursor = -u_span - 2.0  # right edge of the innermost left group
+        for spouse, kids in reversed(groups_left):
+            offsets = _flank_offsets(kids)
+            spouse_x = cursor - max(offsets.values(), default=0.0)
+            pos[spouse] = (spouse_x, _ROW_Y_CHILDREN)
+            for node, offset in offsets.items():
+                pos[node] = (spouse_x + offset, _ROW_Y_CHILDREN)
+            cursor = spouse_x + min(offsets.values(), default=0.0) - 2.0
+        cursor = u_span + 2.0  # left edge of the innermost right group
+        for spouse, kids in groups_right:
+            offsets = _flank_offsets(kids)
+            spouse_x = cursor - min(offsets.values(), default=0.0)
+            pos[spouse] = (spouse_x, _ROW_Y_CHILDREN)
+            for node, offset in offsets.items():
+                pos[node] = (spouse_x + offset, _ROW_Y_CHILDREN)
+            cursor = spouse_x + max(offsets.values(), default=0.0) + 2.0
+    return pos
+
+
+def _person_family_figure(flat: nx.MultiDiGraph, subject_id: str):
+    """Build the per-person immediate-family matplotlib figure:
+    deterministic generational positions (see _person_graph_positions,
+    which needs the subject's id), node labels, and every edge labeled
+    with its relationship type through the same _edge_label string the
+    DOT path writes -- aggregated per unordered pair and drawn once
+    between the two nodes, in a small horizontal font so the text
+    stays legible and inside the sheet.
 
     The draw is two-phase: nodes and edges first (with the node names),
     whose artists fix the axes transform, then the collision-aware label
@@ -485,7 +673,7 @@ def _person_family_figure(flat: nx.MultiDiGraph):
     import matplotlib.pyplot as plt
 
     node_count = max(1, flat.number_of_nodes())
-    pos = _person_graph_positions(flat)
+    pos = _person_graph_positions(flat, subject_id)
     labels = {n: d.get("label", n) for n, d in flat.nodes(data=True)}
     font_size = 10 if node_count <= 6 else 8
     figure = plt.figure(figsize=_small_png_figsize(node_count))
@@ -509,7 +697,9 @@ def _person_family_figure(flat: nx.MultiDiGraph):
     return figure
 
 
-def _draw_person_png_matplotlib(flat: nx.MultiDiGraph, png_path: Path) -> None:
+def _draw_person_png_matplotlib(
+    flat: nx.MultiDiGraph, person_id: str, png_path: Path
+) -> None:
     """matplotlib fallback for the small per-person subgraph. Raises on
     failure -- render_person_png owns the never-raise contract."""
     import matplotlib
@@ -517,7 +707,7 @@ def _draw_person_png_matplotlib(flat: nx.MultiDiGraph, png_path: Path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    figure = _person_family_figure(flat)
+    figure = _person_family_figure(flat, person_id)
     try:
         png_path.parent.mkdir(parents=True, exist_ok=True)
         # plt.savefig (the current figure, just returned by
@@ -574,8 +764,231 @@ def render_person_png(
             tmp_path.unlink(missing_ok=True)
 
     try:
-        _draw_person_png_matplotlib(flat, png_path)
+        _draw_person_png_matplotlib(flat, person_id, png_path)
         return True
     except Exception as exc:  # noqa: BLE001 -- PNG is a nice-to-have, never fatal
         logger.warning("PNG rendering unavailable for %s (%s); skipping.", person_id, exc)
+        return False
+
+
+# --------------------------------------------------------- per-person SVG
+
+#: The hover-scoping class every per-person SVG carries on its root
+#: <svg> element. The internal <style> _scoped_hover_style injects
+#: scopes every selector by it, so the highlight stays inside this one
+#: graph -- including once the explorer inlines the SVG into a page
+#: (M008 T05), where an SVG's internal <style> becomes document-global
+#: CSS: nothing that is not under this class, and inside it nothing
+#: without an <a>, can light up.
+_PERSON_SVG_ROOT_CLASS = "odessa-family-graph"
+
+#: The fixed svg.hashsalt of the per-person SVG renders. matplotlib
+#: salts every generated element id with a fresh uuid4 per render when
+#: the rcParam is None, which would make two exports of the same family
+#: differ byte-for-byte in their clip-path ids.
+_PERSON_SVG_HASHSALT = "odessa-tool"
+
+#: The hover highlight colors of the per-person SVG (scoped by
+#: _PERSON_SVG_ROOT_CLASS; see _scoped_hover_style).
+_PERSON_SVG_HOVER_FILL = "#ffcc33"
+_PERSON_SVG_HOVER_STROKE = "#b26b00"
+
+#: The link-target contract of the per-person SVG (defined here, once;
+#: M008 T04's serve side and T05's shell restate it locally -- the
+#: explorer source pin forbids importing this module there -- and their
+#: drift pins hold the restatements to this template, the
+#: _GRAPH_NAME_RE precedent): every node's hyperlink is the explorer
+#: shell's person-selection URL, a query param on the shell root (e.g.
+#: "/?person=P3"), so a node click is native anchor navigation -- same
+#: tab, new tab, middle click -- with no JavaScript in the graph.
+PERSON_PAGE_URL_TEMPLATE = "/?person={person_id}"
+
+
+def person_page_href(person_id: str) -> str:
+    """The explorer shell person-selection URL for one person id -- the
+    href every node of a per-person SVG carries (see
+    PERSON_PAGE_URL_TEMPLATE). Person ids are "P" plus digits, so the
+    value needs no URL quoting."""
+    return PERSON_PAGE_URL_TEMPLATE.format(person_id=person_id)
+
+
+def _scoped_hover_style(svg_bytes: bytes) -> bytes:
+    """Finish a saved per-person SVG: stamp the hover-scoping class on
+    the root <svg> element and inject the <style> that highlights a
+    hovered node -- plain CSS, no JavaScript (the T02 spike outcome:
+    matplotlib cannot scope this itself, so the bytes get deterministic
+    string surgery after the save).
+
+    The rules need !important because matplotlib bakes each circle's
+    fill/stroke and each text's font shorthand into inline style
+    attributes, which otherwise beat any stylesheet rule. The path and
+    use selectors cover both shapes the SVG backend emits for a point
+    of a path collection (the optimized branch draws <use> elements
+    referencing <defs>, the plain branch <path>s). The hover highlight
+    is per anchor: the circle's anchor holds only the marker, the
+    name's only the text, and plain CSS cannot cross the two sibling
+    groups -- hovering the circle lights the circle, hovering the name
+    lights the name, which is the granularity the contract claims.
+
+    Deterministic: the root <svg> is the first "<svg " in the file (the
+    DOCTYPE carries no such token), the class lands inside its opening
+    tag and the <style> becomes the root element's first child, so two
+    exports of the same family still produce identical bytes."""
+    text = svg_bytes.decode("utf-8")
+    root_open = text.index("<svg ")
+    root_end = text.index(">", root_open)  # end of the root opening tag
+    class_attr = f' class="{_PERSON_SVG_ROOT_CLASS}"'
+    hover_rule = "{ fill: %s !important; stroke: %s !important; }" % (
+        _PERSON_SVG_HOVER_FILL,
+        _PERSON_SVG_HOVER_STROKE,
+    )
+    text_rule = "{ fill: %s !important; }" % _PERSON_SVG_HOVER_STROKE
+    style_block = (
+        '<style type="text/css">\n'
+        f'.{_PERSON_SVG_ROOT_CLASS} a:hover path {hover_rule}\n'
+        f'.{_PERSON_SVG_ROOT_CLASS} a:hover use {hover_rule}\n'
+        f'.{_PERSON_SVG_ROOT_CLASS} a:hover text {text_rule}\n'
+        '</style>\n'
+    )
+    head = text[:root_end] + class_attr + ">" + style_block
+    return (head + text[root_end + 1 :]).encode("utf-8")
+
+
+def _person_family_figure_svg(flat: nx.MultiDiGraph, subject_id: str):
+    """Build the per-person immediate-family figure for the SVG render:
+    the same two-phase draw as _person_family_figure -- nodes, edges
+    and node names first (whose artists fix the axes transform), then
+    the collision-aware _place_edge_labels pass -- over the same
+    deterministic _person_graph_positions layout, but with every
+    node's marker and name carrying its own hyperlink. That is why the
+    SVG render path exists separately: nx.draw paints all nodes as ONE
+    PathCollection, and per-node <a xlink:href> wrapping in the saved
+    SVG needs per-point urls on that collection (set_urls, aligned
+    with list(flat.nodes) -- the order draw_networkx_nodes passes the
+    points in) plus per-artist urls on each name Text (set_url) -- both
+    mechanisms measured to land as anchors in the M008 T02 spike.
+
+    The single-node hole: matplotlib's Collection.draw takes a
+    single-path fast path through draw_markers when a collection holds
+    exactly one url, and the SVG backend's draw_markers ignores urls --
+    so the lone-subject family's circle would silently lose its link.
+    The duplicate-url append below (two identical urls; the extra one
+    is never consumed by the one-point iteration) defeats that gate,
+    pinned by the anchor-count test over the loner fixture.
+
+    Everything else mirrors the PNG figure exactly: node markers draw
+    through nx.draw_networkx_nodes (the same artist nx.draw would
+    paint, at the same _PERSON_NODE_SIZE, so the measured
+    label-clearance geometry of the PNG path still holds), edges and
+    names through nx.draw_networkx_edges / nx.draw_networkx_labels
+    (the same granular calls nx.draw makes internally, in the same
+    order), the same figure size, font sizes and edge-label pass, and
+    ax.set_axis_off() which nx.draw also performs. Returns the open
+    figure; _draw_person_svg_matplotlib saves and closes it."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    node_count = max(1, flat.number_of_nodes())
+    pos = _person_graph_positions(flat, subject_id)
+    labels = {n: d.get("label", n) for n, d in flat.nodes(data=True)}
+    font_size = 10 if node_count <= 6 else 8
+    figure = plt.figure(figsize=_small_png_figsize(node_count))
+    try:
+        ax = figure.add_subplot(111)
+        node_order = list(flat.nodes)
+        nodes = nx.draw_networkx_nodes(flat, pos, ax=ax, node_size=_PERSON_NODE_SIZE)
+        urls = [person_page_href(node) for node in node_order]
+        if len(urls) == 1:
+            urls.append(urls[0])  # the single-node shape: see the docstring
+        nodes.set_urls(urls)
+        nx.draw_networkx_edges(flat, pos, ax=ax, arrows=True)
+        names = nx.draw_networkx_labels(flat, pos, labels=labels, ax=ax, font_size=font_size)
+        for node, name in names.items():
+            name.set_url(person_page_href(node))
+        ax.set_axis_off()
+        figure.canvas.draw()  # fix the autoscaled transform before placement
+        _place_edge_labels(flat, pos, ax, max(6, font_size - 3))
+    except Exception:
+        plt.close(figure)
+        raise
+    return figure
+
+
+def _draw_person_svg_matplotlib(
+    flat: nx.MultiDiGraph, person_id: str, svg_path: Path
+) -> None:
+    """matplotlib SVG writer for the per-person family sheet. Raises on
+    failure -- render_person_svg owns the never-raise contract.
+
+    Saves through plt.savefig (the module-level seam the contract test
+    monkeypatches, mirroring _draw_person_png_matplotlib) into a
+    buffer, so the bytes get the _scoped_hover_style finish before
+    they touch the disk. The rc_context pins the two determinism
+    levers at save time (fonttype and hashsalt are consulted during
+    rendering, not figure creation): svg.fonttype 'none' is the
+    measured T02 choice -- real selectable <text> elements instead of
+    vector glyph paths, 2.2-2.3x smaller on the densest fixture families
+    (measured on the shipped two-phase figure: Adam's 7-node family
+    45,519B as path glyphs vs 19,497B as text)
+    -- and the fixed hashsalt keeps the generated element ids stable.
+    The metadata suppresses the <dc:date> timestamp (matplotlib's
+    default would break the byte-determinism contract) and pins the
+    Creator (the default names the matplotlib version)."""
+    import io
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    figure = _person_family_figure_svg(flat, person_id)
+    try:
+        buffer = io.BytesIO()
+        with matplotlib.rc_context(
+            {"svg.fonttype": "none", "svg.hashsalt": _PERSON_SVG_HASHSALT}
+        ):
+            plt.savefig(
+                buffer,
+                format="svg",
+                bbox_inches="tight",
+                metadata={"Date": None, "Creator": "odessa-tool"},
+            )
+        svg_path.parent.mkdir(parents=True, exist_ok=True)
+        svg_path.write_bytes(_scoped_hover_style(buffer.getvalue()))
+    finally:
+        plt.close(figure)
+
+
+def render_person_svg(
+    graph: PersonGraph, person_id: str, svg_path: Path, logger: logging.Logger
+) -> bool:
+    """Best-effort per-person SVG of the subject's immediate family
+    (immediate_family): the clickable M008 store. Never raises:
+    returns False and logs a warning on any failure -- including even
+    building the subgraph -- mirroring render_person_png's contract so
+    one person's SVG can never abort an export that renders hundreds.
+
+    matplotlib ONLY: the Graphviz-first chain (shutil.which("dot")
+    subprocess) of the PNG path renders raster sheets and cannot bake
+    per-node hyperlinks, so it retires from the per-person SVG path
+    entirely -- while the whole-tree render_png / export_dot paths
+    stay untouched. Every node (circle and name) hyperlinks to the
+    explorer shell's person-selection URL (person_page_href, the
+    link-target contract), the bytes carry the scoped hover CSS, and
+    two exports of the same family are byte-identical (no date, no
+    uuid salt, fixed creator)."""
+    try:
+        flat = immediate_family(graph, person_id)
+    except Exception as exc:  # noqa: BLE001 -- best-effort contract
+        logger.warning(
+            "Immediate-family graph for %s unavailable (%s); skipping SVG.", person_id, exc
+        )
+        return False
+    try:
+        _draw_person_svg_matplotlib(flat, person_id, svg_path)
+        return True
+    except Exception as exc:  # noqa: BLE001 -- SVG is a nice-to-have, never fatal
+        logger.warning("SVG rendering unavailable for %s (%s); skipping.", person_id, exc)
         return False

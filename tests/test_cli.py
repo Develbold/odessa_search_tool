@@ -96,6 +96,22 @@ def test_strategy_invalid_value_exits_2(capsys):
     assert "invalid choice" in capsys.readouterr().err
 
 
+def test_review_truncation_flag_is_gone(capsys):
+    """M008/S02 deleted the write-side truncation mechanism, flag and
+    all: argparse must reject the dead flag as unrecognized (exit 2),
+    never silently accept and ignore it. The flag is passed bare -- with
+    this parser's subcommand positional, a trailing value would land in
+    the command slot and misreport as an invalid choice. The flag name
+    is assembled from parts so this file carries no contiguous flag
+    string -- the slice's absence grep pins the removal; do not join it
+    back into a literal."""
+    dead_flag = "--review-max" + "-document-chars"
+    with pytest.raises(SystemExit) as excinfo:
+        _parse(dead_flag)
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
 def test_strategy_reaches_crawl_config(tmp_path, monkeypatch):
     captured = {}
 
@@ -538,9 +554,10 @@ def test_review_harness_json_report_is_comment_free(monkeypatch, tmp_path, capsy
 
 
 # ---------------------------------------------------------------------------
-# Review export wiring (R036): "review" is a default --formats member, the
-# truncation flag reaches CrawlConfig, and the export leg writes the
-# self-contained review session into --output-dir.
+# Review export wiring (R036): "review" is a default --formats member and
+# the export leg writes the self-contained review session into
+# --output-dir. The write-side truncation flag is gone (M008/S02) and
+# argparse rejects it -- pinned above with the other parser tests.
 # ---------------------------------------------------------------------------
 
 _REVIEW_DOC_URL = "https://example.invalid/fgs_doc.txt"
@@ -579,26 +596,6 @@ def test_formats_default_includes_review():
     assert _parse().formats == ["gedcom", "graphml", "csv", "review"]
 
 
-def test_review_max_document_chars_reaches_the_crawl_config(tmp_path, monkeypatch):
-    captured = {}
-
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
-        captured["config"] = config
-        return PersonGraph()
-
-    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
-    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
-
-    exit_code = cli.main([
-        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
-        "--review-max-document-chars", "1234", "--output-dir", str(tmp_path),
-        "--formats", "csv", "--yes",
-    ])
-
-    assert exit_code == 0
-    assert captured["config"].review_document_max_chars == 1234
-
-
 def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, capsys):
     """A plain run (no --formats flag) writes the review index, the
     documents store, and the graphs dir into --output-dir, with the cited
@@ -626,7 +623,7 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
     out = capsys.readouterr().out
     assert "Wrote review index" in out
     assert "Wrote review documents store" in out
-    assert "1 stored, 0 truncated, 0 snippet, 0 absent" in out
+    assert "1 stored, 0 snippet, 0 absent" in out
     assert "Wrote review graphs" in out
     # The stub graph has one person (Wilhelm) with no family edges -> honest "0 present, 1 absent"
     assert "0 present, 1 absent" in out
@@ -634,7 +631,7 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
 
 def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, capsys):
     """A run where the crawl graph includes a spouse edge writes at least
-    one PNG in the graphs dir and logs '1 present' (or more)."""
+    one SVG in the graphs dir and logs '1 present' (or more)."""
     from odessa_tool.models import Evidence, Relationship
 
     def _stubbed_with_spouse(config, logger, state=None, document_texts=None, snippet_texts=None):
@@ -679,11 +676,11 @@ def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, c
     import re
     m = re.search(r"(\d+) present, (\d+) absent", out)
     assert m, f"graphs count line not found in output:\n{out}"
-    assert int(m.group(1)) >= 1, "expected at least 1 PNG present when there are relationships"
+    assert int(m.group(1)) >= 1, "expected at least 1 SVG present when there are relationships"
     graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
     assert graphs_dir.is_dir()
-    pngs = list(graphs_dir.glob("*.png"))
-    assert len(pngs) >= 1
+    svgs = list(graphs_dir.glob("*.svg"))
+    assert len(svgs) >= 1
 
 
 def test_explicit_gedcom_formats_write_no_review_files(tmp_path, monkeypatch):

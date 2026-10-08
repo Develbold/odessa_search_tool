@@ -18,6 +18,7 @@ export, and the review explorer serves it over real loopback HTTP:
 from __future__ import annotations
 
 import json
+import re
 import threading
 import types
 import urllib.error
@@ -356,7 +357,7 @@ def test_s02_era_index_serves_the_list_unmarked_without_errors(monkeypatch, tmp_
 
 def test_export_contains_graphs_dir_and_index_summary(served):
     """The CLI-produced export has a graphs directory and the index records
-    graphs_dir; the number of PNG files in the directory plus the count of
+    graphs_dir; the number of SVG files in the directory plus the count of
     persons whose index graph.file is null equals the person count."""
     index = served.index
     assert "graphs_dir" in index, "index must carry a graphs_dir key"
@@ -364,15 +365,15 @@ def test_export_contains_graphs_dir_and_index_summary(served):
     assert graphs_dir.is_dir(), f"graphs dir {graphs_dir} must exist on disk"
 
     person_count = len(index["people"])
-    png_count = sum(1 for f in graphs_dir.iterdir() if f.suffix == ".png")
+    svg_count = sum(1 for f in graphs_dir.iterdir() if f.suffix == ".svg")
     # Persons with a null graph.file (no-family-edges or render-failed) have
-    # no PNG; persons with a file do.  present + absent == person_count.
+    # no SVG; persons with a file do.  present + absent == person_count.
     absent_count = sum(
         1 for p in index["people"]
         if not (isinstance(p.get("graph"), dict) and p["graph"].get("file"))
     )
-    assert png_count + absent_count == person_count, (
-        f"png files ({png_count}) + absent ({absent_count}) "
+    assert svg_count + absent_count == person_count, (
+        f"svg files ({svg_count}) + absent ({absent_count}) "
         f"must equal person count ({person_count})"
     )
 
@@ -380,13 +381,30 @@ def test_export_contains_graphs_dir_and_index_summary(served):
 def test_every_person_payload_has_graph_entry(served):
     """For every person in /api/people:
     - GET /api/people/<id> carries a 'graph' dict with 'file' and 'reason'.
-    - When graph.file is set, GET /api/graphs/<file> returns 200, image/png,
-      bytes byte-identical to the file on disk, starting with the PNG magic.
+    - When graph.file is set, GET /api/graphs/<file> returns 200 with the
+      Content-Type picked by extension (image/svg+xml for the M008 .svg
+      store, image/png for pre-M008 .png stores), bytes byte-identical to
+      the file on disk, starting with the document's magic (SVG prolog /
+      PNG magic by extension).
     - When graph.file is null, the reason is one of the honest vocabulary
-      values and GET /api/graphs/<id>.png 404s with a message.
+      values and GET /api/graphs/<id>.svg and .png both 404 with a message.
     """
     _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+    _SVG_PROLOG = b"<?xml"
     _HONEST_REASONS = {"no-family-edges", "render-failed", "no-graphs-store", "not-in-index"}
+
+    def _expected_content_type(filename: str) -> str:
+        return "image/svg+xml" if filename.endswith(".svg") else "image/png"
+
+    def _asserts_document_shape(filename: str, body: bytes) -> None:
+        if filename.endswith(".svg"):
+            assert body.startswith(_SVG_PROLOG) and b"<svg" in body, (
+                f"graph bytes for {filename} are not an SVG document"
+            )
+        else:
+            assert body.startswith(_PNG_MAGIC), (
+                f"graph bytes for {filename} do not start with PNG magic"
+            )
 
     _, _, body = _get(served.base, "/api/people")
     people = json.loads(body)
@@ -415,12 +433,11 @@ def test_every_person_payload_has_graph_entry(served):
             assert gstatus == 200, (
                 f"GET /api/graphs/{graph_file} for {pid} returned {gstatus}"
             )
-            assert gheaders.get("Content-Type") == "image/png", (
-                f"Content-Type for {graph_file} must be image/png"
+            assert gheaders.get("Content-Type") == _expected_content_type(graph_file), (
+                f"Content-Type for {graph_file} must be "
+                f"{_expected_content_type(graph_file)}"
             )
-            assert gbody.startswith(_PNG_MAGIC), (
-                f"graph bytes for {pid} do not start with PNG magic"
-            )
+            _asserts_document_shape(graph_file, gbody)
             if graphs_dir:
                 on_disk = (graphs_dir / graph_file).read_bytes()
                 assert gbody == on_disk, (
@@ -431,18 +448,20 @@ def test_every_person_payload_has_graph_entry(served):
                 f"person {pid} has graph.file=null but reason {g['reason']!r} "
                 f"is not in the honest vocabulary"
             )
-            person_num = pid  # e.g. "P1" -> try "P1.png"
-            try:
-                urllib.request.urlopen(
-                    served.base + f"/api/graphs/{person_num}.png", timeout=10
-                )
-                assert False, f"GET /api/graphs/{person_num}.png should have 404'd"
-            except urllib.error.HTTPError as exc:
-                assert exc.code == 404, (
-                    f"GET /api/graphs/{person_num}.png must 404, got {exc.code}"
-                )
-                err = json.loads(exc.read())
-                assert "error" in err, "404 response must carry an error key"
+            person_num = pid  # e.g. "P1" -> try both extensions
+            for ext in (".svg", ".png"):
+                name = f"{person_num}{ext}"
+                try:
+                    urllib.request.urlopen(
+                        served.base + f"/api/graphs/{name}", timeout=10
+                    )
+                    assert False, f"GET /api/graphs/{name} should have 404'd"
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 404, (
+                        f"GET /api/graphs/{name} must 404, got {exc.code}"
+                    )
+                    err = json.loads(exc.read())
+                    assert "error" in err, "404 response must carry an error key"
 
 
 def test_pre_m007_export_serves_no_graphs_store(monkeypatch, tmp_path):
@@ -818,3 +837,187 @@ def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
         assert stored["schema_version"] == 2
         expected_kind = "recall_person" if record["recall_kind"] == "person" else "recall_fact"
         assert stored["fact_kind"] == expected_kind
+
+
+# -- M008 T05: the clickable inline graph, served end to end ----------------
+
+
+def test_served_svg_anchors_are_the_family_person_urls(served):
+    """M008 T05 e2e, the served-artifact half: over the real CLI-produced
+    export, every family-edged person's served SVG -- the document the
+    shell's graphSection fetches and inlines into the person page --
+    carries one <a> per family node (the marker and the name: two
+    anchors per node), every href exactly the shell person URL
+    /?person=<id>, and the anchor set is precisely the person plus their
+    family buckets.  The inline machinery itself is the shell's (pinned
+    in tests/test_review_explorer.py, and the served page below carries
+    it); the T06 browser UAT clicks it live."""
+    # The served page carries the inline path (DOMParser + fetch through
+    # the graphs route) -- the browser gets the clickable shell.
+    _, _, shell_body = _get(served.base, "/")
+    shell = shell_body.decode("utf-8")
+    assert "new DOMParser()" in shell
+    assert 'parseFromString(svgText, "image/svg+xml")' in shell
+
+    _, _, body = _get(served.base, "/api/people")
+    people = json.loads(body)
+    assert people, "fixture must produce at least one person"
+
+    anchored = 0
+    for stub in people:
+        pid = stub["id"]
+        status, _, person_body = _get(served.base, f"/api/people/{pid}")
+        assert status == 200
+        person = json.loads(person_body)
+
+        g = person["graph"]
+        assert isinstance(g, dict) and "file" in g and "reason" in g
+        if g["file"] is None:
+            # The 5-value absence vocabulary (D066) stays intact on the
+            # new store: absent graphs carry an honest reason.
+            assert g["reason"] in {
+                "no-family-edges", "render-failed", "no-graphs-store", "not-in-index"
+            }
+            continue
+        assert g["file"].endswith(".svg"), (
+            f"the M008 store names .svg files, got {g['file']!r}"
+        )
+        anchored += 1
+
+        # The family node set from the person payload: the subject plus
+        # every id their family buckets name.
+        family = person["family"] or {}
+        node_ids = {pid}
+        for bucket in ("parents", "spouses", "children", "siblings"):
+            for edge in family.get(bucket) or []:
+                node_ids.add(edge["id"])
+
+        # The served SVG's anchors: one per family node (marker + name),
+        # every href the shell person URL of exactly that node.
+        status, _, svg_body = _get(served.base, f"/api/graphs/{g['file']}")
+        assert status == 200
+        anchors = re.findall(rb'<a xlink:href="([^"]+)"', svg_body)
+        hrefs = {a.decode("utf-8") for a in anchors}
+        assert hrefs == {f"/?person={nid}" for nid in node_ids}, (
+            f"person {pid}: anchor hrefs {sorted(hrefs)} do not match the "
+            f"family node urls {sorted('/?person=' + n for n in node_ids)}"
+        )
+        assert len(anchors) >= len(node_ids), (
+            f"person {pid}: {len(anchors)} anchors for {len(node_ids)} family nodes"
+        )
+
+        # The href the exporter bakes lands on the shell itself: the
+        # link target is a native page load of the page that re-opens
+        # the person (works in a new tab for the same reason).
+        rstatus, _, target_body = _get(served.base, f"/?person={pid}")
+        assert rstatus == 200
+        assert target_body == shell_body
+
+    assert anchored > 0, "the fixture must produce at least one family-edged person"
+
+
+def test_pre_m008_png_export_serves_the_img_form(monkeypatch, tmp_path):
+    """M008 T05 e2e: a pre-M008 store (P<n>.png files, index entries
+    naming them) serves through the same routes, and the shell keeps the
+    <img class="family-graph"> image form for it -- the old exports render
+    their graphs as images, and the inline machinery never fires for a
+    non-.svg entry (the extension branch is pinned in
+    tests/test_review_explorer.py; this proves the served artifacts that
+    drive it, plus the read-only contract over the old store)."""
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Wilhelm", "Gruneberg"):
+            from odessa_tool.models import SearchHit
+            return [
+                SearchHit(document_url=_FGS_URL, snippet=_FGS_TEXT),
+                SearchHit(document_url=_REG_URL, snippet=_REG_TEXT),
+            ]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {_FGS_URL: _FGS_TEXT, _REG_URL: _REG_TEXT}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    assert cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+    index_path = tmp_path / _INDEX_NAME
+    assert index_path.is_file()
+
+    # Rebuild the store in the pre-M008 shape: swap every rendered .svg
+    # for a synthetic .png and re-point the index entries at it (the
+    # same rebuild tests/test_review_explorer.py uses; the PNG bytes are
+    # synthetic -- magic + payload, INV-05: no real render, no real data).
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    graphs_dir = tmp_path / index["graphs_dir"]
+    png_named = []
+    for entry in index["people"]:
+        g = entry.get("graph")
+        if (
+            isinstance(g, dict)
+            and isinstance(g.get("file"), str)
+            and g["file"].endswith(".svg")
+        ):
+            svg_name = g["file"]
+            png_name = svg_name[: -len(".svg")] + ".png"
+            synthetic = b"\x89PNG\r\n\x1a\n" + (
+                f"synthetic pre-M008 PNG store bytes for {png_name}"
+            ).encode("ascii")
+            (graphs_dir / png_name).write_bytes(synthetic)
+            (graphs_dir / svg_name).unlink()
+            g["file"] = png_name
+            png_named.append(png_name)
+    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    assert png_named, "the fixture must produce at least one family-edged person"
+
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    worker = threading.Thread(
+        target=httpd.serve_forever, name="pre-m008-img-form-e2e", daemon=True
+    )
+    worker.start()
+    try:
+        before = _snapshot(tmp_path)
+
+        # The person payloads name the .png files (the data that steers
+        # graphSection into the <img> branch).
+        _, _, body = _get(base, "/api/people")
+        people = json.loads(body)
+        served_png = set()
+        for stub in people:
+            _, _, pbody = _get(base, f"/api/people/{stub['id']}")
+            person = json.loads(pbody)
+            if person["graph"]["file"] is not None:
+                assert person["graph"]["file"].endswith(".png")
+                served_png.add(person["graph"]["file"])
+
+        # The old store serves byte-identically as image/png ...
+        for png_name in served_png:
+            status, headers, gbody = _get(base, f"/api/graphs/{png_name}")
+            assert status == 200
+            assert headers["Content-Type"] == "image/png"
+            assert gbody.startswith(b"\x89PNG\r\n\x1a\n")
+            assert gbody == (graphs_dir / png_name).read_bytes()
+
+        # ... and the served shell still carries the <img> path (and the
+        # extension branch that keeps a .png entry on it).
+        _, _, shell_body = _get(base, "/")
+        shell = shell_body.decode("utf-8")
+        assert 'createElement("img")' in shell
+        assert "img.onerror" in shell
+        assert 'String(g.file).slice(-4) === ".svg"' in shell
+
+        # Serving the old store changes no byte of the export.
+        assert _snapshot(tmp_path) == before
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)

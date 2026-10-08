@@ -11,6 +11,22 @@ unordered pair in the matplotlib fallback, a guarded dot header on the
 per-person sheet only, and a zero-overlap layout measured on the real
 painted geometry of every fixture family.
 
+The deterministic generational slot layout (M008 T01, replacing the
+seeded spring layout) is pinned here too: three rows (parents on top,
+the subject alone centered with siblings flanking, the spouse(s)
+heading the children's row), birth-year/person-id ordering with the
+documented fallbacks, the conservative multi-spouse resolution, the
+pinned degenerate shapes, and no-RNG determinism.
+
+The clickable SVG renderer (M008 T02) is pinned here as well: the
+link-target contract (person_page_href), one <a> anchor per node
+marker and per node name over every fixture family (including the
+lone subject, whose circle keeps its link through the duplicate-url
+shape), real <text> labels (the measured svg.fonttype choice), the
+scoped hover CSS, byte determinism (no date, no uuid salt, fixed
+creator), matplotlib-only rendering (no Graphviz chain), and the
+never-raise contract mirroring the PNG's.
+
 Graphs are hand-built through the real PersonGraph API
 (get_or_create_person + add_relationship) against the committed
 synthetic pool only -- the always-on fixture-shape audit enforces it."""
@@ -38,13 +54,19 @@ from odessa_tool.graph_export import (
     _person_family_figure,
     _person_graph_positions,
     _PERSON_NODE_SIZE,
+    _PERSON_SVG_HOVER_FILL,
+    _PERSON_SVG_HOVER_STROKE,
+    _PERSON_SVG_ROOT_CLASS,
     _set_dot_edge_labels,
     _set_dot_layout_guards,
     _small_png_figsize,
     _write_dot_manual,
     export_dot,
     immediate_family,
+    PERSON_PAGE_URL_TEMPLATE,
+    person_page_href,
     render_person_png,
+    render_person_svg,
 )
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
@@ -238,7 +260,7 @@ def test_matplotlib_fallback_labels_every_pair_like_the_dot_path():
     must be labeled there with exactly the DOT path's strings."""
     g, ids = _family_graph()
     sub = immediate_family(g, ids["Konrad"])
-    figure = _person_family_figure(sub)
+    figure = _person_family_figure(sub, ids["Konrad"])
     try:
         figure.canvas.draw()
         texts = _edge_label_text_items(figure)
@@ -255,36 +277,38 @@ def test_matplotlib_fallback_labels_every_pair_like_the_dot_path():
 # ------------------------------------------------------------------ layout
 
 
-def _fixture_families() -> list[tuple[str, nx.MultiDiGraph]]:
+def _fixture_families() -> list[tuple[str, nx.MultiDiGraph, str]]:
     """Every synthetic fixture family in this test module: each
     subject's one-hop subgraph of the three-generation family plus the
-    degenerate graphs (a lone subject, a bare-node relative)."""
+    degenerate graphs (a lone subject, a bare-node relative), each
+    with its subject's id -- the generational slot layout needs it."""
     g, _ids = _family_graph()
     families = [
-        (f"steins/{person.display_name()}", immediate_family(g, person.id))
+        (f"steins/{person.display_name()}", immediate_family(g, person.id), person.id)
         for person in sorted(g.people(), key=lambda p: p.id)
     ]
     lone = PersonGraph()
     subject = lone.get_or_create_person("Bernhard", "Klein", VARIANTS, 0)
-    families.append(("klein/loner", immediate_family(lone, subject.id)))
+    families.append(("klein/loner", immediate_family(lone, subject.id), subject.id))
     odd = PersonGraph()
     konrad = odd.get_or_create_person("Konrad", "Steinmark", VARIANTS, 0)
     odd.add_relationship(Relationship(
         "parent-child", "PX", konrad.id, 0.9,
         Evidence(document_url=URL, search_name="", category="", snippet_text="s", pattern_name="p")))
-    families.append(("steinmark/bare-node-relative", immediate_family(odd, konrad.id)))
+    families.append(("steinmark/bare-node-relative", immediate_family(odd, konrad.id), konrad.id))
     return families
 
 
-def _person_graph_positions_of(figure, sub: nx.MultiDiGraph) -> list[tuple[float, float]]:
-    """The painted node centers in display pixels: same seeded layout
-    the real draw path used, transformed through the same figure's
-    axes (its real autoscaled limits), not a re-simulation of one."""
+def _person_graph_positions_of(figure, sub: nx.MultiDiGraph, subject_id: str) -> list[tuple[float, float]]:
+    """The painted node centers in display pixels: the same
+    deterministic slot layout the real draw path used, transformed
+    through the same figure's axes (its real autoscaled limits), not a
+    re-simulation of one."""
     figure.canvas.draw()  # final autoscale pass fills in the real limits
     ax = figure.axes[0]
     return [
         tuple(ax.transData.transform(tuple(xy)))
-        for xy in _person_graph_positions(sub).values()
+        for xy in _person_graph_positions(sub, subject_id).values()
     ]
 
 
@@ -296,15 +320,15 @@ def test_every_fixture_family_keeps_edge_labels_clear_of_the_nodes():
     (the measured gap never dips below the radius itself, 27.1px at the
     canvas dpi)."""
     radius_px = math.sqrt(_PERSON_NODE_SIZE / math.pi) * 100 / 72.0  # canvas dpi
-    for name, sub in _fixture_families():
+    for name, sub, subject_id in _fixture_families():
         if sub.number_of_edges() == 0:
             continue
-        figure = _person_family_figure(sub)
+        figure = _person_family_figure(sub, subject_id)
         try:
             figure.canvas.draw()
             ax = figure.axes[0]
             renderer = figure.canvas.get_renderer()
-            centers = [tuple(ax.transData.transform(tuple(xy))) for xy in _person_graph_positions(sub).values()]
+            centers = [tuple(ax.transData.transform(tuple(xy))) for xy in _person_graph_positions(sub, subject_id).values()]
             label_boxes = [t.get_window_extent(renderer) for t in ax.texts if t.get_bbox_patch() is not None]
             name_boxes = [t.get_window_extent(renderer) for t in ax.texts if t.get_bbox_patch() is None]
             for box in label_boxes:
@@ -329,8 +353,8 @@ def test_every_fixture_family_renders_with_labeled_text_inside_the_figure():
     sheet's canvas: bbox_inches='tight' grows the saved PNG for anything
     outside, so a label beyond the figure bbox would silently break the
     documented figure-size contract."""
-    for name, sub in _fixture_families():
-        figure = _person_family_figure(sub)
+    for name, sub, subject_id in _fixture_families():
+        figure = _person_family_figure(sub, subject_id)
         try:
             figure.canvas.draw()
             renderer = figure.canvas.get_renderer()
@@ -354,12 +378,12 @@ def test_every_fixture_family_renders_without_node_overlap():
     -- two circles overlap when their centers are closer than one
     diameter apart -- plus a small breathing margin."""
     diameter = 2.0 * math.sqrt(_PERSON_NODE_SIZE / math.pi) * 100 / 72.0
-    for name, sub in _fixture_families():
+    for name, sub, subject_id in _fixture_families():
         if sub.number_of_nodes() < 2:
             continue
-        figure = _person_family_figure(sub)
+        figure = _person_family_figure(sub, subject_id)
         try:
-            centers = _person_graph_positions_of(figure, sub)
+            centers = _person_graph_positions_of(figure, sub, subject_id)
         finally:
             plt.close(figure)
         closest = min(
@@ -370,6 +394,233 @@ def test_every_fixture_family_renders_without_node_overlap():
             f"{name}: {sub.number_of_nodes()}-node family overlaps "
             f"({closest:.1f}px < {1.15 * diameter:.1f}px)"
         )
+
+
+# ------------------------------------------------ generational slot layout
+
+
+def _slots(g: PersonGraph, subject_id: str) -> dict:
+    """The deterministic generational slot positions of the subject's
+    one-hop family: the layout function over the real subgraph."""
+    return _person_graph_positions(immediate_family(g, subject_id), subject_id)
+
+
+def test_slot_layout_rows_and_centering_over_the_fixture_family():
+    """Parents top, subject alone centered in the middle with siblings
+    flanking, the spouse heading the children's row: the fixture
+    family's rows pinned over the real subgraph (Konrad's family: two
+    parents, one sibling, one spouse, one child)."""
+    g, ids = _family_graph()
+    pos = _slots(g, ids["Konrad"])
+    subject = pos[ids["Konrad"]]
+    assert subject[0] == 0.0  # the subject's column IS the center
+    # parents: top row, person-id order left to right, centered as a
+    # group on the subject's column and adjacent so their own spouse
+    # edge reads between them
+    assert pos[ids["Adam"]][1] == pos[ids["Berta"]][1] > subject[1]
+    assert pos[ids["Adam"]][0] < pos[ids["Berta"]][0]
+    assert pos[ids["Adam"]][0] + pos[ids["Berta"]][0] == 0.0
+    assert abs(pos[ids["Adam"]][0] - pos[ids["Berta"]][0]) == 1.0
+    # sibling: middle row, flanking the subject (single sibling -> left)
+    assert pos[ids["Lina"]][1] == subject[1]
+    assert pos[ids["Lina"]][0] == -1.0
+    # spouse heads the children's row below; a single marriage with no
+    # unattached children drops straight down from the subject
+    assert pos[ids["Emma"]][1] == pos[ids["Paul"]][1] < subject[1]
+    assert pos[ids["Emma"]][0] == 0.0
+    # the child flanks the spouse (single child -> left of the spouse)
+    assert pos[ids["Paul"]][0] == -1.0
+
+
+def test_sibling_flank_order_is_birth_year_oldest_farthest_left():
+    """Siblings sort by birth year where recorded, the older half taking
+    the left slots with the oldest farthest out, so reading the middle
+    row left to right ascends in age on both sides of the subject."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Viktor", "Venngrund", VARIANTS, 0)
+    by_year = {}
+    for given, year in (("Rosa", "1901"), ("Thea", "1903"), ("Ursel", "1905")):
+        person = g.get_or_create_person(given, "Venngrund", VARIANTS, 1)
+        g.merge_person_attrs(person.id, birth_year=year)
+        _edge(g, "sibling", subject.id, person.id)
+        by_year[year] = person.id
+    pos = _slots(g, subject.id)
+    assert pos[by_year["1901"]][0] == -2.0  # oldest: farthest left
+    assert pos[by_year["1903"]][0] == -1.0
+    assert pos[by_year["1905"]][0] == +1.0  # younger half: right side
+    row_y = pos[subject.id][1]
+    assert all(pos[pid][1] == row_y for pid in by_year.values())
+
+
+def test_sibling_year_fallback_is_stable_person_id_order():
+    """The documented fallback: a sibling whose birth year is unknown
+    follows every known-year sibling regardless of ids, and the
+    unknowns sort among themselves by person id."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Viktor", "Venngrund", VARIANTS, 0)
+    unknowns = [
+        g.get_or_create_person(given, "Venngrund", VARIANTS, 1)
+        for given in ("Ada", "Cilly")
+    ]
+    known = g.get_or_create_person("Zora", "Venngrund", VARIANTS, 1)  # later id, known year
+    g.merge_person_attrs(known.id, birth_year="1905")
+    for person in unknowns + [known]:
+        _edge(g, "sibling", subject.id, person.id)
+    pos = _slots(g, subject.id)
+    # the known year sorts before every unknown even against smaller ids
+    assert pos[known.id][0] < min(pos[p.id][0] for p in unknowns)
+    first, second = sorted(p.id for p in unknowns)
+    assert pos[first][0] < pos[second][0]
+    row_y = pos[subject.id][1]
+    assert all(pos[pid][1] == row_y for pid in [p.id for p in unknowns] + [known.id])
+
+
+def _multi_spouse_family():
+    """The conservative multi-spouse shape: two spouses each with their
+    own child, plus a child of both marriages (ambiguous) and a child
+    of the subject alone (unresolvable)."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Quirin", "Lang", VARIANTS, 0)
+    spouses = [g.get_or_create_person(given, "Lang", VARIANTS, 1) for given in ("Maria", "Nena")]
+    own_child = {}
+    for spouse, child_given in zip(spouses, ("Anna", "Berta")):
+        child = g.get_or_create_person(child_given, "Lang", VARIANTS, 2)
+        _edge(g, "spouse", subject.id, spouse.id)
+        _edge(g, "parent-child", subject.id, child.id)
+        _edge(g, "parent-child", spouse.id, child.id)
+        own_child[spouse.id] = child.id
+    ambiguous = g.get_or_create_person("Carla", "Lang", VARIANTS, 2)
+    unresolvable = g.get_or_create_person("Dora", "Lang", VARIANTS, 2)
+    for spouse in spouses:
+        _edge(g, "parent-child", spouse.id, ambiguous.id)
+    _edge(g, "parent-child", subject.id, ambiguous.id)
+    _edge(g, "parent-child", subject.id, unresolvable.id)
+    return g, subject, spouses, own_child, ambiguous, unresolvable
+
+
+def test_multi_spouse_conservative_resolution():
+    """The open question resolved conservatively, pinned: spouses order
+    left-to-right by person id (the flattened edge shape carries no
+    marriage year, so the person-id fallback is the operative tier);
+    each spouse anchors the children the subgraph connects to them; a
+    child of two spouses (ambiguous step-family) and a child of none
+    center under the subject, between the marriage groups."""
+    g, subject, spouses, own_child, ambiguous, unresolvable = _multi_spouse_family()
+    pos = _slots(g, subject.id)
+    subject_y = pos[subject.id][1]
+    spouse_order = sorted(s.id for s in spouses)
+    assert all(pos[sid][1] < subject_y for sid in spouse_order)
+    first_x, second_x = pos[spouse_order[0]][0], pos[spouse_order[1]][0]
+    assert first_x < second_x  # spouse order reads left to right
+    # each spouse anchors its own child, one slot adjacent and nearer
+    # than the other marriage
+    for sid in spouse_order:
+        child_x, spouse_x = pos[own_child[sid]][0], pos[sid][0]
+        other_x = pos[spouse_order[1] if sid == spouse_order[0] else spouse_order[0]][0]
+        assert abs(child_x - spouse_x) == 1.0
+        assert abs(child_x - spouse_x) < abs(child_x - other_x)
+    # the ambiguous and unresolvable children center under the subject
+    for node in (ambiguous.id, unresolvable.id):
+        assert pos[node][1] < subject_y  # children's row
+        assert first_x < pos[node][0] < second_x
+        assert abs(pos[node][0]) < 1.0
+
+
+def test_children_without_a_spouse_center_under_the_subject():
+    """No spouse in the sheet: the children still render below the
+    subject, centered as a group in birth (person-id fallback) order."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Wilhelm", "Ost", VARIANTS, 0)
+    kids = [g.get_or_create_person(given, "Ost", VARIANTS, 1) for given in ("Ada", "Bert", "Cora")]
+    for kid in kids:
+        _edge(g, "parent-child", subject.id, kid.id)
+    pos = _slots(g, subject.id)
+    subject_y = pos[subject.id][1]
+    assert all(pos[k.id][1] < subject_y for k in kids)
+    ordered = sorted(k.id for k in kids)
+    assert [pos[kid][0] for kid in ordered] == [-1.0, 0.0, 1.0]
+
+
+def test_single_parent_sits_alone_at_the_top():
+    g = PersonGraph()
+    subject = g.get_or_create_person("Nora", "Wendt", VARIANTS, 0)
+    parent = g.get_or_create_person("Gustav", "Wendt", VARIANTS, 1)
+    _edge(g, "parent-child", parent.id, subject.id)
+    pos = _slots(g, subject.id)
+    assert pos[parent.id][0] == 0.0  # alone, on the subject's column
+    assert pos[parent.id][1] > pos[subject.id][1]
+
+
+def test_spouse_only_family_drops_the_marriage_straight_down():
+    """The spouse-only family and the spouse-without-children shape
+    (identical here): the spouse sits at the subject's column on the
+    children's row, so the marriage edge is a straight vertical line."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Rudolf", "Saft", VARIANTS, 0)
+    spouse = g.get_or_create_person("Martina", "Saft", VARIANTS, 1)
+    _edge(g, "spouse", subject.id, spouse.id)
+    pos = _slots(g, subject.id)
+    assert pos[subject.id][0] == 0.0
+    assert pos[spouse.id][0] == 0.0
+    assert pos[spouse.id][1] < pos[subject.id][1]
+
+
+def test_only_child_is_alone_in_the_middle_row():
+    """Only child / no siblings: no node shares the subject's row --
+    parents above, children below (Paul's one-hop family: Konrad and
+    Emma above, Eva below)."""
+    g, ids = _family_graph()
+    pos = _slots(g, ids["Paul"])
+    subject_y = pos[ids["Paul"]][1]
+    for name in ("Konrad", "Emma", "Eva"):
+        assert pos[ids[name]][1] != subject_y
+    assert set(pos) == {ids[name] for name in ("Paul", "Konrad", "Emma", "Eva")}
+
+
+def test_multi_spouse_without_unattached_keeps_the_subject_column_clear():
+    """Two marriages, every child anchored to its own spouse: the
+    groups pack left and right of the subject's column, which stays
+    empty on the children's row (no marriage owns it alone), each
+    spouse one slot from its own child and in person-id order
+    left-to-right."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Till", "Regen", VARIANTS, 0)
+    spouses = [g.get_or_create_person(given, "Regen", VARIANTS, 1) for given in ("Olga", "Petra")]
+    own_child = {}
+    for spouse, child_given in zip(spouses, ("Igor", "Jens")):
+        child = g.get_or_create_person(child_given, "Regen", VARIANTS, 2)
+        _edge(g, "spouse", subject.id, spouse.id)
+        _edge(g, "parent-child", subject.id, child.id)
+        _edge(g, "parent-child", spouse.id, child.id)
+        own_child[spouse.id] = child.id
+    pos = _slots(g, subject.id)
+    subject_y = pos[subject.id][1]
+    order = sorted(s.id for s in spouses)
+    assert all(pos[sid][1] < subject_y for sid in order)
+    assert pos[order[0]][0] < pos[order[1]][0]
+    # the subject's column stays empty between the two marriage groups,
+    # with a full empty-slot corridor either side of x=0 and at least
+    # one empty slot between the groups
+    bottom_x = [pos[pid][0] for pid in list(order) + list(own_child.values())]
+    assert all(x != 0.0 for x in bottom_x)
+    assert min(abs(x) for x in bottom_x) >= 1.0
+    left_x = [x for x in bottom_x if x < 0.0]
+    right_x = [x for x in bottom_x if x > 0.0]
+    assert max(left_x) < min(right_x) - 1.0
+    # each spouse anchors its own child one slot away
+    for sid in order:
+        assert abs(pos[own_child[sid]][0] - pos[sid][0]) == 1.0
+
+
+def test_layout_is_deterministic_no_rng():
+    """No RNG anywhere: two computations of the same family -- every
+    fixture family plus the multi-spouse shape -- yield identical
+    positions."""
+    for name, sub, subject_id in _fixture_families():
+        assert _person_graph_positions(sub, subject_id) == _person_graph_positions(sub, subject_id), name
+    g, subject, _spouses, _own, _amb, _unres = _multi_spouse_family()
+    sub = immediate_family(g, subject.id)
+    assert _person_graph_positions(sub, subject.id) == _person_graph_positions(sub, subject.id)
 
 
 # ---------------------------------------------------- dot layout attributes
@@ -562,3 +813,161 @@ def test_small_png_figsize_scales_with_node_count():
     # clamped to the cap beyond the tuned 1-15 range: an unexpectedly
     # large subgraph renders compressed, never unbounded
     assert _small_png_figsize(30) == _small_png_figsize(100) == (8.0, 6.0)
+
+
+# ---------------------------------------------------------- svg renderer
+
+
+def _svg_families() -> list[tuple[str, PersonGraph, str]]:
+    """(name, graph, subject_id) for the SVG battery: the fixture
+    family's one-hop shapes (the full family, the densest one-hop
+    case, the spouse-headed and only-child families) plus the
+    degenerate graphs the anchor and never-raise contracts must
+    survive -- the lone subject (the duplicate-url shape), a
+    bare-node relative, and the conservative multi-spouse family."""
+    g, ids = _family_graph()
+    families = [
+        ("steins/Konrad", g, ids["Konrad"]),
+        ("steins/Adam", g, ids["Adam"]),  # the densest one-hop case (7 nodes)
+        ("steins/Emma", g, ids["Emma"]),  # the spouse-headed family
+        ("steins/Paul", g, ids["Paul"]),  # the only-child family
+        ("steins/Eva", g, ids["Eva"]),  # the upward-only family
+    ]
+    lone = PersonGraph()
+    subject = lone.get_or_create_person("Bernhard", "Klein", VARIANTS, 0)
+    families.append(("klein/loner", lone, subject.id))
+    odd = PersonGraph()
+    konrad = odd.get_or_create_person("Konrad", "Steinmark", VARIANTS, 0)
+    odd.add_relationship(Relationship(
+        "parent-child", "PX", konrad.id, 0.9,
+        Evidence(document_url=URL, search_name="", category="", snippet_text="s", pattern_name="p")))
+    families.append(("steinmark/bare-node-relative", odd, konrad.id))
+    ms, ms_subject, *_ = _multi_spouse_family()
+    families.append(("lang/multi-spouse", ms, ms_subject.id))
+    return families
+
+
+def test_person_page_href_is_the_link_target_contract():
+    """The link-target contract, defined once in graph_export and
+    restated by the explorer's serve side (T04) and shell (T05) --
+    their drift pins hold their restatements to this exact shape."""
+    assert PERSON_PAGE_URL_TEMPLATE == "/?person={person_id}"
+    assert person_page_href("P3") == "/?person=P3"
+
+
+def test_render_person_svg_anchors_every_node_of_every_fixture_family(tmp_path: Path):
+    """The clickable contract: exactly one <a xlink:href> per node
+    marker and one per node name (two anchors per node), every href
+    exactly the link-target URL of that person, over every SVG fixture
+    family -- including the lone subject, whose circle keeps its link
+    through the duplicate-url shape, and the bare-node relative. The
+    node names land as real <text> content (the measured svg.fonttype
+    'none' choice -- vector glyph paths would embed none of them)."""
+    for name, graph, subject_id in _svg_families():
+        sub = immediate_family(graph, subject_id)
+        out = tmp_path / f"{subject_id}.svg"
+        assert render_person_svg(graph, subject_id, out, LOGGER) is True, name
+        text = out.read_text(encoding="utf-8")
+        assert text.startswith("<?xml"), name
+        anchors = re.findall(r'<a xlink:href="([^"]+)"', text)
+        assert len(anchors) == 2 * sub.number_of_nodes(), (name, len(anchors))
+        assert set(anchors) == {person_page_href(n) for n in sub.nodes}, name
+        # the names are real selectable text elements, not vector paths
+        for node, data in sub.nodes(data=True):
+            assert (data.get("label") or node) in text, (name, node)
+
+
+def test_render_person_svg_writes_byte_deterministic_output(tmp_path: Path):
+    """Two exports of the same family are identical bytes: the
+    <dc:date> timestamp is suppressed (metadata Date=None), the
+    svg.hashsalt is fixed (matplotlib salts element ids with a fresh
+    uuid4 per render otherwise), and the Creator is pinned (the
+    default names the matplotlib version). Nothing machine-dependent
+    is embedded -- the remaining layout numbers derive from
+    matplotlib's bundled DejaVu Sans metrics."""
+    g, ids = _family_graph()
+    first = tmp_path / "a.svg"
+    second = tmp_path / "b.svg"
+    assert render_person_svg(g, ids["Konrad"], first, LOGGER) is True
+    assert render_person_svg(g, ids["Konrad"], second, LOGGER) is True
+    assert first.read_bytes() == second.read_bytes()
+    text = first.read_text(encoding="utf-8")
+    assert "<dc:date>" not in text
+
+
+def test_render_person_svg_scopes_its_hover_css(tmp_path: Path):
+    """The root <svg> carries the hover-scoping class and the internal
+    <style> highlights only <a>-wrapped elements under that class,
+    with the !important overrides that beat matplotlib's inline style
+    attributes -- so nothing else on a page that inlines the SVG can
+    light up (M008 T05 verifies the same in the browser)."""
+    g, ids = _family_graph()
+    out = tmp_path / "P3.svg"
+    assert render_person_svg(g, ids["Konrad"], out, LOGGER) is True
+    text = out.read_text(encoding="utf-8")
+    assert re.search(rf'<svg [^>]*class="{_PERSON_SVG_ROOT_CLASS}"', text)
+    # matplotlib itself emits a <style> inside <defs> (global stroke
+    # settings); ours is the root element's first child, right after the
+    # root opening tag.
+    root_end = text.index(">", text.index("<svg "))
+    style_open = text.index("<style", root_end)
+    style = text[style_open : text.index("</style>", style_open)]
+    # the exact rules, whole: selector + valid single-brace body (a
+    # double-brace body is invalid CSS a browser silently drops -- the
+    # browser legibility check caught exactly that shape once).
+    hover_rule = (
+        "{ fill: %s !important; stroke: %s !important; }"
+        % (_PERSON_SVG_HOVER_FILL, _PERSON_SVG_HOVER_STROKE)
+    )
+    text_rule = "{ fill: %s !important; }" % _PERSON_SVG_HOVER_STROKE
+    assert f".{_PERSON_SVG_ROOT_CLASS} a:hover path {hover_rule}" in style
+    assert f".{_PERSON_SVG_ROOT_CLASS} a:hover use {hover_rule}" in style
+    assert f".{_PERSON_SVG_ROOT_CLASS} a:hover text {text_rule}" in style
+    assert "{{" not in style and "}}" not in style
+    assert text.count(f".{_PERSON_SVG_ROOT_CLASS} a:hover") == 3
+
+
+def test_render_person_svg_never_touches_the_graphviz_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """matplotlib ONLY: the dot-subprocess chain of the PNG path
+    retires from the per-person SVG path -- probing for any external
+    binary is a hard failure here, and the SVG still renders."""
+    def no_binaries(_name):
+        raise AssertionError("the SVG path must not probe for external binaries")
+
+    monkeypatch.setattr(shutil, "which", no_binaries)
+    g, ids = _family_graph()
+    out = tmp_path / "P3.svg"
+    assert render_person_svg(g, ids["Konrad"], out, LOGGER) is True
+    assert out.read_text(encoding="utf-8").startswith("<?xml")
+
+
+def test_render_person_svg_returns_false_and_writes_nothing_when_forced_to_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """The never-raise contract, mirroring the PNG's: a forced renderer
+    failure returns False, logs the honest warning, and writes no
+    file."""
+    g, ids = _family_graph()
+    out = tmp_path / "P3.svg"
+    monkeypatch.setattr("matplotlib.pyplot.savefig", _raise_forced)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = render_person_svg(g, ids["Konrad"], out, LOGGER)
+    assert result is False
+    assert not out.exists()
+    assert "SVG rendering unavailable" in caplog.text
+
+
+def test_render_person_svg_of_unknown_subject_is_false_without_a_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """Even building the subgraph can fail (an unknown subject): the
+    contract catches it, warns, and writes nothing."""
+    g, _ids = _family_graph()
+    out = tmp_path / "P999.svg"
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = render_person_svg(g, "P999", out, LOGGER)
+    assert result is False
+    assert not out.exists()
+    assert "skipping SVG" in caplog.text

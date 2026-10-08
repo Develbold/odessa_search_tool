@@ -88,11 +88,11 @@ Honest scope (D039 as amended by M004/S03):
   untruncated (``review_replay.GraphReplay.corpus_readability`` empty:
   graph state is corpus-global, so ANY unreadable document can
   fabricate a lift -- MEM110, lost evidence is never improvement;
-  the standing mitigation on reviewed sessions is
-  ``--review-max-document-chars``).  ``still_rejected`` is
-  conservative and reportable whenever the replay reproduces the
-  judgment, with no gate: a reproduced judgment was derived from
-  readable stored text.
+  an old capped export is honestly unreplayable, and a fresh
+  export with the current tool always stores whole documents).
+  ``still_rejected`` is conservative and reportable whenever the
+  replay reproduces the judgment, with no gate: a reproduced
+  judgment was derived from readable stored text.
 - Ties resolve conservative: when the exported fact could match more
   than one replayed derivation (same-named people, the same pair seen
   in several documents), the classification favours ``still_derived``

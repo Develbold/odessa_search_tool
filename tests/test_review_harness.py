@@ -658,23 +658,71 @@ def test_unsupported_verdict_value_is_skipped_loudly(tmp_path, capsys):
 # ----------------------------------------------------------------------
 
 
+def _restyle_as_capped_export(index_path: Path, max_chars: int) -> None:
+    """Rewrite a whole-store review export into the byte shape the
+    pre-S02 capped writer produced, so the reader gates keep proving
+    old capped exports (pre-S02 stores already on disk) honest once
+    the write-side truncation mechanism is gone.
+
+    One global cap, the old writer's own rule (truncated = full_chars >
+    max_chars): every kind=document/snippet index entry whose full
+    text exceeds the cap gets its store file rewritten (text = the
+    prefix text[:max_chars], truncated true, stored_chars = max_chars,
+    full_chars keeping the TRUE full length from the whole export) and
+    its index entry flipped (truncated true, stored_chars = max_chars,
+    full_chars unchanged).  Entries at or under the cap are left whole
+    -- the old writer stored those untouched -- and kind=absent entries
+    are never restyled (they carry no file and null markers).
+    Serialization mirrors review_export.py's writers: store files
+    compact json.dumps(sort_keys=True, ensure_ascii=False) plus a
+    trailing newline, the index indent=2 sort_keys plus a trailing
+    newline.  Only the export's own files under tmp_path are rewritten
+    (INV-05: the fixtures are synthetic)."""
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    documents_dir = index_path.parent / index["documents_dir"]
+    for entry in index["documents"]:
+        if entry["kind"] == "absent":
+            continue
+        assert entry["truncated"] is False, "the input must be a whole export"
+        if entry["full_chars"] <= max_chars:
+            continue
+        store_path = documents_dir / entry["document"]
+        payload = json.loads(store_path.read_text(encoding="utf-8"))
+        payload["text"] = payload["text"][:max_chars]
+        payload["truncated"] = True
+        payload["stored_chars"] = max_chars
+        store_path.write_text(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        entry["truncated"] = True
+        entry["stored_chars"] = max_chars
+    index_path.write_text(
+        json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
 def test_truncated_stored_text_is_honestly_unreplayable(monkeypatch, tmp_path: Path):
-    """A real CLI run with --review-max-document-chars tuned small: facts
-    whose row falls beyond the cut are unreplayable (stored text
-    truncated -- never claimed fixed from partial text), while facts
-    whose row survives the cut stay still_derived."""
+    """A capped store in the pre-S02 byte shape, hand-crafted: the
+    whole-store CLI export is restyled after the fact, because the
+    write-side truncation flag is going away while old capped exports
+    already on disk stay a reader contract.  Facts whose row falls
+    beyond the cut are unreplayable (stored text truncated -- never
+    claimed fixed from partial text), while facts whose row survives
+    the cut stay still_derived."""
     _stub_transport(monkeypatch)
     assert cli.main([
         "--given", "Wilhelm", "--surname", "Gruneberg",
         "--contact", "test@example.invalid",
         "--output-dir", str(tmp_path), "--yes",
-        "--review-max-document-chars", str(_MAX_CHARS),
     ]) == 0
     import logging
     for handler in list(logging.getLogger("odessa").handlers):
         logging.getLogger("odessa").removeHandler(handler)
         handler.close()
     index_path = tmp_path / _INDEX_NAME
+    _restyle_as_capped_export(index_path, _MAX_CHARS)
     index = json.loads(index_path.read_text(encoding="utf-8"))
 
     fgs_entry = next(d for d in index["documents"] if d["url"] == _FGS_URL)

@@ -1621,10 +1621,36 @@ def test_malformed_graphs_dir_raises_valueerror_naming_index(tmp_path, bad_name)
 
 
 def test_graph_name_re_pattern_matches_review_export_constant():
-    """Drift pin: _GRAPH_NAME_RE must have the same pattern as
-    review_export.PERSON_GRAPH_FILENAME_RE so the two cannot silently diverge."""
+    """Drift pin (dual-extension, M008 T04): the explorer's serve-side
+    _GRAPH_NAME_RE must accept every filename the exporter writes
+    (review_export.PERSON_GRAPH_FILENAME_RE, pinned to its exact pattern --
+    the pre-M008-era equality pin) plus the pre-M008 P<n>.png stores the
+    same route keeps serving, and nothing beyond the two shapes."""
     from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE
-    assert review_explorer._GRAPH_NAME_RE.pattern == PERSON_GRAPH_FILENAME_RE.pattern
+    explorer_re = review_explorer._GRAPH_NAME_RE
+    # The write side is pinned to its current exact shape: any change there
+    # must fail this pin and force the serve side to follow.
+    assert PERSON_GRAPH_FILENAME_RE.pattern == r"^P\d+\.svg$"
+    # Every name the exporter can write stays servable...
+    for name in ("P1.svg", "P42.svg", "P999999.svg"):
+        assert PERSON_GRAPH_FILENAME_RE.fullmatch(name), name
+        assert explorer_re.fullmatch(name), (
+            f"the explorer's serve-side regex ({explorer_re.pattern}) rejects {name}, "
+            "which review_export.PERSON_GRAPH_FILENAME_RE accepts -- the two "
+            "patterns have drifted"
+        )
+    # ...the pre-M008 PNG stores keep serving...
+    for name in ("P1.png", "P42.png"):
+        assert explorer_re.fullmatch(name), (
+            f"the explorer's serve-side regex ({explorer_re.pattern}) rejects {name} "
+            "-- pre-M008 P<n>.png stores must keep serving through the same route"
+        )
+    # ...and nothing beyond the two shapes gets through.
+    for junk in (
+        "P1.PNG", "P1.SVG", "P1.svgx", "P1.gif", "P1", "P1.svg.png",
+        "P1.png.svg", "p1.svg", "Q1.svg", "P.svg", "P1..svg", "P1.png\n",
+    ):
+        assert not explorer_re.fullmatch(junk), f"{junk!r} must not be servable"
 
 
 # -- graph route (S02 T02): GET /api/graphs/<name> -------------------------
@@ -1674,28 +1700,40 @@ def graphs_server(graphs_export):
 
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_SVG_PROLOG = b"<?xml"
 
 
 def test_graph_route_200_bytes_and_content_type(graphs_server):
-    """GET /api/graphs/P1.png: 200, image/png, PNG magic, byte-identical to
-    the file on disk."""
+    """GET /api/graphs/P1.svg: 200, image/svg+xml, a real SVG document,
+    byte-identical to the file on disk and across requests (the M008
+    clickable-SVG store the exporter now writes)."""
     srv = graphs_server
-    # P1 (Wilhelm) has family edges so its PNG was rendered.
-    png_path = srv.graphs_dir / "P1.png"
-    expected = png_path.read_bytes()
-    assert expected.startswith(_PNG_MAGIC), "fixture PNG must be a real PNG"
+    # P1 (Wilhelm) has family edges so its SVG was rendered.
+    svg_path = srv.graphs_dir / "P1.svg"
+    expected = svg_path.read_bytes()
+    assert expected.startswith(_SVG_PROLOG) and b"<svg" in expected, (
+        "fixture graph must be a real SVG document"
+    )
 
-    status, headers, body = _get(srv.base + "/api/graphs/P1.png")
+    status, headers, body = _get(srv.base + "/api/graphs/P1.svg")
     assert status == 200
-    assert headers["Content-Type"] == "image/png"
+    assert headers["Content-Type"] == "image/svg+xml"
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Cache-Control"] == "no-store"
     assert body == expected
+    # A second GET serves the very same bytes (no re-render, no drift).
+    _, _, again = _get(srv.base + "/api/graphs/P1.svg")
+    assert again == expected
 
 
-@pytest.mark.parametrize("bad_name", ["x.png", "P1.PNG", "P1.png.json", "P1.txt", ""])
+@pytest.mark.parametrize(
+    "bad_name",
+    ["x.png", "x.svg", "P1.PNG", "P1.SVG", "P1.png.json", "P1.svg.json",
+     "P1.txt", "P1.svgx", ""],
+)
 def test_graph_route_404_bad_name(graphs_server, bad_name):
-    """Names failing the regex answer 404 with an honest error body."""
+    """Names failing the regex answer 404 with an honest error body
+    naming both extensions."""
     srv = graphs_server
     path = f"/api/graphs/{bad_name}" if bad_name else "/api/graphs/"
     status, _, payload = _json(srv.base + path)
@@ -1704,13 +1742,24 @@ def test_graph_route_404_bad_name(graphs_server, bad_name):
         assert "graph filenames" in payload["error"] or "no such route" in payload["error"]
 
 
+def test_graph_route_404_bad_name_message_names_both_extensions(graphs_server):
+    """The honest shape message names both extensions (T04's contract)."""
+    srv = graphs_server
+    status, _, payload = _json(srv.base + "/api/graphs/P1.gif")
+    assert status == 404
+    assert "graph filenames are 'P' plus the person number plus '.svg' or '.png'" in (
+        payload["error"]
+    )
+
+
 def test_graph_route_404_traversal_encoded(graphs_server):
     """Percent-encoded traversal via a raw connection 404s with the
     honest shape message (MEM146: http.server splits before unquoting)."""
     srv = graphs_server
-    status, _, payload = _raw_get(srv.port, "/api/graphs/..%2F..%2Fsecret.png")
-    assert status == 404
-    assert "graph filenames" in payload["error"]
+    for path in ("/api/graphs/..%2F..%2Fsecret.png", "/api/graphs/..%2F..%2Fsecret.svg"):
+        status, _, payload = _raw_get(srv.port, path)
+        assert status == 404
+        assert "graph filenames" in payload["error"]
 
 
 def test_graph_route_404_traversal_nested(graphs_server):
@@ -1727,48 +1776,60 @@ def test_graph_route_404_traversal_nested(graphs_server):
 
 
 def test_graph_route_404_no_family_edges_reason(graphs_server):
-    """A person with no-family-edges yields an honest 404 naming the reason."""
+    """A person with no-family-edges yields an honest 404 naming the
+    reason -- for BOTH extensions: the person-id suffix parse strips the
+    same four characters either way, so the index reason is found for a
+    .png request against the .svg store and vice versa."""
     # P4 (Elisabeth Brauer) has no relationships in _build_graph() so the
     # exporter wrote {"file": null, "reason": "no-family-edges"} for her.
     srv = graphs_server
-    status, _, payload = _json(srv.base + "/api/graphs/P4.png")
-    assert status == 404
-    assert payload["error"] == "no-family-edges"
+    for name in ("P4.png", "P4.svg"):
+        status, _, payload = _json(srv.base + f"/api/graphs/{name}")
+        assert status == 404, name
+        assert payload["error"] == "no-family-edges", name
 
 
 def test_graph_route_404_unknown_name_no_reason(graphs_server):
-    """A well-formed name for an unknown person yields a generic 404."""
+    """A well-formed name for an unknown person yields a generic 404,
+    either extension."""
     srv = graphs_server
-    status, _, payload = _json(srv.base + "/api/graphs/P999.png")
-    assert status == 404
-    assert "no graph file named P999.png" in payload["error"]
+    for name in ("P999.png", "P999.svg"):
+        status, _, payload = _json(srv.base + f"/api/graphs/{name}")
+        assert status == 404
+        assert f"no graph file named {name}" in payload["error"]
 
 
 def test_graph_route_404_no_graphs_store(server):
     """GET /api/graphs/<name> on an export without graphs_dir yields 404
-    with the honest no-graphs-store message."""
-    status, _, payload = _json(server.base + "/api/graphs/P1.png")
-    assert status == 404
-    assert "no-graphs-store" in payload["error"] or "no graphs" in payload["error"].lower()
+    with the honest no-graphs-store message, either extension (the store
+    absence is extension-blind)."""
+    for name in ("P1.png", "P1.svg"):
+        status, _, payload = _json(server.base + f"/api/graphs/{name}")
+        assert status == 404, name
+        assert "no-graphs-store" in payload["error"] or "no graphs" in payload["error"].lower()
 
 
 def test_graph_route_403_foreign_host(graphs_server):
-    """A foreign Host header is refused before the graphs route runs (403)."""
+    """A foreign Host header is refused before the graphs route runs (403),
+    either extension."""
     srv = graphs_server
-    status, _, payload = _raw_get(
-        srv.port, "/api/graphs/P1.png", headers={"Host": "evil.example.com"}
-    )
-    assert status == 403 and "loopback" in payload["error"]
+    for name in ("P1.png", "P1.svg"):
+        status, _, payload = _raw_get(
+            srv.port, f"/api/graphs/{name}", headers={"Host": "evil.example.com"}
+        )
+        assert status == 403 and "loopback" in payload["error"]
 
 
 def test_graph_route_405_post_and_delete(graphs_server):
-    """POST and DELETE on /api/graphs/P1.png fall through to the existing
-    405 machinery unchanged (the graphs route is GET-only)."""
+    """POST and DELETE on the graphs route fall through to the existing
+    405 machinery unchanged (the graphs route is GET-only), either
+    extension."""
     srv = graphs_server
-    status, _, payload = _raw_request(srv.port, "POST", "/api/graphs/P1.png", body=b"{}")
-    assert status == 405 and "not allowed" in payload["error"]
-    status, _, payload = _raw_delete(srv.port, "/api/graphs/P1.png")
-    assert status == 405 and "not allowed" in payload["error"]
+    for name in ("P1.png", "P1.svg"):
+        status, _, payload = _raw_request(srv.port, "POST", f"/api/graphs/{name}", body=b"{}")
+        assert status == 405 and "not allowed" in payload["error"]
+        status, _, payload = _raw_delete(srv.port, f"/api/graphs/{name}")
+        assert status == 405 and "not allowed" in payload["error"]
 
 
 def test_route_list_404_mentions_api_graphs(server):
@@ -1785,13 +1846,130 @@ def test_export_dir_untouched_by_graph_requests(graphs_server):
     before = _snapshot(srv.export_root)
     assert before, "the export must hold files to protect"
 
-    _get(srv.base + "/api/graphs/P1.png")
+    _get(srv.base + "/api/graphs/P1.svg")   # 200: the store's own file
+    _get(srv.base + "/api/graphs/P1.png")   # 404: extension the store never wrote
     _raw_get(srv.port, "/api/graphs/..%2F..%2Fsecret.png")
+    _raw_get(srv.port, "/api/graphs/..%2F..%2Fsecret.svg")
     _json(srv.base + "/api/graphs/P4.png")   # no-family-edges 404
+    _json(srv.base + "/api/graphs/P4.svg")   # no-family-edges 404
     _json(srv.base + "/api/graphs/P999.png")  # unknown 404
+    _json(srv.base + "/api/graphs/P999.svg")  # unknown 404
 
     after = _snapshot(srv.export_root)
     assert before == after, "graph requests must not touch any export file"
+
+
+# -- pre-M008 PNG stores (M008 T04): same route, old store ---------------
+
+
+@pytest.fixture(scope="module")
+def pre_m008_png_export(tmp_path_factory) -> tuple[Path, Path]:
+    """A pre-M008 store shape: the real exporter's export with its graphs
+    store rebuilt the way M007 wrote it -- P<n>.png files holding PNG
+    bytes and index entries naming them.  The PNG bytes are synthetic
+    (magic + payload, INV-05: no real render, no real data); the route
+    serves bytes, and byte-identity is what must be proven."""
+    root = tmp_path_factory.mktemp("pre_m008_png_export")
+    index_path = root / "gruneWoltdamm_review.json"
+    docs_dir = root / "gruneWoltdamm_review_documents"
+    graphs_dir = root / "gruneWoltdamm_review_graphs"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path, docs_dir,
+        subject_given="Wilhelm", subject_surname="Gruneberg",
+        review_graphs_dir=graphs_dir,
+        linked_ids=None,
+    )
+    # Rebuild the store in the pre-M008 shape: swap every rendered .svg for
+    # a synthetic .png and re-point the index entries at it.
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    for entry in index["people"]:
+        g = entry.get("graph")
+        if (
+            isinstance(g, dict)
+            and isinstance(g.get("file"), str)
+            and g["file"].endswith(".svg")
+        ):
+            svg_name = g["file"]
+            png_name = svg_name[: -len(".svg")] + ".png"
+            synthetic = _PNG_MAGIC + (
+                f"synthetic pre-M008 PNG store bytes for {png_name}"
+            ).encode("ascii")
+            (graphs_dir / png_name).write_bytes(synthetic)
+            (graphs_dir / svg_name).unlink()
+            g["file"] = png_name
+    index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    return index_path, graphs_dir
+
+
+@pytest.fixture(scope="module")
+def pre_m008_png_server(pre_m008_png_export):
+    """Explorer serving the pre-M008 PNG-store export, module-scoped."""
+    index_path, graphs_dir = pre_m008_png_export
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(
+        target=httpd.serve_forever, name="pre-m008-png-explorer", daemon=True
+    )
+    worker.start()
+    try:
+        yield types.SimpleNamespace(
+            base=f"http://127.0.0.1:{port}",
+            port=port,
+            index_path=index_path,
+            graphs_dir=graphs_dir,
+            export_root=index_path.parent,
+            httpd=httpd,
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
+
+
+def test_graph_route_serves_pre_m008_png_store(pre_m008_png_server):
+    """A pre-M008 PNG store keeps serving byte-identically through the
+    same route: 200, image/png, PNG magic, bytes identical to the file on
+    disk and across two requests -- the store's age changes nothing."""
+    srv = pre_m008_png_server
+    expected = (srv.graphs_dir / "P1.png").read_bytes()
+    assert expected.startswith(_PNG_MAGIC), "fixture store must hold PNG bytes"
+
+    status, headers, body = _get(srv.base + "/api/graphs/P1.png")
+    assert status == 200
+    assert headers["Content-Type"] == "image/png"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+    assert body == expected
+    _, _, again = _get(srv.base + "/api/graphs/P1.png")
+    assert again == expected
+
+
+def test_graph_route_pre_m008_png_store_honest_404s(pre_m008_png_server):
+    """The honest 404 vocabulary works on a pre-M008 PNG store too: a
+    no-family-edges person's file 404s with the index reason, and a name
+    the old store never wrote (.svg) 404s with the generic message --
+    the dual-extension regex serves what exists, never invents."""
+    srv = pre_m008_png_server
+    status, _, payload = _json(srv.base + "/api/graphs/P4.png")
+    assert status == 404
+    assert payload["error"] == "no-family-edges"
+    status, _, payload = _json(srv.base + "/api/graphs/P1.svg")
+    assert status == 404
+    assert "no graph file named P1.svg" in payload["error"]
+
+
+def test_graph_route_pre_m008_png_store_untouched(pre_m008_png_server):
+    """Serving the old store leaves every export file byte-identical (the
+    read-only proof extended to the pre-M008 store shape)."""
+    srv = pre_m008_png_server
+    before = _snapshot(srv.export_root)
+    _get(srv.base + "/api/graphs/P1.png")
+    _json(srv.base + "/api/graphs/P4.png")
+    _json(srv.base + "/api/graphs/P1.svg")
+    assert _snapshot(srv.export_root) == before
 
 
 # -- renderPerson() graph section (S02 T03) ---------------------------------
@@ -1855,3 +2033,133 @@ def test_shell_never_builds_html_from_data_after_t03():
     shell = review_explorer._SHELL_HTML
     for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
         assert needle not in shell, f"markup-building marker in shell: {needle!r}"
+
+
+# -- M008 T05: SVG inline, hover scope, person link target -----------------
+
+
+def test_shell_svg_entries_inline_through_domparser():
+    """M008 T05: a .svg graph entry is fetched as text through the served
+    graphs route and INLINED via DOMParser -- an SVG referenced via <img>
+    is a non-interactive image context, so the baked per-node <a> anchors
+    are live only inside the page's own DOM."""
+    shell = review_explorer._SHELL_HTML
+    assert "function inlineFamilySvg" in shell
+    inline_start = shell.index("function inlineFamilySvg")
+    inline_end = shell.index("function graphSection")
+    inline_fn = shell[inline_start:inline_end]
+    assert '"/api/graphs/"' in inline_fn, "the inline path must fetch via the graphs route"
+    assert "fetch(" in inline_fn
+    assert "resp.text()" in inline_fn
+    assert "new DOMParser()" in inline_fn
+    assert 'parseFromString(svgText, "image/svg+xml")' in inline_fn
+    assert 'querySelector("svg")' in inline_fn
+    assert "box.appendChild(svg)" in inline_fn
+
+
+def test_shell_png_entries_keep_the_img_path():
+    """The branch: .svg entries inline; every other entry (the pre-M008
+    P<n>.png stores -- and anything else the index could ever name) keeps
+    the unchanged <img class="family-graph"> image path."""
+    shell = review_explorer._SHELL_HTML
+    gs = shell[shell.index("function graphSection"):shell.index("function familySection")]
+    assert 'String(g.file).slice(-4) === ".svg"' in gs
+    assert "inlineFamilySvg(box, g.file)" in gs
+    assert 'createElement("img")' in gs
+    assert "img.className = \"family-graph\"" in gs
+    assert "img.onerror" in gs
+
+
+def test_shell_both_graph_shapes_degrade_to_the_same_note():
+    """A fetch/parse failure on the inline path degrades to the same honest
+    did-not-load note the <img> onerror path shows -- one shared
+    graphFailedNote, and a section already torn down by navigating to
+    another person paints nothing (the in-flight fetch must not resurrect
+    a detached box)."""
+    shell = review_explorer._SHELL_HTML
+    assert "function graphFailedNote" in shell
+    assert "did not load" in shell
+    inline_fn = shell[
+        shell.index("function inlineFamilySvg"):shell.index("function graphSection")
+    ]
+    # the inline catch degrades through the shared note ...
+    assert "graphFailedNote(fileName)" in inline_fn
+    # ... and only when the box is still the mounted one
+    assert "box.isConnected" in inline_fn
+    gs = shell[shell.index("function graphSection"):shell.index("function familySection")]
+    # ... and the img onerror path uses the same note
+    assert "graphFailedNote(g.file)" in gs
+
+
+def test_served_svg_hover_selectors_are_scoped_to_the_svg_root_class(graphs_server):
+    """Hover scope (M008 T05), pinned over the real served bytes: once the
+    shell inlines the SVG, its internal <style> becomes document-global
+    CSS -- every hover rule the served document carries must be scoped
+    under the SVG's own root class, so nothing else on the page can light
+    up.  The shell's inline path keeps that class (it only appends the
+    sizing class), which is what makes the scoping survive inlining."""
+    from odessa_tool.graph_export import _PERSON_SVG_ROOT_CLASS
+    srv = graphs_server
+    status, _, body = _get(srv.base + "/api/graphs/P1.svg")
+    assert status == 200
+    text = body.decode("utf-8")
+    # the root svg carries the hover-scoping class ...
+    assert re.search(rf'<svg [^>]*class="{_PERSON_SVG_ROOT_CLASS}"', text)
+    # ... our hover style is the root element's first child ...
+    root_end = text.index(">", text.index("<svg "))
+    style_open = text.index("<style", root_end)
+    style = text[style_open : text.index("</style>", style_open)]
+    rules = [
+        line.strip()
+        for line in style.splitlines()
+        if line.strip() and not line.strip().startswith("<")
+    ]
+    assert rules, "the served SVG must carry hover rules"
+    for rule in rules:
+        assert rule.startswith(f".{_PERSON_SVG_ROOT_CLASS} "), (
+            f"a hover rule is not scoped under .{_PERSON_SVG_ROOT_CLASS}: {rule!r}"
+        )
+    # ... and the shell keeps the root's own class intact when inlining.
+    shell = review_explorer._SHELL_HTML
+    inline_fn = shell[
+        shell.index("function inlineFamilySvg"):shell.index("function graphSection")
+    ]
+    assert 'svg.getAttribute("class")' in inline_fn
+    assert '" family-graph"' in inline_fn
+    assert f'"{_PERSON_SVG_ROOT_CLASS}"' not in inline_fn, (
+        "the shell must not restate or overwrite the SVG's own root class"
+    )
+
+
+def test_shell_person_url_param_matches_graph_export_template():
+    """Drift pin (M008 T05, the _GRAPH_NAME_RE precedent): the shell boot
+    must read the exact person query param graph_export bakes into every
+    SVG node href.  The explorer source pin forbids importing graph_export
+    in the explorer module, so the shell restates the param name and this
+    pin holds the restatement to the exporter's PERSON_PAGE_URL_TEMPLATE
+    -- a change on either side fails here and forces a sync."""
+    from odessa_tool.graph_export import PERSON_PAGE_URL_TEMPLATE
+    # The exporter's template is pinned to its exact shape first: any
+    # change there must fail this pin and force the shell to follow.
+    assert PERSON_PAGE_URL_TEMPLATE == "/?person={person_id}"
+    param = PERSON_PAGE_URL_TEMPLATE.split("?", 1)[1].split("=", 1)[0]
+    shell = review_explorer._SHELL_HTML
+    assert f'var PERSON_URL_PARAM = "{param}"' in shell
+    assert "new URLSearchParams(window.location.search)" in shell
+    assert ".get(PERSON_URL_PARAM)" in shell
+    # the boot actually opens the person through the existing showPerson
+    boot = shell.index("personFromLocation();")
+    assert "showPerson(bootId)" in shell[boot:boot + 400]
+
+
+def test_root_route_serves_the_shell_for_the_person_link_target(server):
+    """GET /?person=P1 -- the href every SVG node carries -- serves the
+    same shell bytes as GET /: the link target is a native page load of
+    the shell itself, so the boot's personFromLocation can open the
+    person (and the anchor works in a new tab for the same reason -- no
+    JS runs before the page loads)."""
+    status, headers, body = _get(server.base + "/?person=P1")
+    assert status == 200
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    _, _, plain = _get(server.base + "/")
+    assert body == plain == review_explorer._SHELL_HTML.encode("utf-8")

@@ -19,6 +19,7 @@ import shutil
 
 from odessa_tool import cli, crawl
 from odessa_tool.models import SearchHit
+from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE
 
 _FGS_URL = "https://example.invalid/fgs_doc.txt"
 _REG_URL = "https://example.invalid/reg_doc.txt"
@@ -229,15 +230,28 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
     _assert_facts_cite_held_text(index, documents_dir)
 
     # graphs store: index records graphs_dir and per-person graph entries;
-    # husband/wife/child have edges so they must have PNGs
+    # husband/wife/child have edges so they must have clickable SVGs
     assert index["graphs_dir"] == _GRAPHS_NAME
     for person in index["people"]:
         assert "graph" in person, f"person {person['id']} is missing a 'graph' key"
     linked_people = [p for p in index["people"] if p["graph"]["file"] is not None]
-    assert linked_people, "fixture family has relationships -- at least one PNG expected"
+    assert linked_people, "fixture family has relationships -- at least one SVG expected"
     for p in linked_people:
-        assert (graphs_dir / p["graph"]["file"]).exists(), (
-            f"PNG {p['graph']['file']!r} listed in index but not on disk"
+        graph_path = graphs_dir / p["graph"]["file"]
+        assert graph_path.is_file(), (
+            f"SVG {p['graph']['file']!r} listed in index but not on disk"
+        )
+        assert PERSON_GRAPH_FILENAME_RE.match(p["graph"]["file"]), (
+            f"graph filename {p['graph']['file']!r} does not match "
+            "PERSON_GRAPH_FILENAME_RE"
+        )
+        svg_bytes = graph_path.read_bytes()
+        assert svg_bytes.startswith(b"<?xml") and b"<svg" in svg_bytes, (
+            f"graph {p['graph']['file']!r} is not an SVG document"
+        )
+        assert b"<a xlink:href" in svg_bytes, (
+            f"graph {p['graph']['file']!r} carries no per-node hyperlink anchors "
+            "-- the clickable store contract broke at the CLI wiring"
         )
 
     # (e) fresh-checkout simulation: copy ONLY the review artifacts to a

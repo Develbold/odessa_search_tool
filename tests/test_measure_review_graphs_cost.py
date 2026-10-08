@@ -1,5 +1,5 @@
-"""Tests for scripts/measure_review_graphs_cost.py (M007/S01 per-person
-family PNGs; measured graphs-step cost and the skip-toggle decision).
+"""Tests for scripts/measure_review_graphs_cost.py (M008/S01 per-person
+family SVGs; measured graphs-step cost and the skip-toggle decision).
 
 Uses the importlib.util pattern from tests/test_measure_review_export_cost.py
 (which follows tests/test_measure_evidence_cost.py) to load the script
@@ -37,7 +37,7 @@ def test_script_is_importable_and_exposes_main():
 
 def test_smoke_run_prints_measurements(capsys):
     """main(["--people", "14"]) runs fast and prints a table row with present/absent
-    counts, per-PNG mean/max ms, total wall time, and disk bytes."""
+    counts, per-SVG mean/max ms, total wall time, and disk bytes."""
     mod = _load_script()
     mod.main(["--people", "14"])
     out = capsys.readouterr().out
@@ -47,13 +47,14 @@ def test_smoke_run_prints_measurements(capsys):
     assert "total s" in out, f"table header not found in output:\n{out}"
     assert "disk bytes" in out, f"table header not found in output:\n{out}"
 
-    # The matplotlib-fallback label must appear (it is always measured).
-    assert "matplotlib-fallback" in out, (
-        f"matplotlib-fallback renderer path not found in output:\n{out}"
+    # The matplotlib-SVG label must appear (it is the only per-person
+    # renderer path since M008 T02/T03 retired the Graphviz chain).
+    assert "matplotlib (SVG" in out, (
+        f"matplotlib (SVG) renderer path not found in output:\n{out}"
     )
 
     # At least one data row with numeric columns must appear.
-    row_pat = re.compile(r"matplotlib-fallback.*?\d+\.\d")
+    row_pat = re.compile(r"matplotlib \(SVG.*?\d+\.\d")
     assert row_pat.search(out), f"no numeric measurement row found in output:\n{out}"
 
 
@@ -65,7 +66,14 @@ def test_two_runs_are_identical(capsys):
 
     def _strip_timings(text: str) -> str:
         # Remove floating-point numbers (ms/s timing columns vary between runs).
-        return re.sub(r"\d+\.\d+", "X.X", text)
+        text = re.sub(r"\d+\.\d+", "X.X", text)
+        # A timing value's printed width varies with its magnitude (a cold
+        # first-run mean of 115.6 ms renders one column-pad narrower than a
+        # warm 87.0 ms), so the stripped comparison must also collapse the
+        # whitespace runs the value's padding controls -- otherwise two runs
+        # differ whenever a timing value crosses a digit boundary, which is
+        # exactly the cold-process warmup the first run pays.
+        return re.sub(r"[ \t]+", " ", text)
 
     mod.main(["--people", "14"])
     out1 = _strip_timings(capsys.readouterr().out)
@@ -92,13 +100,13 @@ def test_absent_entries_present(capsys):
     mod = _load_script()
     mod.main(["--people", "21"])
     out = capsys.readouterr().out
-    # Find the data row: a line starting with "matplotlib-fallback (forced" in the table.
-    row_match = re.search(r"^(matplotlib-fallback \(forced[^\n]+)$", out, re.MULTILINE)
-    assert row_match, f"no matplotlib-fallback (forced...) data row found in output:\n{out}"
+    # Find the data row: a line starting with "matplotlib (SVG" in the table.
+    row_match = re.search(r"^(matplotlib \(SVG[^\n]+)$", out, re.MULTILINE)
+    assert row_match, f"no matplotlib (SVG...) data row found in output:\n{out}"
     row = row_match.group(1)
     # Extract the two leading integers (present, absent) from the data columns.
-    # The label ends with "suppressed)"; after that come the numeric columns.
-    after_label = re.sub(r"^matplotlib-fallback \(forced[^)]+\)", "", row).strip()
+    # The label ends with ")"; after that come the numeric columns.
+    after_label = re.sub(r"^matplotlib \(SVG[^)]*\)", "", row).strip()
     nums = re.findall(r"[\d,]+", after_label)
     nums_int = [int(n.replace(",", "")) for n in nums]
     assert len(nums_int) >= 2, (

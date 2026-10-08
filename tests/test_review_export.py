@@ -1,8 +1,8 @@
 """Tests for the review export (R036): index content and provenance
 honesty, the documents store (document/snippet/absent kinds, sha1 keys,
-byte-exact round-trip), truncation honesty, determinism, the fact-id
-contract, and the self-containment pin (no .odessa_cache anywhere in the
-serialized index).
+byte-exact round-trip, always-full whole-document storage), determinism,
+the fact-id contract, and the self-containment pin (no .odessa_cache
+anywhere in the serialized index).
 
 Graphs are hand-built through the real PersonGraph API
 (get_or_create_person + merge_person_attrs with fact_sources +
@@ -15,7 +15,6 @@ import hashlib
 import json
 from pathlib import Path
 
-from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
@@ -319,7 +318,7 @@ def test_document_store_kinds_and_files(tmp_path: Path):
     assert summary["documents"] == 3  # family + register + snippet files written
     assert summary["snippet"] == 1
     assert summary["absent"] == 1
-    assert summary["truncated"] == 0
+    assert "truncated" not in summary  # the writer-side count died with the mechanism
 
     # Every non-absent entry's file exists and sha1-names match its URL.
     for entry in index["documents"]:
@@ -347,33 +346,31 @@ def test_fetched_text_wins_over_snippet_for_same_url(tmp_path: Path):
     assert summary["snippet"] == 0 and summary["documents"] == 1
 
 
-def test_truncation_is_honest_in_file_and_index(tmp_path: Path):
-    text = "row: Wilhelm Gruneberg b. 1891\n" * 20
+def test_whole_documents_are_stored_always_full_in_file_and_index(tmp_path: Path):
+    """The write-side truncation mechanism is gone (M008/S02): a
+    register-sized (600k+ char) document is stored whole -- the index
+    entry AND the store file both carry truncated: false with
+    stored_chars == full_chars == len(text), and the stored text is
+    byte-equal to the input, so every cited snippet is verbatim-matchable
+    in it. This folds in the old zero-cap test: there is no cap left to
+    pass."""
+    text = "row: Wilhelm Gruneberg b. 1891 Sarata\n" * 16_000  # 608,000 chars
+    assert len(text) > 600_000
     summary, index_path, documents_dir = _export(
-        _tiny_graph(), tmp_path,
-        document_texts={URL_FAMILY: text}, max_document_chars=40,
+        _tiny_graph(), tmp_path, document_texts={URL_FAMILY: text},
     )
     index = _read_index(index_path)
-    entry = _document_payload(documents_dir, index["documents"][0]["document"])
-    assert entry["truncated"] is True
-    assert entry["stored_chars"] == 40
-    assert entry["full_chars"] == len(text)
-    assert entry["text"] == text[:40]  # stored text is the prefix
     index_entry = index["documents"][0]
-    assert index_entry["truncated"] is True
-    assert index_entry["stored_chars"] == 40 and index_entry["full_chars"] == len(text)
-    assert summary["truncated"] == 1 and summary["documents"] == 1
-
-
-def test_zero_cap_stores_whole_documents(tmp_path: Path):
-    text = "row: Wilhelm Gruneberg b. 1891\n" * 20
-    _, index_path, documents_dir = _export(
-        _tiny_graph(), tmp_path, document_texts={URL_FAMILY: text}, max_document_chars=0,
-    )
-    index = _read_index(index_path)
-    assert index["documents"][0]["truncated"] is False
-    assert index["documents"][0]["stored_chars"] == len(text)
-    assert _document_payload(documents_dir, index["documents"][0]["document"])["text"] == text
+    assert index_entry["truncated"] is False
+    assert index_entry["stored_chars"] == len(text)
+    assert index_entry["full_chars"] == len(text)
+    payload = _document_payload(documents_dir, index_entry["document"])
+    assert payload["truncated"] is False
+    assert payload["stored_chars"] == len(text)
+    assert payload["full_chars"] == len(text)
+    assert payload["text"] == text  # the whole response, byte-equal
+    assert summary["documents"] == 1
+    assert "truncated" not in summary
 
 
 def _tiny_graph() -> PersonGraph:
@@ -386,12 +383,13 @@ def _tiny_graph() -> PersonGraph:
 
 
 def test_default_config_stores_evidence_past_old_200k_boundary(tmp_path: Path):
-    """The default export must not truncate documents at all (cap is 0),
-    so evidence text that sits past 200k characters is findable in the
-    stored text -- the fix for the section-16 highlighting bug."""
-    from odessa_tool.review_export import DEFAULT_MAX_DOCUMENT_CHARS
+    """The export has no truncation budget at all anymore (the mechanism
+    is gone), so evidence text that sits deep in a register-sized
+    (600k+ char) document is stored whole and findable in the stored
+    text -- the roadmap-demo shape, the durable fix for the section-16
+    highlighting bug."""
     evidence_snippet = "b. 1891 in Sarata"
-    prefix = "x" * 250_000
+    prefix = "x" * 650_000
     text = prefix + evidence_snippet + "\ntrailing text\n"
     g = PersonGraph()
     p = g.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0)
@@ -402,15 +400,13 @@ def test_default_config_stores_evidence_past_old_200k_boundary(tmp_path: Path):
     summary, index_path, documents_dir = _export(
         g, tmp_path, document_texts={URL_FAMILY: text},
     )
-    assert DEFAULT_MAX_DOCUMENT_CHARS == 0, (
-        "DEFAULT_MAX_DOCUMENT_CHARS must be 0 (no truncation) so evidence "
-        "past 200k chars is always stored and highlightable"
-    )
     index = _read_index(index_path)
     doc_entry = index["documents"][0]
     assert doc_entry["truncated"] is False
+    assert doc_entry["stored_chars"] == doc_entry["full_chars"] == len(text)
     stored = _document_payload(documents_dir, doc_entry["document"])
     assert evidence_snippet in stored["text"]
+    assert stored["text"] == text  # the whole document, deep evidence and all
 
 
 def test_every_cited_url_resolves_inside_the_index(tmp_path: Path):
@@ -464,8 +460,13 @@ def test_export_is_byte_deterministic(tmp_path: Path):
     assert sorted(p.name for p in (one / "docs").iterdir()) == sorted(p.name for p in (two / "docs").iterdir())
     for name in (p.name for p in (one / "docs").iterdir()):
         assert (one / "docs" / name).read_bytes() == (two / "docs" / name).read_bytes()
-    # Graphs dir: identical filename sets (PNG bytes are renderer-version-specific, not a contract).
+    # Graphs dir: identical filename sets AND identical bytes -- the SVG
+    # renderer is byte-deterministic (no date, no uuid salt, fixed creator;
+    # pinned in tests/test_person_graph_render.py), so the whole graphs
+    # store is byte-reproducible, not just its filename set.
     assert sorted(p.name for p in (one / "graphs").iterdir()) == sorted(p.name for p in (two / "graphs").iterdir())
+    for name in (p.name for p in (one / "graphs").iterdir()):
+        assert (one / "graphs" / name).read_bytes() == (two / "graphs" / name).read_bytes()
 
 
 def test_fact_ids_unique_across_people_relationships_and_marriages(tmp_path: Path):
@@ -488,7 +489,7 @@ def test_empty_graph_and_empty_text_stores_produce_a_valid_index(tmp_path: Path)
     assert index["marriages"] == []
     assert index["documents"] == []
     assert summary == {
-        "documents": 0, "truncated": 0, "snippet": 0, "absent": 0,
+        "documents": 0, "snippet": 0, "absent": 0,
         "people": 0, "relationships": 0, "marriages": 0,
         "graphs": {"present": 0, "absent": 0},
     }
@@ -521,11 +522,6 @@ def test_unwritable_output_dir_raises_loudly(tmp_path: Path):
             linked_ids=None,
         )
 
-
-def test_config_default_matches_the_exporter_default():
-    from odessa_tool.review_export import DEFAULT_MAX_DOCUMENT_CHARS
-
-    assert CrawlConfig.review_document_max_chars == DEFAULT_MAX_DOCUMENT_CHARS
 
 def test_person_notes_export_as_reviewable_warnings_with_stable_ids(tmp_path: Path):
     """The INV-03 notes (the crawler's withheld/flagged judgments, the
@@ -570,8 +566,8 @@ def test_person_notes_export_as_reviewable_warnings_with_stable_ids(tmp_path: Pa
 # ---------------------------------------------------------------------------
 
 
-def test_family_person_gets_png_and_index_entry(tmp_path: Path):
-    """(a) A person with family edges gets a PNG file in the graphs dir and
+def test_family_person_gets_svg_and_index_entry(tmp_path: Path):
+    """(a) A person with family edges gets an SVG file in the graphs dir and
     an index graph entry naming the file."""
     summary, index_path, _ = _export(
         _build_graph(), tmp_path,
@@ -580,13 +576,14 @@ def test_family_person_gets_png_and_index_entry(tmp_path: Path):
     index = _read_index(index_path)
     graphs_dir = tmp_path / "subject_review_graphs"
 
-    # Wilhelm (P1) has relationships -> must have a PNG
+    # Wilhelm (P1) has relationships -> must have an SVG
     wilhelm = _person(index, "P1")
     assert "graph" in wilhelm
     assert wilhelm["graph"]["reason"] is None
-    assert wilhelm["graph"]["file"] == "P1.png"
-    assert (graphs_dir / "P1.png").read_bytes()[:4] == b"\x89PNG", (
-        "P1.png must be a real PNG (magic bytes check)"
+    assert wilhelm["graph"]["file"] == "P1.svg"
+    svg_bytes = (graphs_dir / "P1.svg").read_bytes()
+    assert svg_bytes.startswith(b"<?xml") and b"<svg" in svg_bytes, (
+        "P1.svg must be a real SVG document (xml prolog + root element check)"
     )
     assert PERSON_GRAPH_FILENAME_RE.match(wilhelm["graph"]["file"])
 
@@ -608,7 +605,7 @@ def test_unlinked_person_gets_no_file_and_no_family_edges_reason(tmp_path: Path)
     assert "graph" in elisabeth
     assert elisabeth["graph"]["file"] is None
     assert elisabeth["graph"]["reason"] == "no-family-edges"
-    assert not (graphs_dir / "P4.png").exists()
+    assert not (graphs_dir / "P4.svg").exists()
 
 
 def test_render_failure_degrades_to_absent_and_never_aborts(tmp_path: Path):
@@ -618,21 +615,21 @@ def test_render_failure_degrades_to_absent_and_never_aborts(tmp_path: Path):
 
     call_count = {"n": 0}
 
-    def fake_render(graph, person_id, png_path, logger):
+    def fake_render(graph, person_id, svg_path, logger):
         call_count["n"] += 1
         if person_id == "P1":
             return False  # force failure for Wilhelm
         return True
 
-    original = re_mod.render_person_png
-    re_mod.render_person_png = fake_render
+    original = re_mod.render_person_svg
+    re_mod.render_person_svg = fake_render
     try:
         summary, index_path, _ = _export(
             _build_graph(), tmp_path,
             document_texts={URL_FAMILY: FAMILY_TEXT},
         )
     finally:
-        re_mod.render_person_png = original
+        re_mod.render_person_svg = original
 
     index = _read_index(index_path)
     graphs_dir = tmp_path / "subject_review_graphs"
@@ -641,11 +638,11 @@ def test_render_failure_degrades_to_absent_and_never_aborts(tmp_path: Path):
     wilhelm = _person(index, "P1")
     assert wilhelm["graph"]["file"] is None
     assert wilhelm["graph"]["reason"] == "render-failed"
-    assert not (graphs_dir / "P1.png").exists()
+    assert not (graphs_dir / "P1.svg").exists()
 
     # Other linked persons (P2, P3) succeed
     anna = _person(index, "P2")
-    assert anna["graph"]["file"] == "P2.png"
+    assert anna["graph"]["file"] == "P2.svg"
     assert anna["graph"]["reason"] is None
 
     # Export completed and summary is present

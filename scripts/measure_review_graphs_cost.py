@@ -1,5 +1,5 @@
-"""Measure the per-person PNG rendering cost for the review graphs store
-(M007/S01 per-person family PNGs; the graphs step of export_review).
+"""Measure the per-person SVG rendering cost for the review graphs store
+(M008/S01 per-person family SVGs; the graphs step of export_review).
 
 This script is OFFLINE and CACHE-FREE by construction: it never touches
 .odessa_cache, never constructs an HTTP session, and never opens a
@@ -10,21 +10,24 @@ Given####/Surname#### couples across 2-3 generations with 1-3 children
 each (so most of the ~200 people have one-hop family edges), plus a few
 isolated people to exercise honest absent entries -- runs the REAL
 export_review with a review_graphs_dir into a temporary directory, and
-records: per-PNG mean/max wall ms, total graphs-step wall time, total
-PNG disk bytes, and present/absent counts from the returned summary.
+records: per-SVG mean/max wall ms, total graphs-step wall time, total
+SVG disk bytes, and present/absent counts from the returned summary.
 
-ALWAYS measures the forced-matplotlib path (shutil.which returns None
-for "dot" around the measured call) and additionally records the natural
-chain's numbers when a dot binary is installed.  Nothing is written
-outside a temp dir.
+The renderer is matplotlib ONLY -- the single per-person path since
+M008 T02/T03 retired the Graphviz-first chain from the per-person store
+(the dot subprocess cannot bake per-node hyperlinks), so there is no
+forced-matplotlib/natural-chain pair to measure anymore.  Nothing is
+written outside a temp dir.
 
-Measured numbers (2026-10-06, --people 200, matplotlib-fallback path,
-no dot binary present; see docs/open_tasks.md section 24):
+Measured numbers (2026-10-08, --people 200, matplotlib SVG path;
+see docs/open_tasks.md section 24):
 
     people  present  absent  mean ms  max ms  total s  disk bytes
-    199       189      10     47.5 ms  343.5 ms  8.99 s  7,854,254 bytes
+    199       189      10     74.4 ms  294.8 ms  14.08 s  1,885,107 bytes
 
-    Decision: total wall time 8.99 s << 30 s threshold -> no skip toggle needed.
+    Decision: total wall time 14.08 s << 30 s threshold -> no skip toggle needed
+    (the PNG-era measurement was 8.99 s; the clickable SVG costs ~5 s more
+    at the same scale, still far under the toggle threshold).
 
 Usage:
   python scripts/measure_review_graphs_cost.py
@@ -34,7 +37,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import shutil
 import statistics
 import sys
 import tempfile
@@ -152,34 +154,21 @@ def _build_family_graph(n_people: int) -> PersonGraph:
 def _measure_graphs(
     graph: PersonGraph,
     document_texts: dict[str, str],
-    force_matplotlib: bool,
 ) -> dict:
-    """Run export_review with a review_graphs_dir; wrap render_person_png
+    """Run export_review with a review_graphs_dir; wrap render_person_svg
     with a call-through timing proxy; return measured stats."""
     import odessa_tool.review_export as _rev_mod
-    import odessa_tool.graph_export as _gexp_mod
 
-    png_times_ms: list[float] = []
-    real_render = _rev_mod.render_person_png
+    svg_times_ms: list[float] = []
+    real_render = _rev_mod.render_person_svg
 
-    def _timed_render(g, person_id, png_path, logger):
+    def _timed_render(g, person_id, svg_path, logger):
         t0 = time.monotonic()
-        ok = real_render(g, person_id, png_path, logger)
-        png_times_ms.append((time.monotonic() - t0) * 1000.0)
+        ok = real_render(g, person_id, svg_path, logger)
+        svg_times_ms.append((time.monotonic() - t0) * 1000.0)
         return ok
 
-    _rev_mod.render_person_png = _timed_render
-
-    real_which = shutil.which
-
-    def _which_no_dot(name, *args, **kwargs):
-        if name == "dot":
-            return None
-        return real_which(name, *args, **kwargs)
-
-    if force_matplotlib:
-        _gexp_mod_real_which = _gexp_mod.shutil.which
-        _gexp_mod.shutil.which = _which_no_dot
+    _rev_mod.render_person_svg = _timed_render
 
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -197,7 +186,6 @@ def _measure_graphs(
                 documents_dir,
                 subject_given="Synth",
                 subject_surname="Subject",
-                max_document_chars=0,
                 review_graphs_dir=graphs_dir,
                 linked_ids=None,
             )
@@ -209,14 +197,12 @@ def _measure_graphs(
                 else 0
             )
     finally:
-        _rev_mod.render_person_png = real_render
-        if force_matplotlib:
-            _gexp_mod.shutil.which = _gexp_mod_real_which
+        _rev_mod.render_person_svg = real_render
 
     return {
         "present": counts["graphs"]["present"],
         "absent": counts["graphs"]["absent"],
-        "png_times_ms": png_times_ms,
+        "svg_times_ms": svg_times_ms,
         "total_graphs_ms": t_graphs_total,
         "disk_bytes": disk_bytes,
     }
@@ -229,8 +215,8 @@ def _fmt(n: int) -> str:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Measure per-person PNG rendering cost for the review graphs store "
-            "(M007/S01).  Offline, cache-free, synthetic data, temp dir only."
+            "Measure per-person SVG rendering cost for the review graphs store "
+            "(M008/S01).  Offline, cache-free, synthetic data, temp dir only."
         ),
     )
     parser.add_argument(
@@ -260,13 +246,8 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"Synthetic graph: {_fmt(actual_people)} people")
 
-    dot_binary = shutil.which("dot")
-    renderer_paths = [("matplotlib-fallback (forced; dot suppressed)", True)]
-    if dot_binary:
-        renderer_paths.append((f"natural-chain (dot={dot_binary})", False))
-    else:
-        print("  Note: dot binary not found -- only the matplotlib-fallback path is measured.")
-
+    print("  Renderer: matplotlib (SVG) -- the only per-person path since M008 T02/T03;")
+    print("  the Graphviz-first chain retired from the per-person store.")
     print()
 
     header = (
@@ -276,21 +257,21 @@ def main(argv: list[str] | None = None) -> None:
     print(header)
     print("-" * len(header))
 
-    for label, force_mpl in renderer_paths:
-        stats = _measure_graphs(graph, document_texts, force_matplotlib=force_mpl)
-        times = stats["png_times_ms"]
-        mean_ms = statistics.mean(times) if times else 0.0
-        max_ms = max(times) if times else 0.0
-        total_s = stats["total_graphs_ms"] / 1000.0
-        print(
-            f"{label:<45}  "
-            f"{_fmt(stats['present']):>9}  "
-            f"{_fmt(stats['absent']):>7}  "
-            f"{mean_ms:>8.1f}  "
-            f"{max_ms:>8.1f}  "
-            f"{total_s:>8.2f}  "
-            f"{_fmt(stats['disk_bytes']):>12}"
-        )
+    label = "matplotlib (SVG; the only per-person path)"
+    stats = _measure_graphs(graph, document_texts)
+    times = stats["svg_times_ms"]
+    mean_ms = statistics.mean(times) if times else 0.0
+    max_ms = max(times) if times else 0.0
+    total_s = stats["total_graphs_ms"] / 1000.0
+    print(
+        f"{label:<45}  "
+        f"{_fmt(stats['present']):>9}  "
+        f"{_fmt(stats['absent']):>7}  "
+        f"{mean_ms:>8.1f}  "
+        f"{max_ms:>8.1f}  "
+        f"{total_s:>8.2f}  "
+        f"{_fmt(stats['disk_bytes']):>12}"
+    )
 
     print()
     print(
@@ -298,7 +279,7 @@ def main(argv: list[str] | None = None) -> None:
         f"live crawl's own runtime; a cache replay pays it once per export)."
     )
     print(
-        "Decision rule: if total wall time (matplotlib-fallback path, ~200 people) "
+        "Decision rule: if total wall time (matplotlib SVG path, ~200 people) "
         "<= 30 s -> no toggle needed (record revisit threshold); "
         "> 30 s -> implement skip toggle."
     )
@@ -315,7 +296,7 @@ def main(argv: list[str] | None = None) -> None:
         "  Exact command shape:\n"
         "    python scripts/reexport_cache_only.py --given <G> --surname <S> \\\n"
         "      --contact <contact> --max-tree-search-depth 2 --max-generations 5 \\\n"
-        "      --max-requests 5000 --review-max-document-chars 0 \\\n"
+        "      --max-requests 5000 \\\n"
         "      --output-dir odessa_results --cache-dir .odessa_cache\n"
         "  Then measure the graphs-step time from the run's log or by re-running\n"
         "  the export with --formats review after the cache replay."

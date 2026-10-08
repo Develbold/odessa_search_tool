@@ -106,7 +106,6 @@ Key options:
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
 | `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
-| `--review-max-document-chars` | Per-document truncation budget, in characters, for the review documents store (default 200000, chosen by measurement). `0` stores whole documents. See [The review export](#the-review-export) |
 | `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
 | `--cache-dir` | On-disk HTTP response cache directory (default `.odessa_cache`), shared across runs/output dirs |
 | `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it. Also makes the `--max-requests` overshoot worse (see above) |
@@ -142,14 +141,20 @@ writes a self-contained review session into `--output-dir`:
   the engine actually processed (`kind: "snippet"`); and a cited URL
   whose text was never held gets only an index entry (`kind: "absent"`,
   no file) -- the gap is visible, nothing is invented.
-- `<base>_review_graphs/` -- one PNG per person whose immediate-family
-  graph could be rendered at export time, named `P<n>.png`. The review
-  explorer serves these inline, automatically, above the family tables
-  when you open a person (see the "Open a person" bullet below). A
-  person with no graph (no recorded family edges, or a render failure
-  during export) shows an honest note with the reason instead of a
-  broken image. An export written before this store existed still serves
-  normally -- the explorer shows the honest note for every person.
+- `<base>_review_graphs/` -- one SVG per person whose immediate-family
+  graph could be rendered at export time, named `P<n>.svg`. Each SVG
+  arranges the family by generation -- parents on the top row, the
+  person centered with siblings to the left and right, the spouse
+  heading the children's row below -- and every node (person) in it is
+  a live link to that person's page, so you can walk the family by
+  clicking (see the "Open a person" bullet below). The review explorer
+  serves these inline, automatically, above the family tables when you
+  open a person. A person with no graph (no recorded family edges, or a
+  render failure during export) shows an honest note with the reason
+  instead of a broken image. An export written before this store existed
+  still serves normally -- the explorer shows the honest note for every
+  person; an export written by an earlier version of this store (static
+  `P<n>.png` images, no links) also keeps serving as-is.
 
 The store is deliberately independent of the `.odessa_cache` response
 format: reading a review session needs no cache access and no network. A
@@ -157,11 +162,13 @@ fresh copy of `odessa_results/` **is** a complete review session -- every
 extracted fact, the exact text it was extracted from, and the URL it came
 from.
 
-Each stored document is truncated at `--review-max-document-chars`
-(default 200000 characters; `0` stores whole documents). Truncation is
-honest, never silent: the document file and its index entry carry
-`truncated: true`, `stored_chars`, and the true `full_chars`, so you can
-always see how much of the original document you are looking at.
+Every stored document is the complete response text -- nothing is
+trimmed, so every cited evidence snippet can be matched verbatim
+against the stored text. The document file and its index entry carry
+`truncated: false`, `stored_chars`, and `full_chars` (always equal).
+Pre-M008 capped exports keep serving through the same explorer, which
+shows their honest `truncated: true` notices and the real size of the
+gap.
 
 To skip the review export, pass `--formats gedcom graphml csv` (or
 replace `review` with any other format list).
@@ -170,7 +177,7 @@ replace `review` with any other format list).
 dates, and places of real people. `odessa_results/` is gitignored and
 must never be committed to git. The tool itself logs only URLs and
 counts, never row text; the committed measurement script
-(`scripts/measure_review_export_cost.py`) uses synthetic data only.
+(`scripts/measure_review_graphs_cost.py`) uses synthetic data only.
 
 ### The review explorer
 
@@ -198,12 +205,21 @@ the export:
   written without `gedcom` among the formats wrote no linked GEDCOM, so
   its list serves unmarked.
 - **Open a person** to see the person's immediate-family graph inline,
-  automatically, above the family tables -- a PNG rendered into
-  `<base>_review_graphs/` at export time (see the store list above).
-  A person with no graph shows an honest note with the reason (no
-  family edges / render failed / this export has no graphs store),
-  never a broken image; an export written before the graphs store still
-  serves. Below the graph: every derived vital fact, relationship
+  automatically, above the family tables -- an SVG rendered into
+  `<base>_review_graphs/` at export time (see the store list above) and
+  inlined into the page so it is clickable. The arrangement is
+  generational: parents on the top row, the person alone centered with
+  siblings to the left and right, the spouse heading the children's row
+  below. Every node in it is a live link to that person's own page --
+  click a parent, sibling, spouse or child to walk the family (each
+  opened page carries its own one-hop graph); the links are plain
+  anchors, so they also work in new tabs, and hovering a node highlights
+  it (plain CSS, no script). A person with no graph shows an honest
+  note with the reason (no family edges / render failed / this export
+  has no graphs store), never a broken image; an export written before
+  the graphs store still serves, and an export written by the earlier
+  PNG version of it keeps serving its static `P<n>.png` images as-is.
+  Below the graph: every derived vital fact, relationship
   (parents, spouses, children, siblings) and marriage, each with the
   evidence snippet it was extracted from, its stable fact id, and a
   link to the exact stored response text it was derived from.
@@ -438,10 +454,11 @@ unreadable document can change a judgment anywhere in the graph -- so
 a single truncated or unreadable store file withholds every lift claim
 as unreplayable ("stored text truncated") while a reproduced
 still_rejected still reports.  (Marriage refusals and lifespan flags
-cite no url, so only the whole-store gate applies to them.)  The
-standing mitigation for reviewed sessions whose documents exceed the
-default cap is re-exporting with `--review-max-document-chars 1500000`
-(see the truncation finding in `docs/open_tasks.md`).
+cite no url, so only the whole-store gate applies to them.)  A capped
+store is fixed by re-exporting with the current tool -- new exports
+always store whole documents, so this gate cannot fire on one of them;
+old capped exports keep their honest handling (see the truncation
+finding in `docs/open_tasks.md`).
 
 Some judgment shapes are answered conservatively rather than on a guess.
 The "Identity kept distinct" split note now answers a replay question:
@@ -1068,22 +1085,6 @@ The measured numbers for the ~46k corpus live in `docs/open_tasks.md`
 section 4; once a real warm-cache run is available, update that section
 with the actual export delta.
 
-To measure the per-document truncation budget of the review documents
-store the same way (offline, synthetic documents only, temp dir only,
-runs the real export at each candidate cap):
-
-```bash
-python scripts/measure_review_export_cost.py          # default 60 documents
-python scripts/measure_review_export_cost.py --documents 8   # quick smoke-check
-```
-
-This prints the documents-store size, truncated-document count, and
-percent of corpus characters retained at each candidate cap, plus the
-recommendation the default `--review-max-document-chars` was chosen from.
-The measured numbers live in `docs/open_tasks.md` section 15; the
-real-corpus re-measure (where the real `.odessa_cache` exists) is an
-operator step recorded there.
-
 ## Package layout
 
 ```
@@ -1104,7 +1105,7 @@ odessa_tool/
   models.py          SearchHit, Person, Relationship, Evidence, FamilyGroup, ...
   graph.py           PersonGraph (networkx-backed): identity merge, structural-integrity checks, family-group derivation
   gedcom_export.py   hand-rolled GEDCOM 5.5.1 writer
-  graph_export.py    GraphML / DOT / PNG export
+  graph_export.py    GraphML / DOT / PNG export; per-person SVG review graphs
   csv_export.py      flat people/relationships CSV export
   search_order.py    tiered search queue: pop-time lineage classification,
                       direct-first / bfs strategies

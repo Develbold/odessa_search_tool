@@ -115,15 +115,6 @@ class CrawlConfig:
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
     export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml", "csv"])
 
-    # Review export (R036): per-document truncation budget, in characters,
-    # for the review documents store (<base>_review_documents/). Committed
-    # 0 stores whole documents without truncation. Blind-prefix truncation
-    # hides cited evidence past the boundary (docs/open_tasks.md §16),
-    # breaking snippet highlighting in the explorer; the operator can
-    # still pass a nonzero cap via --review-max-document-chars when disk
-    # space matters more than reviewability.
-    review_document_max_chars: int = 0
-
     @property
     def user_agent(self) -> str:
         contact = self.contact or "no contact info provided"

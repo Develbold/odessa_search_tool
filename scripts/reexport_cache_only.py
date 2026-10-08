@@ -29,7 +29,7 @@ the run's own log.
 Usage:
   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
       --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
-      --max-requests 5000 --review-max-document-chars 0 \
+      --max-requests 5000 \
       --output-dir odessa_results --cache-dir .odessa_cache
 
 INV-05: this script is name-free -- the subject and contact arrive only as
@@ -161,9 +161,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-requests", type=int, default=5000,
                         help="The budget guard the replay runs under; a fully "
                              "cached replay never spends a slot (hits are free)")
-    parser.add_argument("--review-max-document-chars", type=int, default=0,
-                        help="0 stores whole documents -- the replay-measurement "
-                             "shape the whole-store readability gate requires")
     parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
                         help="abort: fail loudly on the first cache miss; "
                              "empty404: complete the run degraded (report misses)")
@@ -175,7 +172,6 @@ def main(argv: list[str] | None = None) -> int:
         "--max-tree-search-depth", str(args.max_tree_search_depth),
         "--max-generations", str(args.max_generations),
         "--max-requests", str(args.max_requests),
-        "--review-max-document-chars", str(args.review_max_document_chars),
         "--delay", "0",  # cache reads: pacing is meaningless, no live request either way
         "--output-dir", args.output_dir,
         "--cache-dir", args.cache_dir,

@@ -94,11 +94,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "self-contained review session -- it is a default member; pass "
              "--formats explicitly without it to skip",
     )
-    parser.add_argument(
-        "--review-max-document-chars", type=int, default=200_000,
-        help="Per-document truncation budget for the review documents store (default 200000); "
-             "0 stores whole documents. Truncation is always visible in the export",
-    )
     subparsers = parser.add_subparsers(dest="command")
     cache_cli.register(subparsers)
     review_explorer.register(subparsers)
@@ -162,7 +157,6 @@ def main(argv: list[str] | None = None) -> int:
         cache_dir=args.cache_dir,
         use_cache=not args.no_cache,
         refresh_cache=args.refresh_cache,
-        review_document_max_chars=args.review_max_document_chars,
     )
 
     logger = setup_logging(config.output_dir)
@@ -251,15 +245,14 @@ def main(argv: list[str] | None = None) -> int:
         counts = export_review(
             graph, document_texts, snippet_texts, review_index_path, review_documents_dir,
             subject_given=config.given_name, subject_surname=config.surname,
-            max_document_chars=config.review_document_max_chars,
             review_graphs_dir=review_graphs_dir,
             logger=logger,
             linked_ids=linked_ids,
         )
         logger.info("Wrote review index: %s", review_index_path)
         logger.info(
-            "Wrote review documents store: %s (%d stored, %d truncated, %d snippet, %d absent)",
-            review_documents_dir, counts["documents"], counts["truncated"],
+            "Wrote review documents store: %s (%d stored, %d snippet, %d absent)",
+            review_documents_dir, counts["documents"],
             counts["snippet"], counts["absent"],
         )
         logger.info(

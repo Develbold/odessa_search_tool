@@ -652,6 +652,28 @@ record the new table in this section). INV-05 applies as everywhere:
 the committed script uses synthetic data only, and real review exports
 live only under the gitignored `odessa_results/`.
 
+**Closed by removal (2026-10-08, M008/S02): the truncation mechanism is
+gone entirely.**  `--review-max-document-chars`,
+`CrawlConfig.review_document_max_chars`,
+`DEFAULT_MAX_DOCUMENT_CHARS`, and `export_review`'s
+`max_document_chars` parameter are all deleted, together with
+`scripts/measure_review_export_cost.py` and its sync-pin test
+(`tests/test_measure_review_export_cost.py`).  The per-cap table above
+and the re-measure/tune-the-default operator step are obsolete as
+written -- there is nothing left to tune: the store always holds the
+full response, every new entry carries `truncated: false` with
+`stored_chars == full_chars`, and every cited snippet is
+verbatim-matchable in the stored text.  The description and table
+above stay as history of the mechanism this section measured.  The
+real-corpus store-size observation remains an operator step owed at
+the main checkout (the section-8 precedent: this worktree cannot reach
+the gitignored `.odessa_cache`), never fabricated here:
+
+- *(operator step, owner: Hans, main checkout)*  On the next fresh
+  export from the warm cache, record the real
+  `<base>_review_documents/` size here (always-full storage; no cap
+  exists to tune).
+
 ## 16. Review store truncation vs cited snippets: close before the next milestone (R036/D-22 follow-up, M003 live UAT)
 
 **Found during the first live-reviewed export (M003 milestone UAT,
@@ -723,6 +745,23 @@ modern storage and gitignored output. Operators who need the smaller
 store can still pass `--review-max-document-chars <cap>`. A regression
 test pins the default at 0 and verifies evidence past 200k is stored
 and findable.
+
+**Finally closed (2026-10-08, M008/S02): full removal, not windowed
+storage.**  The root-fix candidate above landed as deletion instead:
+the entire write-side truncation mechanism is gone (section 15's
+closure block), so new exports always store whole documents and every
+cited snippet is verbatim-matchable in the stored text -- the
+snippet-beyond-the-stored-prefix failure this section found can no
+longer occur in a new export.  The 1500000 standing mitigation above
+is retired with the flag: re-exporting with the current tool is the
+whole fix.  Old capped exports keep their honest `truncated` markers
+and full reader tolerance -- explorer notices and session counts,
+harness `REASON_TRUNCATED`, replay `corpus_readability` -- pinned
+against hand-crafted old-style capped fixtures in
+`tests/test_review_harness.py` and `tests/test_review_replay.py`.  The
+2026-10-05 block above stays as history; its regression test now pins
+always-full storage (evidence deep in a register-sized document stored
+and findable) rather than a default of 0.
 
 ## 17. Grandparent-reconciliation ambiguity classes the engine deliberately leaves undecided (M004/S01 T02/T04, INV-02/INV-03)
 
@@ -896,6 +935,15 @@ gate stays as shipped and the coupling is a note, not an open bug.
 Either closure path must keep the gate's invariant (MEM110: lost
 evidence is never improvement) -- it exists because graph state is
 corpus-global, so ANY unreadable document can fabricate a lift.
+
+**(b) closed by removal (2026-10-08, M008/S02).**  The open branch of
+the coupling above is settled: the write-side truncation mechanism is
+fully deleted, so the gate stays as shipped for old capped exports
+(pre-M008 stores on disk keep being served honestly) while a new
+export structurally cannot trip the truncation trigger -- no truncated
+store file can be written, every entry carries `truncated: false`.
+The rotted-file half of `corpus_readability` remains the live
+corruption check it always was, so the gate itself is unchanged.
 
 **(c) The honest measured state.**  The verdict sidecar is still absent
 in this environment: a pruned probe across the project tree and the home
@@ -1194,7 +1242,7 @@ plus the milestone's new pins).
 **The cache-only re-export.**  `scripts/reexport_cache_only.py`
 reconstructs the export command from the recorded search logs (subject
 and shape per section 21: tree-search depth 2, 5 generations up, request
-budget 5000, `--review-max-document-chars 0`) and replays it against the
+budget 5000) and replays it against the
 warm cache through a cache-only session whose underlying
 `requests.Session` is a raising sentinel, so a live request is
 structurally impossible; a cache miss either aborts loudly (default) or
@@ -1212,7 +1260,7 @@ session's subject:
 ```bash
 python scripts/reexport_cache_only.py --given <G> --surname <S> \
   --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
-  --max-requests 5000 --review-max-document-chars 0 \
+  --max-requests 5000 \
   --output-dir odessa_results --cache-dir .odessa_cache
 ```
 
@@ -1311,9 +1359,34 @@ watchlist is the check that Siedkamp name them.
   reads wrong.  The same artifact class may exist elsewhere in docs/ or
   docstrings; do not sweep for it in this milestone.
 
-## 24. Per-person family PNG rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04)
+## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract)
 
-**What was measured (2026-10-06, `scripts/measure_review_graphs_cost.py --people 200`).**
+**M008 update (2026-10-08, M008/S01 T03/T06): the graphs step renders SVG now.**
+The per-person store is `P<n>.svg` — a deterministic generational layout (parents on
+the top row, the person alone centered with siblings flanking, the spouse heading the
+children's row below; no RNG anywhere, the store is byte-reproducible) with every node
+a live hyperlink to that person's explorer page (the explorer inlines the SVG so the
+per-node anchors are clickable; the whole-tree dot/PNG export paths are untouched).
+The Graphviz-first chain and `render_person_png` are retired from the per-person step
+(`render_person_png` stays in `graph_export.py` with its contract tests but has no
+production caller), and pre-M008 `P<n>.png` stores keep serving as static images.
+Re-measured with the real SVG renderer on the same synthetic 200-person graph
+(`scripts/measure_review_graphs_cost.py --people 200`, matplotlib SVG path):
+
+    people  present  absent  mean ms/SVG  max ms/SVG  total wall s  disk bytes
+    199       189      10      74.4 ms     294.8 ms      14.08 s      1,885,107
+
+Per-node artists (one `<a>` + node glyph + `<text>` label per person, instead of one
+node collection) and the selectable-text `svg.fonttype: none` choice cost ~5 s over
+the PNG-era 8.99 s at the same scale, and the vector store is ~4x smaller on disk.
+The toggle decision restates on the SVG numbers: **14.08 s ≤ 30 s → still no skip
+toggle needed** at ~200-person scale.  The 10x extrapolation is now ~74.4 ms x
+~2 000 ≈ 149 s — above the revisit threshold, exactly as the PNG-era ~95 s already
+was; the real-corpus replay (the owed operator step below) settles it with measured
+numbers.
+
+**PNG-era measurement (2026-10-06, `scripts/measure_review_graphs_cost.py --people 200`;
+superseded by the SVG re-measure above, kept as the decision's history).**
 A deterministic synthetic graph of 199 people (28 three-generation family units of 7 people
 each + 10 isolated people; no real names, INV-05) was exported with `export_review` with
 `review_graphs_dir` enabled.  `render_person_png` was instrumented with a call-through timing
@@ -1357,17 +1430,18 @@ the same path — above the revisit threshold; the toggle decision would be revi
 **Owed operator step (not fabricated as done).**  The worktree cannot reach the gitignored
 `.odessa_cache`, so the warm-cache replay measurement (main checkout;
 `scripts/reexport_cache_only.py` detached-dispatch + poll per the section-23 runbook, then
-inspect the graphs-step cost on the real ~200-person export) is the OWED OPERATOR step.
-Record the real numbers in this section after the replay completes.  Exact command shape:
+inspect the graphs-step cost on the real ~200-person export — the SVG graphs step since
+M008/S01) is the OWED OPERATOR step.  Record the real numbers in this section after the
+replay completes.  Exact command shape:
 
 ```bash
 python scripts/reexport_cache_only.py --given <G> --surname <S> \
   --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
-  --max-requests 5000 --review-max-document-chars 0 \
+  --max-requests 5000 \
   --output-dir odessa_results --cache-dir .odessa_cache
-# After the export completes, record the graphs-step wall time from the
-# run log or by checking the <base>_review_graphs/ directory size and
-# comparing with the present/absent counts in <base>_review.json.
+# After the export completes, record the SVG graphs-step wall time from the
+# run log or by checking the <base>_review_graphs/ directory (P<n>.svg files)
+# size and comparing with the present/absent counts in <base>_review.json.
 ```
 
 The offline measurement (this section) replaces the ~60-second naive 200-person extrapolation
