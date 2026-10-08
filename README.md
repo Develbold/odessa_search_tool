@@ -145,9 +145,13 @@ writes a self-contained review session into `--output-dir`:
   graph could be rendered at export time, named `P<n>.svg`. Each SVG
   arranges the family by generation -- parents on the top row, the
   person centered with siblings to the left and right, the spouse
-  heading the children's row below -- and every node (person) in it is
-  a live link to that person's page, so you can walk the family by
-  clicking (see the "Open a person" bullet below). The review explorer
+  heading the children's row below -- and the sheet stretches the
+  space between same-row nodes dynamically to what the painted name
+  labels measure, so no two name boxes intersect (families whose
+  names already fit render exactly as before) -- and every node
+  (person) in it is a live link to that person's page, so you can
+  walk the family by clicking (see the "Open a person" bullet
+  below). The review explorer
   serves these inline, automatically, above the family tables when you
   open a person. A person with no graph (no recorded family edges, or a
   render failure during export) shows an honest note with the reason

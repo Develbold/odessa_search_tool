@@ -5,6 +5,7 @@ triage rather than as an authoritative genealogy record."""
 
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import re
@@ -28,6 +29,17 @@ _PERSON_NODE_SIZE = 1200
 # painted box clears the nodes wins -- see _place_edge_labels. The dense
 # outer steps exist for short edges where the midpoint can never clear.
 _EDGE_LABEL_PLACEMENT_TRIES = (0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82)
+
+#: The breathing pad, in canvas px, two painted node-name boxes must keep
+#: on top of their measured widths (antialiasing and rounding live in
+#: it); required per colliding pair by the dynamic label-clearance pass
+#: (see _name_collision_scale).
+_LABEL_GAP_PX = 6.0
+
+#: The hard ceiling of the measured x scale (see _name_collision_scale):
+#: bounds a pathological label set the way _small_png_figsize bounds the
+#: node count. Real and pooled family names measure far below it.
+_LABEL_SCALE_MAX = 4.0
 
 
 def _person_node_attrs(person: Person) -> dict:
@@ -283,10 +295,28 @@ def _small_png_figsize(node_count: int) -> tuple[float, float]:
     draws the same picture. Nodes draw at the fixed _PERSON_NODE_SIZE
     (matplotlib marker area, points^2); _person_graph_positions keeps
     same-row neighbors a full slot apart so nothing overlaps at that
-    size (measured in tests/test_person_graph_render.py)."""
+    size (measured in tests/test_person_graph_render.py) -- and the
+    sheet painters stretch that grid dynamically whenever the painted
+    label geometry says a same-row pair would collide
+    (_person_family_figure_common, measured on the real renderer)."""
     width = min(8.0, 3.0 + 0.35 * node_count)
     height = min(6.0, 2.2 + 0.25 * node_count)
     return width, height
+
+
+def _person_figsize(node_count: int, x_scale: float = 1.0) -> tuple[float, float]:
+    """The per-person sheet's figure size: _small_png_figsize's documented
+    node-count shape, with the width multiplied by the measured
+    label-clearance scale (see _name_collision_scale). Widening the slot
+    grid WITHOUT widening the figure leaves every physical gap exactly as
+    tight as before -- the same pixels merely map to more data units --
+    so the measured scale multiplies both together and the sheet grows
+    the physical gap it needs; bbox_inches='tight' crops the saved bytes
+    to the painted extent, so the grown width only reaches the output
+    when the labels demand it. The node-count cap continues to bound the
+    unit-slot sheet; the scale itself is bounded by _LABEL_SCALE_MAX."""
+    width, height = _small_png_figsize(node_count)
+    return width * x_scale, height
 
 
 def _box_overlap_depth(box_a, box_b) -> float:
@@ -552,7 +582,10 @@ def _person_graph_positions(flat: nx.MultiDiGraph, subject_id: str) -> dict:
     iteration, no convergence, so two computations of the same family
     yield identical positions (pinned by test; this replaced the
     seeded spring_layout used through M007). Returns node id ->
-    (x, y), the shape nx.draw takes.
+    (x, y), the shape nx.draw takes. The figure painter may multiply
+    these x values by a measured label-clearance factor
+    (_person_sheet_positions); this function itself always answers the
+    unit slot grid.
 
     Rows (fixed y, x slots around the subject's column x=0):
     - top row: the subject's parents, person-id order left to right,
@@ -653,6 +686,139 @@ def _person_graph_positions(flat: nx.MultiDiGraph, subject_id: str) -> dict:
     return pos
 
 
+def _person_sheet_positions(
+    flat: nx.MultiDiGraph, subject_id: str, x_scale: float
+) -> dict:
+    """The per-person sheet's layout at one x scale: the deterministic
+    unit-slot generational layout (_person_graph_positions, which stays
+    scale-free and is measured over the fixture battery), with every x
+    coordinate multiplied by the measured label-clearance factor. The y
+    rows never stretch -- the generational separation is already far
+    above any text height, and the label-collision contract is a
+    same-row one."""
+    pos = _person_graph_positions(flat, subject_id)
+    if x_scale == 1.0:
+        return pos
+    return {node: (x * x_scale, y) for node, (x, y) in pos.items()}
+
+
+def _name_collision_scale(figure, name_texts, gap_px: float = _LABEL_GAP_PX) -> float:
+    """The measured x-scale factor (>= 1.0) that separates this painted
+    sheet's node-name labels: any two name boxes whose painted extents
+    overlap vertically -- the same generational row, in slot terms --
+    must sit (width_i + width_j)/2 + gap_px apart center to center, and
+    the returned factor is the tightest such pair's required/actual
+    ratio, so the one repaint that follows multiplies every same-row gap
+    by exactly what the widest pair needs (a same-factor scale multiplies
+    every physical gap while painted text never changes width -- the
+    ratio holds by construction). Different-row pairs pass untouched:
+    their rows sit a full unit apart vertically, far more than any text
+    height.
+
+    Measured on this figure's real renderer, over the NAME artists only:
+    the same labels, fixed font sizes and fonts always measure the same
+    factor, so renders stay byte-deterministic through this pass. Edge
+    labels are deliberately not consulted -- they place themselves
+    against the final geometry through _place_edge_labels, whose own
+    placement already keeps every label clear of every name box, and
+    baking them in here would make the two passes fight."""
+    renderer = figure.canvas.get_renderer()
+    boxes = [t.get_window_extent(renderer) for t in name_texts]
+    worst = 1.0
+    for box_i, box_j in itertools.combinations(boxes, 2):
+        if min(box_i.y0, box_i.y1) >= max(box_j.y0, box_j.y1) or min(
+            box_j.y0, box_j.y1
+        ) >= max(box_i.y0, box_i.y1):
+            continue  # vertically separated: different generational rows
+        required = 0.5 * (box_i.width + box_j.width) + gap_px
+        actual = abs((box_i.x0 + box_i.width / 2.0) - (box_j.x0 + box_j.width / 2.0))
+        if actual <= 0.0:  # degenerate coincidence: bound hard
+            return _LABEL_SCALE_MAX
+        worst = max(worst, required / actual)
+    return min(max(worst, 1.0), _LABEL_SCALE_MAX)
+
+
+def _paint_person_sheet(
+    flat: nx.MultiDiGraph, subject_id: str, x_scale: float, with_links: bool
+) -> tuple:
+    """One paint pass of the per-person immediate-family sheet: the
+    granular calls nx.draw makes internally, in the same order (nodes,
+    then edges with arrows, then the node names) plus ax.set_axis_off()
+    which nx.draw also performs -- the exact shape every per-person
+    renderer has drawn since M007 -- then the collision-aware
+    _place_edge_labels pass on the fixed transform. `with_links` bakes
+    the clickable store's hyperlinks (see _person_family_figure_svg):
+    per-point urls on the one node PathCollection (the single-node hole
+    is defeated there) plus per-artist urls on each name Text.
+
+    Returns (figure, name_texts); _person_family_figure_common owns the
+    figure's lifetime and closes every figure it receives."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    node_count = max(1, flat.number_of_nodes())
+    pos = _person_sheet_positions(flat, subject_id, x_scale)
+    labels = {n: d.get("label", n) for n, d in flat.nodes(data=True)}
+    font_size = 10 if node_count <= 6 else 8
+    figure = plt.figure(figsize=_person_figsize(node_count, x_scale))
+    try:
+        ax = figure.add_subplot(111)
+        nodes = nx.draw_networkx_nodes(flat, pos, ax=ax, node_size=_PERSON_NODE_SIZE)
+        if with_links:
+            urls = [person_page_href(node) for node in flat.nodes]
+            if len(urls) == 1:
+                urls.append(urls[0])  # the single-node hole: see the SVG builder
+            nodes.set_urls(urls)
+        nx.draw_networkx_edges(flat, pos, ax=ax, arrows=True)
+        names = nx.draw_networkx_labels(
+            flat, pos, labels=labels, ax=ax, font_size=font_size
+        )
+        if with_links:
+            for node, name in names.items():
+                name.set_url(person_page_href(node))
+        ax.set_axis_off()
+        figure.canvas.draw()  # fix the autoscaled transform before placement
+        _place_edge_labels(flat, pos, ax, max(6, font_size - 3))
+    except Exception:
+        plt.close(figure)
+        raise
+    return figure, list(names.values())
+
+
+def _person_family_figure_common(
+    flat: nx.MultiDiGraph, subject_id: str, with_links: bool
+):
+    """Build the per-person immediate-family figure with the dynamic
+    label-clearance contract (the M009 operator fix: unit slots are
+    narrower than a rendered name at corpus length, so same-row names
+    collided): paint the sheet at the unit slot grid, measure the
+    painted name labels on the real renderer (_name_collision_scale),
+    and -- only when a same-row pair would overlap -- repaint ONCE with
+    the x slots and the figure width both multiplied by the measured
+    factor, so the physical gap the labels need actually appears.
+
+    At most two paints, by construction: scaling slots and figure by the
+    same factor multiplies every physical same-row gap by exactly that
+    factor while painted text never changes width, so the repaint
+    satisfies the tightest pair by design and a second measure pass is
+    intentionally not spent. When no pair collides -- the common family
+    -- the sheet costs one paint and paints exactly as it did before
+    this pass existed."""
+    first, name_texts = _paint_person_sheet(flat, subject_id, 1.0, with_links)
+    scale = _name_collision_scale(first, name_texts)
+    if scale <= 1.0:
+        return first
+    import matplotlib.pyplot as plt
+
+    try:
+        repainted, _ = _paint_person_sheet(flat, subject_id, scale, with_links)
+        return repainted
+    finally:
+        plt.close(first)
+
+
 def _person_family_figure(flat: nx.MultiDiGraph, subject_id: str):
     """Build the per-person immediate-family matplotlib figure:
     deterministic generational positions (see _person_graph_positions,
@@ -664,37 +830,13 @@ def _person_family_figure(flat: nx.MultiDiGraph, subject_id: str):
 
     The draw is two-phase: nodes and edges first (with the node names),
     whose artists fix the axes transform, then the collision-aware label
-    placement pass on the fixed transform. Returns the open figure;
-    _draw_person_png_matplotlib saves and closes it, and tests capture it
-    to measure the real painted geometry."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    node_count = max(1, flat.number_of_nodes())
-    pos = _person_graph_positions(flat, subject_id)
-    labels = {n: d.get("label", n) for n, d in flat.nodes(data=True)}
-    font_size = 10 if node_count <= 6 else 8
-    figure = plt.figure(figsize=_small_png_figsize(node_count))
-    try:
-        ax = figure.add_subplot(111)
-        nx.draw(
-            flat,
-            pos,
-            ax=ax,
-            labels=labels,
-            with_labels=True,
-            node_size=_PERSON_NODE_SIZE,
-            font_size=font_size,
-            arrows=True,
-        )
-        figure.canvas.draw()  # fix the autoscaled transform before placement
-        _place_edge_labels(flat, pos, ax, max(6, font_size - 3))
-    except Exception:
-        plt.close(figure)
-        raise
-    return figure
+    placement pass on the fixed transform -- plus the shared dynamic
+    label-clearance pass (_person_family_figure_common), which may
+    repaint once with the x slots stretched when same-row names collide.
+    Returns the open figure; _draw_person_png_matplotlib saves and
+    closes it, and tests capture it to measure the real painted
+    geometry."""
+    return _person_family_figure_common(flat, subject_id, with_links=False)
 
 
 def _draw_person_png_matplotlib(
@@ -856,64 +998,39 @@ def _scoped_hover_style(svg_bytes: bytes) -> bytes:
 
 def _person_family_figure_svg(flat: nx.MultiDiGraph, subject_id: str):
     """Build the per-person immediate-family figure for the SVG render:
-    the same two-phase draw as _person_family_figure -- nodes, edges
+    the same paint pass as the PNG figure (shared through
+    _paint_person_sheet / _person_family_figure_common -- nodes, edges
     and node names first (whose artists fix the axes transform), then
-    the collision-aware _place_edge_labels pass -- over the same
-    deterministic _person_graph_positions layout, but with every
-    node's marker and name carrying its own hyperlink. That is why the
-    SVG render path exists separately: nx.draw paints all nodes as ONE
-    PathCollection, and per-node <a xlink:href> wrapping in the saved
-    SVG needs per-point urls on that collection (set_urls, aligned
-    with list(flat.nodes) -- the order draw_networkx_nodes passes the
-    points in) plus per-artist urls on each name Text (set_url) -- both
+    the collision-aware _place_edge_labels pass, plus the dynamic
+    label-clearance repaint), over the same deterministic
+    _person_graph_positions layout, but with every node's marker and
+    name carrying its own hyperlink. That is why the SVG render path
+    exists separately: nx.draw paints all nodes as ONE PathCollection,
+    and per-node <a xlink:href> wrapping in the saved SVG needs
+    per-point urls on that collection (set_urls, aligned with
+    list(flat.nodes) -- the order draw_networkx_nodes passes the points
+    in) plus per-artist urls on each name Text (set_url) -- both
     mechanisms measured to land as anchors in the M008 T02 spike.
 
     The single-node hole: matplotlib's Collection.draw takes a
     single-path fast path through draw_markers when a collection holds
     exactly one url, and the SVG backend's draw_markers ignores urls --
     so the lone-subject family's circle would silently lose its link.
-    The duplicate-url append below (two identical urls; the extra one
-    is never consumed by the one-point iteration) defeats that gate,
-    pinned by the anchor-count test over the loner fixture.
+    The duplicate-url append in _paint_person_sheet (two identical
+    urls; the extra one is never consumed by the one-point iteration)
+    defeats that gate, pinned by the anchor-count test over the loner
+    fixture.
 
     Everything else mirrors the PNG figure exactly: node markers draw
     through nx.draw_networkx_nodes (the same artist nx.draw would
     paint, at the same _PERSON_NODE_SIZE, so the measured
     label-clearance geometry of the PNG path still holds), edges and
-    names through nx.draw_networkx_edges / nx.draw_networkx_labels
-    (the same granular calls nx.draw makes internally, in the same
-    order), the same figure size, font sizes and edge-label pass, and
+    names through nx.draw_networkx_edges / nx.draw_networkx_labels (the
+    same granular calls nx.draw makes internally, in the same order),
+    the same figure size, font sizes and edge-label pass, and
     ax.set_axis_off() which nx.draw also performs. Returns the open
     figure; _draw_person_svg_matplotlib saves and closes it."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    node_count = max(1, flat.number_of_nodes())
-    pos = _person_graph_positions(flat, subject_id)
-    labels = {n: d.get("label", n) for n, d in flat.nodes(data=True)}
-    font_size = 10 if node_count <= 6 else 8
-    figure = plt.figure(figsize=_small_png_figsize(node_count))
-    try:
-        ax = figure.add_subplot(111)
-        node_order = list(flat.nodes)
-        nodes = nx.draw_networkx_nodes(flat, pos, ax=ax, node_size=_PERSON_NODE_SIZE)
-        urls = [person_page_href(node) for node in node_order]
-        if len(urls) == 1:
-            urls.append(urls[0])  # the single-node shape: see the docstring
-        nodes.set_urls(urls)
-        nx.draw_networkx_edges(flat, pos, ax=ax, arrows=True)
-        names = nx.draw_networkx_labels(flat, pos, labels=labels, ax=ax, font_size=font_size)
-        for node, name in names.items():
-            name.set_url(person_page_href(node))
-        ax.set_axis_off()
-        figure.canvas.draw()  # fix the autoscaled transform before placement
-        _place_edge_labels(flat, pos, ax, max(6, font_size - 3))
-    except Exception:
-        plt.close(figure)
-        raise
-    return figure
+    return _person_family_figure_common(flat, subject_id, with_links=True)
 
 
 def _draw_person_svg_matplotlib(

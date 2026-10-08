@@ -1359,7 +1359,40 @@ watchlist is the check that Siedkamp name them.
   reads wrong.  The same artifact class may exist elsewhere in docs/ or
   docstrings; do not sweep for it in this milestone.
 
-## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract)
+## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract; re-measured again after M009's measured label-clearance repaint)
+
+**M009 update (2026-10-08, M009/S01 T02): same-row nodes now sit as far apart as their
+painted name labels measure.** `tests/test_person_graph_render.py`'s battery caught
+long same-row names overlapping at the unit slot grid, and M009/S01 T01 repaired the
+renderer, not the tests: `odessa_tool/graph_export.py` paints the sheet at the unit
+slots, measures the painted name-label collisions on the real renderer
+(`_name_collision_scale` -- any two same-row painted name boxes must sit
+(width_i + width_j)/2 + 6 px apart center to center), and -- only when a pair would
+overlap -- repaints ONCE with the x slots and the figure width both scaled by the
+measured factor (capped at `_LABEL_SCALE_MAX = 4.0`). Families that already fit render
+exactly as before, and the same family always stretches to the same sheet.  Re-measured
+with the real SVG renderer through that pass on the same synthetic 200-person graph
+(`scripts/measure_review_graphs_cost.py --people 200`):
+
+    people  present  absent  mean ms/SVG  max ms/SVG  total wall s  disk bytes
+    199       189      10      90.5 ms     380.5 ms      17.11 s      1,922,157
+
+The label-clearance repaint cost is measured, not estimated: on this graph the synthetic
+names are wide uniform tokens ("Given0000 Surname0000"), and 108 of the 189 rendered
+sheets stretched (57%; measured factors 1.150-1.332, mean 1.287), moving the M008 SVG
+numbers from 14.08 s / 74.4 ms mean per SVG to 17.11 s / 90.5 ms (+~22%). Real surnames
+are often shorter, so a real corpus pays less; the stretch itself is bounded by
+`_LABEL_SCALE_MAX`.
+Byte-reproducibility still holds straight through the measured pass: exporting the same
+synthetic 200-person store twice, and again in a second process, produced identical
+bytes each time (sha256 `ad7170…a89c16` over all 189 SVGs across every run) -- the measured
+factor reads only the painted labels' own font metrics, and the svg element ids stay
+salted fixed (`svg.hashsalt`), no date, no RNG anywhere.
+The toggle decision restates on the M009 numbers: **17.11 s ≤ 30 s → still no skip
+toggle needed** at ~200-person scale.  The 10x extrapolation is now ~90.5 ms x
+~2 000 ≈ 181 s -- above the revisit threshold, exactly as the M008 SVG-era ~149 s and
+the PNG-era ~95 s already were; the real-corpus replay (the owed operator step below)
+settles it with measured numbers.
 
 **M008 update (2026-10-08, M008/S01 T03/T06): the graphs step renders SVG now.**
 The per-person store is `P<n>.svg` — a deterministic generational layout (parents on

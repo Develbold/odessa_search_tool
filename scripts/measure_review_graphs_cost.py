@@ -19,15 +19,25 @@ M008 T02/T03 retired the Graphviz-first chain from the per-person store
 forced-matplotlib/natural-chain pair to measure anymore.  Nothing is
 written outside a temp dir.
 
-Measured numbers (2026-10-08, --people 200, matplotlib SVG path;
-see docs/open_tasks.md section 24):
+Measured numbers (2026-10-08, --people 200, matplotlib SVG path through the
+M009 measured label-clearance repaint; see docs/open_tasks.md section 24):
 
     people  present  absent  mean ms  max ms  total s  disk bytes
-    199       189      10     74.4 ms  294.8 ms  14.08 s  1,885,107 bytes
+    199       189      10     90.5 ms  380.5 ms  17.11 s  1,922,157 bytes
 
-    Decision: total wall time 14.08 s << 30 s threshold -> no skip toggle needed
-    (the PNG-era measurement was 8.99 s; the clickable SVG costs ~5 s more
-    at the same scale, still far under the toggle threshold).
+    Decision: total wall time 17.11 s << 30 s threshold -> still no skip toggle
+    needed.  The M009 label-clearance pass costs one extra paint on the sheets
+    whose painted name labels collide: measured by wrapping _name_collision_scale,
+    108 of the 189 rendered sheets stretched (57%, measured factors 1.150-1.332,
+    mean 1.287) on this graph's wide uniform synthetic names ("Given0000
+    Surname0000"), moving the M008 SVG numbers from 14.08 s / 74.4 ms mean per SVG
+    to 17.11 s / 90.5 ms (+~22%).  Real shorter names stretch less, and
+    _LABEL_SCALE_MAX caps the stretch.  The store stays byte-reproducible through
+    the measured pass (the factor reads only the painted labels' own metrics).
+
+    History (M008 SVG-era, pre-label-clearance): 199 / 189 / 10 / 74.4 ms /
+    294.8 ms / 14.08 s / 1,885,107 bytes (the clickable SVG cost ~5 s over the
+    PNG-era 8.99 s, still far under the toggle threshold).
 
 Usage:
   python scripts/measure_review_graphs_cost.py

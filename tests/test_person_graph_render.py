@@ -51,7 +51,11 @@ from odessa_tool.graph import PersonGraph
 from odessa_tool.graph_export import (
     _aggregated_edge_labels,
     _edge_label,
+    _name_collision_scale,
+    _LABEL_SCALE_MAX,
+    _paint_person_sheet,
     _person_family_figure,
+    _person_figsize,
     _person_graph_positions,
     _PERSON_NODE_SIZE,
     _PERSON_SVG_HOVER_FILL,
@@ -299,17 +303,50 @@ def _fixture_families() -> list[tuple[str, nx.MultiDiGraph, str]]:
     return families
 
 
-def _person_graph_positions_of(figure, sub: nx.MultiDiGraph, subject_id: str) -> list[tuple[float, float]]:
-    """The painted node centers in display pixels: the same
-    deterministic slot layout the real draw path used, transformed
-    through the same figure's axes (its real autoscaled limits), not a
-    re-simulation of one."""
+def _painted_node_centers(figure, sub: nx.MultiDiGraph) -> list[tuple[float, float]]:
+    """The painted node centers in display pixels, read from the real
+    painted node PathCollection -- the truth the sheet actually saved
+    (M009's dynamic label-clearance pass may repaint the sheet with the
+    x slots stretched by a measured factor, so a re-simulation of the
+    unit-slot layout is no longer what the file shows; the painted node
+    collection is). The node collection is the first PathCollection on
+    the axes whose offsets count matches the family size (nodes draw
+    first in every per-person paint pass)."""
+    from matplotlib.collections import PathCollection
+
     figure.canvas.draw()  # final autoscale pass fills in the real limits
     ax = figure.axes[0]
+    nodes = next(
+        artist
+        for artist in ax.collections
+        if type(artist) is PathCollection
+        and len(artist.get_offsets()) == sub.number_of_nodes()
+    )
     return [
-        tuple(ax.transData.transform(tuple(xy)))
-        for xy in _person_graph_positions(sub, subject_id).values()
+        tuple(ax.transData.transform(tuple(offset)))
+        for offset in nodes.get_offsets()
     ]
+
+
+def _painted_name_boxes(figure) -> list:
+    """Every painted node-name window extent on the final sheet: the
+    texts with no bbox patch (edge labels carry one -- the established
+    discriminator in this module)."""
+    figure.canvas.draw()
+    renderer = figure.canvas.get_renderer()
+    return [
+        t.get_window_extent(renderer)
+        for t in figure.axes[0].texts
+        if t.get_bbox_patch() is None
+    ]
+
+
+def _assert_no_box_intersection(name, box_i, box_j) -> None:
+    overlap_x = min(box_i.x1, box_j.x1) - max(box_i.x0, box_j.x0)
+    overlap_y = min(box_i.y1, box_j.y1) - max(box_i.y0, box_j.y0)
+    assert overlap_x <= 0.0 or overlap_y <= 0.0, (
+        f"{name}: painted boxes overlap on both axes -- {box_i} vs {box_j}"
+    )
 
 
 def test_every_fixture_family_keeps_edge_labels_clear_of_the_nodes():
@@ -328,7 +365,7 @@ def test_every_fixture_family_keeps_edge_labels_clear_of_the_nodes():
             figure.canvas.draw()
             ax = figure.axes[0]
             renderer = figure.canvas.get_renderer()
-            centers = [tuple(ax.transData.transform(tuple(xy))) for xy in _person_graph_positions(sub, subject_id).values()]
+            centers = _painted_node_centers(figure, sub)
             label_boxes = [t.get_window_extent(renderer) for t in ax.texts if t.get_bbox_patch() is not None]
             name_boxes = [t.get_window_extent(renderer) for t in ax.texts if t.get_bbox_patch() is None]
             for box in label_boxes:
@@ -383,7 +420,7 @@ def test_every_fixture_family_renders_without_node_overlap():
             continue
         figure = _person_family_figure(sub, subject_id)
         try:
-            centers = _person_graph_positions_of(figure, sub, subject_id)
+            centers = _painted_node_centers(figure, sub)
         finally:
             plt.close(figure)
         closest = min(
@@ -394,6 +431,115 @@ def test_every_fixture_family_renders_without_node_overlap():
             f"{name}: {sub.number_of_nodes()}-node family overlaps "
             f"({closest:.1f}px < {1.15 * diameter:.1f}px)"
         )
+
+
+# ------------------------------------------------ dynamic label clearance
+
+
+def _long_name_family() -> tuple[PersonGraph, str]:
+    """A pooled synthetic family whose names are WIDER than a slot is:
+    five siblings plus three children give same-row neighbors far closer
+    than a rendered name (the shape the operator hit on the real corpus,
+    where unit slots painted nine overlapping name pairs -- measured in
+    the reproduce run that pinned the scale at 1.397 for this exact
+    family shape). Every given and surname stays inside
+    SYNTHETIC_POOL_GIVEN / SYNTHETIC_POOL_SURNAMES (scripts/scan_personal_data.py)."""
+    g = PersonGraph()
+    fam = (
+        ("Wilhelmine", "Steinmark"),  # the subject's parents
+        ("Sterbweiderich", "Steinmark"),
+        ("Konrad", "Steinmark"),  # the subject
+        ("Katharina", "Steinmark"),  # long-name siblings: five on one row
+        ("Euphrosina", "Steinmark"),
+        ("Magdalene", "Steinmark"),
+        ("Christiana", "Steinmark"),
+        ("Dorothea", "Steinmark"),
+        ("Amalie", "Woltdammmann"),  # the spouse
+        ("Gottlieb", "Steinmark"),  # three children on the children row
+        ("Ludwig", "Steinmark"),
+        ("Anna", "Steinmark"),
+    )
+    ids = {given: g.get_or_create_person(given, surname, VARIANTS, 1).id for given, surname in fam}
+    for sibling in ("Katharina", "Euphrosina", "Magdalene", "Christiana", "Dorothea"):
+        _edge(g, "parent-child", ids["Sterbweiderich"], ids[sibling])
+        _edge(g, "parent-child", ids["Wilhelmine"], ids[sibling])
+        _edge(g, "sibling", ids["Konrad"], ids[sibling])
+    _edge(g, "parent-child", ids["Sterbweiderich"], ids["Konrad"])
+    _edge(g, "parent-child", ids["Wilhelmine"], ids["Konrad"])
+    _edge(g, "spouse", ids["Konrad"], ids["Amalie"])
+    for child in ("Gottlieb", "Ludwig", "Anna"):
+        _edge(g, "parent-child", ids["Konrad"], ids[child])
+        _edge(g, "parent-child", ids["Amalie"], ids[child])
+    return g, ids["Konrad"]
+
+
+def test_no_fixture_family_paints_overlapping_node_names():
+    """The readable-names contract behind the dynamic spacing pass (the
+    M009 operator bug: unit slots are narrower than a rendered name, so
+    two same-row names collided): for every fixture family, no two
+    painted node-name boxes intersect on both axes -- measured on the
+    real painted geometry (window extents), the same way the circle
+    contract below it is."""
+    for name, sub, subject_id in _fixture_families():
+        figure = _person_family_figure(sub, subject_id)
+        try:
+            boxes = _painted_name_boxes(figure)
+        finally:
+            plt.close(figure)
+        for box_i, box_j in itertools.combinations(boxes, 2):
+            _assert_no_box_intersection(name, box_i, box_j)
+
+
+def test_long_name_family_measures_a_stretch_and_never_overlaps():
+    """The dynamic contract the label-clearance pass exists for, over the
+    deliberately colliding family: at unit slots the painted names DO
+    collide (>9 pairs measured in the reproduce run -- the measure
+    demands a scale > 1), and the two-phase repaint answers it -- the
+    final sheet's width grew past the unit-slot figsize and no two
+    painted name boxes intersect. Every assertion is measured on the
+    real painters, not re-simulated."""
+    g, subject_id = _long_name_family()
+    sub = immediate_family(g, subject_id)
+
+    first, name_texts = _paint_person_sheet(sub, subject_id, 1.0, with_links=False)
+    try:
+        unit_scale = _name_collision_scale(first, name_texts)
+        assert unit_scale > 1.0, (
+            f"the fixture must actually collide at unit slots "
+            f"(measured scale {unit_scale:.3f})"
+        )
+    finally:
+        plt.close(first)
+
+    figure = _person_family_figure(sub, subject_id)
+    try:
+        width, _height = figure.get_size_inches()
+        unit_width = _person_figsize(sub.number_of_nodes())[0]
+        assert width > unit_width + 1e-9, (
+            f"the repainted sheet must be wider than the unit-slot sheet "
+            f"({width:.2f} in vs {unit_width:.2f} in)"
+        )
+        boxes = _painted_name_boxes(figure)
+        for box_i, box_j in itertools.combinations(boxes, 2):
+            _assert_no_box_intersection("long-name family", box_i, box_j)
+    finally:
+        plt.close(figure)
+
+
+def test_name_collision_scale_binds_hard_when_centers_coincide():
+    """The measure's degenerate guard: two same-row name boxes painted at
+    the exact same center have an actual center distance of 0, and the
+    required/actual ratio would claim an unbounded stretch -- instead the
+    cap answers with _LABEL_SCALE_MAX, so the repaint stays finite."""
+    fig = plt.figure(figsize=(4, 4))
+    try:
+        ax = fig.add_subplot(111)
+        first = ax.text(0.5, 0.5, "Katharina Steinmark")
+        second = ax.text(0.5, 0.5, "Euphrosina Steinmark")
+        fig.canvas.draw()
+        assert _name_collision_scale(fig, [first, second]) == _LABEL_SCALE_MAX
+    finally:
+        plt.close(fig)
 
 
 # ------------------------------------------------ generational slot layout
@@ -893,6 +1039,20 @@ def test_render_person_svg_writes_byte_deterministic_output(tmp_path: Path):
     assert first.read_bytes() == second.read_bytes()
     text = first.read_text(encoding="utf-8")
     assert "<dc:date>" not in text
+
+
+def test_render_person_svg_of_the_long_name_family_is_byte_deterministic(tmp_path: Path):
+    """Byte-reproducibility through the dynamic label-clearance pass
+    itself: the stretched family renders through the measured repaint,
+    and two exports of it are still identical bytes -- the measured
+    factor depends only on the painted labels' own metrics, so the
+    same family stretches to the same sheet every time."""
+    g, subject_id = _long_name_family()
+    first = tmp_path / "a.svg"
+    second = tmp_path / "b.svg"
+    assert render_person_svg(g, subject_id, first, LOGGER) is True
+    assert render_person_svg(g, subject_id, second, LOGGER) is True
+    assert first.read_bytes() == second.read_bytes()
 
 
 def test_render_person_svg_scopes_its_hover_css(tmp_path: Path):
