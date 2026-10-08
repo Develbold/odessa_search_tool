@@ -205,6 +205,7 @@ def test_late_fetch_leaves_both_entries_and_document_wins_at_export(monkeypatch,
         tmp_path / "review.json", tmp_path / "docs",
         subject_given="Wilhelm", subject_surname="Gruneberg",
         review_graphs_dir=None,
+        linked_ids=None,
     )
     import json
     index = json.loads((tmp_path / "review.json").read_text(encoding="utf-8"))

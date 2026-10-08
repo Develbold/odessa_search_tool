@@ -1,0 +1,81 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "tool": "browser_batch",
+      "status": "error",
+      "durationMs": 601,
+      "beforeUrl": "about:blank",
+      "afterUrl": "http://127.0.0.1:4173/",
+      "line": "#1 | browser_batch | error | 601ms | steps=[2] | Stopped at step 2 (wait_for) | URL changed to http://127.0.0.1:4173/; title changed to Odessa review explorer; landmarks 0→5; buttons 0→4",
+      "batchSteps": [
+        {
+          "action": "navigate",
+          "ok": true
+        },
+        {
+          "action": "wait_for",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 201,
+      "beforeUrl": "http://127.0.0.1:4173/",
+      "afterUrl": "http://127.0.0.1:4173/",
+      "line": "#2 | browser_type | success | 201ms | selector=\"#search\", text=\"Brauer\" | PASS (value_equals_expected, value_contains_expected) | focus changed"
+    },
+    {
+      "id": 3,
+      "tool": "browser_type",
+      "status": "success",
+      "durationMs": 107,
+      "beforeUrl": "http://127.0.0.1:4173/",
+      "afterUrl": "http://127.0.0.1:4173/",
+      "line": "#3 | browser_type | success | 107ms | clearFirst=true, selector=\"#search\", text=\"Gruneberg\" | PASS (value_equals_expected, value_contains_expected) | No meaningful browser-state change detected"
+    },
+    {
+      "id": 4,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 11567,
+      "beforeUrl": "http://127.0.0.1:4173/",
+      "afterUrl": "http://127.0.0.1:4175/",
+      "line": "#4 | browser_navigate | success | 11567ms | url=\"http://127.0.0.1:4175/\" | URL changed to http://127.0.0.1:4175/; buttons 25→3; inputs 14→1; headings changed | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 5,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 1105,
+      "beforeUrl": "http://127.0.0.1:4175/",
+      "afterUrl": "http://127.0.0.1:4176/",
+      "line": "#5 | browser_navigate | success | 1105ms | url=\"http://127.0.0.1:4176/\" | URL changed to http://127.0.0.1:4176/; buttons 3→4; visible text changed"
+    },
+    {
+      "id": 6,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 1372,
+      "beforeUrl": "http://127.0.0.1:4176/",
+      "afterUrl": "http://127.0.0.1:4177/",
+      "line": "#6 | browser_navigate | success | 1372ms | url=\"http://127.0.0.1:4177/\" | URL changed to http://127.0.0.1:4177/; visible text changed"
+    },
+    {
+      "id": 7,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 959,
+      "beforeUrl": "http://127.0.0.1:4177/",
+      "afterUrl": "http://127.0.0.1:4176/",
+      "line": "#7 | browser_navigate | success | 959ms | url=\"http://127.0.0.1:4176/\" | URL changed to http://127.0.0.1:4176/; visible text changed"
+    }
+  ],
+  "retained": 7,
+  "totalRecorded": 7,
+  "bounded": false,
+  "summary": "Timeline: 7 browser actions recorded."
+}

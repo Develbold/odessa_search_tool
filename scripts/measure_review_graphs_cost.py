@@ -199,6 +199,7 @@ def _measure_graphs(
                 subject_surname="Subject",
                 max_document_chars=0,
                 review_graphs_dir=graphs_dir,
+                linked_ids=None,
             )
             t_graphs_total = (time.monotonic() - t_graphs_start) * 1000.0
 

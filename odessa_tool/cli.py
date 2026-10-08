@@ -191,6 +191,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     base_name = f"{config.surname}_{config.given_name}".replace(" ", "_")
+    # Linked-GEDCOM membership shared with the review export below (S03):
+    # the set write_gedcom receives as only_person_ids is exactly the set
+    # the review index stamps per person. Computed once per export run,
+    # kept inside the gedcom gate: a review-only run ("review" without
+    # "gedcom") never enters the gate, so get_or_create_person never runs
+    # for an export that writes no GEDCOM (preserved review-only behavior)
+    # and the review step sees linked_ids=None -- the index stamps no
+    # badge field and stays byte-identical to the pre-S03 shape.
+    linked_ids: frozenset[str] | None = None
     if "gedcom" in config.export_formats:
         ged_path = config.output_dir / f"{base_name}.ged"
         write_gedcom(graph, ged_path, config.min_confidence_for_structural_fam)
@@ -206,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         # exact Person run_crawl already created as the crawl subject.
         variant_table = load_variant_table()
         root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
-        linked_ids = graph.connected_people(root_person.id)
+        linked_ids = frozenset(graph.connected_people(root_person.id))
         linked_ged_path = config.output_dir / f"{base_name}_linked.ged"
         write_gedcom(
             graph, linked_ged_path, config.min_confidence_for_structural_fam,
@@ -245,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
             max_document_chars=config.review_document_max_chars,
             review_graphs_dir=review_graphs_dir,
             logger=logger,
+            linked_ids=linked_ids,
         )
         logger.info("Wrote review index: %s", review_index_path)
         logger.info(

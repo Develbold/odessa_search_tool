@@ -51,7 +51,11 @@ Endpoints:
                                 optional ``?q=`` name filter carrying the
                                 cache CLI's token semantics (every
                                 whitespace-separated token
-                                casefold-contained, order-insensitive)
+                                casefold-contained, order-insensitive);
+                                every entry carries ``linked_gedcom`` read
+                                straight off the index entry (S03: True/False
+                                for who the linked GEDCOM export Siedkamp contain,
+                                None when the export wrote no linked GEDCOM)
 - ``GET /api/people/<id>``      the index's person entry plus ``family``
                                 (parents / children / spouses / siblings,
                                 every edge carrying its stable fact_id,
@@ -430,6 +434,15 @@ class ReviewSession:
                 "depth_discovered": person.get("depth_discovered"),
                 "fact_count": len(person.get("facts") or []),
                 "note_count": len(person.get("notes") or []),
+                # Linked-GEDCOM membership (S03): read straight off the
+                # index entry, never recomputed here.  True/False on an
+                # index that recorded the linked GEDCOM's people (every
+                # entry, linked and unlinked alike), and None when the
+                # index entry predates the field (the export wrote no
+                # linked GEDCOM -- a review-only export serves the list
+                # unmarked).  The shell badges strictly on true, so a
+                # null renders nothing and raises nothing.
+                "linked_gedcom": person.get("linked_gedcom"),
             })
         return payload
 
@@ -472,7 +485,10 @@ class ReviewSession:
     def person_payload(self, person_id: str) -> dict:
         """The index's own person entry, plus family adjacency, marriages,
         and a normalized graph entry. Unknown ids never reach here (the
-        handler 404s them)."""
+        handler 404s them).  ``linked_gedcom`` rides along with the index
+        entry verbatim (S03: stamped by the exporter on a gedcom+review
+        run, absent under a review-only one) -- pass-through, never
+        recomputed."""
         entry = json.loads(json.dumps(self.people_by_id[person_id]))
         entry["family"] = json.loads(json.dumps(self._adjacency[person_id]))
         entry["marriages"] = [
@@ -1142,6 +1158,12 @@ label[for=search] { font-size: 0.8rem; color: #6b6353; }
 #people-list li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; }
 #people-list li button:hover { background: #ece6d8; }
 #people-list li.selected button { background: #2f3b2f; color: #f4f1ea; }
+/* Linked-GEDCOM badge (S03): marks everyone the linked GEDCOM export Siedkamp
+   contain. Its own colors keep it legible on the normal background and on
+   the selected button's dark one (-- the selected rule flips to a light
+   surface so the badge never vanishes when the person is open). */
+.badge-linked { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; margin-right: 0.3rem; border-radius: 3px; background: #e7eede; color: #1a4a1a; border: 1px solid #9fae91; }
+#people-list li.selected button .badge-linked { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
 .hint { color: #77705f; font-style: italic; font-size: 0.85rem; }
 .missing { color: #8a3b2e; font-size: 0.85rem; }
 .fact-id { font-family: ui-monospace, monospace; font-size: 0.75rem; color: #6b6353; }
@@ -1561,7 +1583,21 @@ function renderPeople() {
   shown.forEach(function (p) {
     var li = document.createElement("li");
     if (p.id === selectedId) { li.className = "selected"; }
-    li.appendChild(actionButton(p.name || p.id, function () { showPerson(p.id); }));
+    var btn = document.createElement("button");
+    btn.type = "button";
+    /* The linked-GEDCOM badge (S03): strictly true -- a pre-S03 index
+       serves null/missing and a stamped-out person serves false, and
+       none of those renders a badge, so the bar shows only the people
+       the linked GEDCOM export really contains. */
+    if (p.linked_gedcom === true) {
+      var badge = el("span", "badge-linked", "ged");
+      badge.title = "in linked GEDCOM export";
+      badge.setAttribute("aria-label", "in linked GEDCOM export");
+      btn.appendChild(badge);
+    }
+    btn.appendChild(document.createTextNode(p.name || p.id));
+    btn.addEventListener("click", function () { showPerson(p.id); });
+    li.appendChild(btn);
     list.appendChild(li);
   });
   count.textContent = shown.length + " of " + people.length + " people shown";

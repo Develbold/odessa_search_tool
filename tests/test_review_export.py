@@ -125,6 +125,7 @@ def _export(graph: PersonGraph, root: Path, **kwargs):
         graph, kwargs.pop("document_texts", {}), kwargs.pop("snippet_texts", {}),
         index_path, documents_dir, **SUBJECT,
         review_graphs_dir=kwargs.pop("review_graphs_dir", graphs_dir),
+        linked_ids=kwargs.pop("linked_ids", None),
         **kwargs,
     )
     return summary, index_path, documents_dir
@@ -451,11 +452,13 @@ def test_export_is_byte_deterministic(tmp_path: Path):
         graph, document_texts, snippet_texts,
         one / "review.json", one / "docs", **SUBJECT,
         review_graphs_dir=one / "graphs",
+        linked_ids=None,
     )
     export_review(
         graph, document_texts, snippet_texts,
         two / "review.json", two / "docs", **SUBJECT,
         review_graphs_dir=two / "graphs",
+        linked_ids=None,
     )
     assert (one / "review.json").read_bytes() == (two / "review.json").read_bytes()
     assert sorted(p.name for p in (one / "docs").iterdir()) == sorted(p.name for p in (two / "docs").iterdir())
@@ -515,6 +518,7 @@ def test_unwritable_output_dir_raises_loudly(tmp_path: Path):
             _tiny_graph(), {}, {},
             blocker / "nested" / "review.json", blocker / "docs", **SUBJECT,
             review_graphs_dir=None,
+            linked_ids=None,
         )
 
 
@@ -723,6 +727,7 @@ def test_unwritable_graphs_dir_raises_loudly(tmp_path: Path):
             _tiny_graph(), {URL_FAMILY: FAMILY_TEXT}, {},
             tmp_path / "review.json", tmp_path / "docs", **SUBJECT,
             review_graphs_dir=blocker / "nested",
+            linked_ids=None,
         )
 
 
@@ -742,3 +747,89 @@ def test_skipped_graphs_step_leaves_pre_m007_index_shape(tmp_path: Path):
 
     # Summary always has graphs key, but 0/0 when skipped
     assert summary["graphs"] == {"present": 0, "absent": 0}
+
+
+# ---------------------------------------------------------------------------
+# S03 T02: linked-GEDCOM membership stamps
+# ---------------------------------------------------------------------------
+
+
+def test_linked_gedcom_stamp_true_and_false_for_every_person(tmp_path: Path):
+    """When linked_ids is set, every person entry -- linked and unlinked
+    alike, True and False alike -- carries linked_gedcom = (id in
+    linked_ids): the root's linked component stamped True, the same-named
+    unlinked person stamped False, never dropped and never silent.
+    """
+    graph = _build_graph()
+    # The set cli.py computes for the linked GEDCOM's only_person_ids:
+    # graph.connected_people of the subject. The fixture's unlinked
+    # Elisabeth (the rejected same-named person, INV-03: node, never an
+    # edge) stays out of it.
+    linked = frozenset(graph.connected_people("P1"))
+    assert linked == {"P1", "P2", "P3"}, (
+        "fixture sanity: subject, spouse and child are one component"
+    )
+    _, index_path, _ = _export(
+        graph, tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        linked_ids=linked,
+    )
+    index = _read_index(index_path)
+
+    # Additive-only: SCHEMA_VERSION stays 1, exactly like S01's graphs fields.
+    assert index["schema_version"] == 1
+
+    stamped = {pe["id"]: pe["linked_gedcom"] for pe in index["people"]}
+    assert stamped == {"P1": True, "P2": True, "P3": True, "P4": False}
+    # Real bools, not truthy impostors.
+    for value in stamped.values():
+        assert isinstance(value, bool)
+
+    # Sorted deterministic: people order is unchanged and every entry got
+    # the stamp exactly once.
+    assert [pe["id"] for pe in index["people"]] == ["P1", "P2", "P3", "P4"]
+    assert all("linked_gedcom" in pe for pe in index["people"])
+
+    # The stamp does not disturb any other field: the entries are the
+    # pre-S03 entries plus the one key (checked against a None export
+    # in the byte-identity test below).
+
+
+def test_review_only_index_stamps_nothing_and_is_byte_identical_to_pre_s03(tmp_path: Path):
+    """A review-only run that wrote no linked GEDCOM (linked_ids=None):
+    the serialized index carries 'linked_gedcom' nowhere, and stripping
+    the stamped key from a stamped run's people entries yields the exact
+    same index -- the change is additive-only, so the pre-S03 index shape
+    survives byte-identical (pinned, not assumed).
+    """
+    graph = _build_graph()
+    linked = frozenset(graph.connected_people("P1"))
+    none_dir, stamped_dir = tmp_path / "none", tmp_path / "stamped"
+    export_review(
+        graph, {URL_FAMILY: FAMILY_TEXT}, {},
+        none_dir / "review.json", none_dir / "docs", **SUBJECT,
+        review_graphs_dir=None, linked_ids=None,
+    )
+    export_review(
+        graph, {URL_FAMILY: FAMILY_TEXT}, {},
+        stamped_dir / "review.json", stamped_dir / "docs", **SUBJECT,
+        review_graphs_dir=None, linked_ids=linked,
+    )
+
+    none_text = (none_dir / "review.json").read_text(encoding="utf-8")
+    stamped_text = (stamped_dir / "review.json").read_text(encoding="utf-8")
+
+    assert "linked_gedcom" not in none_text, (
+        "a review-only export must stamp the field nowhere -- the index "
+        "stays byte-identical to the pre-S03 shape"
+    )
+    assert none_text != stamped_text, "sanity: the stamped run really differs"
+
+    none_index = json.loads(none_text)
+    stamped_index = json.loads(stamped_text)
+    for pe in stamped_index["people"]:
+        expected = pe["id"] in linked
+        assert pe.pop("linked_gedcom") == expected, (
+            f"person {pe['id']} stamp is not (id in linked_ids)"
+        )
+    assert none_index == stamped_index

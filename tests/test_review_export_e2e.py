@@ -373,3 +373,81 @@ def test_register_inference_marker_rides_as_note_not_snippet(monkeypatch, tmp_pa
     assert edge["evidence"]["evidence_text"] == row[:400]
     assert marker not in edge["evidence"]["evidence_text"]
     assert edge["evidence"]["evidence_note"] == marker
+
+
+# ---------------------------------------------------------------------------
+# S03 T02: linked-GEDCOM membership stamps at the CLI level
+# ---------------------------------------------------------------------------
+
+
+def _indi_names(ged_path):
+    """The NAME values of the INDI records a GEDCOM file contains (the
+    GEDCOM writer remaps person ids to @Ix@ xrefs, so names are the
+    cross-export handle). NAME lines are tracked per record, so the
+    SUBM record's NAME never pollutes the set."""
+    names = []
+    in_indi = False
+    for line in ged_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("0 "):
+            in_indi = line.endswith(" INDI")
+        elif in_indi and line.startswith("1 NAME "):
+            names.append(line[len("1 NAME "):])
+    return names
+
+
+def test_default_run_stamps_linked_gedcom_membership_matching_the_linked_gedcom(
+    monkeypatch, tmp_path,
+):
+    """S03 T02: a gedcom+review run (the defaults) stamps every index
+    person entry with linked_gedcom, and the linked_gedcom-true set
+    agrees with the people the linked GEDCOM export actually contains
+    (same membership set write_gedcom received as only_person_ids).
+    Entry sets are compared by exported NAME strings -- the GEDCOM
+    remaps person ids to @Ix@ xrefs, so the original Pn ids do not
+    appear there."""
+    assert _run_cli(monkeypatch, tmp_path) == 0
+
+    index = _load_index(tmp_path)
+    people = index["people"]
+    assert people, "fixture produced no people"
+
+    # Every index person entry carries the bool -- linked and unlinked
+    # alike -- so the explorer can badge without guessing.
+    for person in people:
+        assert "linked_gedcom" in person, (
+            f"person {person['id']} entry carries no linked_gedcom stamp"
+        )
+        assert isinstance(person["linked_gedcom"], bool)
+    assert index["schema_version"] == 1, "additive-only: SCHEMA_VERSION stays 1"
+
+    # The linked-true set is exactly the linked GEDCOM's INDI contents.
+    true_names = {
+        f"{person['primary_given']} /{person['primary_surname']}/"
+        for person in people if person["linked_gedcom"]
+    }
+    assert true_names, "the subject at least is always linked"
+    exported = set(_indi_names(tmp_path / "GruneWoltdamm_Wilhelm_linked.ged"))
+    assert exported == true_names, (
+        "the linked_gedcom-true index entries must agree with the people "
+        "written into the exported linked GEDCOM"
+    )
+    # The stamp filters: the linked GEDCOM lists the stamped people only,
+    # and the plain (full) GEDCOM lists at least the same set.
+    full_exported = set(_indi_names(tmp_path / "GruneWoltdamm_Wilhelm.ged"))
+    assert exported <= full_exported, (
+        "the linked GEDCOM is a subset of the full one"
+    )
+
+
+def test_review_only_run_serves_the_index_unmarked(monkeypatch, tmp_path):
+    """S03 T02: a review-only export wrote no linked GEDCOM -- the index
+    carries 'linked_gedcom' nowhere (the honest unmarked list, byte-
+    identical to the pre-S03 shape), and no .ged is written."""
+    assert _run_cli(monkeypatch, tmp_path, "--formats", "review") == 0
+
+    index_text = (tmp_path / _INDEX_NAME).read_text(encoding="utf-8")
+    assert "linked_gedcom" not in index_text, (
+        "a review-only export serves the list honestly without the badge field"
+    )
+    assert not (tmp_path / "GruneWoltdamm_Wilhelm.ged").exists()
+    assert not (tmp_path / "GruneWoltdamm_Wilhelm_linked.ged").exists()

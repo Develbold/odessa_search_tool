@@ -38,6 +38,13 @@ Graphs store (when review_graphs_dir is not None):
 R036 self-containment: graphs_dir in the index is the bare directory name
 (no absolute path), matching the documents_dir convention.
 
+Linked-GEDCOM membership (S03): when the run also wrote the linked GEDCOM
+(graph.connected_people of the subject), every person entry carries
+``linked_gedcom``: <bool> -- True and False alike, so the reviewer sees
+who the linked export drops, never silence. A review-only export (no
+linked GEDCOM was written) stamps nothing: the field is absent and the
+index stays byte-identical to the pre-S03 shape.
+
 Honesty rules, mirroring the GEDCOM exporter's R017 handling:
 
 - provenance is never fabricated: a fact whose winning value arrived
@@ -381,6 +388,7 @@ def export_review(
     *,
     subject_given: str,
     subject_surname: str,
+    linked_ids: frozenset[str] | None,
     max_document_chars: int = DEFAULT_MAX_DOCUMENT_CHARS,
     review_graphs_dir: Path | None,
     logger: logging.Logger | None = None,
@@ -404,6 +412,16 @@ def export_review(
     logger when None; the CLI passes its run logger so per-person render
     warnings land in the search log.
 
+    ``linked_ids`` is REQUIRED too (no default; every call site states the
+    fact loudly): when the run also wrote the linked GEDCOM, the frozenset
+    write_gedcom received as only_person_ids -- graph.connected_people of
+    the subject, root included; None when the run wrote no linked GEDCOM
+    (a review-only export). When set, every person entry -- linked and
+    unlinked alike -- is stamped with "linked_gedcom": <bool> (True and
+    False, not only True). When None, the field is written nowhere and
+    the index stays byte-identical to the pre-S03 shape. SCHEMA_VERSION
+    stays 1: additive-only, exactly like the S01 graphs fields.
+
     Returns {"documents", "truncated", "snippet", "absent", "people",
     "relationships", "marriages", "graphs"}: the document counts describe
     the documents store (files written / truncated / kind=snippet /
@@ -426,6 +444,17 @@ def export_review(
         _person_entry(graph, person, filename_by_url)
         for person in sorted(graph.people(), key=lambda p: p.id)
     ]
+
+    # Linked-GEDCOM membership (S03): when the run also wrote a linked
+    # GEDCOM, every person entry -- linked and unlinked alike, True and
+    # False alike -- carries the membership bool the explorer badges the
+    # people-selection bar with (S03 T03). A review-only run
+    # (linked_ids=None) wrote no linked GEDCOM: the field is stamped
+    # nowhere and the index stays byte-identical to the pre-S03 shape --
+    # honest absence, no silent feature loss, no silent staleness.
+    if linked_ids is not None:
+        for pe in people:
+            pe["linked_gedcom"] = pe["id"] in linked_ids
 
     # Graphs step: per-person immediate-family PNGs with honest absence entries.
     graphs_present = 0
