@@ -26,6 +26,18 @@ hits log "(cached)" instead), then prints the review-store counts the CLI
 logged, so a caller can verify "0 fetched documents, cache hits only" from
 the run's own log.
 
+Recall seeding interplay (D076, M010/S03): when the re-run's output
+directory holds a live ``<base>_review_verdicts.jsonl`` for the same
+root, the crawl now automatically seeds the reviewer's missing-person
+recalls as extra by-name search subjects -- names the previous run never
+searched, so a warm cache cannot serve them and every seed's search is a
+guaranteed miss. The miss policies are the honest answers to that:
+the default ``--on-miss abort`` fails loudly before any live request is
+issued (the sentinel session makes one structurally impossible anyway);
+``--on-miss empty404`` completes the replay degraded -- the seeds land
+as searched-but-empty persons -- and the printed miss count must be
+reported with that export, never presented as a clean replay.
+
 Usage:
   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
       --contact <contact> --max-tree-search-depth 2 --max-generations 5 \

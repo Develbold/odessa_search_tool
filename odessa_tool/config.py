@@ -122,3 +122,24 @@ class CrawlConfig:
             "OdessaGenealogyResearchBot/0.1 "
             f"(personal, low-volume genealogical research; contact: {contact})"
         )
+
+    @property
+    def export_base_name(self) -> str:
+        """The canonical per-run stem for every export file the CLI writes.
+
+        ``cli.py`` builds every export filename from this one stem -- GEDCOM,
+        linked GEDCOM, GraphML, DOT, PNG, CSV, the review index and the
+        review documents/graphs dirs -- and the review verdicts sidecar
+        lookup keys on it too: the sidecar that belongs to this run's own
+        review export is exactly
+        ``<output_dir>/<export_base_name>_review_verdicts.jsonl``.
+
+        Computing it here (rather than inline in ``cli.py``, or duplicated
+        again in ``crawl.py``) gives the derivation one canonical home so
+        the export filenames and the sidecar path cannot drift apart.
+
+        A pure derivation, deliberately free of validation: the CLI layer
+        enforces non-empty given/surname, and no consumer benefits from a
+        second check here.
+        """
+        return f"{self.surname}_{self.given_name}".replace(" ", "_")

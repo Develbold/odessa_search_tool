@@ -19,6 +19,15 @@ below rather than hoped away:
 * The father cell names a **given name only** -- the surname is implied
   by the family -- so using it at all means inferring a surname, which
   nothing else in this project does.
+* A register states ONE event class per document -- but the when-blob is
+  slot-agnostic fixed text. Without the record kind (T03), a death
+  register's dates masquerade as birth data and poison the same-named
+  adult's real later events through the chronology gate. The kind is
+  derived from the document's own leading lines (stated on the first
+  line for 45 of the 49 REG-FM documents, per the survey),
+  cross-checked against the header's column vocabulary, and
+  undecidable / disagreeing / multi-section documents are refused
+  outright.
 * A village register is exactly where two different people share a name,
   a birth year and a birth place, which is precisely the case the
   graph's identity guards cannot separate.
@@ -46,6 +55,29 @@ REFUSAL_STRADDLES_CUT = "label-straddles-cut"
 REFUSAL_COMBINED_FATHER_MOTHER = "combined-father-mother-column"
 REFUSAL_ROLES_INCOMPLETE = "roles-incomplete"
 REFUSAL_NON_NAME_FATHER = "non-name-father-cell"
+# T03 (record-kind honesty -- the survey's never-landed step 3): the three
+# ways a document can fail to establish its event class honestly. The kind
+# derivation runs inside _parse_rows at the same point of the same checks
+# _refusal_reason re-runs, so a refusal logged from register_candidates'
+# empty path names the same class the parser stopped on.
+REFUSAL_KIND_UNDECIDABLE = "kind-undecidable"
+REFUSAL_KIND_DISAGREES = "kind-disagrees"
+REFUSAL_MULTI_SECTION = "multi-section"
+
+# The record-kind vocabulary (T03). English kind words are word-bounded
+# (\bborn\b, so a surname that merely ends in -born cannot fake a kind);
+# the German event words are compound stems matched as plain substrings,
+# because German compounds carry no word boundary at the stem
+# ("Geburtsregister", "Todesfall", "Sterbefall", "gestorben"). Bare "tod"
+# is deliberately absent: it is a common surname (Todt). Baptism is the
+# birth-event class (the survey's own disposition: a baptism row records
+# the birth event).
+_KIND_BIRTH = "birth"
+_KIND_BAPTISM = "baptism"
+_KIND_DEATH = "death"
+_KIND_BIRTH_RE = re.compile(r"\bbirths?\b|\bborn\b|geburt|geboren", re.IGNORECASE)
+_KIND_BAPTISM_RE = re.compile(r"\bbaptisms?\b|\bchristenings?\b|tauf", re.IGNORECASE)
+_KIND_DEATH_RE = re.compile(r"\bdeaths?\b|\bdied\b|todes|sterbe|gestorben", re.IGNORECASE)
 
 from .normalization import (
     PersonKey,
@@ -78,6 +110,66 @@ def _find_header(text: str) -> tuple[int, str] | tuple[None, None]:
         if "father" in low and "mother" in low:
             return i, line
     return None, None
+
+
+def _kinds_in_line(line: str) -> frozenset[str]:
+    """Which event kinds a line names (T03's vocabulary above)."""
+    kinds: set[str] = set()
+    if _KIND_BIRTH_RE.search(line):
+        kinds.add(_KIND_BIRTH)
+    if _KIND_BAPTISM_RE.search(line):
+        kinds.add(_KIND_BAPTISM)
+    if _KIND_DEATH_RE.search(line):
+        kinds.add(_KIND_DEATH)
+    return frozenset(kinds)
+
+
+def _derive_record_kind(text: str, index: int, header: str) -> tuple[str | None, str | None]:
+    """The document's record kind, derived conservatively (T03 -- the survey's
+    never-landed step 3: kind from the document's own leading lines,
+    cross-checked, bail out honestly).
+
+    Returns (kind, refusal_reason): the kind -- "baptism" folds onto the
+    birth-event class at the row-routing step while the vocabulary keeps
+    them distinct, so a disagreeing label is still caught -- or (None,
+    reason) when the document must be refused. The rules, in order, all
+    conservative:
+
+    * kind-undecidable: no kind vocabulary in the lines before the header
+      (the survey's three "Film NN - a Koblenz Extraction" documents), or
+      the record names more than one event class ("Births and Deaths ...").
+    * kind-disagrees: the header's own column vocabulary names the opposite
+      event class (a "Date of Death" column on a first line claiming
+      births) -- the record contradicts itself, so its leading-line kind
+      cannot be trusted either.
+    * multi-section: more than one Father+Mother header line -- a section
+      compilation (the survey's snebgb-d births+deaths shape) whose
+      sections share one column geometry but not one row semantics; parsed
+      as one table, the second section's dates ride whichever slot the
+      first section established. One geometry, two semantics: refuse
+      rather than guess.
+
+    The callers (_parse_rows and _refusal_reason) run this at the same
+    point of the same surrounding checks, so a parse refusal and its
+    logged reason name the same class.
+    """
+    kinds: set[str] = set()
+    for line in text.splitlines()[:index]:
+        kinds |= _kinds_in_line(line)
+    if len(kinds) != 1:
+        return None, REFUSAL_KIND_UNDECIDABLE
+    kind = next(iter(kinds))
+    for _start, label in _header_tokens(header):
+        label_kinds = _kinds_in_line(label)
+        if any((k == _KIND_DEATH) != (kind == _KIND_DEATH) for k in label_kinds):
+            return None, REFUSAL_KIND_DISAGREES
+    father_mother_lines = sum(
+        1 for line in text.splitlines()[index:]
+        if "father" in line.lower() and "mother" in line.lower()
+    )
+    if father_mother_lines > 1:
+        return None, REFUSAL_MULTI_SECTION
+    return kind, None
 
 
 def _header_tokens(header: str) -> list[tuple[int, str]]:
@@ -236,6 +328,14 @@ class _Row:
     father: str
     mother: str
     raw: str
+    # T03 record-kind honesty: a death-kind row's when-blob lands HERE --
+    # its dates are death data and never birth data (the birth fields stay
+    # None) -- so a death row cannot feed the birth-data identity matching,
+    # the record-context map, or a PersonFact's birth fields with the
+    # register's event dates. Birth- and baptism-kind rows leave both
+    # fields None (byte-identical to the pre-T03 rows).
+    death_year: str | None = None
+    death_place: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -317,7 +417,23 @@ def _parse_rows(text: str) -> list[_Row]:
     index, header = _find_header(text)
     if header is None:
         return []
+    # The early-exit sequence below mirrors _refusal_reason's checks one
+    # for one, in order, so a parse that stops and the reason logged about
+    # the same document always name the same class. The token- and row-
+    # count checks duplicate their _column_cuts guards for that parity (both
+    # refuse empty anyway); the record-kind gate is genuinely new -- a
+    # document cannot honestly be parsed into people until its event class
+    # is established (T03).
+    if len(_header_tokens(header)) < 4:
+        return []
+    kind, kind_reason = _derive_record_kind(text, index, header)
+    if kind is None:
+        # _refusal_reason (below) re-runs these same checks in the same
+        # order and names the exact class on the (uncached) empty path.
+        return []
     lines = text.splitlines()[index + 1:]
+    if len(_data_rows(lines)) < _MIN_DATA_ROWS:
+        return []
     established = _column_cuts(header, lines)
     if established is None:
         return []
@@ -325,6 +441,12 @@ def _parse_rows(text: str) -> list[_Row]:
     roles = _roles(labels)
     if roles is None:
         return []
+
+    # T03 row routing: death-kind rows carry their when-blob as DEATH data
+    # (the row describes a death, not a birth -- the register's parent/
+    # child columns describe the deceased's parentage, not a birth event).
+    # Birth- and baptism-kind rows keep today's routing byte for byte.
+    death_rows = kind == _KIND_DEATH
 
     rows: list[_Row] = []
     for raw in _data_rows(lines):
@@ -344,10 +466,19 @@ def _parse_rows(text: str) -> list[_Row]:
         place = re.sub(r"\s+", " ", place).strip() or None
         rows.append(_Row(
             surname=name.group(1).strip(), given=name.group(2).strip(),
-            birth_year=date, birth_place=place,
+            birth_year=None if death_rows else date,
+            birth_place=None if death_rows else place,
             father=fields[int(roles["father"])], mother=fields[int(roles["mother"])],
             raw=raw.rstrip(),
+            death_year=date if death_rows else None,
+            death_place=place if death_rows else None,
         ))
+    # The kind decision is a per-DOCUMENT fact; logging it here (inside the
+    # text-memoized body) gives exactly-one line per document at zero
+    # per-(subject, document)-visit cost, and a crawl log shows which slot
+    # class the parser routed each register document's dates into.
+    if rows:
+        logger.debug("register kind: %s (%d rows): %s", kind, len(rows), text.splitlines()[0][:80])
     return rows
 
 
@@ -410,18 +541,23 @@ def _refusal_reason(text: str) -> str | None:
     Called only on the empty path, from ``register_candidates`` -- which
     holds the document URL for the log line -- so the URL never enters
     ``_parse_rows``' cache key (D-01) and the memo is untouched. The early-
-    exit checks are re-run here rather than reported from inside the memo:
-    the reason codes are the same vocabulary the survey script prints
-    (scripts/survey_register_refusals.py), so a logged refusal and a survey
-    histogram row are directly comparable. ``_column_cuts`` returning None
-    below is unambiguously the straddle guard because the token and row
-    counts it also refuses on have already been ruled out.
+    exit checks are re-run here in the exact order _parse_rows runs them
+    (no header, tokens, record kind, row count, column cuts, roles) rather
+    than reported from inside the memo: the reason codes are the same
+    vocabulary the survey script prints (scripts/survey_register_refusals.py),
+    so a logged refusal and a survey histogram row are directly comparable.
+    ``_column_cuts`` returning None below is unambiguously the straddle
+    guard because the token and row counts it also refuses on have already
+    been ruled out.
     """
     index, header = _find_header(text)
     if header is None:
         return REFUSAL_NO_HEADER
     if len(_header_tokens(header)) < 4:
         return REFUSAL_TOO_FEW_HEADER_TOKENS
+    kind_unused, kind_reason = _derive_record_kind(text, index, header)
+    if kind_reason is not None:
+        return kind_reason
     lines = text.splitlines()[index + 1:]
     if len(_data_rows(lines)) < _MIN_DATA_ROWS:
         return REFUSAL_TOO_FEW_DATA_ROWS
@@ -490,7 +626,10 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     Returns the same ``FamilySheetResult`` shape the family-sheet parser
     produces, so nothing downstream needs to know where a fact came from.
     """
-    from .extraction import FamilySheetResult, ParentChildFact, PersonFact  # circular at module scope
+    from .extraction import (  # circular at module scope
+        FamilySheetResult, ParentChildFact, PersonFact,
+        _collapse_record_birth_values, _context_key, _record_context_birth_data,
+    )
 
     result = FamilySheetResult()
     if not document_text:
@@ -502,6 +641,24 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         if reason:
             logger.debug("register refused (%s): %s", reason, document_url)
         return result
+
+    # T03 item 3: register rows joined T01's record-context map -- the
+    # builder feeds birth-kind register rows' stated (name, birth_year,
+    # birth_place) into the same document-level map (death-kind rows state
+    # no birth data of their own and feed nothing). Every mention this
+    # document emits whose own row states no birth data -- a death-kind row
+    # is always one -- resolves its identity against the collapse of what
+    # the record states for its name.
+    _ctx_blocks, document_map = _record_context_birth_data(document_text)
+
+    def _record_context(given: str, surname: str) -> tuple[str | None, str | None]:
+        key = _context_key(given, surname)
+        if key is None:
+            return (None, None)
+        values = document_map.get(key)
+        if not values:
+            return (None, None)
+        return _collapse_record_birth_values(values) or (None, None)
 
     want = _identity(subject_given, subject_surname)
     matching = [r for r in rows if _identity(r.given, r.surname) == want]
@@ -527,16 +684,26 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     non_name_father_count = 0
     for row in matching:
         full_name = f"{row.given} {row.surname}"
-        # R015: the register row IS the evidence for the birth fields it
-        # states -- each supplied field cites the row's own raw line.
+        # R015: the register row IS the evidence for the vital fields it
+        # states -- birth for birth-/baptism-kind rows, death for death-kind
+        # ones (T03); each supplied field cites the row's own raw line.
         subject_evidence = {
             field_name: row.raw
-            for field_name in ("birth_year", "birth_place")
+            for field_name in ("birth_year", "birth_place", "death_year", "death_place")
             if getattr(row, field_name)
         }
+        # T03 item 2/3: a death-kind row states no birth data of its own
+        # (its when-blob is death data), so its mention is data-less for
+        # identity routing and takes the record context the same record
+        # states for this name. An undated birth-kind row is the same shape.
+        ctx_year, ctx_place = (None, None)
+        if row.birth_year is None and row.birth_place is None:
+            ctx_year, ctx_place = _record_context(row.given, row.surname)
         result.person_facts.append(PersonFact(
-            full_name, row.birth_year, row.birth_place, None, None, None, None, True,
+            full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
+            None, None, True,
             document_url=document_url, evidence=subject_evidence,
+            context_birth_year=ctx_year, context_birth_place=ctx_place,
         ))
         if unseparable:
             continue
@@ -573,6 +740,16 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
                 parent_name, full_name, document_url, evidence,
                 child_birth_year=row.birth_year, child_birth_place=row.birth_place,
                 evidence_note=evidence_note,
+                # T03: the child side IS this row's own mention, so a row
+                # that states no birth data (death-kind or undated) takes
+                # the same record context here. The parent side
+                # deliberately takes none: the register has no block
+                # geometry to exclude its own same-named rows with (the
+                # sheet path's collision exclusion), so feeding parent
+                # cells would let a row named after its own father steal
+                # the father's identity -- the poison class this slice
+                # eliminates.
+                child_context_birth_year=ctx_year, child_context_birth_place=ctx_place,
             ))
             # The parent becomes a named individual in their own right, so
             # graph.families() can fill its HUSB/WIFE slots from the sex

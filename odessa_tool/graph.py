@@ -590,6 +590,55 @@ class PersonGraph:
             return None
         return birth_year or birth_place or f"distinct-from-{existing_id}"
 
+    def resolve_degenerate_same_name_child_suffix(
+        self, parent_id: str, given: str, surname: str, variant_table: VariantTable,
+    ) -> str | None:
+        """The degenerate same-name parent-child split's suffix (T02).
+
+        The caller has already established one of the record's own
+        parent-child facts collapsed: both its sides resolved to the same
+        Person node (crawl.py's pcf loop), or the fact side resolved to
+        the same default node the parent side resolved to (crawl.py's
+        person_facts loop). A person cannot be their own parent, so the
+        collapse is NOT discardable noise -- it is the record's positive
+        structural statement that two distinct people are in play: a
+        same-named child (typically an infant whose row carries only its
+        death data) and the adult it was named after. This method answers
+        the only question the caller still needs answered: is the collapse
+        actually a same-name one (this identity's canonical key equals the
+        child names' canonical key under person_identity_key -- the same
+        resolution every identity decision uses)? When it is, return the
+        machinery's existing "distinct-from-{id}" vocabulary so the child
+        side re-resolves onto its own identity; when it is not, return
+        None and the caller keeps the old skip.
+
+        No data predicates, no chronology, no new comparison vocabulary --
+        the name equality plus the caller's established same-node collapse
+        is the whole signal (INV-02: a stated structural fact, not a
+        heuristic). Non-matchable keys (D-08: a missing name part can
+        never be identity-matched) return None for the same reason they
+        are never read from or written to the identity index.
+
+        Like resolve_identity_suffix's returns, the suffix goes through
+        _canonical_identity_suffix at get_or_create_person, so repeat
+        mentions of the split child hash back to this one identity for as
+        long as the graph lives -- while remaining deliberately
+        non-canonical across documents (MEM119: the documented over-split
+        trade; the review surface and a human merge in Gramps are the
+        remedy)."""
+        parent = self._people.get(parent_id)
+        if parent is None:
+            return None
+        parent_key = person_identity_key(
+            parent.primary_given, parent.primary_surname, variant_table,
+        )
+        child_key = person_identity_key(given, surname, variant_table)
+        if not (parent_key.is_matchable and child_key.is_matchable):
+            return None
+        if (parent_key.given, parent_key.surname) != (child_key.given, child_key.surname):
+            return None
+        return f"distinct-from-{parent_id}"
+
     def subject_visit_conflict(
         self, person_id: str, birth_year: str | None, birth_place: str | None,
     ) -> str | None:
@@ -650,41 +699,141 @@ class PersonGraph:
         """Plurality citation policy for a day/month disagreement or within-
         threshold year difference that does not trigger an identity split.
 
-        Tracks per-value distinct-document_url citation counts. When the
-        challenger's count strictly exceeds the incumbent's, swaps the stored
-        value and its provenance (the winner's citation becomes the recorded
-        one -- R016 winner-record rule). Ties keep the incumbent. Returns the
-        replacement note (always non-None when field_name is a date label),
-        listing every cited value with its source count and stating the verdict.
-        The 'Sources disagree on {label}: ' prefix is kept intact so
+        Two tiers, both inside the existing tally machinery:
+
+        - Same stated year (or a shape from which no year can be read):
+          per-value citation counts exactly as the M006 policy defined
+          them -- raw value strings, the anonymous-1 floor on the count,
+          and the reviewed note that names no documents. This tier owns
+          day/month disagreements between two shapes of one year.
+        - Differing stated years (D075): a corroboration vote keyed by
+          the machinery's own _extract_year -- every value ever cited
+          for the field groups by the year it states, each year's vote
+          is the number of distinct document_urls that stated it in any
+          shape (same anonymous-1 floor per value), and a challenger
+          year with strictly more sources than the incumbent year's
+          swaps in the tipper's value and citation (R016 winner-record
+          rule, unchanged). This is the year dimension of the same
+          plurality idea: two documents stating one year at two shapes
+          ("18 Jan 1908" and bare "1908") corroborate that year, so a
+          first-stated outlier year ("1906") cannot keep the field just
+          because the shapes never tallied together.
+
+        Ties keep the incumbent in both tiers (no oscillation). Returns
+        the replacement note (always non-None when field_name is a date
+        label), listing every cited value: the same-year tier with its
+        source count and verdict exactly as reviewed (M006, byte-for-
+        byte, no document names); the year-vote tier additionally names
+        every citing document URL and the winning year's corroboration,
+        so the agreeing source cluster a reviewer must judge (including
+        a unanimous-but-wrong one) is visible in the note. The
+        'Sources disagree on {label}: ' prefix is kept intact so
         review_replay.parse_warning_note continues to recognise it."""
         label = _CONFLICT_FIELD_LABELS.get(field_name)
         if label is None:
             return None
         challenger_url = new_source.document_url if new_source else None
         self._add_date_tally(person_id, field_name, new_value, challenger_url)
-        incumbent_count = self._date_tally_count(person_id, field_name, existing)
-        challenger_count = self._date_tally_count(person_id, field_name, new_value)
-        field_tallies = self._date_tallies.get(person_id, {}).get(field_name, {})
-        all_values: set[str] = set(field_tallies.keys()) | {existing, new_value}
+
+        incumbent_year = _extract_year(existing)
+        challenger_year = _extract_year(new_value)
+
+        def _unit(n: int) -> str:
+            return "source" if n == 1 else "sources"
+
+        if (
+            incumbent_year is None
+            or challenger_year is None
+            or incumbent_year == challenger_year
+        ):
+            # Tier 1 -- per-value plurality, byte-for-byte the reviewed M006
+            # policy: raw value strings, anonymous-1 floor, no document names.
+            incumbent_count = self._date_tally_count(person_id, field_name, existing)
+            challenger_count = self._date_tally_count(person_id, field_name, new_value)
+            field_tallies = self._date_tallies.get(person_id, {}).get(field_name, {})
+            all_values: set[str] = set(field_tallies.keys()) | {existing, new_value}
+
+            def _fmt(v: str) -> str:
+                n = self._date_tally_count(person_id, field_name, v)
+                return f"{v!r} ({n} {_unit(n)})"
+
+            sorted_vals = sorted(
+                all_values,
+                key=lambda v: (-self._date_tally_count(person_id, field_name, v), v),
+            )
+            values_str = ", ".join(_fmt(v) for v in sorted_vals)
+
+            if challenger_count > incumbent_count:
+                setattr(person, field_name, new_value)
+                if new_source is not None:
+                    person.fact_provenance[field_name] = new_source
+                verdict = f"swapped to plurality value {new_value!r}"
+            elif incumbent_count > 1:
+                verdict = "keeping the plurality value"
+            else:
+                verdict = "keeping the first"
+
+            return (
+                f"Sources disagree on {label}: {values_str} -- {verdict}. "
+                "Verify against the source documents."
+            )
+
+        # Tier 2 -- differing stated years (D075): the corroboration vote.
+        # Votes come off the existing value -> set(url) tallies, grouped by
+        # the year each value states (plus the current incumbent and this
+        # challenger, which may not be tally keys when no FactSource ever
+        # carried a URL for them); each year's vote is the max(1, len(urls))
+        # anonymous-1 floor _date_tally_count already applies.
+        tallied = self._date_tallies.get(person_id, {}).get(field_name, {})
+        stated_values = list(tallied.keys())
+        for v in (existing, new_value):
+            if v not in stated_values:
+                stated_values.append(v)
+        year_group_urls: dict[int, set[str]] = {}
+        for v in stated_values:
+            year_group_urls.setdefault(_extract_year(v), set()).update(tallied.get(v, ()))
+
+        def _year_votes(v: str) -> int:
+            return max(1, len(year_group_urls.get(_extract_year(v), ())))
+
+        incumbent_votes = _year_votes(existing)
+        challenger_votes = _year_votes(new_value)
 
         def _fmt(v: str) -> str:
             n = self._date_tally_count(person_id, field_name, v)
-            unit = "source" if n == 1 else "sources"
-            return f"{v!r} ({n} {unit})"
+            entry = f"{v!r} ({n} {_unit(n)}"
+            urls = sorted(tallied.get(v, ()))
+            if urls:
+                entry += ": " + ", ".join(urls)
+            return entry + ")"
+
+        def _year_rank(v: str) -> tuple[int, int]:
+            year = _extract_year(v)
+            # Most-corroborated year first; ties read chronologically;
+            # a value with no readable year (a bystander) sorts last.
+            return (1, year) if year is not None else (2, 0)
 
         sorted_vals = sorted(
-            all_values,
-            key=lambda v: (-self._date_tally_count(person_id, field_name, v), v),
+            stated_values,
+            key=lambda v: (
+                -_year_votes(v),
+                _year_rank(v),
+                -self._date_tally_count(person_id, field_name, v),
+                v,
+            ),
         )
         values_str = ", ".join(_fmt(v) for v in sorted_vals)
 
-        if challenger_count > incumbent_count:
+        if challenger_votes > incumbent_votes:
             setattr(person, field_name, new_value)
             if new_source is not None:
                 person.fact_provenance[field_name] = new_source
-            verdict = f"swapped to plurality value {new_value!r}"
-        elif incumbent_count > 1:
+            verdict = (
+                f"swapped to plurality value {new_value!r} "
+                f"(year {challenger_year} corroborated by "
+                f"{challenger_votes} {_unit(challenger_votes)} vs {incumbent_votes})"
+            )
+        elif incumbent_votes > 1:
             verdict = "keeping the plurality value"
         else:
             verdict = "keeping the first"

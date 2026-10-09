@@ -591,6 +591,77 @@ to share.  A broken export (missing, unreadable, corrupt, or
 future-schema index; missing documents store) exits 2 naming the file,
 exactly like review-serve.
 
+### Recall seeding on re-runs
+
+The review loop closes by itself as far as the crawl is concerned: when
+a run's `--output-dir` already holds a live
+`<base>_review_verdicts.jsonl` for the SAME root -- the verdict sidecar
+sibling of `<base>_review.json` that the explorer and harness use (see
+"Marking facts" above) -- the crawler reads it before the first request
+is spent and seeds every live missing-person report as a search subject
+of its own.  This is automatic, with no flag, and independent of
+`--formats`: even a csv-only re-run in the same directory seeds the same
+names.  Only the sidecar belonging to this run's own export base is
+read -- a shared output directory never couples one root's re-run to
+another root's sidecar -- and without a matching sidecar the run is
+byte-identical to before.
+
+**What seeds.**  Exactly the live (non-cleared) missing-person reports
+whose name has both parts: one part is not searchable by name, and
+a missing-fact report claims a value for a person the export already
+has -- there is nothing to search for it.  Canonically identical names
+from two reports (e.g. the same person recalled against different
+anchors) are one search, first filed wins, and the root itself is never
+re-searched -- it is already a subject.
+
+**How they run.**  Each seed is a depth-0 direct subject searched by
+name exactly like the root, with the full `--max-tree-search-depth`
+allowance from itself, under the ordinary crawl bounds and the soft
+request budget (a budget exhausted mid-seed finishes that seed's search
+before the run stops).  The search-order machinery is untouched: under
+direct-first a seed serves after the connected tree while nothing links
+it to the subject's component, and re-promotes the moment a document
+welds it there.  Relationships are still built from documents only -- a
+recall's asserted relation to its anchor stays review metadata and
+never fabricates an edge; the seed's search supplies whatever family
+rows the documents actually carry.
+
+**Cost.**  A seed costs what any subject costs, 2 requests per
+category.  17 recalled people on a cold cache with all 16 categories is
+500+ requests -- scope `--categories` or raise `--max-requests` for the
+follow-up run.  On a warm-cache re-run every previously searched person
+is free, so the budget goes to the recalled names.
+
+**Skips** (each logged with its report id): cleared (tombstoned)
+reports, missing-fact reports, and one-part names.
+
+**Provenance.**  Every seeded person carries a note naming the report
+id -- the `missing/<12 hex>` content digest, never the reviewer's
+comment -- so a searched-but-empty seed is understandable on the review
+surface instead of mysterious.  The note appears as the person's
+warning entry in the review index (and as a GEDCOM NOTE record).
+
+**The crawl is a read-only consumer.**  A re-run leaves the sidecar
+byte-identical; recall reports are cleared only in the explorer.
+
+Two interplays worth knowing:
+
+- **Cache-only replay** (`scripts/reexport_cache_only.py`): a recalled
+  name was never searched before, so a warm cache cannot serve it.  The
+  default `--on-miss abort` therefore fails loudly -- before any live
+  request is issued -- whenever the sidecar holds live reports the
+  previous run never searched; `--on-miss empty404` completes the
+  replay degraded, and the miss count it reports must be reported with
+  that export, never presented as a clean replay.
+- **The review harness**: a recalled person present in the new export
+  makes the report answer "already in this export" on the next harness
+  run -- `now_found` stays a same-corpus replay answer (the replay
+  re-derives from the stored documents of the export the sidecar
+  belongs to), whether the seeded person was found-with-facts or
+  searched-but-bare.  The person page's facts and the seed note are the
+  human surface; the reviewer clears the reports they consider
+  answered.
+
 ### Watching a run with `--tui`
 
 A crawl spends most of its time waiting out `--delay`, so `--tui`
@@ -661,9 +732,11 @@ to a `0 @Sx@ SOUR` record whose `1 TITL` is the source document URL; the
 citation also carries `3 PAGE` (the document URL again, for quick filtering)
 and `3 DATA`/`4 TEXT` with the matched source row. When two documents
 disagree on a field, the citation names the document whose value won (first
-seen, or the more precise date); the existing conflict `NOTE` still flags
-the disagreement. A fact the tool could not source exports without a
-citation rather than a fabricated one.
+seen, a more precise date, or the merge that tipped a stated year's
+corroboration majority); the existing conflict `NOTE` still flags the
+disagreement -- and, when the disagreement is over a stated year, the
+note also names every citing document. A fact the tool could not source
+exports without a citation rather than a fabricated one.
 
 In Gramps these arrive as filterable **Source** and **Citation** entries:
 set **Page** to the document URL and the **Text** field shows the matched
@@ -890,6 +963,25 @@ document's text:
   register-row equivalents) are deliberately not gated -- they are the
   structured shapes those documents actually are.
 
+  **Register record kind (M010).** The register parser derives the
+  document's record kind (birth / death / baptism) from its own leading
+  lines -- "Neu Arcis Birth Records, ..." style first lines and their
+  German counterparts -- cross-checking it against the header's column
+  vocabulary, and never guesses: leading lines that state no kind, or name
+  two event classes (a "Births and Deaths ..." title), refuse the document
+  with `kind-undecidable`; a header column naming the opposite event class
+  (a "Date of Death" column under a first line claiming births) refuses
+  with `kind-disagrees`; more than one Father+Mother header line -- a
+  births-and-deaths compilation whose sections share one column geometry
+  but not one row semantics -- refuses with `multi-section`. Every refusal
+  emits nothing and logs its reason code in the per-document DEBUG line.
+  Baptism-kind registers parse as the birth-event class (a baptism row
+  states the birth fact; the vocabulary keeps the kinds distinct so a
+  disagreement is still caught). Death-kind rows contribute their dates as
+  **death** data, never birth data: a death register row cannot poison a
+  person's birth year, and a fresh export therefore differs from older
+  exports on death-kind documents by design.
+
 Every candidate relative becomes a graph node via **identity matching**:
 name normalization (case/diacritics/punctuation-insensitive) plus an
 explicit, user-maintained spelling-variant table
@@ -915,6 +1007,44 @@ one does -- the engine keeps minting a separate node: an ambiguous
 duplicate you merge by hand in Gramps beats silently merging two real
 people. Every rejoin is visible and countable in the run log as one
 `[identity-rejoined]` INFO line.
+
+A mention that states **no birth data of its own** (a name-only husband
+row, a remark-level marriage's spouse side, a data-less register parent or
+child cell, a death row) resolves its identity against the birth data the
+*same record's* other labeled rows state for that name. If the record's
+stated values for that name collapse to exactly one, the mention joins
+that identity instead of drifting to the nearest default -- this is how a
+name-only row on one sheet finds the man whose birth another sheet of the
+same page states, and how an infant's death row named after its own father
+stops killing that father's later marriage. The look-up is deliberately
+conservative: if the record states zero or two-or-more distinct values for
+the name (after excluding rows that provably name different people, e.g.
+two same-named children listed side by side), or if the mention's own row
+states partial birth data, propagation switches off and the plain routing
+above applies. Context values are identity-resolution-only and are never
+merged into the person's attributes, evidence, or exports -- a person's
+birth data remains what its own rows state, citations included. And a
+parent-child row whose two sides resolve to the same node (a person cannot
+be their own parent) is positive evidence of two different people: the
+child side splits onto a distinct `distinct-from-{...}` identity instead of
+merging its death-only data into the same-named parent, and the impossible
+self-parent edge is rejected while both people stay in the export. Any
+duplicate the split mints is one you merge by hand in Gramps.
+
+Documents can also disagree on the stated birth year itself while still
+describing one person. When documents disagree on a stated year -- still
+close enough to mean one person, under the split threshold above -- the
+field is settled by a **corroboration vote**: the year stated by two or
+more documents wins over a first-stated outlier, however the dates are
+shaped ("18 Jan 1908" and bare "1908" both state year 1908, and one
+document stating two shapes of the same year counts once); a 1-v-1 tie
+keeps the first-stated year, a 2-v-2 tie keeps the incumbent. The
+disagreement `NOTE` names every citing document alongside each value, so
+the source cluster a reviewer must judge -- including a cluster that
+agrees with itself but is wrong -- is visible in the review explorer and
+in the GEDCOM `NOTE`. Same-year day/month disagreements keep the shorter
+citation-count plurality note, and years far enough apart to mean two
+people still split instead of voting.
 
 ### Sanity checks
 

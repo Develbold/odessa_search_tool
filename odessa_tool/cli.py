@@ -184,7 +184,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
-    base_name = f"{config.surname}_{config.given_name}".replace(" ", "_")
+    # The export stem lives on the config (CrawlConfig.export_base_name) as
+    # the one canonical derivation every export filename -- and the review
+    # verdicts sidecar path -- is built from, so the CLI and crawl.py cannot
+    # drift apart on it.
+    base_name = config.export_base_name
     # Linked-GEDCOM membership shared with the review export below (S03):
     # the set write_gedcom receives as only_person_ids is exactly the set
     # the review index stamps per person. Computed once per export run,

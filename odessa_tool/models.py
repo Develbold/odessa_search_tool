@@ -133,6 +133,14 @@ class RelationCandidate:
     # facts. None for prose-pattern matches, which never carry this.
     birth_year: str | None = None
     birth_place: str | None = None
+    # D074 record-context birth data, identity-resolution ONLY: the birth
+    # data stated for this canonical name elsewhere in the same record,
+    # attached at emission when the mention's own row states none (own
+    # data always wins). Never merged into person attributes, never cited
+    # as evidence, never exported. None for prose-pattern matches (which
+    # carry no sheet/row to key a record-context lookup against).
+    context_birth_year: str | None = None
+    context_birth_place: str | None = None
 
 
 @dataclass

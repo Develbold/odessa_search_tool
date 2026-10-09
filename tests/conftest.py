@@ -25,7 +25,9 @@ def clear_memos():
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
     extraction._segment_family_group_sheets.cache_clear()
+    extraction._record_context_birth_data.cache_clear()
     yield
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
     extraction._segment_family_group_sheets.cache_clear()
+    extraction._record_context_birth_data.cache_clear()

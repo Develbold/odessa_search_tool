@@ -1481,3 +1481,350 @@ The offline measurement (this section) replaces the ~60-second naive 200-person 
 from the prior spot context (exec run 9f7a24e2, wall_ms=299 for one fixture PNG).  The real
 per-call mean (47.5 ms) is consistent with the spot value; the decision is now derived from
 the measured total (8.99 s), not assumed.
+
+## 25. Record-context identity resolution (M010/S01): three landed mechanisms, four deliberate residuals, and the operator-owned real-corpus acceptance (2026-10-09, M010/S01 T04)
+
+**What landed (D074's three mechanisms, zero regressions offline).**  Every
+person mention in a record now resolves its identity against the birth data
+the same record states for that name, at all five of the crawl's identity
+choke points, over the existing identity machinery (no new comparison
+predicates, INV-02 untouched): (1) a per-document record-context birth-data
+map built from all labeled rows (family-sheet blocks across the page,
+birth-kind register rows), attached identity-resolution-only to every
+mention that lacks its own birth data and never merged as a person
+attribute; (2) a degenerate same-name parent-child split — when a
+parent-child fact's two sides resolve to one node, the child side mints the
+machinery's existing `distinct-from-{id}` suffix instead of merging an
+infant's death data into the same-named adult; (3) register record-kind
+honesty — the kind comes from a register's own leading lines, death-kind
+rows state their dates as death data (never birth data), and
+undecidable/disagreeing/multi-section documents refuse with logged reason
+codes.  Both named defect shapes are reproduced offline by synthetic
+batteries (the three-same-named-men register page splitting into three
+identities with remark-level joins landing on the record-stated man;
+the infant-death-row case leaving the adult unpoisoned and his recorded
+marriage passing the chronology gate), and the full offline suite at
+closeout reads 1088 passed, 3 skipped, 1 xfailed in 47.69 s — identical to
+the pre-T04 count, i.e. zero pins flipped beyond the ones each task
+documents (T01: the extraction golden regenerated for the new context
+fields whose diff adds only null context fields plus the memoization pins
+for the new parse calls; T02: none; T03: the memoization one-parse pin,
+n hits + 1 miss).
+
+**Residual (a) — the ambiguous-context class stays conservative.**  A
+record that states two-or-more *distinct* canonical birth-data values for a
+name (after same-sheet collision exclusion) propagates **nothing**: every
+mention of that name that lacks its own birth data keeps the exact pre-M010
+default routing.  This is deliberately not flipped to a split: the
+ambiguous case cannot tell which of the two values is the mention's man,
+and a forced guess risks re-routing joins the reviewer previously marked
+correct — the one regression class this milestone must not create (its
+count is the review harness's `regressions` counter, pinned at 0 in every
+battery).  Pinned offline by
+`tests/test_record_context_identity.py::test_two_plus_distinct_cross_block_values_propagate_nothing`
+and `...::test_two_places_for_one_name_propagate_nothing`.  Revisit trigger:
+only if the operator's re-review (below) shows a wrong default-routing
+verdict whose record demonstrably stated the two-plus values — a measured
+finding, not the expected outcome.
+
+**Residual (b) — the distinct-from fragment cost (the M004/S02 lesson,
+section 18).**  The degenerate split's `distinct-from-{parent_id}` suffix
+is deliberately **non-canonical across documents**: each document that
+repeats the split child's mention can mint a fresh fragment node, and a
+data-less split variant can never be a positive-agreement rejoin target
+(both pinned in
+`tests/test_same_name_parent_child_split.py::test_distinct_from_suffix_behaves_like_any_other_identity_suffix`
+and the third-conflicting-man rejoin pin).  The canonical-suffix reuse holds
+only within canonicalization of the same distinct-from string, so the split
+identity dedupes inside one identity index but not across separately minted
+fragments.  This is the accepted over-split trade, same shape as section
+18's measured fragment history: split-distinctness warnings remain the
+review surface, and human merges happen in Gramps (INV-02's own rationale —
+silently merging two real people is the unforgivable error).  Counting the
+real fragments minted is part of the owed operator re-review below.
+
+**Residual (c) — the multi-section compilation refusal (survey-faithful).**
+The `snebgb-d`-shaped file (a births section and a deaths section in one
+file, same column count, near-identical header text, different row
+semantics — 1 of the survey's 2 multi-header files in 382 documents) emits
+**nothing** under the new kind rules: one column geometry cannot carry two
+sections' row semantics, so the second section's dates would ride whichever
+slot the first section established — exactly the mislabeled-poison class
+this milestone closes.  The refusal follows the survey's own cost
+statement: deriving the kind and bailing out "costs 4 of the 49 documents
+and buys immunity" — the three `Film NN - a Koblenz Extraction`
+documents refuse kind-undecidable, the births+deaths compilation refuses
+multi-section (or kind-undecidable when its leading lines name both event
+classes; the codes are checked in order, and every refusal logs its reason
+in the per-document DEBUG line).  Pinned by
+`tests/test_registers_death_kind.py::test_multi_section_document_refuses_and_logs`,
+`...::test_kind_undecidable_document_refuses_and_logs`, and
+`...::test_refusal_reason_codes_match_the_vocabulary_strings`.  The natural
+future increment is a **per-section parse**: split the document at the
+second Father+Mother header line and parse each section under its own kind
+— worth doing only if the operator's re-export shows the refused documents
+carrying people whose families the reviewed corpus loses.
+
+**Residual (d) — death dates stopped masquerading as birth data (intended
+behavior change).**  Before M010/T03, every register row's date column
+landed in the birth slots regardless of the document's kind — the
+plan-time probe of a synthetic aligned death register emitted
+`PersonFact birth_year='14 Feb 1921'` — so a death register poisoned its
+same-named people's chronology.  Now death-kind rows state
+`death_year`/`death_place`, feed no birth data to the record-context map,
+and carry no child birth data in their parent-child facts.  **New exports
+differ from old ones for death-kind documents by design**: previously
+wrong birth years disappear, and any family edge a reviewer approved under
+the old poisoning may now change shape (the infant's edge stays, as a
+distinct child; the adult's poisoned attributes clear).  This is not a
+regression even when the harness counts movement on old verdicts — the
+old emission was the defect.  The death-kind battery's reproductions pin
+the exact before/after shape.
+
+**Operator acceptance: the real-corpus re-export and re-review is an owed
+operator step, never claimed here.**  The slice's honesty contract
+(recorded as operator steps at the main checkout, never fabricated)
+follows the finding-23 runbook: this isolated worktree has no warm
+`.odessa_cache` symlink and no `<base>_review_verdicts.jsonl` verdict
+sidecar (both gitignored operator state only the main checkout holds), so
+no real-corpus claim is possible from here and none is made.  The owed
+steps (owner: Hans, at the main checkout, after this milestone merges):
+
+- *(operator step, owner: Hans)*  With M010 merged into the main checkout,
+  run the warm-cache re-export of the reviewed export's exact shape (one
+  command; zero live requests expected, confirmed by the runner's own
+  live-line count):
+  ```bash
+  python scripts/reexport_cache_only.py --given <G> --surname <S> \
+    --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
+    --max-requests 5000 \
+    --output-dir odessa_results --cache-dir .odessa_cache
+  ```
+- *(operator step, owner: Hans)*  In the review explorer, re-review the two
+  known defect clusters and record the outcome in this section.  The
+  cluster identities are stated name-free here (section 21's INV-05 rule;
+  the gitignored M010 roadmap and the task plan name them): (i) the
+  three-same-named-men register page whose remark-level marriage and
+  children joins previously landed on the wrong man — section 21's largest
+  incorrect-verdict cluster (15 of 22 wrong verdicts measured); (ii) the
+  infant-death-row poisoning case whose adult's recorded marriage the
+  chronology gate previously refused.  Acceptance: previously-incorrect
+  marriage/children joins land on the identity the record's own rows
+  state; the adult's marriage fact becomes correct instead of
+  still-rejected; any new split warnings for the same people are the
+  accepted over-split trade (residual (b), merge in Gramps).
+- *(operator step, owner: Hans)*  Run the review harness against the fresh
+  export with the 2026-09-22 verdict sidecar staged next to it (per
+  section 23's staging note) and record the before/after counts here —
+  the incorrect/missing counts must demonstrably drop versus section 21's
+  25 incorrect / 3 recall baseline, with the harness's `regressions`
+  count at 0 on the 84 previously-correct verdicts:
+  ```bash
+  odessa-tool review-harness --json <fresh>_review.json
+  ```
+  Also record here the residual frequencies only a real corpus shows:
+  how many ambiguous-context records kept default routing (residual (a)),
+  how many distinct-from fragments the split minted (residual (b)), and
+  which documents the kind rules refused (residual (c)) plus how many
+  death-kind rows changed slots (residual (d)).
+
+## 26. Stated-year corroboration vote for disagreed birth years (D075, M010/S02): the vote, its boundaries, three residuals, and the operator-owned real-corpus acceptance (2026-10-09, M010/S02 T01+T02)
+
+**What landed (D075, zero neighbor-battery edits).**  When documents
+disagree on a stated year for one person -- still inside
+`CONFLICTING_YEAR_GAP_THRESHOLD`, so `_describe_conflict` never flags
+them as two people -- the merge settles the field by a corroboration
+vote inside the existing plurality machinery
+(`PersonGraph._apply_date_plurality`; same name, signature, callers, and
+tally structure as M006 gave it).  Values group by the year they state
+using the machinery's own `_extract_year` -- equality only, no edit
+distance, no new comparison predicate, INV-02 untouched -- and each
+year's vote is the union of the distinct `document_url`s that stated it
+in any shape, with the same anonymous-1 floor per value as the per-value
+tally.  A challenger year with strictly more sources than the incumbent
+year's swaps in the vote-tipper's statement and citation: the recorded
+`FactSource` is the document whose merge tipped the vote (R016
+winner-record rule, unchanged -- not the fullest shape).  The per-field
+disagreement note becomes the review surface the demo asked for: it
+keeps the `Sources disagree on ...` prefix and its `Verify against the
+source documents.` tail, lists every cited value with its per-value
+document count AND names every citing document URL, and orders entries
+by descending year corroboration -- so the agreeing source cluster a
+reviewer must judge (D075's motive: a unanimous-but-wrong cluster must
+be catchable by review) is visible on all three surfaces -- the review
+explorer, the review harness's identity-note class
+(`review_replay.parse_warning_note` still returns `KIND_IDENTITY_NOTE`
+on the longer format; the harness's `startswith("Sources disagree on")`
+classification is untouched), and the GEDCOM `NOTE` (round-trip-pinned
+through python-gedcom, because the URL-bearing note CONC-chunks at 200
+chars and a raw-line grep would read only the first chunk).
+
+**Boundary 1 -- the same-year path is byte-for-byte.**  When the
+incumbent and the challenger state the SAME year (or a shape from which
+no year is readable), the M006 per-value plurality policy runs exactly
+as before: same raw-string counts, same anonymous-1 floor, same verdict
+phrases, same reviewed note format with no document names.  Pinned
+byte-for-byte by
+`tests/test_corroboration_vote.py::test_same_year_day_disagreement_keeps_the_m006_per_value_note`.
+
+**Boundary 2 -- far-year conflicts never vote.**  `_describe_conflict`'s
+split gate still runs before any voting (gate order unchanged in
+`merge_person_attrs`): years further apart than
+`CONFLICTING_YEAR_GAP_THRESHOLD` keep the conflicting-note split-flagging
+path whatever shapes they take.  Pinned by
+`...::test_far_year_shape_variants_never_vote` (both "1950" and
+"1 Jan 1950" against a "1906" incumbent stay on the conflict path with no
+"Sources disagree" note at all).
+
+**Boundary 3 -- the identity machinery is untouched.**  The vote is a
+merge-layer decision only: it never splits or rejoins -- one node, no
+`Identity kept distinct` note (INV-02/INV-03) -- and
+`resolve_identity_suffix`, `subject_visit_conflict`, `_describe_conflict`,
+`_date_refines`, `_canonical_identity_suffix`, the `_date_tallies`
+structure, place handling, and every caller are untouched.  S01's
+record-context fields feed `resolve_identity_suffix` only; every merge
+call site in `crawl.py` (person_facts loop, subject row, parent-fact
+sides, relatives loop) already carries `FactSource` provenance, and the
+end-to-end battery proves the vote fires through the real orchestrator
+across those sites.
+
+**Residual (a) -- the 1-v-1 tie keeps the first-stated year.**  D075's
+majority clause covers only 2+ sources vs 1: two documents disagreeing
+one-on-one keep the first-stated year (pinned by
+`...::test_one_v_one_year_tie_keeps_the_first_stated_year`), and a
+2-v-2 tie keeps the incumbent without oscillating (pinned).
+A reviewer who needs the other year judges the named-note cluster by
+hand -- that is the policy's honest floor, not a bug.
+
+**Residual (b) -- the stored statement is the vote-tipper's shape.**  The
+winner's stored VALUE is the tipping merge's statement (the bare tipper
+'1908' replaces, not the other document's fuller '18 Jan 1908'), because
+the vote chooses a year and attribution honestly follows the tipping
+citation (R016).  A fuller same-year statement upgrades the stored shape
+only afterwards, through the pre-existing same-year refine path
+(`_date_refines`) -- the documented residual, exercised by the refine
+pins already committed in `tests/test_graph.py`.
+
+**Residual (c) -- the same-year note still names no documents.**  The
+same-year per-value note keeps its reviewed M006 format: source counts
+only, no document URLs, even when the shape-split came from multiple
+sheets.  Whether same-year notes should also gain the named-document
+treatment is an open decision, deliberately not taken alongside D075 (a
+format change there would edit a note the operator has already reviewed
+and accepted).
+
+**Offline proof.**  T01's graph-layer battery (13 tests in
+`tests/test_corroboration_vote.py`: the recorded 1906-vs-1908 shape
+(stated name-free here per section 21's INV-05 rule -- `open_problem.md`
+carries the real row and the name, untracked), the R016 tipper-citation
+record, note content/ordering, the same-year and far-year boundary pins,
+arrival-order independence, distinct-url semantics, the never-splits
+pin, and the `KIND_IDENTITY_NOTE` parse pin) plus T02's end-to-end
+battery through the real `crawl.run_crawl` stub protocol and a
+python-gedcom round-trip (`test_corroboration_vote.py::test_corroboration_vote_survives_the_real_crawl_and_reaches_the_gedcom`:
+one wife node, her birth a 1908 statement with the tipper's
+`FactSource`, all three document URLs in the note, `KIND_IDENTITY_NOTE`,
+the reassembled GEDCOM `NOTE` equal to the graph note, `2 DATE 1908` in
+the export).  The targeted neighbor batteries
+(`test_graph.py`, `test_review_replay.py`,
+`test_date_conflict_disposition.py`, `test_crawl_identity_conflict.py`,
+`test_review_harness.py`) all pass with ZERO edits -- they are the pin
+inventory.  Full offline suite at closeout: 1102 passed, 3 skipped, 1
+xfailed (T01's pre-T02 baseline read 1101 passed; the delta is the e2e
+test itself).
+
+**Operator acceptance: the real-corpus re-export and re-review is an owed
+operator step, never claimed here.**  The recorded 1906-vs-1908
+birth-year cluster (recorded only in `open_problem.md`, untracked;
+name-free here per section 21's INV-05 rule) lives in the warm
+`.odessa_cache` and the `<base>_review_verdicts.jsonl` verdict sidecar --
+both gitignored operator state only the main checkout holds.  This
+isolated worktree holds neither, so no real-corpus claim is possible
+from here and none is made.  The owed steps (owner: Hans, at the main
+checkout, after M010 merges), mirroring section 25's runbook:
+
+- *(operator step, owner: Hans)*  Run the warm-cache re-export of the
+  reviewed export's exact shape (zero live requests expected, confirmed
+  by the runner's own live-line count):
+  ```bash
+  python scripts/reexport_cache_only.py --given <G> --surname <S> \
+    --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
+    --max-requests 5000 \
+    --output-dir odessa_results --cache-dir .odessa_cache
+  ```
+- *(operator step, owner: Hans)*  In the review explorer, confirm the
+  recorded 1906-vs-1908 cluster now resolves to the corroborated
+  majority: the year the two-plus-document cluster states wins the
+  field, the first-stated outlier is recorded as the disagreement, and
+  the per-field note names every citing document so the cluster is
+  judgeable -- including if the whole cluster agrees but is wrong.
+- *(operator step, owner: Hans)*  Run the review harness against the
+  fresh export with the 2026-09-22 verdict sidecar staged next to it
+  (per section 23's staging note) and record the counts here, with the
+  harness's `regressions` count at 0 on the previously-correct verdicts:
+  ```bash
+  odessa-tool review-harness --json <fresh>_review.json
+  ```
+  Acceptance: the recorded cluster's verdict flips incorrect-to-correct
+  (or stays correct with the named-note review surface visible), and no
+  previously-correct verdict moves -- as with sections 21 through 25,
+  the fix must pay for itself in the recorded review session, not in
+  this worktree's synthetic scenarios.
+
+## 27. Recall seeding closes the recall loop through the crawl, but the loop's completion signal stays the reviewer's clear (D076, M010/S03 T02+T03)
+
+**What landed (D076).**  A re-run whose `--output-dir` holds a live
+`<base>_review_verdicts.jsonl` for the SAME root -- found via the
+canonical sibling-of-the-index rule
+(`review_verdicts.store_path_for_index` on the run's own
+`CrawlConfig.export_base_name`; base-scoped, never a directory glob,
+MEM254) -- seeds every live, full-named, person-kind missing-person
+recall as a depth-0 direct search subject before any request is spent.
+Seeds are keyed and searched by the reviewer's filed name (stripped),
+deduped by canonical `person_identity_key` (first filed wins), roots
+excluded (MEM256/pattern P009); each seed-created person carries a
+provenance note naming the recall's fact_id, never the comment
+(INV-05); fact-kind reports and one-part names are skipped with one
+logged line each; the sidecar is only read (`recalls()`) and stays
+byte-identical after the run; no sidecar -- or another root's sidecar in
+the same dir -- leaves the crawl byte-identical to before (zero seeds,
+zero log noise).  `search_order.py`, both crawl bounds and the INV-04
+soft budget are untouched: a seed behaves like a second root for bounds
+purposes, an interrupted seed finishes its own search, and seeds
+classify unconnected until documents weld them to the root's component
+(existing pop-time re-promotion).  Proven offline through the real
+`cli.main` in `tests/test_crawl_recall_seeding_e2e.py`: run 1 writes
+the review index, a recall is filed with `VerdictStore.for_index`, run
+2 searches the recalled name and the regenerated index carries the
+person with facts plus the seed note.
+
+**The deliberately-open part -- the loop's completion signal is the
+reviewer, not the tool.**  The re-crawl route's closure is export
+presence + the workbench person page.  The harness's `now_found` stays
+a same-corpus replay answer (finding 20a's scoping, unchanged): it
+replays the stored documents of the export the sidecar belongs to, so
+a seeded person the NEW export carries answers `already in this
+export` -- whether that person is found-with-facts or
+searched-but-bare -- and the person page's extracted facts plus the
+seed note (`Directly searched: a live review missing-person recall
+(<fact_id>) ...`) are the human surface a reviewer judges on.  Nothing
+automatically retires a recall the seed route went looking for: the
+loop's completion signal is the reviewer clearing each report they
+consider answered in the explorer (finding 20a's manual measurement
+posture, now with an automated search leg feeding it).
+
+**Cost note.**  A seed costs 2 requests per category per subject, like
+any subject: 17 recalled people on a cold cache with all 16 categories
+is 500+ requests, so scope `--categories` or raise `--max-requests` for
+the follow-up run; a warm-cache re-run makes every previously searched
+person free, so the fresh budget goes to the recalled names.  The
+cache-only replay interplay is documented in
+`scripts/reexport_cache_only.py`'s docstring: a recalled name was never
+searched before and misses the warm cache -- the default `--on-miss
+abort` fails loudly before any live request, `--on-miss empty404`
+completes degraded and the miss count must be reported with the export.
+The real reviewed exports' missing-person follow-up run stays operator
+work at the main checkout (the slice's live proof level), never
+fabricated offline; the reviewed families are named in the operator-owned
+gitignored `.odessa_results/` indexes and sidecars only, so this finding
+stays name-free like sections 10 and 21.

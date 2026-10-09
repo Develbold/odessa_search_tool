@@ -12,6 +12,7 @@ from .graph import PersonGraph, build_relationship
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .models import Evidence, FactSource, Person, Relationship, SearchHit
 from .normalization import VariantTable, load_variant_table, person_identity_key
+from .review_verdicts import VerdictStore, store_path_for_index
 from .search_order import SearchQueue
 from .site import discover_form, fetch_document, search_all_categories
 from .tui import CrawlState, Phase
@@ -79,13 +80,27 @@ def process_search_hit(
     # families) born close enough together, and without this a
     # fact like a death date would silently attach to the *wrong*
     # one once the parent_child_facts loop does split them.
-    children_parents: dict[tuple[str, str], list[tuple[str, str, str | None, str | None]]] = {}
+    children_parents: dict[
+        tuple[str, str], list[tuple[str, str, str | None, str | None, str | None, str | None]]
+    ] = {}
     for pcf in extraction.parent_child_facts:
         c_given, c_surname = split_full_name(pcf.child_name)
         p_given, p_surname = split_full_name(pcf.parent_name)
         if c_given and c_surname and p_given and p_surname:
+            # D074: the parent side's identity resolution reads its own row
+            # data when stated, else the record-context data extraction
+            # attached for that canonical name -- identity routing only.
+            p_birth_year = pcf.parent_birth_year if pcf.parent_birth_year is not None else pcf.parent_context_birth_year
+            p_birth_place = pcf.parent_birth_place if pcf.parent_birth_place is not None else pcf.parent_context_birth_place
+            # T02: the child row's OWN stated birth data rides along too --
+            # the degenerate same-name rule below uses it to recognize a
+            # data-less child row (the fact consulting this entry can be
+            # that row only when neither states any birth data). T03 adds
+            # the event-row mark on the fact side: with record-kind honesty
+            # a death-kind row's own fact states its when-blob as death
+            # data, while the same row's father-cell fact states nothing.
             children_parents.setdefault((c_given, c_surname), []).append(
-                (p_given, p_surname, pcf.parent_birth_year, pcf.parent_birth_place)
+                (p_given, p_surname, p_birth_year, p_birth_place, pcf.child_birth_year, pcf.child_birth_place)
             )
 
     for pf in extraction.person_facts:
@@ -102,24 +117,92 @@ def process_search_hit(
         # name -- e.g. two different people sharing a name across
         # entirely unrelated documents -- and split there too, not
         # just leave a note after the fact.
+        # D074 record-context: the mention's own birth data wins whenever
+        # its row states it; only a data-less mention falls back to the
+        # birth data the SAME record states for this canonical name in its
+        # other labeled rows (extraction.py). Identity-resolution only --
+        # the merge_person_attrs call below keeps own row data only, so
+        # context-fed values never become person attributes or evidence.
+        # Explicit None checks, not `or`: an empty-string value is falsy
+        # but not absent.
+        pf_birth_year = pf.birth_year if pf.birth_year is not None else pf.context_birth_year
+        pf_birth_place = pf.birth_place if pf.birth_place is not None else pf.context_birth_place
         identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
-            fact_given, fact_surname, variant_table, pf.birth_year, pf.birth_place,
+            fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
         )
         if not identity_suffix:
-            for parent_given, parent_surname, parent_birth_year, parent_birth_place in children_parents.get(
+            for (
+                parent_given, parent_surname, parent_birth_year, parent_birth_place,
+                child_row_birth_year, child_row_birth_place,
+            ) in children_parents.get(
                 (fact_given, fact_surname), []
             ):
+                parent_suffix = graph.resolve_identity_suffix(
+                    parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                )
                 parent_person = graph.get_or_create_person(
                     parent_given, parent_surname, variant_table, depth + 1,
-                    identity_suffix=graph.resolve_identity_suffix(
-                        parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
-                    ),
+                    identity_suffix=parent_suffix,
                 )
                 identity_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
-                    fact_given, fact_surname, variant_table, parent_person.id, pf.birth_year, pf.birth_place,
+                    fact_given, fact_surname, variant_table, parent_person.id, pf_birth_year, pf_birth_place,
                 )
                 if identity_suffix:
                     break
+                # T02 degenerate last resort, after the parent-conflict
+                # companion above: the record's own parent-child fact names
+                # the same canonical person on both sides. This fact
+                # resolved no suffix of its own, so it is about to land on
+                # the default identity under its name -- and when the parent
+                # side resolved to that same default node (parent_suffix is
+                # None -- the person_identity_key equality the helper re-
+                # checks covers variant-linked spellings), that default is
+                # the adult itself, and the fact cannot BE it (a person
+                # cannot be their own parent): mint the machinery's existing
+                # "distinct-from-{id}" suffix so this fact's data -- typically
+                # the infant's death -- lands on the child's own identity
+                # BEFORE the pcf loop ever runs (this loop is where the
+                # poison would otherwise enter). Purely structural (INV-02:
+                # the record's stated parent-child fact, no data predicate).
+                if parent_suffix is None:
+                    degenerate_suffix = graph.resolve_degenerate_same_name_child_suffix(
+                        parent_person.id, fact_given, fact_surname, variant_table,
+                    )
+                    if degenerate_suffix is not None and (
+                        pf.birth_year is None and pf.birth_place is None
+                        and child_row_birth_year is None and child_row_birth_place is None
+                        and (pf.death_year is not None or pf.death_place is not None)
+                    ):
+                        # T03 sharpens the row-identity mark: with record-kind
+                        # honesty, a death-kind row's own fact states its
+                        # when-blob as DEATH data (birth data-less, death
+                        # data-full) while the same row's father-cell fact
+                        # carries nothing at all -- before the mark both
+                        # satisfied the data-less clauses and the father-cell
+                        # mention fused onto the infant's split identity, its
+                        # sex landing on the child node. An event-stating fact
+                        # is the row's own mention; a bare name-only fact (a
+                        # register parent cell, an undated row's bare mention)
+                        # cannot claim the row and keeps default routing --
+                        # the pcf loop's own degenerate check below still
+                        # splits the same-name parent-child edge structurally.
+                        # The row-identity guard, structural bookkeeping not a
+                        # person-identity predicate: this fact can be the
+                        # consulted child row only when NEITHER states any
+                        # birth data. A fact carrying its own birth data is
+                        # some other same-named row (the parent's own row --
+                        # another same-named fact consulting the same entry --
+                        # must not be re-routed off its own identity), and a
+                        # data-stating child row routes through its own suffix
+                        # machinery instead.
+                        identity_suffix = degenerate_suffix
+                        logger.info(
+                            "[depth %d] Degenerate same-name parent-child fact on %s: the record "
+                            "names %s as child of itself (%s) -- routing the mention to the "
+                            "distinct-from identity instead of the same-named adult.",
+                            depth, document_url, fact_given, parent_person.display_name(),
+                        )
+                        break
         fact_person = graph.get_or_create_person(
             fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
         )
@@ -191,12 +274,22 @@ def process_search_hit(
     document_subject = person
     subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
     if subject_fact is not None:
+        # D074: a name-only subject row takes the record-context birth data
+        # for its canonical name for BOTH the conflict check and the
+        # rejoin-route resolution -- this name-only-subject-row shape is the
+        # measured 15-of-22 wrong Jakob-Vennbrook verdicts.
+        subject_birth_year = (
+            subject_fact.birth_year if subject_fact.birth_year is not None else subject_fact.context_birth_year
+        )
+        subject_birth_place = (
+            subject_fact.birth_place if subject_fact.birth_place is not None else subject_fact.context_birth_place
+        )
         subject_relationship_conflict = graph.subject_visit_conflict(
-            person.id, subject_fact.birth_year, subject_fact.birth_place,
+            person.id, subject_birth_year, subject_birth_place,
         )
         if subject_relationship_conflict:
             subject_row_suffix = graph.resolve_identity_suffix(
-                given, surname, variant_table, subject_fact.birth_year, subject_fact.birth_place,
+                given, surname, variant_table, subject_birth_year, subject_birth_place,
             )
             if subject_row_suffix is not None:
                 document_subject = graph.get_or_create_person(
@@ -259,10 +352,16 @@ def process_search_hit(
         # some other fact processed earlier/later in this same
         # document to have already resolved (and correctly kept
         # track of) it.
+        # D074: each side's identity resolution reads its own row data when
+        # stated, else the record-context data extraction attached for that
+        # canonical name (identity routing only; the merge below keeps own
+        # data only).
+        parent_birth_year = pcf.parent_birth_year if pcf.parent_birth_year is not None else pcf.parent_context_birth_year
+        parent_birth_place = pcf.parent_birth_place if pcf.parent_birth_place is not None else pcf.parent_context_birth_place
         parent_person = graph.get_or_create_person(
             parent_given, parent_surname, variant_table, depth + 1,
             identity_suffix=graph.resolve_identity_suffix(
-                parent_given, parent_surname, variant_table, pcf.parent_birth_year, pcf.parent_birth_place,
+                parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
             ),
         )
         # child_identity_suffix (set when this child shares a name
@@ -275,14 +374,16 @@ def process_search_hit(
         # the same grandparent) born close enough together to fall
         # within that check's typo tolerance, but whose already-
         # recorded parents make clear they're not the same child.
+        child_birth_year = pcf.child_birth_year if pcf.child_birth_year is not None else pcf.child_context_birth_year
+        child_birth_place = pcf.child_birth_place if pcf.child_birth_place is not None else pcf.child_context_birth_place
         child_identity_suffix = (
             pcf.child_identity_suffix
             or graph.resolve_identity_suffix(
-                child_given, child_surname, variant_table, pcf.child_birth_year, pcf.child_birth_place,
+                child_given, child_surname, variant_table, child_birth_year, child_birth_place,
             )
             or graph.resolve_child_identity_suffix_for_parent_conflict(
                 child_given, child_surname, variant_table, parent_person.id,
-                pcf.child_birth_year, pcf.child_birth_place,
+                child_birth_year, child_birth_place,
             )
         )
         child_person = graph.get_or_create_person(
@@ -290,7 +391,31 @@ def process_search_hit(
             identity_suffix=child_identity_suffix,
         )
         if parent_person.id == child_person.id:
-            continue  # guard against a genuinely degenerate same-identity parent/child pair
+            # A person cannot be their own parent. Both sides of THIS
+            # parent-child fact resolved to one node, and the record named
+            # the same canonical person on both sides -- that collapse is
+            # the record's positive structural statement that two distinct
+            # same-named people are in play (the data-less infant mention
+            # and the adult it was named after): the machinery's existing
+            # "distinct-from-{id}" suffix keeps them apart, and the parent-
+            # child edge is still built through the ordinary sanity/structural
+            # gates below. Only a genuinely degenerate, non-same-named pair
+            # keeps the old skip (T02).
+            degenerate_suffix = graph.resolve_degenerate_same_name_child_suffix(
+                parent_person.id, child_given, child_surname, variant_table,
+            )
+            if degenerate_suffix is None:
+                continue  # guard against a genuinely degenerate same-identity parent/child pair
+            logger.info(
+                "[depth %d] Degenerate same-name parent-child fact on %s: %s named a "
+                "same-named child -- routing the child side to the distinct identity "
+                "instead of skipping the edge.",
+                depth, document_url, parent_person.display_name(),
+            )
+            child_person = graph.get_or_create_person(
+                child_given, child_surname, variant_table, depth + 1,
+                identity_suffix=degenerate_suffix,
+            )
 
         # The parent's own birth data (e.g. a grandparent, who --
         # unlike husband/wife/children -- has no other pathway that
@@ -386,16 +511,21 @@ def process_search_hit(
         # parent_child_facts loop above resolves its two sides --
         # rather than falling back on the default identity for
         # the name, which after a split is somebody else.
+        # D074: same own-data-wins pattern per spouse side.
+        a_birth_year = mf.spouse_a_birth_year if mf.spouse_a_birth_year is not None else mf.spouse_a_context_birth_year
+        a_birth_place = mf.spouse_a_birth_place if mf.spouse_a_birth_place is not None else mf.spouse_a_context_birth_place
+        b_birth_year = mf.spouse_b_birth_year if mf.spouse_b_birth_year is not None else mf.spouse_b_context_birth_year
+        b_birth_place = mf.spouse_b_birth_place if mf.spouse_b_birth_place is not None else mf.spouse_b_context_birth_place
         person_a = graph.get_or_create_person(
             a_given, a_surname, variant_table, depth + 1,
             identity_suffix=graph.resolve_identity_suffix(
-                a_given, a_surname, variant_table, mf.spouse_a_birth_year, mf.spouse_a_birth_place,
+                a_given, a_surname, variant_table, a_birth_year, a_birth_place,
             ),
         )
         person_b = graph.get_or_create_person(
             b_given, b_surname, variant_table, depth + 1,
             identity_suffix=graph.resolve_identity_suffix(
-                b_given, b_surname, variant_table, mf.spouse_b_birth_year, mf.spouse_b_birth_place,
+                b_given, b_surname, variant_table, b_birth_year, b_birth_place,
             ),
         )
         # D050c: the same-sex spouse-edge guard. Sex is only ever recorded
@@ -462,10 +592,14 @@ def process_search_hit(
         # this name -- the same check/persist pattern used for
         # parent_child_facts, so a spouse link doesn't attach to
         # the wrong one of two different same-named people.
+        # D074: a data-less candidate takes the record-context birth
+        # data extraction attached for its canonical name.
+        rel_birth_year = candidate.birth_year if candidate.birth_year is not None else candidate.context_birth_year
+        rel_birth_place = candidate.birth_place if candidate.birth_place is not None else candidate.context_birth_place
         relative = graph.get_or_create_person(
             rel_given, rel_surname, variant_table, depth + 1,
             identity_suffix=graph.resolve_identity_suffix(
-                rel_given, rel_surname, variant_table, candidate.birth_year, candidate.birth_place,
+                rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
             ),
         )
         if candidate.birth_year or candidate.birth_place:
@@ -547,6 +681,108 @@ def process_search_hit(
             queue.append((rel_given, rel_surname, depth + 1))
 
 
+def _recall_search_subjects(
+    config: CrawlConfig,
+    variant_table: VariantTable,
+    logger: logging.Logger,
+) -> dict[tuple[str, str], str]:
+    """D076: collect this run's review-recall seeds, before any request is
+    spent.
+
+    The sidecar consumed is exactly the one belonging to THIS run's own
+    review export -- ``store_path_for_index`` applied to
+    ``<output_dir>/<export_base_name>_review.json``, the canonical
+    sibling-of-the-index rule the explorer and harness already use -- so a
+    re-run of the same root in the same --output-dir picks up the
+    reviewer's missing-person recalls for that export, while a run in a
+    shared output dir never reads another root's sidecar (a directory-wide
+    glob would read every historical sidecar there and couple the offline
+    suite to real gitignored odessa_results/ contents; MEM254 -- base
+    scoping keeps the ~40 offline crawl tests that use the default
+    CWD-relative output_dir hermetic, because synthetic test roots can
+    never collide with a real reviewed export base). The crawl is strictly
+    read-only on the store, and a missing file is an empty store: zero
+    seeds, zero log noise, byte-identical behavior for every existing run
+    and test.
+
+    Returns filed name (given, surname as the reviewer filed them,
+    whitespace-stripped) -> recall fact_id for the seeds: live (non-cleared)
+    person-kind recalls only; both name parts required and stripped (the
+    store API cannot produce a hand-edited partial or non-string value --
+    mirror the harness's own D-08 guard, because a one-part report can
+    never match an identity key and seeding it would only spend requests
+    on junk phrase searches); deduped by canonical identity with the
+    first-filed recall winning -- two recalls for the same canonical name
+    (e.g. different anchors, or a variant-linked spelling) are one by-name
+    search in the exact filing the reviewer verified -- the same same-key
+    INV-02 semantics the harness answers with, with the searched name the
+    filed one, like the root's typed name (identity merging stays canonical:
+    the visited gate re-normalizes at pop time); root identity excluded
+    (the root is already a direct subject). Fact-kind recalls claim vital
+    values for people the export already has -- they are not name-searchable
+    subjects and are only counted for the summary log. Relation/anchor stay
+    review metadata everywhere: nothing here builds an edge (INV-01/INV-03),
+    and the seed note carries only the fact_id, never the comment (INV-05).
+    """
+    sidecar = store_path_for_index(
+        config.output_dir / f"{config.export_base_name}_review.json"
+    )
+    if not sidecar.exists():
+        return {}
+    recalls = VerdictStore(sidecar).recalls()
+    if not recalls:
+        return {}
+
+    root_key = person_identity_key(config.given_name, config.surname, variant_table)
+    root_identity = (root_key.given, root_key.surname)
+
+    seeds: dict[tuple[str, str], str] = {}
+    seen_canonical: set[tuple[str, str]] = set()
+    fact_kind_count = 0
+    partial_count = 0
+    for fact_id, rec in recalls.items():
+        if rec.get("recall_kind") != "person":
+            fact_kind_count += 1
+            continue
+        raw_given = rec.get("given")
+        raw_surname = rec.get("surname")
+        if not (isinstance(raw_given, str) and isinstance(raw_surname, str)):
+            partial_count += 1
+            logger.info(
+                "Skipping recall %s: malformed name parts (both name parts must be strings, "
+                "both non-empty) -- not seeded as a search subject.",
+                fact_id,
+            )
+            continue
+        given, surname = raw_given.strip(), raw_surname.strip()
+        if not (given and surname):
+            partial_count += 1
+            logger.info(
+                "Skipping recall %s: partial name (a one-part report can never match an "
+                "identity key, D-08) -- not seeded as a search subject.",
+                fact_id,
+            )
+            continue
+        key = person_identity_key(given, surname, variant_table)
+        canonical = (key.given, key.surname)
+        if canonical == root_identity:
+            continue  # the root is already a direct subject
+        if canonical in seen_canonical:
+            continue  # a same-identity recall already seeded (first-filed wins)
+        seen_canonical.add(canonical)
+        seeds[(given, surname)] = fact_id
+
+    # No name parts in the summary line -- each seeded subject's name
+    # appears in the ordinary per-subject search logs like every other
+    # subject.
+    logger.info(
+        "Recall seeding: %d live recall(s) in %s -> %d seeded search subject(s) "
+        "(%d fact-kind skipped, %d partial-name skipped).",
+        len(recalls), sidecar, len(seeds), fact_kind_count, partial_count,
+    )
+    return seeds
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -576,10 +812,30 @@ def run_crawl(
     per-person document cap reached. The first processed snippet wins
     (setdefault); a later fetched full text supersedes it at review-
     export time (review_export.py's precedence). Left None, no snippets
-    are recorded -- callers that don't want them pay nothing."""
+    are recorded -- callers that don't want them pay nothing.
+
+    D076: before any request is spent, the run reads the review-verdicts
+    sidecar that belongs to its own export base
+    (``<output_dir>/<export_base_name>_review_verdicts.jsonl``, the
+    sibling of ``<base>_review.json``, via _recall_search_subjects). Live,
+    full-named, person-kind missing-person recalls found there are appended
+    after the root as depth-0 direct search subjects, each searched by name
+    like the root and carrying a provenance note naming its recall fact_id;
+    the crawl is strictly read-only on the sidecar. No matching sidecar --
+    or only cleared, fact-kind or one-part recalls -- means zero seeds and
+    byte-identical behavior."""
     session = PoliteSession(config, logger)
     graph = PersonGraph()
     variant_table = load_variant_table()
+
+    # D076: consume the review verdicts sidecar belonging to this run's
+    # own export base, BEFORE any request is spent -- a pure local read,
+    # so a broken/unreadable sidecar fails here and not mid-crawl. Live,
+    # full-named, person-kind missing-person recalls become extra
+    # depth-0 direct search subjects (see _recall_search_subjects for
+    # the scoping/dedup/skip rules); zero seeds and byte-identical
+    # behavior when no matching sidecar exists.
+    recall_seeds = _recall_search_subjects(config, variant_table, logger)
 
     form_config = discover_form(session, logger)
 
@@ -607,6 +863,14 @@ def run_crawl(
 
     queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
     queue.append((config.given_name, config.surname, 0))
+    for seed_given, seed_surname in recall_seeds:
+        # D076: review recalls seed as depth-0 direct subjects -- root
+        # first, then seeds in sidecar order (the dict preserves the
+        # store's file order), each with the full tree-search-depth
+        # allowance from itself. The recall's relation/anchor stay
+        # review metadata; relationships are built from documents as
+        # always (INV-01/INV-03), never fabricated from the recall.
+        queue.append((seed_given, seed_surname, 0))
 
     if state is not None:
         state.session = session
@@ -636,6 +900,23 @@ def run_crawl(
         visited_identities.add(identity)
 
         person = graph.get_or_create_person(given, surname, variant_table, depth)
+        # D076 seed provenance: a live review recall named this person,
+        # keyed by the filed name the queue was seeded with (same raw
+        # tuple). The fact_id is a content digest (INV-05-safe); the recall
+        # comment and anchor stay review metadata, never in the note. The
+        # root never gets one (its identity is excluded at load); a seed
+        # whose identity was already visited (root or an earlier-searched
+        # relative) pops into the visited gate above -- no note, no
+        # re-search; correct, it was already searched.
+        recall_fact_id = recall_seeds.get((given, surname))
+        if recall_fact_id is not None:
+            graph.merge_person_attrs(
+                person.id,
+                notes=[
+                    "Directly searched: a live review missing-person recall "
+                    f"({recall_fact_id}) in this run's output directory named this person.",
+                ],
+            )
         if state is not None:
             state.current = (given, surname, depth)
         pop_tier = queue.peek_tier(entry)

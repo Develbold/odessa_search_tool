@@ -13,6 +13,24 @@ human in Gramps rather than trusted blindly.
 To bound false attribution, patterns are only run in a text window around
 places the subject's own name actually appears, not over an entire
 document.
+
+Record context (D074): a record's labeled rows also state birth data for
+names OTHER than the row being emitted -- a children row names the right
+man's birth while the sheet where he is only a name-only husband row
+states none. The record-context builder (``_record_context_birth_data``)
+collects those statements per family-sheet block, and emission attaches
+them to every data-less mention as identity-resolution-only context
+fields (``context_birth_year``/``context_birth_place`` on the fact
+dataclasses). Those fields are NEVER merged into person attributes,
+never cited as evidence, never exported -- crawl.py reads them only at
+identity-resolution choke points, and a mention's own row data always
+wins. Ambiguity residual (conservative by design): when the record
+states zero or two-plus distinct canonical birth-data values for a name,
+the context fields stay None and the mention keeps pre-S01 default
+routing; a mention's own block's rows for its canonical name are
+same-sheet collisions (provably different people, the
+``_collision_suffix_for`` premise) and never feed or receive context;
+partially-named rows (one name cell usable) never take context.
 """
 
 from __future__ import annotations
@@ -24,8 +42,14 @@ from functools import lru_cache
 from typing import Literal
 
 from .models import RelationCandidate, RelationType
-from .normalization import normalize_name
+from .normalization import normalize_name, normalize_place
 from .parsing import split_paragraphs
+
+# The identity machinery's own year-extraction comparison (graph.py) -- the
+# record-context value collapse compares stated years through it, so no new
+# year comparison vocabulary is introduced (D074). graph.py does not import
+# this module, so a module-scope import is cycle-free.
+from .graph import _extract_year
 
 _log = logging.getLogger(__name__)
 
@@ -561,6 +585,202 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
     return sheet
 
 
+def _context_key(given: str | None, surname: str | None) -> tuple[str, str] | None:
+    """The record-context map's canonical name key, shared by the builder
+    and every emission-side lookup so the two can never drift.
+
+    The same normalization vocabulary the identity machinery keys on
+    (extraction's ``normalize_name``; the graph adds variant resolution on
+    top in ``person_identity_key``, which needs a table this module does
+    not hold -- a variant table name stated differently across rows keys
+    differently here, a conservative miss, never a wrong feed). Children
+    rows carry no surname of their own, so callers pass the row's family
+    surname for them, exactly as ``_collision_suffix_for`` keys them.
+    Rows whose given cell is unusable (missing or a placeholder) key to
+    None: they name nothing the graph can match a canonical identity
+    on. The surname part is never gated -- an unusable surname cell keys
+    under its literal cell text both here and at lookup, so it can only
+    ever meet rows of the same broken shape (honest and inert)."""
+    if not given or _is_placeholder(given):
+        return None
+    return (normalize_name(given), normalize_name(surname or ""))
+
+
+def _collapse_record_birth_values(
+    values: list[tuple[str, str]],
+) -> tuple[str | None, str | None] | None:
+    """Collapse a record's stated (birth_year, birth_place) values for one
+    canonical name into exactly one canonical value, or None.
+
+    "Distinct" is judged by the machinery's own comparisons (D074): a
+    year through ``_extract_year``, a place through ``normalize_place``
+    -- no new comparison vocabulary, no edit distance (INV-02). A stated
+    component another statement omits is missing detail, not a
+    disagreement (the same disposition ``_describe_conflict`` makes for
+    "1902" vs "20 Oct 1902"), so one year stated on two rows, one of
+    which also names the place, collapses to that one value; two
+    different years, or two different places, do not collapse -- they
+    are the conservative ambiguous case and collapse to None, which
+    leaves every mention's routing exactly as pre-S01 (the ambiguity
+    residual documented in the module docstring).
+
+    Returns (stated_year, stated_place) -- the RAW stated strings for the
+    single distinct value, either possibly None when the record states
+    only the other component -- or None when the values do not collapse.
+    """
+    if not values:
+        return None
+    year_ints = {_extract_year(y) for (y, _p) in values if y}
+    year_ints.discard(None)
+    if len(year_ints) > 1:
+        return None
+    places = {normalize_place(p) for (_y, p) in values if p}
+    if len(places) > 1:
+        return None
+    year_int = next(iter(year_ints), None)
+    stated_year = next(
+        (y for (y, _p) in values if y and _extract_year(y) == year_int), None,
+    )
+    stated_place = next(
+        (p for (_y, p) in values if p and normalize_place(p) == next(iter(places), None)), None,
+    )
+    if stated_year is None and stated_place is None:
+        return None
+    return (stated_year, stated_place)
+
+
+@lru_cache(maxsize=1024)
+def _record_context_birth_data(
+    document_text: str,
+) -> tuple[tuple[dict[tuple[str, str], list[tuple[str, str]]], ...], dict[tuple[str, str], list[tuple[str, str]]]]:
+    """Per-document record-context birth data map (D074).
+
+    Re-uses ``_segment_family_group_sheets`` +
+    ``_parse_family_group_sheet_block`` over the WHOLE document -- every
+    block, every couple. INV-01 gates only candidate emission (which
+    family a subject-relative emission may attach), never parsing, so
+    the same parse the emission path runs already holds every row this
+    map needs; nothing new is parsed here.
+
+    Returns (block_maps, document_map): ``block_maps[i]`` maps canonical
+    ``(given, surname)`` keys to the (birth_year, birth_place) pairs
+    stated by block i's labeled rows -- husbands, wives and grandparents
+    keyed by each row's own surname cell, children keyed by their
+    couple's family surname (the sheet fallback for children attached to
+    no couple), exactly the vocabulary ``_collision_suffix_for`` keys
+    collision rows with; ``document_map`` aggregates all blocks. Rows
+    stating no birth data contribute nothing. The returned structures
+    are memoized and shared across subjects -- read-only by convention,
+    same as the parse memos this module already publishes.
+
+    Memoized on the document text itself, keyed at the same maxsize as
+    ``_segment_family_group_sheets`` (D-05/D-06: subject-independent,
+    one canonical per-document parse shape; the emission side consumes
+    it once per subject-relative sheet). Tests that change parsing
+    between runs must clear it like the other parse memos (MEM134).
+    """
+    block_maps: list[dict[tuple[str, str], list[tuple[str, str]]]] = []
+    for block_lines in _segment_family_group_sheets(document_text):
+        per_block: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        sheet = _parse_family_group_sheet_block(block_lines)
+        if sheet is not None:
+            sheet_fallback = sheet.husband.surname or sheet.wife.surname
+            fed: set[int] = set()
+
+            def _feed(row: _PersonRow, surname_for_key: str | None) -> None:
+                if row is None or id(row) in fed:
+                    return
+                if row.birth_year is None and row.birth_place is None:
+                    return
+                key = _context_key(row.given, surname_for_key)
+                if key is None:
+                    return
+                fed.add(id(row))
+                per_block.setdefault(key, []).append((row.birth_year, row.birth_place))
+
+            for couple in sheet.couples:
+                family_surname = (
+                    (couple.husband.surname if couple.husband else None)
+                    or (couple.wives[0].surname if couple.wives else None)
+                    or sheet_fallback
+                )
+                if couple.husband:
+                    _feed(couple.husband, couple.husband.surname)
+                for row in couple.extra_husbands:
+                    _feed(row, row.surname)
+                for row in couple.wives:
+                    _feed(row, row.surname)
+                for row in couple.children:
+                    _feed(row, family_surname)
+                for gp in (couple.husband_father, couple.husband_mother,
+                           couple.wife_father, couple.wife_mother):
+                    _feed(gp, gp.surname if gp else None)
+                for father_row, mother_row in couple.unreconcilable_pairs:
+                    if father_row:
+                        _feed(father_row, father_row.surname)
+                    if mother_row:
+                        _feed(mother_row, mother_row.surname)
+            # Children attached to no couple (a children: label the parser
+            # saw before any husband row): keyed by the sheet fallback, the
+            # same shape the emission side uses for them.
+            for row in sheet.children:
+                _feed(row, sheet_fallback)
+            for row in sheet.extra_grandparents:
+                _feed(row, row.surname)
+        block_maps.append(per_block)
+
+    document_map: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for per_block in block_maps:
+        for key, values in per_block.items():
+            document_map.setdefault(key, []).extend(values)
+
+    # T03: register rows join the document-level map with the same
+    # canonical keys, so a register document's data-less mention (a
+    # death-kind row, or an undated one) can resolve against the birth
+    # data the same record states for its name. Deferred import:
+    # registers.py imports this module's fact types inside
+    # register_candidates -- a module-scope import would be circular.
+    # _parse_rows is text-memoized exactly like this builder, so a
+    # register document pays one extra hit, and death-kind rows -- whose
+    # when-blob T03 routes into the death fields -- carry no birth data
+    # and are skipped by the guard below naturally. A family-sheet
+    # document (no Father+Mother header line) reaches _parse_rows' own
+    # no-header exit and costs nothing but one memo hit.
+    from .registers import _parse_rows as _register_parse_rows
+    for row in _register_parse_rows(document_text):
+        if row.birth_year is None and row.birth_place is None:
+            continue
+        key = _context_key(row.given, row.surname)
+        if key is None:
+            continue
+        document_map.setdefault(key, []).append((row.birth_year, row.birth_place))
+    return tuple(block_maps), document_map
+
+
+def _record_context_for_mention(
+    block_maps: tuple[dict[tuple[str, str], list[tuple[str, str]]], ...],
+    exclude_block: int,
+    key: tuple[str, str] | None,
+) -> tuple[str | None, str | None]:
+    """Record-context birth data for one mention's canonical key.
+
+    Values come from every block EXCEPT the mention's own -- rows in the
+    mention's own block that share its canonical name are same-sheet
+    collisions (the ``_collision_suffix_for`` premise: provably different
+    people), so they neither feed nor receive context -- then collapsed
+    by ``_collapse_record_birth_values`` (None unless exactly one
+    distinct canonical value remains)."""
+    if key is None:
+        return (None, None)
+    values = [
+        (y, p)
+        for i, block_map in enumerate(block_maps)
+        if i != exclude_block
+        for (y, p) in block_map.get(key, ())
+    ]
+    return _collapse_record_birth_values(values) or (None, None)
+
+
 def _matches_subject(given: str | None, surname: str | None, subject_given: str, subject_surname: str) -> bool:
     if not given or not surname:
         return False
@@ -616,6 +836,16 @@ class PersonFact:
     # context. Every snippet value in ``evidence`` itself stays a plain
     # substring of the document text the fact was derived from.
     evidence_notes: dict[str, str] = field(default_factory=dict)
+    # D074 record-context birth data, identity-resolution ONLY: stated
+    # birth data for this canonical name found in this record's OTHER
+    # family-sheet blocks, attached when this row states no birth data of
+    # its own. Never merged into person attributes, never cited as
+    # evidence, never exported -- crawl.py reads these only when routing
+    # the mention's identity (own data always wins). None when the record
+    # states nothing, two-plus distinct values, or the row is
+    # partially named.
+    context_birth_year: str | None = None
+    context_birth_place: str | None = None
 
 
 @dataclass
@@ -648,6 +878,16 @@ class MarriageFact:
     # text that states it). Empty when the layer that built this fact had
     # no text to attribute -- an honest gap, never a guessed row.
     evidence_snippet: str = ""
+    # D074 record-context birth data, identity-resolution ONLY, per side:
+    # stated birth data for that side's canonical name found in this
+    # record's OTHER family-sheet blocks, attached when the side's own row
+    # states no birth data. Never merged into person attributes, never
+    # exported -- crawl.py reads these only when routing the side's
+    # identity (own data always wins).
+    spouse_a_context_birth_year: str | None = None
+    spouse_a_context_birth_place: str | None = None
+    spouse_b_context_birth_year: str | None = None
+    spouse_b_context_birth_place: str | None = None
 
 
 @dataclass
@@ -679,6 +919,16 @@ class ParentChildFact:
     parent_birth_place: str | None = None
     child_birth_year: str | None = None
     child_birth_place: str | None = None
+    # D074 record-context birth data, identity-resolution ONLY, per side:
+    # stated birth data for that side's canonical name found in this
+    # record's OTHER family-sheet blocks, attached when the side's own row
+    # states no birth data. Never merged into person attributes, never
+    # exported -- crawl.py reads these only when routing the side's
+    # identity (own data always wins).
+    parent_context_birth_year: str | None = None
+    parent_context_birth_place: str | None = None
+    child_context_birth_year: str | None = None
+    child_context_birth_place: str | None = None
 
 
 def _family_sheet_candidates(
@@ -699,7 +949,8 @@ def _family_sheet_candidates(
     document from being attributed to the wrong person.
     """
     result = FamilySheetResult()
-    for block_lines in _segment_family_group_sheets(document_text):
+    context_blocks, _record_context_document_map = _record_context_birth_data(document_text)
+    for block_index, block_lines in enumerate(_segment_family_group_sheets(document_text)):
         sheet = _parse_family_group_sheet_block(block_lines)
         if sheet is None:
             continue
@@ -747,13 +998,24 @@ def _family_sheet_candidates(
                 for field_name in _FACT_EVIDENCE_FIELDS
                 if getattr(row, field_name)
             }
+            # D074 record-context: fed only when this row states no birth
+            # data of its own (own data always wins), keyed from the row's
+            # own name cells -- its surname cell, or the family surname for
+            # a data-less-surname children row -- exactly the key the
+            # context builder used for it.
+            context_birth_year, context_birth_place = (None, None)
             name = row.full_name(fallback_surname)
             if name and _looks_like_name(name):
+                if row.birth_year is None and row.birth_place is None:
+                    context_birth_year, context_birth_place = _record_context_for_mention(
+                        context_blocks, block_index, _context_key(row.given, row.surname or fallback_surname),
+                    )
                 result.person_facts.append(
                     PersonFact(
                         name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex,
                         identity_suffix, is_subject,
                         document_url=document_url, evidence=row_evidence,
+                        context_birth_year=context_birth_year, context_birth_place=context_birth_place,
                     )
                 )
                 return
@@ -785,6 +1047,16 @@ def _family_sheet_candidates(
         ) -> None:
             if not raw_name or not _looks_like_name(raw_name):
                 return
+            # D074 record-context: only when this side states no birth data
+            # of its own (family-sheet spouse candidates that carry the
+            # row's own dates skip the lookup entirely). Prose-pattern
+            # candidates never reach add(); their context stays None.
+            context_birth_year, context_birth_place = (None, None)
+            if birth_year is None and birth_place is None:
+                add_given, add_surname = split_full_name(raw_name)
+                context_birth_year, context_birth_place = _record_context_for_mention(
+                    context_blocks, block_index, _context_key(add_given, add_surname),
+                )
             result.candidates.append(
                 RelationCandidate(
                     raw_name=raw_name,
@@ -796,6 +1068,8 @@ def _family_sheet_candidates(
                     document_url=document_url,
                     birth_year=birth_year,
                     birth_place=birth_place,
+                    context_birth_year=context_birth_year,
+                    context_birth_place=context_birth_place,
                 )
             )
 
@@ -895,14 +1169,30 @@ def _family_sheet_candidates(
                 if not child_name:
                     continue
                 child_suffix = _collision_suffix_for(child)
+                # D074 record-context per side: each side's row that states
+                # no birth data takes the record's stated data for its name
+                # (own block's rows for the same canonical name excluded --
+                # same-sheet collisions).
+                child_ctx_year, child_ctx_place = (None, None)
+                if child.birth_year is None and child.birth_place is None:
+                    child_ctx_year, child_ctx_place = _record_context_for_mention(
+                        context_blocks, block_index, _context_key(child.given, family_surname),
+                    )
                 for parent_row in _child_parents:
                     parent_name = parent_row.full_name()
                     if parent_name:
+                        parent_ctx_year, parent_ctx_place = (None, None)
+                        if parent_row.birth_year is None and parent_row.birth_place is None:
+                            parent_ctx_year, parent_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index, _context_key(parent_row.given, parent_row.surname),
+                            )
                         result.parent_child_facts.append(
                             ParentChildFact(
                                 parent_name, child_name, document_url, snippet, child_suffix,
                                 parent_birth_year=parent_row.birth_year, parent_birth_place=parent_row.birth_place,
                                 child_birth_year=child.birth_year, child_birth_place=child.birth_place,
+                                parent_context_birth_year=parent_ctx_year, parent_context_birth_place=parent_ctx_place,
+                                child_context_birth_year=child_ctx_year, child_context_birth_place=child_ctx_place,
                             )
                         )
 
@@ -915,11 +1205,23 @@ def _family_sheet_candidates(
                 for grandparent in (_sc_hf, _sc_hm):
                     grandparent_name = grandparent.full_name() if grandparent else None
                     if grandparent_name:
+                        husband_ctx_year, husband_ctx_place = (None, None)
+                        if _sc_husband.birth_year is None and _sc_husband.birth_place is None:
+                            husband_ctx_year, husband_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index, _context_key(_sc_husband.given, _sc_husband.surname),
+                            )
+                        gp_ctx_year, gp_ctx_place = (None, None)
+                        if grandparent.birth_year is None and grandparent.birth_place is None:
+                            gp_ctx_year, gp_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index, _context_key(grandparent.given, grandparent.surname),
+                            )
                         result.parent_child_facts.append(
                             ParentChildFact(
                                 grandparent_name, _sc_husband_name, document_url, snippet,
                                 parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
                                 child_birth_year=_sc_husband.birth_year, child_birth_place=_sc_husband.birth_place,
+                                parent_context_birth_year=gp_ctx_year, parent_context_birth_place=gp_ctx_place,
+                                child_context_birth_year=husband_ctx_year, child_context_birth_place=husband_ctx_place,
                             )
                         )
             _sc_wife_name = _sc_wife.full_name() if _sc_wife else None
@@ -927,11 +1229,23 @@ def _family_sheet_candidates(
                 for grandparent in (_sc_wf, _sc_wm):
                     grandparent_name = grandparent.full_name() if grandparent else None
                     if grandparent_name:
+                        wife_ctx_year, wife_ctx_place = (None, None)
+                        if _sc_wife.birth_year is None and _sc_wife.birth_place is None:
+                            wife_ctx_year, wife_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index, _context_key(_sc_wife.given, _sc_wife.surname),
+                            )
+                        gp_ctx_year, gp_ctx_place = (None, None)
+                        if grandparent.birth_year is None and grandparent.birth_place is None:
+                            gp_ctx_year, gp_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index, _context_key(grandparent.given, grandparent.surname),
+                            )
                         result.parent_child_facts.append(
                             ParentChildFact(
                                 grandparent_name, _sc_wife_name, document_url, snippet,
                                 parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
                                 child_birth_year=_sc_wife.birth_year, child_birth_place=_sc_wife.birth_place,
+                                parent_context_birth_year=gp_ctx_year, parent_context_birth_place=gp_ctx_place,
+                                child_context_birth_year=wife_ctx_year, child_context_birth_place=wife_ctx_place,
                             )
                         )
             # Log unreconcilable grandparent pairs once per sheet (INV-03: persons
@@ -957,6 +1271,14 @@ def _family_sheet_candidates(
                 _h_name = _h_row.full_name()
                 if not _h_name:
                     continue
+                # D074 record-context for the husband side: name-only husband
+                # rows (the measured wrong-join shape) take the record's
+                # stated birth data for their canonical name.
+                _h_ctx_year, _h_ctx_place = (None, None)
+                if _h_row.birth_year is None and _h_row.birth_place is None:
+                    _h_ctx_year, _h_ctx_place = _record_context_for_mention(
+                        context_blocks, block_index, _context_key(_h_row.given, _h_row.surname),
+                    )
                 for w_row in _sc_wives:
                     w_name = w_row.full_name()
                     if not w_name:
@@ -964,10 +1286,19 @@ def _family_sheet_candidates(
                     m_year = w_row.marriage_year or _h_row.marriage_year
                     m_place = w_row.marriage_place or _h_row.marriage_place
                     if m_year or m_place:
+                        # D074 record-context for the wife side (often the
+                        # side that states only the marriage remark).
+                        _w_ctx_year, _w_ctx_place = (None, None)
+                        if w_row.birth_year is None and w_row.birth_place is None:
+                            _w_ctx_year, _w_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index, _context_key(w_row.given, w_row.surname),
+                            )
                         result.marriages.append(MarriageFact(
                             _h_name, w_name, m_year, m_place, document_url,
                             spouse_a_birth_year=_h_row.birth_year, spouse_a_birth_place=_h_row.birth_place,
                             spouse_b_birth_year=w_row.birth_year, spouse_b_birth_place=w_row.birth_place,
+                            spouse_a_context_birth_year=_h_ctx_year, spouse_a_context_birth_place=_h_ctx_place,
+                            spouse_b_context_birth_year=_w_ctx_year, spouse_b_context_birth_place=_w_ctx_place,
                             evidence_snippet=snippet,
                         ))
 
@@ -1288,6 +1619,59 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
     return windows
 
 
+def _record_names_same_name_parent_child_edge(
+    existing: PersonFact, pf: PersonFact, pcfs: list[ParentChildFact],
+) -> bool:
+    """T02 (D074's structural proof applies at the cross-row merge too):
+    do the record's own parent_child_facts state a DIRECT parent->child
+    edge between these two same-named rows, with the child side of that
+    edge carrying no birth data of its own?
+
+    The cross-row merge below keys facts on (name, identity_suffix), so a
+    data-less children row whose name matches the husband's row shares
+    its key and its death fields would ride into the husband's fact.
+    Sometimes that is right (the same person named from two angles); when
+    the record itself also asserts a parent-child fact naming BOTH rows,
+    the two mentions name two different people -- a person cannot be
+    their own parent, and neither the collision suffix (a data-less row
+    states no birth year to suffix with) nor record-context birth data
+    (same-sheet same-name rows are excluded from feeding each other) can
+    keep them apart. Keeping the two facts separate lets the crawl's
+    degenerate same-name parent-child split (T02) route the data-less
+    mention to its own identity while the data-stating row keeps its own
+    fields. Name equality plus the record's stated edge is the whole
+    signal: no data predicates, no chronology, no new comparison
+    vocabulary (INV-02).
+
+    Conservative guards: the later row must be the data-less one and the
+    earlier row must state birth data -- when neither row states any, the
+    record cannot attribute the merged fields to either same-named row,
+    and the historical merged shape is kept (see the ambiguity residuals
+    documented for T04). The pcf's own child side must be data-less too:
+    a pcf whose child row states data refers to a collision-suffixed
+    third row (e.g. the three-Jakobs page's b.-1937 child), not to either
+    of the rows being merged -- so every documented merge that pins the
+    record-stated man's identity keeps working."""
+    if pf.birth_year is not None or pf.birth_place is not None:
+        return False  # the later row states its own birth data
+    if existing.birth_year is None and existing.birth_place is None:
+        return False  # both rows data-less: keep the historical merge
+    existing_key = normalize_name(existing.raw_name)
+    pf_key = normalize_name(pf.raw_name)
+    if not existing_key or not pf_key:
+        return False
+    for pcf in pcfs:
+        if (
+            normalize_name(pcf.parent_name) == existing_key
+            and normalize_name(pcf.child_name) == pf_key
+            and pcf.child_birth_year is None
+            and pcf.child_birth_place is None
+            and pcf.child_identity_suffix is None
+        ):
+            return True
+    return False
+
+
 def extract_relatives(
     document_text: str,
     subject_given: str,
@@ -1375,9 +1759,20 @@ def extract_relatives(
     # with the same name but different identity_suffix -- doesn't get
     # merged right back into one fact here.
     facts_by_key: dict[tuple[str, str | None], PersonFact] = {}
+    unmerged_facts: list[PersonFact] = []
     for pf in sheet_result.person_facts:
         key = (normalize_name(pf.raw_name), pf.identity_suffix)
         existing = facts_by_key.get(key)
+        if existing is not None and _record_names_same_name_parent_child_edge(
+            existing, pf, sheet_result.parent_child_facts,
+        ):
+            # T02: the record's own parent-child fact names these two
+            # same-named rows as a direct parent->child pair -- keep them
+            # as separate facts so the crawl's degenerate same-name split
+            # can route the data-less mention to its own identity (the
+            # merged shape here is exactly the infant-death-row poison).
+            unmerged_facts.append(pf)
+            continue
         if existing is None:
             facts_by_key[key] = pf
         else:
@@ -1391,10 +1786,25 @@ def extract_relatives(
                 for f in _FACT_EVIDENCE_FIELDS
                 if existing.evidence.get(f) or pf.evidence.get(f)
             }
+            merged_birth_year = existing.birth_year or pf.birth_year
+            merged_birth_place = existing.birth_place or pf.birth_place
+            # D074: context is identity-routing fuel for a data-less
+            # mention; once the merged fact carries own birth data from
+            # any row it merged, the context is dropped -- a fact with
+            # stated birth data never carries context, and crawl.py's
+            # own-data-wins check has nothing to fall back to.
+            merged_ctx_year = (
+                existing.context_birth_year
+                if existing.context_birth_year is not None else pf.context_birth_year
+            ) if merged_birth_year is None and merged_birth_place is None else None
+            merged_ctx_place = (
+                existing.context_birth_place
+                if existing.context_birth_place is not None else pf.context_birth_place
+            ) if merged_birth_year is None and merged_birth_place is None else None
             facts_by_key[key] = PersonFact(
                 raw_name=existing.raw_name,
-                birth_year=existing.birth_year or pf.birth_year,
-                birth_place=existing.birth_place or pf.birth_place,
+                birth_year=merged_birth_year,
+                birth_place=merged_birth_place,
                 death_year=existing.death_year or pf.death_year,
                 death_place=existing.death_place or pf.death_place,
                 sex=existing.sex or pf.sex,
@@ -1402,8 +1812,11 @@ def extract_relatives(
                 is_subject=existing.is_subject or pf.is_subject,
                 document_url=existing.document_url or pf.document_url,
                 evidence=merged_evidence,
+                context_birth_year=merged_ctx_year,
+                context_birth_place=merged_ctx_place,
             )
     result.person_facts.extend(facts_by_key.values())
+    result.person_facts.extend(unmerged_facts)
 
     result.marriages.extend(sheet_result.marriages)
     result.parent_child_facts.extend(sheet_result.parent_child_facts)

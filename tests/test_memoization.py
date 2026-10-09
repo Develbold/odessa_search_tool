@@ -112,7 +112,12 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
 
     info = registers._parse_rows.cache_info()
     assert info.misses == 1, info
-    assert info.hits == len(state.visited) - 1, info
+    # T03: the record-context builder now feeds the register rows into its
+    # document-level map by re-reading the SAME cached parse. Its body runs
+    # exactly once per document (the context memo) -- that first body call
+    # takes the one miss -- and every subject's register_candidates call is
+    # a hit: n visits, n hits, one miss, still parsed once per document.
+    assert info.hits == len(state.visited), info
 
 
 # -- extraction._segment_family_group_sheets ------------------------------
@@ -199,4 +204,13 @@ def test_a_family_sheet_document_read_by_n_subjects_is_parsed_once(monkeypatch):
 
     info = extraction._segment_family_group_sheets.cache_info()
     assert info.misses == 1, info
-    assert info.hits == len(state.visited) - 1, info
+    # D074: the record-context builder consumes the SAME cached segment
+    # parse (never re-parses), which adds exactly one extra hit on the
+    # first read -- the visit that built the context memo while the
+    # segment memo was still cold for this document.
+    assert info.hits == len(state.visited), info
+    # And the context memo itself is parsed once and hit by every
+    # subsequent subject, the same per-document memo shape.
+    ctx_info = extraction._record_context_birth_data.cache_info()
+    assert ctx_info.misses == 1, ctx_info
+    assert ctx_info.hits == len(state.visited) - 1, ctx_info
