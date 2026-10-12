@@ -2180,3 +2180,81 @@ cache-only replay (`python scripts/reexport_cache_only.py --given <G>
 5000 --on-miss abort --cache-dir .odessa_cache`) and record the run's wall
 against the M011 S01-era baseline, reporting it BESIDE the committed
 synthetic record, never as a substitute for it.
+
+## 30. First post-D076 re-crawl multiplies a reviewed root's relatives metric ~14x; isolated to recall seeding by a no-sidecar replay; the seed-expansion policy question is open (2026-10-12, post-M011 operator observation)
+
+**What happened.**  One reviewed root's re-run (the export base the
+sections above track; families stay in the operator-owned gitignored
+`odessa_results/` only, so this section stays name-free like sections
+10 and 21) finished on 2026-10-12 with 2,591 people / 4,588
+relationships / 2,141 linked relatives (`_linked.ged` INDI; the TUI
+"relatives" line reports the same reachability metric).  The same root
+re-run daily on M008/M009-era code (2026-10-05 through the morning of
+2026-10-09, i.e. before M010's seeding landed later that day) finished
+consistently with 208 people / 324 relationships (~150 linked) -- 19
+searched subjects, 76 cache reads, 0 live requests, identical flags
+(tree search depth 1, 5 generations up, budget 5000).  Run logs:
+`odessa_results/search_log_20261005_*.txt` ..
+`odessa_results/search_log_20261009_085022.txt` (baseline) vs
+`odessa_results/search_log_20261012_163627.txt` (seeded).
+
+**The isolation replay (warm cache, current HEAD, exactly one
+variable).**  Re-running current code into a FRESH `--output-dir`
+carries no `<base>_review_verdicts.jsonl` sidecar (the sidecar is
+resolved via sibling-of-the-index on the run's own export base, D076),
+so the crawl runs with zero seeds: 205 people / 320 relationships / 19
+searched subjects / 144 linked, 0 requests used (76 served from
+cache).  That reproduces the old profile to within M010's small
+identity residual (208 -> 205 people, 324 -> 320 relationships --
+record-context identity + corroboration vote reshaping a few
+same-name identities), and simultaneously pins M011 as
+behavior-neutral on the real corpus (the same replay probe produced
+both profiles).  The driver of the ~14x is therefore D076 recall
+seeding alone: this root's sidecar held 17 live person-kind recalls,
+deduped to 13 seedable name subjects.
+
+**Mechanism chain.**  A seed is a depth-0 direct subject with the
+root's full tree-search-depth allowance from itself (D076, section 27:
+"like a second root for bounds purposes").  14 depth-0 subjects (root
++ 13 seeds) -> 105 depth-1 subjects searched (vs ~18 seed-free) ->
+every searched subject's multi-family sheets emit their
+subject-relative families (INV-01) and every named person is recorded
+at `depth_discovered` 2 without being searched: final distribution
+0:14, 1:143, 2:2434.  ~2,250 of the 2,591 exist only because the
+seeds opened neighborhoods the root's own depth-1 set never reaches
+(the seeds' extended in-law networks; ~170-180 recorded depth-2 names
+per seed on this corpus).  The run needed only 208 live requests (145
+from cache), so budget was not the limiter -- the expansion is
+queue-eligibility shaped, not budget shaped.
+
+**The open policy question.**  The recall loop's purpose is the
+recalled person appearing in this export with facts for the reviewer
+to judge (section 27); nothing in the loop seems to require searching
+the seed's relatives.  Options discussed 2026-10-12: (A) keep D076 as
+designed; (B) terminal-seed policy -- a seed is searched but
+contributes no queue entries (its relatives recorded-not-searched;
+likely implementable minimally, e.g. enqueueing seeds at the
+tree-depth bound so their relatives land ineligible at that bound+1;
+needs verification, the recall test batteries, the README paragraph,
+and a decision superseding D076's second-root contract); (C) one-shot
+seeding -- skip re-seeding a live recall whose filed identity already
+exists in the current export from the previous run, so repeated
+re-crawls don't re-expand while the recall stays uncleared; (D) no
+code -- the designed completion signal is already the reviewer's
+clear (section 27), and clearing answered recalls reverts the next
+run toward baseline.
+
+**Chosen (2026-10-12, decision D090 superseding D076's second-root
+contract): (B) terminal seeds.**  Measured by the same one-variable
+replay, sidecar present, a temporary depth-at-bound prototype (patches
+the seed enqueue onto `config.max_tree_search_depth` so each relative
+lands at bound+1, past the enqueue gate -- reverted after
+measurement): 306 people / 525 relationships / **239 linked** / 30
+searched subjects (19 baseline + 11 of the 13 seeds; 2 seeded
+identities already visited), **0 live requests** (104 cache reads) --
+the recalled people's outcome is identical to the second-root export
+(13 of 13 present, 13 of 13 facts-bearing), at 1/8 the graph and the
+baseline's order of magnitude.  Landing (crawl.py seed-depth enqueue,
+the two recall test batteries' depth assertions, README's recall
+paragraph, section 27 cross-ref) goes through a milestone/quick task,
+so the untracked working tree stays patch-free meanwhile.
