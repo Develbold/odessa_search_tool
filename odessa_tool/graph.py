@@ -340,6 +340,51 @@ class PersonGraph:
         # that cited that value. Populated only for _DATE_FIELDS via
         # merge_person_attrs when fact_sources carries a document_url.
         self._date_tallies: dict[str, dict[str, dict[str, set[str]]]] = {}
+        # D085 memoization contract: these two counters are the invalidation
+        # signal for the lazy lineage reachability sets (_lineage_* below)
+        # and, via identity_version, for SearchQueue's per-version resolve
+        # memo (search_order.py). Every mutation that can change what
+        # lineage() returns or what a (given, surname) pair resolves to
+        # must bump the matching counter at its own mutation site. Audited
+        # for D085: the only node-creating (and _identity_index-writing)
+        # path is get_or_create_person's new-person path (identity), the
+        # only edge-adding path is add_relationship, re-anchoring the
+        # generation root is set_generation_root (topology -- the root
+        # anchors every classification), and _identity_index entries are
+        # written once at creation, never overwritten or deleted.
+        # merge_person_attrs / record_marriage / the date tallies need no
+        # bump: no topology, no index change, and person_identity_key is a
+        # pure function of the raw name. Direct mutation of self.g /
+        # _parent_child_graph / _identity_index outside the public methods
+        # voids both memos silently.
+        self._identity_version: int = 0
+        self._topology_version: int = 0
+        # lineage()'s per-version reachability sets, built lazily by
+        # _rebuild_lineage_sets when _lineage_sets_version falls behind
+        # _topology_version (two pcg traversals + one component walk per
+        # topology bump, instead of two BFS + a non-view to_undirected()
+        # deepcopy per call). Untouched by identity bumps: a new Person
+        # starts unconnected, so membership of existing nodes cannot change
+        # until an edge is added.
+        self._lineage_sets_version: int | None = None
+        self._lineage_ancestors: set[str] = set()
+        self._lineage_descendants: set[str] = set()
+        self._lineage_component: set[str] = set()
+
+    @property
+    def identity_version(self) -> int:
+        """Bumped whenever a new Person is created (the only
+        _identity_index mutation); the per-version key SearchQueue's resolve
+        memo invalidates on (D085). Read-only -- the bump sites live on the
+        mutation paths themselves."""
+        return self._identity_version
+
+    @property
+    def topology_version(self) -> int:
+        """Bumped by every graph-topology change (relationship edge or a
+        re-anchored generation root); the version the lineage reachability
+        sets are keyed on (D085). Read-only."""
+        return self._topology_version
 
     def _new_id(self) -> str:
         pid = f"P{self._next_id}"
@@ -402,6 +447,15 @@ class PersonGraph:
         if key.is_matchable:
             self._identity_index[index_key] = person.id
         self.g.add_node(person.id)
+        # D085: bumped at the END of the new-person path -- the only
+        # _identity_index write in the codebase (and only when matchable,
+        # but a non-matchable new node is bumped too: one simple bump
+        # point on the one node-creation path; the wasted resolve-memo
+        # clear costs one O(distinct pending names) rebuild and can never
+        # produce a wrong answer). The existing-person return above never
+        # bumps: it only widens given_names/surnames and lowers
+        # depth_discovered, none of which change resolution.
+        self._identity_version += 1
         return person
 
     def resolve_identity_suffix(
@@ -1010,6 +1064,11 @@ class PersonGraph:
         generation 0 by definition. Everyone else is placed relative to
         them as relationship edges arrive."""
         self._generation_root = person_id
+        # D085: unconditional bump -- the root anchors every lineage()
+        # classification ("self" vs everything else, and which component
+        # the reachability sets are rooted at), so re-anchoring is a
+        # topology change as far as the lineage sets are concerned.
+        self._topology_version += 1
         self._assign_generation(person_id, 0)
 
     def generation(self, person_id: str) -> int | None:
@@ -1085,26 +1144,64 @@ class PersonGraph:
         distinct from ``"collateral"``: ``"unconnected"`` means *no
         parent-child edge at all*, while ``"collateral"`` means *reachable
         via a shared ancestor or lateral edge, but not on the direct
-        line*."""
+        line*.
+
+        D085 per-version precompute: after those two checks, the answer
+        comes from three *root-centric reachability sets* built lazily by
+        _rebuild_lineage_sets whenever _topology_version has moved since
+        they were last built -- two pcg traversals (ancestors/descendants
+        of the root) plus one component walk on the undirected view, once
+        per topology bump instead of two nx.has_path BFS and a full
+        non-view to_undirected() deepcopy per call. The self-check must
+        stay FIRST: nx.ancestors/nx.descendants exclude the source node,
+        so a cycle containing the root would otherwise fall through to the
+        collateral set (component membership includes the root).
+        Ancestor membership is checked before descendant membership so a
+        node on a forced pcg cycle classifies as it always did ("ancestor",
+        matching the old has_path(pcg, person_id, root)-first priority).
+        Invalidation contract for future mutation paths: any code that
+        adds a node, edge, or re-anchors the generation root must bump
+        _topology_version at the site that performs the change (and node
+        creation bumps _identity_version, for SearchQueue's resolve
+        memo), or every memo silently serves stale classifications.
+        """
         root = self._generation_root
         if root is None:
             return "unconnected"
         if person_id == root:
             return "self"
-        # Check direct-line ancestry on the parent-child-only graph.
-        pcg = self._parent_child_graph
-        if pcg.has_node(person_id) and pcg.has_node(root):
-            if nx.has_path(pcg, person_id, root):
-                return "ancestor"
-            if nx.has_path(pcg, root, person_id):
-                return "descendant"
-        # Person is neither ancestor nor descendant. Distinguish "connected
-        # to the tree via lateral edges" (collateral) from "no edge to the
-        # tree at all" (unconnected) using the full relationship graph.
-        undirected = self.g.to_undirected()
-        if undirected.has_node(person_id) and undirected.has_node(root) and nx.has_path(undirected, person_id, root):
+        if self._lineage_sets_version != self._topology_version:
+            self._rebuild_lineage_sets(root)
+        if person_id in self._lineage_ancestors:
+            return "ancestor"
+        if person_id in self._lineage_descendants:
+            return "descendant"
+        if person_id in self._lineage_component:
             return "collateral"
         return "unconnected"
+
+    def _rebuild_lineage_sets(self, root: str) -> None:
+        """The one D085 lineage-memo rebuild: three root-centric
+        reachability sets, keyed to self._topology_version. nx.ancestors /
+        nx.descendants RAISE NetworkXError when the root is not a pcg node
+        (e.g. a root reached only by spouse/sibling welds), so the
+        pcg.has_node(root) guard the old per-call formula carried stays as
+        the emptiness branch -- a root outside the pcg makes every other
+        person collateral-or-unconnected via the component walk alone."""
+        pcg = self._parent_child_graph
+        if pcg.has_node(root):
+            self._lineage_ancestors = nx.ancestors(pcg, root)
+            self._lineage_descendants = nx.descendants(pcg, root)
+        else:
+            self._lineage_ancestors = set()
+            self._lineage_descendants = set()
+        # The same view-based walk connected_people() uses -- no deepcopy.
+        # root is always a node of self.g (set_generation_root walks
+        # self.g.successors on it), so the view walk cannot miss it.
+        self._lineage_component = nx.node_connected_component(
+            self.g.to_undirected(as_view=True), root
+        )
+        self._lineage_sets_version = self._topology_version
 
     def relation_types_between(self, person_a_id: str, person_b_id: str) -> set[str]:
         """Every relationship type already recorded between these two
@@ -1172,6 +1269,9 @@ class PersonGraph:
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
             self._parent_child_graph.add_edge(rel.person_a, rel.person_b)
+        # D085: bumped only here -- the duplicate-evidence early return
+        # above mutates nothing, so bumping there would only waste rebuilds.
+        self._topology_version += 1
 
         # This edge may be the one that first connects either end back to
         # the subject, in whichever direction it happens to point.

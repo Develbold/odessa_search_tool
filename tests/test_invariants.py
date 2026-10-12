@@ -187,9 +187,12 @@ def test_inv_01_a_multi_family_sheet_yields_each_subject_its_own_couple():
 
 
 def test_inv_01_guard_is_unaffected_by_the_autouse_memo_clearing_fixture(monkeypatch):
-    """tests/conftest.py's autouse clear_memos fixture clears three
-    per-call lru_caches (normalize_name, registers._parse_rows,
-    extraction._segment_family_group_sheets) before and after every test.
+    """tests/conftest.py's autouse clear_memos fixture clears every
+    per-call lru_cache (normalize_name, registers._parse_rows,
+    registers._refusal_reason, the T04 shared _identity_index,
+    extraction's family-sheet parse memos -- _segment_family_group_sheets,
+    the T02 shared _parsed_family_sheets, _record_context_birth_data, and
+    the T03 shared _scan_blocks) before and after every test.
     document_texts, the dict INV-01 is actually about, is a per-run dict
     local to crawl.run_crawl, not one of those caches -- so the two are
     orthogonal by construction. Proved here rather than assumed: this

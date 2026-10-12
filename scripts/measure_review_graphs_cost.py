@@ -1,5 +1,8 @@
 """Measure the per-person SVG rendering cost for the review graphs store
-(M008/S01 per-person family SVGs; the graphs step of export_review).
+(M008/S01 per-person family SVGs; the graphs step of export_review), and
+since M011/S01 T05 the warm re-export record: the SAME export_review runs
+a SECOND time into the SAME temp store, which is the pass that exercises
+the M011 content-hash render skip (D082).
 
 This script is OFFLINE and CACHE-FREE by construction: it never touches
 .odessa_cache, never constructs an HTTP session, and never opens a
@@ -9,9 +12,13 @@ builds a deterministic family-shaped synthetic graph -- numbered
 Given####/Surname#### couples across 2-3 generations with 1-3 children
 each (so most of the ~200 people have one-hop family edges), plus a few
 isolated people to exercise honest absent entries -- runs the REAL
-export_review with a review_graphs_dir into a temporary directory, and
-records: per-SVG mean/max wall ms, total graphs-step wall time, total
-SVG disk bytes, and present/absent counts from the returned summary.
+export_review twice (fresh full render, then re-export into the same
+store) with a review_graphs_dir into a temporary directory, and records:
+per-SVG mean/max wall ms, total graphs-step wall time, total SVG disk
+bytes, present/absent counts from the returned summary, and -- per pass
+(M011 T05) -- wall time, render-call count through the seam proxy, and
+the rendered/unchanged counts from the summary's graphs_rendered /
+graphs_unchanged keys.
 
 The renderer is matplotlib ONLY -- the single per-person path since
 M008 T02/T03 retired the Graphviz-first chain from the per-person store
@@ -19,25 +26,55 @@ M008 T02/T03 retired the Graphviz-first chain from the per-person store
 forced-matplotlib/natural-chain pair to measure anymore.  Nothing is
 written outside a temp dir.
 
-Measured numbers (2026-10-08, --people 200, matplotlib SVG path through the
-M009 measured label-clearance repaint; see docs/open_tasks.md section 24):
+Measured numbers (2026-10-12, M011/S01 T05, --people 200, system python3
+= CPython 3.12.3 with matplotlib 3.6.3 on Linux 6.17.0-42-generic -- the
+same machine as every earlier section-24 entry; see docs/open_tasks.md
+section 24).  The script's two passes, from the task's own recorded run
+(gsd_exec 50a21e74; a later run lands in the same band, not byte-equal
+timings):
 
-    people  present  absent  mean ms  max ms  total s  disk bytes
-    199       189      10     90.5 ms  380.5 ms  17.11 s  1,922,157 bytes
+    pass  present  absent  render calls  unchanged  wall s
+    1     189      10      189           0          18.33 s   (mean 96.7 ms, max 411.8 ms, 1,903,216 disk bytes incl. sidecar)
+    2     189      10      0             189        0.02 s    (speedup 1015x)
 
-    Decision: total wall time 17.11 s << 30 s threshold -> still no skip toggle
-    needed.  The M009 label-clearance pass costs one extra paint on the sheets
-    whose painted name labels collide: measured by wrapping _name_collision_scale,
-    108 of the 189 rendered sheets stretched (57%, measured factors 1.150-1.332,
-    mean 1.287) on this graph's wide uniform synthetic names ("Given0000
-    Surname0000"), moving the M008 SVG numbers from 14.08 s / 74.4 ms mean per SVG
-    to 17.11 s / 90.5 ms (+~22%).  Real shorter names stretch less, and
-    _LABEL_SCALE_MAX caps the stretch.  The store stays byte-reproducible through
-    the measured pass (the factor reads only the painted labels' own metrics).
+    Regression record: a second --people 200 run landed at 19.26 s, and
+    the M009-ERA code -- the exact 2e82ee5-era script whose Oct-8 run
+    recorded the 17.11 s baseline -- run TODAY on this machine measures
+    18.12 s (mean 95.8 ms).  Today's old-code (18.12 s) and
+    new-code (18.33 s / 19.26 s) numbers overlap completely: the M011
+    shared-index build and the per-family sha256 introduced no
+    first-export slowdown (they cost microseconds against ~189 x ~95 ms
+    matplotlib draws), and the gap to the Oct-8 figure is machine-state
+    drift, not code -- on today's machine old AND new code write
+    byte-identical SVG stores (1,888,168 bytes of SVG; + the 15,048-byte
+    _content_hashes.json sidecar = the recorded 1,903,216 disk bytes),
+    while the stretch diagnostics show the SAME 108/189 stretched sheets
+    at slightly smaller factors (today 1.126-1.305 mean 1.260 vs M009's
+    1.150-1.332 mean 1.287): the machine's font metrics moved a little
+    since Oct 8; sheet sizes and timings moved with them.
 
-    History (M008 SVG-era, pre-label-clearance): 199 / 189 / 10 / 74.4 ms /
-    294.8 ms / 14.08 s / 1,885,107 bytes (the clickable SVG cost ~5 s over the
-    PNG-era 8.99 s, still far under the toggle threshold).
+    Skip record: pass 2 (re-export into the SAME store) makes 0 render
+    calls and reports unchanged=189 (graphs_unchanged) / rendered=0
+    (graphs_rendered) in ~0.02 s in BOTH recorded runs (speedup ~1000x
+    on an unchanged 189-family store) -- a warm re-export pays index
+    rebuild + content hashing + JSON writing only, and every P<n>.svg,
+    the review index, and the sidecar stay byte-identical to pass 1's
+    outputs (byte-identity pinned separately in
+    tests/test_review_export.py).
+
+    Decision context, honestly restated: the 30 s revisit threshold was
+    about a --no-review-graphs opt-out that would DROP store content.
+    The M011 skip addresses the warm re-run cost without dropping any
+    store content, so the no-toggle decision stands for first exports.
+
+    History (M009 SVG-era single fresh pass, 2026-10-08, with the M009
+    label-clearance repaint -- measured by wrapping _name_collision_scale,
+    108 of 189 sheets stretched, factors 1.150-1.332 mean 1.287):
+    199 / 189 / 10 / 90.5 ms / 380.5 ms / 17.11 s / 1,922,157 bytes.
+    History (M008 SVG-era, pre-label-clearance): 199 / 189 / 10 /
+    74.4 ms / 294.8 ms / 14.08 s / 1,885,107 bytes (the clickable SVG
+    cost ~5 s over the PNG-era 8.99 s, still far under the toggle
+    threshold).
 
 Usage:
   python scripts/measure_review_graphs_cost.py
@@ -165,20 +202,26 @@ def _measure_graphs(
     graph: PersonGraph,
     document_texts: dict[str, str],
 ) -> dict:
-    """Run export_review with a review_graphs_dir; wrap render_person_svg
-    with a call-through timing proxy; return measured stats."""
+    """Run export_review with a review_graphs_dir TWICE into the same temp
+    store (M011 T05: pass 1 is the fresh-store full render, pass 2 is the
+    warm re-export that exercises the M011 content-hash render skip);
+    wrap the per-person SVG render seam (_render_person_svg_from_flat --
+    the seam the M011 shared-incident-index graphs step calls) with a
+    call-through timing proxy, attributing every timed call to the pass
+    it ran in; return per-pass measured stats."""
     import odessa_tool.review_export as _rev_mod
 
-    svg_times_ms: list[float] = []
-    real_render = _rev_mod.render_person_svg
+    real_render = _rev_mod._render_person_svg_from_flat
+    per_pass_render_ms: list[list[float]] = [[], []]
+    pass_no = [0]  # the pass the timing proxy currently attributes renders to
 
-    def _timed_render(g, person_id, svg_path, logger):
+    def _timed_render(flat, person_id, svg_path, logger):
         t0 = time.monotonic()
-        ok = real_render(g, person_id, svg_path, logger)
-        svg_times_ms.append((time.monotonic() - t0) * 1000.0)
+        ok = real_render(flat, person_id, svg_path, logger)
+        per_pass_render_ms[pass_no[0]].append((time.monotonic() - t0) * 1000.0)
         return ok
 
-    _rev_mod.render_person_svg = _timed_render
+    _rev_mod._render_person_svg_from_flat = _timed_render
 
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -187,19 +230,24 @@ def _measure_graphs(
             documents_dir = base / "Synth_review_documents"
             graphs_dir = base / "Synth_review_graphs"
 
-            t_graphs_start = time.monotonic()
-            counts = export_review(
-                graph,
-                document_texts,
-                {},
-                index_path,
-                documents_dir,
-                subject_given="Synth",
-                subject_surname="Subject",
-                review_graphs_dir=graphs_dir,
-                linked_ids=None,
-            )
-            t_graphs_total = (time.monotonic() - t_graphs_start) * 1000.0
+            counts: list[dict] = []
+            walls_ms: list[float] = []
+            for pass_index in (0, 1):
+                pass_no[0] = pass_index  # renders this pass adds to its own list
+                t_graphs_start = time.monotonic()
+                c = export_review(
+                    graph,
+                    document_texts,
+                    {},
+                    index_path,
+                    documents_dir,
+                    subject_given="Synth",
+                    subject_surname="Subject",
+                    review_graphs_dir=graphs_dir,
+                    linked_ids=None,
+                )
+                walls_ms.append((time.monotonic() - t_graphs_start) * 1000.0)
+                counts.append(c)
 
             disk_bytes = (
                 sum(p.stat().st_size for p in graphs_dir.iterdir())
@@ -207,14 +255,29 @@ def _measure_graphs(
                 else 0
             )
     finally:
-        _rev_mod.render_person_svg = real_render
+        _rev_mod._render_person_svg_from_flat = real_render
 
     return {
-        "present": counts["graphs"]["present"],
-        "absent": counts["graphs"]["absent"],
-        "svg_times_ms": svg_times_ms,
-        "total_graphs_ms": t_graphs_total,
+        # Stable single-pass keys (pass 1): the pre-M011 output shape that
+        # the script's existing tests and the older measured-numbers blocks pin.
+        "present": counts[0]["graphs"]["present"],
+        "absent": counts[0]["graphs"]["absent"],
+        "svg_times_ms": per_pass_render_ms[0],
+        "total_graphs_ms": walls_ms[0],
         "disk_bytes": disk_bytes,
+        # M011 T05 per-pass re-export record.  Render calls are counted
+        # through the seam proxy; rendered/unchanged come from the summary's
+        # graphs_rendered / graphs_unchanged keys (M011 T03).
+        "pass1_render_calls": len(per_pass_render_ms[0]),
+        "pass1_rendered": counts[0]["graphs_rendered"],
+        "pass1_unchanged": counts[0]["graphs_unchanged"],
+        "pass2_present": counts[1]["graphs"]["present"],
+        "pass2_absent": counts[1]["graphs"]["absent"],
+        "pass2_wall_ms": walls_ms[1],
+        "pass2_render_calls": len(per_pass_render_ms[1]),
+        "pass2_svg_times_ms": per_pass_render_ms[1],
+        "pass2_rendered": counts[1]["graphs_rendered"],
+        "pass2_unchanged": counts[1]["graphs_unchanged"],
     }
 
 
@@ -226,7 +289,8 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Measure per-person SVG rendering cost for the review graphs store "
-            "(M008/S01).  Offline, cache-free, synthetic data, temp dir only."
+            "(M008/S01) and the warm re-export skip record (M011/S01 T05). "
+            "Offline, cache-free, synthetic data, temp dir only."
         ),
     )
     parser.add_argument(
@@ -283,6 +347,30 @@ def main(argv: list[str] | None = None) -> None:
         f"{_fmt(stats['disk_bytes']):>12}"
     )
 
+    # M011 T05: the per-pass re-export record.  Pass 1 is the table row
+    # above (the fresh full render); pass 2 re-exports into the SAME
+    # store dir and exercises the content-hash render skip.
+    p1_wall_s = total_s
+    p2_wall_s = stats["pass2_wall_ms"] / 1000.0
+    print()
+    print("Re-export record (same store dir; M011/S01 content-hash render skip, D082):")
+    print(
+        f"  pass 1 (fresh store, full render): wall s {p1_wall_s:.2f}, "
+        f"{stats['pass1_render_calls']} render calls, "
+        f"{stats['pass1_unchanged']} unchanged (rendered={stats['pass1_rendered']})"
+    )
+    print(
+        f"  pass 2 (re-export, skip pass):     wall s {p2_wall_s:.2f}, "
+        f"{stats['pass2_render_calls']} render calls, "
+        f"{stats['pass2_present']} present, "
+        f"{stats['pass2_unchanged']} unchanged (rendered={stats['pass2_rendered']})"
+    )
+    if p2_wall_s > 0.0:
+        print(
+            f"  skip speedup: {p1_wall_s / p2_wall_s:.1f}x on this warm re-export "
+            f"(pass 1 wall / pass 2 wall)"
+        )
+
     print()
     print(
         f"Toggle threshold: total graphs-step wall time <= ~30 s (well under a "
@@ -293,23 +381,37 @@ def main(argv: list[str] | None = None) -> None:
         "<= 30 s -> no toggle needed (record revisit threshold); "
         "> 30 s -> implement skip toggle."
     )
+    print(
+        "M011 update: the warm re-run cost is addressed WITHOUT dropping store "
+        "content by the content-hash render skip (a warm pass renders only "
+        "changed families -- the pass-2 line above is that record), so the "
+        "no-toggle decision stands for first exports; the revisit threshold "
+        "remains about a --no-review-graphs opt-out, which no longer exists as "
+        "a cost argument."
+    )
 
     # Print the owed operator step for docs/open_tasks.md section 24.
     print()
     print(
-        "Owed operator step: warm-cache replay measurement (main checkout; "
-        "scripts/reexport_cache_only.py detached-dispatch + poll per the "
-        "section-23 runbook, then record the graphs-step cost on the real "
-        "~200-person export in section 24)."
+        "Owed operator step (M011 restatement): measure the REAL store's warm "
+        "re-export with the same script shape (main checkout; the worktree has "
+        "no .odessa_cache).  Warm the store with the section-23 cache replay, "
+        "then measure the re-export pass into the SAME store and record the "
+        "rendered/unchanged breakdown in section 24."
     )
     print(
-        "  Exact command shape:\n"
+        "  Exact command shape (warm the store):\n"
         "    python scripts/reexport_cache_only.py --given <G> --surname <S> \\\n"
         "      --contact <contact> --max-tree-search-depth 2 --max-generations 5 \\\n"
         "      --max-requests 5000 \\\n"
         "      --output-dir odessa_results --cache-dir .odessa_cache\n"
-        "  Then measure the graphs-step time from the run's log or by re-running\n"
-        "  the export with --formats review after the cache replay."
+        "  Then measure the skip record by re-exporting into the SAME store:\n"
+        "    odessa-tool --given <G> --surname <S> --contact <contact> \\\n"
+        "      --review-only --output-dir odessa_results \\\n"
+        "      --cache-dir .odessa_cache --yes\n"
+        "  and read the \"Wrote review graphs (N present, N absent, N rendered,\n"
+        "  N unchanged)\" log line (or <base>_review.json's graphs_rendered /\n"
+        "  graphs_unchanged keys)."
     )
 
 

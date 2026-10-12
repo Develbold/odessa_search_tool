@@ -625,8 +625,11 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
     assert "Wrote review documents store" in out
     assert "1 stored, 0 snippet, 0 absent" in out
     assert "Wrote review graphs" in out
-    # The stub graph has one person (Wilhelm) with no family edges -> honest "0 present, 1 absent"
+    # The stub graph has one person (Wilhelm) with no family edges -> honest
+    # "0 present, 1 absent"; the M011 content-hash skip adds the rendered/
+    # unchanged breakdown (how the present count was produced).
     assert "0 present, 1 absent" in out
+    assert "0 rendered, 0 unchanged" in out
 
 
 def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, capsys):
@@ -677,6 +680,11 @@ def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, c
     m = re.search(r"(\d+) present, (\d+) absent", out)
     assert m, f"graphs count line not found in output:\n{out}"
     assert int(m.group(1)) >= 1, "expected at least 1 SVG present when there are relationships"
+    # M011 T03: the fresh store rendered everything and skipped nothing.
+    m2 = re.search(r"(\d+) rendered, (\d+) unchanged", out)
+    assert m2, f"rendered/unchanged breakdown not found in output:\n{out}"
+    assert int(m2.group(1)) >= 1, "fresh store must render, not skip"
+    assert int(m2.group(2)) == 0, "a fresh store has no pre-existing SVG to skip"
     graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
     assert graphs_dir.is_dir()
     svgs = list(graphs_dir.glob("*.svg"))
@@ -708,3 +716,92 @@ def test_explicit_gedcom_formats_write_no_review_files(tmp_path, monkeypatch):
     # main() really did pass the dicts down (the stub saw them, filled).
     assert captured["document_texts"] == {_REVIEW_DOC_URL: _REVIEW_DOC_TEXT}
     assert not list(tmp_path.glob("*_review*")), "review files written despite explicit --formats gedcom"
+
+
+# ---------------------------------------------------------------------------
+# --review-only (M011 S01 T04): the review-only export as a first-class mode.
+# Resolution happens in main() before CrawlConfig is built, so the flag's
+# effect is pinned through the config the stubbed crawl captured, not only
+# through the written files. Conflict rule: only the pinned default four-list
+# or "review" itself may combine with the flag; anything else is refused
+# loudly (parser.error, exit 2) instead of silently overridden.
+# ---------------------------------------------------------------------------
+
+
+def test_review_only_reaches_crawl_config_and_writes_only_the_review_export(
+    tmp_path, monkeypatch, capsys,
+):
+    """The run writes the review index, documents store and graphs dir and
+    no .ged/.graphml/.csv/.dot/.png at all -- and the resolved formats land
+    in the CrawlConfig the crawl actually received (export_formats ==
+    ["review"]), with linked_ids never entering the picture: the review
+    index stamps no linked_gedcom badge field (the review-only shape)."""
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+        captured["config"] = config
+        return _stubbed_crawl_with_review_data(
+            config, logger, state, document_texts, snippet_texts,
+        )
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg", "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--review-only", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].export_formats == ["review"], (
+        "--review-only must resolve to CrawlConfig.export_formats, not exist as "
+        "a parser-only flag the export leg re-invents"
+    )
+    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    assert index_path.is_file(), "review index not written by --review-only"
+    assert (tmp_path / "GruneWoltdamm_Wilhelm_review_documents").is_dir()
+    assert (tmp_path / "GruneWoltdamm_Wilhelm_review_graphs").is_dir()
+    for pattern in ("*.ged", "*.graphml", "*.csv", "*.dot", "*.png"):
+        assert not list(tmp_path.glob(pattern)), (
+            f"{pattern} written despite --review-only"
+        )
+    # No linked GEDCOM (nothing was written that could stamp it) and the
+    # index carries the badge field nowhere: the pre-S03 review-only shape.
+    assert "linked_gedcom" not in index_path.read_text(encoding="utf-8")
+
+
+def test_review_only_with_a_conflicting_explicit_formats_list_exits_2(capsys):
+    """--formats gedcom --review-only is refused loudly: usage error exit 2
+    naming both flags, before any config is built or any request spent."""
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main([
+            "--given", "Wilhelm", "--surname", "Gruneberg",
+            "--contact", "test@example.invalid", "--formats", "gedcom", "--review-only",
+        ])
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "--review-only" in err
+    assert "--formats" in err
+    assert "gedcom" in err
+
+
+def test_review_only_accepts_explicit_formats_review_and_the_typed_default(
+    tmp_path, monkeypatch,
+):
+    """Redundant-but-unambiguous combinations proceed review-only: the
+    explicit review list (test (c) in the plan) and a fully typed default
+    list -- an explicitly typed default is indistinguishable from the
+    omitted flag and resolves to the same review-only outcome, so the
+    conflict is reserved for genuinely contradictory lists."""
+    for extra in (["--formats", "review"],
+                  ["--formats", "gedcom", "graphml", "csv", "review"]):
+        run_dir = tmp_path / "--".join(extra)
+        exit_code = _review_run(monkeypatch, run_dir, *extra, "--review-only")
+        assert exit_code == 0
+        assert (run_dir / "GruneWoltdamm_Wilhelm_review.json").is_file(), (
+            f"review-only run with {extra} wrote no review index"
+        )
+        for pattern in ("*.ged", "*.graphml", "*.csv", "*.dot", "*.png"):
+            assert not list(run_dir.glob(pattern)), (
+                f"{pattern} written despite --review-only with {extra}"
+            )

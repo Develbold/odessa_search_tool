@@ -1,5 +1,7 @@
 """Tests for scripts/measure_review_graphs_cost.py (M008/S01 per-person
-family SVGs; measured graphs-step cost and the skip-toggle decision).
+family SVGs; measured graphs-step cost and the skip-toggle decision;
+since M011/S01 T05 also the warm re-export record through the
+content-hash render skip).
 
 Uses the importlib.util pattern from tests/test_measure_review_export_cost.py
 (which follows tests/test_measure_evidence_cost.py) to load the script
@@ -159,4 +161,122 @@ def test_writes_only_to_a_temp_dir(tmp_path, monkeypatch, capsys):
     assert list(tmp_path.iterdir()) == [], (
         f"measure_review_graphs_cost wrote outside its temp dir: "
         f"{[p.name for p in tmp_path.iterdir()]}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# M011/S01 T05: the per-pass re-export record (content-hash render skip).
+# ---------------------------------------------------------------------------
+
+_RECORD_PAT = re.compile(
+    r"^  pass (?P<pass>[12]) \((?P<kind>[^)]+)\):\s+wall s (?P<wall>[0-9.]+), "
+    r"(?P<calls>[0-9,]+) render calls, "
+    r"(?:(?P<present>[0-9,]+) present, )?"
+    r"(?P<unchanged>[0-9,]+) unchanged \(rendered=(?P<rendered>[0-9,]+)\)$",
+    re.MULTILINE,
+)
+
+
+def _parse_reexport_record(out: str) -> dict[str, dict[str, int | str]]:
+    """Parse the per-pass record lines into per-pass dicts of the counted
+    ints (plus the wall-clock string, kept as the printed string so the
+    timing assertions can compare the two passes against each other).  Each
+    pass must appear exactly once."""
+    line1 = re.search(r"^  pass 1 \([^\n]+\)$", out, re.MULTILINE)
+    line2 = re.search(r"^  pass 2 \([^\n]+\)$", out, re.MULTILINE)
+    assert line1 is not None, f"pass 1 record line missing from output:\n{out}"
+    assert line2 is not None, f"pass 2 record line missing from output:\n{out}"
+    m1 = _RECORD_PAT.match(line1.group(0))
+    m2 = _RECORD_PAT.match(line2.group(0))
+    assert m1 is not None, f"pass 1 line does not match the record shape: {line1.group(0)!r}"
+    assert m2 is not None, f"pass 2 line does not match the record shape: {line2.group(0)!r}"
+    return {
+        "1": m1.groupdict(),
+        "2": m2.groupdict(),
+    }
+
+
+def test_reexport_record_reports_both_passes(capsys):
+    """M011 T05: main must report a record for BOTH passes -- wall time,
+    render-call count through the seam timing proxy, and the unchanged/
+    rendered counts from the summary's graphs_rendered/graphs_unchanged
+    keys."""
+    mod = _load_script()
+    mod.main(["--people", "14"])
+    out = capsys.readouterr().out
+    parsed = _parse_reexport_record(out)
+    p1, p2 = parsed["1"], parsed["2"]
+    assert int(p1["calls"]) >= 1, "the fresh first pass must make at least one render call"
+    assert int(p1["unchanged"]) == 0, (
+        "a fresh-store first pass must count 0 unchanged (nothing was recorded before it)"
+    )
+    assert int(p1["rendered"]) == int(p1["calls"]), (
+        "the first pass's seam render calls must equal its graphs_rendered count"
+    )
+    # The skip record itself: ~zero renders, everything unchanged.
+    assert int(p2["calls"]) == 0, (
+        f"the content-hash skip must make ZERO render calls on the re-export, "
+        f"got {p2['calls']}"
+    )
+    assert int(p2["rendered"]) == 0, "the skip pass must report graphs_rendered == 0"
+    assert int(p2["unchanged"]) == int(p1["rendered"]), (
+        "the skip pass must count unchanged == the first pass's render count "
+        "(every family re-verified as content-identical)"
+    )
+
+
+def test_reexport_skip_pass_wall_is_far_below_the_full_render(capsys):
+    """The skip record must show the re-export paying far less wall time than
+    the full render over the same store (measured ratios run ~100x at the
+    smoke scale; the assertion keeps a ~5x margin for load noise -- the
+    measured numbers for the recorded scale live in the script docstring and
+    docs/open_tasks.md section 24, not here)."""
+    mod = _load_script()
+    mod.main(["--people", "14"])
+    out = capsys.readouterr().out
+    parsed = _parse_reexport_record(out)
+    wall1 = float(parsed["1"]["wall"])
+    wall2 = float(parsed["2"]["wall"])
+    assert wall1 > 0.0, "the full-render pass must take measurable wall time"
+    assert wall2 < wall1 / 5, (
+        f"the skip pass ({wall2}s) should pay far less wall time than the full "
+        f"render ({wall1}s)"
+    )
+
+
+def test_reexport_record_present_count_stable_across_passes(capsys):
+    """A warm re-export of an unchanged store must keep the present count
+    stable across passes -- every skipped person still gets exactly the
+    index entry a successful render writes (T03's contract), so pass-2
+    present must equal the table row's pass-1 present."""
+    mod = _load_script()
+    mod.main(["--people", "14"])
+    out = capsys.readouterr().out
+    parsed = _parse_reexport_record(out)
+    present2 = int(parsed["2"]["present"])
+    row = re.search(r"^(matplotlib \(SVG[^\n]+)$", out, re.MULTILINE)
+    assert row is not None, f"no matplotlib (SVG) table row in output:\n{out}"
+    after_label = re.sub(r"^matplotlib \(SVG[^)]*\)", "", row.group(1)).strip()
+    nums = [int(n.replace(",", "")) for n in re.findall(r"[\d,]+", after_label)]
+    present1 = nums[0]
+    assert present2 == present1, (
+        f"pass 2 present ({present2}) must equal pass 1 present ({present1}): "
+        "the skip writes the same index entries"
+    )
+
+
+def test_t05_docstring_records_the_measured_200_run():
+    """The script docstring carries the measured --people 200 two-pass block:
+    a pass-1 regression record and a pass-2 skip record with a near-zero
+    render-call count, plus the honest decision-context restatement."""
+    docstring = _load_script().__doc__ or ""
+    assert "pass" in docstring and "unchanged" in docstring, (
+        "docstring must record the two-pass table"
+    )
+    assert "skip record" in docstring.lower(), "docstring must state the skip record"
+    assert "regression record" in docstring.lower(), (
+        "docstring must state the first-pass regression record"
+    )
+    assert "no-toggle decision stands" in docstring, (
+        "docstring must restate the honest toggle-decision context"
     )

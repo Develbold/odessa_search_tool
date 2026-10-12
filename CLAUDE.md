@@ -102,7 +102,11 @@ collateral, drained most-direct-first with arrival order preserved within a
 tier. Tier is never stored — `SearchQueue.popleft()` re-classifies every
 pending entry at pop time, and that re-classification IS the re-promotion
 mechanism (no separate reprioritization call exists, and none should be
-added). A `resolve=None`/unclassifiable entry lands in the `unconnected`
+added). Since D085 (M011/S04) `lineage()` classifies against per-version
+reachability sets recomputed lazily on graph mutation, so any new
+`PersonGraph` mutation path must bump the matching version counters
+(`identity_version`, `topology_version`) or both memos -- `SearchQueue`'s
+resolve memo included -- silently serve stale answers. A `resolve=None`/unclassifiable entry lands in the `unconnected`
 tier, served last and never dropped — this preserves INV-03's shape (a
 failed check rejects the tier, never the entry). `bfs` is a single-tier
 deque inside the same `SearchQueue` class so both strategies share one

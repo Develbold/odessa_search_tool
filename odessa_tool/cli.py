@@ -21,6 +21,11 @@ from .normalization import load_variant_table
 from .review_export import export_review
 from .tui import CrawlState, TuiUnavailable, tui_display
 
+# The pinned default export formats (tests/test_cli.py,
+# test_formats_default_includes_review). One constant so the parser's
+# default and --review-only's conflict check cannot drift apart.
+_DEFAULT_EXPORT_FORMATS = ["gedcom", "graphml", "csv", "review"]
+
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -86,13 +91,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-cache", action="store_true", help="Disable the HTTP response cache entirely (always fetch live, never read or write it)")
     parser.add_argument("--refresh-cache", action="store_true", help="Ignore cached responses (always fetch live), but still overwrite the cache with fresh results")
     parser.add_argument(
-        "--formats", nargs="+", default=["gedcom", "graphml", "csv", "review"],
+        "--formats", nargs="+", default=list(_DEFAULT_EXPORT_FORMATS),
         choices=["gedcom", "graphml", "dot", "png", "csv", "review"],
         help="Which output formats to write. 'review' adds the machine-readable review index "
              "(<base>_review.json) plus the documents store (<base>_review_documents/) and the "
              "per-person family graphs directory (<base>_review_graphs/) that together form a "
              "self-contained review session -- it is a default member; pass "
              "--formats explicitly without it to skip",
+    )
+    parser.add_argument(
+        "--review-only", action="store_true",
+        help="Write only the review export -- equivalent to --formats review. Skips GEDCOM, "
+             "GraphML, CSV, DOT, and PNG. An explicit --formats list other than the default "
+             "or review itself conflicts with it and is refused with a usage error (exit 2), "
+             "never silently overridden",
     )
     subparsers = parser.add_subparsers(dest="command")
     cache_cli.register(subparsers)
@@ -138,6 +150,23 @@ def main(argv: list[str] | None = None) -> int:
     missing = _missing_crawl_args(args)
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
+
+    # --review-only (D082, M011 S01 T04) resolves BEFORE CrawlConfig is
+    # built, so the export leg reads the resolved formats -- a flag that
+    # never reaches CrawlConfig is worse than no flag at all, and this
+    # flag never does anything on its own. Conflict rule: an explicitly
+    # typed default list is indistinguishable from the omitted flag
+    # (argparse reports only the resulting value) and resolves to the same
+    # review-only outcome, so the usage error fires on a genuinely
+    # conflicting list alone -- e.g. --formats gedcom --review-only.
+    if args.review_only:
+        if args.formats not in (_DEFAULT_EXPORT_FORMATS, ["review"]):
+            parser.error(
+                "--review-only and --formats %s conflict: --review-only writes only "
+                "the review export, so it may combine with no --formats list other "
+                "than the default or review itself" % " ".join(args.formats)
+            )
+        args.formats = ["review"]
 
     config = CrawlConfig(
         given_name=args.given,
@@ -260,8 +289,9 @@ def main(argv: list[str] | None = None) -> int:
             counts["snippet"], counts["absent"],
         )
         logger.info(
-            "Wrote review graphs: %s (%d present, %d absent)",
+            "Wrote review graphs: %s (%d present, %d absent, %d rendered, %d unchanged)",
             review_graphs_dir, counts["graphs"]["present"], counts["graphs"]["absent"],
+            counts["graphs_rendered"], counts["graphs_unchanged"],
         )
 
     return 0

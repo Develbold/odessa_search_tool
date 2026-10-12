@@ -112,6 +112,19 @@ class PoliteSession:
         # use_cache off, all of them are re-issued live.
         self.allow_over_budget = False
 
+        # Per-run cache-read memo (D084): a re-hit of an already-read cache
+        # key returns the SAME parsed _CachedResponse, so repeated hits of
+        # the same response (same-named subjects' byte-identical search POST
+        # keys, uncached error-document re-hits, over-budget search restart
+        # re-reads) re-inflate no gzip and re-parse no JSON. Deliberately a
+        # plain dict on the session instance -- the same per-run-store shape
+        # as crawl.py's document_texts (INV-01's free re-read store) -- and
+        # deliberately NOT an lru_cache: its lifetime is its bound, it dies
+        # with the session and so can never leak across runs or processes,
+        # and tests/conftest.py's autouse clear_memos fixture clears only
+        # module-level lru_caches, so it is orthogonal by construction.
+        self._read_memo: dict[str, _CachedResponse] = {}
+
         self.session = requests.Session()
         self.session.headers["User-Agent"] = config.user_agent
 
@@ -160,18 +173,53 @@ class PoliteSession:
         return cache_store.cache_key(method, url, params, data)
 
     def _cache_read(self, key: str) -> _CachedResponse | None:
-        # Guards stay before any cache_store call: with use_cache=False
-        # or cache_dir=None the session never touches the cache at all
-        # (the INV-04 guards in tests/test_invariants.py rely on that).
+        """Read one cache entry, through the per-run read memo (D084).
+
+        A re-hit of a key already read this session returns the SAME
+        parsed ``_CachedResponse`` object -- re-inflating no gzip and
+        re-parsing no JSON. Callers must not mutate a returned response:
+        site.py and crawl.py only read ``status_code``/``url``/``text``,
+        ``headers.get(...)`` and call ``raise_for_status()`` -- a
+        mutation would leak across hits within the run exactly as a
+        mutation of a ``document_texts`` entry would.
+
+        Misses (absent, corrupt, malformed entries) are never memoized,
+        so a mid-run write self-heals: a key absent or unreadable now may
+        be written later this run by ``_cache_write`` (a live fetch), and
+        the next hit must serve the fresh bytes with exactly one fresh
+        disk read -- never a stale miss.
+
+        The memo is a plain dict on this session instance -- per-session
+        like crawl.py's ``document_texts``, not an ``lru_cache`` -- so
+        tests/conftest.py's autouse clear_memos fixture (which clears
+        only module-level lru_caches) is orthogonal by construction, and
+        its lifetime IS its bound: it dies with the session, so it can
+        never leak across runs or processes.
+
+        The three guards stay before any memo or ``cache_store`` call:
+        with ``refresh_cache`` set or ``use_cache``/``cache_dir`` off the
+        session never touches the cache at all (the INV-04 guards in
+        tests/test_invariants.py rely on that) -- a guard-disabled
+        session never consults NOR populates the memo.
+        """
         if self.config.refresh_cache or not self.config.use_cache or not self.config.cache_dir:
             return None
+        if key in self._read_memo:
+            return self._read_memo[key]
         data = cache_store.read_entry(self.config.cache_dir, key)
         if data is None:
+            # Never memoized: the miss stays live for the rest of the run
+            # so a mid-run write (a live fetch) is served next hit.
             return None
         try:
-            return _CachedResponse(data)
+            parsed = _CachedResponse(data)
         except (KeyError, TypeError):
+            # Malformed entries are a miss by contract -- never memoized.
             return None
+        # Memoize only a successfully parsed response; re-hits then return
+        # the same object (D084) without another disk read.
+        self._read_memo[key] = parsed
+        return parsed
 
     def _request_record(
         self, method: str, url: str, params: dict | None, data: dict | None

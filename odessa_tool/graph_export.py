@@ -5,7 +5,9 @@ triage rather than as an authoritative genealogy record."""
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
 import logging
 import math
 import re
@@ -126,6 +128,148 @@ def immediate_family(graph: PersonGraph, person_id: str) -> nx.MultiDiGraph:
         if rel.person_a in family_ids and rel.person_b in family_ids:
             flat.add_edge(rel.person_a, rel.person_b, **_relationship_edge_attrs(rel))
     return flat
+
+
+class _ImmediateFamilyIndex:
+    """One shared pass over the PersonGraph's relationships backing every
+    per-person immediate-family build of a single export (M011 T02):
+    each relationship gets a sequence number (its position in
+    graph.relationships()' iteration order) and is appended to BOTH
+    endpoints' incident lists, and the endpoint set -- every person id
+    appearing in any relationship, exactly the set review_export's
+    graphs step used to walk the whole graph for itself -- comes out as
+    the byproduct.
+
+    The export graphs step used to pay TWO whole-graph walks per
+    rendered person (the public immediate_family's selection pass and
+    its edge-filter pass): O(people x edges). Building this index ONCE
+    and answering every family question from the incident lists keeps
+    the whole step O(people + edges), which also keeps the content-hash
+    pass (T03) O(people + edges) instead of re-paying a per-person
+    family build. This is the honest form of the roadmap's "the
+    per-person graph build stops walking the whole PersonGraph per
+    render": the measured per-person render cost is pure matplotlib, so
+    the walk, not a deepcopy, is what this index removes.
+
+    EXACT-PARITY CONTRACT, pinned over the whole fixture battery in
+    tests/test_person_graph_render.py (node sequence, edge sequence
+    including parallel-edge keys and data dicts, byte-identical
+    renders): immediate_family(person_id) must produce exactly what the
+    public immediate_family(graph, person_id) produces. The sequence
+    numbers make that hold by construction -- the union of the family
+    members' incident lists, deduplicated and taken in sequence order,
+    IS the public builder's edge-filter pass (graph.relationships()
+    iterates its underlying edges in that same order), so the flat
+    graph's edge insertion order, which the rendered SVG's artist draw
+    order (z-order of the arrow patches) depends on, is reproduced
+    exactly. The index is a snapshot: the graph is not mutated between
+    build and use (the export reads only), and an unknown subject still
+    raises KeyError through the same get_person guard the public
+    builder leads with."""
+
+    def __init__(self, graph: PersonGraph) -> None:
+        self._graph = graph
+        self._relationships: list[Relationship] = []
+        self._incident: dict[str, list[int]] = {}
+        self.endpoint_ids: set[str] = set()
+        for seq, rel in enumerate(graph.relationships()):
+            self._relationships.append(rel)
+            self._incident.setdefault(rel.person_a, []).append(seq)
+            self._incident.setdefault(rel.person_b, []).append(seq)
+            self.endpoint_ids.add(rel.person_a)
+            self.endpoint_ids.add(rel.person_b)
+
+    @classmethod
+    def build(cls, graph: PersonGraph) -> "_ImmediateFamilyIndex":
+        """The ONE whole-graph relationships walk an export pays per run:
+        every per-person family and the endpoint set come out of this
+        single pass."""
+        return cls(graph)
+
+    def immediate_family(self, person_id: str) -> nx.MultiDiGraph:
+        """Exactly the public immediate_family(graph, person_id), built
+        from the shared incident lists instead of two whole-graph walks:
+        family_ids is the subject plus the other endpoints of its own
+        incident edges (the same self-edge exclusion the public
+        builder's selection pass has), and the family edges are the
+        union of every family member's incident list -- which captures
+        neighbor-neighbor edges like the parents' spouse edge on a
+        child's sheet -- deduplicated by sequence number and taken in
+        sequence order, restricted to edges whose BOTH endpoints are
+        family members (the union alone would also admit a
+        family-member's edge into an out-of-family relative, which the
+        public builder's filter drops)."""
+        self._graph.get_person(person_id)  # unknown subject: raise, don't render a wrong or empty graph
+        family_ids = {person_id}
+        for seq in self._incident.get(person_id, ()):
+            rel = self._relationships[seq]
+            if rel.person_a == person_id and rel.person_b != person_id:
+                family_ids.add(rel.person_b)
+            elif rel.person_b == person_id and rel.person_a != person_id:
+                family_ids.add(rel.person_a)
+        family_seqs: set[int] = set()
+        for fid in family_ids:
+            family_seqs.update(self._incident.get(fid, ()))
+        flat = nx.MultiDiGraph()
+        for pid in sorted(family_ids):
+            try:
+                flat.add_node(pid, **_person_node_attrs(self._graph.get_person(pid)))
+            except KeyError:
+                flat.add_node(pid)  # bare node, as _flatten_graph's auto-created nodes are
+        for seq in sorted(family_seqs):
+            rel = self._relationships[seq]
+            if rel.person_a in family_ids and rel.person_b in family_ids:
+                flat.add_edge(rel.person_a, rel.person_b, **_relationship_edge_attrs(rel))
+        return flat
+
+
+def _family_content_hash(flat: nx.MultiDiGraph, subject_id: str) -> str:
+    """Content hash of one per-person immediate-family flat graph (M011
+    T03, D082): the sha256 hexdigest over the canonical JSON payload
+
+        {"subject": <subject id>,
+         "nodes": [[<node id>, {<attr>: <value> ...}], ...],
+         "edges": [[<u>, <v>, <key>, {<attr>: <value> ...}], ...]}    (edge order kept)
+
+    with json.dumps(..., sort_keys=True, ensure_ascii=False). sort_keys
+    orders the dict keys while the LISTS keep the flat graph's own
+    insertion order -- node ids in sorted-family order, edges in the
+    exact sequence the renderer drew -- so the payload pins every byte
+    of the family a re-render would reproduce.
+
+    The hash MUST cover the subject id and the node ids, not just the
+    family's shape: every node's SVG carries person-page hyperlinks that
+    embed the person ids (person_page_href), so two structurally
+    identical families for two different persons must hash DIFFERENTLY
+    -- otherwise a warm re-export could skip person B's render and serve
+    person A's SVG (with A's links) on B's person page. Node and edge
+    attrs are covered because a family sheet's content IS its labels and
+    evidence -- a changed birth year or confidence is a changed sheet.
+
+    This hashes CONTENT, not the renderer: the byte-deterministic
+    renderer (svg.hashsalt pinned, Date=None metadata, fixed Creator --
+    the MEM231/section-24 reproducibility pins) makes hash(family
+    content) determine the SVG bytes, which is exactly what makes the
+    render skip observationally silent. A future renderer whose output
+    bytes change for the same content must invalidate every recorded
+    hash by bumping the sidecar's schema (review_export's sidecar
+    contract) -- never by re-salting this hash.
+
+    All attribute values are the str/int/float primitives
+    _person_node_attrs/_relationship_edge_attrs build, so this is a
+    pure function of (flat, subject_id).
+    """
+    payload = {
+        "subject": subject_id,
+        "nodes": [[nid, dict(flat.nodes[nid])] for nid in flat.nodes],
+        "edges": [
+            [u, v, key, dict(data)]
+            for u, v, key, data in flat.edges(keys=True, data=True)
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    ).hexdigest()
 
 
 def export_graphml(graph: PersonGraph, path: Path) -> None:
@@ -1078,6 +1222,26 @@ def _draw_person_svg_matplotlib(
         plt.close(figure)
 
 
+def _render_person_svg_from_flat(
+    flat: nx.MultiDiGraph, person_id: str, svg_path: Path, logger: logging.Logger
+) -> bool:
+    """The render body of render_person_svg over an ALREADY-BUILT
+    immediate-family flat graph: try/_draw_person_svg_matplotlib/except
+    with the same warning text, the same never-raise contract (returns
+    False, writes nothing on failure) and the same monkeypatch seams
+    (plt.savefig inside _draw_person_svg_matplotlib). The index-driven
+    caller renders through this seam when the family came from the
+    shared _ImmediateFamilyIndex instead of the public one-shot builder,
+    so the graph is never re-walked per render -- and tests monkeypatch
+    this seam exactly where render_person_svg used to be patched."""
+    try:
+        _draw_person_svg_matplotlib(flat, person_id, svg_path)
+        return True
+    except Exception as exc:  # noqa: BLE001 -- SVG is a nice-to-have, never fatal
+        logger.warning("SVG rendering unavailable for %s (%s); skipping.", person_id, exc)
+        return False
+
+
 def render_person_svg(
     graph: PersonGraph, person_id: str, svg_path: Path, logger: logging.Logger
 ) -> bool:
@@ -1086,6 +1250,10 @@ def render_person_svg(
     returns False and logs a warning on any failure -- including even
     building the subgraph -- mirroring render_person_png's contract so
     one person's SVG can never abort an export that renders hundreds.
+    The flat build stays on the public one-shot immediate_family; the
+    render body (the never-raise try/except with the same warning text)
+    lives in _render_person_svg_from_flat, the seam the index-driven
+    export graphs step also calls.
 
     matplotlib ONLY: the Graphviz-first chain (shutil.which("dot")
     subprocess) of the PNG path renders raster sheets and cannot bake
@@ -1103,9 +1271,4 @@ def render_person_svg(
             "Immediate-family graph for %s unavailable (%s); skipping SVG.", person_id, exc
         )
         return False
-    try:
-        _draw_person_svg_matplotlib(flat, person_id, svg_path)
-        return True
-    except Exception as exc:  # noqa: BLE001 -- SVG is a nice-to-have, never fatal
-        logger.warning("SVG rendering unavailable for %s (%s); skipping.", person_id, exc)
-        return False
+    return _render_person_svg_from_flat(flat, person_id, svg_path, logger)

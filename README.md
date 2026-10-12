@@ -106,6 +106,7 @@ Key options:
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
 | `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
+| `--review-only` | Write only the review export -- equivalent to `--formats review`. Skips GEDCOM, GraphML, CSV, DOT and PNG, including the linked GEDCOM. A conflicting explicit `--formats` list -- anything other than the default list or `review` itself -- is refused with a usage error, never silently overridden |
 | `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
 | `--cache-dir` | On-disk HTTP response cache directory (default `.odessa_cache`), shared across runs/output dirs |
 | `--no-cache` | Disable the cache entirely -- always fetch live, never read or write it. Also makes the `--max-requests` overshoot worse (see above) |
@@ -166,6 +167,11 @@ fresh copy of `odessa_results/` **is** a complete review session -- every
 extracted fact, the exact text it was extracted from, and the URL it came
 from.
 
+Re-running the export writes only changed graph files: a family whose
+content is unchanged since the last export is not re-rendered (the store
+carries its `_content_hashes.json` sidecar, which the explorer never
+serves -- its graphs route names only `P<n>.svg` files from the index).
+
 Every stored document is the complete response text -- nothing is
 trimmed, so every cited evidence snippet can be matched verbatim
 against the stored text. The document file and its index entry carry
@@ -175,7 +181,10 @@ shows their honest `truncated: true` notices and the real size of the
 gap.
 
 To skip the review export, pass `--formats gedcom graphml csv` (or
-replace `review` with any other format list).
+replace `review` with any other format list). `--review-only` is the
+loud inverse, for a warm re-run that only refreshes the review session:
+it writes exactly the review export, like `--formats review`, and
+refuses a conflicting `--formats` list instead of overriding it.
 
 **Privacy (INV-05).** Review exports contain real family data -- names,
 dates, and places of real people. `odessa_results/` is gitignored and
@@ -782,6 +791,12 @@ fetched-at timestamp. Keys are unchanged from the original formula, so an
 older uncompressed cache keeps working without any re-fetch: the read
 path accepts both plain `<key>.json` and compressed `<key>.json.gz`
 entries transparently.
+
+Repeated hits of the same response within a run are served from a per-run
+in-memory memo (the same parsed response object, so repeated hits re-parse
+nothing); the on-disk format, keys, atomic writes, and crash-safety are
+untouched. The memo lives only for the run's lifetime, so a fresh run still
+reads each entry it touches from disk once.
 
 **Cache commands.** Four offline subcommands operate on the cache without
 touching the network:

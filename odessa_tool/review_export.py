@@ -7,7 +7,7 @@ one per-person immediate-family SVG in ``<base>_review_graphs/``.
 
 The export is a pure function of (graph, document_texts, snippet_texts,
 paths, config): it reads no cache, touches no network, holds no module
-state -- so a fresh checkout with zero .odessa_cache access and zero
+state, so a fresh checkout with zero .odessa_cache access and zero
 network can serve the complete review session from the output directory
 alone. That self-containment is deliberate (R036): .odessa_cache is
 gitignored, absent in worktrees, and cache_store's on-disk format is
@@ -17,6 +17,23 @@ the only paths it names are relative to the index's own directory (the
 documents dir by name, the graphs dir by bare name, each document by its
 store filename, each graph by its person-id filename).
 
+The one state it touches is its OWN store: the graphs step reads and
+rewrites the content-hash sidecar M011/S01 T03 added inside the
+review_graphs_dir the export already owns (_content_hashes.json), which
+makes a warm re-export render only families whose content changed. The
+sidecar is part of the store, not a cache -- R036 self-containment holds
+unchanged (.odessa_cache is still never touched, and the sidecar names
+no path at all). The sidecar's hashes record family CONTENT, not the
+renderer version: the byte-deterministic renderer makes
+hash(family content) determine the SVG bytes, so an unchanged hash plus
+the file it was recorded for means a re-render would be byte-identical
+and skipping it is observationally silent. When the renderer's output
+bytes change for the same content, the sidecar's schema must be bumped
+(every recorded hash is then treated as stale and every store
+re-renders). Person ids are per-run sequential, and a mismatched hash
+only ever causes a re-render, never a stale serve: the skip is sound
+across id shifts because hash(family content) determines the SVG bytes.
+
 Graphs store (when review_graphs_dir is not None):
 
 - review_graphs_dir.mkdir(parents=True, exist_ok=True): an unwritable dir
@@ -24,11 +41,24 @@ Graphs store (when review_graphs_dir is not None):
 - Every person in sorted order gets an honest entry in its index person
   object ("graph": {"file": "<id>.svg", "reason": null} on success, or
   {"file": null, "reason": "no-family-edges"/"render-failed"} on absence).
-- render_person_svg is called only for people who appear in at least one
-  relationship; unlinked people get reason "no-family-edges" without a
-  render call or a file.
-- A render failure degrades to reason "render-failed" and never aborts the
-  export; the renderer already logged the warning.
+- One shared incident pass over the relationships (_ImmediateFamilyIndex,
+  M011 T02) builds every per-person family and the endpoint set -- the
+  graph is never walked per rendered person; the render seam
+  (_render_person_svg_from_flat) is called only for people who appear in
+  at least one relationship, and unlinked people get reason
+  "no-family-edges" without a render call or a file.
+- A content-hash render skip (M011 T03, D082) covers the warm re-run:
+  each family-edged person's family content is hashed and compared
+  against the store's own sidecar (_content_hashes.json, written only
+  when at least one person rendered); a matching hash plus the matching
+  file on disk skips the render and writes exactly the index entry a
+  successful render does (counted as "unchanged" in the summary's
+  additive top-level graphs_rendered/graphs_unchanged keys). A
+  missing, unparsable, or wrong-schema sidecar degrades to a full
+  render with exactly one INFO log line, never an exception. A render
+  failure still degrades to reason "render-failed" and never aborts
+  the export; the renderer already logged the warning, and the sidecar
+  keeps the person's previous entry (if any).
 - Each SVG is the deterministic generational layout (parents top, the
   subject centered with siblings flanking, the spouse heading the
   children's row) with every node a live hyperlink to the explorer's
@@ -105,10 +135,25 @@ import re
 from pathlib import Path
 
 from .graph import PersonGraph
-from .graph_export import render_person_svg
+from .graph_export import (
+    _ImmediateFamilyIndex,
+    _family_content_hash,
+    _render_person_svg_from_flat,
+)
 from .models import FactSource
 
 SCHEMA_VERSION = 1
+
+#: The graphs store's content-hash sidecar (M011 T03, D082): one JSON
+#: file {"schema": <CONTENT_HASH_SIDECAR_SCHEMA>, "hashes": {pid: hex}}
+#: inside review_graphs_dir, recording each family-edged person's
+#: family-content hash from the last export. The skip key is CONTENT,
+#: not renderer version: when the renderer's output bytes change for the
+#: same content, THE SCHEMA MUST BE BUMPED -- every recorded hash is
+#: then treated as stale and every store re-renders, never serving old
+#: bytes under new ones.
+CONTENT_HASH_SIDECAR_SCHEMA = 1
+CONTENT_HASH_SIDECAR_NAME = "_content_hashes.json"
 
 # Shared write/serve contract for the graphs store, handed to the
 # explorer's serve route: the exporter writes one P<n>.svg per
@@ -380,6 +425,78 @@ def _marriage_entries(graph: PersonGraph, filename_by_url: dict[str, str]) -> li
     return entries
 
 
+def _read_content_hashes(review_graphs_dir: Path, logger: logging.Logger) -> dict[str, str]:
+    """Read the graphs store's content-hash sidecar, M011 T03 (D082):
+    every pid -> the family-content hash recorded when that pid's SVG
+    was last rendered into this store.
+
+    MISSING, UNPARSABLE or WRONG-SCHEMA (not the supported
+    {"schema": 1, "hashes": {str: str}} shape) all degrade to an empty
+    mapping with exactly ONE INFO log line, and never to an exception:
+    pre-M011 stores carry no sidecar and their first re-export renders
+    everything byte-identically to the pre-skip code, and a corrupted
+    file costs only the renders it forfeits. The sidecar lives INSIDE
+    the review_graphs_dir the export already owns, so this read is the
+    store's own state, not a cache -- R036 self-containment holds.
+    """
+    sidecar = review_graphs_dir / CONTENT_HASH_SIDECAR_NAME
+    try:
+        parsed = json.loads(sidecar.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        logger.info(
+            "No content-hash sidecar at %s (%s); rendering every family graph.",
+            CONTENT_HASH_SIDECAR_NAME, review_graphs_dir.name,
+        )
+        return {}
+    except OSError as exc:  # unreadable where we can write: still never fatal
+        logger.info(
+            "Content-hash sidecar %s unreadable (%s); rendering every family graph.",
+            CONTENT_HASH_SIDECAR_NAME, exc,
+        )
+        return {}
+    except ValueError:  # json.JSONDecodeError: unparsable
+        logger.info(
+            "Content-hash sidecar %s is unparsable; ignoring it and rendering every family graph.",
+            CONTENT_HASH_SIDECAR_NAME,
+        )
+        return {}
+    hashes = parsed.get("hashes") if isinstance(parsed, dict) else None
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("schema") != CONTENT_HASH_SIDECAR_SCHEMA
+        or not isinstance(hashes, dict)
+        or not all(isinstance(pid, str) and isinstance(h, str) for pid, h in hashes.items())
+    ):
+        logger.info(
+            "Content-hash sidecar %s has an unsupported schema; ignoring it and rendering every family graph.",
+            CONTENT_HASH_SIDECAR_NAME,
+        )
+        return {}
+    return dict(hashes)
+
+
+def _write_content_hashes(
+    sidecar_path: Path, hashes: dict[str, str], logger: logging.Logger,
+) -> None:
+    """Write the content-hash sidecar when the export rendered at least
+    one person with family edges (hashes non-empty). The caller checks
+    the non-emptiness, keeping the pinned store shapes exact: an empty
+    graph writes an EMPTY graphs dir (no sidecar file, iterdir() == [])
+    and review_graphs_dir=None writes no sidecar anywhere. An unwritable
+    sidecar only costs the next re-export its skip (a warning here, the
+    SVGs and index are already written): it must never abort the export.
+    """
+    payload = {"schema": CONTENT_HASH_SIDECAR_SCHEMA, "hashes": hashes}
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    try:
+        sidecar_path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        logger.warning(
+            "Content-hash sidecar %s unwritable (%s); the next re-export re-renders this store.",
+            sidecar_path, exc,
+        )
+
+
 def export_review(
     graph: PersonGraph,
     document_texts: dict[str, str],
@@ -425,9 +542,13 @@ def export_review(
     stays 1: additive-only, exactly like the S01 graphs fields.
 
     Returns {"documents", "snippet", "absent", "people",
-    "relationships", "marriages", "graphs"}: the document counts describe
+    "relationships", "marriages", "graphs", "graphs_rendered",
+    "graphs_unchanged"}: the document counts describe
     the documents store (files written / kind=snippet / kind=absent), "graphs" is always {"present": n, "absent": n}
-    (0/0 when skipped or empty), the rest count index items. An unwritable
+    (0/0 when skipped or empty), the rest count index items; the two
+    additive M011 keys report how the present count was produced
+    (present == rendered + unchanged; 0/0 when skipped or for a fresh
+    store). An unwritable
     output dir raises loudly (mkdir parents first, like every other
     exporter); a serialization error is loud, never a silent mangle --
     every value handed to json is a str, int, float, bool or None.
@@ -461,28 +582,63 @@ def export_review(
     # entries (the clickable M008 store; see the module docstring).
     graphs_present = 0
     graphs_absent = 0
+    graphs_rendered = 0
+    graphs_unchanged = 0
     if review_graphs_dir is not None:
         review_graphs_dir.mkdir(parents=True, exist_ok=True)
-        # Build the endpoint set: all person ids appearing in any relationship.
-        endpoint_ids: set[str] = set()
-        for rel in graph.relationships():
-            endpoint_ids.add(rel.person_a)
-            endpoint_ids.add(rel.person_b)
+        # One shared incident pass (M011 T02): the endpoint set AND every
+        # per-person family come out of a single walk over
+        # relationships(). This replaces the step's own endpoint_ids loop
+        # and the two whole-graph walks the old per-render
+        # immediate_family(graph, ...) call paid (O(people x edges) ->
+        # O(people + edges)); the index-built families render
+        # byte-identically, pinned over the fixture battery.
+        family_index = _ImmediateFamilyIndex.build(graph)
+        # Content-hash render skip (M011 T03, D082): the renderer is
+        # byte-deterministic, so hash(family content) determines the SVG
+        # bytes -- a recorded hash that still matches the person's
+        # current family content, alongside the file it was recorded
+        # for, means a re-render would write the identical bytes; skip
+        # it and count the person unchanged. A family-edged person is
+        # never left without an entry: the skip path writes exactly the
+        # index entry a successful render writes.
+        recorded_hashes = _read_content_hashes(review_graphs_dir, _logger)
+        sidecar_path = review_graphs_dir / CONTENT_HASH_SIDECAR_NAME
         person_entry_by_id = {pe["id"]: pe for pe in people}
         for person in sorted(graph.people(), key=lambda p: p.id):
             pe = person_entry_by_id[person.id]
-            if person.id not in endpoint_ids:
+            if person.id not in family_index.endpoint_ids:
                 pe["graph"] = {"file": None, "reason": "no-family-edges"}
                 graphs_absent += 1
             else:
                 svg_path = review_graphs_dir / f"{person.id}.svg"
-                ok = render_person_svg(graph, person.id, svg_path, _logger)
-                if ok:
+                flat = family_index.immediate_family(person.id)
+                content_hash = _family_content_hash(flat, person.id)
+                if recorded_hashes.get(person.id) == content_hash and svg_path.exists():
                     pe["graph"] = {"file": f"{person.id}.svg", "reason": None}
                     graphs_present += 1
+                    graphs_unchanged += 1
                 else:
-                    pe["graph"] = {"file": None, "reason": "render-failed"}
-                    graphs_absent += 1
+                    ok = _render_person_svg_from_flat(flat, person.id, svg_path, _logger)
+                    if ok:
+                        pe["graph"] = {"file": f"{person.id}.svg", "reason": None}
+                        graphs_present += 1
+                        graphs_rendered += 1
+                        recorded_hashes[person.id] = content_hash
+                    else:
+                        # Never fatal: reason "render-failed", and the
+                        # sidecar keeps whatever entry this person had
+                        # (it is corrected on the next successful
+                        # render; a deleted-sidecar case degrades to
+                        # render-all anyway).
+                        pe["graph"] = {"file": None, "reason": "render-failed"}
+                        graphs_absent += 1
+        # Write the sidecar only when it has entries: a personless or
+        # all-unconnected graph must keep the pinned empty-store shape
+        # (list(graphs_dir.iterdir()) == []), and review_graphs_dir=None
+        # never reaches this write at all.
+        if recorded_hashes:
+            _write_content_hashes(sidecar_path, recorded_hashes, _logger)
 
     relationships = sorted(
         (_relationship_entry(graph, rel, filename_by_url) for rel in graph.relationships()),
@@ -518,4 +674,10 @@ def export_review(
         "relationships": len(relationships),
         "marriages": len(marriages),
         "graphs": {"present": graphs_present, "absent": graphs_absent},
+        # Additive top-level keys (M011 T03): how the present count was
+        # produced. present == rendered + unchanged; absent collects both
+        # no-family-edges and render-failed. Never inside "graphs": the
+        # pinned graphs dict shape stays exactly {"present", "absent"}.
+        "graphs_rendered": graphs_rendered,
+        "graphs_unchanged": graphs_unchanged,
     }

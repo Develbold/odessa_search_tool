@@ -117,7 +117,51 @@ re-measure below replaces this projection once a warm-cache run is available.
    `SOUR` citations with the correct document URL and matched row text,
    record outcome and real-export size delta here.
 
-## 5. A warm re-run is CPU-bound, and `normalize_name` is most of it
+## 5. A warm re-run is CPU-bound, and `normalize_name` is most of it (M011/S02 T05 adds the measured shared-pass record)
+
+**M011 update (2026-10-12, M011/S02 T05): the warm re-run's CPU-bound tail is measured
+shared out; what remains per subject is INV-01's own work.**  M011/S02 landed the three
+shared per-document extraction passes the pre-refactor profile demanded -- parsed
+family-group sheets (`extraction._parsed_family_sheets`), normalized context-window
+scan blocks (`extraction._scan_blocks`), and the register identity map
+(`registers._identity_index`) -- under D083/D089, with `_PersonRow` frozen under the
+D-08 discipline and every subject-relative selection (which family a subject belongs
+to, which register rows match, which windows mention the subject) left
+subject-relative exactly as INV-01 demands.  Proven byte-identical by the extended
+12-entry golden battery (`tests/test_extraction_golden.py`); the seam-stable counter
+drops and walls are recorded by `scripts/measure_extraction_cost.py`, before and after
+back to back on this machine and this day (MEM273/L021: wall numbers do not compare
+across days):
+
+    corpus                 side     wall s   block parses  identity calls  splits
+    family-group sheets    pre       6.44         165,000               0      10
+    family-group sheets    post      4.00          15,000               0       1
+    REG-FM register        pre       1.89               0         300,010      10
+    REG-FM register        post      1.48               0          30,010       1
+
+(10-subject sweeps over a 4.5M-char synthetic family-group-sheet collection and a
+3.3M-char synthetic REG-FM register; CPython 3.12.3, 2026-10-12; same-day repeats put
+the sheets at 3.89-4.17 s and the register at 1.48-1.58 s.)  The counter drops are the
+refactor's proof, each against byte-identical extraction output: block parses (1+
+subjects)x per block -> 1x per block (165,000 -> 15,000), `_identity` rows x subjects +
+want lookups -> rows x 1 + want lookups (300,010 -> 30,010), and `split_paragraphs`
+per-subject -> per-document (10 -> 1).  The residual, measured and deliberate: the
+subject-relative window pattern scan -- the `PATTERNS` regex loop over each subject's
+mention windows (`extract_relatives` self-time, 1.06 s of the 10-subject sheet sweep
+measured this day via cProfile) -- is NOT shared and remains the per-subject floor;
+subject-relative selection and emission are INV-01's own work, not overhead.  The
+`normalize_name` memoization this section measures is untouched by the refactor (the
+same 85%-hit-rate memo stands); after S02 a warm re-run is simply less CPU per
+subject, and the cold first subject of a document pays the one-time shared builds
+instead of a private re-parse.  No CLI flag, cache format, or on-disk state changes;
+S02 changes no user-visible behavior.
+
+*Owed operator step (restated in spirit).*  The real-corpus before/after over the
+private 243MB `.odessa_cache` stays `scripts/compare_extraction.py`'s job (D-09: its
+subject-list inputs and snapshot outputs hold real personal data and are never
+committed; the worktree cannot reach the gitignored cache) -- an operator run, never
+fabricated as done by the executor; this section's record is the synthetic-corpus
+same-machine same-day record only.
 
 A cached re-run makes no requests and takes no delay, so develop-and
 re-run time is pure computation -- and it is slow. Profiling extraction
@@ -143,7 +187,45 @@ with the same answers -- so this is a two-line change to
 `odessa_tool/normalization.py`. It does not speed up a live run at all,
 which is delay-bound.
 
-## 6. Subject-independent parsing is redone for every subject
+## 6. Subject-independent parsing is redone for every subject (M011/S02 T05 adds the measured shared-pass record)
+
+**M011 update (2026-10-12, M011/S02 T05): the subject-independent re-scan tail this
+section describes is now computed once per document per run.**  Each of the three
+subject-independent passes named above is shared: `_segment_family_group_sheets` +
+`_parse_family_group_sheet_block` fold into the memoized `_parsed_family_sheets`
+per-document tuple consumed by BOTH the candidate emitter and the
+context-birth-data builder (their block index alignment is by construction, so the
+exclude-own-block rule cannot drift); `_context_windows`' whole-document
+paragraph/line rescan becomes the memoized `_scan_blocks` (index-aligned raw +
+normalized tuples; `parsing.split_paragraphs` called once per document, every normal-
+ized entry a reference into `normalize_name`'s own memo); and the register matcher's
+per-subject row scan becomes `registers._identity_index`, a
+first-encounter-row-ordered `dict[PersonKey, tuple[_Row, ...]]` from the
+already-memoized `_parse_rows`, consulted by ONE lookup per subject.  All three are text-keyed (D-01: keyed on the
+document text itself, NEVER the URL this section prescribed -- a URL can carry a
+snippet at one fetch and the full document at another, and a URL key would serve the
+wrong one), D-06 bounded (`maxsize=1024`), and `_PersonRow` is frozen (D-08) because
+the same row objects are handed to every subject.  Selection stays subject-relative
+exactly as INV-01 demands (D083/D089); the full output is proven byte-identical by
+the 12-entry golden battery.
+
+*Measured same machine, same day* (`scripts/measure_extraction_cost.py`, 10-subject
+sweeps over a 4.5M-char synthetic sheet collection and a 3.3M-char synthetic register,
+2026-10-12, CPython 3.12.3): block parses 165,000 -> 15,000 (11x), identity 300,010 ->
+30,010 (10x), splits 10 -> 1, walls 6.44 -> 4.00 s (sheets) and 1.89 -> 1.48 s
+(register); same-day repeats 3.89-4.17 s / 1.48-1.58 s.  What remains per subject is
+exactly this section's own premise -- only the candidate-emission half depends on the
+subject: the `PATTERNS` regex loop over the subject's mention windows
+(`extract_relatives` self-time, 1.06 s of the 10-subject sheet sweep measured this
+day), the per-subject selection over the shared blocks, and the emission -- INV-01's
+own work, not overhead.
+
+*Owed operator step (restated in spirit).*  The real-corpus before/after over the
+private 243MB `.odessa_cache` stays `scripts/compare_extraction.py`'s job (D-09: its
+subject-list inputs and snapshot outputs hold real personal data and are never
+committed; the worktree cannot reach the gitignored cache) -- an operator run, never
+fabricated as done by the executor; this section's record is the synthetic-corpus
+same-machine same-day record only.
 
 Extraction is subject-relative by design (see `76bdf81`): one Koblenz
 file yields different families depending on who is being searched, so a
@@ -1359,7 +1441,63 @@ watchlist is the check that Siedkamp name them.
   reads wrong.  The same artifact class may exist elsewhere in docs/ or
   docstrings; do not sweep for it in this milestone.
 
-## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract; re-measured again after M009's measured label-clearance repaint)
+## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract; re-measured again after M009's measured label-clearance repaint; M011/S01 T05 adds the measured warm re-export skip record)
+
+**M011 update (2026-10-12, M011/S01 T05): the warm re-export skip is measured; the
+no-toggle decision stands for first exports.**  M011/S01 landed the content-hash render
+skip (D082): a family SVG re-renders only when a sha256 of that family's flat graph
+content (subject id, node ids, node attrs, edge attrs, edges in render order) differs
+from the hash recorded in the store's `_content_hashes.json` sidecar; the export summary
+gains the additive `graphs_rendered` / `graphs_unchanged` keys; and the per-person
+families come from ONE shared `relationships()` pass (T02's `_ImmediateFamilyIndex`)
+instead of a whole-graph walk per render.  `scripts/measure_review_graphs_cost.py` now
+reports this as a two-pass record (the real `export_review` into the same temp store
+twice -- fresh full render, then re-export -- with the per-person render seam wrapped in
+the script's call-through counting/timing proxy).  Measured at `--people 200` on the
+system python3 (CPython 3.12.3, matplotlib 3.6.3, Linux 6.17.0-42-generic; the same
+machine as every earlier entry in this section):
+
+    pass  present  absent  render calls  unchanged  wall s
+    1     189      10      189           0          18.33 s   (mean 96.7 ms, max 411.8 ms, 1,903,216 disk bytes incl. sidecar)
+    2     189      10      0             189        0.02 s    (speedup 1015x)
+
+*Regression record (first pass vs the 17.11 s M009-era baseline).*  A second run the
+same day landed at 19.26 s, and the M009-era code itself -- the exact `2e82ee5` commit
+whose run recorded the 17.11 s baseline on 2026-10-08 -- run TODAY on this machine
+measures 18.12 s (mean 95.8 ms/SVG).  Today's old-code (18.12 s) and new-code
+(18.33 s / 19.26 s) numbers overlap completely, so the M011 index+hash work introduced
+no first-export slowdown (it costs microseconds against ~189 x ~95 ms matplotlib draws);
+the gap to the Oct-8 figure is machine-state drift, not code: on today's machine old AND
+new code write byte-identical SVG stores (1,888,168 SVG bytes both; + the 15,048-byte
+sidecar = the recorded 1,903,216 disk bytes), and the label-stretch diagnostic shows the
+SAME 108/189 stretched sheets at slightly smaller factors (today 1.126-1.305 mean 1.260
+vs M009's measured 1.150-1.332 mean 1.287) -- the machine's font metrics moved a little
+since Oct 8; sheet sizes and timings moved with them.  Byte-reproducibility remains a
+within-machine-state property (today's three runs wrote identical byte totals; the M009
+cross-day hash above was the same property at that day's machine state).
+
+*Skip record (what the skip buys on a re-export).*  Pass 2 into the SAME store makes
+**0 render calls** and reports `unchanged=189` / `rendered=0` from the summary's
+`graphs_rendered` / `graphs_unchanged` keys in **0.02 s**, in both recorded runs -- a
+warm re-export of an unchanged ~200-person store pays the index rebuild, the per-family
+content hashes, and JSON writing only (~1000x less wall than the full render; every
+`P<n>.svg`, the review index, and the sidecar stay byte-identical, pinned in
+`tests/test_review_export.py`).
+
+*Toggle-decision context, updated honestly.*  The 30 s revisit threshold was about a
+`--no-review-graphs` opt-out that would DROP store content.  The M011 skip addresses the
+warm re-run cost WITHOUT dropping any store content, so the no-toggle decision STANDS
+for first exports (18.33 s ≤ 30 s, unchanged rule); the skip is not a substitute for that
+revisit trigger -- a first-export slowdown still trips the same record-and-revisit path.
+
+*Owed operator step (restated).*  Measure the REAL store's warm re-export pass with the
+same script shape (main checkout; the worktree cannot reach the gitignored
+`.odessa_cache`): warm the store with the section-23 cache replay
+(`scripts/reexport_cache_only.py` detached-dispatch + poll), then re-export into the SAME
+store -- `odessa-tool ... --review-only` (M011/S01 T04 landed the first-class flag) --
+and record the rendered/unchanged breakdown plus wall time from the
+"Wrote review graphs (N present, N absent, N rendered, N unchanged)" log line (or
+`<base>_review.json`'s `graphs_rendered` / `graphs_unchanged` keys) in this section.
 
 **M009 update (2026-10-08, M009/S01 T02): same-row nodes now sit as far apart as their
 painted name labels measure.** `tests/test_person_graph_render.py`'s battery caught
@@ -1828,3 +1966,217 @@ work at the main checkout (the slice's live proof level), never
 fabricated offline; the reviewed families are named in the operator-owned
 gitignored `.odessa_results/` indexes and sidecars only, so this finding
 stays name-free like sections 10 and 21.
+
+## 28. Cache read-path memo (D084, M011/S03): repeated cache-key hits re-parse nothing, with the per-run mechanism stated honestly and the real-corpus warm-run record still owed (2026-10-12, M011/S03 T01+T02+T03)
+
+**What landed (D084).**  `PoliteSession._cache_read` now consults a per-run
+read memo (a plain dict keyed by the v1 cache key, on the session instance)
+before `cache_store.read_entry`: within one session, the second and later
+get/post of the same cache key return the SAME parsed `_CachedResponse`
+object -- one disk read (gzip inflate + JSON parse) per distinct cache key
+per session -- while misses (absent), corrupt and malformed entries are
+never memoized, so a mid-run live fetch that writes a good entry self-heals
+with exactly one fresh disk read on the next hit. The three guards
+(`refresh_cache` / `use_cache` / `cache_dir`) stay first and unchanged, so a
+guard-disabled session never consults nor populates the memo; `get`/`post`,
+the write path, the on-disk format, the v1 key formula, and the atomic-write
+crash-safety are byte-identical untouched; memo hits cost no budget slot and
+no delay, and `cache_hit_count` keeps its per-served-request meaning. The
+memo is deliberately a per-session dict -- the same per-run-store shape as
+`crawl.py`'s `document_texts` (INV-01's free re-read store) -- NOT an
+`lru_cache`, so its lifetime is its bound (it dies with the session and can
+never leak across runs or processes) and `tests/conftest.py`'s autouse
+`clear_memos` fixture is orthogonal by construction. The contract is pinned
+at two levels in `tests/test_cache_read_memo.py`: the session-unit battery
+(same-object re-hits in both GET and POST shapes, exactly one
+`cache_store.read_entry` call per distinct key per session, guard tests,
+miss/corrupt/malformed self-heal with exact counts, budget/delay neutrality,
+cross-key and cross-session isolation) and a crawl-level seeded-cache replay
+proof through the REAL `site.py` path (two same-named subjects issuing
+byte-identical search keys in both name orders read their keys once each;
+the shared family-sheet document read once and fetched once at transport
+level, the INV-01 pin; the never-cached 404 document re-read per hit;
+`cache_hit_count` == served requests; seed-vs-replay graph parity).
+
+**The measured record** (`scripts/measure_cache_read_cost.py`, offline,
+deterministic, synthetic-only -- its own battery is
+`tests/test_measure_cache_read_cost.py`; docstring and this section both
+carry the numbers, same machine/day, MEM273/L021).  The synthetic hot entry
+models the real hot band (~396KB gz / ~3.1M chars): 3,100,067 chars of
+diverse numbered register rows compressed to 517,183 gz bytes (ratio 6.0x --
+both sizes sit ~75x above the plan-time probe's pathological 7.2KB, and the
+ratio gap to the real ~7.8x band is the synthetic rows' character entropy;
+the script reports the actual gz size rather than assuming a number).  One
+first disk read -- a fresh `PoliteSession` per read, 8 sessions -- cost
+mean 10.9 ms (min 9.8 ms; 8 `read_entry` calls for 8 sessions).  Forty
+repeated gets of the same key within one warmed session cost mean 5.4 us
+per get, total 0.22 ms, with 0 `read_entry` calls -- served entirely from
+the memo (`cache_hit_count` 41 for 41 served requests, 1 of them from
+disk).  Arithmetic pre-memo equivalent for the 40-get pass: 40 x 10.9 ms =
+435 ms; measured memo-active wall: 0.22 ms (re-hit share ~0, ~2000x on the
+pass).  The memo's residency for that pass, from tracemalloc: +2.96 MiB
+traced current after the populating read (the parsed response text held
+once per distinct key read this run; re-hits add ~0), traced peak +9.36 MiB
+including the one populating read's gzip-inflate/JSON-parse transients.
+
+**The honest within-run mechanism statement.**  The repeated-read paths the
+memo kills are exactly three: (1) same-named subjects' byte-identical
+search POST keys -- `search_all_categories` searches BOTH name orders per
+category, so two same-named subjects (INV-02 exists because this corpus is
+full of them) re-read each other's keys from disk per subject; (2) a
+document fetch that fails or returns empty text never enters
+`document_texts` (only truthy texts are stored), so its key is re-read from
+disk on every later hit; (3) an over-budget search restart re-reads the
+person's already-tried search keys.  What the memo does NOT change:
+first-read-per-key per run is inherent and unchanged -- a fresh process re-
+reads each entry it touches from disk once, by design, because the memo is
+per-run and dies with the session; and register documents are fetched once
+per run via `document_texts` under INV-01, so their per-subject cost is
+in-memory text reuse, not disk re-reads -- the M011 vision's "per-subject
+re-reads of the big registers" gloss resolves to that text-reuse plus the
+three enumerated disk-repeat paths, nothing more.
+
+**Owed operator step (MEM079).**  The real-corpus warm-cache contribution
+stays the operator's measurement on the main checkout -- the gitignored
+`.odessa_cache` is unreachable from worktrees, so the synthetic record
+above is the committed measurement surface and the real-corpus number is
+never fabricated offline.  Operator, on the main checkout: warm the real
+cache (a live depth-1 run, e.g. `odessa-tool --given <G> --surname <S>
+--contact <contact> --categories "Bessarabian Collection"
+--max-tree-search-depth 1 --max-requests 500 --yes`), then run the warm
+cache-only replay (`python scripts/reexport_cache_only.py --given <G>
+--surname <S> --contact <contact> --max-tree-search-depth 1 --max-requests
+5000 --on-miss abort --cache-dir .odessa_cache`) and record the run's wall
+against the M011 S01-era baseline, reporting it BESIDE the committed
+synthetic record, never as a substitute for it.  README's "The response
+cache" section documents the memo in one paragraph; the user-visible
+interface gained no flag, no config field, and no on-disk state.
+
+## 29. Search-walk pop-time classification precompute (D085, M011/S04): the per-pop classify storm is killed with the pop sequence byte-identical, the measured record, and the mutation-bump contract for future code (2026-10-12, M011/S04 T01+T02+T03)
+
+**What landed (D085).**  Two memoizations, both keyed on lazily-updated
+`PersonGraph` version counters, with zero ordering-semantics change:
+
+* `PersonGraph.lineage()` (T01) classifies against three root-centric
+  reachability sets -- pcg ancestors-of-root, pcg descendants-of-root,
+  root's connected component over `self.g.to_undirected(as_view=True)` --
+  rebuilt lazily by `_rebuild_lineage_sets` whenever `_topology_version`
+  has moved since they were built, instead of running two `nx.has_path`
+  BFS plus a full NON-VIEW `to_undirected()` deepcopy per call. The
+  self-check (`person_id == root` -> `"self"`) stays FIRST (networkx sets
+  exclude their source, so a root on a cycle would otherwise fall through
+  to the component set), and ancestor membership is checked before
+  descendant membership (the old `has_path(pcg, person_id, root)`-first
+  priority, preserved under a forced pcg cycle). The `pcg.has_node(root)`
+  guard stays (nx.ancestors/nx.descendants RAISE NetworkXError for a root
+  outside the pcg, e.g. one reached only by spouse/sibling welds).
+* `SearchQueue` (T02) memoizes resolver results per graph-identity
+  version: a plain instance dict keyed by raw (given, surname), cleared
+  wholesale when `graph.identity_version` changes -- the only mutation
+  that can change a resolution, because new-person creation is the only
+  identity-index write and its entries are write-once. Edge additions and
+  re-anchoring bump only `topology_version` and deliberately leave the
+  resolve memo alone.
+
+The pop-time re-classification itself is UNCHANGED (CLAUDE.md's mechanism:
+the tier is never stored, re-derived at pop): D085 shares only the
+computation per version. Boundaries untouched: crawl.py's enqueue gates
+and eligibility, INV-04's soft budget, strategy flag semantics, TIER_ORDER,
+bfs mode, append_tier re-promotion logging, the per-pop
+"Searching for ... (tier: ...)" lines, and search_order.py's no-crawl-import
+rule. Byte-identity is pinned two ways: T01's differential-oracle battery
+(`tests/test_lineage_precompute.py`, the old per-call formula inlined as
+the oracle, asserted for every person after every mutation step) and T02's
+crawl-level golden-order pin (`tests/test_search_walk_golden.py` against
+literals captured from PRE-S04 code on 2026-10-12, gsd_exec b2e0491f --
+non-circular, and a failure there means a semantic change, never a literal
+to update).
+
+**The measured record** (`scripts/measure_search_walk_cost.py`, offline,
+deterministic, synthetic-only; its battery is
+`tests/test_measure_search_walk_cost.py`; the script docstring and this
+section both carry the numbers, same machine/day, MEM273/L021). The
+workload builds a synthetic `PersonGraph` + `SearchQueue` directly over
+numbered Given#####/Surname##### tokens (INV-05; no transport, no
+`.odessa_cache`) and mirrors run_crawl's loop shape: popleft (which
+re-classifies everything pending) -> hit (creates + `add_relationship`
+mixed parent-child/spouse-welds through the real graph API, both version
+axes churning every burst) -> appends the discovered relative names; the
+family shape is a binary tree from the subject's parents and children plus
+spouse welds plus an isolate band (~1/13 of the pool, name-only mentions --
+the INV-03 failed-check-rejects-the-edge shape); the `--queue` ceiling
+(default 100, the plan's operating point) drops appends the way the real
+enqueue gates' elisions bound the real walk, leaving created-never-searched
+persons. Default scale (`--people 200 --queue 100`): 200 pops (queue fully
+drained), pending peak 78 / mean 38.1, 8,021 classify events -- every one
+of which pre-S04 would have cost the full old formula on a resolved person.
+Measured post-S04 walk wall ~70 ms (same-day re-runs land ~59-70 ms);
+269 lineage-set rebuilds == the schedule's interlock expectation (274 total
+topology bumps -- 273 `add_relationship` bumps + the subject anchor's first
+build -- with 5 absorbed into a neighboring rebuild when a same-hit later
+append already paid them); rebuild wall 47.2 ms = 67% of the walk; resolve
+calls 3,926 == the per-distinct-name-per-identity-version expectation
+(derived in-walk from the schedule, not hand-waved); zero non-view
+`to_undirected` calls in the walk (a wrapper counts any as_view-falsy
+call). Pre-S04 baseline: the old formula expressed inline as code (MEM282
+pattern: no toggle): unit mean 2.11 ms over 8 deterministic samples on the
+final 200-person graph (deepcopy-dominated: the collateral/unconnected
+branch pays the full non-view copy at 5.72 ms; ancestor/descendant samples
+short-circuit at 0.02 ms), beside the plan-time calibration 3.48 ms at 179
+persons (gsd_exec 7004a1b6, ~2.84 ms of it the non-view copy). Arithmetic
+pre-S04 equivalent at that scale: 200 pops x 38.1 mean pending x 2.11 ms
+~= 16.0 s, ~230x above the measured walk. At `--people 2000 --queue 100`:
+1,814 pops (the ceiling dropped 713 appends; 182 created-never-searched
+persons remain), mean pending 86.0, 159,682 classify events, measured walk ~2.57 s
+with the rebuild share rising to 90%, arithmetic pre-S04 equivalent
+~= 2,290 s (~890x): the win holds and widens with the graph, while the
+remaining cost concentrates in the per-burst rebuilds. The honest caveat:
+the synthetic walk's pending mass (mean 38 at the default scale) is smaller
+than the profile's ~100-pending operating point, so the synthetic record's
+16 s band sits below the profile's ~70 s projection (57.5 s cum walk
+share); it is the win's order of magnitude that transfers.
+
+**The honest remaining-cost statement.**  What the precompute killed: the
+per-pop full-queue re-classification work -- per classify, two
+`nx.has_path` BFS plus a full NON-VIEW `to_undirected()` deepcopy plus one
+`person_identity_key` normalization; the storm (pops x pending x that
+unit) is now one O(1) set membership plus one memo lookup per classify.
+What remains inherent, and is the remaining wall: per-burst lineage-set
+rebuilds -- two pcg traversals plus one component walk, O(V+E) each, once
+per topology-changing burst (the first build per version included; the
+recorded share rises 67% -> 90% at 2000-people scale for exactly this
+reason) -- and one resolve normalization per distinct name per identity
+version. D085 shared the computation per version; it did not (and must
+not) remove the pop-time re-derivation.
+
+**The mutation-bump contract for future code.**  Every mutation that can
+change what `lineage()` returns or what a (given, surname) resolves to
+must bump the matching version counter at its own mutation site:
+`identity_version` at the new-person path (the only identity-index write,
+write-once), `topology_version` at edge additions and root re-anchoring.
+A new mutation path without a bump leaves both memos silently serving
+stale answers -- the same failure class as writing a cache entry without
+the cache store. Audited at M011/S04 T01/T02: the only node-creating path
+is `get_or_create_person`; the edge-adding/re-anchoring paths are
+`add_relationship` and `set_generation_root`; `merge_person_attrs` /
+`record_marriage` / the date tallies deliberately bump nothing (no
+topology, no index change, and `person_identity_key` is a pure function
+of the raw name, so accumulated surname spellings cannot change
+resolution). Direct mutation of `self.g` / `_parent_child_graph` /
+`_identity_index` outside the public methods voids both memos silently;
+keep the contract comment in `graph.py`.__init__ accurate if the mutation
+sites ever change.
+
+**Owed operator step (MEM079).**  The real-corpus warm-cache walk wall
+stays the operator's measurement on the main checkout -- the gitignored
+`.odessa_cache` is unreachable from worktrees, so the synthetic record
+above is the committed measurement surface and the real-corpus number is
+never fabricated offline. Operator, on the main checkout: warm the real
+cache (a live depth-1 run, e.g. `odessa-tool --given <G> --surname <S>
+--contact <contact> --categories "Bessarabian Collection"
+--max-tree-search-depth 1 --max-requests 500 --yes`), then run the warm
+cache-only replay (`python scripts/reexport_cache_only.py --given <G>
+--surname <S> --contact <contact> --max-tree-search-depth 1 --max-requests
+5000 --on-miss abort --cache-dir .odessa_cache`) and record the run's wall
+against the M011 S01-era baseline, reporting it BESIDE the committed
+synthetic record, never as a substitute for it.

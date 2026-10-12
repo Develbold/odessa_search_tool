@@ -24,10 +24,18 @@ def clear_memos():
     the suite stays deterministic regardless of run order (D-07)."""
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
+    registers._refusal_reason.cache_clear()
+    registers._identity_index.cache_clear()
     extraction._segment_family_group_sheets.cache_clear()
+    extraction._parsed_family_sheets.cache_clear()
     extraction._record_context_birth_data.cache_clear()
+    extraction._scan_blocks.cache_clear()
     yield
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
+    registers._refusal_reason.cache_clear()
+    registers._identity_index.cache_clear()
     extraction._segment_family_group_sheets.cache_clear()
+    extraction._parsed_family_sheets.cache_clear()
     extraction._record_context_birth_data.cache_clear()
+    extraction._scan_blocks.cache_clear()

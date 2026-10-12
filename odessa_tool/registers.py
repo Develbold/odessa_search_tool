@@ -47,7 +47,10 @@ logger = logging.getLogger("odessa")
 # (T03) prints, so a DEBUG refusal line in a crawl log and a survey histogram
 # row name the same thing. _refusal_reason distinguishes every code the survey
 # does; _parse_rows itself still returns a bare [] (its memoized return type
-# is part of its contract), so the diagnosis lives in the uncached helper.
+# is part of its contract), so the diagnosis lives in the helper -- itself
+# memoized on the document text like _parse_rows, so a refused register is
+# refusal-scanned once per document text per run, not once per subject who
+# visits it.
 REFUSAL_NO_HEADER = "no-header"
 REFUSAL_TOO_FEW_HEADER_TOKENS = "too-few-header-tokens"
 REFUSAL_TOO_FEW_DATA_ROWS = "too-few-data-rows"
@@ -58,8 +61,10 @@ REFUSAL_NON_NAME_FATHER = "non-name-father-cell"
 # T03 (record-kind honesty -- the survey's never-landed step 3): the three
 # ways a document can fail to establish its event class honestly. The kind
 # derivation runs inside _parse_rows at the same point of the same checks
-# _refusal_reason re-runs, so a refusal logged from register_candidates'
-# empty path names the same class the parser stopped on.
+# _refusal_reason applies, in the same order, so a parse that stops and a
+# refusal logged from register_candidates' empty path always name the same
+# class. Memoizing the text->reason verdict changes only how often those
+# checks run, never what they derive.
 REFUSAL_KIND_UNDECIDABLE = "kind-undecidable"
 REFUSAL_KIND_DISAGREES = "kind-disagrees"
 REFUSAL_MULTI_SECTION = "multi-section"
@@ -428,8 +433,10 @@ def _parse_rows(text: str) -> list[_Row]:
         return []
     kind, kind_reason = _derive_record_kind(text, index, header)
     if kind is None:
-        # _refusal_reason (below) re-runs these same checks in the same
-        # order and names the exact class on the (uncached) empty path.
+        # _refusal_reason (below) applies these same checks in the same
+        # order and names the exact class on the empty path -- memoized
+        # on the document text, so a re-visited refusal re-logs the same
+        # verdict without re-deriving it.
         return []
     lines = text.splitlines()[index + 1:]
     if len(_data_rows(lines)) < _MIN_DATA_ROWS:
@@ -533,22 +540,38 @@ def is_columnar_register(document_text: str) -> bool:
     return False
 
 
+@lru_cache(maxsize=1024)
 def _refusal_reason(text: str) -> str | None:
     """Diagnose why ``_parse_rows`` returned [] for this document, or None
     when the document parses (or parses to zero usable rows for other
     reasons).
 
     Called only on the empty path, from ``register_candidates`` -- which
-    holds the document URL for the log line -- so the URL never enters
-    ``_parse_rows``' cache key (D-01) and the memo is untouched. The early-
-    exit checks are re-run here in the exact order _parse_rows runs them
-    (no header, tokens, record kind, row count, column cuts, roles) rather
-    than reported from inside the memo: the reason codes are the same
+    holds the document URL for the log line -- so the URL never enters any
+    cache key (D-01): this memo is keyed on the document text alone, like
+    ``_parse_rows`` next to which it lives. The same URL can carry a
+    ~1500-char snippet at one point in the crawl and the full document at
+    another (``crawl.py:123``), so a URL key would serve a snippet-derived
+    verdict to a later subject holding the full text, or the reverse --
+    wrong output, not a cache miss; keying on the text makes that a
+    harmless miss by construction. The large key is cheap because
+    ``crawl.document_texts`` hands back the identical string object on
+    every re-read, so Python's per-object cached ``str`` hash means the
+    text is hashed once per document, not once per subject (D-02). Bounded
+    at the same ``maxsize=1024`` as the other text-keyed memos.
+
+    What the memo changes is how OFTEN the scan runs, never what it
+    derives. The early-exit checks run here in the exact order _parse_rows
+    runs them (no header, tokens, record kind, row count, column cuts,
+    roles), so a parse that stops and the refusal logged about the same
+    document still name the same class; the reason codes are the same
     vocabulary the survey script prints (scripts/survey_register_refusals.py),
     so a logged refusal and a survey histogram row are directly comparable.
-    ``_column_cuts`` returning None below is unambiguously the straddle
-    guard because the token and row counts it also refuses on have already
-    been ruled out.
+    The DEBUG "register refused (%s): %s" line stays per-visit inside
+    ``register_candidates`` -- the memo removes the re-derivation, not the
+    honest per-visit log. ``_column_cuts`` returning None below is
+    unambiguously the straddle guard because the token and row counts it
+    also refuses on have already been ruled out.
     """
     index, header = _find_header(text)
     if header is None:
@@ -620,6 +643,59 @@ def _identity(given: str, surname: str) -> PersonKey:
     return person_identity_key(given, surname, _variants())
 
 
+@lru_cache(maxsize=1024)
+def _identity_index(document_text: str) -> dict[PersonKey, tuple[_Row, ...]]:
+    """Group a register's parsed rows by the identity key the matcher
+    compares against -- the subject-independent half of the register row
+    scan, built once per document text instead of once per subject who
+    reads it (M011/S02 T04; D083). ``register_candidates`` below used to
+    scan every parsed row for every subject
+    (``matching = [r for r in rows if _identity(r.given, r.surname) ==
+    want]``); a row's identity is subject-independent, and only the
+    comparison against the subject's ``want`` key is subject-relative
+    (INV-01) -- so the index keeps the scan and the matcher keeps the
+    comparison: ``matching = list(_identity_index(document_text).get(want,
+    ()))``.
+
+    The index keys rows on the SAME ``_identity`` vocabulary, never on raw
+    spellings: a register writes a subject's name with different spellings
+    than the family sheets do ("Magdalene" there, "Magdalena" here), and
+    ``_identity`` -- normalize + variant table via ``person_identity_key``
+    -- is exactly the vocabulary that catches those rows. Keying on raw
+    spelling would serve only subjects who spell their name the way the
+    register does; keying on the resolved key serves the very rows this
+    deliberate match exists to find.
+
+    Rows of the same identity stay in FIRST-ENCOUNTER row order: the
+    group-by appends in ``_parse_rows`` order, and dict insertion order
+    preserves it, so the matching list keeps today's exact document row
+    order -- the order the distinct-parentage guards and every emitted
+    fact cite.
+
+    Empty rows parse to an empty mapping. Read-only by convention like
+    the sibling parse memos' returns; the values are tuples of frozen
+    ``_Row`` (D-08), so nothing a reader holds can be written through.
+
+    Keyed on the document text itself, not the document URL (D-01): the
+    same URL can carry a ~1500-char snippet at one point in the crawl and
+    the full document at another (``crawl.py:123``), so a URL-keyed index
+    would serve a snippet's rows to a reader holding the full text, or the
+    reverse -- wrong output, not a cache miss. Keying on the text makes
+    that a harmless miss by construction. The large keys are cheap because
+    ``crawl.document_texts`` hands back the identical string object on
+    every re-read, so Python's per-object cached ``str`` hash means the
+    key is hashed once per document, not once per subject (D-02). Bounded
+    at ``maxsize=1024`` (D-06): the same bound and the 465-document
+    measured precedent as the sibling text-keyed parse memos -- a real
+    corpus saturated them at 465 entries with zero eviction, so 1024 is
+    roughly double it with headroom.
+    """
+    grouped: dict[PersonKey, list[_Row]] = {}
+    for row in _parse_rows(document_text):
+        grouped.setdefault(_identity(row.given, row.surname), []).append(row)
+    return {key: tuple(rows) for key, rows in grouped.items()}
+
+
 def register_candidates(document_text: str, subject_given: str, subject_surname: str, document_url: str):
     """Facts about the crawl subject from a columnar register document.
 
@@ -661,7 +737,14 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         return _collapse_record_birth_values(values) or (None, None)
 
     want = _identity(subject_given, subject_surname)
-    matching = [r for r in rows if _identity(r.given, r.surname) == want]
+    # T04: the per-row identity scan is subject-independent -- it moved
+    # into the shared per-document identity index above, keyed on the
+    # same _identity vocabulary and in the same first-encounter row order
+    # this list comprehension used to yield. Only the lookup against
+    # ``want`` stays subject-relative here (INV-01); ``rows`` above is
+    # still fetched (and its empty path still logs the per-visit refusal
+    # DEBUG line) exactly as before.
+    matching = list(_identity_index(document_text).get(want, ()))
     if not matching:
         return result
 

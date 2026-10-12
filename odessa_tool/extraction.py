@@ -244,8 +244,22 @@ def _parse_remarks(remarks: str) -> dict[str, str]:
     return facts
 
 
-@dataclass
+@dataclass(frozen=True)
 class _PersonRow:
+    """One parsed row of a family-group sheet.
+
+    Frozen (D-08, mirroring the discipline of ``registers._Row``): the
+    shared per-document parse (``_parsed_family_sheets`` below) hands the
+    exact same row objects to every subject who reads this document -- not
+    a copy per caller. Nothing may write to a row once the parse has built
+    it; ``frozen=True`` turns a future write into a loud
+    ``FrozenInstanceError`` at the point it happens, instead of one
+    subject's reading silently leaking into another's. Sex is passed at
+    construction (from the labelled column, D-16) rather than written on
+    afterward -- exactly the same hazard that made ``registers._Row``
+    frozen.
+    """
+
     given: str | None = None
     surname: str | None = None
     birth_year: str | None = None
@@ -295,7 +309,7 @@ class _PersonRow:
 
 
 def _row_from_fields(
-    f: list[str], has_surname_column: bool, raw: str | None = None,
+    f: list[str], has_surname_column: bool, raw: str | None = None, sex: str | None = None,
 ) -> _PersonRow | None:
     """Build a _PersonRow from a table row already split into 2+-space
     fields: [surname, given, date/place, ...remarks] for labeled rows,
@@ -303,17 +317,19 @@ def _row_from_fields(
     surname column -- inherited from the family's surname). ``raw`` is
     the row's own source line, carried through as matched-row evidence
     (R015) -- copied out of the document text, never shared with the
-    caller's structures."""
+    caller's structures. ``sex`` comes from the labelled row name (D-16:
+    "husband:"/"father:" says M, "wife:"/"mother:" says F, children rows
+    say nothing) and is passed AT CONSTRUCTION -- a shared row is frozen
+    (D-08), so every parsed field is computed first and the row is
+    constructed exactly once."""
     if has_surname_column:
         if len(f) < 2:
             return None
-        row = _PersonRow(surname=f[0], given=f[1], raw=raw)
-        rest = f[2:]
+        surname, given, rest = f[0], f[1], f[2:]
     else:
         if not f:
             return None
-        row = _PersonRow(given=f[0], raw=raw)
-        rest = f[1:]
+        surname, given, rest = None, f[0], f[1:]
 
     # The birth date/place column is often empty. _split_fields splits on
     # runs of 2+ spaces rather than reading fixed column positions, so a
@@ -323,8 +339,10 @@ def _row_from_fields(
     # belongs and loses the death entirely. A remarks cell is recognisable
     # from its leading marker, so when the first field carries one, treat
     # the whole run as remarks and leave the birth fields empty.
+    birth_year: str | None = None
+    birth_place: str | None = None
     if rest and not _REMARK_PREFIX_RE.match(rest[0]):
-        row.birth_year, row.birth_place = _split_date_place(rest[0])
+        birth_year, birth_place = _split_date_place(rest[0])
         remarks = rest[1:]
         # A remarks cell set off by a single space rather than a column
         # gutter never splits into its own field -- it stays glued to the
@@ -332,18 +350,29 @@ def _row_from_fields(
         # it only when it actually parses as a dated remark: "b. Warsaw"
         # (German "bei Warsaw") and "M. Neustadt" are abbreviated place
         # names, not remarks, and have to stay where they are.
-        if row.birth_place and _parse_remarks(row.birth_place):
-            remarks = [row.birth_place, *remarks]
-            row.birth_place = None
+        if birth_place and _parse_remarks(birth_place):
+            remarks = [birth_place, *remarks]
+            birth_place = None
     else:
         remarks = rest
+    death_year: str | None = None
+    death_place: str | None = None
+    marriage_year: str | None = None
+    marriage_place: str | None = None
     if remarks:
         facts = _parse_remarks(", ".join(remarks))
-        row.death_year = facts.get("death_year")
-        row.death_place = facts.get("death_place")
-        row.marriage_year = facts.get("marriage_year")
-        row.marriage_place = facts.get("marriage_place")
-    return row
+        death_year = facts.get("death_year")
+        death_place = facts.get("death_place")
+        marriage_year = facts.get("marriage_year")
+        marriage_place = facts.get("marriage_place")
+    return _PersonRow(
+        given=given, surname=surname,
+        birth_year=birth_year, birth_place=birth_place,
+        death_year=death_year, death_place=death_place,
+        sex=sex,
+        marriage_year=marriage_year, marriage_place=marriage_place,
+        raw=raw,
+    )
 
 
 @dataclass
@@ -447,6 +476,63 @@ def _segment_family_group_sheets(document_text: str) -> list[list[str]]:
     return blocks
 
 
+@lru_cache(maxsize=1024)
+def _parsed_family_sheets(
+    document_text: str,
+) -> tuple[tuple[tuple[str, ...], _FamilySheet | None], ...]:
+    """One shared per-document parse of every family-group-sheet block:
+    a tuple of per-block entries ``(block_lines, sheet)`` in block order,
+    where ``block_lines`` is the block's lines as a tuple and ``sheet`` is
+    the parsed ``_FamilySheet`` (None for a block that parses to no
+    family). The single subject-independent parse half that INV-01's
+    subject-relative emission consumes: both ``_record_context_birth_data``
+    and ``_family_sheet_candidates`` iterate THIS structure -- memoized as
+    the sibling of ``_segment_family_group_sheets`` -- so a block is
+    parsed once per document, not once per subject who reads it (the
+    measured 61% warm-run share: on T01's probe, 220,000 block parses /
+    15.18s cum for a 10-subject sweep, each subject re-parsing every block
+    despite the parse being entirely subject-independent).
+
+    Keyed on the document text itself, never the document URL (D-01): the
+    same URL can carry a snippet at one point in a crawl and the full
+    document at another (``crawl.py:123``, whenever the per-person
+    ``max_docs_per_person`` cap stopped the fetch), so a URL key would
+    risk serving a snippet-derived parse to a later subject holding the
+    full text, or the reverse -- wrong output, not a cache miss. Keying on
+    the text makes that case a harmless miss instead, by construction.
+
+    The large keys are cheap because ``crawl.document_texts`` hands back
+    the identical string object on every re-read, so Python's per-object
+    cached ``str`` hash means a 3.2MB key is hashed once, not once per
+    subject (D-02) -- the same reasoning as the sibling parse memos
+    (``registers._parse_rows``, ``_segment_family_group_sheets``).
+
+    Bounded at ``maxsize=1024`` (D-06): the identical rationale and bound
+    as the sibling parse memos -- the measured 465-document cached corpus
+    saturated them at ``currsize=465`` with zero eviction, so 1024 is
+    roughly double that with headroom, and 1024 keys of parsed sheets fit
+    the same comfortable RSS headroom the T-01-19 run measured with the
+    earlier memos unbounded.
+
+    Read-only-by-convention sharing, structurally guaranteed: every sheet,
+    couple and row object in the returned entries is handed to every
+    subject who reads the document -- not a copy per caller. The rows are
+    FROZEN (``_PersonRow``, D-08: a future write is a loud
+    ``FrozenInstanceError``, the same guarantee ``registers._Row`` carries
+    for the register parse); ``_Couple``/``_FamilySheet`` and their list
+    fields stay ordinary dataclasses -- their lists are the parse's own
+    append surface, and post-parse they are read-only by convention, the
+    same convention ``_record_context_birth_data``'s returned dicts already
+    document. Tests that change parsing between runs must clear this memo
+    like the other parse memos (tests/conftest.py's autouse fixture, D-07;
+    MEM134).
+    """
+    return tuple(
+        (tuple(block_lines), _parse_family_group_sheet_block(block_lines))
+        for block_lines in _segment_family_group_sheets(document_text)
+    )
+
+
 def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
     sheet = _FamilySheet()
     current_couple: _Couple | None = None
@@ -515,9 +601,8 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
         f = _split_fields(m.group(3))
 
         if label == "husband":
-            row = _row_from_fields(f, has_surname_column=True, raw=line)
+            row = _row_from_fields(f, has_surname_column=True, raw=line, sex="M")
             if row:
-                row.sex = "M"
                 sheet.husbands.append(row)
                 if ordinal == 1:
                     # Each ordinal-1 husband opens a new couple; flush any
@@ -530,9 +615,8 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
                     # "husband 2:" after "husband 1:").
                     current_couple.extra_husbands.append(row)
         elif label == "wife":
-            row = _row_from_fields(f, has_surname_column=True, raw=line)
+            row = _row_from_fields(f, has_surname_column=True, raw=line, sex="F")
             if row:
-                row.sex = "F"
                 sheet.wives.append(row)
                 if current_couple is not None:
                     current_couple.wives.append(row)
@@ -546,27 +630,21 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
             if ordinal > 1:
                 # Ordinal >1: emit as person (done in _family_sheet_candidates),
                 # but don't open a new parent_pairs entry (ambiguous which spouse side).
-                row = _row_from_fields(f, has_surname_column=True, raw=line)
+                row = _row_from_fields(f, has_surname_column=True, raw=line, sex="M")
                 if row:
-                    row.sex = "M"
                     sheet.extra_grandparents.append(row)
             else:
                 if cur_father is not None or cur_mother is not None:
                     _flush_pair()
-                cur_father = _row_from_fields(f, has_surname_column=True, raw=line)
-                if cur_father:
-                    cur_father.sex = "M"
+                cur_father = _row_from_fields(f, has_surname_column=True, raw=line, sex="M")
         elif label == "mother":
             if ordinal > 1:
                 # Ordinal >1: emit as person but don't assign to parent_pairs.
-                row = _row_from_fields(f, has_surname_column=True, raw=line)
+                row = _row_from_fields(f, has_surname_column=True, raw=line, sex="F")
                 if row:
-                    row.sex = "F"
                     sheet.extra_grandparents.append(row)
             else:
-                cur_mother = _row_from_fields(f, has_surname_column=True, raw=line)
-                if cur_mother:
-                    cur_mother.sex = "F"
+                cur_mother = _row_from_fields(f, has_surname_column=True, raw=line, sex="F")
                 _flush_pair()
 
     _flush_pair()
@@ -655,12 +733,18 @@ def _record_context_birth_data(
 ) -> tuple[tuple[dict[tuple[str, str], list[tuple[str, str]]], ...], dict[tuple[str, str], list[tuple[str, str]]]]:
     """Per-document record-context birth data map (D074).
 
-    Re-uses ``_segment_family_group_sheets`` +
-    ``_parse_family_group_sheet_block`` over the WHOLE document -- every
-    block, every couple. INV-01 gates only candidate emission (which
-    family a subject-relative emission may attach), never parsing, so
-    the same parse the emission path runs already holds every row this
-    map needs; nothing new is parsed here.
+    Re-uses the shared per-document parse (``_parsed_family_sheets``, the
+    memoized sibling of ``_segment_family_group_sheets`` that also feeds
+    ``_family_sheet_candidates``) over the WHOLE document -- every block,
+    every couple. INV-01 gates only candidate emission (which family a
+    subject-relative emission may attach), never parsing, so the same
+    parse (now the ONE shared parse per document) already holds every row
+    this map needs; nothing new is parsed here.
+
+    This builder and the emission path enumerate the ONE shared
+    per-document structure, so block indices align by construction -- the
+    exclude-own-block rule in ``_record_context_for_mention`` cannot
+    drift.
 
     Returns (block_maps, document_map): ``block_maps[i]`` maps canonical
     ``(given, surname)`` keys to the (birth_year, birth_place) pairs
@@ -680,9 +764,8 @@ def _record_context_birth_data(
     between runs must clear it like the other parse memos (MEM134).
     """
     block_maps: list[dict[tuple[str, str], list[tuple[str, str]]]] = []
-    for block_lines in _segment_family_group_sheets(document_text):
+    for _block_lines, sheet in _parsed_family_sheets(document_text):
         per_block: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        sheet = _parse_family_group_sheet_block(block_lines)
         if sheet is not None:
             sheet_fallback = sheet.husband.surname or sheet.wife.surname
             fed: set[int] = set()
@@ -950,8 +1033,15 @@ def _family_sheet_candidates(
     """
     result = FamilySheetResult()
     context_blocks, _record_context_document_map = _record_context_birth_data(document_text)
-    for block_index, block_lines in enumerate(_segment_family_group_sheets(document_text)):
-        sheet = _parse_family_group_sheet_block(block_lines)
+    # ONE shared per-document parse (T02, M011/S02): the subject-
+    # independent block segmentation + parse runs once per document in
+    # ``_parsed_family_sheets`` -- this per-subject loop only SELECTS among
+    # the shared sheets. Every subject-relative line below is that
+    # selection and stays exactly as INV-01 demands; the block index is
+    # the shared structure's order, so the exclude-own-block rule in the
+    # record-context lookups cannot drift from the context builder's
+    # indices (they enumerate the same tuple).
+    for block_index, (block_lines, sheet) in enumerate(_parsed_family_sheets(document_text)):
         if sheet is None:
             continue
         snippet = "\n".join(block_lines)[:400]
@@ -1558,6 +1648,81 @@ class ExtractionResult:
     parent_child_facts: list[ParentChildFact] = field(default_factory=list)
 
 
+@lru_cache(maxsize=1024)
+def _scan_blocks(
+    document_text: str,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """One shared per-document scan pass behind ``_context_windows``: four
+    index-aligned tuples -- ``(paragraphs_raw, paragraphs_normalized,
+    lines_stripped, lines_normalized)`` -- holding the document's
+    paragraph and non-empty-line blocks and each block's
+    ``normalize_name`` form. The blocks and their normalized forms are
+    entirely subject-independent (INV-01 gates only which of them the
+    subject's mention matches -- the substring membership test in
+    ``_context_windows`` -- never the scan itself), so the per-subject
+    re-scan that used to run there (one ``split_paragraphs`` plus one
+    whole-document ``splitlines`` of a multi-megabyte string, and a
+    ``normalize_name`` call per block per subject -- the M011 vision's
+    named 293k-``mentions_subject`` hotspot) reads THIS structure
+    instead: one scan per document, served to every subject.
+
+    ``paragraphs_raw`` is ``parsing.split_paragraphs``'s output (each
+    paragraph already stripped by that function); ``lines_stripped`` is
+    the exact expression ``_context_windows`` built per subject before
+    this memo existed, ``[line.strip() for line in
+    document_text.splitlines() if line.strip()]``, frozen as a tuple;
+    each normalized entry is ``normalize_name`` of the aligned raw entry
+    -- index alignment is the whole contract. The membership predicate
+    reads the normalized entries; every window is assembled from the raw
+    entries, so the produced strings stay byte-identical to the
+    per-subject shape (normalized text is never emitted).
+
+    Keyed on the document text itself, never the document URL (D-01):
+    the same URL can carry a snippet at one point in a crawl and the
+    full document at another (``crawl.py:123``, whenever the per-person
+    ``max_docs_per_person`` cap stopped the fetch), so a URL key would
+    risk serving a snippet's scan blocks to a later subject holding the
+    full text, or the reverse -- wrong windows, not a cache miss.
+
+    The large keys are cheap for the same reason the sibling parse memos
+    cite (D-02): ``crawl.document_texts`` hands back the identical
+    string object on every re-read, so Python's per-object cached
+    ``str`` hash means a multi-megabyte key is hashed once, not once per
+    subject.
+
+    Bounded at ``maxsize=1024`` (D-06): the identical rationale and bound
+    as the sibling parse memos -- the measured 465-document cached
+    corpus saturated them at ``currsize=465`` with zero eviction, so
+    1024 is roughly double that with headroom. The subject-independence
+    is the same D-05 argument ``_segment_family_group_sheets`` states:
+    only the candidate-emission step that consumes the structure depends
+    on the subject.
+
+    Memory reasoning for the retained tuples: the normalized entries are
+    references to strings already resident in ``normalize_name``'s own
+    memo (that memo's value for the raw entry's key is exactly this
+    string, so the builder's tuple holds a second reference to it, not a
+    second copy -- the normalization text lives once, in the normalize
+    memo, and gets evicted only when this tuple lets it go too). The raw
+    entries are exactly the strings the pre-memo per-subject path built
+    and dropped after every subject: N per-subject transient copies
+    become one per-document retained copy, bounded by this memo's own
+    maxsize exactly like the parse memos. The tuples are immutable and
+    nothing shared is mutable; no freeze equivalent is needed beyond the
+    strings' own immutability. Tests that change parsing between runs
+    must clear this memo like the other parse memos (tests/conftest.py's
+    autouse fixture, D-07; MEM134).
+    """
+    paragraphs = tuple(split_paragraphs(document_text))
+    lines = tuple(line.strip() for line in document_text.splitlines() if line.strip())
+    return (
+        paragraphs,
+        tuple(normalize_name(p) for p in paragraphs),
+        lines,
+        tuple(normalize_name(line) for line in lines),
+    )
+
+
 def _context_windows(document_text: str, subject_given: str, subject_surname: str) -> list[str]:
     """Text windows that mention the subject's given name or surname, for
     pattern matching to run near rather than blindly over a whole
@@ -1574,13 +1739,21 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
     Oversized matches are discarded in favor of falling through to the
     tight per-line windowing below, which stays small regardless of the
     overall document's size.
+
+    The blocks and their normalized forms come from the shared
+    per-document scan (``_scan_blocks``, the sibling of the parse memos
+    above): this function's own work per subject is only the membership
+    tests over the pre-normalized blocks plus the window assembly from
+    the shared raw strings -- no per-subject split_paragraphs,
+    whole-document splitlines, or per-block normalize calls remain here.
     """
     _MAX_PARAGRAPH_LINES = 20
     norm_given = normalize_name(subject_given)
     norm_surname = normalize_name(subject_surname)
 
-    def mentions_subject(block: str) -> bool:
-        norm_block = normalize_name(block)
+    def mentions_subject(norm_block: str) -> bool:
+        # The block's normalized form is already in hand from the shared
+        # scan (this predicate used to normalize per block per subject).
         # When both a given name and surname are known, require BOTH to
         # appear (not just one). Matching on a bare surname or given name
         # alone is fine for a short, already-scoped block, but real
@@ -1594,21 +1767,20 @@ def _context_windows(document_text: str, subject_given: str, subject_surname: st
             bool(norm_given) and norm_given in norm_block
         )
 
-    paragraphs = split_paragraphs(document_text)
+    paragraphs, paragraphs_norm, lines, lines_norm = _scan_blocks(document_text)
     if len(paragraphs) > 1:
         matched = [
             p
-            for p in paragraphs
-            if mentions_subject(p) and p.count("\n") < _MAX_PARAGRAPH_LINES
+            for p, norm_p in zip(paragraphs, paragraphs_norm)
+            if mentions_subject(norm_p) and p.count("\n") < _MAX_PARAGRAPH_LINES
         ]
         if matched:
             return matched
 
-    lines = [line.strip() for line in document_text.splitlines() if line.strip()]
     if not lines:
         return [document_text] if document_text.strip() else []
 
-    hit_indices = [i for i, line in enumerate(lines) if mentions_subject(line)]
+    hit_indices = [i for i, norm_line in enumerate(lines_norm) if mentions_subject(norm_line)]
     if not hit_indices:
         return []
 

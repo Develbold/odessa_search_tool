@@ -4,6 +4,13 @@ byte-exact round-trip, always-full whole-document storage), determinism,
 the fact-id contract, and the self-containment pin (no .odessa_cache
 anywhere in the serialized index).
 
+The M011 T03 section at the end pins the content-hash render skip: the
+_content_hashes.json sidecar's shape and write-only-when-non-empty
+contract, the zero-render warm re-export, byte-identity against a full
+render control, the family-affected re-render of a changed graph, the
+corrupt-sidecar degrade (one INFO line), the missing-file re-render,
+and the id/attrs coverage of the family content hash.
+
 Graphs are hand-built through the real PersonGraph API
 (get_or_create_person + merge_person_attrs with fact_sources +
 add_relationship + record_marriage) against synthetic pool names only --
@@ -13,9 +20,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
 from pathlib import Path
 
+import networkx as nx
+
 from odessa_tool.graph import PersonGraph
+from odessa_tool.graph_export import _ImmediateFamilyIndex, _family_content_hash
 from odessa_tool.models import Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
 from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE, export_review
@@ -488,10 +500,14 @@ def test_empty_graph_and_empty_text_stores_produce_a_valid_index(tmp_path: Path)
     assert index["relationships"] == []
     assert index["marriages"] == []
     assert index["documents"] == []
+    # M011 T03: the summary gains exactly two additive top-level keys over
+    # the pre-skip shape (graphs_rendered/graphs_unchanged, both 0 -- an
+    # empty graph renders nothing) -- whole-summary shape pinned.
     assert summary == {
         "documents": 0, "snippet": 0, "absent": 0,
         "people": 0, "relationships": 0, "marriages": 0,
         "graphs": {"present": 0, "absent": 0},
+        "graphs_rendered": 0, "graphs_unchanged": 0,
     }
     assert list(documents_dir.iterdir()) == []
 
@@ -615,21 +631,21 @@ def test_render_failure_degrades_to_absent_and_never_aborts(tmp_path: Path):
 
     call_count = {"n": 0}
 
-    def fake_render(graph, person_id, svg_path, logger):
+    def fake_render(flat, person_id, svg_path, logger):
         call_count["n"] += 1
         if person_id == "P1":
             return False  # force failure for Wilhelm
         return True
 
-    original = re_mod.render_person_svg
-    re_mod.render_person_svg = fake_render
+    original = re_mod._render_person_svg_from_flat
+    re_mod._render_person_svg_from_flat = fake_render
     try:
         summary, index_path, _ = _export(
             _build_graph(), tmp_path,
             document_texts={URL_FAMILY: FAMILY_TEXT},
         )
     finally:
-        re_mod.render_person_svg = original
+        re_mod._render_person_svg_from_flat = original
 
     index = _read_index(index_path)
     graphs_dir = tmp_path / "subject_review_graphs"
@@ -830,3 +846,387 @@ def test_review_only_index_stamps_nothing_and_is_byte_identical_to_pre_s03(tmp_p
             f"person {pe['id']} stamp is not (id in linked_ids)"
         )
     assert none_index == stamped_index
+
+
+# ---------------------------------------------------------------------------
+# M011 T03: content-hash render skip (the _content_hashes.json sidecar)
+# ---------------------------------------------------------------------------
+
+
+def _read_sidecar(graphs_dir: Path) -> dict:
+    return json.loads((graphs_dir / "_content_hashes.json").read_text(encoding="utf-8"))
+
+
+def _renamed_back(node_id: str, mapping: dict[str, str]) -> str:
+    """The original id of a relabeled node id (Q1 -> P1)."""
+    for orig_id, new_id in mapping.items():
+        if new_id == node_id:
+            return orig_id
+    raise AssertionError(f"{node_id!r} is not in the relabel mapping")
+
+
+def _counting_seam(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Patch review_export's from-flat render seam with a counting stub
+    that still renders for real, and return the recorded person-id call
+    list (the export's render-call record for one pass)."""
+    import odessa_tool.review_export as re_mod
+
+    real = re_mod._render_person_svg_from_flat
+    calls: list[str] = []
+
+    def counting(flat, person_id, svg_path, logger):
+        calls.append(person_id)
+        return real(flat, person_id, svg_path, logger)
+
+    monkeypatch.setattr(re_mod, "_render_person_svg_from_flat", counting)
+    return calls
+
+
+def _add_child(graph: PersonGraph) -> str:
+    """Give the fixture's Wilhelm one more child (a new pooled person);
+    returns the child's person id."""
+    child = graph.get_or_create_person("Heinrich", "Gruneberg", VARIANTS, 1)
+    graph.add_relationship(
+        Relationship(
+            type="parent-child",
+            person_a="P1",
+            person_b=child.id,
+            confidence=0.9,
+            evidence=Evidence(
+                document_url=URL_FAMILY,
+                search_name="Wilhelm Gruneberg",
+                category="",
+                snippet_text="son: Heinrich",
+                pattern_name="son_row",
+            ),
+        )
+    )
+    return child.id
+
+
+def test_t03_fresh_export_renders_all_and_writes_the_sidecar(tmp_path: Path):
+    """Done-when (1): a fresh store renders every family-edged person and
+    writes the content-hash sidecar recording exactly those persons, one
+    64-hex sha256 digest each, under the pinned {"schema": 1, "hashes"}
+    shape."""
+    graph = _build_graph()
+    summary, index_path, _ = _export(graph, tmp_path, document_texts={URL_FAMILY: FAMILY_TEXT})
+    graphs_dir = tmp_path / "subject_review_graphs"
+    index = _read_index(index_path)
+    rendered = sorted(p["id"] for p in index["people"] if p["graph"]["file"] is not None)
+    assert rendered == ["P1", "P2", "P3"], "fixture family-edged people"
+    assert summary["graphs"] == {"present": 3, "absent": 1}
+    assert summary["graphs_rendered"] == 3 and summary["graphs_unchanged"] == 0
+
+    sidecar = _read_sidecar(graphs_dir)
+    assert sidecar["schema"] == 1
+    assert sorted(sidecar["hashes"]) == rendered, "sidecar records every rendered person"
+    for digest in sidecar["hashes"].values():
+        assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest), (
+            f"hash {digest!r} is not a sha256 hexdigest"
+        )
+    # Every recorded hash is the direct content hash of that person's family.
+    idx = _ImmediateFamilyIndex.build(graph)
+    for pid, digest in sidecar["hashes"].items():
+        assert digest == _family_content_hash(idx.immediate_family(pid), pid), pid
+
+
+def test_t03_warm_reexport_makes_zero_render_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Done-when (2): exporting the same graph again into the same store
+    makes ZERO render calls (counting stub at the seam); every SVG, the
+    sidecar, and the index stay byte-identical; the summary reports the
+    present persons as unchanged."""
+    import odessa_tool.review_export as re_mod
+
+    graph = _build_graph()
+    texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    summary1, index_path, _ = _export(graph, tmp_path, document_texts=texts)
+    graphs_dir = tmp_path / "subject_review_graphs"
+    svg_bytes = {p.name: p.read_bytes() for p in sorted(graphs_dir.glob("*.svg"))}
+    sidecar_before = (graphs_dir / "_content_hashes.json").read_bytes()
+    index_before = index_path.read_bytes()
+
+    with monkeypatch.context() as mp:
+        calls = _counting_seam(mp)
+        summary2, _, _ = _export(graph, tmp_path, document_texts=texts)
+
+    assert calls == [], f"warm re-export re-rendered {calls} -- the content-hash skip broke"
+    assert summary2["graphs"] == summary1["graphs"]
+    assert summary2["graphs_rendered"] == 0
+    assert summary2["graphs_unchanged"] == summary1["graphs"]["present"]
+    for name, data in svg_bytes.items():
+        assert (graphs_dir / name).read_bytes() == data, f"{name} was rewritten"
+    assert (graphs_dir / "_content_hashes.json").read_bytes() == sidecar_before
+    assert index_path.read_bytes() == index_before, "index bytes must survive the skip"
+
+
+def test_t03_skip_store_svgs_are_byte_identical_to_a_full_render_control(tmp_path: Path):
+    """Done-when (3): the skip store's SVGs and index are byte-identical to
+    a fresh full-render export of the same graph into a new second dir --
+    skipping cannot be distinguished from rendering by the outputs."""
+    graph = _build_graph()
+    texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    skip_store = tmp_path / "skip_store"
+    _export(graph, skip_store, document_texts=texts)
+    _, index_skip, _ = _export(graph, skip_store, document_texts=texts)  # skip pass
+    control_store = tmp_path / "control_store"
+    _, index_control, _ = _export(graph, control_store, document_texts=texts)  # full render
+
+    skip_graphs = skip_store / "subject_review_graphs"
+    control_graphs = control_store / "subject_review_graphs"
+    assert sorted(p.name for p in control_graphs.glob("*.svg")) == sorted(
+        p.name for p in skip_graphs.glob("*.svg")
+    )
+    for svg in control_graphs.glob("*.svg"):
+        assert (skip_graphs / svg.name).read_bytes() == svg.read_bytes(), svg.name
+    assert index_skip.read_bytes() == index_control.read_bytes()
+
+
+def test_t03_changed_graph_re_renders_only_family_affected_persons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Done-when (4): one added relationship re-renders exactly the
+    family-affected persons (the parent and the new child); every other
+    person's SVG file keeps its exact bytes and stays a skip."""
+    import odessa_tool.review_export as re_mod
+
+    graph = _build_graph()
+    texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    _export(graph, tmp_path, document_texts=texts)
+    graphs_dir = tmp_path / "subject_review_graphs"
+    before = {p.name: p.read_bytes() for p in sorted(graphs_dir.glob("*.svg"))}
+    sidecar_before = _read_sidecar(graphs_dir)["hashes"]
+
+    child_id = _add_child(graph)
+
+    with monkeypatch.context() as mp:
+        calls = _counting_seam(mp)
+        summary, index_path, _ = _export(graph, tmp_path, document_texts=texts)
+
+    assert calls == ["P1", child_id], (
+        f"rendered {calls}, expected the changed parent (P1) and the new child"
+    )
+    # The untouched families' files keep their exact bytes; the re-rendered
+    # parent's file is byte-identical too (same person, one changed family).
+    for name in ("P2.svg", "P3.svg"):
+        assert (graphs_dir / name).read_bytes() == before[name], f"{name} was rewritten"
+    assert (graphs_dir / "P1.svg").is_file() and (graphs_dir / f"{child_id}.svg").is_file()
+    assert summary["graphs"] == {"present": 4, "absent": 1}
+    assert summary["graphs_rendered"] == 2 and summary["graphs_unchanged"] == 2
+    # the skipped persons keep their recorded hashes, byte-for-byte
+    hashes_after = _read_sidecar(graphs_dir)["hashes"]
+    for pid in ("P2", "P3"):
+        assert hashes_after[pid] == sidecar_before[pid]
+    # the re-rendered persons' hashes really changed with the content
+    assert hashes_after["P1"] != sidecar_before["P1"]
+    assert child_id not in sidecar_before and child_id in hashes_after
+    # and the index stayed byte-identical to a full-render of the changed graph
+    control = tmp_path / "control"
+    _, index_control, _ = _export(graph, control, document_texts=texts)
+    assert index_path.read_bytes() == index_control.read_bytes()
+
+
+def test_t03_missing_svg_file_re_renders_despite_matching_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Done-when (6): the skip requires the recorded hash AND the file to
+    still exist -- a deleted SVG re-renders that person (and only that
+    person) and re-records the same content hash it already had."""
+    import odessa_tool.review_export as re_mod
+
+    graph = _build_graph()
+    texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    _export(graph, tmp_path, document_texts=texts)
+    graphs_dir = tmp_path / "subject_review_graphs"
+    p1_before = (graphs_dir / "P1.svg").read_bytes()
+    hashes_before = _read_sidecar(graphs_dir)["hashes"]
+    (graphs_dir / "P1.svg").unlink()
+
+    with monkeypatch.context() as mp:
+        calls = _counting_seam(mp)
+        summary, _, _ = _export(graph, tmp_path, document_texts=texts)
+
+    assert calls == ["P1"], f"rendered {calls}; only the deleted file's person re-renders"
+    assert (graphs_dir / "P1.svg").is_file()
+    assert (graphs_dir / "P1.svg").read_bytes() == p1_before, "same content, same bytes"
+    assert _read_sidecar(graphs_dir)["hashes"] == hashes_before
+    assert summary["graphs_rendered"] == 1 and summary["graphs_unchanged"] == 2
+
+
+def test_t03_render_failure_keeps_reason_and_the_sidecars_previous_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Done-when guard of the Do-list: after a content change, a failed
+    render keeps reason "render-failed" and the sidecar keeps that
+    person's PREVIOUS entry (a later run re-renders); the unaffected
+    persons stay skipped."""
+    import odessa_tool.review_export as re_mod
+
+    graph = _build_graph()
+    texts = {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT}
+    _export(graph, tmp_path, document_texts=texts)
+    graphs_dir = tmp_path / "subject_review_graphs"
+    hashes_before = _read_sidecar(graphs_dir)["hashes"]
+
+    child_id = _add_child(graph)
+
+    def failing(flat, person_id, svg_path, logger):
+        logger.warning("forced render failure for %s", person_id)
+        return False
+
+    monkeypatch.setattr(re_mod, "_render_person_svg_from_flat", failing)
+    summary, index_path, _ = _export(graph, tmp_path, document_texts=texts)
+
+    index = _read_index(index_path)
+    assert _person(index, "P1")["graph"] == {"file": None, "reason": "render-failed"}
+    assert _person(index, child_id)["graph"] == {"file": None, "reason": "render-failed"}
+    assert _person(index, "P2")["graph"] == {"file": "P2.svg", "reason": None}
+    assert summary["graphs"] == {"present": 2, "absent": 3}
+    assert summary["graphs_rendered"] == 0 and summary["graphs_unchanged"] == 2
+    # The previous entries survive the failures byte-for-byte (nothing for
+    # the never-rendered child, of course).
+    hashes_after = _read_sidecar(graphs_dir)["hashes"]
+    assert hashes_after == hashes_before
+
+
+def test_t03_all_renders_failing_on_a_fresh_store_writes_nothing_and_no_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """The sidecar is written only when its hashes map is non-empty: a
+    fresh store whose every render fails records nothing and writes no
+    sidecar file at all."""
+    import odessa_tool.review_export as re_mod
+
+    monkeypatch.setattr(re_mod, "_render_person_svg_from_flat",
+                        lambda flat, person_id, svg_path, logger: False)
+    summary, index_path, _ = _export(_build_graph(), tmp_path, document_texts={URL_FAMILY: FAMILY_TEXT})
+    graphs_dir = tmp_path / "subject_review_graphs"
+    assert list(graphs_dir.glob("*.svg")) == []
+    assert not (graphs_dir / "_content_hashes.json").exists()
+    assert summary == {
+        "documents": 1, "snippet": 0, "absent": 3,
+        "people": 4, "relationships": 2, "marriages": 2,
+        "graphs": {"present": 0, "absent": 4},
+        "graphs_rendered": 0, "graphs_unchanged": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "corrupt_text",
+    [
+        "{not json",                                    # unparsable
+        '{"schema": 99, "hashes": {}}',                  # unsupported schema revision
+        '{"schema": 1}',                                 # hashes missing
+        '{"schema": 1, "hashes": {"P1": ["no"]}}',     # hashes not str -> str
+        "[]",                                            # wrong container shape
+    ],
+)
+def test_t03_corrupt_sidecar_degrades_to_render_all_with_one_info_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, corrupt_text: str,
+):
+    """Done-when (5): a missing OR corrupted (unparsable/unsupported
+    schema) sidecar degrades to a full render -- valid outputs, never an
+    exception -- with exactly ONE sidecar INFO log line."""
+    graphs_dir = tmp_path / "subject_review_graphs"
+    graphs_dir.mkdir()
+    (graphs_dir / "_content_hashes.json").write_text(corrupt_text, encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        summary, index_path, _ = _export(
+            _build_graph(), tmp_path, document_texts={URL_FAMILY: FAMILY_TEXT},
+        )
+
+    sidecar_lines = [r for r in caplog.records if "_content_hashes.json" in r.getMessage()]
+    assert len(sidecar_lines) == 1, (
+        f"expected exactly one sidecar-related INFO line, got "
+        f"{[r.getMessage() for r in sidecar_lines]}"
+    )
+    assert sidecar_lines[0].levelno == logging.INFO
+    # The full render really happened and produced valid outputs.
+    assert summary["graphs"] == {"present": 3, "absent": 1}
+    assert summary["graphs_rendered"] == 3 and summary["graphs_unchanged"] == 0
+    index = _read_index(index_path)
+    for pe in index["people"]:
+        if pe["graph"]["file"] is not None:
+            assert (graphs_dir / pe["graph"]["file"]).is_file(), pe["id"]
+    # ... and the sidecar was rewritten valid, so the NEXT re-export skips.
+    restored = _read_sidecar(graphs_dir)
+    assert restored["schema"] == 1 and sorted(restored["hashes"]) == ["P1", "P2", "P3"]
+
+
+def test_t03_missing_sidecar_logs_exactly_one_info_line(tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """The missing-sidecar case (every fresh export, every pre-M011 warm
+    re-export) logs its one INFO line too -- the operator is told why
+    everything rendered."""
+    with caplog.at_level(logging.INFO):
+        summary, _, _ = _export(
+            _build_graph(), tmp_path, document_texts={URL_FAMILY: FAMILY_TEXT},
+        )
+    sidecar_lines = [r for r in caplog.records if "_content_hashes.json" in r.getMessage()]
+    assert len(sidecar_lines) == 1
+    assert sidecar_lines[0].levelno == logging.INFO
+    assert summary["graphs_rendered"] == 3
+
+
+def test_t03_review_graphs_dir_none_and_empty_graph_write_no_sidecar(tmp_path: Path):
+    """Done-when (8): review_graphs_dir=None writes no sidecar anywhere
+    (the graphs store and its sidecar are exactly the skipped step), and
+    the pinned empty-graph store shape (iterdir() == []) stays green --
+    no sidecar file next to nothing."""
+    _, _, _ = _export(
+        _build_graph(), tmp_path, document_texts={URL_FAMILY: FAMILY_TEXT},
+        review_graphs_dir=None,
+    )
+    assert not list(tmp_path.rglob("_content_hashes.json")), "step skipped: no sidecar anywhere"
+
+    empty_root = tmp_path / "empty"
+    summary, _, _ = _export(PersonGraph(), empty_root)
+    graphs_dir = empty_root / "subject_review_graphs"
+    assert graphs_dir.is_dir()
+    assert list(graphs_dir.iterdir()) == [], "empty store: no sidecar, no SVG"
+    assert summary["graphs"] == {"present": 0, "absent": 0}
+    assert summary["graphs_rendered"] == 0 and summary["graphs_unchanged"] == 0
+
+
+def test_t03_subject_and_node_ids_enter_the_family_content_hash():
+    """Done-when (7), the href-correctness pin: two structurally identical
+    families for two different persons record DIFFERENT hashes -- every
+    node's SVG carries person-page hyperlinks embedding the person ids
+    (person_page_href), so a hash blind to the ids could serve person A's
+    SVG, with A's links, on B's person page. Same-named people merge into
+    one Person (INV-02), so an end-to-end store cannot even hold two
+    families that differ ONLY by id: the pin lives on the hash unit,
+    over the real fixture family with its node ids relabeled."""
+    index = _ImmediateFamilyIndex.build(_build_graph())
+    flat = index.immediate_family("P1")
+    mapping = {"P1": "Q1", "P2": "Q2", "P3": "Q3"}
+    relabeled = nx.relabel_nodes(flat, mapping, copy=True)
+
+    # Sanity: the relabeled clone IS structurally identical -- same node
+    # attrs in the same order, same edge sequence (with keys and data) in
+    # the same order. Only the ids differ.
+    assert [_renamed_back(n, mapping) for n in relabeled.nodes] == list(flat.nodes)
+    assert [dict(relabeled.nodes[n]) for n in sorted(mapping.values())] == [
+        dict(flat.nodes[n]) for n in sorted(mapping)
+    ]
+    assert [
+        (_renamed_back(a, mapping), _renamed_back(b, mapping), k, dict(d))
+        for a, b, k, d in relabeled.edges(keys=True, data=True)
+    ] == [(a, b, k, dict(d)) for a, b, k, d in flat.edges(keys=True, data=True)]
+
+    ids_only = _family_content_hash(relabeled, "Q1")
+    base = _family_content_hash(flat, "P1")
+    assert ids_only != base, "ids renamed only: the hash must still differ"
+    # The subject id ALONE already separates two families -- and it must:
+    # two same-shape families for different subjects need different hashes.
+    assert _family_content_hash(flat, "Q1") != _family_content_hash(flat, "P1")
+
+    # Content coverage beyond ids: a changed node attr and a changed edge
+    # attr are both changed sheets.
+    flat.nodes["P1"]["birth_year"] = "1892"
+    assert _family_content_hash(flat, "P1") != base
+    flat.nodes["P1"]["birth_year"] = "1891"
+    assert _family_content_hash(flat, "P1") == base
+    first_edge = next(iter(flat.edges(keys=True)))
+    flat.edges[first_edge[0], first_edge[1], first_edge[2]]["confidence"] = 0.1
+    assert _family_content_hash(flat, "P1") != base

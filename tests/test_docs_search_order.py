@@ -212,3 +212,54 @@ def test_claude_md_names_search_order_module():
     assert "search_order.py" in text, (
         "CLAUDE.md no longer names search_order.py in its architecture notes"
     )
+
+
+# ---------------------------------------------------------------------------
+# 5. README's Key options table documents the review-only export flag
+#    (M011 S01 T04): the loud inverse of "skip the review export".
+# ---------------------------------------------------------------------------
+
+
+def _review_only_row() -> str:
+    """The Key options table's --review-only row as one line."""
+    for line in _key_options_table().splitlines():
+        if line.lstrip().startswith("| `--review-only`"):
+            return line
+    raise AssertionError(
+        "README.md's Key options table has no `--review-only` row -- the "
+        "flag's review-only outcome must stay documented where the other "
+        "options are"
+    )
+
+
+def test_key_options_table_has_a_review_only_row_naming_the_equivalent_formats():
+    row = _review_only_row()
+    # Load-bearing short phrases only (see the module style notes): the row
+    # must pin the outcome (only the review export) and its equivalence to
+    # the explicit --formats list, since that equivalence is the operator's
+    # mental model for what the flag actually sends to CrawlConfig.
+    assert "review export" in row and "only" in row, (
+        f"README.md's --review-only row no longer states the outcome: {row!r}"
+    )
+    assert "`--formats review`" in row, (
+        f"README.md's --review-only row no longer names the equivalent "
+        f"--formats review list: {row!r}"
+    )
+
+
+def test_readme_review_only_row_documents_a_flag_the_parser_defines():
+    """Docs-vs-code consistency: the row documents a flag the parser
+    actually defines (built from odessa_tool.cli, as in tests/test_cli.py
+    and the --strategy helpers above)."""
+    review_only = [
+        action for action in cli.build_arg_parser()._actions
+        if "--review-only" in action.option_strings
+    ]
+    assert review_only, (
+        "README.md still documents --review-only but odessa_tool.cli's "
+        "parser no longer defines it -- the flag or the docs drifted"
+    )
+    assert not review_only[0].required and not review_only[0].default, (
+        "--review-only stays optional with a false default (a flag that "
+        "would be required or truthy by default is a different contract)"
+    )

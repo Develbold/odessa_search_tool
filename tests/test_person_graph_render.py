@@ -27,6 +27,16 @@ scoped hover CSS, byte determinism (no date, no uuid salt, fixed
 creator), matplotlib-only rendering (no Graphviz chain), and the
 never-raise contract mirroring the PNG's.
 
+The shared incident index (M011 T02) is pinned here on top: the
+per-export _ImmediateFamilyIndex is byte-exactly equivalent to the
+public immediate_family over every fixture graph (node and edge
+sequences, parallel-edge keys, KeyError parity, endpoint-set
+byproduct), renders byte-identically through the
+_render_person_svg_from_flat seam, and the export's graphs step pays
+a whole-graph relationships() walk count that stays CONSTANT as the
+corpus grows (3 families vs 10 families; every render starts on the
+index's already-paid walk budget).
+
 Graphs are hand-built through the real PersonGraph API
 (get_or_create_person + add_relationship) against the committed
 synthetic pool only -- the always-on fixture-shape audit enforces it."""
@@ -65,6 +75,8 @@ from odessa_tool.graph_export import (
     _set_dot_layout_guards,
     _small_png_figsize,
     _write_dot_manual,
+    _ImmediateFamilyIndex,
+    _render_person_svg_from_flat,
     export_dot,
     immediate_family,
     PERSON_PAGE_URL_TEMPLATE,
@@ -74,6 +86,7 @@ from odessa_tool.graph_export import (
 )
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
+from odessa_tool.review_export import export_review
 
 VARIANTS = load_variant_table()
 LOGGER = logging.getLogger("test")
@@ -1131,3 +1144,231 @@ def test_render_person_svg_of_unknown_subject_is_false_without_a_file(
     assert result is False
     assert not out.exists()
     assert "skipping SVG" in caplog.text
+
+
+# ------------------------------------------- shared incident index (M011 T02)
+
+
+def _parallel_spouse_graph() -> PersonGraph:
+    """The same spouse pair recorded twice, same direction, from two
+    different documents: the flat graph carries REAL parallel edges
+    (keys 0 and 1) -- the order-sensitive case the index's
+    sequence-number dedup must preserve into the render."""
+    g = PersonGraph()
+    greta = g.get_or_create_person("Greta", "Oster", VARIANTS, 0)
+    willem = g.get_or_create_person("Willem", "Oster", VARIANTS, 0)
+    for url in (URL, URL + "#second-document"):
+        g.add_relationship(Relationship(
+            "spouse", greta.id, willem.id, 0.9,
+            Evidence(document_url=url, search_name="", category="", snippet_text="s", pattern_name="p")))
+    return g
+
+
+def _multi_family_graph(units: int) -> PersonGraph:
+    """Independent 4-person synthetic families -- a couple with two
+    children each, so the child's sheet exercises the union-of-incident
+    -lists case (the parents' own spouse edge between two people neither
+    of which is the subject) -- the growth axis for the whole-graph-walk
+    pin (3 families vs 10 families: the index build must stay a single
+    walk whatever the corpus size). Every one of the units x 4 people is
+    family-edged."""
+    g = PersonGraph()
+    for u in range(units):
+        h = g.get_or_create_person(f"Husband{u}", "Vorster", VARIANTS, 0)
+        w = g.get_or_create_person(f"Wife{u}", "Vorster", VARIANTS, 0)
+        c1 = g.get_or_create_person(f"Child{u}a", "Vorster", VARIANTS, 1)
+        c2 = g.get_or_create_person(f"Child{u}b", "Vorster", VARIANTS, 1)
+        _edge(g, "spouse", h.id, w.id)
+        _edge(g, "parent-child", h.id, c1.id)
+        _edge(g, "parent-child", w.id, c1.id)
+        _edge(g, "parent-child", h.id, c2.id)
+        _edge(g, "parent-child", w.id, c2.id)
+    return g
+
+
+def _parity_graphs() -> list[PersonGraph]:
+    """Every fixture graph the exact-parity pins compare over: the
+    three-generation family, the lone subject, the bare-node relative
+    (a relationship endpoint never created as a Person), and the
+    parallel-spouse-edge graph."""
+    g, _ids = _family_graph()
+    lone = PersonGraph()
+    lone.get_or_create_person("Bernhard", "Klein", VARIANTS, 0)
+    odd = PersonGraph()
+    konrad = odd.get_or_create_person("Konrad", "Steinmark", VARIANTS, 0)
+    odd.add_relationship(Relationship(
+        "parent-child", "PX", konrad.id, 0.9,
+        Evidence(document_url=URL, search_name="", category="", snippet_text="s", pattern_name="p")))
+    return [g, lone, odd, _parallel_spouse_graph()]
+
+
+def test_endpoint_ids_byproduct_equals_the_whole_graph_walk_the_review_step_used_to_pay():
+    """The index's endpoint set is exactly the set review_export's graphs
+    step used to compute with its own whole-graph walk: every person id
+    appearing in any relationship, both endpoints, duplicates-free."""
+    for g in _parity_graphs():
+        index = _ImmediateFamilyIndex.build(g)
+        walked = {
+            endpoint
+            for rel in g.relationships()
+            for endpoint in (rel.person_a, rel.person_b)
+        }
+        assert index.endpoint_ids == walked
+
+
+def test_index_immediate_family_matches_public_builder_exactly():
+    """Exact-parity pin over EVERY person of every fixture graph (the
+    family-edged ones via their real one-hop shape, the unlinked one
+    via its subject-only shape): same node sequence, same node data,
+    same edge sequence INCLUDING parallel-edge keys and data dicts --
+    the two flat graphs are indistinguishable, so renders cannot
+    diverge."""
+    for g in _parity_graphs():
+        index = _ImmediateFamilyIndex.build(g)
+        for person in sorted(g.people(), key=lambda p: p.id):
+            mine = index.immediate_family(person.id)
+            theirs = immediate_family(g, person.id)
+            assert list(mine.nodes) == list(theirs.nodes), person.id
+            assert list(mine.nodes(data=True)) == list(theirs.nodes(data=True)), person.id
+            assert list(mine.edges(keys=True, data=True)) == list(
+                theirs.edges(keys=True, data=True)
+            ), person.id
+
+
+def test_index_preserves_parallel_edge_keys_in_relationship_order():
+    """The sharpest order pin: on the parallel-spouse graph both spouse
+    edges survive in BOTH builders as two parallel directed edges, in
+    the same relationships() order, with keys 0 and 1 -- deduplication
+    is by sequence number, never by (u, v) pair or edge value."""
+    g = _parallel_spouse_graph()
+    index = _ImmediateFamilyIndex.build(g)
+    first_id, second_id = sorted(index.endpoint_ids)
+    for built in (index.immediate_family(first_id), immediate_family(g, first_id)):
+        assert list(built.edges(keys=True)) == [
+            (first_id, second_id, 0),
+            (first_id, second_id, 1),
+        ]
+
+
+def test_index_immediate_family_of_unknown_subject_raises_keyerror():
+    """KeyError parity with the public builder: the unknown-subject
+    guard is the FIRST line of the index's method too (graph.get_person
+    raises even though the index's incident map would just be empty,
+    because the index only ever saw edges, never people)."""
+    g, _ids = _family_graph()
+    index = _ImmediateFamilyIndex.build(g)
+    with pytest.raises(KeyError):
+        index.immediate_family("P999")
+
+
+def test_index_built_families_render_byte_identically_to_the_public_path(tmp_path: Path):
+    """The real byte-identity pin: every family-edged person of every
+    fixture graph rendered twice -- through the public path
+    (immediate_family + render_person_svg) and through the index +
+    _render_person_svg_from_flat seam -- produces byte-identical SVG
+    files, so the export's graphs step and the one-shot renderer agree
+    on every family the store carries."""
+    for g in _parity_graphs():
+        index = _ImmediateFamilyIndex.build(g)
+        for person in sorted(g.people(), key=lambda p: p.id):
+            if person.id not in index.endpoint_ids:
+                continue  # not family-edged: the graphs step renders nothing
+            public = tmp_path / f"public_{person.id}.svg"
+            indexed = tmp_path / f"indexed_{person.id}.svg"
+            assert render_person_svg(g, person.id, public, LOGGER) is True, person.id
+            assert (
+                _render_person_svg_from_flat(
+                    index.immediate_family(person.id), person.id, indexed, LOGGER
+                )
+                is True
+            ), person.id
+            assert public.read_bytes() == indexed.read_bytes(), person.id
+
+
+def _export_with_graphs_into(tmp_path: Path, units: int) -> dict:
+    """The REAL export_review (graphs dir set, every family-edged person
+    really rendering) over a units-family synthetic corpus."""
+    graph = _multi_family_graph(units)
+    return export_review(
+        graph,
+        {},
+        {},
+        tmp_path / "Synth_review.json",
+        tmp_path / "Synth_review_documents",
+        subject_given="Synth",
+        subject_surname="Subject",
+        review_graphs_dir=tmp_path / "Synth_review_graphs",
+        linked_ids=None,
+    )
+
+
+def test_export_review_pays_a_constant_number_of_whole_graph_walks_as_it_grows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The M011 T02 structural pin: export_review's graphs step builds
+    every per-person family from ONE shared incident pass, so the
+    number of whole-graph relationships() walks the export pays does
+    not grow with the people count -- the old per-render immediate_family's
+    two whole-graph walks per person (O(people x edges)) are gone. A
+    3-family and a 10-family corpus pay the same number of walks (the
+    export's own O(people + edges) passes: cited-url collection, the
+    index build, the relationship entries) with every family-edged
+    person really rendering."""
+    walks = {"n": 0}
+    original = PersonGraph.relationships
+
+    def counting(self: PersonGraph):
+        walks["n"] += 1
+        return original(self)
+
+    monkeypatch.setattr(PersonGraph, "relationships", counting)
+    _export_with_graphs_into(tmp_path / "small", 3)
+    walks_small = walks["n"]
+    _export_with_graphs_into(tmp_path / "big", 10)
+    walks_big = walks["n"] - walks_small
+    assert walks_big == walks_small, (
+        f"whole-graph walks grew with the corpus: {walks_small} (3 families) "
+        f"vs {walks_big} (10 families) -- a per-person whole-graph walk "
+        "is back in the graphs step"
+    )
+    # Concretely, the shared pass means a handful of O(P+E) walks, not
+    # 2 * people (the big corpus renders 40 SVGs, so ONE per-render walk
+    # would have added 80).
+    assert walks_small < 10
+
+
+def test_export_review_every_render_starts_on_the_shared_indexs_walk_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Sharper variant of the structural pin: ZERO whole-graph walks
+    happen during the render calls -- the flats handed to
+    _render_person_svg_from_flat come from the shared index, not from a
+    fresh relationships() walk per render. The 4-family corpus (16
+    family-edged people, noisolated) must show every render starting on
+    the SAME walk count (the index build's walk already paid) and the
+    export finishing with exactly its own extra relationship-entries
+    walk after the step (4 units x 4 people, no isolated person)."""
+    import odessa_tool.review_export as re_mod
+
+    events: list[str] = []
+    original = PersonGraph.relationships
+
+    def recording(self: PersonGraph):
+        events.append("walk")
+        return original(self)
+
+    def stub_render(flat, person_id, svg_path, logger):
+        # Record the walk budget at THIS render's call time.
+        events.append(f"render:{events.count('walk')}")
+        svg_path.write_bytes(b"stub")
+        return True
+
+    monkeypatch.setattr(PersonGraph, "relationships", recording)
+    monkeypatch.setattr(re_mod, "_render_person_svg_from_flat", stub_render)
+    _export_with_graphs_into(tmp_path, 4)
+    render_starts = [int(event.split(":")[1]) for event in events if event.startswith("render:")]
+    assert len(render_starts) == 16  # 4 units x 4 family-edged people
+    # Every render call started on the identical budget: no walk was
+    # paid between or inside any of them.
+    assert set(render_starts) == {2}  # cited-urls pass + the ONE index build
+    assert events.count("walk") == 3  # +1: the export's own relationship-entries pass

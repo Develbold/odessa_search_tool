@@ -1,6 +1,8 @@
+import dataclasses
+
 import pytest
 
-from odessa_tool.extraction import extract_relatives, split_full_name
+from odessa_tool.extraction import _PersonRow, extract_relatives, split_full_name
 from .conftest import load_fixture
 
 
@@ -574,3 +576,27 @@ def test_non_spouse_prose_patterns_still_bind_on_columnar_registers():
     assert "en_son_of" in patterns
     assert "en_brother_of" in patterns
     assert not any(c.relation_type == "spouse" for c in result.relatives)
+
+
+def test_no_field_can_be_written_onto_a_shared_family_sheet_row_the_frozen_row_guard():
+    """D-08, the family-sheet mirror of registers'
+    ``test_no_sex_can_be_written_onto_a_shared_row_the_frozen_row_guard``
+    (tests/test_registers.py:176-186): one document's rows are parsed once
+    and the exact same _PersonRow objects are handed to every subject who
+    reads the document (``_parsed_family_sheets``), so a writable field
+    would leak one subject's parse into another's -- a write that would
+    otherwise silently corrupt a later subject's extraction. frozen=True
+    turns any such write into a loud FrozenInstanceError at the point it
+    happens instead."""
+    row = _PersonRow(
+        given="Wilhelm", surname="Ahrensfeld", birth_year="24 Feb 1898",
+        birth_place="Leipzig", raw="husband:   Ahrensfeld       Wilhelm",
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.sex = "M"
+
+    # Every parsed field is likewise write-once-at-construction.
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.birth_year = "1 Jan 1900"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.surname = "Other"

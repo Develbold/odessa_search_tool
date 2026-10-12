@@ -35,6 +35,21 @@ class SearchQueue:
     resolve: callable (given, surname) -> person_id | None, consulted at pop
     time to classify each pending entry.  If None or if the callable returns
     None, the entry classifies as "unconnected" (served last, never dropped).
+
+    D085 resolve memo: resolve results are memoized per graph identity
+    version.  person_identity_key is a pure function of the raw name, so a
+    (given, surname) pair's resolution can only change when a new Person is
+    created (the only write to the graph's identity index, whose entries are
+    write-once) -- exactly what graph.identity_version counts.  The memo is
+    cleared on an identity-version change and consulted by every classify;
+    edge additions and re-anchoring bump only the topology version and
+    deliberately leave the memo alone.  A graph without identity_version,
+    or a resolver whose result can change for any other reason, is out of
+    contract for the memo.  The memo is a plain instance dict whose lifetime
+    is the queue's -- not an lru_cache -- so the conftest autouse
+    clear_memos fixture (which clears module-level caches only) stays
+    orthogonal by construction, the same argument as crawl.py's
+    document_texts and http_client.py's _read_memo.
     """
 
     def __init__(
@@ -48,6 +63,19 @@ class SearchQueue:
         self._graph = graph
         self._strategy = strategy
         self._resolve = resolve
+        # D085 per-version resolve memo: an instance dict whose lifetime is
+        # the queue's (same pattern as crawl.py's document_texts and
+        # http_client.py's _read_memo -- deliberately not an lru_cache, so
+        # the module-level clear_memos autouse fixture stays orthogonal).
+        # Keyed by the raw (given, surname) as passed to _classify; value is
+        # person_id | None.  Cleared wholesale when graph.identity_version
+        # changes -- the only mutation that can change a resolution, since
+        # new-person creation is the only identity-index write (write-once;
+        # edge additions and re-anchoring bump topology_version only).
+        # A resolver whose result depends on anything other than the
+        # graph's identity index is out of contract.
+        self._resolve_memo: dict[tuple[str, str], str | None] = {}
+        self._resolve_memo_version: int | None = None
         # bfs: one deque; direct-first: arrival deque (classification deferred)
         self._arrival: deque[tuple[str, str, int]] = deque()
         # Records the tier each entry had at append time for re-promotion
@@ -127,7 +155,21 @@ class SearchQueue:
     def _classify(self, entry: tuple[str, str, int]) -> str:
         given, surname, _ = entry
         if self._resolve is not None:
-            person_id = self._resolve(given, surname)
+            # D085: the memo invalidates on an identity-version change (new
+            # person created -- the only resolution-changing mutation).  The
+            # no-resolver case (self._resolve is None) skips this whole block
+            # and classifies 'unconnected' below, consulting and populating
+            # nothing.
+            version = self._graph.identity_version
+            if self._resolve_memo_version != version:
+                self._resolve_memo.clear()
+                self._resolve_memo_version = version
+            memo_key = (given, surname)
+            if memo_key in self._resolve_memo:
+                person_id = self._resolve_memo[memo_key]
+            else:
+                person_id = self._resolve(given, surname)
+                self._resolve_memo[memo_key] = person_id
             if person_id is not None:
                 return self._graph.lineage(person_id)
         return "unconnected"
