@@ -1930,7 +1930,9 @@ zero log noise).  `search_order.py`, both crawl bounds and the INV-04
 soft budget are untouched: a seed behaves like a second root for bounds
 purposes, an interrupted seed finishes its own search, and seeds
 classify unconnected until documents weld them to the root's component
-(existing pop-time re-promotion).  Proven offline through the real
+(existing pop-time re-promotion).  See section 30: as of D090 the seed's
+enqueue depth is the tree-search-depth bound -- a terminal seed.  Proven
+offline through the real
 `cli.main` in `tests/test_crawl_recall_seeding_e2e.py`: run 1 writes
 the review index, a recall is filed with `VerdictStore.for_index`, run
 2 searches the recalled name and the regenerated index carries the
@@ -2254,7 +2256,5 @@ searched subjects (19 baseline + 11 of the 13 seeds; 2 seeded
 identities already visited), **0 live requests** (104 cache reads) --
 the recalled people's outcome is identical to the second-root export
 (13 of 13 present, 13 of 13 facts-bearing), at 1/8 the graph and the
-baseline's order of magnitude.  Landing (crawl.py seed-depth enqueue,
-the two recall test batteries' depth assertions, README's recall
-paragraph, section 27 cross-ref) goes through a milestone/quick task,
-so the untracked working tree stays patch-free meanwhile.
+baseline's order of magnitude.  **Resolution.** Landed in M012/S01
+(D090 terminal seeds).

@@ -1,10 +1,10 @@
-"""Offline crawl battery for D076 recall seeding: run_crawl reads the
+"""Offline crawl battery for D076/D090 recall seeding: run_crawl reads the
 verdicts sidecar belonging to ITS OWN export base -- the sibling of
 ``<base>_review.json`` in --output-dir -- and seeds every live, full-named,
-person-kind missing-person recall as a depth-0 direct search subject,
-searched by name exactly like the root. Without a matching sidecar (or with
-only cleared / fact-kind / one-part recalls) the behavior is byte-identical:
-zero seeds, zero log noise.
+person-kind missing-person recall as a terminal direct search subject at the
+max tree-search depth, searched by name exactly like the root. Without a
+matching sidecar (or with only cleared / fact-kind / one-part recalls) the
+behavior is byte-identical: zero seeds, zero log noise.
 
 Every sidecar is written through the REAL VerdictStore API into tmp_path --
 no test reads a gitignored output directory (INV-05: all names are
@@ -17,6 +17,7 @@ import logging
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.http_client import RequestBudgetExceeded
+from odessa_tool.models import SearchHit
 from odessa_tool.review_verdicts import VerdictStore, store_path_for_index
 
 _LOG = logging.getLogger("test_crawl_recall_seeding")
@@ -24,6 +25,16 @@ _LOG = logging.getLogger("test_crawl_recall_seeding")
 _ROOT = ("Otto", "Weber")
 _SEED_A = ("Anna", "Ahrensfeld")
 _SEED_B = ("Sterbweiderich", "Kessler")
+
+_SEED_B_DOC_URL = "https://example.invalid/seed_Sterbweiderich_kessler"
+# A family sheet where _SEED_B is the searched subject (husband), with a
+# spouse and a child.  Used to prove the terminal-seed contract: the seed
+# is searched, but its relatives are recorded and never queued.
+_SEED_B_DOC_TEXT = (
+    "husband:   Kessler         Sterbweiderich        1 Jan 1900 Arzis\n"
+    "wife:      Weber           Anna             2 Feb 1900 Arzis     m. 1920\n"
+    "children:                  Karl             3 Mar 1925 Arzis\n"
+)
 
 
 def _config(tmp_path, given: str = _ROOT[0], surname: str = _ROOT[1]) -> CrawlConfig:
@@ -110,13 +121,16 @@ def test_live_recalls_seeded_root_first_with_provenance_note(tmp_path, monkeypat
         graph = _run(monkeypatch, tmp_path, search_calls, config)
 
     # Root first, then both seeds in sidecar order, each searched by name
-    # as a depth-0 direct subject.
+    # as a terminal direct subject at the max tree-search depth.
     assert search_calls == [_ROOT, _SEED_A, _SEED_B]
 
     seed_a = _person_by_name(graph, _SEED_A)
     seed_b = _person_by_name(graph, _SEED_B)
     assert seed_a is not None and seed_b is not None
-    assert seed_a.depth_discovered == 0 and seed_b.depth_discovered == 0
+    assert (
+        seed_a.depth_discovered == config.max_tree_search_depth
+        and seed_b.depth_discovered == config.max_tree_search_depth
+    )
 
     expected_note_a = (
         "Directly searched: a live review missing-person recall "
@@ -149,17 +163,81 @@ def test_live_recalls_seeded_root_first_with_provenance_note(tmp_path, monkeypat
     assert "Anna" not in msg and "Sterbweiderich" not in msg
 
 
-def test_live_recalls_are_seeded_as_depth0_with_full_depth_allowance(tmp_path, monkeypatch):
-    """A seed behaves like a second root: depth 0, so its own extracted
-    relatives (depth+1 <= max_tree_search_depth) are enqueued normally."""
+def test_live_recalls_are_seeded_at_max_depth_and_do_not_expand(tmp_path, monkeypatch):
+    """D090: a seed is a terminal direct subject at the max tree-search
+    depth.  Its own search runs, but its relatives are recorded at depth+1
+    and never pass the enqueue gate -- both the parent-child-fact gate and
+    the relatives loop stay behind the depth bound."""
     config = _config(tmp_path)
     VerdictStore(_sidecar(config)).record_recall_person(given=_SEED_B[0], surname=_SEED_B[1])
     search_calls: list[tuple[str, str]] = []
-    graph = _run(monkeypatch, tmp_path, search_calls, config)
-    # Only the root and the seed were searched here (stub returns no hits),
-    # and the seed's queued identity is a plain (given, surname, 0) entry.
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        search_calls.append((g, s))
+        if (g, s) == _SEED_B:
+            return [SearchHit(document_url=_SEED_B_DOC_URL, snippet=_SEED_B_DOC_TEXT)]
+        return []
+
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: "")
+    graph = crawl.run_crawl(config, _LOG)
+
+    # Root and the seed itself are searched; the seed's spouse and child are
+    # recorded but never enqueued (depth+1 > max_tree_search_depth).
     assert search_calls == [_ROOT, _SEED_B]
-    assert _person_by_name(graph, _SEED_B).depth_discovered == 0
+    seed = _person_by_name(graph, _SEED_B)
+    assert seed is not None
+    assert seed.depth_discovered == config.max_tree_search_depth
+
+    spouse = _person_by_name(graph, ("Anna", "Weber"))
+    child = _person_by_name(graph, ("Karl", "Kessler"))
+    assert spouse is not None and child is not None
+
+    marriage = next(
+        (r for r in graph.relationships() if r.type == "spouse"
+         and {r.person_a, r.person_b} == {seed.id, spouse.id}),
+        None,
+    )
+    assert marriage is not None, "spouse recorded from the seed's document"
+    parent_child_edge = next(
+        (r for r in graph.relationships() if r.type == "parent-child"
+         and r.person_b == child.id and r.person_a in (seed.id, spouse.id)),
+        None,
+    )
+    assert parent_child_edge is not None, "child recorded from the seed's document"
+
+
+def test_terminal_seed_at_depth_bound_zero_records_relatives_but_does_not_expand(
+    tmp_path, monkeypatch,
+):
+    """The bound-0 case: even when --max-tree-search-depth is 0 the seed
+    is searched at depth 0 (== the bound), and its relatives are recorded
+    at depth 1 without being queued -- identical to a normal bound-0 run."""
+    config = _config(tmp_path)
+    config.max_tree_search_depth = 0
+    VerdictStore(_sidecar(config)).record_recall_person(given=_SEED_B[0], surname=_SEED_B[1])
+    search_calls: list[tuple[str, str]] = []
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        search_calls.append((g, s))
+        if (g, s) == _SEED_B:
+            return [SearchHit(document_url=_SEED_B_DOC_URL, snippet=_SEED_B_DOC_TEXT)]
+        return []
+
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: "")
+    graph = crawl.run_crawl(config, _LOG)
+
+    assert search_calls == [_ROOT, _SEED_B]
+    seed = _person_by_name(graph, _SEED_B)
+    assert seed is not None
+    assert seed.depth_discovered == 0 == config.max_tree_search_depth
+    # Relatives were recorded, not queued.
+    assert _person_by_name(graph, ("Anna", "Weber")) is not None
+    assert _person_by_name(graph, ("Karl", "Kessler")) is not None
+    assert len(list(graph.relationships())) >= 1
 
 
 # ---------------------------------------------------------------------------

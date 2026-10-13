@@ -623,17 +623,21 @@ from two reports (e.g. the same person recalled against different
 anchors) are one search, first filed wins, and the root itself is never
 re-searched -- it is already a subject.
 
-**How they run.**  Each seed is a depth-0 direct subject searched by
-name exactly like the root, with the full `--max-tree-search-depth`
-allowance from itself, under the ordinary crawl bounds and the soft
+**How they run.**  A seed is a terminal direct subject: it is enqueued
+at the current `--max-tree-search-depth` bound and searched by name
+exactly like the root, under the ordinary crawl bounds and the soft
 request budget (a budget exhausted mid-seed finishes that seed's search
-before the run stops).  The search-order machinery is untouched: under
-direct-first a seed serves after the connected tree while nothing links
-it to the subject's component, and re-promotes the moment a document
-welds it there.  Relationships are still built from documents only -- a
-recall's asserted relation to its anchor stays review metadata and
-never fabricates an edge; the seed's search supplies whatever family
-rows the documents actually carry.
+before the run stops).  Its own documents are fetched and every relative
+named there is recorded, but those relatives are never enqueued -- the
+seed is a leaf in the search tree.  The search-order machinery is
+otherwise untouched: under direct-first a seed serves after the
+connected tree while nothing links it to the subject's component, and
+re-promotes the moment a document welds it there.  Relationships are
+still built from documents only -- a recall's asserted relation to its
+anchor stays review metadata and never fabricates an edge; the seed's
+search supplies whatever family rows the documents actually carry.
+(D090, M012/S01: this supersedes D076's second-root contract; previously
+each seed was a depth-0 subject with the root's full depth allowance.)
 
 **Cost.**  A seed costs what any subject costs, 2 requests per
 category.  17 recalled people on a cold cache with all 16 categories is

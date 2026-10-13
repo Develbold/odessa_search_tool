@@ -182,7 +182,7 @@ def test_found_person_recall_runs_the_loop_end_to_end_then_review_exports_it(
     root = _person_by_name(graph, _ROOT)
     pauline = _person_by_name(graph, _RECALLED)
     assert root is not None and pauline is not None
-    assert pauline.depth_discovered == 0
+    assert pauline.depth_discovered == config.max_tree_search_depth
     # The seed's own document supplied the birth data (her searched search
     # returned the sheet naming her) ...
     assert "1928" in (pauline.birth_year or "")
@@ -221,7 +221,7 @@ def test_found_person_recall_runs_the_loop_end_to_end_then_review_exports_it(
     )
     index = json.loads(index_path.read_text(encoding="utf-8"))
     entry = _pauline_entry(index)
-    assert entry["depth_discovered"] == 0
+    assert entry["depth_discovered"] == config.max_tree_search_depth
     facts = {f["field"]: f["value"] for f in entry["facts"]}
     assert "1928" in facts["birth_year"]
     assert facts["birth_place"] == "Tarutino"

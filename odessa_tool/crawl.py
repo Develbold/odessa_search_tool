@@ -686,7 +686,7 @@ def _recall_search_subjects(
     variant_table: VariantTable,
     logger: logging.Logger,
 ) -> dict[tuple[str, str], str]:
-    """D076: collect this run's review-recall seeds, before any request is
+    """D076/D090: collect this run's review-recall seeds, before any request is
     spent.
 
     The sidecar consumed is exactly the one belonging to THIS run's own
@@ -723,6 +723,12 @@ def _recall_search_subjects(
     subjects and are only counted for the summary log. Relation/anchor stay
     review metadata everywhere: nothing here builds an edge (INV-01/INV-03),
     and the seed note carries only the fact_id, never the comment (INV-05).
+
+    D090 terminal seed contract: each seed is enqueued at
+    config.max_tree_search_depth.  Its own search runs exactly like the
+    root's, but its relatives are recorded at depth+1 and therefore never
+    pass the ``depth + 1 <= max_tree_search_depth`` enqueue gate in
+    process_search_hit -- the seed is a leaf in the search tree.
     """
     sidecar = store_path_for_index(
         config.output_dir / f"{config.export_base_name}_review.json"
@@ -814,27 +820,29 @@ def run_crawl(
     export time (review_export.py's precedence). Left None, no snippets
     are recorded -- callers that don't want them pay nothing.
 
-    D076: before any request is spent, the run reads the review-verdicts
+    D076/D090: before any request is spent, the run reads the review-verdicts
     sidecar that belongs to its own export base
     (``<output_dir>/<export_base_name>_review_verdicts.jsonl``, the
     sibling of ``<base>_review.json``, via _recall_search_subjects). Live,
     full-named, person-kind missing-person recalls found there are appended
-    after the root as depth-0 direct search subjects, each searched by name
-    like the root and carrying a provenance note naming its recall fact_id;
-    the crawl is strictly read-only on the sidecar. No matching sidecar --
-    or only cleared, fact-kind or one-part recalls -- means zero seeds and
+    after the root as terminal direct search subjects at the current
+    --max-tree-search-depth bound, each searched by name like the root and
+    carrying a provenance note naming its recall fact_id; the seed's own
+    relatives are recorded from its documents but never queued. The crawl is
+    strictly read-only on the sidecar. No matching sidecar -- or only
+    cleared, fact-kind or one-part recalls -- means zero seeds and
     byte-identical behavior."""
     session = PoliteSession(config, logger)
     graph = PersonGraph()
     variant_table = load_variant_table()
 
-    # D076: consume the review verdicts sidecar belonging to this run's
+    # D076/D090: consume the review verdicts sidecar belonging to this run's
     # own export base, BEFORE any request is spent -- a pure local read,
     # so a broken/unreadable sidecar fails here and not mid-crawl. Live,
-    # full-named, person-kind missing-person recalls become extra
-    # depth-0 direct search subjects (see _recall_search_subjects for
-    # the scoping/dedup/skip rules); zero seeds and byte-identical
-    # behavior when no matching sidecar exists.
+    # full-named, person-kind missing-person recalls become extra terminal
+    # direct search subjects at the current --max-tree-search-depth bound
+    # (see _recall_search_subjects for the scoping/dedup/skip rules);
+    # zero seeds and byte-identical behavior when no matching sidecar exists.
     recall_seeds = _recall_search_subjects(config, variant_table, logger)
 
     form_config = discover_form(session, logger)
@@ -864,13 +872,14 @@ def run_crawl(
     queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
     queue.append((config.given_name, config.surname, 0))
     for seed_given, seed_surname in recall_seeds:
-        # D076: review recalls seed as depth-0 direct subjects -- root
-        # first, then seeds in sidecar order (the dict preserves the
-        # store's file order), each with the full tree-search-depth
-        # allowance from itself. The recall's relation/anchor stay
-        # review metadata; relationships are built from documents as
-        # always (INV-01/INV-03), never fabricated from the recall.
-        queue.append((seed_given, seed_surname, 0))
+        # D090: review recalls seed as a terminal direct subject at the max
+        # tree-search depth.  The seed is searched for its own facts like the
+        # root, but its relatives are recorded at depth+1 and therefore do not
+        # pass the ``depth + 1 <= max_tree_search_depth`` enqueue gate in
+        # process_search_hit.  The recall's relation/anchor stay review
+        # metadata; relationships are built from documents as always
+        # (INV-01/INV-03), never fabricated.
+        queue.append((seed_given, seed_surname, config.max_tree_search_depth))
 
     if state is not None:
         state.session = session
