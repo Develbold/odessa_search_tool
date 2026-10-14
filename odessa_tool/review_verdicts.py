@@ -137,18 +137,14 @@ class VerdictStore:
     # Read side
     # ------------------------------------------------------------------
 
-    def load(self) -> dict[str, dict]:
-        """Read all records from the JSONL file, last-line-wins per fact_id.
-
-        A missing file is treated as an empty store (not an error).
-        Malformed lines are skipped with a stderr warning that names the
-        line number and the store path but never echoes the line's content
-        (INV-05: comments may carry real family data).
-        """
+    def _iter_records(self, warn: bool):
+        """Shared JSONL iterator. Yields one parsed dict per good line,
+        ``None`` per malformed line.  When *warn* is True, malformed lines
+        emit exactly one stderr line per bad record (the same messages
+        ``load()`` historically used).  Missing file is an empty iterator.
+        Empty lines are skipped silently."""
         if not self.path.exists():
-            return {}
-
-        records: dict[str, dict] = {}
+            return
         with open(self.path, encoding="utf-8") as fh:
             for lineno, raw in enumerate(fh, start=1):
                 raw = raw.rstrip("\n")
@@ -157,20 +153,46 @@ class VerdictStore:
                 try:
                     obj = json.loads(raw)
                 except json.JSONDecodeError:
-                    print(
-                        f"review_verdicts: skipping malformed line {lineno} in {self.path}",
-                        file=sys.stderr,
-                    )
+                    if warn:
+                        print(
+                            f"review_verdicts: skipping malformed line {lineno} in {self.path}",
+                            file=sys.stderr,
+                        )
+                    yield None
                     continue
                 fact_id = obj.get("fact_id")
                 if not fact_id:
-                    print(
-                        f"review_verdicts: skipping record without fact_id at line {lineno} in {self.path}",
-                        file=sys.stderr,
-                    )
+                    if warn:
+                        print(
+                            f"review_verdicts: skipping record without fact_id at line {lineno} in {self.path}",
+                            file=sys.stderr,
+                        )
+                    yield None
                     continue
-                records[fact_id] = obj
+                yield obj
+
+    def load(self) -> dict[str, dict]:
+        """Read all records from the JSONL file, last-line-wins per fact_id.
+
+        A missing file is treated as an empty store (not an error).
+        Malformed lines are skipped with a stderr warning that names the
+        line number and the store path but never echoes the line's content
+        (INV-05: comments may carry real family data).
+        """
+        records: dict[str, dict] = {}
+        for obj in self._iter_records(warn=True):
+            if obj is not None:
+                records[obj["fact_id"]] = obj
         return records
+
+    def malformed_lines(self) -> int:
+        """Count unparsable sidecar lines silently (no stderr output).
+
+        A missing file is a fresh export and returns 0.  Empty lines are
+        not counted.  This shares the same parse loop as ``load()`` so the
+        count and the live store view stay consistent.
+        """
+        return sum(1 for obj in self._iter_records(warn=False) if obj is None)
 
     def resolved(self) -> dict[str, dict]:
         """Return only live (non-cleared) polarity verdicts.

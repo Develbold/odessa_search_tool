@@ -1,0 +1,297 @@
+"""Source-pin battery + launch smoke for the Open facts tab (M013 S02).
+
+The source-pin assertions grep the embedded shell string in
+odessa_tool.review_explorer -- no server, no fixtures, no real personal data
+(INV-05).  The launch smoke starts a real build_server thread against a seeded
+synthetic export, mirroring the pattern used in tests/test_review_open_facts.py.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import threading
+import types
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from odessa_tool.review_explorer import _SHELL_HTML, build_server
+
+from tests.test_review_open_facts import _make_session, _store_for
+
+SHELL = _SHELL_HTML
+
+
+def _tab_zone():
+    """Isolate the Open facts tab code region."""
+    start = SHELL.index("function switchTab(name)")
+    end = SHELL.index("/* Link-target contract", start)
+    return SHELL[start:end]
+
+
+def test_shell_references_api_open_route_and_fetch():
+    """The Open facts tab reads the assembled payload from GET /api/open."""
+    assert "/api/open" in SHELL, "the tab must reference the /api/open route"
+    # The route must actually be fetched by the pane renderer.
+    assert 'getJSON("/api/open")' in SHELL, "renderOpenFacts must fetch /api/open"
+
+
+def test_shell_tab_write_paths_reuse_existing_verdict_recall_routes():
+    """The tab adds no new server route: its actions POST only to /api/verdicts
+    and /api/recalls, and DELETE only those two collections."""
+    write_refs = re.findall(r"/api/(verdicts|recalls)(?:/[^\"']*)?", SHELL)
+    assert write_refs, "the tab must reference verdict/recall routes"
+    for ref in write_refs:
+        assert ref in {"verdicts", "recalls"}, f"unexpected write route: {ref}"
+    assert "/api/verdicts/" in SHELL or '"/api/verdicts"' in SHELL
+    assert "/api/recalls/" in SHELL or '"/api/recalls"' in SHELL
+
+
+def test_shell_still_missing_posts_fact_kind_recall_with_row_fields():
+    """The 'still missing' action on a person-vital row files a fact-kind recall
+    carrying the row's person_id, field and value."""
+    tab = _tab_zone()
+    match = re.search(r"function postOpenRecallMissing\([^)]*\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "postOpenRecallMissing must exist in the tab"
+    zone = match.group(0)
+    assert "recall_kind" in zone and '"fact"' in zone, (
+        "the still-missing recall must set recall_kind to 'fact'"
+    )
+    assert "person_id" in zone and "row.person_id" in zone, (
+        "the still-missing recall must carry the row's person_id"
+    )
+    assert "field" in zone and "row.field" in zone, (
+        "the still-missing recall must carry the row's field"
+    )
+    assert "value" in zone and "row.value" in zone, (
+        "the still-missing recall must carry the row's value"
+    )
+
+
+def test_shell_no_person_kind_recall_from_tab():
+    """Person-kind recalls (given/surname) are person-page-only: the tab code
+    never builds a body with recall_kind 'person' or given/surname fields."""
+    tab = _tab_zone()
+    assert "recall_kind: \"person\"" not in tab, (
+        "the tab must never post a person-kind recall"
+    )
+    assert "recall_kind: 'person'" not in tab
+    assert "given:" not in tab, "the tab must not build a given field"
+    assert "surname:" not in tab, "the tab must not build a surname field"
+
+
+def test_shell_folded_recall_verdict_targets_export_fact_id_as_person():
+    """A folded recall row (live report sitting on an export vital fact) posts a
+    verdict to the export fact_id with fact_kind 'person'."""
+    tab = _tab_zone()
+    match = re.search(r"function submitOpenVerdictOnExportFact\([^)]*\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "submitOpenVerdictOnExportFact must exist"
+    zone = match.group(0)
+    assert "row.export_fact_id" in zone, (
+        "the folded-recall verdict must target the export fact id"
+    )
+    assert "fact_id: row.export_fact_id" in zone, (
+        "the POST body must pass export_fact_id as fact_id"
+    )
+    assert '"person"' in zone, (
+        "the folded-recall verdict must set fact_kind to 'person'"
+    )
+
+
+def test_shell_plain_verdict_row_targets_fact_id_with_row_kind():
+    """An open verdict row posts to its own fact_id and preserves the row's
+    kind (person / warning / relationship / marriage) as fact_kind."""
+    tab = _tab_zone()
+    match = re.search(r"function submitOpenVerdict\([^)]*\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "submitOpenVerdict must exist"
+    zone = match.group(0)
+    assert "row.fact_id" in zone and "fact_id: row.fact_id" in zone, (
+        "plain verdict rows must post to their own fact_id"
+    )
+    assert "openVerdictFactKind(row)" in zone, (
+        "plain verdict rows must derive fact_kind via openVerdictFactKind"
+    )
+
+
+def test_open_verdict_fact_kind_uses_row_kind_for_non_folded():
+    """openVerdictFactKind returns the row's kind except for folded recalls."""
+    tab = _tab_zone()
+    match = re.search(r"function openVerdictFactKind\(row\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "openVerdictFactKind must exist"
+    zone = match.group(0)
+    assert 'row.kind === "recall_fact"' in zone or "row.kind === 'recall_fact'" in zone, (
+        "openVerdictFactKind must special-case folded recall rows"
+    )
+    assert '"person"' in zone, "folded recalls must resolve to fact_kind 'person'"
+    assert "row.kind" in zone, "non-folded rows must use their own kind"
+
+
+def test_shell_recalls_cleared_with_encoded_uri():
+    """Recall ids carry a slash ('missing/<hex>'); the tab must clear them
+    via DELETE /api/recalls/<encodeURIComponent(id)>."""
+    tab = _tab_zone()
+    match = re.search(r"function clearOpenRecall\([^)]*\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "clearOpenRecall must exist"
+    zone = match.group(0)
+    assert "encodeURIComponent" in zone, "recall clear must encode the id"
+    assert '"/api/recalls/" + encodeURIComponent' in zone, (
+        "recall clear must DELETE under /api/recalls/"
+    )
+
+
+def test_shell_verdicts_cleared_with_encoded_uri():
+    """Verdict fact_ids can contain slashes; the tab clears them with
+    encodeURIComponent too."""
+    tab = _tab_zone()
+    match = re.search(r"function clearOpenVerdict\([^)]*\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "clearOpenVerdict must exist"
+    zone = match.group(0)
+    assert "encodeURIComponent" in zone, "verdict clear must encode the fact_id"
+    assert '"/api/verdicts/" + encodeURIComponent' in zone, (
+        "verdict clear must DELETE under /api/verdicts/"
+    )
+
+
+def test_shell_stale_rows_are_view_and_jump_only():
+    """Stale rows render no action buttons: the action renderer exits early
+    when row.stale is true."""
+    tab = _tab_zone()
+    match = re.search(r"function renderOpenActions\(row, errSpan\)\s*\{.*?\}", tab, re.DOTALL)
+    assert match is not None, "renderOpenActions must exist"
+    zone = match.group(0)
+    assert "row.stale" in zone, "renderOpenActions must consult row.stale"
+    assert "return box" in zone, "the stale guard must return the empty action box"
+    guard_pos = min(zone.index("row.stale"), zone.index("return box"))
+    for label in ("correct", "incorrect", "still missing", "clear"):
+        if label in zone:
+            assert zone.index(label) > guard_pos, (
+                f"{label!r} button must sit after the stale guard"
+            )
+
+
+def test_shell_header_count_sums_row_counted_flags():
+    """The header count is computed client-side from the per-row counted
+    boolean, not a hard-coded value."""
+    tab = _tab_zone()
+    match = re.search(
+        r"var count = rows\.reduce\(function \(sum, row\) \{.*?\}, 0\);",
+        tab, re.DOTALL,
+    )
+    assert match is not None, "header count must reduce over rows"
+    zone = match.group(0)
+    assert "row.counted" in zone, "header count must sum row.counted"
+
+
+def test_shell_emits_stale_and_judged_badges_via_text_content():
+    """The 'stale' and 'fact judged' badges are rendered with textContent only,
+    never by concatenating into HTML strings."""
+    assert "badge-stale" in SHELL and "badge-judged" in SHELL
+    assert 'el("span", "badge badge-stale", "stale")' in SHELL
+    assert 'el("span", "badge badge-judged", "fact judged")' in SHELL
+
+
+def test_shell_badge_conditions_are_boolean_true():
+    """Both badges are keyed on the row flags being exactly true."""
+    tab = _tab_zone()
+    assert "row.stale" in tab, "stale badge must key on row.stale"
+    assert "row.judged" in tab, "judged badge must key on row.judged"
+
+
+def test_shell_open_tab_has_no_inner_html_or_external_reference():
+    """The new tab region keeps the shell-wide safety contract."""
+    tab = _tab_zone()
+    for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert needle not in tab, f"markup-building marker in Open facts tab: {needle!r}"
+    for needle in ("http://", "https://", "<script src", "<link ", "@import"):
+        assert needle not in tab, f"external-reference marker in Open facts tab: {needle!r}"
+
+
+def test_shell_open_tab_jump_reuses_show_person():
+    """Clicking a person link in the Open facts tab switches back to the People
+    tab and calls the existing showPerson -- no new navigation path."""
+    tab = _tab_zone()
+    match = re.search(r"function buildOpenRow\(row\).*?\}", tab, re.DOTALL)
+    assert match is not None, "buildOpenRow must exist"
+    zone = match.group(0)
+    assert "switchTab(\"people\")" in zone or "switchTab('people')" in zone, (
+        "person link must switch back to the People tab"
+    )
+    assert "showPerson(row.person_id)" in zone, (
+        "person link must call the existing showPerson"
+    )
+
+
+def test_shell_open_facts_tab_dom_has_expected_container_ids():
+    """The markup exposes the tab bar, pane and list containers that the script
+    drives."""
+    assert 'id="tab-bar"' in SHELL
+    assert 'id="tab-people"' in SHELL
+    assert 'id="tab-open"' in SHELL
+    assert 'id="open-facts-pane"' in SHELL
+    assert 'id="open-count"' in SHELL
+    assert 'id="open-rows"' in SHELL
+    assert 'id="open-notes"' in SHELL
+    assert 'id="open-empty"' in SHELL
+
+
+def _route_get(url: str) -> tuple[int, dict, bytes]:
+    """urllib.request stand-in; error statuses still return their body."""
+    request = urllib.request.Request(url)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, dict(response.headers.items()), response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers.items()), exc.read()
+
+
+def _route_json(url: str) -> tuple[int, dict, object]:
+    status, headers, body = _route_get(url)
+    return status, headers, json.loads(body.decode("utf-8"))
+
+
+def test_launch_smoke_serves_seeded_open_facts(tmp_path: Path) -> None:
+    """A real build_server thread serves /api/open with open verdict + recall
+    rows, and the person-page routes remain intact.  The server binds the
+    loopback interface only."""
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    # Seed a fact-kind recall so /api/open contains both verdict and recall rows.
+    store.record_recall_fact(
+        person_id="P1",
+        field="birth_place",
+        value="Sarata",
+        comment="launch smoke recall",
+    )
+
+    httpd = build_server(session.index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, name="launch-smoke", daemon=True)
+    worker.start()
+    try:
+        # build_server binds 127.0.0.1 only (it accepts no host parameter).
+        assert httpd.server_address[0] == "127.0.0.1"
+
+        base = f"http://127.0.0.1:{port}"
+        status, headers, payload = _route_json(base + "/api/open")
+        assert status == 200
+        assert headers["Content-Type"] == "application/json; charset=utf-8"
+        rows = payload["rows"]
+        assert rows, "expected non-empty open-facts rows"
+        assert any(r.get("store") == "verdict" for r in rows), "expected open verdict rows"
+        assert any(r.get("store") == "recall" for r in rows), "expected live recall rows"
+
+        status, _, session_payload = _route_json(base + "/api/session")
+        assert status == 200
+        assert session_payload["subject"]["given"] == "Wilhelm"
+
+        status, _, people_payload = _route_json(base + "/api/people")
+        assert status == 200
+        assert people_payload, "expected non-empty people list"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)

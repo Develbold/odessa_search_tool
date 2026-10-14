@@ -131,6 +131,20 @@ Endpoints:
                                 exactly like verdict fact_ids (the handler
                                 splits path segments before unquoting);
                                 answers ``{"fact_id": ..., "verdict": null}``
+- ``GET /api/open``             the assembled open-facts payload used by
+                                the Open facts tab: still-unadjudicated
+                                export facts and live recall reports joined
+                                to person ids, with kind labels, fact ids,
+                                recorded-at, comments, staleness badges,
+                                the fold rule (one fact, one row), judged
+                                badges for correct/incorrect, and per-row
+                                counted flags the tab's client-side header
+                                count sums.  The payload is computed read-only
+                                from the existing review index and the
+                                verdict/recall sidecar; no new schema or store
+                                is introduced (the route handler itself is
+                                added in S02 T02; the builder and row semantics
+                                live here so S02 reads them from source).
 
 Unknown ids and unknown routes answer 404 with an honest JSON error
 body; every response carries ``application/json; charset=utf-8``,
@@ -624,6 +638,344 @@ class ReviewSession:
         except OSError as exc:
             return 500, f"cannot read the graph file {name}: {exc}", b""
 
+    # -- open-facts payload (M013 S01) --------------------------------
+
+    def open_facts_payload(self) -> dict:
+        """Assemble the open-facts payload for the Open facts tab.
+
+        Inputs are exactly what this session already reads: the index's
+        fact entries (person facts/warnings, relationships, marriage
+        facts) plus ``VerdictStore.resolved()`` and ``VerdictStore.recalls()``.
+        The sidecar is read through the store's public API only; the
+        only extra read is ``VerdictStore.load()`` to find the latest
+        record (including cleared tombstones) for provenance.  The result
+        is ``{"rows": [...], "notes": [...]}``.
+
+        Row semantics:
+
+        - Open verdict rows: every index fact whose fact_id is not in the
+          resolved view.  A live correct/incorrect record disposes the
+          plain row; a cleared-latest record returns the fact to the open
+          set and the row carries the tombstone's recorded_at/comment.
+          counted=true, stale=false, judged=false.
+        - Folded recall rows: a live fact-kind recall folds onto the export
+          fact ``{person_id}/{field}`` when the export carries it.  The newest
+          live recall wins (recorded_at descending, fact_id ascending);
+          the chosen recall becomes the fact's one row.  judged=true when
+          the export fact has a correct/incorrect verdict.  counted=true.
+          The underlying open verdict row, if any, is suppressed.
+        - Standalone recall rows: live recall reports that did not fold
+          (person-kind recalls, or fact-kind recalls whose export fact is
+          absent).  counted=true.  stale=true when the recall's person_id
+          is a non-empty id that the export no longer lists;
+          unanchored person-kind recalls (person_id == "") are never stale.
+        - Stale verdict rows: resolved records whose fact_id is not among
+          the export's fact ids.  counted=false.  Cleared-latest records on
+          dropped fact ids emit nothing.
+        - Degrade note: when the sidecar has unparsable lines, a single
+          ``malformed_sidecar_lines`` note is appended; a missing sidecar
+          is a fresh export and produces no note.
+        """
+        if self.verdicts is None:
+            resolved: dict[str, dict] = {}
+            recalls: dict[str, dict] = {}
+            latest: dict[str, dict] = {}
+            malformed = 0
+        else:
+            resolved = self.verdicts.resolved()
+            recalls = self.verdicts.recalls()
+            latest = self.verdicts.load()
+            malformed = self.verdicts.malformed_lines()
+
+        fact_map = _index_fact_map(self)
+        folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
+            self, recalls, fact_map, resolved
+        )
+        open_rows = _open_verdict_rows(self, fact_map, resolved, latest, folded_export_ids)
+        standalone_rows = _standalone_recall_rows(self, recalls, folded_recall_ids)
+        stale_rows = _stale_verdict_rows(self, resolved, fact_map)
+
+        rows = _order_open_facts_rows(open_rows + folded_rows + standalone_rows + stale_rows)
+        notes: list[dict] = []
+        if malformed:
+            notes.append({
+                "code": "malformed_sidecar_lines",
+                "message": (
+                    f"{malformed} unparsable sidecar lines skipped; "
+                    "their records are missing from this view."
+                ),
+            })
+        return {"rows": rows, "notes": notes}
+
+
+# ----------------------------------------------------------------------
+# Open-facts payload helpers (M013 S01)
+# ----------------------------------------------------------------------
+
+
+def _index_fact_map(session: ReviewSession) -> dict[str, dict]:
+    """Map every export fact_id to its index entry plus join metadata.
+
+    The returned dict values carry ``kind`` (person/warning/relationship/
+    marriage), the original index ``entry``, a primary ``person_id`` for
+    grouping/join, and the corresponding display name.  Relationship and
+    marriage entries also carry the secondary person id/name.
+    """
+    mapping: dict[str, dict] = {}
+    for person in session.people:
+        person_id = person["id"]
+        person_name = session._person_name(person)
+        for fact in (person.get("facts") or []):
+            fid = fact.get("fact_id")
+            if not fid:
+                continue
+            mapping[fid] = {
+                "kind": "person",
+                "entry": fact,
+                "person_id": person_id,
+                "person_name": person_name,
+            }
+        for warning in (person.get("warnings") or []):
+            fid = warning.get("fact_id")
+            if not fid:
+                continue
+            mapping[fid] = {
+                "kind": "warning",
+                "entry": warning,
+                "person_id": person_id,
+                "person_name": person_name,
+            }
+    for rel in session.relationships:
+        fid = rel.get("fact_id")
+        if not fid:
+            continue
+        mapping[fid] = {
+            "kind": "relationship",
+            "entry": rel,
+            "person_id": rel["person_a"],
+            "person_name": rel.get("person_a_name"),
+            "person_b_id": rel["person_b"],
+            "person_b_name": rel.get("person_b_name"),
+        }
+    for marriage in session.marriages:
+        a_id = marriage["person_a"]
+        b_id = marriage["person_b"]
+        a_name = marriage.get("person_a_name")
+        b_name = marriage.get("person_b_name")
+        for fact in (marriage.get("facts") or []):
+            fid = fact.get("fact_id")
+            if not fid:
+                continue
+            mapping[fid] = {
+                "kind": "marriage",
+                "entry": fact,
+                "person_id": a_id,
+                "person_name": a_name,
+                "person_b_id": b_id,
+                "person_b_name": b_name,
+            }
+    return mapping
+
+
+def _open_verdict_rows(
+    session: ReviewSession,
+    fact_map: dict[str, dict],
+    resolved: dict[str, dict],
+    latest: dict[str, dict],
+    folded_export_ids: set[str],
+) -> list[dict]:
+    """Plain open-verdict rows: one per index fact not in resolved() and
+    not represented by a folded recall row."""
+    rows: list[dict] = []
+    for fid, info in fact_map.items():
+        if fid in resolved or fid in folded_export_ids:
+            continue
+        entry = info["entry"]
+        row = dict(entry)
+        row.update({
+            "kind": info["kind"],
+            "store": "verdict",
+            "fact_id": fid,
+            "export_fact_id": fid,
+            "recall_id": None,
+            "person_id": info["person_id"],
+            "person_name": info.get("person_name"),
+            "stale": False,
+            "counted": True,
+            "judged": False,
+        })
+        if info["kind"] == "relationship":
+            row.setdefault("person_a", info["person_id"])
+            row.setdefault("person_a_name", info.get("person_name"))
+            row.setdefault("person_b", info.get("person_b_id"))
+            row.setdefault("person_b_name", info.get("person_b_name"))
+        elif info["kind"] == "marriage":
+            row.setdefault("person_a", info["person_id"])
+            row.setdefault("person_a_name", info.get("person_name"))
+            row.setdefault("person_b", info.get("person_b_id"))
+            row.setdefault("person_b_name", info.get("person_b_name"))
+        rec = latest.get(fid)
+        if rec is not None:
+            row["recorded_at"] = rec.get("recorded_at")
+            row["comment"] = rec.get("comment")
+        else:
+            row["recorded_at"] = None
+            row["comment"] = None
+        rows.append(row)
+    return rows
+
+
+def _folded_recall_rows(
+    session: ReviewSession,
+    recalls: dict[str, dict],
+    fact_map: dict[str, dict],
+    resolved: dict[str, dict],
+) -> tuple[set[str], set[str], list[dict]]:
+    """Fold live fact-kind recalls onto export facts they name.
+
+    Returns ``(folded_export_ids, folded_recall_ids, rows)``.  When several
+    live recalls target the same ``{person_id}/{field}`` export fact, the
+    newest recorded_at wins; ties break by fact_id ascending.
+    """
+    candidates: dict[str, list[dict]] = {}
+    for rec in recalls.values():
+        if rec.get("fact_kind") != "recall_fact":
+            continue
+        person_id = rec.get("person_id")
+        field = rec.get("field")
+        export_fid = f"{person_id}/{field}"
+        if export_fid not in fact_map:
+            continue
+        candidates.setdefault(export_fid, []).append(rec)
+
+    folded_export_ids: set[str] = set()
+    folded_recall_ids: set[str] = set()
+    rows: list[dict] = []
+    for export_fid, recs in candidates.items():
+        chosen = _pick_newest_recall(recs)
+        rid = chosen["fact_id"]
+        folded_export_ids.add(export_fid)
+        folded_recall_ids.add(rid)
+        person = session.people_by_id.get(chosen["person_id"])
+        person_name = session._person_name(person) if person else None
+        row = dict(chosen)
+        row.update({
+            "kind": "recall_fact",
+            "store": "recall",
+            "fact_id": rid,
+            "export_fact_id": export_fid,
+            "recall_id": rid,
+            "person_id": chosen["person_id"],
+            "person_name": person_name,
+            "judged": export_fid in resolved,
+            "stale": False,
+            "counted": True,
+        })
+        rows.append(row)
+    return folded_export_ids, folded_recall_ids, rows
+
+
+def _pick_newest_recall(recs: list[dict]) -> dict:
+    """Newest recorded_at wins; ties break by fact_id ascending."""
+    best = recs[0]
+    best_date = best.get("recorded_at") or ""
+    best_id = best.get("fact_id") or ""
+    for rec in recs[1:]:
+        date = rec.get("recorded_at") or ""
+        fid = rec.get("fact_id") or ""
+        if date > best_date or (date == best_date and fid < best_id):
+            best = rec
+            best_date = date
+            best_id = fid
+    return best
+
+
+def _standalone_recall_rows(
+    session: ReviewSession,
+    recalls: dict[str, dict],
+    folded_recall_ids: set[str],
+) -> list[dict]:
+    """Live recall reports that did not fold onto an export fact."""
+    rows: list[dict] = []
+    for rec in recalls.values():
+        if rec["fact_id"] in folded_recall_ids:
+            continue
+        person_id = rec.get("person_id") or ""
+        person = session.people_by_id.get(person_id)
+        person_name = session._person_name(person) if person else None
+        stale = bool(person_id and person_id not in session.people_by_id)
+        row = dict(rec)
+        row.update({
+            "kind": rec["fact_kind"],
+            "store": "recall",
+            "fact_id": rec["fact_id"],
+            "export_fact_id": None,
+            "recall_id": rec["fact_id"],
+            "person_id": person_id,
+            "person_name": person_name,
+            "judged": False,
+            "stale": stale,
+            "counted": True,
+        })
+        rows.append(row)
+    return rows
+
+
+def _stale_verdict_rows(
+    session: ReviewSession,
+    resolved: dict[str, dict],
+    fact_map: dict[str, dict],
+) -> list[dict]:
+    """Resolved verdict records whose fact_id the current export no longer
+    carries.  Cleared-latest records never reach ``resolved()``, so they
+    emit nothing here."""
+    rows: list[dict] = []
+    for fid, rec in resolved.items():
+        if fid in fact_map:
+            continue
+        person_id = rec.get("person_id") or ""
+        person = session.people_by_id.get(person_id)
+        person_name = session._person_name(person) if person else None
+        rows.append({
+            "kind": rec.get("fact_kind", ""),
+            "store": "verdict",
+            "fact_id": fid,
+            "export_fact_id": None,
+            "recall_id": None,
+            "person_id": person_id,
+            "person_name": person_name,
+            "recorded_at": rec.get("recorded_at"),
+            "comment": rec.get("comment"),
+            "stale": True,
+            "counted": False,
+            "judged": False,
+        })
+    return rows
+
+
+def _order_open_facts_rows(rows: list[dict]) -> list[dict]:
+    """Group rows by primary person, alphabetical by name/id; within a
+    group newest recorded_at first, with null dates last.  The ordering
+    is a presentation convenience; the client-side header count is a
+    simple sum of ``counted`` flags."""
+    from collections import defaultdict
+
+    grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for row in rows:
+        pid = row.get("person_id") or ""
+        name = (row.get("person_name") or "").lower()
+        grouped[(name, pid)].append(row)
+
+    ordered: list[dict] = []
+    for key in sorted(grouped):
+        group = grouped[key]
+        dated = [r for r in group if r.get("recorded_at")]
+        undated = [r for r in group if not r.get("recorded_at")]
+        dated.sort(key=lambda r: (r.get("recorded_at"), r.get("fact_id")), reverse=True)
+        ordered.extend(dated)
+        ordered.extend(undated)
+    return ordered
+
 
 class ReviewRequestHandler(BaseHTTPRequestHandler):
     """JSON API over the ReviewSession attached to the server as
@@ -777,11 +1129,15 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if segments == ["", "api", "recalls"]:
             self._send_json(self.session.verdicts.recalls())
             return
+        if segments == ["", "api", "open"]:
+            self._send_json(self.session.open_facts_payload())
+            return
         self._send_json_error(
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
-            "/api/documents/<name>, /api/graphs/<name>, /api/verdicts, /api/recalls",
+            "/api/documents/<name>, /api/graphs/<name>, /api/verdicts, /api/recalls, "
+            "/api/open",
         )
 
     # -- responses ------------------------------------------------------
@@ -1249,6 +1605,29 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .recall-text { margin-right: 0.4rem; }
 .recall-list { margin: 0.2rem 0; }
 .family-graph { max-width: 100%; height: auto; display: block; border: 1px solid #c8c0af; margin: 0.4rem 0; }
+/* Open facts tab (M013 S02): workbench pane, person-grouped rows. */
+#tab-bar { flex: 0 0 auto; padding: 0.4rem 1rem 0; background: #f4f1ea; border-bottom: 1px solid #d8d2c4; }
+.tab-btn { font: inherit; font-size: 0.9rem; padding: 0.35rem 0.8rem; border: 1px solid #b9b29f; border-bottom: none; border-radius: 4px 4px 0 0; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
+.tab-btn:hover { background: #f0ece0; }
+.tab-btn.active { background: #fff; font-weight: bold; }
+#open-facts-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
+#open-facts-pane.active { display: flex; }
+#layout.hidden { display: none; }
+.open-header { margin-bottom: 0.6rem; }
+.open-note { background: #fff3cd; border: 1px solid #e6c88e; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.6rem; color: #5a4a20; }
+.open-group { margin: 0.8rem 0 0.4rem; font-weight: bold; color: #4a4a3a; }
+.open-row { background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.4rem; }
+.open-row-header { display: block; margin-bottom: 0.3rem; }
+.open-row-header > * { display: inline-block; margin-right: 0.5rem; vertical-align: baseline; }
+.open-kind { font-size: 0.78rem; text-transform: uppercase; color: #6b6353; }
+.open-fact-id { font-family: ui-monospace, monospace; font-size: 0.72rem; color: #6b6353; }
+.badge { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; border-radius: 3px; margin-left: 0.3rem; }
+.badge-stale { background: #f4e8d4; color: #7a5c2e; }
+.badge-judged { background: #e7eede; color: #1a4a1a; }
+.open-actions { display: block; margin-top: 0.3rem; }
+.open-actions > * { display: inline-block; margin-right: 0.4rem; vertical-align: middle; }
+.open-comment { font: inherit; font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 160px; }
+.open-hint { color: #77705f; font-style: italic; }
 </style>
 </head>
 <body>
@@ -1256,6 +1635,10 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <h1>Odessa review explorer</h1>
 <p id="session-line" class="hint">loading the review session…</p>
 </header>
+<div id="tab-bar">
+<button type="button" id="tab-people" class="tab-btn active">People</button>
+<button type="button" id="tab-open" class="tab-btn">Open facts</button>
+</div>
 <div id="layout">
 <nav id="people-pane">
 <label for="search">filter people by name</label>
@@ -1267,6 +1650,12 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <section id="person-view"><p class="hint">choose a person on the left; every derived fact appears next to the exact response text it was derived from.</p></section>
 <section id="document-view" class="doc-view" hidden></section>
 </main>
+</div>
+<div id="open-facts-pane">
+<div class="open-header"><strong id="open-count">0 open facts</strong><span class="hint"> — unadjudicated verdict rows and live recall reports</span></div>
+<div id="open-notes"></div>
+<div id="open-rows"></div>
+<p id="open-empty" class="open-hint" hidden>no open facts</p>
 </div>
 <script>
 "use strict";
@@ -2081,6 +2470,252 @@ function renderSessionError(payload) {
   line.appendChild(el("span", "missing", payload && payload.error
     ? payload.error : "the review session could not be fetched"));
 }
+
+/* Open facts tab (M013 S02): a single workbench list of every
+   still-unadjudicated export fact and live recall report. The pane only
+   reads /api/open and drives the existing /api/verdicts and /api/recalls
+   write routes; the person page surfaces stay unchanged. */
+
+function switchTab(name) {
+  var peopleBtn = document.getElementById("tab-people");
+  var openBtn = document.getElementById("tab-open");
+  var layout = document.getElementById("layout");
+  var pane = document.getElementById("open-facts-pane");
+  if (name === "open") {
+    peopleBtn.classList.remove("active");
+    openBtn.classList.add("active");
+    layout.classList.add("hidden");
+    pane.classList.add("active");
+    renderOpenFacts();
+  } else {
+    openBtn.classList.remove("active");
+    peopleBtn.classList.add("active");
+    pane.classList.remove("active");
+    layout.classList.remove("hidden");
+  }
+}
+
+function renderOpenFacts() {
+  var rowsEl = document.getElementById("open-rows");
+  var notesEl = document.getElementById("open-notes");
+  var countEl = document.getElementById("open-count");
+  var emptyEl = document.getElementById("open-empty");
+  rowsEl.textContent = "";
+  notesEl.textContent = "";
+  getJSON("/api/open").then(function (result) {
+    if (result.status !== 200) {
+      rowsEl.appendChild(el("p", "missing", "could not load open facts"));
+      return;
+    }
+    var payload = result.payload || {};
+    var rows = payload.rows || [];
+    var notes = payload.notes || [];
+    var count = rows.reduce(function (sum, row) { return sum + (row.counted ? 1 : 0); }, 0);
+    countEl.textContent = count + " open fact" + (count === 1 ? "" : "s");
+    notes.forEach(function (note) {
+      var box = el("div", "open-note", "");
+      box.appendChild(el("strong", null, note.code || "note"));
+      box.appendChild(document.createTextNode(": " + (note.message || "")));
+      notesEl.appendChild(box);
+    });
+    if (!rows.length) {
+      emptyEl.hidden = false;
+      return;
+    }
+    emptyEl.hidden = true;
+    var currentKey = null;
+    rows.forEach(function (row) {
+      var key = (row.person_id || "") + "|" + (row.person_name || "");
+      if (key !== currentKey) {
+        currentKey = key;
+        var headingText = row.person_name
+          ? row.person_name + " (" + row.person_id + ")"
+          : (row.person_id || "unanchored");
+        rowsEl.appendChild(el("div", "open-group", headingText));
+      }
+      rowsEl.appendChild(buildOpenRow(row));
+    });
+  }).catch(function () {
+    rowsEl.appendChild(el("p", "missing", "could not load open facts"));
+  });
+}
+
+function buildOpenRow(row) {
+  var box = el("div", "open-row");
+  var header = el("div", "open-row-header");
+  var name = row.person_name || row.person_id || "unanchored";
+  if (row.person_id) {
+    header.appendChild(actionButton(name, function () {
+      switchTab("people");
+      showPerson(row.person_id);
+    }, "person-link"));
+  } else {
+    header.appendChild(el("span", null, name));
+  }
+  header.appendChild(el("span", "open-kind", row.kind || ""));
+  header.appendChild(el("span", "open-fact-id", row.fact_id || ""));
+  if (row.recall_id && row.recall_id !== row.fact_id) {
+    header.appendChild(el("span", "open-fact-id", "recall: " + row.recall_id));
+  }
+  if (row.stale) { header.appendChild(el("span", "badge badge-stale", "stale")); }
+  if (row.judged) { header.appendChild(el("span", "badge badge-judged", "fact judged")); }
+  box.appendChild(header);
+  if (row.field || row.value !== undefined) {
+    var line = el("div", "open-fact-id", "");
+    if (row.field) { line.appendChild(document.createTextNode(row.field)); }
+    if (row.field && row.value !== undefined) { line.appendChild(document.createTextNode(" = ")); }
+    if (row.value !== undefined) { line.appendChild(document.createTextNode(String(row.value))); }
+    if (line.textContent) { box.appendChild(line); }
+  }
+  if (row.recorded_at) { box.appendChild(el("div", "open-fact-id", row.recorded_at)); }
+  if (row.comment) { box.appendChild(el("div", "verdict-comment-text", row.comment)); }
+  var errSpan = el("span", "verdict-err", "");
+  box.appendChild(renderOpenActions(row, errSpan));
+  return box;
+}
+
+function renderOpenActions(row, errSpan) {
+  var box = el("div", "open-actions");
+  if (row.stale) { return box; }
+  if (row.store === "verdict") {
+    var commentInput = document.createElement("input");
+    commentInput.type = "text";
+    commentInput.className = "open-comment";
+    commentInput.placeholder = "comment";
+    box.appendChild(commentInput);
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("correct", function () {
+      submitOpenVerdict(row, "correct", commentInput.value, errSpan);
+    }, "verdict-btn v-correct"));
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("incorrect", function () {
+      submitOpenVerdict(row, "incorrect", commentInput.value, errSpan);
+    }, "verdict-btn v-incorrect"));
+    if (row.kind === "person" && row.field) {
+      var missingComment = document.createElement("input");
+      missingComment.type = "text";
+      missingComment.className = "open-comment";
+      missingComment.placeholder = "comment";
+      box.appendChild(document.createTextNode(" "));
+      box.appendChild(missingComment);
+      box.appendChild(actionButton("still missing", function () {
+        postOpenRecallMissing(row, missingComment.value, errSpan);
+      }, "verdict-btn v-clear"));
+    }
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("clear", function () {
+      clearOpenVerdict(row, errSpan);
+    }, "verdict-btn v-clear"));
+  } else if (row.kind === "recall_fact" && row.export_fact_id) {
+    var foldedComment = document.createElement("input");
+    foldedComment.type = "text";
+    foldedComment.className = "open-comment";
+    foldedComment.placeholder = "comment";
+    box.appendChild(foldedComment);
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("correct", function () {
+      submitOpenVerdictOnExportFact(row, "correct", foldedComment.value, errSpan);
+    }, "verdict-btn v-correct"));
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("incorrect", function () {
+      submitOpenVerdictOnExportFact(row, "incorrect", foldedComment.value, errSpan);
+    }, "verdict-btn v-incorrect"));
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("clear", function () {
+      clearOpenRecall(row, errSpan);
+    }, "verdict-btn v-clear"));
+  } else if (row.store === "recall") {
+    box.appendChild(actionButton("clear", function () {
+      clearOpenRecall(row, errSpan);
+    }, "verdict-btn v-clear"));
+  }
+  box.appendChild(errSpan);
+  return box;
+}
+
+function openVerdictFactKind(row) {
+  return (row.kind === "recall_fact") ? "person" : (row.kind || "person");
+}
+
+function submitOpenVerdict(row, verdict, comment, errSpan) {
+  var body = JSON.stringify({
+    fact_id: row.fact_id,
+    verdict: verdict,
+    comment: comment || "",
+    person_id: row.person_id || "",
+    fact_kind: openVerdictFactKind(row)
+  });
+  postJSON("/api/verdicts", body, errSpan, function () { renderOpenFacts(); });
+}
+
+function submitOpenVerdictOnExportFact(row, verdict, comment, errSpan) {
+  var body = JSON.stringify({
+    fact_id: row.export_fact_id,
+    verdict: verdict,
+    comment: comment || "",
+    person_id: row.person_id || "",
+    fact_kind: "person"
+  });
+  postJSON("/api/verdicts", body, errSpan, function () { renderOpenFacts(); });
+}
+
+function postOpenRecallMissing(row, comment, errSpan) {
+  var body = JSON.stringify({
+    recall_kind: "fact",
+    person_id: row.person_id || "",
+    field: row.field || "",
+    value: row.value !== undefined ? String(row.value) : "",
+    comment: comment || ""
+  });
+  postJSON("/api/recalls", body, errSpan, function () { renderOpenFacts(); });
+}
+
+function clearOpenVerdict(row, errSpan) {
+  deleteJSON("/api/verdicts/" + encodeURIComponent(row.fact_id), errSpan, function () { renderOpenFacts(); });
+}
+
+function clearOpenRecall(row, errSpan) {
+  deleteJSON("/api/recalls/" + encodeURIComponent(row.recall_id), errSpan, function () { renderOpenFacts(); });
+}
+
+function postJSON(url, body, errSpan, onOk) {
+  fetch(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: body
+  }).then(function (resp) {
+    return resp.json().then(function (payload) { return { status: resp.status, payload: payload }; });
+  }).then(function (result) {
+    if (result.status === 200) {
+      errSpan.textContent = "";
+      onOk();
+    } else {
+      errSpan.textContent = (result.payload && result.payload.error)
+        ? result.payload.error : "write failed (status " + result.status + ")";
+    }
+  }).catch(function () {
+    errSpan.textContent = "write failed: network error";
+  });
+}
+
+function deleteJSON(url, errSpan, onOk) {
+  fetch(url, { method: "DELETE" }).then(function (resp) {
+    return resp.json().then(function (payload) { return { status: resp.status, payload: payload }; });
+  }).then(function (result) {
+    if (result.status === 200) {
+      errSpan.textContent = "";
+      onOk();
+    } else {
+      errSpan.textContent = (result.payload && result.payload.error)
+        ? result.payload.error : "clear failed (status " + result.status + ")";
+    }
+  }).catch(function () {
+    errSpan.textContent = "clear failed: network error";
+  });
+}
+
+document.getElementById("tab-people").addEventListener("click", function () { switchTab("people"); });
+document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
 
 /* Link-target contract (M008 T05), restated here: every node of an
    inlined family graph hyperlinks to the shell's person-selection URL --

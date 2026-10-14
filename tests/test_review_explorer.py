@@ -756,7 +756,7 @@ def test_shell_references_only_implemented_api_routes():
     for literal in literals:
         assert literal.startswith(
             ("/api/session", "/api/people", "/api/documents/", "/api/verdicts", "/api/recalls",
-             "/api/graphs/")
+             "/api/graphs/", "/api/open")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
     # three recall routes (S04: POST, DELETE and the boot GET).
