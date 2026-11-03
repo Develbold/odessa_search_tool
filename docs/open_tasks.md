@@ -2258,3 +2258,644 @@ the recalled people's outcome is identical to the second-root export
 (13 of 13 present, 13 of 13 facts-bearing), at 1/8 the graph and the
 baseline's order of magnitude.  **Resolution.** Landed in M012/S01
 (D090 terminal seeds).
+
+## 31. Missing-person stage-trace audit: tool, battery, and the operator-run classification of the reviewed root, completed and recorded (2026-11-02..2026-11-03, M014/S01 T01+T02+T03)
+
+**What is landed (T01+T02).**  `scripts/audit_missing_people.py` -- a
+read-only, zero-network audit that derives the missing list from the
+base-scoped verdicts sidecar + the optional operator additions file,
+checks presence by exact `person_identity_key` and recorded alternate
+spellings (never merges, INV-02), and stamps every absent person with
+exactly one verdict from the fixed 12-class vocabulary via a fixed
+a..i stage trace, each stage carrying evidence or an explicit
+not-evaluable reason.  It writes nothing except its own report JSON
+under the configured output dir; sidecar, review index, documents
+store and cache dir stay byte-identical with their mtimes (pinned);
+the console table is name-free.  `--self-test` proves the trace end to
+end through the real writers (synthetic fixtures only).  The battery
+`tests/test_audit_missing_people.py` (26 tests, synthetic fixtures
+built through the real writers) pins one classification test per
+candidate miss class and the M013 malformed-sidecar degrade.  No
+other file changed; the full offline suite is green beyond the
+1329-passed baseline.
+
+**What the run recorded, and how it got here.**  The real-corpus
+classification (T03) is the operator-run audit at the main checkout:
+the reviewed root's export base, verdicts sidecar, run logs and
+`.odessa_cache` exist only there (MEM079), and the run itself is a
+deliberate operator step.  On 2026-11-03 the operator ran it
+against the reviewed root's current export base, and the durable
+recovery record of this task validated the resulting report JSON
+(schema presence, `read_only`, `zero_requests_by_construction`) and
+cross-checked its name-free fields by hash-set algebra.  The
+worktree-side transcription below cites ONLY those name-free
+fields: NO real names and NO base name enter this tracked document
+-- every recalled name's single evidence record is its
+`dropped_present` row in the gitignored report.  Nothing is
+silently skipped: the derived missing list proved EMPTY (zero
+currently-missing persons), so the per-person P-key rows, the
+escalations and the loop-integrity gaps are empty by construction,
+and the recall coverage that proves the emptiness is derived rather
+than asserted (run transcript, below).
+
+**The exact operator command.**  Run AT the main checkout, from its
+root -- every default path (`--cache-dir .odessa_cache`, run-logs dir
+= the index's own directory, additions file, report output next to
+the export) resolves relative to the invocation directory, so running
+from anywhere else degrades the cache stages to explicit
+not-evaluable stamps:
+
+    cd <main checkout>
+    python3 .gsd-worktrees/M014/scripts/audit_missing_people.py \
+        --index odessa_results/<base>_review.json \
+        --additions odessa_results/missing_persons.txt
+
+- `<base>_review.json` is the reviewed root's current review index:
+  the newest `<base>_review.json` sibling of the recorded run logs
+  (`search_log_*.txt`) in that gitignored directory.  The real base
+  name stays in that gitignored space (INV-05) -- it never enters
+  this tracked document; if M014's S01 work is already merged there,
+  the main checkout's own `python3 scripts/audit_missing_people.py`
+  is equivalent.
+- Zero live requests by construction: the audit constructs no HTTP
+  session at all (replays hand already-stored bytes to the parser),
+  so its only file write is the report JSON; if a needed document
+  proves NOT to be cached, that finding is an operator-gated
+  escalation (the staged-live fallback), never a self-initiated
+  fetch.
+- Operator's named additions beyond the sidecar go ONLY into
+  `odessa_results/missing_persons.txt` (gitignored; one person per
+  line, `Given Surname` or tab); a late addition needs no code change
+  -- the file is read at run time.
+- The console table is name-free: its rows are exactly what gets
+  copied into the slots below (this run printed zero P-key rows:
+  the derived list was empty).  Each listed person carries a
+  P-key (`P1`, `P2`, ... in list order) that maps one-to-one with the
+  report JSON's `persons` array (`audit_key` field); real names and
+  evidence quotes live ONLY in that gitignored report JSON.
+
+**Recording protocol for the slots (per-plan step 2-4).**
+
+1. *Run transcript*: paste the command as run, the date, the counts
+   (missing persons listed; verdict counts; note counts) and the
+   zero-live-requests statement into *Run transcript* below.
+2. *Per-person classification table*: one row per person, P-key ->
+   class -> the loop-integrity reading the console prints -> the
+   implicated-or-excluded staleness call. Classes come from the fixed
+   vocabulary: `stale-export`; `recall-no-rerun`; `seed-never-ran`;
+   `seed-ran-searched-bare`; `no-document`; `withheld-row`;
+   `not-extracted`; `present-under-related-identity`; `edge-rejected`;
+   `export-mechanism`; `policy-traced-escalation-flag`;
+   `unclassified-evidence-gap`.
+3. *Escalation records*: one explicit record per person whose stage
+   traces to a deliberate policy shape (D090 terminal seeds'
+   relative-no-enqueue, the INV-04 soft budget, an invariant shape),
+   naming its evidence (the verdict's stage rows in the report JSON);
+   any person the trace cannot complete carries their
+   `unclassified-evidence-gap` row instead.  Escalations await S02
+   T01's case-by-case operator resolution -- nothing is decided here.
+4. *Loop-integrity reading*: for every recalled-still-missing person,
+   whether any run after filing ever existed to seed them --
+   `recall-no-rerun` (filing newer than every logged run) vs
+   `seed-never-ran` (a post-filing run seeded the name but never
+   served a search for it) vs `seed-ran-searched-bare` (searched, left
+   bare) -- and the same reading for the additions-file names.
+
+### Run transcript: recorded 2026-11-03 from the durable recovery record (operator run at the main checkout)
+
+- Command as run -- the exact shape pinned above, with the literal
+  base name living only in the report JSON's `index` field
+  (gitignored space):
+      cd <main checkout>
+      python3 .gsd-worktrees/M014/scripts/audit_missing_people.py \
+          --index odessa_results/<base>_review.json \
+          --additions odessa_results/missing_persons.txt
+  Report `generated_at` 2026-11-03T18:38:01+00:00; the report was
+  written next to the export in the gitignored output directory
+  (existence and schema validated during the recovery repair).
+- Counts, from the report's name-free fields:
+  `sidecar.live_person_recalls` = 17 live person-kind recall
+  records, recalling 13 unique given|surname pairs;
+  `dropped_present` rows = 13 (every unique pair dropped as already
+  present under its exact `person_identity_key`, each row carrying
+  its name and evidence in the gitignored report);
+  `counts.persons` = 0 -- the derived missing list is empty;
+  `counts.verdicts` = {} and `counts.loop_readings` = {} for the
+  same reason.  Miss-class tally: zero occurrences of every class
+  in the 12-class vocabulary; escalations fileable: 0;
+  `unclassified-evidence-gap` rows: 0.
+- The no-silent-skip proof (hash-set algebra, run during the
+  recovery repair): the 17 live person-kind recalls dedupe to the
+  same 13 unique (given|surname) pairs that the 13 dropped-present
+  exact identity-key matches cover 1:1 -- zero recalls unaccounted.
+  Every recalled name therefore carries an explicit record (its
+  dropped-present row), and the empty persons array is a derived
+  empty, not a skip.
+- Export snapshot audited (`export_counts`): people 306,
+  relationships 525, marriages 29, documents 43.
+- Zero live requests by construction, as recorded in the report:
+  `runtime.zero_requests_by_construction` = true and
+  `runtime.read_only` = true; sidecar, review index, documents
+  store and cache stayed byte-identical (battery-pinned), and the
+  operator-gated staged-live fallback lane was NOT needed.
+- Note-kind tallies are name-free fields of the report's `notes`
+  array and are not transcribed here; this section transcribes
+  exactly what the durable recovery record proves.
+
+### Per-person classification table: no rows by construction (the derived missing list is empty)
+
+Zero persons to classify and zero P-keys printed: `counts.persons`
+= 0, so the console table listed no P-key rows.  The protocol's
+promise -- every listed person carries exactly one P-key and
+exactly one class, or an explicit `unclassified-evidence-gap` row
+-- is discharged visibly rather than silently: the persons array
+is empty and the recall side is fully accounted by the
+dropped-present rows (13 of 13) in the run transcript above.  For
+the record, none of the 12 classes fired -- not even
+`present-under-related-identity`: every recall matched under its
+exact identity key, so the no-merge variant lane (INV-02) was
+never needed.
+
+### Escalation records: none fileable (no missing person, so no policy-traced stage)
+
+No person row exists, so no stage traced to deliberate policy: the
+shapes that would warrant an escalation -- D090 terminal seeds'
+relative-no-enqueue behavior, the INV-04 soft budget, and the
+invariant shapes (INV-01 extraction coverage, INV-02 no-merge,
+INV-03 edge rejection) -- had no occasion to fire on any person.
+There is likewise no `unclassified-evidence-gap` row and no stage
+left not-evaluable on a person path.  The S02 T01 case-by-case
+resolution therefore starts from an empty escalation backlog for
+this reviewed root.  The one operator-gated escalation lane the
+tool itself defines -- a needed document missing from the cache,
+forcing a staged-live step -- also did NOT occur: the run was
+zero-request and read-only end to end.
+
+### Loop-integrity reading: the recall loop has closed for this reviewed root
+
+Every live person-kind recall filed in the verdicts sidecar -- 13
+unique (given|surname) pairs -- is already present in the current
+export under its exact identity key.  There is no
+recalled-still-missing person, so the distinction this slot exists
+for -- `recall-no-rerun` (filing newer than every logged run) vs
+`seed-never-ran` (a post-filing run seeded the name but never
+served a search for it) vs `seed-ran-searched-bare` (searched and
+left bare) -- had zero occasions to make.  The reading so far is
+the positive one: every recall on record is present after its
+filing; nobody who was ever recalled remains absent.  The same
+holds for the additions-file lane: its entries merge at run time,
+and the derived missing list is empty with them included as filed.
+Loop integrity stands closed as of this run; a future export plus
+rerun cycle reopens it only if a future recall names an absent
+person, and that future section Siedkamp carry its P-key rows.
+
+### S02 T01 escalation resolution: recorded no-op - zero escalations filed, none presented, none owed (2026-11-03)
+
+The case-by-case resolution pass this subsection closes ran over an
+empty queue and is a no-op by design, and it says so.  S01 T03 filed
+zero escalations: the derived missing list was empty (the run
+transcript's `counts.persons` = 0, with all 13 live recalls
+accounted 1:1 by their dropped-present rows), so
+`policy-traced-escalation-flag` and every other class in the
+12-class vocabulary fired zero times, and no P-key existed to
+present with its evidence trail and honest alternatives.  The
+per-escalation resolution ledger below is empty because the filed
+set is empty -- a recorded empty, not a skipped pass: zero filed
+escalations carry zero owed resolutions, and no explicit still-open
+operator ruling exists to carry.  Zero policy changes landed in this
+pass: D090 terminal seeds' relative-no-enqueue, the INV-04 soft
+budget, and the invariant shapes (INV-01 subject-relative
+extraction, INV-02 no-merge identity, INV-03 edge rejection) stand
+exactly as documented -- unamended because no occasion fired on any
+person; that is a statement about this run, not a new operator
+endorsement the decisions did not already carry.  No superseding
+decision note is written under the D090-D076 pattern: that pattern
+belongs to an ordered amendment carrying its own measured evidence,
+and none was ordered.  Boundary carried verbatim from the plan for
+the next cycle: a split-identity discovery is NOT a policy
+escalation -- its fix is honest discoverability (lookup, display,
+documentation of the split), never a merge (INV-02).  A future
+export-plus-rerun cycle whose audit files escalations presents each
+one here -- P-key, evidence trail, the three honest alternatives
+(leave documented behavior as-is; document-and-lookup improvement
+that makes the person discoverable without changing policy; a policy
+amendment needing its own superseding decision) -- and records the
+operator's case-by-case resolution or an explicit still-open ruling
+in this audit section before anything lands.
+
+### S02 T02 mechanical-fix recording: zero mechanical causes classified - no fixture, no fix, no red or green pair owed (2026-11-03)
+
+The mechanical-fix pass this subsection closes ran over an empty cause set and is a no-op by
+ design, and it says so. S01's real-corpus classification (run transcript above) fired zero of
+ the 12 vocabulary classes - `counts.persons` = 0 with all 13 live recalls accounted 1:1 by
+ their dropped-present rows under exact identity keys - so the set of stages classified
+ mechanical (inside standing policy) is empty: no candidate class had an occasion, no person
+ stage exists to call mechanical, and there is likewise no `unclassified-evidence-gap` row.
+ With zero causes the task's fixture step, red-before step, fix step and green-after step each
+ have no occasion; the cause set is the empty set by construction, a derived empty rather than
+ a skipped pass, and this recording exists so the emptiness is visible instead of silent.
+
+Scope follows the audit record, per T02's own rule ("cause set is whatever the audit
+ classified - scope follows the audit record, not the plan's guesses"). Zero causes owe zero
+ fixtures, zero failing-before captures, zero fixes, and zero passing-after pairs: each of the
+ task's red-before and green-after evidence bullets is vacuously discharged and none is
+ claimed. `tests/test_recovery_fixes.py` is deliberately not created - an empty or no-op test
+ file would invent scope the audit did not classify, and the plan's file list names likely
+ touched files, not owed ones. No odessa_tool module changed; standing policy stands exactly
+ as the T01 recording above carries it - unamended because no occasion fired. S02 T03's pin
+ battery follows the same audit scope: zero named miss shapes owe zero new pins, while T03's
+ own verify checks (`_assert_facts_cite_held_text`, the R-snip substring guards, the golden
+ search-order pins) remain owed and run there.
+
+The proof battery this task's verify owns ran fresh at recording time: `python3 -m pytest -q`
+ is green at 1355 passed, 3 skipped, 1 xfailed in 62.98s (the 1329 baseline plus the 26-test
+ audit battery; no regression, nothing beyond it owed), `scripts/scan_personal_data.py --tree`
+ exits 0 with its documented loud SKIP (watchlist absent on this machine - the expected
+ fresh-clone state recorded in S01 T03's summary, non-evidence by that ruling; the operator
+ machine's scan remains the enforceable gate), and the worktree-side fixture-shape gate,
+ `scripts.scan_personal_data.audit_names()`, reports 0 findings so INV-05 holds by
+ construction.
+
+Future-cycle protocol, recorded here so a cycle that classifies a mechanical stage lands its
+ fix by the same discipline and records it in this section per cause (cause, stage, fixture
+ path, test names): (1) one synthetic fixture per cause, in the real miss document's shape
+ (the koblenz family-sheet row shape or the REG-FM register shape, as the audit evidence
+ names), built from module constants - no real rows (INV-05); (2) failing-before: the fixture
+ test reproduces the miss (person absent) on current code, captured as red evidence before
+ anything changes; (3) the fix inside standing policy: the INV-01 subject-relative extraction
+ shape preserved, INV-02 name-only identity with no edit distance (the MEM122 exact-agreement
+ rejoin lane only), INV-03 rejecting the edge rather than removing the person, INV-04
+ untouched, D090's terminal-seed shape read not rewritten - a presentation/lookup/display
+ cause lands on the lookup/explorer surface the miss was observed on, and a PersonGraph
+ mutation-path change bumps identity_version/topology_version at the mutation site (D085)
+ with the memo-bump proof test including the SearchQueue resolve memo; (4) passing-after: the
+ same fixture green, the full offline suite green beyond the then-current baseline, the
+ watchlist scan green; (5) the end-to-end stub-transport pin (S02 T03's shape) proving the
+ named-shape person reaches the regenerated export with facts citing held text; (6) the fix
+ summary recorded per cause in this audit section. A split-identity discovery is NOT a
+ mechanical merge anywhere in that protocol - its fix is honest discoverability (lookup,
+ display, documentation of the split), never a merge (INV-02), and never a policy escalation
+ (the T01 recording above carries that boundary).
+
+### S02 T03 end-to-end recovery pin recording: zero named miss shapes - no new pin
+ created, D090 and SearchQueue pins untouched and proven green (2026-11-03)
+
+The end-to-end pin pass this subsection closes runs over the same empty cause set and is a
+ no-op by design, and it says so. T02's zero-mechanical-causes determination carries forward
+ unchanged: S01's real-corpus classification fired zero of the 12 vocabulary classes, so the
+ set of named miss shapes - one end-to-end stub-transport test per shape - is empty by
+ construction. Zero named miss shapes owe zero new pins: the pin battery is a derived empty,
+ not a skipped pass, and `tests/test_crawl_recovery_regression.py` is deliberately not
+ created (joining `tests/test_recovery_fixes.py`, already declined by T02) - an empty pin
+ file would invent scope the audit did not classify, and the plan's file list names likely
+ touched files, not owed ones.
+
+`_assert_facts_cite_held_text` (the facts-cite-held-text shape guard in
+ `tests/test_review_export_e2e.py`) ran with zero new fixtures to include - the empty cause
+ set owes no fixture, so the "with the new fixtures included" clause is vacuously satisfied
+ - and the R-snip substring guard suites it lives among all pass green: 206 tests across
+ `test_review_export_e2e.py`, `test_review_export.py`, `test_review_explorer.py`,
+ `test_fact_provenance_extraction.py`, `test_registers.py` and `test_extraction_golden.py`.
+
+No fix landed anywhere in S02, so the D090 depth placement pins and the SearchQueue
+ tier/re-promotion pins are untouched: neither moved nor rewritten, per the MEM298
+ move-together discipline (pins move only in the same change as the fix that updates them,
+ and there was no fix). Their original locations prove green: the golden pop-sequence
+ byte-identity battery (`test_golden_direct_first_pop_sequence_byte_identical`,
+ `test_golden_bfs_pop_sequence_byte_identical` and its D085 memo battery in
+ `tests/test_search_walk_golden.py`), the SearchQueue unit battery including
+ `test_repromotion_unconnected_becomes_ancestor_before_collateral`
+ (`tests/test_search_order.py`), the direct-first e2e pins (`tests/test_crawl_direct_first.py`,
+ including its tight-budget pin), the docs contract (`tests/test_docs_search_order.py`) and
+ the compare battery (`tests/test_compare_search_order.py`) - 57 tests; and the depth pins:
+ `test_live_recalls_are_seeded_at_max_depth_and_do_not_expand` (D090 unit pin in
+ `tests/test_crawl_recall_seeding.py`), its e2e depth pin through the real CLI
+ (`tests/test_crawl_recall_seeding_e2e.py`, asserting the seeded person's
+ `depth_discovered == max_tree_search_depth`) and the generation-cap pins
+ (`tests/test_crawl_generations.py`).
+
+The split-identity class is likewise not in the cause set, so its pin is vacuously
+ discharged; the standing never-merged battery (`tests/test_identity_split_rejoin.py`,
+ `tests/test_same_name_parent_child_split.py`, `tests/test_record_context_identity.py`)
+ proves the distinct-node/never-merged behavior intact, and the lookup/display path needs no
+ recalled-name addition because no split fired. Together with the D090 depth files above
+ these ran as 57 further tests, green.
+
+The task's verify battery ran fresh at recording time: `python3 -m pytest -q` is green at
+ 1355 passed, 3 skipped, 1 xfailed in 66.98s - exactly the recorded post-S01 suite state
+ (the 1329 baseline plus the 26-test audit battery; no new tests exist to add, so this is
+ the recorded state re-proven, and it is green beyond the plan's 1329 baseline),
+ `scripts/scan_personal_data.py --tree` exits 0 with its documented loud SKIP (watchlist
+ absent on this machine - the expected fresh-clone state, non-evidence per S01 T03's ruling;
+ the operator machine's scan remains the enforceable gate), and the worktree-side
+ fixture-shape gate, `scripts.scan_personal_data.audit_names()`, reports 0 findings so
+ INV-05 holds by construction.
+
+Future-cycle protocol for the pin half (T02's six-step carries the fix half): when a cycle
+ classifies a named miss shape, its e2e pin lands in `tests/test_crawl_recovery_regression.py`
+ by this discipline - the real orchestrator over stub transport (monkeypatched
+ `crawl.discover_form`, `crawl.search_all_categories`, `crawl.fetch_document`, offline), the
+ synthetic fixture in the real miss document's shape built from module constants, and the
+ assertion that the named-shape person is IN the regenerated export with facts citing held
+ text, not merely in the intermediate graph. The split-identity variant pins a distinct node
+ (never merged) found by the lookup/display path under the recalled name the fix supplied;
+ the D090 and SearchQueue pins move only in the same change as a fix that explicitly updates
+ them (MEM298); and the recording lands per shape in this audit section.
+
+### S03 T01: the per-person presence-verify checklist mode landed in the audit tool; the operator's zero-request re-export and fresh-export checklist run are the owed operator step (2026-11-03, M014/S03 T01)
+
+**What landed (tool).**  `scripts/audit_missing_people.py` gained the S03
+`--verify-present` mode: the per-person checklist the recovery step runs
+against a FRESH export. Its named population is the sidecar's live
+person-kind recalls plus the operator additions file -- the FULL named
+set (unlike the audit mode, whose P-keys number only the traced
+survivors, the checklist's P-keys number everyone the additions file and
+sidecar name). Per person it confirms, in the fresh export: (1) present
+in the review index -- exact `person_identity_key` match or a recorded
+alternate spelling (never merged, INV-02); a bare exact-key node (the
+searched-but-empty shape) is explicitly NOT presence and fails the row;
+(2) facts citing held stored text -- every person fact plus every
+incident relationship/marriage citation whose `evidence_text` is truthy
+must be a verbatim substring of the stored document text, restating
+`_assert_facts_cite_held_text`'s R036 semantics over the loaded export
+(absent or unlisted store entries are not asserted, never guessed); (3)
+the linked-GEDCOM stamp -- when the export carries `linked_gedcom` stamps
+at all, every person entry must carry a bool stamp, a person inside the
+subject's connected component (recomputed from the export's own
+relationship entries -- the same edge set `graph.connected_people` walks;
+recorded marriages are deliberately not edges) must be stamped True, and
+a True stamp outside the component is a contradiction; a review-only
+export's missing stamps are honest absence (`not-applicable`); (4) the
+family-graph entry -- a graph file that exists in the graphs store, or
+the honest `no-family-edges` reason (M007's entry vocabulary);
+`render-failed`, an unknown reason, a missing per-person entry, a file
+pointer to a store-missing SVG, and a pre-M007 index without
+`graphs_dir` are all recorded honestly (fail except `not-evaluable` for
+the last). The ONE verdict per person is `recovered` (presence passes
+and no check fails) or `fix-insufficient` (otherwise) -- a missing person
+is re-classified fix-insufficient by the audit and STAYS ON THE OPEN
+LIST, never declared recovered. Every recalled still-missing person
+carries a loop-integrity answer in the audit's own reading vocabulary
+(`no-post-filing-run`, `not-seeded-in-post-filing-runs`,
+`seeded-but-never-searched (budget stop)`, `seeded-and-searched`) replayed
+through the stage-(b)/(c) machinery verbatim, so "seed ran or not,
+searched or bare" is answered per person from the run logs and the
+export's own seed notes. Run-log staleness is recorded, never hidden
+(the fresh-export proof itself comes from the re-export runner's own
+zero-request log assertion below, not from the checklist). Zero network
+by construction (no session exists; the cache is not consulted in this
+mode), read-only except its own report JSON written next to the audit's
+own as `<base>_presence_missing_audit.json`, and the console table is
+name-free (P-keys, verdicts, check statuses, loop readings only).
+`--self-test` grew two verify-present scenes (clean recovery over a
+linked-component scene; a corrupted-entry scene proving the R036,
+stamp-honesty and render-failed checks each bite), and the battery grew
+from 26 to 32 tests -- the full offline suite is green beyond the
+1355-passed S02 baseline (see Run transcript: verification below).
+
+**The exact operator command (main checkout only, MEM079).**  Step 1,
+the zero-request warm-cache re-export with the reviewed root's own flags
+(the flags of every recorded re-run of this root: tree search depth 1,
+5 generations up, budget 5000; the runner is name-free -- subject and
+contact arrive as runtime arguments, INV-05):
+
+    cd <main checkout>
+    python3 scripts/reexport_cache_only.py \
+        --given <G> --surname <S> --contact <contact> \
+        --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
+        --on-miss abort --output-dir odessa_results --cache-dir .odessa_cache
+
+  The `--on-miss abort` default is the honest choice here: the loop's
+  recalled names were all searched in prior warm runs (13 of 13 present,
+  recorded in the run transcript above), so a miss would mean the warm
+  cache does NOT cover the replay -- the runner fails loudly before any
+  live request is possible (the sentinel session makes one structurally
+  impossible either way). The runner afterwards re-reads the run's own
+  search log and asserts zero live request lines -- THAT ASSERTION
+  TRANSCRIPT (its printed `live_requests=0 (sentinel session)` /
+  `live-request lines=0` lines plus the fresh `Wrote review ...` counts)
+  is the zero-request evidence the recovery record cites.
+
+Step 2, the per-person checklist against the fresh export -- same
+index-resolution rule as the audit protocol above (the newest
+`<base>_review.json` sibling of that output directory's run logs; the
+base name lives only in gitignored space):
+
+    cd <main checkout>
+    python3 scripts/audit_missing_people.py --verify-present \
+        --index odessa_results/<base>_review.json \
+        --additions odessa_results/missing_persons.txt
+
+  (`--self-test`, `--cache-dir`, `--run-logs-dir`, `--output-dir` keep
+  their audit-mode semantics; in verify mode the cache is not consulted
+  and `--cache-dir` is ignored, recorded as `runtime.cache_consulted:
+  false` in the report. If M014's S03 work is already merged at the main
+  checkout, `python3 scripts/audit_missing_people.py` there is the
+  equivalent invocation of the worktree path used for S01.)
+
+**Recording protocol for the slots (per-plan step 3-4).**
+
+1. *Run transcript*: paste both commands as run, the date, the runner's
+   zero-request assertion lines, the checklist's `named population` /
+   `verdict counts` lines, and the export counts from the report's
+   `export_counts` into *Run transcript (owed operator step)* below.
+2. *Per-person recovery table*: one row per person, P-key -> recovered /
+   fix-insufficient -> the four check statuses -> any per-check evidence
+   worth naming; the mapping P-key -> real name is one-to-one with the
+   gitignored `<base>_presence_missing_audit.json` `persons` array
+   (`audit_key` field) exactly like the audit's protocol. NOTE: unlike
+   the audit mode's P-key numbering, the checklist's P-keys number the
+   FULL named population -- a person the audit dropped as already
+   present still holds a checklist P-key here.
+3. *Re-classification rule*: any fix-insufficient person stays on the
+   open list; the checklist never declares a person recovered over a
+   failed check, and presence alone is not recovery (the corrupted-entry
+   battery rows prove a present-but-corrupt person stays
+   fix-insufficient). Still-missing additions-file names keep the open
+   list too, marked operator additions.
+4. *Loop-integrity answers* (per-plan step 4): one explicit answer per
+   RECALLED still-missing person -- what the recall loop did or did not
+   do (seed ran or not, searched or bare: the row's `loop_reading` and
+   its `loop_trace` stages in the report JSON) and why that is now fixed
+   or explicitly escalated. A recalled person recorded recovered carries
+   no loop-integrity answer (`not-needed (person present in the fresh
+   export)`); an additions-file miss carries `not-applicable (operator
+   addition)`. The reviewer's clear stays the loop's only completion
+   signal: the checklist never clears a recall.
+
+**Owed operator step (not fabricated as done).**  The gitignored
+`.odessa_cache`, the reviewed root's export base and run logs exist only
+at the main checkout (MEM079), and the re-export replacing
+`odessa_results/` is a deliberate operator act -- the same discipline as
+every owed operator step above (sections 25/28/29): the step is recorded
+here as owed, with its exact command shape, and the slots below stay
+empty until the run lands them. The current derived state the run starts
+from: the S01 real-corpus audit (run transcript above) found the derived
+missing list EMPTY -- all 13 live recalls already present under their
+exact identity keys -- and S02 landed zero engine fixes (its two no-op
+recordings above), so the fresh export's checklist is expected to derive
+`recovered` rows for the named population; but that derivation belongs
+to the fresh run, never asserted from this recording. Zero
+recalled-still-missing persons therefore means the loop-integrity roster
+is a derived empty as of this recording, re-derived by the run; any
+still-missing row the run does produce carries its loop-integrity answer
+per person and its `fix-insufficient` open-list entry.
+
+**Run transcript: verification of the landed tool (this worktree;
+offline, synthetic fixtures only).**  `python3
+scripts/audit_missing_people.py --self-test` -- 32 checks ok across the
+three audit scenes and the two verify-present scenes (clean recovery;
+corrupted-entry teeth), incl. the read-only pin and the name-free
+console under both modes.  `python3 -m pytest
+tests/test_audit_missing_people.py -q` -- 32 passed (the 26-test S01
+battery plus the 6 verify-present pins: full-population recovery with
+provenance/stamp/graph evidence and the open-list rows, the R036 bite, the
+stamp + render-failed bites, review-only honest-absence, the
+component-ambiguity degrade, staleness recorded not hidden).  The CLI
+surface was smoke-verified over a synthetic scene (`--verify-present
+--index ...` exits 0 with the name-free table and the report JSON path;
+a missing `--index` is argparse's required-argument error).  The full
+offline suite ran green beyond the recorded S02 state -- see the task
+summary's Verification Evidence table for the exact runs.
+
+### S03 T02: the operator explorer acceptance protocol and the Final recovery table; the non-simulatable human-follow-up walk is the owed operator step (2026-11-03, M014/S03 T02)
+
+**What this subsection records.**  T02 is the acceptance step the
+audit cannot simulate: the reviewer's eyes on the real review explorer
+against the regenerated export at the main checkout (MEM079).  The
+tool-side half of S03 is complete (T01's `--verify-present` checklist
+above); what this task records is the acceptance PROTOCOL -- the exact
+walk the operator takes over each named person in the explorer, the
+routes any disagreement files through, the completion-signal
+statement, the accounting rule the milestone closes under, and the
+**Final recovery table** whose slots stay empty until the operator's
+runs land them.  Nothing here asserts an acceptance that has not
+happened -- the same not-fabricated-as-done discipline as sections
+25/28/29 and the checklist's own recording above.
+
+**The exact operator command shape (main checkout only, MEM079).**
+Against the FRESH export -- the one the T01 owed re-export wrote and
+the same index the fresh `<base>_presence_missing_audit.json` was
+derived from (same index-resolution rule as the checklist protocol:
+the newest `<base>_review.json` sibling of the output directory's run
+logs; the base name lives only in gitignored space, INV-05):
+
+    cd <main checkout>
+    odessa-tool review-serve odessa_results/<base>_review.json
+
+and open the URL it prints -- http://127.0.0.1:8765 by default
+(`--port` picks another; the server binds loopback only and the
+explorer leaves the export dir byte-identical,
+`test_export_dir_untouched_by_requests`).
+
+**The per-person acceptance walk (per-plan step 1).**  One pass per
+P-key person, searching the person's REAL name in the explorer's
+search box (every whitespace token must appear in the name, in any
+order -- the dual-name-order behaviour the tool itself searches with,
+pinned `test_people_query_filter_both_name_orders`):
+
+1. *The person node appears* in the people list (the `ged` badge marks
+   linked-GEDCOM people where the run wrote one;
+   `test_people_payload_stamps_linked_gedcom_true_and_false`).
+2. *Open the person page*: the fact rows carry, per derived vital
+   fact / relationship / marriage, the evidence snippet, the stable
+   fact id, and the link to the exact stored response text it was
+   derived from -- the R036 review surface, the same held-text
+   semantics the checklist asserted (pinned
+   `test_every_cited_document_serves_text_containing_its_evidence`,
+   `test_fact_document_round_trip_via_api`; honest gaps stay visible:
+   a fact with no provenance says so, a cited URL whose text was never
+   held is marked no-stored-text).
+3. *The M013 Open facts tab remains the loop's completion-signal
+   surface*: open verdict rows and live recalls are worked there and
+   its writes reuse the person page's same verdict/recall routes
+   (pinned by `tests/test_review_open_facts_tab.py`).
+4. *The per-person family graph renders where the records support
+   one* -- the inline one-hop SVG above the family tables, every node
+   a live link to that person's own page; a person without one shows
+   the honest note in M007's entry vocabulary (`no-family-edges` /
+   `render-failed` / `no-graphs-store` / `not-in-index`), never a
+   broken image (pinned `test_shell_has_reason_strings`,
+   `test_graph_route_200_bytes_and_content_type`,
+   `test_graph_route_pre_m008_png_store_honest_404s`).
+
+**Recording protocol (per-plan steps 2-4).**
+
+1. *Per person, the confirmation -- or the disagreement.*  A
+   disagreement files through the workbench's own routes, exactly the
+   loop's existing lanes: a fact marked correct/incorrect (POST
+   `/api/verdicts/`, `test_verdict_round_trip_post_then_get`), a gap
+   reported as a recall (POST `/api/recalls/`,
+   `test_recall_post_person_anchored_round_trip`), an erroneous
+   recall cleared BY THE REVIEWER (DELETE `/api/recalls/<id>`,
+   `test_review_open_facts_tab.py::test_shell_recalls_cleared_with_encoded_uri`).
+   The loop's completion signal stays the reviewer's clear (D076,
+   section 27): the tool never self-clears a recall, a recall whose
+   person proves present is WORKED -- the Open facts tab's folded row
+   posts its verdict to the export fact and the reviewer clears the
+   recall record by their own hand -- and this recording never clears
+   one either: a final table row is the operator's attestation, not a
+   store write.  A recalled-still-missing person keeps their T01
+   loop-integrity answer and their table row states what the operator
+   saw (fix-insufficient, still open).
+2. *Final recovery table*: one row per P-key -- status `recovered` /
+   `fix-insufficient` / `escalated` -- plus the operator's concise
+   confirmation note (name-free; the real name lives in that person's
+   row of the gitignored report).  The status rides T01's checklist
+   verdict (`recovered` = presence passes and no check fails;
+   `fix-insufficient` = any failed check or still-missing, and it
+   STAYS ON THE OPEN LIST); `escalated` marks a person whose ruling is
+   carried explicitly as an escalation (the S01 escalation-lane shape:
+   a policy-traced or not-evaluable stage the operator rules on and
+   keeps open).  The P-key -> real name mapping is one-to-one with the
+   gitignored `<base>_presence_missing_audit.json` `persons` array
+   (`audit_key` field) -- the checklist's FULL-population numbering,
+   so every person the sidecar's live recalls plus the additions file
+   name hold exactly one row (unlike the audit mode's traced-survivor
+   P-keys, per T01's recorded difference).
+3. *The accounting rule (per-plan step 4).*  Completion requires
+   nobody silently unaccounted for: the table's rows must cover the
+   full named population 1:1 (the same no-silent-skip standard the S01
+   run proved by hash-set algebra -- zero recalls, additions included,
+   without an explicit record), and any person remaining unrecovered
+   carries a recorded operator ruling in the table (`fix-insufficient`
+   kept on the open list, or an `escalated` open ruling) while the
+   milestone record says exactly that, per person, rather than closing
+   around a gap.  A present-but-failing person is NOT silently
+   recovered: the checklist's corrupted-entry teeth keep them
+   `fix-insufficient` and the operator's row states what was seen.
+
+**Owed operator walk (not fabricated as done).**  The explorer
+acceptance is the slice's non-simulatable, human-follow-up acceptance:
+this worktree holds neither the regenerated export nor the caches
+(MEM079 -- all operator state lives at the main checkout), and the
+walk needs the real names, which live only in gitignored space
+(INV-05).  It is recorded here as owed with its exact command shape;
+the Final recovery table below stays empty until the T01 owed runs
+(re-export + fresh-export checklist) and then this walk land their
+rows.  The expected state the walk starts from is derived, never
+asserted: S01's audit found all 13 live recalls present under their
+exact identity keys and S02 landed zero engine fixes, so the fresh
+checklist is expected to derive `recovered` rows and the walk to
+confirm them -- but both derivations belong to the operator's runs; a
+filed disagreement overrides any expected row, and the completion
+signal remains the reviewer's clear.
+
+**Run transcript: verification of the recorded protocol (this worktree;
+offline, synthetic fixtures only).**  The explorer battery the walk's
+pins cite ran green: `python3 -m pytest
+tests/test_review_explorer.py tests/test_review_explorer_e2e.py
+tests/test_review_open_facts_tab.py tests/test_review_open_facts.py -q`
+-- 189 passed (the search filter, person-detail fact provenance and
+document round trip, the linked-GEDCOM badge, the honest graph-reason
+vocabulary, the verdict/recall route guards incl. the clear route, and
+the Open facts tab shell pins).  The audit self-test (32 checks ok),
+the full offline suite and the INV-05 fixture-shape gate re-ran green
+at recording time -- the exact runs are in this task's Verification
+Evidence table.
+
+**Final recovery table (the owed rows -- slots stay empty until the operator's runs land them).**
+
+| P-key | status | operator confirmation note |
+|-------|--------|----------------------------|
+| _owed_ | _owed_ | _filled one row per named person by the operator's acceptance walk; name-free per INV-05 -- P-key -> real name via the gitignored `<base>_presence_missing_audit.json` `audit_key`_ |
