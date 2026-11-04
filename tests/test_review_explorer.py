@@ -1501,7 +1501,8 @@ def test_shell_references_only_implemented_api_routes():
     for literal in literals:
         assert literal.startswith(
             ("/api/session", "/api/people", "/api/documents", "/api/verdicts", "/api/recalls",
-             "/api/graphs/", "/api/open", "/api/relationships", "/api/verdict-summary")
+             "/api/graphs/", "/api/open", "/api/relationships", "/api/verdict-summary",
+             "/api/timeline")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
     # three recall routes (S04: POST, DELETE and the boot GET).
@@ -3319,3 +3320,392 @@ def test_export_dir_untouched_by_verdict_summary_requests(server):
 
     after = _snapshot(srv.export_root)
     assert before == after, "summary requests must not touch any export file"
+
+
+# -- Discovery timeline payload (M020 S01 T01) ---------------------------
+
+def test_timeline_route_serves_people_id_order_depth_and_facts(server):
+    """GET /api/timeline returns every person in the index's own id order
+    (P1..P4, the search's discovery order) with depth_discovered and
+    per-fact verdict state, plus the relationship edges the graph draws.
+    With nothing adjudicated every verdict is null."""
+    status, headers, payload = _json(server.base + "/api/timeline")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert set(payload) == {"people", "relationships"}
+
+    people = payload["people"]
+    assert [p["id"] for p in people] == ["P1", "P2", "P3", "P4"]
+
+    p1 = people[0]
+    assert p1["name"] == "Wilhelm Gruneberg"
+    assert p1["depth_discovered"] == 0
+    assert p1["generation"] == 0
+    # Per-fact verdict state: every person fact carries its fact_id,
+    # field, value and a null verdict before adjudication.
+    fields = [f["field"] for f in p1["facts"]]
+    assert fields == ["birth_year", "birth_place"]
+    birth = next(f for f in p1["facts"] if f["field"] == "birth_year")
+    assert birth["fact_id"] == "P1/birth_year"
+    assert birth["value"] == "1891"
+    assert birth["verdict"] is None
+
+    # The unlinked person (P4) is honest: depth/generation absent, no facts.
+    p4 = people[3]
+    assert p4["id"] == "P4" and p4["name"] == "Elisabeth Brauer"
+    assert p4["facts"] == []
+
+    # Relationship edges carry type + both endpoints + the stable fact_id.
+    rel_types = sorted(r["type"] for r in payload["relationships"])
+    assert rel_types == ["parent-child", "spouse"]
+    parent_child = next(
+        r for r in payload["relationships"] if r["type"] == "parent-child"
+    )
+    assert parent_child["person_a"] == "P1" and parent_child["person_b"] == "P3"
+    assert parent_child["fact_id"] is not None
+
+
+def test_timeline_payload_preserves_index_order_exactly(tmp_path):
+    """The person order is the index's list order *exactly* -- never
+    re-sorted -- so a deliberately out-of-lexical-order index (P2 before
+    P1) is preserved, and a real sidecar verdict appears on its fact."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        # Deliberately not lexically sorted: P2 precedes P1.  The timeline
+        # must echo this exact order (a lexical sort would emit P1 first).
+        "people": [
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "depth_discovered": 1,
+             "facts": [{"field": "birth_year", "fact_id": "P2/birth_year",
+                        "value": "1901"}]},
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "depth_discovered": 0,
+             "facts": [{"field": "birth_year", "fact_id": "P1/birth_year",
+                        "value": "1900"}]},
+        ],
+        "relationships": [
+            {"type": "parent-child", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/parent-child/P1/P2/1",
+             "evidence": {}},
+        ],
+        "marriages": [],
+        "documents": [],
+        "documents_dir": "docs",
+    }
+    index_path = tmp_path / "timeline_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+
+    # A real sidecar verdict on P1's birth_year.
+    store = review_verdicts.VerdictStore.for_index(index_path)
+    store.record(fact_id="P1/birth_year", verdict="correct", comment="",
+                 person_id="P1", fact_kind="person")
+
+    session = ReviewSession.load(index_path)
+    payload = session.timeline_payload()
+
+    assert [p["id"] for p in payload["people"]] == ["P2", "P1"]
+    assert [p["depth_discovered"] for p in payload["people"]] == [1, 0]
+
+    p1 = next(p for p in payload["people"] if p["id"] == "P1")
+    assert p1["facts"][0]["verdict"] is not None
+    assert p1["facts"][0]["verdict"]["verdict"] == "correct"
+    # The unadjudicated sibling fact stays null.
+    p2 = next(p for p in payload["people"] if p["id"] == "P2")
+    assert p2["facts"][0]["verdict"] is None
+
+    assert [r["type"] for r in payload["relationships"]] == ["parent-child"]
+
+
+def test_timeline_route_read_only_no_write_verbs(server):
+    """GET /api/timeline is read-only: every write verb answers 405 with
+    the honest JSON body -- a timeline request can never write."""
+    port = server.port
+    for verb, body in (("POST", b"{}"), ("PUT", b""), ("PATCH", b"")):
+        status, _, payload = _raw_request(port, verb, "/api/timeline", body=body)
+        assert status == 405, f"{verb} /api/timeline"
+        assert "not allowed" in payload["error"]
+    status, _, payload = _raw_delete(port, "/api/timeline")
+    assert status == 405 and "not allowed" in payload["error"]
+
+
+def test_timeline_route_404_mentions_api_timeline(server):
+    """The trailing 404 route-list message mentions /api/timeline."""
+    status, _, payload = _json(server.base + "/api/nonexistent-route-timeline-xyz")
+    assert status == 404
+    assert "/api/timeline" in payload["error"]
+
+
+def test_export_dir_untouched_by_timeline_requests(server):
+    """A timeline read leaves the export directory byte-unchanged: the
+    payload is computed read-only from the index plus the sidecar, never
+    writing any export file."""
+    srv = server
+    before = _snapshot(srv.export_root)
+    assert before, "the export must hold files to protect"
+    _json(srv.base + "/api/timeline")
+    after = _snapshot(srv.export_root)
+    assert before == after, "timeline requests must not touch any export file"
+
+
+# -- Discovery timeline graph render pins (M020 S01 T02) -----------------
+
+
+def test_discovery_shell_has_tab_and_pane():
+    """The Discovery tab is a sixth top-level tab: a tab-bar button, a
+    dedicated pane, and a switchTab dispatch on the "discovery" name, the
+    same shape as the other five tabs."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="tab-discovery"' in shell
+    assert 'id="discovery-pane"' in shell
+    assert ">Discovery</button>" in shell
+    assert 'switchTab("discovery")' in shell
+    assert '#discovery-pane.active' in shell
+
+
+def test_discovery_shell_fetches_timeline_and_renders_nodes():
+    """The pane reads /api/timeline and renders every person as a node in
+    discovery order via the node builder; the payload is cached once."""
+    shell = review_explorer._SHELL_HTML
+    assert 'getJSON("/api/timeline")' in shell
+    assert "timelineCache" in shell
+    assert "renderDiscovery" in shell
+    assert "renderTimelineGraph" in shell
+    assert "buildTimelineNode" in shell
+
+
+def test_discovery_shell_depth_badge_per_node():
+    """Each node carries a depth_discovered badge rendered straight off the
+    person's depth_discovered field, with a dash fallback when absent."""
+    shell = review_explorer._SHELL_HTML
+    assert "timeline-depth" in shell
+    assert "person.depth_discovered" in shell
+    assert '"depth "' in shell
+
+
+def test_discovery_shell_edges_drawn_between_nodes():
+    """Relationship edges are drawn on a canvas behind the nodes: the edge
+    layer uses a 2d context and a quadratic curve joining each related
+    pair's two endpoints."""
+    shell = review_explorer._SHELL_HTML
+    assert "discovery-edges" in shell
+    assert 'getContext("2d")' in shell
+    assert "quadraticCurveTo" in shell
+    assert "rel.person_a" in shell
+    assert "rel.person_b" in shell
+
+
+def test_discovery_shell_inline_fact_expansion_and_verdicts():
+    """Each node expands inline to its facts; each fact carries its
+    correct/incorrect control wired to the existing /api/verdicts route via
+    the shared verdict machinery (fact kind "person")."""
+    shell = review_explorer._SHELL_HTML
+    assert "buildTimelineFact" in shell
+    assert "timelineFactVerdictControl" in shell
+    assert "fillVerdictCell" in shell  # shared correct/incorrect/clear controls
+    assert "fact.fact_id" in shell
+    assert 'fillVerdictCell(cell, fact.fact_id, person.id, "person")' in shell
+    # Clicking the node toggles the facts box in place (no re-fetch).
+    assert "factsBox.style.display" in shell
+
+
+def test_discovery_shell_person_node_aggregate_derived():
+    """The person-node aggregate is derived live from the single verdicts
+    map (never stored, never baked into the payload): correct/incorrect/open
+    counts over each fact's current verdict."""
+    shell = review_explorer._SHELL_HTML
+    assert "timelineAggregateFor" in shell
+    assert "timeline-aggregate" in shell
+    assert "verdicts[fact.fact_id]" in shell
+    assert '=== "correct"' in shell
+    assert '=== "incorrect"' in shell
+    assert "open" in shell
+    assert "renderTimelineAggregates" in shell
+
+
+def test_discovery_shell_aggregate_refreshes_after_verdict_write():
+    """A successful verdict write or clear re-derives the node aggregates
+    in place via the shared onVerdictChange hook, so a node's
+    correct/incorrect/open counts can never drift from its facts' verdicts."""
+    shell = review_explorer._SHELL_HTML
+    assert "onVerdictChange" in shell
+    assert "onVerdictChange = renderTimelineAggregates" in shell
+    # Both write paths (submitVerdict and clearVerdictAction) fire the hook.
+    assert "if (onVerdictChange) { onVerdictChange(); }" in shell
+    assert "renderTimelineAggregates" in shell
+
+
+def test_discovery_shell_degrades_honestly_on_missing_inputs():
+    """The negative surface degrades honestly rather than crashing: a
+    failed/non-200 fetch renders an error paragraph, a relationship naming
+    an unknown person is skipped, a fact without a fact_id renders a note,
+    and an absent depth_discovered renders a dash."""
+    shell = review_explorer._SHELL_HTML
+    assert "could not load the discovery timeline" in shell
+    assert "if (ia === undefined || ib === undefined) { return; }" in shell
+    assert '"no fact_id"' in shell
+    assert 'person.depth_discovered' in shell
+
+
+def test_discovery_shell_zoomable_canvas():
+    """The whole-corpus graph is a scrollable/zoomable canvas: a scrollable
+    container, an absolutely-positioned stage, and zoom controls that scale
+    the stage (nodes and edges together) via a CSS transform."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="discovery-canvas"' in shell
+    assert 'id="discovery-stage"' in shell
+    assert "discoveryZoom" in shell
+    assert 'scale("' in shell or "scale(" in shell
+    assert 'id="discovery-zoom-in"' in shell
+    assert 'id="discovery-zoom-out"' in shell
+
+
+# -- Discovery timeline offline battery + shell smoke (M020 S01 T03) -----
+
+
+def test_discovery_offline_battery_order_depth_verdict_state_no_stored_aggregate(tmp_path):
+    """The offline battery: a hand-built index whose people are deliberately
+    out of lexical order (P2 before P1) is echoed in exact index order; each
+    person carries its own depth_discovered and per-fact verdict state read
+    from the sidecar (correct/incorrect/null), and -- the core invariant --
+    no aggregate/count is baked into the payload: correct/incorrect/open are
+    derived client-side, never stored."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "depth_discovered": 1,
+             "facts": [
+                 {"field": "birth_year", "fact_id": "P2/birth_year",
+                  "value": "1901"},
+                 {"field": "birth_place", "fact_id": "P2/birth_place",
+                  "value": "Xtown"},
+             ]},
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "depth_discovered": 0,
+             "facts": [
+                 {"field": "birth_year", "fact_id": "P1/birth_year",
+                  "value": "1900"},
+             ]},
+        ],
+        "relationships": [
+            {"type": "parent-child", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/parent-child/P1/P2/1", "evidence": {}},
+        ],
+        "marriages": [],
+        "documents": [],
+        "documents_dir": "docs",
+    }
+    index_path = tmp_path / "timeline_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+
+    store = review_verdicts.VerdictStore.for_index(index_path)
+    store.record(fact_id="P1/birth_year", verdict="correct", comment="",
+                 person_id="P1", fact_kind="person")
+    store.record(fact_id="P2/birth_year", verdict="incorrect", comment="",
+                 person_id="P2", fact_kind="person")
+    # P2/birth_place is left un-adjudicated: stays open (null).
+
+    session = ReviewSession.load(index_path)
+    payload = session.timeline_payload()
+
+    # Discovery order (index id order) preserved exactly, with depth.
+    assert [p["id"] for p in payload["people"]] == ["P2", "P1"]
+    assert [p["depth_discovered"] for p in payload["people"]] == [1, 0]
+
+    # Per-fact verdict state matches the sidecar exactly.
+    by_id = {p["id"]: p for p in payload["people"]}
+    p1 = by_id["P1"]
+    p1_birth = next(f for f in p1["facts"] if f["field"] == "birth_year")
+    assert p1_birth["verdict"]["verdict"] == "correct"
+    p2 = by_id["P2"]
+    verdicts_by_field = {f["field"]: f["verdict"] for f in p2["facts"]}
+    assert verdicts_by_field["birth_year"]["verdict"] == "incorrect"
+    assert verdicts_by_field["birth_place"] is None
+
+    # The aggregate is derived, never stored: no person carries a
+    # correct/incorrect/open/aggregate key in the payload -- the aggregate
+    # exists only as a client-side reduction over the verdicts map.
+    for p in payload["people"]:
+        assert set(p) == {"id", "name", "generation", "depth_discovered", "facts"}, p
+        assert "aggregate" not in p
+
+
+def test_discovery_offline_battery_aggregate_derived_from_verdicts_not_stored():
+    """The person-node aggregate is derived, never stored: timelineAggregateFor
+    counts correct/incorrect/open over the single shared verdicts map
+    (verdicts[fact.fact_id]) for each of the person's facts, and never reads
+    a stored aggregate field on the person nor a verdict baked into the
+    payload -- so it can never drift from its facts' verdicts."""
+    shell = review_explorer._SHELL_HTML
+    start = shell.index("function timelineAggregateFor")
+    end = shell.index("function renderTimelineAggregates", start)
+    zone = shell[start:end]
+
+    # Derived from the shared verdicts map keyed by fact_id.
+    assert "verdicts[fact.fact_id]" in zone
+    assert "(person.facts || [])" in zone
+    assert '=== "correct"' in zone and "correct += 1" in zone
+    assert '=== "incorrect"' in zone and "incorrect += 1" in zone
+    assert "open += 1" in zone
+    # Never reads a stored aggregate or a payload-baked per-fact verdict.
+    assert "person.aggregate" not in zone
+    assert "person.correct" not in zone
+    assert "person.incorrect" not in zone
+    assert "fact.verdict" not in zone
+    assert "fact.aggregate" not in zone
+
+    # renderTimelineAggregates writes the derived counts into each node's
+    # aggregate badge (textContent), never storing them anywhere.
+    assert "function renderTimelineAggregates" in shell
+    assert "timeline-aggregate" in shell
+    assert "timelineAggregateFor(person)" in shell
+
+
+def test_discovery_offline_battery_marks_through_existing_route_and_refreshes_aggregate():
+    """Inline fact expansion marks facts correct/incorrect through the
+    *existing* /api/verdicts route (no new timeline-write endpoint), and
+    every successful write or clear re-derives the node aggregate in place
+    via the onVerdictChange hook -- a write updates the aggregate, never a
+    re-fetch of the timeline payload."""
+    shell = review_explorer._SHELL_HTML
+
+    # The timeline fact control is the shared verdict cell, kind "person".
+    assert 'fillVerdictCell(cell, fact.fact_id, person.id, "person")' in shell
+
+    # The write path is the existing verdict route: POST /api/verdicts and
+    # DELETE /api/verdicts/<id>.  No timeline-specific write route exists
+    # (the timeline is reached read-only via getJSON, never a write fetch).
+    assert 'fetch("/api/verdicts"' in shell
+    assert 'fetch("/api/verdicts/" + encodeURIComponent(factId), { method: "DELETE" })' in shell
+    assert 'fetch("/api/timeline"' not in shell
+
+    # Both write/clear paths fire the hook, which re-derives aggregates.
+    assert "if (onVerdictChange) { onVerdictChange(); }" in shell
+    assert "onVerdictChange = renderTimelineAggregates" in shell
+    assert "function renderTimelineAggregates" in shell
+
+
+def test_discovery_tab_reachable_over_live_server(server):
+    """Source-pinned shell smoke: GET / serves the embedded shell whose
+    Discovery tab (button + pane + switchTab dispatch) is wired, and the
+    live /api/timeline route the tab fetches answers 200 JSON -- the tab is
+    reachable end-to-end."""
+    status, headers, body = _get(server.base + "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    assert 'id="tab-discovery"' in html
+    assert 'id="discovery-pane"' in html
+    assert 'switchTab("discovery")' in html
+    assert 'getJSON("/api/timeline")' in html
+
+    status, headers, payload = _json(server.base + "/api/timeline")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert set(payload) == {"people", "relationships"}
+    assert payload["people"]

@@ -166,6 +166,13 @@ Endpoints:
                                 separate warning bucket, computed read-only
                                 from the full verdict sidecar and the
                                 index's fact map; no write path, no drift.
+- ``GET /api/timeline``         the Discovery timeline graph payload (M020
+                                S01): every person in the index's own id
+                                order (the search's discovery order,
+                                P0..Pn), each with ``depth_discovered`` and
+                                per-fact verdict state, plus the
+                                relationship edges the graph draws;
+                                read-only, no write path.
 
 Unknown ids and unknown routes answer 404 with an honest JSON error
 body; every response carries ``application/json; charset=utf-8``,
@@ -1040,6 +1047,57 @@ class ReviewSession:
 
         return {"kinds": kinds, "warning": warning}
 
+    # -- timeline payload (M020 S01 T01) ------------------------------
+
+    def timeline_payload(self) -> dict:
+        """The Discovery timeline graph payload: every person in the
+        index's own id order (the search's discovery order, P0..Pn),
+        each carrying ``depth_discovered`` and per-fact verdict state
+        read from the sidecar, plus the relationship edges the graph draws
+        between nodes.
+
+        The person order is the index's list order *exactly* -- never
+        re-sorted -- so a person's position is its discovery sequence
+        number (P1, P2, ...), not a lexical id sort (which would put P10
+        before P2).  The verdict state is the same ``resolved()`` view
+        every other payload reads: no new verdict kind, no schema change,
+        the D085 mutation-bump contract untouched.  Computed read-only.
+        """
+        if self.verdicts is None:
+            resolved: dict[str, dict] = {}
+        else:
+            resolved = self.verdicts.resolved()
+
+        people: list[dict] = []
+        for person in self.people:  # index order == id order (discovery order)
+            facts: list[dict] = []
+            for fact in (person.get("facts") or []):
+                fid = fact.get("fact_id")
+                facts.append({
+                    "fact_id": fid,
+                    "field": fact.get("field"),
+                    "value": fact.get("value"),
+                    "verdict": resolved.get(fid) if fid else None,
+                })
+            people.append({
+                "id": person["id"],
+                "name": self._person_name(person),
+                "generation": person.get("generation"),
+                "depth_discovered": person.get("depth_discovered"),
+                "facts": facts,
+            })
+
+        relationships: list[dict] = []
+        for rel in self.relationships:
+            relationships.append({
+                "type": rel["type"],
+                "person_a": rel["person_a"],
+                "person_b": rel["person_b"],
+                "fact_id": rel.get("fact_id"),
+            })
+
+        return {"people": people, "relationships": relationships}
+
 
 # ----------------------------------------------------------------------
 # Open-facts payload helpers (M013 S01)
@@ -1474,12 +1532,16 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if segments == ["", "api", "relationships"]:
             self._send_json(self.session.relationships_payload())
             return
+        if segments == ["", "api", "timeline"]:
+            self._send_json(self.session.timeline_payload())
+            return
         self._send_json_error(
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
             "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
-            "/api/recalls, /api/open, /api/verdict-summary, /api/relationships",
+            "/api/recalls, /api/open, /api/verdict-summary, /api/relationships, "
+            "/api/timeline",
         )
 
     # -- responses ------------------------------------------------------
@@ -2018,6 +2080,28 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .summary-table { max-width: 760px; }
 .summary-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
 .summary-link:hover { color: #1a4a1a; }
+/* Discovery timeline graph (M020 S01 T02): a sixth top-level tab that
+   draws the whole corpus in the search's discovery order on a
+   scrollable/zoomable canvas.  Nodes are people positioned left-to-right
+   in discovery order; edges join related people; each node carries a
+   depth badge and an aggregate of its facts' verdicts. */
+#discovery-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; }
+#discovery-pane.active { display: flex; }
+.discovery-toolbar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+.discovery-zoom { font: inherit; font-size: 0.85rem; padding: 0.15rem 0.6rem; border: 1px solid #b9b29f; border-radius: 4px; background: #e8e4da; cursor: pointer; }
+.discovery-zoom:hover { background: #f0ece0; }
+#discovery-canvas { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid #d8d2c4; border-radius: 4px; background: #faf8f2; position: relative; }
+#discovery-stage { position: relative; transform-origin: 0 0; }
+.discovery-edges { position: absolute; top: 0; left: 0; pointer-events: none; }
+.timeline-node { position: absolute; width: 180px; background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.4rem; box-sizing: border-box; }
+.timeline-node-header { display: flex; align-items: center; gap: 0.3rem; margin-bottom: 0.3rem; }
+.timeline-node-name { font-weight: bold; cursor: pointer; }
+.timeline-depth { font-size: 0.75rem; color: #4a3f2f; background: #e8e4da; border-radius: 999px; padding: 0.05rem 0.4rem; white-space: nowrap; }
+.timeline-aggregate { font-size: 0.75rem; color: #4a3f2f; margin-top: 0.2rem; }
+.timeline-facts { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
+.timeline-fact { font-size: 0.82rem; margin: 0.2rem 0; }
+.timeline-fact-line { font-size: 0.82rem; }
+.timeline-verdict { margin-top: 0.15rem; }
 </style>
 </head>
 <body>
@@ -2031,6 +2115,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <button type="button" id="tab-documents" class="tab-btn">Documents</button>
 <button type="button" id="tab-relationships" class="tab-btn">Relationships</button>
 <button type="button" id="tab-summary" class="tab-btn">Verdict summary</button>
+<button type="button" id="tab-discovery" class="tab-btn">Discovery</button>
 </div>
 <div id="layout">
 <nav id="people-pane">
@@ -2069,6 +2154,15 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; click any number to open its rows in the Open facts tab, filtered to that kind and state</span></div>
 <div id="summary-list"></div>
 </div>
+<div id="discovery-pane">
+<div class="open-header"><strong>discovery timeline</strong><span class="hint"> — the whole corpus in the search's discovery order; edges join related people, each node carries its depth and its facts' verdicts, and clicking a node expands its facts inline</span><span id="discovery-shown"></span></div>
+<div class="discovery-toolbar">
+<button type="button" id="discovery-zoom-in" class="discovery-zoom">zoom in</button>
+<button type="button" id="discovery-zoom-out" class="discovery-zoom">zoom out</button>
+<span id="discovery-zoom-label" class="hint"></span>
+</div>
+<div id="discovery-canvas"><div id="discovery-stage"></div></div>
+</div>
 <script>
 "use strict";
 /* Rendering rule: every dynamic value reaches the page through
@@ -2081,6 +2175,12 @@ var selectedId = null;
 var searchTimer = null;
 var verdicts = {};
 var recalls = {};
+/* A single optional hook run after every successful verdict write (POST
+   or DELETE).  The Discovery timeline registers its aggregate re-deriver
+   here so a node's correct/incorrect/open counts refresh in place when a
+   fact is adjudicated inline -- the aggregate stays derived from the
+   verdicts map, never stored. */
+var onVerdictChange = null;
 
 function el(tag, cls, text) {
   var node = document.createElement(tag);
@@ -2166,6 +2266,7 @@ function submitVerdict(cell, factId, verdict, comment, personId, factKind) {
     if (result.status === 200) {
       verdicts[factId] = result.payload;
       fillVerdictCell(cell, factId, personId, factKind);
+      if (onVerdictChange) { onVerdictChange(); }
     } else {
       var errSpan = cell.querySelector(".verdict-err");
       if (errSpan) {
@@ -2187,6 +2288,7 @@ function clearVerdictAction(cell, factId, personId, factKind) {
     if (result.status === 200) {
       delete verdicts[factId];
       fillVerdictCell(cell, factId, personId, factKind);
+      if (onVerdictChange) { onVerdictChange(); }
     } else {
       var errSpan = cell.querySelector(".verdict-err");
       if (errSpan) {
@@ -2943,21 +3045,25 @@ function switchTab(name) {
   var documentsBtn = document.getElementById("tab-documents");
   var relationshipsBtn = document.getElementById("tab-relationships");
   var summaryBtn = document.getElementById("tab-summary");
+  var discoveryBtn = document.getElementById("tab-discovery");
   var layout = document.getElementById("layout");
   var openPane = document.getElementById("open-facts-pane");
   var documentsPane = document.getElementById("documents-pane");
   var relationshipsPane = document.getElementById("relationships-pane");
   var summaryPane = document.getElementById("summary-pane");
+  var discoveryPane = document.getElementById("discovery-pane");
   peopleBtn.classList.remove("active");
   openBtn.classList.remove("active");
   documentsBtn.classList.remove("active");
   relationshipsBtn.classList.remove("active");
   summaryBtn.classList.remove("active");
+  discoveryBtn.classList.remove("active");
   layout.classList.remove("hidden");
   openPane.classList.remove("active");
   documentsPane.classList.remove("active");
   relationshipsPane.classList.remove("active");
   summaryPane.classList.remove("active");
+  discoveryPane.classList.remove("active");
   if (name === "open") {
     openBtn.classList.add("active");
     layout.classList.add("hidden");
@@ -2978,6 +3084,11 @@ function switchTab(name) {
     layout.classList.add("hidden");
     summaryPane.classList.add("active");
     renderVerdictSummary();
+  } else if (name === "discovery") {
+    discoveryBtn.classList.add("active");
+    layout.classList.add("hidden");
+    discoveryPane.classList.add("active");
+    renderDiscovery();
   } else {
     peopleBtn.classList.add("active");
   }
@@ -3292,6 +3403,7 @@ document.getElementById("tab-open").addEventListener("click", function () { swit
 document.getElementById("tab-documents").addEventListener("click", function () { switchTab("documents"); });
 document.getElementById("tab-relationships").addEventListener("click", function () { switchTab("relationships"); });
 document.getElementById("tab-summary").addEventListener("click", function () { switchTab("summary"); });
+document.getElementById("tab-discovery").addEventListener("click", function () { switchTab("discovery"); });
 
 /* M016 S01: the filter controls re-render from the cached payload only
    -- toggling a chip or typing in the name box never issues a request.
@@ -3704,6 +3816,187 @@ function openFactKindState(kind, state) {
   switchTab("open");
 }
 
+/* Discovery timeline graph (M020 S01 T02): the whole corpus drawn in the
+   search's discovery order on a scrollable/zoomable canvas.  Nodes are
+   people positioned left-to-right in discovery order (P0..Pn); edges
+   join related people; each node carries a depth_discovered badge and an
+   aggregate of its facts' verdicts (derived live from the verdicts map,
+   never stored); expanding a node reveals its facts with inline
+   correct/incorrect controls wired to /api/verdicts. */
+
+var timelineCache = null;
+var discoveryZoom = 1;
+var TIMELINE_NODE_WIDTH = 180;
+var TIMELINE_NODE_GAP = 48;
+var TIMELINE_ROW_Y = 120;
+var TIMELINE_STAGE_HEIGHT = 720;
+
+function timelineX(index) {
+  return index * (TIMELINE_NODE_WIDTH + TIMELINE_NODE_GAP);
+}
+
+function renderDiscovery() {
+  var stageEl = document.getElementById("discovery-stage");
+  stageEl.textContent = "";
+  getJSON("/api/timeline").then(function (result) {
+    if (result.status !== 200) {
+      stageEl.appendChild(el("p", "missing", "could not load the discovery timeline"));
+      return;
+    }
+    timelineCache = result.payload || {};
+    renderTimelineGraph();
+  }).catch(function () {
+    stageEl.appendChild(el("p", "missing", "could not load the discovery timeline"));
+  });
+}
+
+function renderTimelineGraph() {
+  var stageEl = document.getElementById("discovery-stage");
+  var shownEl = document.getElementById("discovery-shown");
+  stageEl.textContent = "";
+  if (timelineCache === null) { return; }
+  var people = timelineCache.people || [];
+  var relationships = timelineCache.relationships || [];
+  if (shownEl) { shownEl.textContent = people.length + " people"; }
+
+  var stageWidth = Math.max(1, people.length) * (TIMELINE_NODE_WIDTH + TIMELINE_NODE_GAP);
+  stageEl.style.width = stageWidth + "px";
+  stageEl.style.height = TIMELINE_STAGE_HEIGHT + "px";
+
+  // Edge layer: a canvas sized to the stage and drawn behind the nodes.
+  var canvas = document.createElement("canvas");
+  canvas.className = "discovery-edges";
+  canvas.width = stageWidth;
+  canvas.height = TIMELINE_STAGE_HEIGHT;
+  canvas.style.width = stageWidth + "px";
+  canvas.style.height = TIMELINE_STAGE_HEIGHT + "px";
+  stageEl.appendChild(canvas);
+
+  var indexById = {};
+  people.forEach(function (person, i) { indexById[person.id] = i; });
+
+  var ctx = canvas.getContext("2d");
+  ctx.strokeStyle = "#b9a98a";
+  ctx.lineWidth = 1.5;
+  relationships.forEach(function (rel) {
+    var ia = indexById[rel.person_a];
+    var ib = indexById[rel.person_b];
+    if (ia === undefined || ib === undefined) { return; }
+    var xa = timelineX(ia) + TIMELINE_NODE_WIDTH / 2;
+    var xb = timelineX(ib) + TIMELINE_NODE_WIDTH / 2;
+    var ya = TIMELINE_ROW_Y + 20;
+    var yb = TIMELINE_ROW_Y + 20;
+    ctx.beginPath();
+    ctx.moveTo(xa, ya);
+    ctx.quadraticCurveTo((xa + xb) / 2, ya - 60 - Math.abs(xb - xa) * 0.3, xb, yb);
+    ctx.stroke();
+  });
+
+  // Node layer: one node per person, in discovery order.
+  people.forEach(function (person, i) {
+    stageEl.appendChild(buildTimelineNode(person, i));
+  });
+
+  renderTimelineAggregates();
+}
+
+function buildTimelineNode(person, index) {
+  var node = el("div", "timeline-node");
+  node.style.left = timelineX(index) + "px";
+  node.style.top = TIMELINE_ROW_Y + "px";
+
+  var header = el("div", "timeline-node-header");
+  var name = el("span", "timeline-node-name", person.name || person.id);
+  header.appendChild(name);
+  var depth = (person.depth_discovered === null || person.depth_discovered === undefined)
+    ? "\u2014" : person.depth_discovered;
+  header.appendChild(el("span", "timeline-depth", "depth " + depth));
+  node.appendChild(header);
+
+  var agg = el("div", "timeline-aggregate", "");
+  agg.setAttribute("data-person-id", person.id);
+  node.appendChild(agg);
+
+  // Inline fact expansion: clicking the node reveals its facts in place.
+  var factsBox = el("div", "timeline-facts");
+  factsBox.style.display = "none";
+  (person.facts || []).forEach(function (fact) {
+    factsBox.appendChild(buildTimelineFact(person, fact));
+  });
+  node.appendChild(factsBox);
+
+  name.addEventListener("click", function () {
+    factsBox.style.display = (factsBox.style.display === "none") ? "block" : "none";
+  });
+
+  return node;
+}
+
+function buildTimelineFact(person, fact) {
+  var box = el("div", "timeline-fact");
+  var line = el("div", "timeline-fact-line");
+  line.appendChild(el("strong", null, fact.field || "field"));
+  line.appendChild(document.createTextNode(
+    ": " + (fact.value === undefined || fact.value === null ? "" : fact.value)
+  ));
+  box.appendChild(line);
+  box.appendChild(timelineFactVerdictControl(person, fact));
+  return box;
+}
+
+function timelineFactVerdictControl(person, fact) {
+  var cell = el("div", "verdict-cell timeline-verdict");
+  if (!fact.fact_id) {
+    cell.appendChild(el("span", "note", "no fact_id"));
+    return cell;
+  }
+  fillVerdictCell(cell, fact.fact_id, person.id, "person");
+  return cell;
+}
+
+/* The person-node aggregate: the correct / incorrect / open counts of its
+   facts' current verdicts, derived live from the single verdicts map --
+   never stored, never baked into the payload. */
+function timelineAggregateFor(person) {
+  var correct = 0, incorrect = 0, open = 0;
+  (person.facts || []).forEach(function (fact) {
+    var v = verdicts[fact.fact_id];
+    if (!v) { open += 1; }
+    else if (v.verdict === "correct") { correct += 1; }
+    else if (v.verdict === "incorrect") { incorrect += 1; }
+    else { open += 1; }
+  });
+  return { correct: correct, incorrect: incorrect, open: open };
+}
+
+function renderTimelineAggregates() {
+  if (timelineCache === null) { return; }
+  (timelineCache.people || []).forEach(function (person) {
+    var aggEl = document.querySelector('.timeline-aggregate[data-person-id="' + person.id + '"]');
+    if (!aggEl) { return; }
+    var a = timelineAggregateFor(person);
+    aggEl.textContent = a.correct + " correct \u00b7 " + a.incorrect + " incorrect \u00b7 " + a.open + " open";
+  });
+}
+
+/* Register the aggregate re-deriver so inline verdict writes on the
+   Discovery tab refresh each node's correct/incorrect/open counts in
+   place (a no-op when the timeline is not rendered). */
+onVerdictChange = renderTimelineAggregates;
+
+/* Zoom controls: scale the whole stage (nodes + edges together) so the
+   whole-corpus graph can be read at a glance or inspected in detail. */
+document.getElementById("discovery-zoom-in").addEventListener("click", function () {
+  discoveryZoom = Math.min(3, discoveryZoom + 0.25);
+  document.getElementById("discovery-stage").style.transform = "scale(" + discoveryZoom + ")";
+  document.getElementById("discovery-zoom-label").textContent = Math.round(discoveryZoom * 100) + "%";
+});
+document.getElementById("discovery-zoom-out").addEventListener("click", function () {
+  discoveryZoom = Math.max(0.25, discoveryZoom - 0.25);
+  document.getElementById("discovery-stage").style.transform = "scale(" + discoveryZoom + ")";
+  document.getElementById("discovery-zoom-label").textContent = Math.round(discoveryZoom * 100) + "%";
+});
+
 /* Boot: the header from /api/session, the list from /api/people, and the
    persisted verdicts from /api/verdicts -- the three requests the shell
    makes on its own; everything after that is one request per click. */
@@ -3731,7 +4024,12 @@ getJSON("/api/people").then(function (result) {
 });
 
 getJSON("/api/verdicts").then(function (result) {
-  if (result.status === 200) { verdicts = result.payload || {}; }
+  if (result.status === 200) {
+    verdicts = result.payload || {};
+    // A Discovery tab already open before verdicts resolved gets its
+    // aggregate badges re-derived now (a no-op when the graph is absent).
+    renderTimelineAggregates();
+  }
 }).catch(function () {});
 
 getJSON("/api/recalls").then(function (result) {
