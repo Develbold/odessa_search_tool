@@ -3308,3 +3308,38 @@ request), must keep cold-run byte-identity to D090 (no previous export
 means no suppression), and must never auto-clear a recall -- a
 suppressed recall stays live on the sidecar until the operator's
 explicit clear.
+
+## 35. Cache-only replay `--on-miss abort` does not abort: CacheMissError is swallowed by run_search's bare except (MEM340, candidate finding)
+
+`scripts/reexport_cache_only.py --on-miss abort` is meant to fail loudly
+on the FIRST cache miss, before the replay spends any further work.  It
+does not: the abort is swallowed and the replay grinds through every
+cache miss to completion, exiting non-zero only via a post-hoc miss-count
+check at the end.
+
+**The mechanism.** `_CacheOnlyReplaySession._serve` raises
+`CacheMissError` (a ``RuntimeError`` subclass) when ``--on-miss abort``
+hits a miss.  The intent is for that error to propagate up through the
+crawl to ``main``'s ``except CacheMissError``, which sets ``rc = 1``.
+But the error never gets there: ``site.run_search`` wraps its request in
+``except Exception`` (the "network/HTTP errors shouldn't kill the whole
+crawl" guard), and a ``RuntimeError`` is an ``Exception``, so the abort is
+logged as a warning ("Request failed for ... cache miss ... no live
+request was issued") and the search returns an empty hit list instead of
+propagating.
+
+**The symptom.** With ``--on-miss abort`` the replay completes the whole
+crawl against an uncovered cache -- measured here as 1156 cache-miss
+search lines across 76 names (M015 §32, 2026-11-04) -- spending the full
+replay's CPU instead of failing on the first miss.  The script still
+exits 1, but only because ``main`` independently re-checks
+``session.cache_misses > 0`` at the end; the intended abort path never
+fires.
+
+**Status.** Open -- not fixed, candidate for a future milestone.  The
+practical impact is bounded: the gate refuses the replay either way (the
+miss-count check makes the script exit 1) and zero live requests stay
+guaranteed.  The cost is wasted time on a full replay that should have
+short-circuited.  A fix would make ``run_search`` re-raise
+``CacheMissError`` (the way it already re-raises ``RequestBudgetExceeded``)
+so the abort propagates as designed.
