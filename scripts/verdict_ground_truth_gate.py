@@ -567,7 +567,18 @@ def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
     seeding (D076) picks up the same live recalls the gate then checks --
     without it the seeded subjects would be absent and every person-kind
     recall would falsely read open-work.  The copy is read-only on the
-    original and lands only in the gitignored tmp dir."""
+    original and lands only in the gitignored tmp dir.
+
+    The previous export's index and documents store are seeded into the tmp
+    dir as well, for the same reason: S02 held-text recovery and S03's
+    presence-avoidant seed gate both call ``presence.load_previous_export``
+    against ``<output_dir>/<base>_review.json`` (plus its documents store,
+    which ``review_harness.load_review_export`` hard-requires).  Without
+    them the replay degrades to cold-run behavior -- it re-seeds every
+    person-kind recall the warming run suppressed, its crawl scope diverges
+    (more subjects -> more people -> more requests), and the warm cache can
+    never cover it (the gate-replay divergence, MEM351).  Both copies are
+    read-only on the originals and land only in the gitignored tmp dir."""
     base_name = export_base_name(args.given, args.surname)
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -578,6 +589,25 @@ def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
         shutil.copyfile(sidecar, seed_sidecar)
     elif seed_sidecar.exists():
         seed_sidecar.unlink()
+
+    # Seed the previous export's index and documents store so S02/S03 read
+    # the same previous-export state the warming run saw.  The documents dir
+    # is named by the index's own ``documents_dir`` field (a bare sibling
+    # name), so copy it verbatim.  A missing index here is a cold run and the
+    # replay degrades exactly as it did before this fix.
+    if Path(args.index).exists():
+        shutil.copyfile(args.index, output_dir / f"{base_name}_review.json")
+        try:
+            _idx = json.loads(Path(args.index).read_text(encoding="utf-8"))
+            documents_dir_name = _idx.get("documents_dir")
+        except (OSError, ValueError, json.JSONDecodeError):
+            documents_dir_name = None
+        if documents_dir_name:
+            src_docs = Path(args.index).parent / documents_dir_name
+            if src_docs.is_dir():
+                shutil.copytree(
+                    src_docs, output_dir / documents_dir_name, dirs_exist_ok=True
+                )
 
     script = _REPO_ROOT / "scripts" / "reexport_cache_only.py"
     cmd = [
