@@ -3077,10 +3077,10 @@ the real base name, real names and the report JSON in gitignored space).**
   lines above to stdout; recording the three numbers here is the only
   tracked write.
 
-**Baseline slots (owed operator step -- empty until the green run lands).**
+**Baseline slots (landed 2026-11-04 -- real-corpus green run; 78 drifted fact ids cleared first).**
 
-    verdict-ground-truth gate: correct-found=<owed> correct-lost=<owed: must be 0> incorrect-reported=<owed>
-    verdict-ground-truth gate: recalls-found=<owed> recalls-open-work=<owed> recalls-failed=<owed>
+    verdict-ground-truth gate: correct-found=141 correct-lost=0 incorrect-reported=2
+    verdict-ground-truth gate: recalls-found=31 recalls-open-work=0 recalls-failed=0
 
 S02/S03 must keep `correct-lost` at 0 and must not regress `correct-found`
 below the landed total; `recalls-found` plus `recalls-open-work` must
