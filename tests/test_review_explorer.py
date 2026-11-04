@@ -825,6 +825,452 @@ def test_export_dir_untouched_by_documents_requests(server):
     assert before == after, "documents requests must not touch any export file"
 
 
+# -- Relationships payload (M018 S01 T01) -------------------------------
+
+
+@pytest.fixture()
+def relationships_verdict_server(tmp_path):
+    """A fresh, per-test export + server so the Relationships verdict-state
+    tests never pollute the shared ``verdict_server`` fixture (whose sidecar
+    ``test_export_dir_untouched_by_requests`` snapshots at its start)."""
+    root = tmp_path / "relationships_verdict_export"
+    root.mkdir()
+    index_path = root / "gruneWoltdamm_review.json"
+    documents_dir = root / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path,
+        documents_dir,
+        subject_given="Wilhelm",
+        subject_surname="Gruneberg",
+        review_graphs_dir=None,
+        linked_ids=None,
+    )
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(
+        target=httpd.serve_forever, name="relationships-verdict-explorer", daemon=True
+    )
+    worker.start()
+    try:
+        yield types.SimpleNamespace(
+            base=f"http://127.0.0.1:{port}",
+            port=port,
+            index_path=index_path,
+            export_root=root,
+            httpd=httpd,
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        worker.join(timeout=5)
+
+
+def test_relationships_payload_lists_edges_and_marriages(server):
+    """GET /api/relationships returns one row per relationship edge
+    (parent-child, spouse) and one per recorded marriage couple, each
+    with its kind, pair endpoints, evidence snippet, fact_id(s) and a
+    null verdict when nothing is adjudicated."""
+    status, headers, rows = _json(server.base + "/api/relationships")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+
+    # Two edges + two marriage couples.
+    assert [r["kind"] for r in rows] == [
+        "parent-child", "spouse", "marriage", "marriage"
+    ]
+
+    parent_child = rows[0]
+    assert parent_child["person_a"] == "P1"
+    assert parent_child["person_a_name"] == "Wilhelm Gruneberg"
+    assert parent_child["person_b"] == "P3"
+    assert parent_child["person_b_name"] == "Jakob Brauer"
+    digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
+    assert parent_child["fact_id"] == f"rel/parent-child/P1/P3/{digest}"
+    assert parent_child["evidence"] == "father: Jakob Brauer"
+    assert parent_child["document"] == _sha1_name(URL_REGISTER)
+    assert parent_child["confidence"] == 0.9
+    assert parent_child["verdict"] is None
+
+    spouse = rows[1]
+    assert spouse["person_a"] == "P1" and spouse["person_b"] == "P2"
+    assert spouse["evidence"] == ""  # the empty evidence_text stays a visible gap
+    assert spouse["document"] == _sha1_name(URL_FAMILY)
+    assert spouse["verdict"] is None
+
+    # Both marriage couples: every fact carries its own fact_id/value/
+    # evidence and a null verdict; the provenance-less marriage stays
+    # honest (null document/evidence, not guesses).
+    by_pair = {r["pair_name"]: r for r in rows if r["kind"] == "marriage"}
+    assert set(by_pair) == {
+        "anna gruneberg / wilhelm gruneberg",
+        "anna gruneberg / jakob brauer",
+    }
+
+    p1p2 = by_pair["anna gruneberg / wilhelm gruneberg"]
+    assert p1p2["person_a"] == "P1" and p1p2["person_b"] == "P2"
+    year, place = p1p2["fields"]
+    assert year["field"] == "marriage_year"
+    assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    assert year["value"] == "1920"
+    assert year["evidence"] == "married 1920"
+    assert year["document"] == _sha1_name(URL_FAMILY)
+    assert year["verdict"] is None
+    assert place["field"] == "marriage_place"
+    assert place["fact_id"] == "marriage/P1/P2/marriage_place"
+    assert place["value"] == "Sarata"
+    assert place["verdict"] is None
+
+    p2p3 = by_pair["anna gruneberg / jakob brauer"]
+    assert p2p3["person_a"] == "P2" and p2p3["person_b"] == "P3"
+    assert [f["field"] for f in p2p3["fields"]] == ["marriage_place"]
+    only = p2p3["fields"][0]
+    assert only["fact_id"] == "marriage/P2/P3/marriage_place"
+    assert only["value"] == "Farnwald"
+    assert only["document"] is None
+    assert only["document_url"] is None
+    assert only["verdict"] is None
+
+
+def test_relationships_payload_grouping_is_kind_then_pair_name(server):
+    """The payload is grouped kind-then-pair-name: parent-child before
+    spouse before marriage, and within a kind the canonical pair label
+    (casefolded, alphabetized) sorts rows."""
+    _, _, rows = _json(server.base + "/api/relationships")
+    keys = [(r["kind"], r["pair_name"]) for r in rows]
+    assert keys == sorted(
+        keys,
+        key=lambda kv: (["parent-child", "spouse", "sibling", "marriage"].index(kv[0]), kv[1]),
+    )
+    # Explicitly: the marriage couples sort by their pair label.
+    marriage_pairs = [r["pair_name"] for r in rows if r["kind"] == "marriage"]
+    assert marriage_pairs == sorted(marriage_pairs)
+
+
+def test_relationships_payload_reads_verdict_state(relationships_verdict_server):
+    """The current verdict state is read from the sidecar: a written
+    correct verdict appears on the matching edge row while the sibling
+    edge stays unadjudicated (null)."""
+    srv = relationships_verdict_server
+    digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
+    fact_id = f"rel/parent-child/P1/P3/{digest}"
+    body = json.dumps({
+        "fact_id": fact_id, "verdict": "correct", "comment": "",
+        "person_id": "P1", "fact_kind": "relationship",
+    }).encode("utf-8")
+    status, _, _ = _raw_post(srv.port, "/api/verdicts", body)
+    assert status == 200
+
+    _, _, rows = _json(srv.base + "/api/relationships")
+    rel_row = next(r for r in rows if r["kind"] == "parent-child")
+    assert rel_row["verdict"] is not None
+    assert rel_row["verdict"]["verdict"] == "correct"
+    spouse_row = next(r for r in rows if r["kind"] == "spouse")
+    assert spouse_row["verdict"] is None
+
+
+def test_relationships_payload_marriage_per_field_verdicts(relationships_verdict_server):
+    """A marriage row carries per-field verdicts: a verdict on the year
+    appears on the marriage_year field only, leaving the place field
+    (and the other marriage couple) unadjudicated."""
+    srv = relationships_verdict_server
+    body = json.dumps({
+        "fact_id": "marriage/P1/P2/marriage_year", "verdict": "incorrect",
+        "comment": "wrong year", "person_id": "P1", "fact_kind": "marriage",
+    }).encode("utf-8")
+    assert _raw_post(srv.port, "/api/verdicts", body)[0] == 200
+
+    _, _, rows = _json(srv.base + "/api/relationships")
+    p1p2 = next(
+        r for r in rows
+        if r["kind"] == "marriage" and r["pair_name"] == "anna gruneberg / wilhelm gruneberg"
+    )
+    year = next(f for f in p1p2["fields"] if f["field"] == "marriage_year")
+    place = next(f for f in p1p2["fields"] if f["field"] == "marriage_place")
+    assert year["verdict"] is not None and year["verdict"]["verdict"] == "incorrect"
+    assert year["verdict"]["comment"] == "wrong year"
+    assert place["verdict"] is None
+
+
+def test_relationships_route_read_only_no_write_verbs(server):
+    """GET /api/relationships is GET-only: every write verb answers 405
+    with the honest JSON body."""
+    port = server.port
+    for verb, body in (("POST", b"{}"), ("PUT", b""), ("PATCH", b"")):
+        status, _, payload = _raw_request(port, verb, "/api/relationships", body=body)
+        assert status == 405, f"{verb} /api/relationships"
+        assert "not allowed" in payload["error"]
+    status, _, payload = _raw_delete(port, "/api/relationships")
+    assert status == 405 and "not allowed" in payload["error"]
+
+
+def test_export_dir_untouched_by_relationships_requests(server):
+    """A relationships-list request changes no byte on disk: the export
+    directory snapshot is identical before and after."""
+    srv = server
+    before = _snapshot(srv.export_root)
+    assert before, "the export must hold files to protect"
+    _json(srv.base + "/api/relationships")
+    after = _snapshot(srv.export_root)
+    assert before == after, "relationships requests must not touch any export file"
+
+
+# -- Relationships tab UI (M018 S01 T02) ---------------------------------
+
+
+def test_shell_has_relationships_tab_and_pane():
+    """The Relationships tab is a fourth top-level tab: a tab-bar button,
+    a dedicated pane, and a switchTab dispatch on the "relationships" name,
+    the same shape as People, Open facts and Documents."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="tab-relationships"' in shell
+    assert 'id="relationships-pane"' in shell
+    assert ">Relationships</button>" in shell
+    assert 'switchTab("relationships")' in shell
+    # The pane is toggled with the same .active convention as the others.
+    assert '#relationships-pane.active' in shell
+
+
+def test_shell_relationships_kind_selector_all_four_on_by_default():
+    """The kind selector exposes the four kinds and turns them all on by
+    default, filtering the cached payload client-side (no re-fetch)."""
+    shell = review_explorer._SHELL_HTML
+    for kind in ("parent-child", "spouse", "sibling", "marriage"):
+        assert kind in shell, f"kind {kind!r} must be in the shell"
+    # All four on by default: the selection object is initialized true.
+    assert re.search(r"relationshipKindSelection\[kind\]\s*=\s*true", shell)
+    # The list fetches once; the filter re-renders from the cache only.
+    assert 'getJSON("/api/relationships")' in shell
+    assert "relationshipsCache" in shell
+    assert "toggleRelationshipKind" in shell
+
+
+def test_shell_relationships_rows_grouped_kind_then_pair_name():
+    """Rows are grouped kind-then-pair-name: a heading per kind and the
+    canonical pair label rendered per row."""
+    shell = review_explorer._SHELL_HTML
+    assert 'getJSON("/api/relationships")' in shell
+    assert "relationship-group" in shell
+    assert "pair_name" in shell
+    assert "buildRelationshipRow" in shell
+
+
+def test_shell_relationships_inline_verdict_controls():
+    """Each row carries inline correct/incorrect/clear controls wired to the
+    existing /api/verdicts route via the shared verdict machinery: edge rows
+    with fact_kind relationship, marriage fields with fact_kind marriage."""
+    shell = review_explorer._SHELL_HTML
+    assert "relationshipVerdictControl" in shell
+    assert "fillVerdictCell" in shell  # shared verdict controls (correct/incorrect/clear)
+    assert re.search(
+        r'relationshipVerdictControl\(row\.fact_id, row\.person_a, "relationship"\)',
+        shell,
+    )
+    assert re.search(
+        r'relationshipVerdictControl\(field\.fact_id, row\.person_a, "marriage"\)',
+        shell,
+    )
+
+
+def test_shell_relationships_marriage_per_field_verdicts():
+    """Marriage rows render per-field (year + place) verdicts: each field
+    carries its own fact_id, value, evidence and an inline verdict."""
+    shell = review_explorer._SHELL_HTML
+    assert "buildRelationshipField" in shell
+    assert "field.field" in shell
+    assert "field.value" in shell
+    assert "field.fact_id" in shell
+
+
+# -- Relationships offline battery + shell smoke (M018 S01 T03) ---------
+
+
+def test_relationships_offline_battery_all_four_kinds_and_verdict_state(tmp_path):
+    """The offline battery: a hand-built index spreading all four kinds
+    (parent-child, spouse, sibling, marriage) plus two marriage couples,
+    with verdicts written to a real sidecar, exercising
+    ReviewSession.relationships_payload() directly -- no export, no server.
+
+    Verifies the payload returns every relationship edge and marriage
+    couple with its correct fact_id(s) and resolved verdict state, that
+    grouping is kind-then-pair-name (sibling sits between spouse and
+    marriage), and that marriage rows carry per-field (year + place)
+    verdicts."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "Ann", "surname": "Bee"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P3", "primary_given": "Cam", "primary_surname": "Dee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P4", "primary_given": "Dan", "primary_surname": "Eee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [
+            {"type": "parent-child", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P3", "person_b_name": "Cam Dee",
+             "fact_id": "rel/parent-child/P1/P3/1", "confidence": 0.9,
+             "evidence": {"evidence_text": "father: Cam Dee",
+                          "document": "n.json",
+                          "document_url": "https://n.example/doc-n"}},
+            {"type": "spouse", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/spouse/P1/P2/2", "confidence": 0.8,
+             "evidence": {"evidence_text": "", "document": "m.json",
+                          "document_url": "https://m.example/doc-m"}},
+            {"type": "sibling", "person_a": "P3", "person_a_name": "Cam Dee",
+             "person_b": "P4", "person_b_name": "Dan Eee",
+             "fact_id": "rel/sibling/P3/P4/3", "confidence": 0.7,
+             "evidence": {"evidence_text": "brother: Dan Eee",
+                          "document": "s.json",
+                          "document_url": "https://s.example/doc-s"}},
+        ],
+        "marriages": [
+            {"person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "facts": [
+                 {"field": "marriage_year",
+                  "fact_id": "marriage/P1/P2/marriage_year",
+                  "value": "1920", "evidence_text": "married 1920",
+                  "document": "m.json",
+                  "document_url": "https://m.example/doc-m"},
+                 {"field": "marriage_place",
+                  "fact_id": "marriage/P1/P2/marriage_place",
+                  "value": "Yville", "evidence_text": "at Yville",
+                  "document": "o.json",
+                  "document_url": "https://o.example/doc-o"},
+             ]},
+            {"person_a": "P2", "person_a_name": "Bob Cee",
+             "person_b": "P3", "person_b_name": "Cam Dee",
+             "facts": [
+                 {"field": "marriage_place",
+                  "fact_id": "marriage/P2/P3/marriage_place",
+                  "value": "Zburg", "evidence_text": None,
+                  "document": None, "document_url": None},
+             ]},
+        ],
+        "documents": [],
+    }
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    session = ReviewSession(index, index_path, tmp_path)
+
+    # Attach a real sidecar and adjudicate three facts: the sibling edge
+    # (correct), the P1-P2 marriage_year (incorrect), and a cleared record
+    # that must resolve to null (a tombstone is not a live verdict).
+    session.verdicts = review_verdicts.VerdictStore.for_index(index_path)
+    session.verdicts.record(
+        fact_id="rel/sibling/P3/P4/3", verdict="correct", comment="",
+        person_id="P3", fact_kind="relationship",
+    )
+    session.verdicts.record(
+        fact_id="marriage/P1/P2/marriage_year", verdict="incorrect",
+        comment="wrong year", person_id="P1", fact_kind="marriage",
+    )
+    session.verdicts.record(
+        fact_id="rel/parent-child/P1/P3/1", verdict="incorrect",
+        comment="later cleared", person_id="P1", fact_kind="relationship",
+    )
+    session.verdicts.clear(
+        fact_id="rel/parent-child/P1/P3/1", person_id="P1",
+        fact_kind="relationship",
+    )
+
+    rows = session.relationships_payload()
+
+    # Every edge + every couple, grouped kind-then-pair-name: sibling sits
+    # between spouse and marriage; the two couples sort by pair label.
+    assert [r["kind"] for r in rows] == [
+        "parent-child", "spouse", "sibling", "marriage", "marriage"
+    ]
+    assert [r["pair_name"] for r in rows] == [
+        "ann bee / cam dee",   # parent-child
+        "ann bee / bob cee",   # spouse
+        "cam dee / dan eee",   # sibling
+        "ann bee / bob cee",   # marriage (couple sort by pair label)
+        "bob cee / cam dee",
+    ]
+
+    parent_child, spouse, sibling, p1p2, p2p3 = rows
+
+    # Correct fact_id(s) and evidence per row.
+    assert parent_child["fact_id"] == "rel/parent-child/P1/P3/1"
+    assert parent_child["evidence"] == "father: Cam Dee"
+    assert parent_child["confidence"] == 0.9
+    assert spouse["fact_id"] == "rel/spouse/P1/P2/2"
+    assert spouse["evidence"] == ""
+    assert sibling["fact_id"] == "rel/sibling/P3/P4/3"
+    assert sibling["person_a"] == "P3" and sibling["person_b"] == "P4"
+
+    # Verdict state resolves through the sidecar: the sibling edge is
+    # correct, the cleared parent-child tombstone resolves to null.
+    assert sibling["verdict"] is not None
+    assert sibling["verdict"]["verdict"] == "correct"
+    assert parent_child["verdict"] is None  # cleared -> not a live verdict
+    assert spouse["verdict"] is None
+
+    # Marriage rows carry per-field (year + place) verdicts: the year is
+    # incorrect, the place (and the other couple) stay unadjudicated.
+    assert [f["field"] for f in p1p2["fields"]] == [
+        "marriage_year", "marriage_place"
+    ]
+    year = next(f for f in p1p2["fields"] if f["field"] == "marriage_year")
+    place = next(f for f in p1p2["fields"] if f["field"] == "marriage_place")
+    assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    assert year["value"] == "1920"
+    assert year["verdict"] is not None and year["verdict"]["verdict"] == "incorrect"
+    assert year["verdict"]["comment"] == "wrong year"
+    assert place["verdict"] is None
+    # The provenance-less second couple stays honest: one field, null doc.
+    assert [f["field"] for f in p2p3["fields"]] == ["marriage_place"]
+    assert p2p3["fields"][0]["document"] is None
+    assert p2p3["fields"][0]["verdict"] is None
+
+
+def test_shell_relationships_kind_selector_filters_without_refetch():
+    """The kind selector filters the cached /api/relationships payload
+    client-side: toggling a kind re-renders from the in-memory cache only
+    (a single fetch of /api/relationships exists in the whole shell), and
+    the shown list is the cached rows filtered by the selection -- the
+    payload bytes never change, only what the client shows."""
+    shell = review_explorer._SHELL_HTML
+    # Exactly one fetch of the relationships payload: filtering never
+    # re-fetches (there is no second getJSON call to the relationships route).
+    assert shell.count('getJSON("/api/relationships")') == 1
+    # The shown list is the cached rows filtered by the selection.
+    assert "rows.filter(function (r) { return relationshipKindSelection[r.kind]; })" in shell
+    assert "relationshipsCache" in shell
+    # Toggling a kind flips the selection and re-renders the cached list.
+    assert "relationshipKindSelection[kind] = !relationshipKindSelection[kind]" in shell
+    assert "renderRelationshipsList()" in shell
+    # The selection starts with all four kinds on (the default contract).
+    assert re.search(r"relationshipKindSelection\[kind\]\s*=\s*true", shell)
+
+
+def test_relationships_tab_reachable_over_live_server(server):
+    """Source-pinned shell smoke: GET / serves the embedded shell whose
+    Relationships tab (button + pane + switchTab dispatch) is wired, and
+    the live corpus route the tab fetches answers 200 JSON -- the tab is
+    reachable end-to-end."""
+    status, _, body = _get(server.base + "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    assert 'id="tab-relationships"' in html
+    assert 'id="relationships-pane"' in html
+    assert 'switchTab("relationships")' in html
+    assert 'getJSON("/api/relationships")' in html
+
+    status, headers, rows = _json(server.base + "/api/relationships")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert isinstance(rows, list) and rows
+
+
 # -- negative paths (Q5/Q7) --------------------------------------------
 
 def test_unknown_person_404(server):
@@ -1055,7 +1501,7 @@ def test_shell_references_only_implemented_api_routes():
     for literal in literals:
         assert literal.startswith(
             ("/api/session", "/api/people", "/api/documents", "/api/verdicts", "/api/recalls",
-             "/api/graphs/", "/api/open")
+             "/api/graphs/", "/api/open", "/api/relationships")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
     # three recall routes (S04: POST, DELETE and the boot GET).

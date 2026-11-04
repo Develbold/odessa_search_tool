@@ -109,6 +109,14 @@ Endpoints:
                                 stores 404 with an honest reason drawn from
                                 the index vocabulary (no-family-edges /
                                 render-failed / no graphs store)
+- ``GET /api/relationships``    the Relationships tab corpus: every
+                                relationship edge (parent-child, spouse,
+                                sibling) and every recorded marriage couple
+                                flattened into one list grouped
+                                kind-then-pair-name, each row carrying the
+                                evidence snippet, fact_id(s) and the current
+                                verdict state; marriage rows carry per-field
+                                (marriage_year / marriage_place) verdicts
 - ``GET /api/verdicts``         resolved (non-cleared) verdicts as a JSON
                                 object keyed by fact_id
 - ``POST /api/verdicts``        body ``{fact_id, verdict, comment,
@@ -217,6 +225,13 @@ _PARENT_CHILD = "parent-child"
 #: is a loud load error, never a guessed bucket.
 _SYMMETRIC_BUCKETS = {"spouse": "spouses", "sibling": "siblings"}
 _FAMILY_BUCKETS = ("parents", "children", "spouses", "siblings")
+
+#: The four relationship kinds the Relationships tab flattens into one
+#: corpus, in the tab's kind-selector order: the three edge types the
+#: exporter writes (parent-child, spouse, sibling) plus the recorded
+#: marriage couple.  The payload groups rows kind-then-pair-name using
+#: this order as the kind rank.
+_RELATIONSHIP_KINDS = ("parent-child", "spouse", "sibling", "marriage")
 
 _ERROR_ECHO_LIMIT = 120
 _BODY_CAP = 65536  # 64 KiB -- cap for POST request bodies
@@ -678,6 +693,98 @@ class ReviewSession:
                 "cited_by": items,
             })
         rows.sort(key=lambda row: row["url"])
+        return rows
+
+    @staticmethod
+    def _pair_name(a_name: str | None, b_name: str | None) -> str:
+        """The canonical pair label for grouping/sorting: the two display
+        names casefolded and alphabetized, joined by ``" / "``.  A missing
+        name contributes nothing, so an unnamed endpoint sorts on its
+        partner alone.  Direction is preserved on the row's own
+        person_a/person_b fields; this key is only the group label."""
+        parts = sorted(part.casefold() for part in (a_name or "", b_name or "") if part)
+        return " / ".join(parts)
+
+    def relationships_payload(self) -> list[dict]:
+        """The Relationships tab corpus: every relationship edge and every
+        recorded marriage couple flattened into one list, grouped
+        kind-then-pair-name, each row carrying evidence snippet, fact_id(s),
+        and the current verdict state read from the sidecar.
+
+        Computed read-only from the review index plus the verdict sidecar,
+        exactly like every other GET payload: no store is opened, no file is
+        written, and a request that changes nothing on the verdict sidecar
+        changes no byte on disk.
+
+        Row shapes:
+
+        - Relationship edge: ``kind`` is the edge type (parent-child,
+          spouse, sibling), with one ``fact_id``, one evidence snippet,
+          and one ``verdict`` (the resolved record for that fact_id, or
+          null when unadjudicated).
+        - Marriage couple: ``kind`` is ``"marriage"``, with a ``fields``
+          list carrying each recorded field (marriage_year, marriage_place)
+          with its own fact_id, value, evidence snippet and verdict -- the
+          per-field verdicts the tab renders inline.
+
+        Every row carries ``person_a``/``person_a_name`` and
+        ``person_b``/``person_b_name`` (a parent-child edge keeps the
+        parent as person_a), so the shell can jump to either person.
+        """
+        if self.verdicts is None:
+            resolved: dict[str, dict] = {}
+        else:
+            resolved = self.verdicts.resolved()
+
+        rows: list[dict] = []
+        for rel in self.relationships:
+            evidence = rel.get("evidence") or {}
+            fact_id = rel.get("fact_id")
+            rows.append({
+                "kind": rel["type"],
+                "pair_name": self._pair_name(
+                    rel.get("person_a_name"), rel.get("person_b_name")
+                ),
+                "person_a": rel["person_a"],
+                "person_a_name": rel.get("person_a_name"),
+                "person_b": rel["person_b"],
+                "person_b_name": rel.get("person_b_name"),
+                "fact_id": fact_id,
+                "evidence": evidence.get("evidence_text"),
+                "document": evidence.get("document"),
+                "document_url": evidence.get("document_url"),
+                "confidence": rel.get("confidence"),
+                "verdict": resolved.get(fact_id) if fact_id else None,
+            })
+
+        for marriage in self.marriages:
+            fields: list[dict] = []
+            for fact in (marriage.get("facts") or []):
+                fact_id = fact.get("fact_id")
+                fields.append({
+                    "field": fact.get("field"),
+                    "fact_id": fact_id,
+                    "value": fact.get("value"),
+                    "evidence": fact.get("evidence_text"),
+                    "document": fact.get("document"),
+                    "document_url": fact.get("document_url"),
+                    "verdict": resolved.get(fact_id) if fact_id else None,
+                })
+            rows.append({
+                "kind": "marriage",
+                "pair_name": self._pair_name(
+                    marriage.get("person_a_name"), marriage.get("person_b_name")
+                ),
+                "person_a": marriage["person_a"],
+                "person_a_name": marriage.get("person_a_name"),
+                "person_b": marriage["person_b"],
+                "person_b_name": marriage.get("person_b_name"),
+                "fields": fields,
+            })
+
+        rows.sort(key=lambda row: (
+            _RELATIONSHIP_KINDS.index(row["kind"]), row["pair_name"]
+        ))
         return rows
 
     def document_read(self, name: str) -> tuple[int, str | None, bytes]:
@@ -1251,12 +1358,15 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if segments == ["", "api", "open"]:
             self._send_json(self.session.open_facts_payload())
             return
+        if segments == ["", "api", "relationships"]:
+            self._send_json(self.session.relationships_payload())
+            return
         self._send_json_error(
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
             "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
-            "/api/recalls, /api/open",
+            "/api/recalls, /api/open, /api/relationships",
         )
 
     # -- responses ------------------------------------------------------
@@ -1768,6 +1878,24 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .doc-detail pre { white-space: pre-wrap; word-break: break-word; background: #f8f6ef; border: 1px solid #e2dccd; border-radius: 4px; padding: 0.6rem; font-size: 0.83rem; margin: 0.5rem 0; }
 .doc-cited-by { margin: 0.2rem 0; padding-left: 1.2rem; }
 .doc-cited-by li { margin: 0.15rem 0; font-size: 0.87rem; }
+/* Relationships tab (M018 S01 T02): a flat corpus of every relationship
+   edge and recorded marriage couple, grouped kind-then-pair-name, with a
+   kind selector (all four on by default) and inline per-fact verdicts. */
+#relationships-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
+#relationships-pane.active { display: flex; }
+.relationship-chip { font: inherit; font-size: 0.78rem; padding: 0.15rem 0.6rem; border: 1px solid #b9b29f; border-radius: 999px; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
+.relationship-chip:hover { background: #f0ece0; }
+.relationship-chip.active { background: #ddd7c6; font-weight: bold; }
+.relationship-group { margin: 0.8rem 0 0.4rem; font-weight: bold; color: #4a4a3a; }
+.relationship-row { background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.4rem; }
+.relationship-row-header { display: block; margin-bottom: 0.3rem; }
+.relationship-pair { font-weight: bold; }
+.relationship-kind { font-size: 0.78rem; text-transform: uppercase; color: #6b6353; margin-left: 0.4rem; }
+.relationship-people { margin: 0.15rem 0; font-size: 0.87rem; }
+.relationship-evidence { font-size: 0.82rem; color: #4a3f2f; margin: 0.15rem 0; }
+.relationship-field { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
+.relationship-field-line { font-size: 0.87rem; margin: 0.1rem 0; }
+.relationship-verdict { margin-top: 0.2rem; }
 </style>
 </head>
 <body>
@@ -1779,6 +1907,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <button type="button" id="tab-people" class="tab-btn active">People</button>
 <button type="button" id="tab-open" class="tab-btn">Open facts</button>
 <button type="button" id="tab-documents" class="tab-btn">Documents</button>
+<button type="button" id="tab-relationships" class="tab-btn">Relationships</button>
 </div>
 <div id="layout">
 <nav id="people-pane">
@@ -1806,6 +1935,11 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div id="documents-pane">
 <div class="open-header"><strong id="documents-count">0 documents</strong><span class="hint"> — every stored document with its size and citation counts; click a row to open the raw text and who cites it</span></div>
 <div id="documents-list"></div>
+</div>
+<div id="relationships-pane">
+<div class="open-header"><strong id="relationships-count">0 relationships</strong><span class="hint"> — every relationship edge and recorded marriage couple, grouped by kind then pair; filter by kind below</span><span id="relationships-shown"></span></div>
+<div id="relationship-chips" class="open-chip-row"></div>
+<div id="relationships-list"></div>
 </div>
 <script>
 "use strict";
@@ -2659,15 +2793,19 @@ function switchTab(name) {
   var peopleBtn = document.getElementById("tab-people");
   var openBtn = document.getElementById("tab-open");
   var documentsBtn = document.getElementById("tab-documents");
+  var relationshipsBtn = document.getElementById("tab-relationships");
   var layout = document.getElementById("layout");
   var openPane = document.getElementById("open-facts-pane");
   var documentsPane = document.getElementById("documents-pane");
+  var relationshipsPane = document.getElementById("relationships-pane");
   peopleBtn.classList.remove("active");
   openBtn.classList.remove("active");
   documentsBtn.classList.remove("active");
+  relationshipsBtn.classList.remove("active");
   layout.classList.remove("hidden");
   openPane.classList.remove("active");
   documentsPane.classList.remove("active");
+  relationshipsPane.classList.remove("active");
   if (name === "open") {
     openBtn.classList.add("active");
     layout.classList.add("hidden");
@@ -2678,6 +2816,11 @@ function switchTab(name) {
     layout.classList.add("hidden");
     documentsPane.classList.add("active");
     renderDocuments();
+  } else if (name === "relationships") {
+    relationshipsBtn.classList.add("active");
+    layout.classList.add("hidden");
+    relationshipsPane.classList.add("active");
+    renderRelationships();
   } else {
     peopleBtn.classList.add("active");
   }
@@ -2968,6 +3111,7 @@ function deleteJSON(url, errSpan, onOk) {
 document.getElementById("tab-people").addEventListener("click", function () { switchTab("people"); });
 document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
 document.getElementById("tab-documents").addEventListener("click", function () { switchTab("documents"); });
+document.getElementById("tab-relationships").addEventListener("click", function () { switchTab("relationships"); });
 
 /* M016 S01: the filter controls re-render from the cached payload only
    -- toggling a chip or typing in the name box never issues a request.
@@ -3115,6 +3259,158 @@ function citedByItem(item) {
   }
   if (item.fact_id) { li.appendChild(el("span", "fact-id", " — " + item.fact_id)); }
   return li;
+}
+
+/* Relationships tab (M018 S01 T02): a flat corpus of every relationship
+   edge and recorded marriage couple from /api/relationships, grouped
+   kind-then-pair-name, with a kind selector (parent-child / spouse /
+   sibling / marriage, all four on by default) that filters the cached
+   payload client-side without re-fetching, and inline correct/incorrect/
+   clear controls wired to the existing /api/verdicts route.  Values reach
+   the page through el()/textContent only. */
+
+var RELATIONSHIP_KINDS = ["parent-child", "spouse", "sibling", "marriage"];
+var relationshipsCache = null;
+var relationshipKindSelection = {};
+RELATIONSHIP_KINDS.forEach(function (kind) { relationshipKindSelection[kind] = true; });
+
+function renderRelationships() {
+  var listEl = document.getElementById("relationships-list");
+  var countEl = document.getElementById("relationships-count");
+  listEl.textContent = "";
+  countEl.textContent = "";
+  getJSON("/api/relationships").then(function (result) {
+    if (result.status !== 200) {
+      listEl.appendChild(el("p", "missing", "could not load relationships"));
+      return;
+    }
+    var rows = result.payload || [];
+    relationshipsCache = rows;
+    countEl.textContent = rows.length + " relationship" + (rows.length === 1 ? "" : "s");
+    renderRelationshipsList();
+  }).catch(function () {
+    listEl.appendChild(el("p", "missing", "could not load relationships"));
+  });
+}
+
+function renderRelationshipsList() {
+  var listEl = document.getElementById("relationships-list");
+  var chipsEl = document.getElementById("relationship-chips");
+  var shownEl = document.getElementById("relationships-shown");
+  listEl.textContent = "";
+  chipsEl.textContent = "";
+  shownEl.textContent = "";
+  if (relationshipsCache === null) { return; }
+  var rows = relationshipsCache;
+  RELATIONSHIP_KINDS.forEach(function (kind) {
+    var count = rows.filter(function (r) { return r.kind === kind; }).length;
+    var chip = actionButton(kind + " (" + count + ")", function () {
+      toggleRelationshipKind(kind);
+    }, "relationship-chip" + (relationshipKindSelection[kind] ? " active" : ""));
+    chip.setAttribute("aria-pressed", relationshipKindSelection[kind] ? "true" : "false");
+    chipsEl.appendChild(chip);
+  });
+  var shown = rows.filter(function (r) { return relationshipKindSelection[r.kind]; });
+  var allOn = RELATIONSHIP_KINDS.every(function (kind) { return relationshipKindSelection[kind]; });
+  if (!allOn) {
+    shownEl.textContent = "showing " + shown.length + " of " + rows.length;
+  }
+  if (!rows.length) {
+    listEl.appendChild(el("p", "hint", "no relationships in this review session"));
+    return;
+  }
+  if (!shown.length) {
+    listEl.appendChild(el("p", "hint", "no rows match the current kind filter"));
+    return;
+  }
+  var currentKind = null;
+  shown.forEach(function (row) {
+    if (row.kind !== currentKind) {
+      currentKind = row.kind;
+      listEl.appendChild(el("div", "relationship-group", row.kind));
+    }
+    listEl.appendChild(buildRelationshipRow(row));
+  });
+}
+
+function toggleRelationshipKind(kind) {
+  relationshipKindSelection[kind] = !relationshipKindSelection[kind];
+  renderRelationshipsList();
+}
+
+/* The inline verdict control for one fact: the same shared verdict
+   machinery (correct/incorrect/clear wired to /api/verdicts) as the
+   person page and open-facts tab, rendered in a div rather than a table
+   cell. */
+function relationshipVerdictControl(factId, personId, factKind) {
+  var cell = el("div", "verdict-cell relationship-verdict");
+  if (!factId) {
+    cell.appendChild(el("span", "note", "no fact_id"));
+    return cell;
+  }
+  fillVerdictCell(cell, factId, personId, factKind);
+  return cell;
+}
+
+function relationshipPeopleLine(row, connector) {
+  var line = el("div", "relationship-people");
+  line.appendChild(actionButton(row.person_a_name || row.person_a, function () {
+    switchTab("people");
+    showPerson(row.person_a);
+  }, "person-link"));
+  line.appendChild(document.createTextNode(" " + connector + " "));
+  line.appendChild(actionButton(row.person_b_name || row.person_b, function () {
+    switchTab("people");
+    showPerson(row.person_b);
+  }, "person-link"));
+  return line;
+}
+
+function buildRelationshipRow(row) {
+  var box = el("div", "relationship-row");
+  var header = el("div", "relationship-row-header");
+  header.appendChild(el("span", "relationship-pair", row.pair_name || ""));
+  header.appendChild(el("span", "relationship-kind", row.kind));
+  box.appendChild(header);
+  if (row.kind === "marriage") {
+    box.appendChild(relationshipPeopleLine(row, "married to"));
+    var fields = row.fields || [];
+    if (!fields.length) {
+      box.appendChild(el("div", "hint", "no recorded marriage facts"));
+    }
+    fields.forEach(function (field) { box.appendChild(buildRelationshipField(row, field)); });
+  } else {
+    var connector = row.kind === "parent-child" ? "parent of" : (row.kind + " of");
+    box.appendChild(relationshipPeopleLine(row, connector));
+    if (row.evidence) {
+      box.appendChild(el("div", "relationship-evidence", row.evidence));
+    } else {
+      box.appendChild(el("div", "relationship-evidence hint", "no evidence text"));
+    }
+    if (row.fact_id) {
+      box.appendChild(el("div", "fact-id", row.fact_id));
+    }
+    box.appendChild(relationshipVerdictControl(row.fact_id, row.person_a, "relationship"));
+  }
+  return box;
+}
+
+function buildRelationshipField(row, field) {
+  var box = el("div", "relationship-field");
+  var line = el("div", "relationship-field-line");
+  line.appendChild(el("strong", null, field.field || "field"));
+  if (field.value !== undefined && field.value !== null && field.value !== "") {
+    line.appendChild(document.createTextNode(" = " + field.value));
+  }
+  if (field.evidence) {
+    line.appendChild(document.createTextNode(" — " + field.evidence));
+  }
+  box.appendChild(line);
+  if (field.fact_id) {
+    box.appendChild(el("div", "fact-id", field.fact_id));
+  }
+  box.appendChild(relationshipVerdictControl(field.fact_id, row.person_a, "marriage"));
+  return box;
 }
 
 /* Boot: the header from /api/session, the list from /api/people, and the
