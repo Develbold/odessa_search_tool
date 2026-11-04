@@ -1496,12 +1496,12 @@ def test_shell_references_only_implemented_api_routes():
     """Every /api/ literal the shell's JS references must be one of the
     implemented route prefixes -- the page can only ever talk to routes
     that exist."""
-    literals = re.findall(r"/api/[A-Za-z0-9_/.]*", review_explorer._SHELL_HTML)
+    literals = re.findall(r"/api/[A-Za-z0-9_/.\-]*", review_explorer._SHELL_HTML)
     assert literals, "the shell must drive the explorer through the JSON API"
     for literal in literals:
         assert literal.startswith(
             ("/api/session", "/api/people", "/api/documents", "/api/verdicts", "/api/recalls",
-             "/api/graphs/", "/api/open", "/api/relationships")
+             "/api/graphs/", "/api/open", "/api/relationships", "/api/verdict-summary")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
     # three recall routes (S04: POST, DELETE and the boot GET).
@@ -2908,3 +2908,414 @@ def test_root_route_serves_the_shell_for_the_person_link_target(server):
     assert headers["Content-Type"] == "text/html; charset=utf-8"
     _, _, plain = _get(server.base + "/")
     assert body == plain == review_explorer._SHELL_HTML.encode("utf-8")
+
+
+# ----------------------------------------------------------------------
+# Verdict summary payload (M019 S01)
+# ----------------------------------------------------------------------
+
+def _build_summary_index() -> dict:
+    """A hand-built index whose fact_map spreads the three reviewable
+    kinds plus one warning item: two person facts, one relationship edge,
+    one marriage fact, and one INV-03 warning (synthetic names only)."""
+    return {
+        "schema_version": 1,
+        "subject": {"given": "Ann", "surname": "Bee"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [],
+             "facts": [{"fact_id": "P1/birth_year", "field": "birth_year"}],
+             "warnings": [{"fact_id": "P1/warn1", "message": "odd gap"}]},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [],
+             "facts": [{"fact_id": "P2/birth_year", "field": "birth_year"}]},
+        ],
+        "relationships": [
+            {"type": "parent-child", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/P1-P2", "confidence": 0.9,
+             "evidence": {"evidence_text": "father: Bob Cee",
+                          "document": None, "document_url": None}},
+        ],
+        "marriages": [
+            {"person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "facts": [{"field": "marriage_year",
+                        "fact_id": "mar/P1-P2/year", "value": "1920"}]},
+        ],
+        "documents": [],
+    }
+
+
+def _summary_session(tmp_path, index=None):
+    index = index if index is not None else _build_summary_index()
+    index_path = tmp_path / "summary_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    session = ReviewSession(index, index_path, tmp_path)
+    session.verdicts = review_verdicts.VerdictStore.for_index(index_path)
+    return session
+
+
+def test_verdict_summary_counts_match_sidecar_exactly(tmp_path):
+    """The payload rollup: per-kind correct/incorrect/recall/still-open/
+    cleared totals equal a hand-built sidecar exactly, warning verdicts
+    land in their own bucket, and recalls (open + cleared) split under
+    person."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+
+    # Polarity verdicts across all three kinds + one warning.
+    store.record(fact_id="P1/birth_year", verdict="correct", comment="",
+                 person_id="P1", fact_kind="person")
+    store.record(fact_id="P2/birth_year", verdict="incorrect", comment="",
+                 person_id="P2", fact_kind="person")
+    store.record(fact_id="P1/warn1", verdict="correct", comment="",
+                 person_id="P1", fact_kind="warning")
+    store.record(fact_id="rel/P1-P2", verdict="correct", comment="",
+                 person_id="P1", fact_kind="relationship")
+    store.record(fact_id="mar/P1-P2/year", verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="marriage")
+
+    # Two open recalls (person + fact) and one cleared recall.
+    store.record_recall_person(given="eva", surname="")
+    store.record_recall_fact(person_id="P1", field="death_year", value="1950")
+    cleared_rec = store.record_recall_person(given="anna", surname="")
+    store.clear(fact_id=cleared_rec["fact_id"],
+                person_id=cleared_rec["person_id"],
+                fact_kind=cleared_rec["fact_kind"])
+
+    payload = session.verdict_summary_payload()
+
+    assert payload["kinds"]["person"] == {
+        "correct": 1, "incorrect": 1, "recall": 2, "still_open": 0, "cleared": 1,
+    }
+    assert payload["kinds"]["relationship"] == {
+        "correct": 1, "incorrect": 0, "recall": 0, "still_open": 0, "cleared": 0,
+    }
+    assert payload["kinds"]["marriage"] == {
+        "correct": 0, "incorrect": 1, "recall": 0, "still_open": 0, "cleared": 0,
+    }
+    assert payload["warning"] == {"correct": 1, "incorrect": 0, "still_open": 0}
+
+
+def test_verdict_summary_warning_bucket_never_folds_into_incorrect(tmp_path):
+    """A warning-kind fact adjudicated incorrect lands in the warning
+    bucket only -- it is never folded into any kind's incorrect total
+    (MEM126)."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+
+    store.record(fact_id="P1/warn1", verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+    # A real person-fact incorrect too, so we can prove the buckets stay
+    # separate rather than both being zero.
+    store.record(fact_id="P2/birth_year", verdict="incorrect", comment="",
+                 person_id="P2", fact_kind="person")
+
+    payload = session.verdict_summary_payload()
+
+    assert payload["warning"] == {"correct": 0, "incorrect": 1, "still_open": 0}
+    assert payload["kinds"]["person"]["incorrect"] == 1
+    assert payload["kinds"]["relationship"]["incorrect"] == 0
+    assert payload["kinds"]["marriage"]["incorrect"] == 0
+
+
+def test_verdict_summary_cleared_recall_open_vs_cleared_split(tmp_path):
+    """A cleared recall counts under cleared and is excluded from open;
+    a cleared verdict returns its fact to still-open (un-adjudicated)."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+
+    # Adjudicate then retract P1/birth_year: it returns to still-open.
+    store.record(fact_id="P1/birth_year", verdict="correct", comment="",
+                 person_id="P1", fact_kind="person")
+    store.clear(fact_id="P1/birth_year", person_id="P1", fact_kind="person")
+
+    # One cleared recall: not open, counted under cleared.
+    rec = store.record_recall_fact(person_id="P2", field="sex", value="M")
+    store.clear(fact_id=rec["fact_id"], person_id=rec["person_id"],
+                fact_kind=rec["fact_kind"])
+
+    payload = session.verdict_summary_payload()
+
+    assert payload["kinds"]["person"]["correct"] == 0
+    assert payload["kinds"]["person"]["incorrect"] == 0
+    assert payload["kinds"]["person"]["recall"] == 0
+    assert payload["kinds"]["person"]["cleared"] == 1
+    # P1/birth_year (cleared verdict) plus P2/birth_year (never judged)
+    # are both un-adjudicated; the warning is un-adjudicated too.
+    assert payload["kinds"]["person"]["still_open"] == 2
+    assert payload["warning"]["still_open"] == 1
+
+
+def test_verdict_summary_route_read_only_and_sidecar_unchanged(server, tmp_path):
+    """GET /api/verdict-summary serves the rollup and is read-only: a
+    POST/DELETE to the same path is not a write route, and the sidecar
+    and export dir are byte-unchanged by summary requests."""
+    status, _, payload = _json(server.base + "/api/verdict-summary")
+    assert status == 200
+    assert set(payload) == {"kinds", "warning"}
+    assert set(payload["kinds"]) == {"person", "relationship", "marriage"}
+
+    # Read-only: no write verb is served on this path (the explorer has no
+    # POST/DELETE handler for it, so they answer 404/405, never a write).
+    sidecar_path = review_verdicts.store_path_for_index(server.index_path)
+    before = sidecar_path.read_bytes() if sidecar_path.exists() else b""
+    for method, body in (("POST", b"{}"), ("DELETE", b"")):
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        try:
+            conn.request(method, "/api/verdict-summary", body=body)
+            resp = conn.getresponse()
+            resp.read()
+            assert resp.status in (404, 405, 501), (
+                f"{method} /api/verdict-summary answered {resp.status}, "
+                "not a read-only 404/405"
+            )
+        finally:
+            conn.close()
+    after = sidecar_path.read_bytes() if sidecar_path.exists() else b""
+    assert before == after, "a summary request must not change the sidecar"
+
+
+def test_verdict_summary_empty_sidecar_answers_zeros(tmp_path):
+    """A fresh export with no verdict sidecar answers all-zero totals and
+    counts every index fact still-open (un-adjudicated); no error."""
+    index = _build_summary_index()
+    index_path = tmp_path / "fresh_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    session = ReviewSession(index, index_path, tmp_path)
+    assert session.verdicts is None
+
+    payload = session.verdict_summary_payload()
+
+    assert payload["kinds"]["person"] == {
+        "correct": 0, "incorrect": 0, "recall": 0, "still_open": 2, "cleared": 0,
+    }
+    assert payload["kinds"]["relationship"] == {
+        "correct": 0, "incorrect": 0, "recall": 0, "still_open": 1, "cleared": 0,
+    }
+    assert payload["kinds"]["marriage"] == {
+        "correct": 0, "incorrect": 0, "recall": 0, "still_open": 1, "cleared": 0,
+    }
+    assert payload["warning"] == {"correct": 0, "incorrect": 0, "still_open": 1}
+
+
+def test_verdict_summary_unknown_fact_kind_never_misattributed(tmp_path):
+    """A resolved verdict whose fact_id the current export no longer lists
+    (a stale verdict) and whose fact_kind is unknown is never miscounted
+    into any of the three kinds."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+    # A verdict on a fact_id absent from the index, with a junk fact_kind.
+    store.record(fact_id="gone/xyz", verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="junk-kind")
+
+    payload = session.verdict_summary_payload()
+
+    assert payload["kinds"]["person"]["incorrect"] == 0
+    assert payload["kinds"]["relationship"]["incorrect"] == 0
+    assert payload["kinds"]["marriage"]["incorrect"] == 0
+    assert payload["warning"]["incorrect"] == 0
+
+
+def test_verdict_summary_folded_recall_not_double_counted_as_still_open(tmp_path):
+    """A fact-kind recall that folds onto a present export fact counts as
+    a recall, not as still-open (one fact, one row -- the same fold rule
+    the Open facts tab applies)."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+
+    # P2/birth_year is un-adjudicated; report it missing via a fact-kind
+    # recall that folds onto it (person_id + field match the export fact).
+    store.record_recall_fact(person_id="P2", field="birth_year", value="1891")
+
+    payload = session.verdict_summary_payload()
+
+    assert payload["kinds"]["person"]["recall"] == 1
+    # P2/birth_year is the recall, not still-open; P1/birth_year remains
+    # the only un-adjudicated person fact.
+    assert payload["kinds"]["person"]["still_open"] == 1
+    assert payload["kinds"]["person"]["cleared"] == 0
+
+
+# -- Verdict summary tab render pins (M019 S01 T02) --------------------
+
+
+def test_verdict_summary_shell_has_tab_and_pane():
+    """The Verdict summary tab is a fifth top-level tab whose pane mirrors
+    the documents/relationships pane shape and whose switchTab branch is
+    wired to the summary renderer."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="tab-summary"' in shell
+    assert 'id="summary-pane"' in shell
+    assert ">Verdict summary</button>" in shell
+    assert 'switchTab("summary")' in shell
+    assert '#summary-pane.active' in shell
+    assert 'id="tab-summary"' in shell  # the tab button exists
+
+
+def test_verdict_summary_shell_fetches_and_renders_kind_rows():
+    """The pane reads /api/verdict-summary and renders three kind rows plus
+    the warning bucket, each column a deep-linkable number."""
+    shell = review_explorer._SHELL_HTML
+    assert 'getJSON("/api/verdict-summary")' in shell
+    assert "SUMMARY_KINDS" in shell
+    assert "buildSummaryTable" in shell
+    assert "summaryCell" in shell
+    # The three fact kinds and the warning bucket are rendered.
+    for kind in ("person", "relationship", "marriage", "warning"):
+        assert kind in shell, f"the summary must render the {kind} bucket"
+    # The five number columns (correct/incorrect/recall/still open/cleared).
+    for label in ("correct", "incorrect", "recall", "still open", "cleared"):
+        assert label in shell, f"the summary must render the {label} column"
+
+
+def test_verdict_summary_shell_deep_link_prefilters_kind_and_state():
+    """Each number deep-links via openFactKindState, which switches to the
+    Open facts tab and sets exactly one kind + one state, reusing M016's
+    filter state plus the new kind selection."""
+    shell = review_explorer._SHELL_HTML
+    assert "openFactKindState" in shell
+    assert 'switchTab("open")' in shell
+    # The deep link sets the kind and state selections.
+    assert "openKindSelection" in shell
+    assert "openStateSelection" in shell
+    assert "openNameQuery" in shell
+    # The state vocabulary maps onto M016's five states.
+    assert "SUMMARY_STATE_MAP" in shell
+    for state in ("judged", "recall", "open", "cleared"):
+        assert f'"{state}"' in shell, f"SUMMARY_STATE_MAP must target the {state} state"
+
+
+def test_verdict_summary_shell_kind_filter_is_client_side():
+    """The open-facts pane gains a kind filter (single-select radio) that,
+    like M016's state chips, renders from the cached /api/open payload
+    without a second fetch; the summary's deep link drives it."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="open-kind-chips"' in shell
+    assert "OPEN_KIND_FILTERS" in shell
+    assert "openRowSummaryKind" in shell
+    assert "toggleOpenKind" in shell
+    # Recall reports are person-domain: openRowSummaryKind folds recall
+    # kinds under "person".
+    assert 'recall_fact' in shell
+    assert 'recall_person' in shell
+
+
+def test_verdict_summary_shell_deep_link_clears_name_and_single_selects():
+    """openFactKindState clears the name box and any prior kind/state
+    selection, then selects exactly the target kind + state, so the
+    drill-down is deterministic rather than additive."""
+    shell = review_explorer._SHELL_HTML
+    start = shell.index("function openFactKindState")
+    end = shell.index("/* Boot:", start)
+    zone = shell[start:end]
+    assert 'openNameQuery = ""' in zone
+    assert 'openKindSelection = {}' in zone
+    assert 'openStateSelection = {}' in zone
+    assert "openKindSelection[kind] = true" in zone
+    assert "openStateSelection[state] = true" in zone
+    assert 'switchTab("open")' in zone
+
+
+# -- Verdict summary offline battery + shell smoke (M019 S01 T03) --------
+
+
+def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
+    """Offline battery (deep-link resolution): every summary number's
+    click handler passes the *mapped* state (not the raw column name) to
+    openFactKindState, and the state map lands only on states the Open
+    facts tab's five-state filter (OPEN_ROW_STATES) actually partitions
+    over, while every summary kind lands on a kind the kind filter
+    (OPEN_KIND_FILTERS) actually selects.  So each number resolves to
+    Open facts filtered to the matching kind + state, never a dead or
+    off-vocabulary filter target."""
+    shell = review_explorer._SHELL_HTML
+
+    # summaryCell wires the button to openFactKindState with the mapped
+    # state, so correct/incorrect share "judged" (the summary's own
+    # polarity is not expressible in /api/open).
+    cell_start = shell.index("function summaryCell")
+    cell_end = shell.index("function openFactKindState", cell_start)
+    cell_zone = shell[cell_start:cell_end]
+    assert "openFactKindState(kind, SUMMARY_STATE_MAP[state])" in cell_zone
+
+    # The state map: correct/incorrect -> judged, recall -> recall,
+    # still_open -> open, cleared -> cleared.
+    summary_states = {
+        "correct": "judged",
+        "incorrect": "judged",
+        "recall": "recall",
+        "still_open": "open",
+        "cleared": "cleared",
+    }
+    for key, value in summary_states.items():
+        assert re.search(rf"{key}:\s*\"{value}\"", shell), key
+
+    # Every mapped state must be a state the open-facts filter partitions
+    # over (OPEN_ROW_STATES) -- the deep link never targets a dead state.
+    open_states = set(re.findall(
+        r'"([^"]+)"', re.search(r"OPEN_ROW_STATES\s*=\s*\[([^\]]+)\]", shell).group(1)
+    ))
+    assert open_states == {"open", "recall", "judged", "stale", "cleared"}
+    for value in summary_states.values():
+        assert value in open_states, f"{value} must be a filterable open-facts state"
+
+    # Every summary kind (the three + warning) must be a kind the open
+    # facts kind filter selects, so a deep link always lands on a real kind.
+    open_kinds = set(re.findall(
+        r'"([^"]+)"', re.search(r"OPEN_KIND_FILTERS\s*=\s*\[([^\]]+)\]", shell).group(1)
+    ))
+    assert open_kinds == {"person", "relationship", "marriage", "warning"}
+    summary_kinds = set(re.findall(
+        r'"([^"]+)"', re.search(r"SUMMARY_KINDS\s*=\s*\[([^\]]+)\]", shell).group(1)
+    ))
+    assert summary_kinds == {"person", "relationship", "marriage"}
+    assert summary_kinds | {"warning"} == open_kinds
+
+    # buildSummaryTable renders every numeric column through summaryCell
+    # (so each number is a deep link) -- the five columns per kind and the
+    # three numeric columns of the warning bucket (recall/cleared are
+    # deliberately absent there and rendered as an inert "\u2014").
+    for state in ("correct", "incorrect", "recall", "still_open", "cleared"):
+        assert f'summaryCell(kind, "{state}", row.{state})' in shell, state
+    assert 'summaryCell("warning", "correct", warning.correct)' in shell
+    assert 'summaryCell("warning", "incorrect", warning.incorrect)' in shell
+    assert 'summaryCell("warning", "still_open", warning.still_open)' in shell
+
+
+def test_verdict_summary_tab_reachable_over_live_server(server):
+    """Source-pinned shell smoke: GET / serves the embedded shell whose
+    Verdict summary tab (button + pane + switchTab dispatch) is wired, and
+    the live rollup route the tab fetches answers 200 JSON -- the tab is
+    reachable end-to-end."""
+    status, headers, body = _get(server.base + "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    assert 'id="tab-summary"' in html
+    assert 'id="summary-pane"' in html
+    assert 'switchTab("summary")' in html
+    assert 'getJSON("/api/verdict-summary")' in html
+
+    status, headers, payload = _json(server.base + "/api/verdict-summary")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert set(payload) == {"kinds", "warning"}
+    assert set(payload["kinds"]) == {"person", "relationship", "marriage"}
+
+
+def test_export_dir_untouched_by_verdict_summary_requests(server):
+    """The M008 graph-request precedent applied to the verdict-summary
+    route: a rollup read leaves the export directory byte-unchanged
+    (name/size/mtime_ns snapshot identical before and after) -- the
+    summary is computed read-only, never writing the sidecar or any
+    export file."""
+    srv = server
+    before = _snapshot(srv.export_root)
+    assert before, "the export must hold files to protect"
+
+    _json(srv.base + "/api/verdict-summary")
+    _json(srv.base + "/api/verdict-summary")  # repeated reads
+
+    after = _snapshot(srv.export_root)
+    assert before == after, "summary requests must not touch any export file"

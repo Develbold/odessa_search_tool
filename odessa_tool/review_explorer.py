@@ -159,6 +159,13 @@ Endpoints:
                                 is introduced (the route handler itself is
                                 added in S02 T02; the builder and row semantics
                                 live here so S02 reads them from source).
+- ``GET /api/verdict-summary``   the Verdict summary tab rollup (M019 S01):
+                                per fact-kind (person / relationship /
+                                marriage) correct / incorrect / recall /
+                                still-open / cleared-recall counts plus a
+                                separate warning bucket, computed read-only
+                                from the full verdict sidecar and the
+                                index's fact map; no write path, no drift.
 
 Unknown ids and unknown routes answer 404 with an honest JSON error
 body; every response carries ``application/json; charset=utf-8``,
@@ -232,6 +239,10 @@ _FAMILY_BUCKETS = ("parents", "children", "spouses", "siblings")
 #: marriage couple.  The payload groups rows kind-then-pair-name using
 #: this order as the kind rank.
 _RELATIONSHIP_KINDS = ("parent-child", "spouse", "sibling", "marriage")
+
+#: The three reviewable fact families the verdict-summary rollup buckets
+#: over (M019 S01).  Warning-kind facts ride their own bucket (MEM126).
+_SUMMARY_KINDS = ("person", "relationship", "marriage")
 
 _ERROR_ECHO_LIMIT = 120
 _BODY_CAP = 65536  # 64 KiB -- cap for POST request bodies
@@ -930,6 +941,105 @@ class ReviewSession:
             })
         return {"rows": rows, "notes": notes}
 
+    # -- verdict-summary payload (M019 S01) ---------------------------
+
+    def verdict_summary_payload(self) -> dict:
+        """Roll review progress up over the full verdict sidecar.
+
+        Returns ``{"kinds": {...}, "warning": {...}}`` where ``kinds``
+        has one row per fact-kind (``person``, ``relationship``,
+        ``marriage``) and ``warning`` is the separate warning bucket
+        (MEM126: warning-kind verdicts never fold into incorrect).  Each
+        kind row carries five numbers:
+
+        - ``correct`` / ``incorrect`` -- live polarity verdicts bucketed
+          by the fact's index kind (the index is authoritative, so a
+          verdict's own ``fact_kind`` field cannot drift the count);
+        - ``recall`` -- live (uncleared) recall reports.  Recall reports
+          name missing people and missing vital facts, so every recall
+          lands under ``person``; relationship and marriage are always 0
+          (no recall mechanism exists for those kinds);
+        - ``still_open`` -- un-adjudicated index facts of that kind (no
+          live correct/incorrect verdict; a cleared verdict returns the
+          fact here);
+        - ``cleared`` -- cleared recall reports (a ``"cleared"``
+          tombstone whose record was a recall), the resolved half of the
+          recall loop.
+
+        The warning bucket carries ``correct`` / ``incorrect`` (warning
+        facts the reviewer adjudicated) and ``still_open`` (un-adjudicated
+        warning facts).
+
+        Computed read-only from the index's fact map plus the full sidecar
+        (``VerdictStore.load()`` for the cleared-recall tombstones,
+        ``resolved()`` and ``recalls()`` for the live views).  No store is
+        opened for writing, no file is written, and a request that changes
+        nothing on the sidecar changes no byte on disk.
+        """
+        if self.verdicts is None:
+            resolved: dict[str, dict] = {}
+            recalls: dict[str, dict] = {}
+            latest: dict[str, dict] = {}
+        else:
+            resolved = self.verdicts.resolved()
+            recalls = self.verdicts.recalls()
+            latest = self.verdicts.load()
+
+        fact_map = _index_fact_map(self)
+        folded_export_ids, _, _ = _folded_recall_rows(self, recalls, fact_map, resolved)
+
+        kinds: dict[str, dict[str, int]] = {
+            kind: {"correct": 0, "incorrect": 0, "recall": 0,
+                   "still_open": 0, "cleared": 0}
+            for kind in _SUMMARY_KINDS
+        }
+        warning: dict[str, int] = {"correct": 0, "incorrect": 0, "still_open": 0}
+
+        # Live polarity verdicts bucketed by the fact's index kind (the
+        # index is authoritative, so an empty/stale record fact_kind can
+        # never miscount); unknown fact_ids fall back to the record's own
+        # fact_kind so a stale verdict still lands somewhere honest.
+        for fact_id, rec in resolved.items():
+            kind = fact_map.get(fact_id, {}).get("kind") or rec.get("fact_kind", "")
+            verdict = rec.get("verdict", "")
+            if kind == "warning":
+                target = warning
+            elif kind in kinds:
+                target = kinds[kind]
+            else:
+                # A resolved verdict with an unknown kind is not a
+                # person/relationship/marriage fact; keep it out of the
+                # three-kind rollup rather than misattributing it.
+                continue
+            if verdict in ("correct", "incorrect"):
+                target[verdict] += 1
+
+        # Recall reports are person-domain (missing person / missing vital
+        # fact), so the whole live-recall set lands under ``person``.
+        kinds["person"]["recall"] = len(recalls)
+
+        # Cleared recalls: the last record is a cleared tombstone whose
+        # fact_kind marks the original as a recall report.
+        for rec in latest.values():
+            if rec.get("verdict") == "cleared" and rec.get("fact_kind") in (
+                "recall_person", "recall_fact"
+            ):
+                kinds["person"]["cleared"] += 1
+
+        # Still-open: every index fact with no live polarity verdict and
+        # no folded live recall (a fact the reviewer reported missing is a
+        # recall row, not a still-open row -- one fact, one row).
+        for fact_id, info in fact_map.items():
+            if fact_id in resolved or fact_id in folded_export_ids:
+                continue
+            kind = info["kind"]
+            if kind == "warning":
+                warning["still_open"] += 1
+            elif kind in kinds:
+                kinds[kind]["still_open"] += 1
+
+        return {"kinds": kinds, "warning": warning}
+
 
 # ----------------------------------------------------------------------
 # Open-facts payload helpers (M013 S01)
@@ -1358,6 +1468,9 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if segments == ["", "api", "open"]:
             self._send_json(self.session.open_facts_payload())
             return
+        if segments == ["", "api", "verdict-summary"]:
+            self._send_json(self.session.verdict_summary_payload())
+            return
         if segments == ["", "api", "relationships"]:
             self._send_json(self.session.relationships_payload())
             return
@@ -1366,7 +1479,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
             "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
-            "/api/recalls, /api/open, /api/relationships",
+            "/api/recalls, /api/open, /api/verdict-summary, /api/relationships",
         )
 
     # -- responses ------------------------------------------------------
@@ -1896,6 +2009,15 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .relationship-field { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
 .relationship-field-line { font-size: 0.87rem; margin: 0.1rem 0; }
 .relationship-verdict { margin-top: 0.2rem; }
+/* Verdict summary tab (M019 S01): per-kind review-progress rollup.
+   Each number is a link that drills into the Open facts tab filtered to
+   that kind + state; the kind chips are the open-facts pane's kind
+   filter (client-side over the cached payload, like M016's state chips). */
+#summary-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
+#summary-pane.active { display: flex; }
+.summary-table { max-width: 760px; }
+.summary-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
+.summary-link:hover { color: #1a4a1a; }
 </style>
 </head>
 <body>
@@ -1908,6 +2030,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <button type="button" id="tab-open" class="tab-btn">Open facts</button>
 <button type="button" id="tab-documents" class="tab-btn">Documents</button>
 <button type="button" id="tab-relationships" class="tab-btn">Relationships</button>
+<button type="button" id="tab-summary" class="tab-btn">Verdict summary</button>
 </div>
 <div id="layout">
 <nav id="people-pane">
@@ -1927,6 +2050,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <label for="open-search">filter by person name</label>
 <input id="open-search" type="search" placeholder="case-insensitive part of the person name or id" autocomplete="off">
 </div>
+<div id="open-kind-chips" class="open-chip-row"></div>
 <div id="open-chips" class="open-chip-row"></div>
 <div id="open-notes"></div>
 <div id="open-rows"></div>
@@ -1940,6 +2064,10 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div class="open-header"><strong id="relationships-count">0 relationships</strong><span class="hint"> — every relationship edge and recorded marriage couple, grouped by kind then pair; filter by kind below</span><span id="relationships-shown"></span></div>
 <div id="relationship-chips" class="open-chip-row"></div>
 <div id="relationships-list"></div>
+</div>
+<div id="summary-pane">
+<div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; click any number to open its rows in the Open facts tab, filtered to that kind and state</span></div>
+<div id="summary-list"></div>
 </div>
 <script>
 "use strict";
@@ -2772,6 +2900,13 @@ var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", judged: "
 var openRowsCache = null;
 var openNameQuery = "";
 var openStateSelection = {};
+/* M019 S01: the open-facts pane's kind filter, added for the verdict
+   summary's drill-down.  A single kind may be selected at a time (radio,
+   not multi-toggle): the summary's deep links set exactly one kind.  The
+   filter is client-side over the cached /api/open payload, exactly like
+   M016's state chips -- no second fetch, no new query API. */
+var OPEN_KIND_FILTERS = ["person", "relationship", "marriage", "warning"];
+var openKindSelection = {};
 
 /* M016 S01 T01: the five-state MECE partition over /api/open rows, keyed
    only on fields the tab already renders (store, stale, judged,
@@ -2789,23 +2924,40 @@ function openPersonLabel(row) {
   return (row.person_name || row.person_id || "unanchored").toLowerCase();
 }
 
+/* M019 S01: map an open-facts row to the verdict-summary fact kind.  A
+   recall report is person-domain (a missing person or a missing vital
+   fact), so recall rows fold under "person" -- matching the summary's
+   decision that recall/cleared live under kinds.person.  This is the
+   kind the summary's deep links select. */
+function openRowSummaryKind(row) {
+  if (row.kind === "recall_fact" || row.kind === "recall_person") { return "person"; }
+  if (row.kind === "warning") { return "warning"; }
+  if (row.kind === "relationship") { return "relationship"; }
+  if (row.kind === "marriage") { return "marriage"; }
+  return "person";
+}
+
 function switchTab(name) {
   var peopleBtn = document.getElementById("tab-people");
   var openBtn = document.getElementById("tab-open");
   var documentsBtn = document.getElementById("tab-documents");
   var relationshipsBtn = document.getElementById("tab-relationships");
+  var summaryBtn = document.getElementById("tab-summary");
   var layout = document.getElementById("layout");
   var openPane = document.getElementById("open-facts-pane");
   var documentsPane = document.getElementById("documents-pane");
   var relationshipsPane = document.getElementById("relationships-pane");
+  var summaryPane = document.getElementById("summary-pane");
   peopleBtn.classList.remove("active");
   openBtn.classList.remove("active");
   documentsBtn.classList.remove("active");
   relationshipsBtn.classList.remove("active");
+  summaryBtn.classList.remove("active");
   layout.classList.remove("hidden");
   openPane.classList.remove("active");
   documentsPane.classList.remove("active");
   relationshipsPane.classList.remove("active");
+  summaryPane.classList.remove("active");
   if (name === "open") {
     openBtn.classList.add("active");
     layout.classList.add("hidden");
@@ -2821,6 +2973,11 @@ function switchTab(name) {
     layout.classList.add("hidden");
     relationshipsPane.classList.add("active");
     renderRelationships();
+  } else if (name === "summary") {
+    summaryBtn.classList.add("active");
+    layout.classList.add("hidden");
+    summaryPane.classList.add("active");
+    renderVerdictSummary();
   } else {
     peopleBtn.classList.add("active");
   }
@@ -2870,11 +3027,13 @@ function renderOpenFactsList() {
   var rowsEl = document.getElementById("open-rows");
   var notesEl = document.getElementById("open-notes");
   var chipsEl = document.getElementById("open-chips");
+  var kindChipsEl = document.getElementById("open-kind-chips");
   var emptyEl = document.getElementById("open-empty");
   var shownEl = document.getElementById("open-shown");
   rowsEl.textContent = "";
   notesEl.textContent = "";
   chipsEl.textContent = "";
+  kindChipsEl.textContent = "";
   shownEl.textContent = "";
   if (openRowsCache === null) { return; }
   var rows = openRowsCache.rows;
@@ -2887,9 +3046,29 @@ function renderOpenFactsList() {
   var nameMatches = rows.filter(function (row) {
     return openPersonLabel(row).indexOf(openNameQuery) !== -1;
   });
+  /* Kind filter (M019 S01): a single-select radio over the summary's four
+     fact kinds.  Counts are per-kind over the name-filtered rows; the
+     selected kind narrows those rows before the state chips count. */
+  var anyKind = false;
+  OPEN_KIND_FILTERS.forEach(function (kind) {
+    if (openKindSelection[kind]) { anyKind = true; }
+  });
+  OPEN_KIND_FILTERS.forEach(function (kind) {
+    var count = nameMatches.filter(function (row) {
+      return openRowSummaryKind(row) === kind;
+    }).length;
+    var chip = actionButton(kind + " (" + count + ")", function () {
+      toggleOpenKind(kind);
+    }, "open-chip" + (openKindSelection[kind] ? " active" : ""));
+    chip.setAttribute("aria-pressed", openKindSelection[kind] ? "true" : "false");
+    kindChipsEl.appendChild(chip);
+  });
+  var kindMatches = nameMatches.filter(function (row) {
+    return !anyKind || openKindSelection[openRowSummaryKind(row)];
+  });
   var stateCounts = {};
   OPEN_ROW_STATES.forEach(function (state) { stateCounts[state] = 0; });
-  nameMatches.forEach(function (row) { stateCounts[openRowState(row)] += 1; });
+  kindMatches.forEach(function (row) { stateCounts[openRowState(row)] += 1; });
   OPEN_ROW_STATES.forEach(function (state) {
     var chip = actionButton(OPEN_CHIP_LABELS[state] + " (" + stateCounts[state] + ")", function () {
       toggleOpenState(state);
@@ -2902,10 +3081,10 @@ function renderOpenFactsList() {
   OPEN_ROW_STATES.forEach(function (state) {
     if (openStateSelection[state]) { anySelected = true; selectedStates[state] = true; }
   });
-  var shown = nameMatches.filter(function (row) {
+  var shown = kindMatches.filter(function (row) {
     return !anySelected || selectedStates[openRowState(row)];
   });
-  var filterActive = openNameQuery !== "" || anySelected;
+  var filterActive = openNameQuery !== "" || anyKind || anySelected;
   if (filterActive) {
     shownEl.textContent = "showing " + shown.length + " of " + rows.length;
   }
@@ -3112,6 +3291,7 @@ document.getElementById("tab-people").addEventListener("click", function () { sw
 document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
 document.getElementById("tab-documents").addEventListener("click", function () { switchTab("documents"); });
 document.getElementById("tab-relationships").addEventListener("click", function () { switchTab("relationships"); });
+document.getElementById("tab-summary").addEventListener("click", function () { switchTab("summary"); });
 
 /* M016 S01: the filter controls re-render from the cached payload only
    -- toggling a chip or typing in the name box never issues a request.
@@ -3119,6 +3299,20 @@ document.getElementById("tab-relationships").addEventListener("click", function 
    server; this filter renders per keystroke straight from the cache. */
 function toggleOpenState(state) {
   openStateSelection[state] = !openStateSelection[state];
+  renderOpenFactsList();
+}
+
+/* M019 S01: the kind filter is single-select (radio): clicking a kind
+   makes it the one active kind; clicking the active kind clears it.  The
+   summary's deep links set exactly one kind via openFactKindState, so
+   the two surfaces share one selection object. */
+function toggleOpenKind(kind) {
+  if (openKindSelection[kind]) {
+    openKindSelection = {};
+  } else {
+    openKindSelection = {};
+    openKindSelection[kind] = true;
+  }
   renderOpenFactsList();
 }
 
@@ -3411,6 +3605,103 @@ function buildRelationshipField(row, field) {
   }
   box.appendChild(relationshipVerdictControl(field.fact_id, row.person_a, "marriage"));
   return box;
+}
+
+/* Verdict summary tab (M019 S01 T02): a read-only rollup of review
+   progress per fact kind.  The tab fetches /api/verdict-summary once and
+   renders the three kind rows (person / relationship / marriage) plus the
+   separate warning bucket; every number is a deep link into the Open facts
+   tab pre-filtered to that kind + state (reusing M016's name/state filter
+   plus the new kind filter).  Values reach the page through el()/
+   textContent only -- the summary is a count rollup, not trusted markup. */
+
+var SUMMARY_KINDS = ["person", "relationship", "marriage"];
+
+/* The summary's state vocabulary (correct / incorrect / recall / still_open
+   / cleared) maps onto the Open facts tab's five-state partition (open /
+   recall / judged / stale / cleared).  correct and incorrect both resolve
+   to "judged": the /api/open payload records adjudication (judged=true)
+   without polarity, so a finer drill-down is not expressible without
+   forking M016's filter; the exact correct/incorrect totals live in this
+   summary itself.  still_open -> "open", recall -> "recall", cleared ->
+   "cleared". */
+var SUMMARY_STATE_MAP = {
+  correct: "judged",
+  incorrect: "judged",
+  recall: "recall",
+  still_open: "open",
+  cleared: "cleared"
+};
+
+function renderVerdictSummary() {
+  var listEl = document.getElementById("summary-list");
+  listEl.textContent = "";
+  getJSON("/api/verdict-summary").then(function (result) {
+    if (result.status !== 200) {
+      listEl.appendChild(el("p", "missing", "could not load the verdict summary"));
+      return;
+    }
+    listEl.appendChild(buildSummaryTable(result.payload || {}));
+  }).catch(function () {
+    listEl.appendChild(el("p", "missing", "could not load the verdict summary"));
+  });
+}
+
+function buildSummaryTable(payload) {
+  var table = document.createElement("table");
+  table.className = "summary-table";
+  var head = document.createElement("tr");
+  ["kind", "correct", "incorrect", "recall", "still open", "cleared"].forEach(function (label) {
+    head.appendChild(el("th", null, label));
+  });
+  table.appendChild(head);
+  var kinds = payload.kinds || {};
+  SUMMARY_KINDS.forEach(function (kind) {
+    var row = kinds[kind] || {correct: 0, incorrect: 0, recall: 0, still_open: 0, cleared: 0};
+    var tr = document.createElement("tr");
+    tr.appendChild(el("th", null, kind));
+    tr.appendChild(summaryCell(kind, "correct", row.correct));
+    tr.appendChild(summaryCell(kind, "incorrect", row.incorrect));
+    tr.appendChild(summaryCell(kind, "recall", row.recall));
+    tr.appendChild(summaryCell(kind, "still_open", row.still_open));
+    tr.appendChild(summaryCell(kind, "cleared", row.cleared));
+    table.appendChild(tr);
+  });
+  /* The warning bucket has no recall/cleared: those columns stay "—". */
+  var warning = payload.warning || {correct: 0, incorrect: 0, still_open: 0};
+  var wtr = document.createElement("tr");
+  wtr.appendChild(el("th", null, "warning"));
+  wtr.appendChild(summaryCell("warning", "correct", warning.correct));
+  wtr.appendChild(summaryCell("warning", "incorrect", warning.incorrect));
+  wtr.appendChild(el("td", null, "—"));
+  wtr.appendChild(summaryCell("warning", "still_open", warning.still_open));
+  wtr.appendChild(el("td", null, "—"));
+  table.appendChild(wtr);
+  return table;
+}
+
+function summaryCell(kind, state, value) {
+  var td = el("td");
+  var num = (value === undefined || value === null) ? "0" : String(value);
+  td.appendChild(actionButton(num, function () {
+    openFactKindState(kind, SUMMARY_STATE_MAP[state]);
+  }, "summary-link"));
+  return td;
+}
+
+/* The deep link: switch to the Open facts tab and pre-filter to exactly
+   one kind + one state (clearing the name box and any prior selections),
+   so the summary number lands on its matching rows.  Reuses M016's filter
+   state (openNameQuery / openStateSelection) plus the kind selection. */
+function openFactKindState(kind, state) {
+  openNameQuery = "";
+  var searchBox = document.getElementById("open-search");
+  if (searchBox) { searchBox.value = ""; }
+  openKindSelection = {};
+  openKindSelection[kind] = true;
+  openStateSelection = {};
+  openStateSelection[state] = true;
+  switchTab("open");
 }
 
 /* Boot: the header from /api/session, the list from /api/people, and the
