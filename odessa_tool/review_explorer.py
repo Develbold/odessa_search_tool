@@ -84,6 +84,12 @@ Endpoints:
                                 person's immediate-family graph
                                 (``P<n>.svg`` on M008 exports, ``P<n>.png``
                                 on pre-M008 stores)
+- ``GET /api/documents``        the Documents tab corpus: one row per
+                                stored document (index kind 'document' only),
+                                URL-alphabetical, with URL, stored/full char
+                                counts, distinct-person and total-citing-item
+                                counts, and a reverse cited-by list computed
+                                read-only from the review index
 - ``GET /api/documents/<name>`` one stored response text, served only when
                                 the name is a documents-store filename
                                 (40 lowercase hex chars + ``.json``) that
@@ -563,6 +569,116 @@ class ReviewSession:
             "other_spouse": {"id": other_id, "name": other_name},
             "facts": marriage.get("facts") or [],
         }
+
+    def documents_payload(self) -> list[dict]:
+        """The Documents tab corpus: one row per stored document (index
+        kind 'document' only -- snippet and absent entries hold no stored
+        text and are not a browsable document), URL-alphabetical.
+
+        Computed read-only from the review index plus the documents
+        store, exactly like every other GET payload: no store is opened,
+        no file is written.  Each row carries the stored/full char counts
+        straight off the index entry, the distinct-person count (unique
+        persons across every person fact, relationship and marriage that
+        cites the document -- a relationship or marriage cites it from
+        BOTH endpoints, so each contributes both people), the total
+        citing-item count (one per person fact, relationship and marriage
+        fact), and the reverse ``cited_by`` list.
+
+        A document nothing cites appears honestly at 0/0 with an empty
+        ``cited_by`` -- never dropped, never guessed (INV-03 shape: the
+        gap is visible, not fabricated).
+
+        ``cited_by`` entries are the three citation shapes, each carrying
+        a primary ``person_id``/``person_name`` for the shell's
+        ``showPerson`` jump and, for relationships and marriages, the
+        secondary person as ``person_b_id``/``person_b_name``:
+
+        - person fact:  kind ``person``, ``field`` + ``value``.
+        - relationship: kind ``relationship``, ``type`` + the two people.
+        - marriage fact: kind ``marriage``, ``field`` + ``value`` + the
+          two spouses.
+        """
+        # Reverse index: document filename -> citing items, built once by
+        # walking the index's person facts, relationships and marriage
+        # facts in their deterministic export order.
+        citing: dict[str, list[dict]] = {}
+
+        for person in self.people:
+            person_id = person["id"]
+            person_name = self._person_name(person)
+            for fact in (person.get("facts") or []):
+                filename = fact.get("document")
+                if not filename:
+                    continue
+                citing.setdefault(filename, []).append({
+                    "kind": "person",
+                    "person_id": person_id,
+                    "person_name": person_name,
+                    "fact_id": fact.get("fact_id"),
+                    "field": fact.get("field"),
+                    "value": fact.get("value"),
+                })
+
+        for rel in self.relationships:
+            evidence = rel.get("evidence") or {}
+            filename = evidence.get("document")
+            if not filename:
+                continue
+            citing.setdefault(filename, []).append({
+                "kind": "relationship",
+                "person_id": rel.get("person_a"),
+                "person_name": rel.get("person_a_name"),
+                "person_b_id": rel.get("person_b"),
+                "person_b_name": rel.get("person_b_name"),
+                "fact_id": rel.get("fact_id"),
+                "type": rel.get("type"),
+            })
+
+        for marriage in self.marriages:
+            a_id = marriage.get("person_a")
+            a_name = marriage.get("person_a_name")
+            b_id = marriage.get("person_b")
+            b_name = marriage.get("person_b_name")
+            for fact in (marriage.get("facts") or []):
+                filename = fact.get("document")
+                if not filename:
+                    continue
+                citing.setdefault(filename, []).append({
+                    "kind": "marriage",
+                    "person_id": a_id,
+                    "person_name": a_name,
+                    "person_b_id": b_id,
+                    "person_b_name": b_name,
+                    "fact_id": fact.get("fact_id"),
+                    "field": fact.get("field"),
+                    "value": fact.get("value"),
+                })
+
+        rows: list[dict] = []
+        for entry in self.documents:
+            if entry.get("kind") != "document":
+                continue
+            filename = entry.get("document")
+            items = citing.get(filename, [])
+            # Distinct persons: the primary person of every item plus the
+            # secondary endpoint of every relationship/marriage item.
+            distinct: set[str] = set()
+            for item in items:
+                distinct.add(item["person_id"])
+                if item.get("person_b_id"):
+                    distinct.add(item["person_b_id"])
+            rows.append({
+                "url": entry["url"],
+                "document": filename,
+                "stored_chars": entry.get("stored_chars"),
+                "full_chars": entry.get("full_chars"),
+                "distinct_persons": len(distinct),
+                "citing_facts": len(items),
+                "cited_by": items,
+            })
+        rows.sort(key=lambda row: row["url"])
+        return rows
 
     def document_read(self, name: str) -> tuple[int, str | None, bytes]:
         """(status, error_message, body) for GET /api/documents/<name>.
@@ -1109,6 +1225,9 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
                     f"no person with id {_echo(person_id)!r} in this review session",
                 )
             return
+        if segments == ["", "api", "documents"]:
+            self._send_json(self.session.documents_payload())
+            return
         if len(segments) == 4 and segments[1] == "api" and segments[2] == "documents":
             status, message, body = self.session.document_read(segments[3])
             if status == 200:
@@ -1136,8 +1255,8 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
-            "/api/documents/<name>, /api/graphs/<name>, /api/verdicts, /api/recalls, "
-            "/api/open",
+            "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
+            "/api/recalls, /api/open",
         )
 
     # -- responses ------------------------------------------------------
@@ -1635,6 +1754,20 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .open-chip { font: inherit; font-size: 0.78rem; padding: 0.15rem 0.6rem; border: 1px solid #b9b29f; border-radius: 999px; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
 .open-chip:hover { background: #f0ece0; }
 .open-chip.active { background: #ddd7c6; font-weight: bold; }
+/* Documents tab (M017 S01): corpus list, per-document stats, raw-text
+   + cited-by jump.  The pane is a third top-level tab zone like the
+   open-facts pane; each row expands in place to the stored text and the
+   reverse cited-by list, so the raw-text view lives inside this pane
+   rather than the person-page document-view beside the facts. */
+#documents-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
+#documents-pane.active { display: flex; }
+.doc-row { background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.4rem; }
+.doc-url { font-family: ui-monospace, monospace; font-size: 0.78rem; color: #2c4a2c; word-break: break-all; }
+.doc-meta { font-size: 0.78rem; color: #6b6353; margin: 0.1rem 0 0.3rem; }
+.doc-detail { border-top: 1px solid #e2dccd; margin-top: 0.4rem; padding-top: 0.4rem; }
+.doc-detail pre { white-space: pre-wrap; word-break: break-word; background: #f8f6ef; border: 1px solid #e2dccd; border-radius: 4px; padding: 0.6rem; font-size: 0.83rem; margin: 0.5rem 0; }
+.doc-cited-by { margin: 0.2rem 0; padding-left: 1.2rem; }
+.doc-cited-by li { margin: 0.15rem 0; font-size: 0.87rem; }
 </style>
 </head>
 <body>
@@ -1645,6 +1778,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div id="tab-bar">
 <button type="button" id="tab-people" class="tab-btn active">People</button>
 <button type="button" id="tab-open" class="tab-btn">Open facts</button>
+<button type="button" id="tab-documents" class="tab-btn">Documents</button>
 </div>
 <div id="layout">
 <nav id="people-pane">
@@ -1668,6 +1802,10 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div id="open-notes"></div>
 <div id="open-rows"></div>
 <p id="open-empty" class="open-hint" hidden>no open facts</p>
+</div>
+<div id="documents-pane">
+<div class="open-header"><strong id="documents-count">0 documents</strong><span class="hint"> — every stored document with its size and citation counts; click a row to open the raw text and who cites it</span></div>
+<div id="documents-list"></div>
 </div>
 <script>
 "use strict";
@@ -2520,19 +2658,28 @@ function openPersonLabel(row) {
 function switchTab(name) {
   var peopleBtn = document.getElementById("tab-people");
   var openBtn = document.getElementById("tab-open");
+  var documentsBtn = document.getElementById("tab-documents");
   var layout = document.getElementById("layout");
-  var pane = document.getElementById("open-facts-pane");
+  var openPane = document.getElementById("open-facts-pane");
+  var documentsPane = document.getElementById("documents-pane");
+  peopleBtn.classList.remove("active");
+  openBtn.classList.remove("active");
+  documentsBtn.classList.remove("active");
+  layout.classList.remove("hidden");
+  openPane.classList.remove("active");
+  documentsPane.classList.remove("active");
   if (name === "open") {
-    peopleBtn.classList.remove("active");
     openBtn.classList.add("active");
     layout.classList.add("hidden");
-    pane.classList.add("active");
+    openPane.classList.add("active");
     renderOpenFacts();
+  } else if (name === "documents") {
+    documentsBtn.classList.add("active");
+    layout.classList.add("hidden");
+    documentsPane.classList.add("active");
+    renderDocuments();
   } else {
-    openBtn.classList.remove("active");
     peopleBtn.classList.add("active");
-    pane.classList.remove("active");
-    layout.classList.remove("hidden");
   }
 }
 
@@ -2820,6 +2967,7 @@ function deleteJSON(url, errSpan, onOk) {
 
 document.getElementById("tab-people").addEventListener("click", function () { switchTab("people"); });
 document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
+document.getElementById("tab-documents").addEventListener("click", function () { switchTab("documents"); });
 
 /* M016 S01: the filter controls re-render from the cached payload only
    -- toggling a chip or typing in the name box never issues a request.
@@ -2848,6 +2996,125 @@ var PERSON_URL_PARAM = "person";
 function personFromLocation() {
   var id = new URLSearchParams(window.location.search).get(PERSON_URL_PARAM);
   return id ? id : null;
+}
+
+/* Documents tab (M017 S01 T02): one URL-alphabetical row per stored
+   document from /api/documents, each row expanding in place to the raw
+   stored text (fetched from /api/documents/<name>) plus the reverse
+   cited-by list of the people/facts/edges that cite it -- every cited
+   person is a person-link that jumps back through showPerson, switching
+   to the People tab first exactly like the open-facts rows.  Values
+   reach the page through el()/textContent only: the stored text and the
+   URLs are real site data, never markup. */
+
+function renderDocuments() {
+  var listEl = document.getElementById("documents-list");
+  var countEl = document.getElementById("documents-count");
+  listEl.textContent = "";
+  countEl.textContent = "";
+  getJSON("/api/documents").then(function (result) {
+    if (result.status !== 200) {
+      listEl.appendChild(el("p", "missing", "could not load documents"));
+      return;
+    }
+    var rows = (result.payload || []).slice();
+    /* URL-alphabetical: the server already sorts, but the client re-sorts
+       so the tab's contract never depends on the transport order (the
+       "sort" in this task's contract is pinned here). */
+    rows.sort(function (a, b) {
+      return a.url < b.url ? -1 : (a.url > b.url ? 1 : 0);
+    });
+    countEl.textContent = rows.length + " document" + (rows.length === 1 ? "" : "s");
+    if (!rows.length) {
+      listEl.appendChild(el("p", "hint", "no stored documents in this review session"));
+      return;
+    }
+    rows.forEach(function (row) { listEl.appendChild(buildDocumentRow(row)); });
+  }).catch(function () {
+    listEl.appendChild(el("p", "missing", "could not load documents"));
+  });
+}
+
+function buildDocumentRow(row) {
+  var box = el("div", "doc-row");
+  var header = el("div");
+  header.appendChild(el("span", "doc-url", row.url));
+  var meta = "stored " + (row.stored_chars == null ? "?" : row.stored_chars) +
+    " / full " + (row.full_chars == null ? "?" : row.full_chars) + " chars — " +
+    row.distinct_persons + " person" + (row.distinct_persons === 1 ? "" : "s") +
+    " — " + row.citing_facts + " citing fact" + (row.citing_facts === 1 ? "" : "s");
+  header.appendChild(el("div", "doc-meta", meta));
+  header.appendChild(actionButton("stored text + cited by", function () {
+    toggleDocumentDetail(box, row);
+  }, "doc-btn"));
+  box.appendChild(header);
+  box.appendChild(el("div", "doc-detail", ""));
+  return box;
+}
+
+function toggleDocumentDetail(box, row) {
+  var detail = box.querySelector(".doc-detail");
+  if (!detail.hidden) {
+    detail.hidden = true;
+    detail.textContent = "";
+    return;
+  }
+  detail.hidden = false;
+  detail.textContent = "";
+  detail.appendChild(el("h4", null, "cited by"));
+  detail.appendChild(renderCitedBy(row.cited_by || []));
+  detail.appendChild(el("h4", null, "stored response text"));
+  getJSON("/api/documents/" + encodeURIComponent(row.document)).then(function (result) {
+    if (result.status !== 200) {
+      detail.appendChild(el("p", "missing",
+        result.payload && result.payload.error
+          ? result.payload.error : "the document did not resolve"));
+      return;
+    }
+    detail.appendChild(el("pre", null, result.payload.text || ""));
+  }).catch(function () {
+    detail.appendChild(el("p", "missing", "the document could not be fetched"));
+  });
+}
+
+function renderCitedBy(items) {
+  var list = el("ul", "doc-cited-by");
+  if (!items || !items.length) {
+    list.appendChild(el("li", "hint", "nothing cites this document"));
+    return list;
+  }
+  items.forEach(function (item) { list.appendChild(citedByItem(item)); });
+  return list;
+}
+
+function citedByItem(item) {
+  var li = el("li");
+  li.appendChild(actionButton(item.person_name || item.person_id, function () {
+    switchTab("people");
+    showPerson(item.person_id);
+  }, "person-link"));
+  if (item.kind === "person") {
+    li.appendChild(document.createTextNode(
+      " — " + (item.field || "fact") + (item.value !== undefined ? " = " + item.value : "")));
+  } else if (item.kind === "relationship") {
+    li.appendChild(document.createTextNode(" — " + (item.type || "relationship") + " with "));
+    li.appendChild(actionButton(item.person_b_name || item.person_b_id, function () {
+      switchTab("people");
+      showPerson(item.person_b_id);
+    }, "person-link"));
+  } else { // marriage
+    li.appendChild(document.createTextNode(" — married to "));
+    li.appendChild(actionButton(item.person_b_name || item.person_b_id, function () {
+      switchTab("people");
+      showPerson(item.person_b_id);
+    }, "person-link"));
+    if (item.field || item.value !== undefined) {
+      li.appendChild(document.createTextNode(
+        " (" + (item.field || "") + (item.value !== undefined ? " = " + item.value : "") + ")"));
+    }
+  }
+  if (item.fact_id) { li.appendChild(el("span", "fact-id", " — " + item.fact_id)); }
+  return li;
 }
 
 /* Boot: the header from /api/session, the list from /api/people, and the

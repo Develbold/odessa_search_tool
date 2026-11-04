@@ -526,6 +526,305 @@ def test_every_cited_document_serves_text_containing_its_evidence(server):
     assert fetched >= 6 and checked >= 6, "the fixture must exercise the demo property"
 
 
+def test_documents_payload_corpus_counts_and_cited_by(server):
+    """GET /api/documents returns one URL-alphabetical row per stored
+    document (kind 'document' only -- the snippet and absent entries hold
+    no stored text and are not browsable), with stored/full char counts,
+    the distinct-person and total-citing-item counts, and the reverse
+    cited-by list whose entries each carry a clickable person id."""
+    status, headers, rows = _json(server.base + "/api/documents")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    # kind='document' only; URL-alphabetical (family-sheet < register).
+    assert [r["url"] for r in rows] == [URL_FAMILY, URL_REGISTER]
+
+    family, register = rows
+    assert family["document"] == _sha1_name(URL_FAMILY)
+    assert family["stored_chars"] == len(FAMILY_TEXT)
+    assert family["full_chars"] == len(FAMILY_TEXT)
+    # Citing items: P1 birth_year + birth_place, the P1-P2 spouse edge,
+    # and the P1-P2 marriage_year fact = 4 items across persons {P1, P2}.
+    assert family["distinct_persons"] == 2
+    assert family["citing_facts"] == 4
+    assert [c["kind"] for c in family["cited_by"]] == [
+        "person", "person", "relationship", "marriage"
+    ]
+    # Distinct persons include BOTH endpoints of the spouse edge and the
+    # marriage -- the reverse index walks every person a cite reaches.
+    involved = {c["person_id"] for c in family["cited_by"]}
+    involved |= {c["person_b_id"] for c in family["cited_by"] if c.get("person_b_id")}
+    assert involved == {"P1", "P2"}
+
+    birth = family["cited_by"][0]
+    assert birth["person_id"] == "P1" and birth["field"] == "birth_year"
+    assert birth["value"] == "1891" and birth["fact_id"] == "P1/birth_year"
+    spouse = family["cited_by"][2]
+    assert spouse["kind"] == "relationship" and spouse["type"] == "spouse"
+    assert spouse["person_id"] == "P1" and spouse["person_b_id"] == "P2"
+    marriage = family["cited_by"][3]
+    assert marriage["kind"] == "marriage" and marriage["field"] == "marriage_year"
+    assert marriage["person_id"] == "P1" and marriage["person_b_id"] == "P2"
+    assert marriage["value"] == "1920"
+
+    assert register["document"] == _sha1_name(URL_REGISTER)
+    assert register["stored_chars"] == len(REGISTER_TEXT)
+    # One citing item: the P1-P3 parent-child edge, reaching both people.
+    assert register["distinct_persons"] == 2
+    assert register["citing_facts"] == 1
+    rel = register["cited_by"][0]
+    assert rel["kind"] == "relationship" and rel["type"] == "parent-child"
+    assert rel["person_id"] == "P1" and rel["person_b_id"] == "P3"
+
+
+def test_documents_payload_zero_citation_and_url_order(tmp_path):
+    """A stored document nothing cites appears honestly at 0/0 with an
+    empty cited_by -- never dropped, never guessed -- and rows are
+    URL-alphabetical whatever the index's own order is."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [],
+             "facts": [{"field": "birth_year", "fact_id": "P1/birth_year",
+                        "value": "1900", "document_url": "https://a.example/cited",
+                        "document": "a.json"}]},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [],
+        "marriages": [],
+        # Deliberately out of URL order: zero first in the index.
+        "documents": [
+            {"url": "https://z.example/zero", "kind": "document",
+             "document": "z.json", "stored_chars": 10, "full_chars": 10},
+            {"url": "https://a.example/cited", "kind": "document",
+             "document": "a.json", "stored_chars": 5, "full_chars": 5},
+        ],
+    }
+    session = ReviewSession(index, tmp_path / "i.json", tmp_path)
+    rows = session.documents_payload()
+    assert [r["url"] for r in rows] == [
+        "https://a.example/cited", "https://z.example/zero"
+    ]
+    cited, zero = rows
+    assert cited["distinct_persons"] == 1 and cited["citing_facts"] == 1
+    assert cited["cited_by"][0]["person_id"] == "P1"
+    # The zero-citation document is honest at 0/0 with an empty list.
+    assert zero["distinct_persons"] == 0
+    assert zero["citing_facts"] == 0
+    assert zero["cited_by"] == []
+
+
+# -- Documents tab UI (M017 S01 T02) -----------------------------------
+
+
+def test_shell_has_documents_tab_and_pane():
+    """The Documents tab is a third top-level tab: a tab-bar button, a
+    dedicated pane, and a switchTab dispatch on the "documents" name, the
+    same shape as People and Open facts."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="tab-documents"' in shell
+    assert 'id="documents-pane"' in shell
+    assert ">Documents</button>" in shell
+    assert 'switchTab("documents")' in shell
+    # The pane is toggled with the same .active convention as open facts.
+    assert '#documents-pane.active' in shell
+
+
+def test_shell_documents_renders_url_alphabetical():
+    """The Documents tab fetches the /api/documents corpus and re-sorts it
+    URL-alphabetically on the client, so the order never depends on the
+    transport (the task's "sort" contract is pinned in the shell)."""
+    shell = review_explorer._SHELL_HTML
+    assert 'getJSON("/api/documents")' in shell
+    assert "a.url < b.url" in shell
+
+
+def test_shell_documents_row_opens_raw_text_and_cited_by():
+    """Each document row expands in place to the reverse cited-by list
+    plus the raw stored text fetched from /api/documents/<name>."""
+    shell = review_explorer._SHELL_HTML
+    assert 'getJSON("/api/documents/" + encodeURIComponent(row.document))' in shell
+    assert "renderCitedBy" in shell
+    assert "cited_by" in shell
+
+
+def test_shell_documents_cited_by_jumps_to_person():
+    """Every cited-by entry's people are person-links that jump back to the
+    person via showPerson, switching to the People tab first -- the primary
+    endpoint and, for relationships/marriages, the secondary endpoint too."""
+    shell = review_explorer._SHELL_HTML
+    assert 'switchTab("people")' in shell
+    assert "showPerson(item.person_id)" in shell
+    assert "showPerson(item.person_b_id)" in shell
+    assert 'item.person_b_name || item.person_b_id' in shell
+
+
+# -- Documents offline battery + shell smoke (M017 S01 T03) --------------
+
+
+def test_documents_offline_battery_no_drift_and_attribution(tmp_path):
+    """The offline battery: a hand-built index spreading all three citation
+    shapes (person facts, relationships, marriages) across three stored
+    documents plus a zero-citation doc, deliberately out of URL order in
+    the index.  Exactly one row per kind='document' entry (the snippet is
+    excluded), counts match the fixture's attribution, and -- the core
+    invariant -- the cited_by list can never drift from the counts it
+    feeds: its length equals citing_facts and the distinct primary +
+    secondary persons equal distinct_persons for every row."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [],
+             "facts": [
+                 {"field": "birth_year", "fact_id": "P1/birth_year",
+                  "value": "1900", "document_url": "https://m.example/doc-m",
+                  "document": "m.json"},
+                 {"field": "birth_place", "fact_id": "P1/birth_place",
+                  "value": "Xtown", "document_url": "https://m.example/doc-m",
+                  "document": "m.json"},
+             ]},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P3", "primary_given": "Cam", "primary_surname": "Dee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [
+            {"type": "spouse", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/spouse/P1/P2/1",
+             "evidence": {"document": "m.json",
+                          "document_url": "https://m.example/doc-m"}},
+            {"type": "parent-child", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P3", "person_b_name": "Cam Dee",
+             "fact_id": "rel/parent-child/P1/P3/2",
+             "evidence": {"document": "n.json",
+                          "document_url": "https://n.example/doc-n"}},
+        ],
+        "marriages": [
+            {"person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "facts": [
+                 {"field": "marriage_year", "fact_id": "marriage/P1/P2/marriage_year",
+                  "value": "1920", "document_url": "https://m.example/doc-m",
+                  "document": "m.json"},
+                 {"field": "marriage_place", "fact_id": "marriage/P1/P2/marriage_place",
+                  "value": "Yville", "document_url": "https://o.example/doc-o",
+                  "document": "o.json"},
+             ]},
+        ],
+        # Deliberately out of URL order, with the zero-citation doc first.
+        "documents": [
+            {"url": "https://z.example/zero", "kind": "document",
+             "document": "z.json", "stored_chars": 10, "full_chars": 10},
+            {"url": "https://m.example/doc-m", "kind": "document",
+             "document": "m.json", "stored_chars": 5, "full_chars": 20},
+            {"url": "https://n.example/doc-n", "kind": "document",
+             "document": "n.json", "stored_chars": 7, "full_chars": 7},
+            {"url": "https://o.example/doc-o", "kind": "document",
+             "document": "o.json", "stored_chars": 9, "full_chars": 30},
+            {"url": "https://snippet.example/s", "kind": "snippet",
+             "document": "s.json", "stored_chars": 1, "full_chars": 1},
+        ],
+    }
+    session = ReviewSession(index, tmp_path / "i.json", tmp_path)
+    rows = session.documents_payload()
+
+    # One row per stored (kind='document') doc only; the snippet entry is
+    # excluded; URL-alphabetical whatever the index's own order is.
+    assert [r["url"] for r in rows] == [
+        "https://m.example/doc-m", "https://n.example/doc-n",
+        "https://o.example/doc-o", "https://z.example/zero",
+    ]
+
+    by_url = {r["url"]: r for r in rows}
+    # doc-m: 2 person facts + 1 spouse rel + 1 marriage_year = 4 items
+    # reaching {P1, P2}.
+    m = by_url["https://m.example/doc-m"]
+    assert m["citing_facts"] == 4 and m["distinct_persons"] == 2
+    assert [c["kind"] for c in m["cited_by"]] == [
+        "person", "person", "relationship", "marriage"]
+    # doc-n: 1 parent-child rel reaching {P1, P3}.
+    n = by_url["https://n.example/doc-n"]
+    assert n["citing_facts"] == 1 and n["distinct_persons"] == 2
+    # doc-o: 1 marriage_place reaching {P1, P2}.
+    o = by_url["https://o.example/doc-o"]
+    assert o["citing_facts"] == 1 and o["distinct_persons"] == 2
+    assert o["cited_by"][0]["kind"] == "marriage"
+    # zero-citation doc is honest at 0/0.
+    z = by_url["https://z.example/zero"]
+    assert z["citing_facts"] == 0 and z["distinct_persons"] == 0
+    assert z["cited_by"] == []
+
+    # No-drift invariant across every row: the reverse index that builds
+    # cited_by is the same one that produces the two counts, so the length
+    # and the distinct-person set can never disagree with them.
+    for row in rows:
+        persons = {c["person_id"] for c in row["cited_by"]}
+        persons |= {c["person_b_id"] for c in row["cited_by"] if c.get("person_b_id")}
+        assert len(row["cited_by"]) == row["citing_facts"], row["url"]
+        assert len(persons) == row["distinct_persons"], row["url"]
+
+
+def test_documents_tab_reachable_over_live_server(server):
+    """Source-pinned shell smoke: GET / serves the embedded shell whose
+    Documents tab (button + pane + switchTab dispatch) is wired, and the
+    live corpus route the tab fetches answers 200 JSON -- the tab is
+    reachable end-to-end."""
+    status, headers, body = _get(server.base + "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    assert 'id="tab-documents"' in html
+    assert 'id="documents-pane"' in html
+    assert 'switchTab("documents")' in html
+    assert 'getJSON("/api/documents")' in html
+
+    status, headers, rows = _json(server.base + "/api/documents")
+    assert status == 200
+    assert headers["Content-Type"] == "application/json; charset=utf-8"
+    assert isinstance(rows, list) and rows
+
+
+def test_documents_route_read_only_no_write_verbs(server):
+    """The Documents routes are GET-only: every write verb (POST, PUT,
+    PATCH, DELETE) on the corpus and the raw-text name route answers 405
+    with the honest JSON body -- a documents request can never write."""
+    port = server.port
+    for path in ("/api/documents", f"/api/documents/{_sha1_name(URL_FAMILY)}"):
+        for verb, body in (("POST", b"{}"), ("PUT", b""), ("PATCH", b"")):
+            status, _, payload = _raw_request(port, verb, path, body=body)
+            assert status == 405, f"{verb} {path}"
+            assert "not allowed" in payload["error"]
+        status, _, payload = _raw_delete(port, path)
+        assert status == 405 and "not allowed" in payload["error"]
+        # An exotic verb falls into the same honest 405 path.
+        status, _, payload = _raw_request(port, "BREW", path)
+        assert status == 405 and "not allowed" in payload["error"]
+
+
+def test_export_dir_untouched_by_documents_requests(server):
+    """The M008 graph-request precedent applied to the documents routes:
+    a corpus read, every name-route read and the traversal attempts leave
+    the export directory byte-unchanged (name/size/mtime_ns snapshot
+    identical before and after)."""
+    srv = server
+    before = _snapshot(srv.export_root)
+    assert before, "the export must hold files to protect"
+
+    _json(srv.base + "/api/documents")                      # the corpus
+    _json(srv.base + f"/api/documents/{_sha1_name(URL_FAMILY)}")
+    _json(srv.base + f"/api/documents/{_sha1_name(URL_REGISTER)}")
+    _raw_get(srv.port, "/api/documents/..%2F..%2Findex.json")   # traversal
+    _raw_get(srv.port, "/api/documents/../../gruneWoltdamm_review.json")
+    _json(srv.base + "/api/documents/" + "0" * 40 + ".json")   # unknown name
+
+    after = _snapshot(srv.export_root)
+    assert before == after, "documents requests must not touch any export file"
+
+
 # -- negative paths (Q5/Q7) --------------------------------------------
 
 def test_unknown_person_404(server):
@@ -755,7 +1054,7 @@ def test_shell_references_only_implemented_api_routes():
     assert literals, "the shell must drive the explorer through the JSON API"
     for literal in literals:
         assert literal.startswith(
-            ("/api/session", "/api/people", "/api/documents/", "/api/verdicts", "/api/recalls",
+            ("/api/session", "/api/people", "/api/documents", "/api/verdicts", "/api/recalls",
              "/api/graphs/", "/api/open")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
