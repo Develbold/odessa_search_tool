@@ -8,7 +8,7 @@ import logging
 from bs4 import BeautifulSoup
 
 from .config import ODESSA_BASE_URL, ODESSA_SEARCH_PAGE
-from .http_client import PoliteSession, RequestBudgetExceeded
+from .http_client import CacheMissError, PoliteSession, RequestBudgetExceeded
 from .models import SearchHit
 from .parsing import parse_results, passes_village_filter
 from .tui import CrawlState, Phase
@@ -121,6 +121,12 @@ def run_search(
         resp.raise_for_status()
         logger.debug("    -> %s (%s)", resp.url, resp.status_code)
     except RequestBudgetExceeded:
+        raise
+    except CacheMissError:
+        # A cache-only replay abort (scripts/reexport_cache_only.py) is a
+        # control-flow stop, not a per-request failure: re-raise so the
+        # runner's abort handler fires instead of swallowing it as a
+        # generic network error and finishing with empty results.
         raise
     except Exception as exc:  # network/HTTP errors shouldn't kill the whole crawl
         logger.warning("    Request failed for %r / %s: %s", name, category_display, exc)
@@ -239,6 +245,8 @@ def fetch_document(session: PoliteSession, url: str, logger: logging.Logger) -> 
         resp = session.get(url)
         resp.raise_for_status()
     except RequestBudgetExceeded:
+        raise
+    except CacheMissError:
         raise
     except Exception as exc:
         logger.warning("    Failed to fetch document %s: %s", url, exc)

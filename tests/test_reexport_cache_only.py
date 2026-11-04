@@ -20,8 +20,10 @@ from pathlib import Path
 
 import pytest
 
+from odessa_tool import crawl
+from odessa_tool.cache_store import cache_key, write_entry
 from odessa_tool.config import CrawlConfig
-from odessa_tool.http_client import _CachedResponse
+from odessa_tool.http_client import CacheMissError, _CachedResponse
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "reexport_cache_only.py"
 _spec = importlib.util.spec_from_file_location("reexport_cache_only", _SCRIPT)
@@ -113,3 +115,116 @@ def test_live_line_scan_counts_only_non_cached_request_lines(tmp_path):
         encoding="utf-8",
     )
     assert _reexport._count_live_request_lines(cached_only)[0] == 0
+
+# ----------------------------------------------------------------------
+# M021/S01 T02: full-orchestrator integration -- the swallow that the
+# session-level test cannot see (site.run_search's per-request except
+# Exception used to catch the cache miss and log "Request failed ... no
+# live request was issued" instead of propagating).  These drive the REAL
+# orchestrator (crawl.run_crawl) with the cache-only session substituted
+# for crawl.PoliteSession and only discover_form stubbed, so the real
+# search_all_categories -> run_search -> session.post path runs and a cache
+# miss must abort the run, never be swallowed into an empty result.
+# ----------------------------------------------------------------------
+
+_FORM_CONFIG = {
+    "action_url": "https://example.invalid/hsearch",
+    "method": "post",
+    "query_field_name": "sstring",
+    "category_field_name": "CATEGORY",
+    "category_map": {"Bessarabian Collection": "bessarabian"},
+}
+
+
+def _fake_discover_form(session, logger):
+    # Stub only the search-page GET: the miss we exercise is the search
+    # POST, not form discovery, so the form is handed back directly.
+    return dict(_FORM_CONFIG)
+
+
+def _search_post_key(name: str) -> str:
+    """The cache key of the search POST site.run_search issues for ``name``
+    against the single fake category."""
+    return cache_key(
+        "POST", _FORM_CONFIG["action_url"], None,
+        {"sstring": name, "CATEGORY": "bessarabian"},
+    )
+
+
+def _cache_only_config(tmp_path: Path) -> CrawlConfig:
+    return CrawlConfig(
+        given_name="Wilhelm", surname="Gruneberg", contact="test@example.invalid",
+        max_requests=2, request_delay_seconds=0.0,
+        output_dir=tmp_path / "out", cache_dir=tmp_path / "cache",
+        categories=["Bessarabian Collection"],
+    )
+
+
+def _run_cache_only_crawl(monkeypatch, config, on_miss="abort"):
+    """Substitute the cache-only session for crawl.PoliteSession, stub only
+    discover_form, and run the real orchestrator.  Returns (graph, session)."""
+    _reexport._CacheOnlyReplaySession._on_miss = on_miss
+    holder: list[_reexport._CacheOnlyReplaySession] = []
+
+    class _Capturing(_reexport._CacheOnlyReplaySession):
+        def __init__(self, cfg, lgr):
+            super().__init__(cfg, lgr)
+            holder.append(self)
+
+    monkeypatch.setattr(crawl, "PoliteSession", _Capturing)
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover_form)
+    logger = logging.getLogger("test_cache_only_crawl")
+    graph = crawl.run_crawl(config, logger)
+    return graph, holder[0]
+
+
+def test_full_crawl_aborts_on_cache_miss(monkeypatch, tmp_path):
+    """A cache-only replay whose warm cache misses a needed search must
+    abort the run: the miss propagates as CacheMissError out of the real
+    orchestrator rather than being swallowed by site.run_search's generic
+    per-request handler.  (Before T01 this raised no error -- run_search
+    logged 'Request failed ... no live request was issued' and returned
+    [], so the run 'finished' with zero people and zero live requests.)"""
+    config = _cache_only_config(tmp_path)
+    with pytest.raises(CacheMissError) as excinfo:
+        _run_cache_only_crawl(monkeypatch, config, on_miss="abort")
+    assert "cache miss" in str(excinfo.value)
+    assert "no live request was issued" in str(excinfo.value)
+
+
+def test_runner_main_aborts_with_exit_1_and_aborted_line(monkeypatch, tmp_path, capsys):
+    """The runner's own main() surfaces the miss as the loud ABORTED line
+    and exit code 1 -- the acceptance criterion end to end, not merely the
+    orchestrator raising."""
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover_form)
+    out = tmp_path / "out"
+    cache = tmp_path / "cache"
+    rc = _reexport.main([
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--max-requests", "2",
+        "--output-dir", str(out), "--cache-dir", str(cache),
+        "--on-miss", "abort",
+    ])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "ABORTED on cache miss" in captured.out
+
+
+def test_full_crawl_fully_covered_completes_with_zero_live_requests(monkeypatch, tmp_path):
+    """A warm cache that covers every needed search completes the replay
+    with zero live requests: both name-order search POSTs are served as
+    cache hits, no budget slot is spent, and the sentinel session is never
+    reached."""
+    config = _cache_only_config(tmp_path)
+    for name in ("Wilhelm Gruneberg", "Gruneberg Wilhelm"):
+        write_entry(config.cache_dir, _search_post_key(name), {
+            "status_code": 200, "url": _FORM_CONFIG["action_url"],
+            "text": "", "headers": {}, "request": {},
+        })
+    graph, session = _run_cache_only_crawl(monkeypatch, config, on_miss="abort")
+    assert session.request_count == 0
+    assert session.cache_misses == 0
+    assert session.cache_hit_count == 2  # one per name order
+    # The root is the only person: the empty results page yields no relatives.
+    assert len(list(graph.people())) == 1

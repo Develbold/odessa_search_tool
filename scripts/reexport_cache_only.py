@@ -66,15 +66,7 @@ if str(_REPO_ROOT) not in sys.path:
 from odessa_tool import cli, crawl
 from odessa_tool.cache_store import read_entry
 from odessa_tool.config import CrawlConfig
-from odessa_tool.http_client import PoliteSession, _CachedResponse
-
-
-class CacheMissError(RuntimeError):
-    """A cache-only replay needed a response the cache does not hold.
-
-    The message carries only the method and URL -- never the POST body,
-    whose query fields carry the searched person's name (INV-05).
-    """
+from odessa_tool.http_client import CacheMissError, PoliteSession, _CachedResponse
 
 
 class _NoNetworkSentinel:

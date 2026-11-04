@@ -39,6 +39,20 @@ class RequestBudgetExceeded(RuntimeError):
     """Raised once a crawl run has used its full request budget."""
 
 
+class CacheMissError(RuntimeError):
+    """A cache-only replay needed a response the cache does not hold.
+
+    Raised by the cache-only session (scripts/reexport_cache_only.py) when
+    ``--on-miss abort`` is in force and a requested response is absent from
+    the warm cache. It is a control-flow abort, not a per-request failure:
+    ``site.run_search``/``site.fetch_document`` re-raise it rather than
+    swallowing it as a generic network error, so the runner's abort handler
+    fires instead of the run silently completing with per-request warnings.
+    The message carries only the method and URL -- never the POST body,
+    whose query fields carry the searched person's name (INV-05).
+    """
+
+
 class _CachedResponse:
     """A minimal stand-in for ``requests.Response``, covering only what
     site.py actually reads off a response (``status_code``, ``url``,
