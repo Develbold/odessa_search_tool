@@ -21,7 +21,7 @@ import pytest
 
 from odessa_tool.review_explorer import _SHELL_HTML, build_server
 
-from tests.test_review_open_facts import _make_session, _store_for
+from tests.test_review_open_facts import OPEN_ROW_STATES, _make_session, _store_for
 
 SHELL = _SHELL_HTML
 
@@ -30,6 +30,14 @@ def _tab_zone():
     """Isolate the Open facts tab code region."""
     start = SHELL.index("function switchTab(name)")
     end = SHELL.index("/* Link-target contract", start)
+    return SHELL[start:end]
+
+
+def _shell_function(name: str) -> str:
+    """Slice one top-level shell function (to the next top-level `function`
+    declaration), wherever it sits in _SHELL_HTML."""
+    start = SHELL.index("function " + name)
+    end = SHELL.index("\nfunction ", start)
     return SHELL[start:end]
 
 
@@ -236,6 +244,148 @@ def test_shell_open_facts_tab_dom_has_expected_container_ids():
     assert 'id="open-rows"' in SHELL
     assert 'id="open-notes"' in SHELL
     assert 'id="open-empty"' in SHELL
+
+
+# ---------------------------------------------------------------------------
+# M016 S01 T02: the Open facts tab's client-side filter (name substring +
+# five state chips).  These pins hold the filter to /api/open bytes only.
+
+
+def test_shell_open_filter_is_client_side_over_api_open_bytes():
+    """The filter renders from cached /api/open bytes: the tab zone keeps
+    exactly one fetch (the /api/open read) and never joins a second
+    payload -- judged polarity is NOT fetched from /api/verdicts."""
+    tab = _tab_zone()
+    assert tab.count("getJSON(") == 1, (
+        "the tab zone must own exactly one fetch: the /api/open read"
+    )
+    assert 'getJSON("/api/open")' in tab
+    assert 'getJSON("/api/verdicts")' not in tab, (
+        "judged polarity must not be joined from a second payload"
+    )
+    assert 'getJSON("/api/recalls")' not in tab
+
+
+def test_open_filter_toggles_and_typing_never_refetch():
+    """Chip toggles and name-box typing re-render from the cache only:
+    neither path issues a request."""
+    tab = _tab_zone()
+    toggle = re.search(r"function toggleOpenState\(state\)\s*\{.*?\}", tab, re.DOTALL)
+    assert toggle is not None, "toggleOpenState must exist in the tab"
+    toggle_zone = toggle.group(0)
+    assert "renderOpenFactsList()" in toggle_zone, (
+        "a chip toggle must re-render from the cache"
+    )
+    assert "getJSON" not in toggle_zone, "a chip toggle must never refetch"
+    search = re.search(
+        r'openSearchBox\.addEventListener\("input", function \(\) \{.*?\}\);',
+        tab, re.DOTALL,
+    )
+    assert search is not None, "the open-search input listener must exist"
+    search_zone = search.group(0)
+    assert "renderOpenFactsList()" in search_zone, (
+        "typing must re-render from the cache"
+    )
+    assert "getJSON" not in search_zone, "typing must never refetch"
+
+
+def test_open_filter_state_partition_keys_payload_fields_only():
+    """openRowState classifies a row using only the four payload fields the
+    tab already renders, produces all five state literals, and the shell's
+    OPEN_ROW_STATES list matches the Python partition's list."""
+    zone = _shell_function("openRowState")
+    for field in ("row.stale", "row.judged", "row.store", "row.recorded_at"):
+        assert field in zone, f"the partition must key on {field}"
+    row_fields = set(re.findall(r"row\.([A-Za-z_]+)", zone))
+    assert row_fields <= {"stale", "judged", "store", "recorded_at"}, (
+        f"the partition must key only on the rendered payload fields, got {row_fields}"
+    )
+    for literal in ('"stale"', '"judged"', '"recall"', '"cleared"', '"open"'):
+        assert literal in zone, f"openRowState must produce the {literal} state"
+    listed = re.search(r"var OPEN_ROW_STATES = \[([^\]]*)\];", SHELL)
+    assert listed is not None, "the shell must declare OPEN_ROW_STATES"
+    states = re.findall(r'"([^"]+)"', listed.group(1))
+    assert states == list(OPEN_ROW_STATES), (
+        "the shell's chip-state list must match the Python partition's list"
+    )
+
+
+def test_open_name_filter_is_case_insensitive_substring():
+    """The name filter matches the exact label the row renders
+    (person_name || person_id || 'unanchored'), case-folded on both sides,
+    as a substring."""
+    zone = _shell_function("openPersonLabel")
+    assert 'row.person_name || row.person_id || "unanchored"' in zone, (
+        "openPersonLabel must reuse exactly the label buildOpenRow renders"
+    )
+    assert "toLowerCase()" in zone, "the label must be case-folded"
+    tab = _tab_zone()
+    search = re.search(
+        r'openSearchBox\.addEventListener\("input", function \(\) \{.*?\}\);',
+        tab, re.DOTALL,
+    )
+    assert search is not None
+    assert "toLowerCase()" in search.group(0), (
+        "the typed query must be lowercased"
+    )
+    listing = _shell_function("renderOpenFactsList")
+    assert "openPersonLabel(row).indexOf(openNameQuery)" in listing, (
+        "the list filter must substring-match the rendered label"
+    )
+
+
+def test_open_list_renderer_never_touches_header_count():
+    """The filtered list renderer draws from the cache only and never
+    references the header count: #open-count is the fetch path's alone, so
+    filtering can never move it."""
+    zone = _shell_function("renderOpenFactsList")
+    assert "open-count" not in zone, (
+        "renderOpenFactsList must never reference the header count"
+    )
+    assert "openRowsCache" in zone, (
+        "the list renderer must read the cached payload"
+    )
+
+
+def test_open_filter_rows_use_the_unchanged_row_builder():
+    """Filtered rows still render through the M013 person-grouping loop and
+    the unchanged buildOpenRow: stale guard, badges, jump and actions all
+    behave exactly as before."""
+    zone = _shell_function("renderOpenFactsList")
+    assert "currentKey" in zone, "the person-grouping loop must survive filtering"
+    assert '"open-group"' in zone
+    assert "buildOpenRow(row)" in zone, (
+        "rows must render through the unchanged buildOpenRow builder"
+    )
+
+
+def test_open_filter_shown_hint_and_honest_empty_message():
+    """#open-shown exists in the markup; the list renderer writes the
+    'showing k of n' hint only while a filter is active, and the empty
+    message is honest about which of the two empty states it is."""
+    assert 'id="open-shown"' in SHELL
+    zone = _shell_function("renderOpenFactsList")
+    assert '"showing "' in zone, "the shown hint must be a textContent literal"
+    assert 'openNameQuery !== ""' in zone, (
+        "the hint gate must account the name filter"
+    )
+    assert "if (filterActive)" in zone, (
+        "the hint must be written only under an active filter"
+    )
+    assert '"no rows match the current filters"' in zone, (
+        "a non-empty payload with an empty filtered set must say so"
+    )
+    assert '"no open facts"' in zone, (
+        "an empty payload must keep today's empty message"
+    )
+
+
+def test_open_filter_dom_has_expected_container_ids():
+    """The filter's DOM contract: the name box, the chip row and the
+    shown-hint span all exist in the pane markup."""
+    assert 'id="open-search"' in SHELL
+    assert 'id="open-chips"' in SHELL
+    assert 'id="open-shown"' in SHELL
 
 
 def _route_get(url: str) -> tuple[int, dict, bytes]:

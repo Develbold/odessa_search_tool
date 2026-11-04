@@ -1628,6 +1628,13 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .open-actions > * { display: inline-block; margin-right: 0.4rem; vertical-align: middle; }
 .open-comment { font: inherit; font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 160px; }
 .open-hint { color: #77705f; font-style: italic; }
+/* Open facts tab filter (M016 S01): name box + state chips. */
+.open-filter-row { margin-bottom: 0.5rem; }
+#open-search { font: inherit; font-size: 0.85rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.2rem 0.4rem; width: 280px; }
+.open-chip-row { margin-bottom: 0.6rem; }
+.open-chip { font: inherit; font-size: 0.78rem; padding: 0.15rem 0.6rem; border: 1px solid #b9b29f; border-radius: 999px; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
+.open-chip:hover { background: #f0ece0; }
+.open-chip.active { background: #ddd7c6; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -1652,7 +1659,12 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 </main>
 </div>
 <div id="open-facts-pane">
-<div class="open-header"><strong id="open-count">0 open facts</strong><span class="hint"> — unadjudicated verdict rows and live recall reports</span></div>
+<div class="open-header"><strong id="open-count">0 open facts</strong><span class="hint"> — unadjudicated verdict rows and live recall reports</span><span id="open-shown"></span></div>
+<div class="open-filter-row">
+<label for="open-search">filter by person name</label>
+<input id="open-search" type="search" placeholder="case-insensitive part of the person name or id" autocomplete="off">
+</div>
+<div id="open-chips" class="open-chip-row"></div>
 <div id="open-notes"></div>
 <div id="open-rows"></div>
 <p id="open-empty" class="open-hint" hidden>no open facts</p>
@@ -2476,6 +2488,35 @@ function renderSessionError(payload) {
    reads /api/open and drives the existing /api/verdicts and /api/recalls
    write routes; the person page surfaces stay unchanged. */
 
+/* M016 S01: the Open facts tab's client-side filter state.  The filter
+   renders from the last successful /api/open payload (openRowsCache) --
+   the route gains no query API and no second fetch ever joins the
+   render.  The chips expose the five-state MECE partition pinned by T01
+   (cross-pinned against tests/test_review_open_facts.py); the name
+   filter is a case-insensitive substring over exactly the label
+   buildOpenRow renders, so it never matches text the user cannot see. */
+var OPEN_ROW_STATES = ["open", "recall", "judged", "stale", "cleared"];
+var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", judged: "fact judged", stale: "stale", cleared: "cleared" };
+var openRowsCache = null;
+var openNameQuery = "";
+var openStateSelection = {};
+
+/* M016 S01 T01: the five-state MECE partition over /api/open rows, keyed
+   only on fields the tab already renders (store, stale, judged,
+   recorded_at).  Mirrored by _row_state in tests/test_review_open_facts.py;
+   the two must move together (cross-pinned). */
+function openRowState(row) {
+  if (row.stale === true) { return "stale"; }
+  if (row.judged === true) { return "judged"; }
+  if (row.store === "recall") { return "recall"; }
+  if (row.store === "verdict") { return row.recorded_at ? "cleared" : "open"; }
+  return "open"; // unreachable fallback: an unknown-shaped row renders as open
+}
+
+function openPersonLabel(row) {
+  return (row.person_name || row.person_id || "unanchored").toLowerCase();
+}
+
 function switchTab(name) {
   var peopleBtn = document.getElementById("tab-people");
   var openBtn = document.getElementById("tab-open");
@@ -2495,13 +2536,23 @@ function switchTab(name) {
   }
 }
 
+/* Fetch half of the split render: the one GET /api/open this tab zone
+   owns.  The header count is the full Σ(row.counted) over ALL fetched
+   rows -- it never moves with the filters below (M013's count pin
+   regexes this reduce shape).  On success the payload is cached and the
+   list renderer applies the filters; on a non-200 or network error the
+   rows element gets today's honest error paragraph, the cache is
+   retained but not rendered, and the chips stay empty. */
 function renderOpenFacts() {
   var rowsEl = document.getElementById("open-rows");
   var notesEl = document.getElementById("open-notes");
   var countEl = document.getElementById("open-count");
-  var emptyEl = document.getElementById("open-empty");
+  var chipsEl = document.getElementById("open-chips");
+  var shownEl = document.getElementById("open-shown");
   rowsEl.textContent = "";
   notesEl.textContent = "";
+  chipsEl.textContent = "";
+  shownEl.textContent = "";
   getJSON("/api/open").then(function (result) {
     if (result.status !== 200) {
       rowsEl.appendChild(el("p", "missing", "could not load open facts"));
@@ -2509,34 +2560,87 @@ function renderOpenFacts() {
     }
     var payload = result.payload || {};
     var rows = payload.rows || [];
-    var notes = payload.notes || [];
     var count = rows.reduce(function (sum, row) { return sum + (row.counted ? 1 : 0); }, 0);
     countEl.textContent = count + " open fact" + (count === 1 ? "" : "s");
-    notes.forEach(function (note) {
-      var box = el("div", "open-note", "");
-      box.appendChild(el("strong", null, note.code || "note"));
-      box.appendChild(document.createTextNode(": " + (note.message || "")));
-      notesEl.appendChild(box);
-    });
-    if (!rows.length) {
-      emptyEl.hidden = false;
-      return;
-    }
-    emptyEl.hidden = true;
-    var currentKey = null;
-    rows.forEach(function (row) {
-      var key = (row.person_id || "") + "|" + (row.person_name || "");
-      if (key !== currentKey) {
-        currentKey = key;
-        var headingText = row.person_name
-          ? row.person_name + " (" + row.person_id + ")"
-          : (row.person_id || "unanchored");
-        rowsEl.appendChild(el("div", "open-group", headingText));
-      }
-      rowsEl.appendChild(buildOpenRow(row));
-    });
+    openRowsCache = { rows: rows, notes: payload.notes || [] };
+    renderOpenFactsList();
   }).catch(function () {
     rowsEl.appendChild(el("p", "missing", "could not load open facts"));
+  });
+}
+
+/* Render half of the split: draws only from openRowsCache,
+   openNameQuery and openStateSelection -- no request, no header count
+   write.  Per-chip counts are taken over the name-filtered rows (name
+   first, state free), so typing a surname answers "any rows of this
+   state for this name?" before a chip is toggled.  A null cache (no
+   successful fetch yet) leaves the wiped containers empty and hides
+   the empty hint: the fetch path owns the error paragraph. */
+function renderOpenFactsList() {
+  var rowsEl = document.getElementById("open-rows");
+  var notesEl = document.getElementById("open-notes");
+  var chipsEl = document.getElementById("open-chips");
+  var emptyEl = document.getElementById("open-empty");
+  var shownEl = document.getElementById("open-shown");
+  rowsEl.textContent = "";
+  notesEl.textContent = "";
+  chipsEl.textContent = "";
+  shownEl.textContent = "";
+  if (openRowsCache === null) { return; }
+  var rows = openRowsCache.rows;
+  openRowsCache.notes.forEach(function (note) {
+    var box = el("div", "open-note", "");
+    box.appendChild(el("strong", null, note.code || "note"));
+    box.appendChild(document.createTextNode(": " + (note.message || "")));
+    notesEl.appendChild(box);
+  });
+  var nameMatches = rows.filter(function (row) {
+    return openPersonLabel(row).indexOf(openNameQuery) !== -1;
+  });
+  var stateCounts = {};
+  OPEN_ROW_STATES.forEach(function (state) { stateCounts[state] = 0; });
+  nameMatches.forEach(function (row) { stateCounts[openRowState(row)] += 1; });
+  OPEN_ROW_STATES.forEach(function (state) {
+    var chip = actionButton(OPEN_CHIP_LABELS[state] + " (" + stateCounts[state] + ")", function () {
+      toggleOpenState(state);
+    }, "open-chip" + (openStateSelection[state] ? " active" : ""));
+    chip.setAttribute("aria-pressed", openStateSelection[state] ? "true" : "false");
+    chipsEl.appendChild(chip);
+  });
+  var anySelected = false;
+  var selectedStates = {};
+  OPEN_ROW_STATES.forEach(function (state) {
+    if (openStateSelection[state]) { anySelected = true; selectedStates[state] = true; }
+  });
+  var shown = nameMatches.filter(function (row) {
+    return !anySelected || selectedStates[openRowState(row)];
+  });
+  var filterActive = openNameQuery !== "" || anySelected;
+  if (filterActive) {
+    shownEl.textContent = "showing " + shown.length + " of " + rows.length;
+  }
+  if (!rows.length) {
+    emptyEl.textContent = "no open facts";
+    emptyEl.hidden = false;
+    return;
+  }
+  if (!shown.length) {
+    emptyEl.textContent = "no rows match the current filters";
+    emptyEl.hidden = false;
+    return;
+  }
+  emptyEl.hidden = true;
+  var currentKey = null;
+  shown.forEach(function (row) {
+    var key = (row.person_id || "") + "|" + (row.person_name || "");
+    if (key !== currentKey) {
+      currentKey = key;
+      var headingText = row.person_name
+        ? row.person_name + " (" + row.person_id + ")"
+        : (row.person_id || "unanchored");
+      rowsEl.appendChild(el("div", "open-group", headingText));
+    }
+    rowsEl.appendChild(buildOpenRow(row));
   });
 }
 
@@ -2716,6 +2820,18 @@ function deleteJSON(url, errSpan, onOk) {
 
 document.getElementById("tab-people").addEventListener("click", function () { switchTab("people"); });
 document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
+
+/* M016 S01: the filter controls re-render from the cached payload only
+   -- toggling a chip or typing in the name box never issues a request.
+   The People tab debounces its search only because that search hits the
+   server; this filter renders per keystroke straight from the cache. */
+function toggleOpenState(state) {
+  openStateSelection[state] = !openStateSelection[state];
+  renderOpenFactsList();
+}
+
+var openSearchBox = document.getElementById("open-search");
+openSearchBox.addEventListener("input", function () { openNameQuery = openSearchBox.value.toLowerCase(); renderOpenFactsList(); });
 
 /* Link-target contract (M008 T05), restated here: every node of an
    inlined family graph hyperlinks to the shell's person-selection URL --
