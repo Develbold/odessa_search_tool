@@ -220,9 +220,19 @@ def _write_documents(
     document_texts: dict[str, str],
     snippet_texts: dict[str, str],
     documents_dir: Path,
+    replayed_not_fetched_urls: frozenset[str] | None = None,
 ) -> tuple[list[dict], dict[str, str], dict[str, int]]:
     """Assemble and write the documents store; return the index entries,
-    the url -> filename map, and the summary counts."""
+    the url -> filename map, and the summary counts.
+
+    ``replayed_not_fetched_urls`` (T03) names the held full-text
+    documents the held-text recovery pass inherited from the previous
+    export rather than fetched this run.  A stored document whose URL is
+    in that set is stamped ``replayed_not_fetched: True`` in BOTH the
+    index ``documents`` entry and the per-document JSON payload -- an
+    additive flag that never changes the stored ``text``,
+    ``stored_chars``, ``full_chars`` or ``kind``, so a fetched document
+    and a cold run (empty set) stay byte-identical."""
     entries: list[dict] = []
     filename_by_url: dict[str, str] = {}
     counts = {"documents": 0, "snippet": 0, "absent": 0}
@@ -259,6 +269,7 @@ def _write_documents(
         # verbatim-matchable in it -- truncated is honestly false.
         full_chars = len(text)
         filename = _document_filename(url)
+        replayed = replayed_not_fetched_urls is not None and url in replayed_not_fetched_urls
         payload = {
             "url": url,
             "kind": kind,
@@ -267,17 +278,22 @@ def _write_documents(
             "stored_chars": full_chars,
             "full_chars": full_chars,
         }
+        if replayed:
+            payload["replayed_not_fetched"] = True
         (documents_dir / filename).write_text(
             json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8"
         )
-        entries.append({
+        entry = {
             "url": url,
             "kind": kind,
             "document": filename,
             "truncated": False,
             "stored_chars": full_chars,
             "full_chars": full_chars,
-        })
+        }
+        if replayed:
+            entry["replayed_not_fetched"] = True
+        entries.append(entry)
         filename_by_url[url] = filename
         counts["documents"] += 1
         if kind == "snippet":
@@ -509,6 +525,7 @@ def export_review(
     linked_ids: frozenset[str] | None,
     review_graphs_dir: Path | None,
     logger: logging.Logger | None = None,
+    replayed_not_fetched_urls: frozenset[str] | None = None,
 ) -> dict:
     """Write the review index, documents store, and (optionally) per-person
     graphs store; return summary counts for the CLI log lines.
@@ -541,6 +558,14 @@ def export_review(
     the index stays byte-identical to the pre-S03 shape. SCHEMA_VERSION
     stays 1: additive-only, exactly like the S01 graphs fields.
 
+    ``replayed_not_fetched_urls`` (T03) names the held full-text
+    documents inherited from the previous export by the held-text
+    recovery pass (``crawl.run_crawl``'s ``inherited_document_urls``
+    output).  Each stored document whose URL is in the set is stamped
+    ``replayed_not_fetched: true`` in its index ``documents`` entry and
+    per-document payload; None or an empty set stamps nothing and the
+    export stays byte-identical to today (a fetched-only or cold run).
+
     Returns {"documents", "snippet", "absent", "people",
     "relationships", "marriages", "graphs", "graphs_rendered",
     "graphs_unchanged"}: the document counts describe
@@ -559,7 +584,8 @@ def export_review(
 
     cited_urls = _cited_urls(graph)
     document_entries, filename_by_url, document_counts = _write_documents(
-        cited_urls, document_texts, snippet_texts, documents_dir
+        cited_urls, document_texts, snippet_texts, documents_dir,
+        replayed_not_fetched_urls,
     )
 
     people = [

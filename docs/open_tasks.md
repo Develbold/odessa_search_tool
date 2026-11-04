@@ -2741,6 +2741,73 @@ is a derived empty as of this recording, re-derived by the run; any
 still-missing row the run does produce carries its loop-integrity answer
 per person and its `fix-insufficient` open-list entry.
 
+### Run transcript (owed operator step): recorded 2026-11-04 (zero-request warm-cache re-export + --verify-present presence checklist)
+
+**Step 1 -- zero-request warm-cache re-export** (run log
+`search_log_20261104_090425.txt`, 09:04:25 local; main checkout only,
+MEM079).  Every request in the run logged `(cached)` -- zero live request
+lines; the seeding summary line read:
+
+    Recall seeding: 30 live recall(s) ... -> 22 seeded search subject(s) (0 fact-kind skipped, 0 partial-name skipped).
+
+Fresh export counts, identical to the audited snapshot: people 306,
+relationships 525, marriages 29, documents 43.  Command shape uses the
+§31 exact-operator-command placeholders (`<G>`/`<S>`/`<contact>`); the
+literal base name and the real names live only in gitignored space
+(INV-05):
+
+    cd <main checkout>
+    odessa-tool --given <G> --surname <S> --contact "<contact>" \
+        --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
+        --on-miss abort --output-dir odessa_results --cache-dir .odessa_cache
+
+**Step 2 -- per-person presence checklist** (report `generated_at`
+2026-11-04T08:06:05+00:00, written as
+`<base>_presence_missing_audit.json` in the gitignored output dir).  Named
+population 22 persons: 30 live person-kind recall records deduped to 22
+unique canonical subjects, all sourced `sidecar-recall`.  Verdict counts:
+`recovered` 22 / `fix-insufficient` 0 / `escalated` 0.  All four checks
+pass for all 22: `index-present` 22, `facts-cite-held-text` 22,
+`linked-gedcom` 22, `family-graph` 22.  Loop reading
+`not-needed (person present in the fresh export)` for all 22.
+`runtime.zero_requests_by_construction` true, `runtime.cache_consulted`
+false, `runtime.read_only` true.
+
+### Per-person recovery table
+
+All 22 named persons `recovered`, all four checks `pass` (name-free;
+P-key -> real name via the gitignored `<base>_presence_missing_audit.json`
+`persons` array `audit_key` field, one-to-one with the FULL named
+population -- INV-05):
+
+| P-key | verdict | index-present | facts-cite-held-text | linked-gedcom | family-graph |
+|-------|----------|---------------|----------------------|---------------|--------------|
+| P1 | recovered | pass | pass | pass | pass |
+| P2 | recovered | pass | pass | pass | pass |
+| P3 | recovered | pass | pass | pass | pass |
+| P4 | recovered | pass | pass | pass | pass |
+| P5 | recovered | pass | pass | pass | pass |
+| P6 | recovered | pass | pass | pass | pass |
+| P7 | recovered | pass | pass | pass | pass |
+| P8 | recovered | pass | pass | pass | pass |
+| P9 | recovered | pass | pass | pass | pass |
+| P10 | recovered | pass | pass | pass | pass |
+| P11 | recovered | pass | pass | pass | pass |
+| P12 | recovered | pass | pass | pass | pass |
+| P13 | recovered | pass | pass | pass | pass |
+| P14 | recovered | pass | pass | pass | pass |
+| P15 | recovered | pass | pass | pass | pass |
+| P16 | recovered | pass | pass | pass | pass |
+| P17 | recovered | pass | pass | pass | pass |
+| P18 | recovered | pass | pass | pass | pass |
+| P19 | recovered | pass | pass | pass | pass |
+| P20 | recovered | pass | pass | pass | pass |
+| P21 | recovered | pass | pass | pass | pass |
+| P22 | recovered | pass | pass | pass | pass |
+
+The 1:1 accounting rule holds: the 22 P-keys cover the full named
+population exactly, zero unaccounted.
+
 **Run transcript: verification of the landed tool (this worktree;
 offline, synthetic fixtures only).**  `python3
 scripts/audit_missing_people.py --self-test` -- 32 checks ok across the
@@ -2894,8 +2961,350 @@ the full offline suite and the INV-05 fixture-shape gate re-ran green
 at recording time -- the exact runs are in this task's Verification
 Evidence table.
 
-**Final recovery table (the owed rows -- slots stay empty until the operator's runs land them).**
+**Final recovery table (recorded 2026-11-04 from the operator's runs -- rows below are the landed checklist verdicts; the explorer-walk confirmation note stays pending until step 3 lands).**
 
 | P-key | status | operator confirmation note |
 |-------|--------|----------------------------|
-| _owed_ | _owed_ | _filled one row per named person by the operator's acceptance walk; name-free per INV-05 -- P-key -> real name via the gitignored `<base>_presence_missing_audit.json` `audit_key`_ |
+| P1 | recovered | pending explorer walk (step 3) |
+| P2 | recovered | pending explorer walk (step 3) |
+| P3 | recovered | pending explorer walk (step 3) |
+| P4 | recovered | pending explorer walk (step 3) |
+| P5 | recovered | pending explorer walk (step 3) |
+| P6 | recovered | pending explorer walk (step 3) |
+| P7 | recovered | pending explorer walk (step 3) |
+| P8 | recovered | pending explorer walk (step 3) |
+| P9 | recovered | pending explorer walk (step 3) |
+| P10 | recovered | pending explorer walk (step 3) |
+| P11 | recovered | pending explorer walk (step 3) |
+| P12 | recovered | pending explorer walk (step 3) |
+| P13 | recovered | pending explorer walk (step 3) |
+| P14 | recovered | pending explorer walk (step 3) |
+| P15 | recovered | pending explorer walk (step 3) |
+| P16 | recovered | pending explorer walk (step 3) |
+| P17 | recovered | pending explorer walk (step 3) |
+| P18 | recovered | pending explorer walk (step 3) |
+| P19 | recovered | pending explorer walk (step 3) |
+| P20 | recovered | pending explorer walk (step 3) |
+| P21 | recovered | pending explorer walk (step 3) |
+| P22 | recovered | pending explorer walk (step 3) |
+
+The 1:1 accounting rule holds: 22 P-keys cover the full named population,
+zero unaccounted; name-free per INV-05 -- P-key -> real name via the
+gitignored `<base>_presence_missing_audit.json` `audit_key`.
+
+## 32. Verdict-ground-truth gate: the reviewer's verdicts become a per-iteration regression floor (M015/S01)
+
+The reviewer's `correct` / `incorrect` / recall (`missing`) marks in the
+base-scoped verdicts sidecar (D081) are the project's only
+human-confirmed ground truth, and before M015/S01 nothing enforced that
+they keep holding across re-runs.  The gate built here closes that loop:
+`scripts/verdict_ground_truth_gate.py` replays the current algorithm from
+the warm cache (structurally zero live requests -- a raising-sentinel
+session makes one impossible, and both the runner and the gate assert zero
+non-`(cached)` request lines from the run's own search log), then matches
+the replayed export against the run's own verdicts sidecar via
+`review_harness`'s exact identity-key fact matching (INV-02: exact
+normalization + variant table, never fuzzy).
+
+**The two gates and their numbers.**
+
+- **Floor gate (hard):** every fact marked `correct` of person /
+  relationship / marriage kind must be found in the replayed export --
+  exact value for person vital facts, the same typed pair for
+  relationship facts, the same pair + marriage year/place for marriage
+  facts.  A correct-marked fact whose person is absent is a *stale* loss;
+  a present person whose fact value no longer appears is a *fact* loss.
+  Any loss exits non-zero with name-free counts and a per-kind breakdown.
+- **Current-iteration gate (soft):** every live recall marked `missing`
+  is checked -- person-kind present under exact identity key, fact-kind
+  recovered or honestly recorded as open work.  It reports
+  found / open-work / failed and never reds (an unrecoverable fact-kind
+  recall is known open work until S02 lands).
+- **`incorrect`-marked facts are reported as counts, never required**
+  (`incorrect-reported`); warning-kind verdicts are reported under their
+  own semantics (MEM126, section 19), outside the fact floor.
+
+**The name-free baseline S02/S03 must preserve.**  The gate's console
+summary (stdout, name-free per INV-05) is three lines of counts; the
+baseline S02/S03 must hold is the floor-gate line plus the
+current-iteration line -- specifically:
+
+    verdict-ground-truth gate: correct-found=<n> correct-lost=<0> incorrect-reported=<m>
+    verdict-ground-truth gate: recalls-found=<a> recalls-open-work=<b> recalls-failed=<c>
+
+`correct-found` must equal the full correct-marked person/relationship/
+marriage total (zero `correct-lost` -- the floor is green only at zero
+loss), `recalls-found` plus `recalls-open-work` must cover every live
+missing-marked recall (a `recalls-failed` recall is a partial-name or
+malformed record, not a silent skip), and `incorrect-reported` is a
+reported count that no later slice may turn into a requirement.  A
+partial-name correct fact that cannot be identity-matched (D-08) is
+reported as `correct-not-evaluable`, never red.  These numbers complement
+section 31's seeding line (`30 live recalls -> 22 seeded subjects`) as
+the measured per-iteration evidence the behavior slices (S02/S03) must
+preserve; the gate report JSON (gitignored, name-bearing) is the
+name-bearing detail behind them.
+
+**Owed operator step (not fabricated as done).**  The real-corpus green
+run itself is an operator step at the main checkout: it needs the
+gitignored reviewed root's export base, verdicts sidecar, documents store
+and warm `.odessa_cache` (MEM079 -- none reachable from a worktree), and
+its output lands in a gitignored tmp output dir.  This section records
+the PROTOCOL -- the exact command shape and the slots the green run's
+name-free numbers land in -- and the slots below stay empty until the
+operator's run fills them, the same not-fabricated-as-done discipline as
+sections 25/28/29 and section 31's transcript.  The gate has been proven
+on synthetic corpora in every direction (the offline red/green battery
+`tests/test_verdict_ground_truth_gate.py` drops a correct-marked fact and
+asserts the gate reds; the real-corpus battery
+`tests/test_verdict_ground_truth_gate_real.py` drives the gate green
+where the corpus is reachable and loud-SKIPs elsewhere), so a vacuous
+pass is impossible -- but the real green numbers belong to the operator's
+run, never asserted from this recording.
+
+**Exact operator command shape (main checkout only, MEM079; INV-05 keeps
+the real base name, real names and the report JSON in gitignored space).**
+
+    cd <main checkout>
+    python3 scripts/verdict_ground_truth_gate.py \
+        --index odessa_results/<base>_review.json \
+        --given <G> --surname <S> --contact "<contact>" \
+        --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
+        --on-miss abort --output-dir <tmp-output-dir> --cache-dir .odessa_cache
+
+  The gate writes `<base>_gate_report.json` (gitignored, name-bearing) and
+  the replayed export into `<tmp-output-dir>`, and prints the name-free
+  lines above to stdout; recording the three numbers here is the only
+  tracked write.
+
+**Baseline slots (owed operator step -- empty until the green run lands).**
+
+    verdict-ground-truth gate: correct-found=<owed> correct-lost=<owed: must be 0> incorrect-reported=<owed>
+    verdict-ground-truth gate: recalls-found=<owed> recalls-open-work=<owed> recalls-failed=<owed>
+
+S02/S03 must keep `correct-lost` at 0 and must not regress `correct-found`
+below the landed total; `recalls-found` plus `recalls-open-work` must
+keep covering every live missing-marked recall as S02 recovers the
+fact-kind ones.
+
+## 33. Held-text recovery: zero-request re-derivation of missing vital facts for present recalled persons (M015/S02)
+
+S02 closes one half of the recall loop section 32 left open: a
+fact-kind recall whose person is present in the previous export (the
+presence seam, D100) no longer stays "open work" forever -- the next run
+re-derives the missing vital field from documents the previous run
+already held, spending zero live requests.
+
+**What the pass does (and does not).** Before the crawl spends its first
+request (`discover_form`'s `session.get`), `crawl._held_text_recovery`
+reads the run's own verdicts sidecar for live fact-kind recalls, loads
+the previous export, and for each recalled person that is *genuinely
+present* (≥1 vital fact or ≥1 relationship/marriage edge -- a bare
+searched-but-empty exact-key node is NOT presence, MEM320/MEM309)
+re-derives that person through the normal engine path
+(`process_search_hit`, queue-less, `config=None` -- the review-replay
+precedent) against every held full-text document.  INV-01's
+subject-relative extraction therefore now sees a fact that sat
+unextracted in a *relative's* sheet, and the whole-person fill lands
+every findable missing vital field, not only the recalled one.
+`merge_person_attrs` is fill-missing-only, so an existing (correct)
+value is never overwritten -- the section-32 floor gate cannot be
+broken by a recovery.  The pass is strictly read-only on the sidecar and
+never clears or creates a recall (D076): a recovered recall reads
+"recovered ... from held text, awaiting your clear", never "cleared".
+
+**Zero live requests is structural, not aspirational.** The pass reads
+only the previous export's documents store and the sidecar; it never
+touches the session, and `process_search_hit(config=None)` never fetches.
+`tests/test_held_text_recovery_warm.py` pins this both ways: the run is
+driven through a raising-sentinel session (the
+`scripts/reexport_cache_only.py` `_NoNetworkSentinel` precedent -- any
+`requests` call raises), and the run's own search log is re-read to
+assert zero non-`(cached)` live-request lines.  The golden pins are
+R036-verbatim (the recovered fact's `evidence_text` is a substring of the
+stored document text), the replayed-not-fetched stamp on the inherited
+document (the `replayed_not_fetched` flag, index + per-document payload,
+additive-only so a fetched document or a cold run stays byte-identical),
+the name-free
+not-recoverable recording (reason: "person not present in previous
+export" / "held text lacks the field" / "partial name" -- never a name),
+fill-missing-only, and D076 no-auto-clear.
+
+**The name-free summary line (the protocol S02/S03 report).** The pass
+logs exactly one summary line plus one per-recall line, all name-free
+(the recall id is a content digest `missing/<sha1-12>`, the field is a
+field name):
+
+    Held-text recovery: <recovered> recovered, <not-recoverable> not recoverable (<reason>: <count>, ...)
+
+**Owed operator step (not fabricated as done).** The real-corpus warm
+run is an operator step at the main checkout: it needs the gitignored
+reviewed root's export base, documents store, verdicts sidecar and warm
+`.odessa_cache` (MEM079 -- none reachable from a worktree), and its
+output lands in a gitignored tmp output dir.  This section records the
+PROTOCOL -- the summary-line shape and the slots the operator's name-free
+numbers land in -- and the slots below stay empty until the operator's
+run fills them, the same not-fabricated-as-done discipline as sections
+25/28/29 and section 31's transcript.  The battery has proven the
+recovery green on synthetic corpora in every direction (recovered with
+R036, not-recoverable with reason, fill-missing-only, cold-run no-op,
+corrupt-export degradation, zero live requests under a sentinel), so a
+vacuous pass is impossible -- but the real recovered/not-recoverable
+numbers belong to the operator's run, never asserted from this recording.
+
+**Exact operator command shape (main checkout only, MEM079; INV-05 keeps
+the real base name, real names and the report JSON in gitignored space).**
+
+    cd <main checkout>
+    python3 -m odessa_tool.cli --given <G> --surname <S> --contact "<contact>" \
+        --output-dir <tmp-output-dir> --formats review --yes \
+        --max-tree-search-depth 1 --max-requests 5000
+
+  The warm re-run reads the previous `<base>_review.json` +
+  documents store + verdicts sidecar already staged next to the
+  operator's output dir, runs the recovery pre-flight, and writes the
+  fresh export into `<tmp-output-dir>`; the `replayed_not_fetched` flags
+  land on every inherited document and the name-free summary line lands
+  in the run's search log.  Recording the summary line's two numbers here
+  (and re-reading the search log for zero live-request lines) is the only
+  tracked write.
+
+**Baseline slots (owed operator step -- empty until the warm run lands).**
+
+    Held-text recovery: <recovered: owed> recovered, <not-recoverable: owed> not recoverable (<reason breakdown: owed>)
+    (search log live-request lines: <owed: must be 0>)
+
+S02/S03 must keep the zero-live-request guarantee (the recovery pass may
+never add a request), must keep `replayed_not_fetched` honest (only
+inherited documents are stamped), and must never auto-clear a recall --
+the recovered recall stays live until the operator's explicit clear.
+
+## 34. Presence-avoidant person-kind recall seeding (M015/S03)
+
+S03 closes the other half of the recall loop section 32 left open: a
+person-kind recall whose person is present in the previous export under
+an exact identity key no longer re-seeds a search subject on the next
+warm same-base re-run.  A warm re-run otherwise re-seeds every live
+person-kind recall and re-pays its search slots for a person the
+previous run already found and learned about (MEM339) -- section 31's
+2026-11-03 run recalled 13 unique subjects as 17 records, and section
+32's 2026-11-04 run recalled 22 subjects as 30 records, all 22
+present-and-recovered.  The presence-avoidant seed gate drops those
+seeds, name-free, without touching eligibility or the D056 SearchQueue
+tier contract: it narrows only WHO is seeded, never how a seed is
+searched, and a cold run stays byte-identical to D090.
+
+**What the gate does (and does not).** Before the crawl spends its first
+request, `crawl._recall_search_subjects` reads the run's own verdicts
+sidecar for live, full-named, person-kind recalls exactly as D090 did.
+`crawl._presence_avoidant_seed_gate` then loads the previous export
+through the same presence seam S02 uses (`presence.load_previous_export`
++ `presence.presence_by_identity_key`), resolves each seed's canonical
+`(given, surname)` key via `person_identity_key` (variant table applied,
+D-08 exact, never fuzzy -- INV-02), and suppresses a seed when that key
+maps to a present person (≥1 vital fact or edge) AND is not in the
+previous run's still-failing loop-integrity bucket.  The bucket comes
+from `presence.audit_failing_keys`, which reads the §31 verify-present
+audit JSON (`<base>_presence_missing_audit.json`) and returns the keys
+whose `verdict == "fix-insufficient"` (facts failing to cite held text,
+linked-gedcom false, or family graph missing -- the escalated /
+policy-traced loop readings): a present-but-fix-insufficient person must
+still re-seed, because presence alone cannot distinguish "present and
+recovered" from "present but fix-insufficient".  Suppression is therefore
+`present AND not-fix-insufficient`; an absent person always seeds.
+
+Same-base scoping holds automatically: a different base's export (or an
+absent index) yields `None` from the loader and the gate returns the
+seeds untouched -- a cold run is byte-identical to D090.  The gate is
+best-effort by design: a corrupt/unreadable previous export must never
+abort the live crawl, so the load degrades to a name-free warning plus
+zero suppression, and an absent/corrupt audit JSON degrades to
+presence-seam-only (present -> suppress, absent -> seed).  The gate never
+clears or creates a recall (D076): a suppressed recall stays live on the
+sidecar, and its suppression is logged name-free with its fact_id.
+
+**Zero live requests is structural, not aspirational.** The gate reads
+only the previous export's review index, the audit JSON and the sidecar;
+it never touches the session.
+`tests/test_presence_avoidant_seeding_warm.py` pins this both ways: the
+run is driven through a raising-sentinel session (the
+`scripts/reexport_cache_only.py` `_NoNetworkSentinel` precedent -- any
+`requests` call raises), and the run's own search log is re-read to
+assert zero non-`(cached)` live-request lines.  The golden pins are:
+(a) a present-person recall is not re-seeded -- zero seeded subjects,
+the summary line reports "0 seeded search subject(s)" with the
+"not re-seeded: already present" count, and the per-recall
+name-free `Presence-avoidant seeding: recall <fact_id> not re-seeded
+(already present).` INFO line names only the fact_id; (b) zero live
+requests under the sentinel; (c) an absent-person recall still seeds
+even alongside a suppressed present recall in the same warm run; (d)
+cold-run byte-identity -- a run with no previous export (or a different
+base) seeds every full-named recall exactly as D090, with zero
+"not re-seeded"; (e) D076 no-auto-clear -- the recalls stay live after
+the run.
+
+**The name-free summary line (the protocol S03 reports).** The pass logs
+exactly one combined summary line plus one per-suppression line, all
+name-free (the recall id is a content digest `missing/<sha1-12>`, and
+the sidecar path is the run's own base name):
+
+    Recall seeding: N live recall(s) in <sidecar> -> M seeded search subject(s) (K not re-seeded: already present, F fact-kind skipped, P partial-name skipped).
+
+`K` is the measured saving this slice adds (the not-re-seeded count);
+`F` and `P` are the D090 fact-kind and partial-name skips, unchanged.
+The run-log summary keeps the "seeded search subject(s)" substring the
+missing-person audit's `_RECALL_SEEDING_RE` already matches, so the §31
+audit stays forward-compatible.
+
+**Historical baselines (context, not denominator).** The measured
+before-gate numbers that motivate the gate, recorded name-free:
+
+    2026-11-03 (§31): 17 live recall(s) -> 13 seeded search subject(s) -- 13 dropped as already present
+    2026-11-04 (§32): 30 live recall(s) -> 22 seeded search subject(s) (0 fact-kind skipped, 0 partial-name skipped) -- 22 recovered, 0 fix-insufficient
+
+The 2026-11-04 population is 22/22 present-and-recovered (fix-insufficient
+0), so the gate is expected to suppress every one of its 22 seeds on a
+same-base re-run -- but that expectation is context for the protocol,
+never asserted as the measured result.
+
+**Owed operator step (not fabricated as done).** The real-corpus warm
+run is an operator step at the main checkout: it needs the gitignored
+reviewed root's export base, review index, documents store, verdicts
+sidecar, the §31 audit JSON and the warm `.odessa_cache` (MEM079 -- none
+reachable from a worktree), and its output lands in a gitignored tmp
+output dir.  This section records the PROTOCOL -- the summary-line shape
+and the slots the operator's name-free numbers land in -- and the slots
+below stay empty until the operator's run fills them, the same
+not-fabricated-as-done discipline as sections 25/28/29, section 31's
+transcript and section 33.  The battery has proven the gate green on
+synthetic corpora in every direction (present suppressed, absent seeded,
+fix-insufficient seeded, same-base scoping, cold-run byte-identity,
+corrupt-export degradation, zero live requests under a sentinel), so a
+vacuous pass is impossible -- but the real before/after seeding-line
+numbers belong to the operator's run, never asserted from this recording.
+
+**Exact operator command shape (main checkout only, MEM079; INV-05 keeps
+the real base name, real names and the report JSON in gitignored space).**
+
+    cd <main checkout>
+    odessa-tool --given <G> --surname <S> --contact "<contact>" \
+        --output-dir <tmp-output-dir> --formats review --yes \
+        --max-tree-search-depth 1 --max-requests 5000
+
+  The warm same-base re-run reads the previous `<base>_review.json` +
+  documents store + verdicts sidecar + `<base>_presence_missing_audit.json`
+  already staged next to the operator's output dir, runs the gate before
+  the first request, and writes the fresh export into `<tmp-output-dir>`.
+  Recording the summary line's numbers here (and re-reading the search
+  log for zero live-request lines) is the only tracked write.
+
+**Baseline slots (owed operator step -- empty until the warm run lands).**
+
+    Recall seeding: <owed: N> live recall(s) in <owed: sidecar> -> <owed: M> seeded search subject(s) (<owed: K> not re-seeded: already present, <owed: F> fact-kind skipped, <owed: P> partial-name skipped).
+    (search log live-request lines: <owed: must be 0>)
+
+S03 must keep the zero-live-request guarantee (the gate may never add a
+request), must keep cold-run byte-identity to D090 (no previous export
+means no suppression), and must never auto-clear a recall -- a
+suppressed recall stays live on the sidecar until the operator's
+explicit clear.

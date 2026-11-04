@@ -198,14 +198,24 @@ def main(argv: list[str] | None = None) -> int:
     # run either way); the export step below simply never reads them.
     document_texts: dict[str, str] = {}
     snippet_texts: dict[str, str] = {}
+    # T03: the held-text recovery pass's inherited full-text document
+    # urls, collected into this set by run_crawl and handed to the review
+    # export so it can stamp them ``replayed_not_fetched``.  A cold run
+    # leaves it empty and the export is byte-identical to today.
+    inherited_document_urls: set[str] = set()
     state = CrawlState() if args.tui else None
     if state is None:
-        graph = run_crawl(config, logger, document_texts=document_texts, snippet_texts=snippet_texts)
+        graph = run_crawl(
+            config, logger,
+            document_texts=document_texts, snippet_texts=snippet_texts,
+            inherited_document_urls=inherited_document_urls,
+        )
     else:
         try:
             with tui_display(logger, state):
                 graph = run_crawl(
                     config, logger, state=state, document_texts=document_texts, snippet_texts=snippet_texts,
+                    inherited_document_urls=inherited_document_urls,
                 )
         except TuiUnavailable as exc:
             # Before any request is spent: a run started for its display
@@ -281,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
             review_graphs_dir=review_graphs_dir,
             logger=logger,
             linked_ids=linked_ids,
+            replayed_not_fetched_urls=frozenset(inherited_document_urls),
         )
         logger.info("Wrote review index: %s", review_index_path)
         logger.info(

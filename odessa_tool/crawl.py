@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from dataclasses import dataclass
 
+from . import presence
 from . import sanity
 from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
@@ -681,11 +683,23 @@ def process_search_hit(
             queue.append((rel_given, rel_surname, depth + 1))
 
 
+@dataclass
+class _RecallSeedStats:
+    """The seeding counts ``_recall_search_subjects`` derives (the values
+    the old summary line carried), so the gate and the run-log summary can
+    report them together without re-deriving the sidecar read."""
+
+    total_recalls: int
+    fact_kind_count: int
+    partial_count: int
+    sidecar: str
+
+
 def _recall_search_subjects(
     config: CrawlConfig,
     variant_table: VariantTable,
     logger: logging.Logger,
-) -> dict[tuple[str, str], str]:
+) -> tuple[dict[tuple[str, str], str], _RecallSeedStats]:
     """D076/D090: collect this run's review-recall seeds, before any request is
     spent.
 
@@ -729,15 +743,26 @@ def _recall_search_subjects(
     root's, but its relatives are recorded at depth+1 and therefore never
     pass the ``depth + 1 <= max_tree_search_depth`` enqueue gate in
     process_search_hit -- the seed is a leaf in the search tree.
+
+    Returns ``(seeds, stats)``: the filed name (given, surname as the
+    reviewer filed them, whitespace-stripped) -> recall fact_id for the
+    seeds, plus a ``_RecallSeedStats`` carrying the counts and sidecar path
+    the caller's single combined summary line needs.  This function never
+    logs the summary itself (the presence-avoidant gate runs after it and
+    must be reflected in the same line).
     """
     sidecar = store_path_for_index(
         config.output_dir / f"{config.export_base_name}_review.json"
     )
     if not sidecar.exists():
-        return {}
+        return {}, _RecallSeedStats(
+            total_recalls=0, fact_kind_count=0, partial_count=0, sidecar=str(sidecar),
+        )
     recalls = VerdictStore(sidecar).recalls()
     if not recalls:
-        return {}
+        return {}, _RecallSeedStats(
+            total_recalls=0, fact_kind_count=0, partial_count=0, sidecar=str(sidecar),
+        )
 
     root_key = person_identity_key(config.given_name, config.surname, variant_table)
     root_identity = (root_key.given, root_key.surname)
@@ -778,15 +803,236 @@ def _recall_search_subjects(
         seen_canonical.add(canonical)
         seeds[(given, surname)] = fact_id
 
-    # No name parts in the summary line -- each seeded subject's name
-    # appears in the ordinary per-subject search logs like every other
-    # subject.
-    logger.info(
-        "Recall seeding: %d live recall(s) in %s -> %d seeded search subject(s) "
-        "(%d fact-kind skipped, %d partial-name skipped).",
-        len(recalls), sidecar, len(seeds), fact_kind_count, partial_count,
+    return seeds, _RecallSeedStats(
+        total_recalls=len(recalls),
+        fact_kind_count=fact_kind_count,
+        partial_count=partial_count,
+        sidecar=str(sidecar),
     )
-    return seeds
+
+
+# T02/D099: the held-text recovery pass's not-recoverable reasons,
+# name-free by construction (a reason string never carries a person's
+# name or a recall comment).
+_NOT_PRESENT_REASON = "person not present in previous export"
+_LACKS_FIELD_REASON = "held text lacks the field"
+_PARTIAL_NAME_REASON = "partial name"
+
+
+def _held_text_recovery(
+    config: CrawlConfig,
+    graph: PersonGraph,
+    variant_table: VariantTable,
+    logger: logging.Logger,
+    document_texts: dict[str, str],
+    inherited_document_urls: set[str],
+) -> None:
+    """T02/D099: pre-flight held-text recovery for fact-kind recalls.
+
+    A fact-kind recall names a vital field a person in the previous export
+    is missing, with the claimed value.  When that person is genuinely
+    present in the previous export (the presence seam), the held full-text
+    documents the previous run already fetched are re-derived through the
+    real engine path -- ``process_search_hit`` with ``queue=None`` -- with
+    the recalled person as subject.  INV-01's subject-relative extraction
+    therefore now sees a fact that sat unextracted in a relative's sheet,
+    and the whole-person fill lands every findable missing vital field,
+    not just the recalled one.  ``merge_person_attrs`` is fill-missing-only
+    (an existing value is never overwritten), so the S01 floor gate cannot
+    be broken.
+
+    This pass spends zero live requests, reads nothing outside the output
+    dir, and never clears or creates a recall (D076).  Each inherited
+    document's text lands in ``document_texts[url]`` (so the export writes
+    it and R036 stays verbatim-matchable) and its url in
+    ``inherited_document_urls`` (so the export can stamp
+    replayed-not-fetched).  Not-recoverable recalls are logged name-free
+    with a reason, never silently; a cold run (no previous export) returns
+    having done nothing.
+    """
+    try:
+        export = presence.load_previous_export(config.output_dir, config.export_base_name)
+    except (OSError, ValueError) as exc:
+        # A corrupt, moved or trimmed previous export cannot be read, but
+        # that must never abort the live crawl -- the recovery pass is
+        # additive, so it degrades to zero work with a name-free warning.
+        # (The review/replay loader stays loud; only this pre-flight pass
+        # is forgiving, because its failure costs a recovery, never data.)
+        logger.warning("Held-text recovery skipped: cannot load previous export (%s).", exc)
+        return
+    if export is None:
+        # Cold run: no held text to recover from, no presence to seed
+        # against -- byte-identical behavior, zero work.
+        return
+
+    sidecar = store_path_for_index(
+        config.output_dir / f"{config.export_base_name}_review.json"
+    )
+    if not sidecar.exists():
+        return
+    recalls = VerdictStore(sidecar).recalls()
+    if not recalls:
+        return
+
+    present = presence.present_person_ids(export)
+
+    # The inherited held full-text documents: previous DocumentStore
+    # entries with kind="document" and readable text.  Inherit them all up
+    # front so every recovered fact's citation resolves and R036 stays
+    # verbatim-matchable regardless of which recalled person re-derives
+    # from which document.
+    held_docs: list[tuple[str, str]] = []
+    for url in export.documents.stored_urls():
+        if export.documents.kind(url) != "document":
+            continue
+        text = export.documents.text(url)
+        if text is None:
+            continue
+        held_docs.append((url, text))
+        document_texts[url] = text
+        inherited_document_urls.add(url)
+
+    depth = config.max_tree_search_depth
+    recovered = 0
+    not_recoverable = 0
+    reasons: dict[str, int] = {}
+
+    for fact_id, rec in recalls.items():
+        if rec.get("recall_kind") != "fact":
+            continue
+        person_id = rec.get("person_id")
+        if not isinstance(person_id, str) or person_id not in present:
+            reason = _NOT_PRESENT_REASON
+        else:
+            person = export.people_by_id[person_id]
+            given = person.get("primary_given") or ""
+            surname = person.get("primary_surname") or ""
+            if not (given and surname):
+                reason = _PARTIAL_NAME_REASON
+            else:
+                # get-or-create the recalled person in the NEW graph, then
+                # re-derive from every inherited document with that person
+                # as subject -- the queue-less offline seam, so the real
+                # engine (extraction -> identity resolution -> sanity ->
+                # structural integrity -> merge) fills the recalled field
+                # and every other findable missing vital field.
+                recovered_person = graph.get_or_create_person(
+                    given, surname, variant_table, depth,
+                )
+                for url, text in held_docs:
+                    process_search_hit(
+                        graph, recovered_person, given, surname, text, url, depth,
+                        config=None, variant_table=variant_table, logger=logger,
+                        queue=None, visited_identities=None,
+                    )
+                field = rec.get("field")
+                if field in _FACT_EVIDENCE_FIELDS and getattr(recovered_person, field, None):
+                    recovered += 1
+                    logger.info(
+                        "Held-text recovery: recall %s recovered (%s) from held text, "
+                        "awaiting your clear.",
+                        fact_id, field,
+                    )
+                    continue
+                reason = _LACKS_FIELD_REASON
+
+        not_recoverable += 1
+        reasons[reason] = reasons.get(reason, 0) + 1
+        logger.info(
+            "Held-text recovery: recall %s not recoverable (%s).", fact_id, reason,
+        )
+
+    if recovered or not_recoverable:
+        reason_summary = ", ".join(
+            f"{reason}: {count}" for reason, count in sorted(reasons.items())
+        )
+        logger.info(
+            "Held-text recovery: %d recovered, %d not recoverable (%s).",
+            recovered, not_recoverable, reason_summary or "no reasons",
+        )
+
+
+def _presence_avoidant_seed_gate(
+    config: CrawlConfig,
+    seeds: dict[tuple[str, str], str],
+    variant_table: VariantTable,
+    logger: logging.Logger,
+) -> tuple[dict[tuple[str, str], str], int]:
+    """S03: suppress re-seeding of person-kind recalls already present in the
+    previous export under an exact identity key.
+
+    A warm same-base re-run of a root whose review export already found and
+    learned about a recalled person (at least one vital fact or edge) would
+    otherwise re-seed that recall and re-pay its search slots for nothing
+    (MEM339).  This gate drops those seeds, name-free, without touching the
+    D056 eligibility or SearchQueue tier contract -- it only narrows WHO is
+    seeded, never how a seed is searched.
+
+    The previous export is read through the same presence seam S02 uses
+    (``presence.load_previous_export`` + ``presence.presence_by_identity_key``),
+    exact keys only (INV-02 / D-08, never fuzzy).  A seed whose canonical
+    ``(given, surname)`` key maps to a present person is suppressed (counted,
+    and logged name-free with the recall's fact_id) -- UNLESS that key is in
+    the previous run's still-failing loop-integrity bucket (the verify-present
+    audit's ``fix-insufficient`` verdicts, read via
+    ``presence.audit_failing_keys``): a present-but-fix-insufficient person
+    (facts failing to cite held text, linked-gedcom false, family graph
+    missing) must still re-seed.  Every other seed is kept.
+    Same-base scoping holds automatically: a different base's export (or an
+    absent index) yields ``None`` from the loader, and the gate returns the
+    seeds untouched -- a cold run stays byte-identical to D090.
+
+    Best-effort by design: a corrupt/unreadable previous export must never
+    abort the live crawl, so the load degrades to a name-free warning and
+    the seeds pass through unchanged (zero suppression, zero waste removed,
+    but zero risk).
+    """
+    if not seeds:
+        return seeds, 0
+
+    try:
+        export = presence.load_previous_export(config.output_dir, config.export_base_name)
+    except (OSError, ValueError) as exc:
+        # A corrupt, moved or trimmed previous export cannot be read, but
+        # that must never abort the live crawl -- the gate is additive, so
+        # it degrades to zero suppression with a name-free warning.
+        logger.warning(
+            "Presence-avoidant seeding skipped: cannot load previous export (%s).", exc,
+        )
+        return seeds, 0
+    if export is None:
+        # Cold run, a different base, or an absent index: no previous
+        # presence to seed against -- byte-identical D090 behavior.
+        return seeds, 0
+
+    present_by_key = presence.presence_by_identity_key(export)
+
+    # S03/T02: consult the previous run's verify-present audit JSON for the
+    # still-failing loop-integrity bucket.  Presence alone cannot distinguish
+    # "present and recovered" from "present but fix-insufficient" (facts not
+    # citing held text, linked-gedcom false, family graph missing) -- only the
+    # audit's fix-insufficient verdict can.  A present-but-fix-insufficient
+    # person must still re-seed.  Best-effort: an absent/corrupt audit degrades
+    # to presence-seam-only (empty failing set).
+    failing_keys = presence.audit_failing_keys(config.output_dir, config.export_base_name)
+
+    gated: dict[tuple[str, str], str] = {}
+    suppressed = 0
+    for (given, surname), fact_id in seeds.items():
+        key = person_identity_key(given, surname, variant_table)
+        canonical = (key.given, key.surname)
+        # Suppress only when present AND recovered: present-but-fix-insufficient
+        # (in the audit's failing bucket) still seeds, and an absent person
+        # seeds.
+        if canonical in present_by_key and canonical not in failing_keys:
+            suppressed += 1
+            logger.info(
+                "Presence-avoidant seeding: recall %s not re-seeded (already present).",
+                fact_id,
+            )
+        else:
+            gated[(given, surname)] = fact_id
+    return gated, suppressed
 
 
 def run_crawl(
@@ -795,6 +1041,7 @@ def run_crawl(
     state: CrawlState | None = None,
     document_texts: dict[str, str] | None = None,
     snippet_texts: dict[str, str] | None = None,
+    inherited_document_urls: set[str] | None = None,
 ) -> PersonGraph:
     """Search the starting person, follow their relatives, and return the
     graph. ``state``, when given, is populated with live references to
@@ -820,6 +1067,14 @@ def run_crawl(
     export time (review_export.py's precedence). Left None, no snippets
     are recorded -- callers that don't want them pay nothing.
 
+    ``inherited_document_urls`` (T02) collects the urls of the held
+    full-text documents the held-text recovery pass re-derived from --
+    the documents whose text was inherited from the previous export
+    rather than fetched this run, so the review export can stamp them
+    ``replayed_not_fetched``.  Same populate-set pattern as the dicts:
+    None allocates a fresh set (zero change for existing callers);
+    otherwise the caller's set is populated for the run's duration.
+
     D076/D090: before any request is spent, the run reads the review-verdicts
     sidecar that belongs to its own export base
     (``<output_dir>/<export_base_name>_review_verdicts.jsonl``, the
@@ -843,9 +1098,7 @@ def run_crawl(
     # direct search subjects at the current --max-tree-search-depth bound
     # (see _recall_search_subjects for the scoping/dedup/skip rules);
     # zero seeds and byte-identical behavior when no matching sidecar exists.
-    recall_seeds = _recall_search_subjects(config, variant_table, logger)
-
-    form_config = discover_form(session, logger)
+    recall_seeds, seed_stats = _recall_search_subjects(config, variant_table, logger)
 
     visited_identities: set[tuple[str, str]] = set()
     # Full text of every document fetched so far, keyed by URL. Family-
@@ -859,9 +1112,39 @@ def run_crawl(
     # request, no delay and no budget slot.
     if document_texts is None:
         document_texts = {}
+    if inherited_document_urls is None:
+        inherited_document_urls = set()
 
     root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
     graph.set_generation_root(root_person.id)
+
+    # T02/D099: the held-text recovery pass runs pre-flight, BEFORE any
+    # request is spent (discover_form issues the first session.get below).
+    # It re-derives missing vital fields for fact-kind recalls whose person
+    # is present in the previous export, from already-held full-text
+    # documents, with zero live requests -- the root/seed queue seeding
+    # happens after, and the crawl loop after that.
+    _held_text_recovery(
+        config, graph, variant_table, logger, document_texts, inherited_document_urls,
+    )
+
+    # S03/D101: presence-avoidant seed gate -- drop person-kind recall seeds
+    # already present under an exact identity key in the previous export, so
+    # a warm same-base re-run re-pays no search slot for a person it already
+    # found.  Cold runs (no previous export) pass through unchanged.  The
+    # single combined summary line below reports the measured saving.
+    recall_seeds, suppressed = _presence_avoidant_seed_gate(
+        config, recall_seeds, variant_table, logger,
+    )
+    if seed_stats.total_recalls > 0:
+        logger.info(
+            "Recall seeding: %d live recall(s) in %s -> %d seeded search subject(s) "
+            "(%d not re-seeded: already present, %d fact-kind skipped, %d partial-name skipped).",
+            seed_stats.total_recalls, seed_stats.sidecar, len(recall_seeds), suppressed,
+            seed_stats.fact_kind_count, seed_stats.partial_count,
+        )
+
+    form_config = discover_form(session, logger)
 
     def _resolve_person_id(given: str, surname: str) -> str | None:
         key = person_identity_key(given, surname, variant_table)

@@ -31,7 +31,7 @@ def test_max_docs_per_person_defaults_to_ten():
 def test_max_docs_per_person_reaches_the_crawl_config(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["config"] = config
         return PersonGraph()
 
@@ -57,7 +57,7 @@ def test_categories_defaults_to_searching_every_category():
 def test_categories_reach_the_crawl_config(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["config"] = config
         return PersonGraph()
 
@@ -115,7 +115,7 @@ def test_review_truncation_flag_is_gone(capsys):
 def test_strategy_reaches_crawl_config(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["config"] = config
         return PersonGraph()
 
@@ -134,7 +134,7 @@ def test_strategy_reaches_crawl_config(tmp_path, monkeypatch):
 def test_strategy_direct_first_reaches_crawl_config_as_default(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["config"] = config
         return PersonGraph()
 
@@ -157,7 +157,7 @@ def test_tui_is_off_by_default():
 def test_tui_gives_the_crawl_a_state_to_publish_into(tmp_path, monkeypatch):
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["state"] = state
         return PersonGraph()
 
@@ -178,7 +178,7 @@ def test_without_tui_the_crawl_publishes_nothing(tmp_path, monkeypatch):
     # pay for it -- however cheap -- on a run that has no display.
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["state"] = state
         return PersonGraph()
 
@@ -210,7 +210,7 @@ def test_tui_falls_back_to_plain_logging_when_stdout_is_not_a_terminal(tmp_path,
 def test_tui_without_rich_stops_before_spending_any_requests(tmp_path, monkeypatch, capsys):
     started: list[int] = []
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         started.append(1)
         return PersonGraph()
 
@@ -564,7 +564,7 @@ _REVIEW_DOC_URL = "https://example.invalid/fgs_doc.txt"
 _REVIEW_DOC_TEXT = "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim\n"
 
 
-def _stubbed_crawl_with_review_data(config, logger, state=None, document_texts=None, snippet_texts=None):
+def _stubbed_crawl_with_review_data(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
     """A stubbed crawl whose graph cites one document and whose out-param
     dicts hold that document, so the export leg under test has a real
     review session to write."""
@@ -637,7 +637,7 @@ def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, c
     one SVG in the graphs dir and logs '1 present' (or more)."""
     from odessa_tool.models import Evidence, Relationship
 
-    def _stubbed_with_spouse(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def _stubbed_with_spouse(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         graph = PersonGraph()
         variants = load_variant_table()
         person = graph.get_or_create_person("Wilhelm", "Gruneberg", variants, 0)
@@ -697,7 +697,7 @@ def test_explicit_gedcom_formats_write_no_review_files(tmp_path, monkeypatch):
     export leg writes no review files at all."""
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["document_texts"] = document_texts
         captured["snippet_texts"] = snippet_texts
         return _stubbed_crawl_with_review_data(
@@ -738,7 +738,7 @@ def test_review_only_reaches_crawl_config_and_writes_only_the_review_export(
     index stamps no linked_gedcom badge field (the review-only shape)."""
     captured = {}
 
-    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None):
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
         captured["config"] = config
         return _stubbed_crawl_with_review_data(
             config, logger, state, document_texts, snippet_texts,

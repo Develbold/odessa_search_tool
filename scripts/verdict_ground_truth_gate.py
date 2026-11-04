@@ -1,0 +1,695 @@
+"""Verdict-ground-truth gate (M015/S01): make the reviewer's verdicts
+enforceable against a cache-only replay of the current algorithm.
+
+The reviewer's ``correct`` / ``incorrect`` / recall (``missing``) marks in
+the base-scoped verdicts sidecar (D081) are the project's only
+human-confirmed ground truth, and today nothing enforces that they keep
+holding across re-runs.  This script closes that loop:
+
+1. It drives ``scripts/reexport_cache_only.py`` to regenerate the full
+   export from the already-warm on-disk cache into a tmp output dir with
+   structurally zero live requests (the raising-sentinel session makes a
+   live request impossible; the runner and this script then both assert
+   zero non-``(cached)`` request lines from the run's own search log).
+2. It loads the run's own base-scoped verdicts sidecar and the original
+   review index read-only (``review_verdicts`` / ``review_harness``).
+3. It compares the replayed export against the sidecar via
+   ``review_harness``'s exact identity-key fact matching (INV-02: exact
+   normalization + variant table, never fuzzy).
+4. Floor gate (hard): every fact marked ``correct`` of person /
+   relationship / marriage kind must be found in the replayed export --
+   exact value for person vital facts, the same typed pair for
+   relationship facts, the same pair + marriage year/place for marriage
+   facts.  A correct-marked fact whose person is absent from the replayed
+   export is a *stale* loss; a present person whose fact value no longer
+   appears is a *fact* loss.  Any loss exits non-zero with name-free
+   counts and a per-kind breakdown.
+5. Current-iteration gate (soft): every live recall marked ``missing`` is
+   checked -- person-kind present under exact identity key, fact-kind
+   recovered or honestly recorded as open work.  It reports
+   found / open-work / failed counts and never reds the gate (an
+   unrecoverable fact-kind recall is known open work until S02 lands).
+6. ``incorrect``-marked facts are reported as counts, never required;
+   warning-kind verdicts are reported under their own semantics (MEM126),
+   outside the fact floor.
+7. A gate report JSON (gitignored, name-bearing) is written as standing
+   per-iteration evidence, and name-free counts (correct-found,
+   recalls-found, incorrect-reported) are printed for recording in
+   docs/open_tasks.md.
+
+INV-05: this script is name-free on stdout -- real names, the export base
+name and the evidence detail live only in the gitignored report JSON and
+the gitignored tmp output dir; the sidecar copy used to seed the replay
+is written only into the (gitignored) tmp output dir.  No engine
+behavior changes (INV-01/02/03/05, D081/D085/D090/D076 hold).
+
+Usage:
+  python scripts/verdict_ground_truth_gate.py \
+      --index odessa_results/<base>_review.json \
+      --given <G> --surname <S> --contact <contact> \
+      --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
+      --output-dir <tmp-output-dir> --cache-dir .odessa_cache
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# Ensure the worktree source is found before an editable install that may
+# point at another checkout (same preamble as scripts/compare_search_order.py
+# and scripts/reexport_cache_only.py).
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from odessa_tool.normalization import person_identity_key  # noqa: E402
+from odessa_tool.review_harness import load_review_export  # noqa: E402
+from odessa_tool.review_verdicts import (  # noqa: E402
+    RECALL_FACT_FIELDS,
+    VerdictStore,
+    store_path_for_index,
+)
+
+GATE_SCHEMA_VERSION = 1
+
+# The person vital fields / marriage fields a fact-kind verdict carries --
+# identical to review_export.py's own lists, restated here so this module
+# can describe a loss without importing graph.py (the same mirror-pin
+# pattern review_harness uses).  RECALL_FACT_FIELDS above is the recall
+# vocabulary, kept in review_verdicts.
+_PERSON_FACT_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
+_MARRIAGE_FACT_FIELDS = ("marriage_year", "marriage_place")
+
+
+def export_base_name(given: str, surname: str) -> str:
+    """The canonical per-run stem, the exact derivation
+    ``CrawlConfig.export_base_name`` uses (``f"{surname}_{given}"`` with
+    spaces -> underscores).  Kept here so the gate's fresh-index and
+    sidecar-seed paths cannot drift from the export the replay writes."""
+    return f"{surname}_{given}".replace(" ", "_")
+
+
+# ----------------------------------------------------------------------
+# Present-fact index over a review export
+# ----------------------------------------------------------------------
+
+
+def _sorted_key_pair(key_a, key_b) -> tuple:
+    """A deterministic unordered pair of identity keys: sorted by their
+    (given, surname) strings (review_harness._sorted_key_pair restated --
+    this module imports no private harness name)."""
+    a, b = (key_a.given, key_a.surname), (key_b.given, key_b.surname)
+    return (a, b) if a <= b else (b, a)
+
+
+@dataclass
+class ExportFacts:
+    """What one review export carries, shaped for exact identity-key
+    matching (the same shape review_harness.replay_derivations builds,
+    but read from the export's OWN index rather than re-derived):"""
+
+    person_keys: set  # set[PersonKey] -- every present identity key
+    person_facts: set  # set[(PersonKey, field, value)]
+    parent_child_pairs: set  # set[(PersonKey, PersonKey)] parent -> child
+    symmetric_pairs: set  # set[(type, frozenset({PersonKey, PersonKey}))]
+    marriage_facts: set  # set[(sorted pair, field, value)]
+    marriage_pairs: set  # set[sorted pair]
+
+
+def build_export_facts(export) -> ExportFacts:
+    """Build the present-fact index from a loaded review export.
+
+    ``export`` is a ``review_harness.ReviewExport`` (from
+    ``load_review_export``); its ``person_keys`` (id -> PersonKey) and
+    ``index`` (people/relationships/marriages) are the only state read.
+    Parent-child edges follow graph.build_relationship's direction rule
+    (person_a = parent, person_b = child); spouse/sibling pairs are
+    unordered.  Marriage facts key on the sorted identity-key pair."""
+    person_keys = set(export.person_keys.values())
+    person_facts: set = set()
+    for person in export.index["people"]:
+        key = export.person_keys.get(person["id"])
+        if key is None:
+            continue
+        for fact in person.get("facts") or []:
+            field = fact.get("field")
+            value = fact.get("value")
+            if field and value:
+                person_facts.add((key, field, value))
+    parent_child_pairs: set = set()
+    symmetric_pairs: set = set()
+    for rel in export.index["relationships"]:
+        key_a = export.person_keys.get(rel["person_a"])
+        key_b = export.person_keys.get(rel["person_b"])
+        if key_a is None or key_b is None:
+            continue
+        if rel["type"] == "parent-child":
+            parent_child_pairs.add((key_a, key_b))
+        else:
+            symmetric_pairs.add((rel["type"], frozenset((key_a, key_b))))
+    marriage_facts: set = set()
+    marriage_pairs: set = set()
+    for marriage in export.index["marriages"]:
+        key_a = export.person_keys.get(marriage["person_a"])
+        key_b = export.person_keys.get(marriage["person_b"])
+        if key_a is None or key_b is None:
+            continue
+        pair = _sorted_key_pair(key_a, key_b)
+        marriage_pairs.add(pair)
+        for fact in marriage.get("facts") or []:
+            field = fact.get("field")
+            value = fact.get("value")
+            if field and value:
+                marriage_facts.add((pair, field, value))
+    return ExportFacts(
+        person_keys=person_keys,
+        person_facts=person_facts,
+        parent_child_pairs=parent_child_pairs,
+        symmetric_pairs=symmetric_pairs,
+        marriage_facts=marriage_facts,
+        marriage_pairs=marriage_pairs,
+    )
+
+
+# ----------------------------------------------------------------------
+# Evaluation
+# ----------------------------------------------------------------------
+
+REASON_PERSON_ABSENT = "person-absent"
+REASON_FACT_MISSING = "fact-missing"
+REASON_NOT_EVALUABLE = "not-evaluable"
+
+
+@dataclass
+class GateResult:
+    """The gate's name-free outcome."""
+
+    correct_total: int = 0
+    correct_found: int = 0
+    correct_lost: int = 0
+    correct_not_evaluable: int = 0
+    incorrect_reported: int = 0
+    warnings_correct: int = 0
+    warnings_incorrect: int = 0
+    unknown_facts: int = 0
+    recalls_total: int = 0
+    recalls_found: int = 0
+    recalls_open_work: int = 0
+    recalls_failed: int = 0
+    # Name-free loss records: {"fact_id", "kind", "reason"}.  Names and
+    # values never enter these; they live only in the gitignored report.
+    losses: list = field(default_factory=list)
+    recall_details: list = field(default_factory=list)
+
+    @property
+    def floor_green(self) -> bool:
+        """The floor gate is green only when every correct-marked
+        person/relationship/marriage fact is found.  A definite loss
+        (person absent or fact missing) reds; a not-evaluable fact
+        (partial name, D-08) is an honest gap, reported but never red."""
+        return self.correct_lost == 0
+
+
+def _fact_is_found(orig_export, fresh: ExportFacts, fact) -> tuple[bool, str | None]:
+    """Whether a correct-marked fact is present in the replayed export.
+
+    Returns ``(found, reason)``.  ``found=True`` means the exact fact is
+    present; ``found=False`` carries ``REASON_PERSON_ABSENT`` (the fact's
+    identity key is gone from the replay -- a *stale* loss),
+    ``REASON_FACT_MISSING`` (the person is present but this fact value is
+    not), or ``REASON_NOT_EVALUABLE`` (a partial-name key that cannot be
+    identity-matched, D-08 -- never a red)."""
+    kind = fact.kind
+    if kind == "person":
+        field = fact.entry.get("field")
+        value = fact.entry.get("value")
+        key = orig_export.person_keys.get(fact.owner.get("id"))
+        if key is None or not key.is_matchable:
+            return False, REASON_NOT_EVALUABLE
+        if key not in fresh.person_keys:
+            return False, REASON_PERSON_ABSENT
+        if (key, field, value) in fresh.person_facts:
+            return True, None
+        return False, REASON_FACT_MISSING
+    if kind == "relationship":
+        key_a = orig_export.person_keys.get(fact.owner.get("person_a"))
+        key_b = orig_export.person_keys.get(fact.owner.get("person_b"))
+        if (
+            key_a is None or key_b is None
+            or not key_a.is_matchable or not key_b.is_matchable
+        ):
+            return False, REASON_NOT_EVALUABLE
+        if key_a not in fresh.person_keys or key_b not in fresh.person_keys:
+            return False, REASON_PERSON_ABSENT
+        rel_type = fact.owner.get("type")
+        if rel_type == "parent-child":
+            present = (key_a, key_b) in fresh.parent_child_pairs
+        else:
+            present = (rel_type, frozenset((key_a, key_b))) in fresh.symmetric_pairs
+        return (True, None) if present else (False, REASON_FACT_MISSING)
+    if kind == "marriage":
+        field = fact.entry.get("field")
+        value = fact.entry.get("value")
+        key_a = orig_export.person_keys.get(fact.owner.get("person_a"))
+        key_b = orig_export.person_keys.get(fact.owner.get("person_b"))
+        if (
+            key_a is None or key_b is None
+            or not key_a.is_matchable or not key_b.is_matchable
+        ):
+            return False, REASON_NOT_EVALUABLE
+        if key_a not in fresh.person_keys or key_b not in fresh.person_keys:
+            return False, REASON_PERSON_ABSENT
+        pair = _sorted_key_pair(key_a, key_b)
+        if (pair, field, value) in fresh.marriage_facts:
+            return True, None
+        return False, REASON_FACT_MISSING
+    # kind == "warning" never reaches here (handled in evaluate_gate).
+    return False, REASON_NOT_EVALUABLE
+
+
+def _classify_recall(orig_export, fresh: ExportFacts, rec: dict) -> tuple[str, str | None]:
+    """One live recall report (verdict ``missing``) against the replayed
+    export.  Returns ``(outcome, reason)`` where outcome is one of
+    ``found`` / ``open-work`` / ``failed``.  The current-iteration gate
+    never reds on any of them -- it reports progress only.
+
+    - person-kind: found when a replayed person carries the recalled
+      (given, surname) identity key; partial name (D-08) is failed.
+    - fact-kind: found when a replayed person with the owner's identity
+      key carries exactly (field, value); still missing is open-work; an
+      unknown owner or partial-name owner is failed."""
+    recall_kind = rec.get("recall_kind")
+    if recall_kind == "person":
+        given = rec.get("given")
+        surname = rec.get("surname")
+        if not (
+            isinstance(given, str) and isinstance(surname, str)
+            and given.strip() and surname.strip()
+        ):
+            return "failed", "malformed-name"
+        key = person_identity_key(given, surname, orig_export.variant_table)
+        if not key.is_matchable:
+            return "failed", "partial-name"
+        if key in fresh.person_keys:
+            return "found", None
+        return "open-work", "still-absent"
+    if recall_kind == "fact":
+        person_id = rec.get("person_id")
+        field = rec.get("field")
+        value = rec.get("value")
+        if (
+            not (isinstance(person_id, str) and person_id)
+            or field not in RECALL_FACT_FIELDS
+            or not (isinstance(value, str) and value)
+        ):
+            return "failed", "malformed"
+        key = orig_export.person_keys.get(person_id)
+        if key is None or not key.is_matchable:
+            return "failed", "unknown-person"
+        if (key, field, value) in fresh.person_facts:
+            return "found", None
+        return "open-work", "still-missing"
+    return "failed", "unknown-recall-kind"
+
+
+def evaluate_gate(
+    orig_export,
+    fresh_facts: ExportFacts,
+    resolved: dict[str, dict],
+    recalls: dict[str, dict],
+) -> GateResult:
+    """Classify every live verdict against the replayed export.
+
+    ``resolved`` is ``VerdictStore.resolved()`` (polarity verdicts:
+    correct / incorrect); ``recalls`` is ``VerdictStore.recalls()``
+    (verdict ``missing``).  The fact kind comes from the original index,
+    never the verdict record's free-form ``fact_kind`` (the same rule
+    review_harness states).  Correct-marked person/relationship/marriage
+    facts are the floor gate; warning-kind verdicts and incorrect-marked
+    facts are reported, never required; recalls ride the soft
+    current-iteration gate."""
+    result = GateResult()
+    for fact_id, rec in sorted(resolved.items()):
+        verdict = rec.get("verdict")
+        if verdict not in ("correct", "incorrect"):
+            # Store drift the real VerdictStore API cannot produce (a
+            # hand-edited sidecar): skipped loudly, never misreported as a
+            # correct fact (the review_harness precedent).
+            print(
+                f"verdict_ground_truth_gate: skipping verdict {verdict!r} for "
+                f"{fact_id} (unknown polarity)",
+                file=sys.stderr,
+            )
+            continue
+        fact = orig_export.facts_by_id.get(fact_id)
+        if fact is None:
+            result.unknown_facts += 1
+            continue
+        if fact.kind == "warning":
+            if verdict == "correct":
+                result.warnings_correct += 1
+            else:
+                result.warnings_incorrect += 1
+            continue
+        if verdict == "incorrect":
+            result.incorrect_reported += 1
+            continue
+        # correct-marked fact: the floor gate.
+        result.correct_total += 1
+        found, reason = _fact_is_found(orig_export, fresh_facts, fact)
+        if found:
+            result.correct_found += 1
+        elif reason == REASON_NOT_EVALUABLE:
+            result.correct_not_evaluable += 1
+        else:
+            result.correct_lost += 1
+            result.losses.append(
+                {"fact_id": fact_id, "kind": fact.kind, "reason": reason}
+            )
+    for fact_id, rec in sorted(recalls.items()):
+        result.recalls_total += 1
+        outcome, reason = _classify_recall(orig_export, fresh_facts, rec)
+        if outcome == "found":
+            result.recalls_found += 1
+        elif outcome == "open-work":
+            result.recalls_open_work += 1
+        else:
+            result.recalls_failed += 1
+        result.recall_details.append(
+            {"fact_id": fact_id, "outcome": outcome, "reason": reason}
+        )
+    return result
+
+
+# ----------------------------------------------------------------------
+# Loading
+# ----------------------------------------------------------------------
+
+
+def load_gate_inputs(orig_index_path: Path | str, fresh_index_path: Path | str):
+    """Load the original export, the replayed export, and the base-scoped
+    verdict sidecar (read-only).  Returns
+    ``(orig_export, fresh_facts, resolved, recalls)``."""
+    orig_export = load_review_export(orig_index_path)
+    fresh_export = load_review_export(fresh_index_path)
+    store = VerdictStore.for_index(Path(orig_index_path))
+    return orig_export, build_export_facts(fresh_export), store.resolved(), store.recalls()
+
+
+# ----------------------------------------------------------------------
+# Report rendering
+# ----------------------------------------------------------------------
+
+
+def _fact_label(orig_export, fact) -> dict:
+    """A name-bearing human label for a lost fact (report JSON only)."""
+    kind = fact.kind
+    if kind == "person":
+        owner = fact.owner
+        return {
+            "owner_given": owner.get("primary_given"),
+            "owner_surname": owner.get("primary_surname"),
+            "field": fact.entry.get("field"),
+            "value": fact.entry.get("value"),
+        }
+    if kind == "relationship":
+        owner = fact.owner
+        return {
+            "type": owner.get("type"),
+            "person_a_name": owner.get("person_a_name"),
+            "person_b_name": owner.get("person_b_name"),
+        }
+    # marriage
+    owner = fact.owner
+    return {
+        "person_a_name": owner.get("person_a_name"),
+        "person_b_name": owner.get("person_b_name"),
+        "field": fact.entry.get("field"),
+        "value": fact.entry.get("value"),
+    }
+
+
+def format_report_json(
+    result: GateResult,
+    orig_export,
+    *,
+    generated_at: str,
+    fresh_index: str,
+    fresh_live_requests: int,
+) -> str:
+    """A schema_version 1 machine-readable report, name-bearing: it
+    carries fact ids and display names for the operator, and lives only
+    in the gitignored output dir (INV-05).  stdout stays name-free."""
+    payload = {
+        "schema_version": GATE_SCHEMA_VERSION,
+        "generated_at": generated_at,
+        "fresh_index": fresh_index,
+        "fresh_live_request_lines": fresh_live_requests,
+        "counts": {
+            "correct_total": result.correct_total,
+            "correct_found": result.correct_found,
+            "correct_lost": result.correct_lost,
+            "correct_not_evaluable": result.correct_not_evaluable,
+            "incorrect_reported": result.incorrect_reported,
+            "warnings_correct": result.warnings_correct,
+            "warnings_incorrect": result.warnings_incorrect,
+            "unknown_facts": result.unknown_facts,
+            "recalls_total": result.recalls_total,
+            "recalls_found": result.recalls_found,
+            "recalls_open_work": result.recalls_open_work,
+            "recalls_failed": result.recalls_failed,
+        },
+        "losses": [
+            {**loss, "fact": _fact_label(orig_export, orig_export.facts_by_id[loss["fact_id"]])}
+            for loss in result.losses
+        ],
+        "recalls": result.recall_details,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def _per_kind_breakdown(result: GateResult) -> str:
+    """A name-free per-kind breakdown of the floor-gate losses."""
+    by_kind: dict[str, dict[str, int]] = {}
+    for loss in result.losses:
+        kind = loss["kind"]
+        reason = loss["reason"]
+        slot = by_kind.setdefault(kind, {"person-absent": 0, "fact-missing": 0})
+        slot[reason] += 1
+    parts = []
+    for kind in sorted(by_kind):
+        parts.append(
+            f"{kind}={by_kind[kind]['person-absent']} person-absent, "
+            f"{by_kind[kind]['fact-missing']} fact-missing"
+        )
+    return "; ".join(parts) if parts else "none"
+
+
+def format_report_text(result: GateResult) -> str:
+    """The name-free console summary -- the lines recorded in
+    docs/open_tasks.md (INV-05)."""
+    lines = [
+        "verdict-ground-truth gate: "
+        f"correct-found={result.correct_found} "
+        f"correct-lost={result.correct_lost} "
+        f"incorrect-reported={result.incorrect_reported}",
+        "verdict-ground-truth gate: "
+        f"recalls-found={result.recalls_found} "
+        f"recalls-open-work={result.recalls_open_work} "
+        f"recalls-failed={result.recalls_failed}",
+    ]
+    if result.correct_not_evaluable:
+        lines.append(
+            f"verdict-ground-truth gate: correct-not-evaluable={result.correct_not_evaluable} "
+            "(partial-name facts, D-08 -- reported, not required)"
+        )
+    if result.warnings_correct or result.warnings_incorrect:
+        lines.append(
+            "verdict-ground-truth gate: "
+            f"warning-verdicts correct={result.warnings_correct} "
+            f"incorrect={result.warnings_incorrect} "
+            "(MEM126 own semantics, outside the fact floor)"
+        )
+    if result.unknown_facts:
+        lines.append(
+            f"verdict-ground-truth gate: unknown-facts={result.unknown_facts} "
+            "(verdicts for fact ids this export lacks -- sidecar drift)"
+        )
+    if result.correct_lost:
+        lines.append(
+            f"verdict-ground-truth gate: FLOOR GATE FAILED -- loss breakdown: "
+            f"{_per_kind_breakdown(result)}"
+        )
+    return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------
+# Replay driving
+# ----------------------------------------------------------------------
+
+
+def _count_live_request_lines(log_path: Path) -> tuple[int, list[str]]:
+    """Live request lines are the engine's own 'GET  #N url'/'POST #N url'
+    debug lines; cache hits log '(cached)' instead (the same scan
+    reexport_cache_only.py performs -- restated here so the gate asserts
+    zero live requests independently of the runner)."""
+    live_pattern = re.compile(r"(?:GET|POST) +#\d+ +https?://\S+")
+    hits = 0
+    samples: list[str] = []
+    with open(log_path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if live_pattern.search(line):
+                hits += 1
+                if len(samples) < 5:
+                    samples.append(line.strip())
+    return hits, samples
+
+
+def _newest_search_log(output_dir: Path) -> Path:
+    logs = sorted(output_dir.glob("search_log_*.txt"), key=lambda p: p.stat().st_mtime)
+    if not logs:
+        raise SystemExit(f"no search log written under {output_dir} -- the replay did not run?")
+    return logs[-1]
+
+
+def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
+    """Run the cache-only replay into the tmp output dir; return the fresh
+    index path and the live-request-line count from the run's own log.
+
+    The sidecar is copied into the tmp dir first so the replay's recall
+    seeding (D076) picks up the same live recalls the gate then checks --
+    without it the seeded subjects would be absent and every person-kind
+    recall would falsely read open-work.  The copy is read-only on the
+    original and lands only in the gitignored tmp dir."""
+    base_name = export_base_name(args.given, args.surname)
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    sidecar = store_path_for_index(Path(args.index))
+    seed_sidecar = output_dir / f"{base_name}_review_verdicts.jsonl"
+    if sidecar.exists():
+        shutil.copyfile(sidecar, seed_sidecar)
+    elif seed_sidecar.exists():
+        seed_sidecar.unlink()
+
+    script = _REPO_ROOT / "scripts" / "reexport_cache_only.py"
+    cmd = [
+        sys.executable, str(script),
+        "--given", args.given,
+        "--surname", args.surname,
+        "--contact", args.contact,
+        "--max-tree-search-depth", str(args.max_tree_search_depth),
+        "--max-generations", str(args.max_generations),
+        "--max-requests", str(args.max_requests),
+        "--on-miss", args.on_miss,
+        "--output-dir", args.output_dir,
+        "--cache-dir", args.cache_dir,
+    ]
+    completed = subprocess.run(cmd, capture_output=True, text=True)
+    if completed.returncode != 0:
+        print(
+            "verdict-ground-truth gate: replay failed (exit "
+            f"{completed.returncode}); the warm cache does not cover the replay "
+            "or the replay aborted on a cache miss -- no live request was issued.",
+            file=sys.stderr,
+        )
+        if completed.stdout.strip():
+            print(completed.stdout.strip(), file=sys.stderr)
+        if completed.stderr.strip():
+            print(completed.stderr.strip(), file=sys.stderr)
+        raise SystemExit(2)
+
+    log_path = _newest_search_log(output_dir)
+    live, samples = _count_live_request_lines(log_path)
+    if live != 0:
+        print(
+            f"verdict-ground-truth gate: replay log {log_path.name} records "
+            f"{live} live request line(s) -- the gate refuses a replay that "
+            "issued a live request.", file=sys.stderr,
+        )
+        for sample in samples:
+            print(f"verdict-ground-truth gate: LIVE LINE {sample}", file=sys.stderr)
+        raise SystemExit(2)
+
+    fresh_index = output_dir / f"{base_name}_review.json"
+    if not fresh_index.exists():
+        print(
+            f"verdict-ground-truth gate: the replay wrote no {fresh_index.name} "
+            f"under {output_dir}.", file=sys.stderr,
+        )
+        raise SystemExit(2)
+    return fresh_index, live
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Replay the current algorithm from the warm cache and gate the "
+                    "reviewer's verdicts against it (no live requests).")
+    parser.add_argument("--index", required=True,
+                        help="Path to the original <base>_review.json (the base-scoped "
+                             "verdicts sidecar is its sibling)")
+    parser.add_argument("--given", required=True)
+    parser.add_argument("--surname", required=True)
+    parser.add_argument("--contact", required=True,
+                        help="User-Agent contact string (never stored by this script)")
+    parser.add_argument("--output-dir", required=True,
+                        help="tmp dir for the replayed export (gitignored; the sidecar "
+                             "seed and the report JSON land here)")
+    parser.add_argument("--cache-dir", default=".odessa_cache")
+    parser.add_argument("--max-tree-search-depth", type=int, default=2)
+    parser.add_argument("--max-generations", type=int, default=5)
+    parser.add_argument("--max-requests", type=int, default=5000)
+    parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
+                        help="abort: fail loudly on the first cache miss (the honest "
+                             "choice); empty404: complete degraded (never presented as clean)")
+    parser.add_argument("--report", default=None,
+                        help="Path for the gate report JSON (defaults to "
+                             "<output-dir>/<base>_gate_report.json)")
+    args = parser.parse_args(argv)
+
+    try:
+        fresh_index, live = run_replay(args)
+    except SystemExit:
+        raise
+    except (OSError, ValueError) as exc:
+        print(f"verdict-ground-truth gate: error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        orig_export, fresh_facts, resolved, recalls = load_gate_inputs(
+            args.index, fresh_index
+        )
+    except (OSError, ValueError) as exc:
+        print(f"verdict-ground-truth gate: error: {exc}", file=sys.stderr)
+        return 2
+
+    result = evaluate_gate(orig_export, fresh_facts, resolved, recalls)
+
+    report_path = Path(args.report) if args.report else (
+        Path(args.output_dir) / f"{export_base_name(args.given, args.surname)}_gate_report.json"
+    )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    from datetime import datetime, timezone
+    report_path.write_text(
+        format_report_json(
+            result, orig_export,
+            generated_at=datetime.now(timezone.utc).isoformat(),
+            fresh_index=str(fresh_index),
+            fresh_live_requests=live,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    print(format_report_text(result))
+    return 0 if result.floor_green else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

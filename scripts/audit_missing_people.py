@@ -1231,7 +1231,7 @@ def seeds_at_run(
     capture = _CaptureHandler()
     capture_logger.addHandler(capture)
     try:
-        seeds = crawl._recall_search_subjects(config, variant_table, capture_logger)
+        seeds, _stats = crawl._recall_search_subjects(config, variant_table, capture_logger)
     finally:
         capture_logger.removeHandler(capture)
     canonical_seeds = set()
