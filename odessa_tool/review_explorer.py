@@ -3474,9 +3474,18 @@ document.getElementById("tab-discovery").addEventListener("click", function (ev)
    -- toggling a chip or typing in the name box never issues a request.
    The People tab debounces its search only because that search hits the
    server; this filter renders per keystroke straight from the cache. */
+/* M022 S03 (R079): the Open-facts filters are routed state written via
+   replaceState -- no back-stack spam for a per-keystroke or per-chip
+   change.  serializeState already emits ofq/ofs/ofk for any non-default
+   value, so one replace after the re-render is all the wiring needs. */
+function routeOpenFacts() {
+  history.replaceState(null, "", serializeState());
+}
+
 function toggleOpenState(state) {
   openStateSelection[state] = !openStateSelection[state];
   renderOpenFactsList();
+  routeOpenFacts();
 }
 
 /* M019 S01: the kind filter is single-select (radio): clicking a kind
@@ -3491,10 +3500,11 @@ function toggleOpenKind(kind) {
     openKindSelection[kind] = true;
   }
   renderOpenFactsList();
+  routeOpenFacts();
 }
 
 var openSearchBox = document.getElementById("open-search");
-openSearchBox.addEventListener("input", function () { openNameQuery = openSearchBox.value.toLowerCase(); renderOpenFactsList(); });
+openSearchBox.addEventListener("input", function () { openNameQuery = openSearchBox.value.toLowerCase(); renderOpenFactsList(); routeOpenFacts(); });
 
 /* Link-target contract (M008 T05), restated here: every node of an
    inlined family graph hyperlinks to the shell's person-selection URL --
@@ -3584,11 +3594,32 @@ function parseState() {
 
 /* Drive the existing helpers from a parsed state: switch to the tab (an
    unknown name falls back to People) and re-open the person when named.
-   T03/T04 wire the filter and Discovery restoration here. */
+   T03 wires the Open-facts filter restoration here; T04 wires Discovery. */
 function applyState(state) {
   var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
   switchTab(tab);
   if (state.person) { showPerson(state.person); }
+  /* T03 (R079): restore the Open-facts filters (name/state/kind) from the
+     URL.  An absent param leaves the module default untouched (a fresh
+     new-tab load resets filters); a present param overwrites the selection
+     objects and the name box, then re-renders the cached list so the
+     restored filter is reflected in the DOM. */
+  if (state.ofq !== undefined) {
+    openNameQuery = state.ofq;
+    var searchBox = document.getElementById("open-search");
+    if (searchBox) { searchBox.value = state.ofq; }
+  }
+  if (state.ofs !== undefined) {
+    openStateSelection = {};
+    state.ofs.forEach(function (s) { if (s) { openStateSelection[s] = true; } });
+  }
+  if (state.ofk !== undefined) {
+    openKindSelection = {};
+    state.ofk.forEach(function (k) { if (k) { openKindSelection[k] = true; } });
+  }
+  if (state.ofq !== undefined || state.ofs !== undefined || state.ofk !== undefined) {
+    renderOpenFactsList();
+  }
 }
 
 /* Navigate to a tab and record it in the history: switchTab stays the
@@ -3969,7 +4000,10 @@ function openFactKindState(kind, state) {
   openKindSelection[kind] = true;
   openStateSelection = {};
   openStateSelection[state] = true;
-  switchTab("open");
+  /* M022 S03 (R079): the summary deep-link is a navigation (not an
+     in-place filter tweak), so it pushes a history entry whose snapshot
+     carries the just-set kind + state; back returns to the summary. */
+  navigateTab("open", "push");
 }
 
 /* Discovery timeline graph (M020 S01 T02): the whole corpus drawn in the

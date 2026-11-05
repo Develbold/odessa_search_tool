@@ -3178,7 +3178,10 @@ def test_verdict_summary_shell_deep_link_prefilters_kind_and_state():
     filter state plus the new kind selection."""
     shell = review_explorer._SHELL_HTML
     assert "openFactKindState" in shell
-    assert 'switchTab("open")' in shell
+    # M022 S03 (R079): the deep link is routed (navigateTab wraps
+    # switchTab + pushState) rather than a bare switchTab.
+    assert 'navigateTab("open", "push")' in shell
+    assert 'switchTab(name)' in shell
     # The deep link sets the kind and state selections.
     assert "openKindSelection" in shell
     assert "openStateSelection" in shell
@@ -3217,7 +3220,9 @@ def test_verdict_summary_shell_deep_link_clears_name_and_single_selects():
     assert 'openStateSelection = {}' in zone
     assert "openKindSelection[kind] = true" in zone
     assert "openStateSelection[state] = true" in zone
-    assert 'switchTab("open")' in zone
+    # M022 S03 (R079): the deep link navigates through the router so its
+    # snapshot (tab + kind + state) lands in the history entry.
+    assert 'navigateTab("open", "push")' in zone
 
 
 # -- Verdict summary offline battery + shell smoke (M019 S01 T03) --------
