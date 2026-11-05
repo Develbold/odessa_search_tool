@@ -762,8 +762,12 @@ def _relationship_index(document_text: str):
             if father and mother:
                 father_key = _identity(*split_full_name(father))
                 mother_key = _identity(*split_full_name(mother))
-                spouses.setdefault(father_key, set()).add((mother, row))
-                spouses.setdefault(mother_key, set()).add((father, row))
+                # Two columns resolving to the same person do not state a
+                # couple between two people.  Withhold the malformed pair
+                # rather than manufacturing a self-spouse candidate.
+                if father_key != mother_key:
+                    spouses.setdefault(father_key, set()).add((mother, row))
+                    spouses.setdefault(mother_key, set()).add((father, row))
     return siblings, spouses
 
 
@@ -816,8 +820,10 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     # still fetched (and its empty path still logs the per-visit refusal
     # DEBUG line) exactly as before.
     matching = list(_identity_index(document_text).get(want, ()))
-    if not matching:
-        return result
+    # A subject with no register NAME row may still appear in a child's
+    # Father/Mother cell.  Do not return early: the row-relative loops below
+    # naturally emit no person/parent facts for an empty match, while the
+    # spouse derivation must still get its chance to read the parent cells.
 
     # Every distinct person this one name covers in this document.
     distinct: list[_Row] = []

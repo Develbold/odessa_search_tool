@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 
-from odessa_tool import crawl
+from odessa_tool import crawl, registers
 from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import load_variant_table
 
@@ -264,3 +264,65 @@ def test_register_does_not_fabricate_a_spouse_edge_without_a_couple():
     # The children share only a father; no full-sibling pair resolves.
     sibling_edges = [r for r in graph.relationships() if r.type == "sibling"]
     assert sibling_edges == []
+
+
+# ---------------------------------------------------------------------------
+# M022/S06 review regression: a parent need not have a register name row.
+# ---------------------------------------------------------------------------
+
+
+def test_register_spouse_candidates_for_parent_cell_only_subjects():
+    """Sterbweiderich has no name row in REG_SIBLINGS_TEXT: he occurs only in
+    his children's Father cells.  That must still be enough to emit the
+    spouse candidate to Christiana; Christiana's own-row presence is not
+    what proves the father-side derivation."""
+    result = registers.register_candidates(
+        REG_SIBLINGS_TEXT, "Sterbweiderich", "Steinmark", _URL,
+    )
+    spouses = [c for c in result.candidates if c.relation_type == "spouse"]
+    assert [(c.raw_name, c.pattern_name) for c in spouses] == [
+        ("Christiana Quellenfeld", "register_spouse")
+    ]
+    # No name row means no subject vital/parent facts, but the relationship
+    # evidence in the parent cells remains available to this subject.
+    assert result.person_facts == []
+    assert result.parent_child_facts == []
+
+
+def test_register_spouse_candidate_for_mother_cell_only_subject():
+    """The symmetric parent-cell-only case: neither parent has a name row,
+    yet the mother cell alone still derives the stated couple."""
+    text = _reg_doc([
+        _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+                 "Quellenfeld, Christiana"),
+        _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+                 "Quellenfeld, Christiana"),
+        _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+                 "Quellenfeld, Christiana"),
+        _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+                 "Quellenfeld, Christiana"),
+        _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Sterbweiderich",
+                 "Quellenfeld, Christiana"),
+    ])
+    result = registers.register_candidates(
+        text, "Christiana", "Quellenfeld", _URL,
+    )
+    spouses = [c for c in result.candidates if c.relation_type == "spouse"]
+    assert [(c.raw_name, c.pattern_name) for c in spouses] == [
+        ("Sterbweiderich Steinmark", "register_spouse")
+    ]
+
+
+def test_register_does_not_emit_a_self_spouse_candidate():
+    """A malformed row naming the same resolved person in both parent
+    columns does not state a couple between two people.  The relationship
+    index must withhold the pair rather than manufacture a self edge."""
+    text = _reg_doc([
+        _reg_row(f"Steinmark, {given}", "20 Oct 1904", "Neu Arcis",
+                 "Sterbweiderich", "Steinmark, Sterbweiderich")
+        for given in ("Karl", "Gustav", "Heinrich", "Wilhelm", "Emma")
+    ])
+    result = registers.register_candidates(
+        text, "Sterbweiderich", "Steinmark", _URL,
+    )
+    assert [c for c in result.candidates if c.relation_type == "spouse"] == []

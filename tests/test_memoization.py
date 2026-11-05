@@ -266,7 +266,9 @@ def test_a_register_document_read_by_n_subjects_is_identity_scanned_once(monkeyp
     # already-built index once more) = 3.
     assert info.misses == 1 and info.hits == 3, info
     rel_info = registers._relationship_index.cache_info()
-    assert rel_info.misses == 1 and rel_info.hits == 1, rel_info
+    # S06: the absent name-row subject also reaches the spouse lookup, so
+    # the shared relationship memo now serves BOTH later subjects.
+    assert rel_info.misses == 1 and rel_info.hits == 2, rel_info
 
 
 def test_same_name_rows_match_in_document_row_order_through_the_index():
