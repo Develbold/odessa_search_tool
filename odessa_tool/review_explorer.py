@@ -2128,7 +2128,8 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .discovery-edges { position: absolute; top: 0; left: 0; pointer-events: none; }
 .timeline-node { position: absolute; width: 180px; background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.4rem; box-sizing: border-box; }
 .timeline-node-header { display: flex; align-items: center; gap: 0.3rem; margin-bottom: 0.3rem; }
-.timeline-node-name { font-weight: bold; cursor: pointer; }
+.timeline-node-name { font-weight: bold; color: #2c4a2c; text-decoration: underline; cursor: pointer; }
+.timeline-chevron { color: #6b5d45; cursor: pointer; }
 .timeline-depth { font-size: 0.75rem; color: #4a3f2f; background: #e8e4da; border-radius: 999px; padding: 0.05rem 0.4rem; white-space: nowrap; }
 .timeline-aggregate { font-size: 0.75rem; color: #4a3f2f; margin-top: 0.2rem; }
 .timeline-facts { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
@@ -3858,6 +3859,7 @@ function openFactKindState(kind, state) {
    correct/incorrect controls wired to /api/verdicts. */
 
 var timelineCache = null;
+var timelineExpanded = {};
 var discoveryZoom = 1;
 var TIMELINE_NODE_WIDTH = 180;
 var TIMELINE_NODE_GAP = 48;
@@ -3939,7 +3941,10 @@ function buildTimelineNode(person, index) {
   node.style.top = TIMELINE_ROW_Y + "px";
 
   var header = el("div", "timeline-node-header");
-  var name = el("span", "timeline-node-name", person.name || person.id);
+  var chevron = el("span", "timeline-chevron");
+  header.appendChild(chevron);
+  var name = el("a", "timeline-node-name", person.name || person.id);
+  name.setAttribute("href", "#");
   header.appendChild(name);
   var depth = (person.depth_discovered === null || person.depth_discovered === undefined)
     ? "\u2014" : person.depth_discovered;
@@ -3950,16 +3955,39 @@ function buildTimelineNode(person, index) {
   agg.setAttribute("data-person-id", person.id);
   node.appendChild(agg);
 
-  // Inline fact expansion: clicking the node reveals its facts in place.
+  // Inline fact expansion: clicking the node body (chip) toggles its
+  // facts box in place; the name is a separate link target that navigates
+  // to the full person view.  Expansion is sticky per person id, so it
+  // survives re-renders (verdict re-derives and tab switches).
   var factsBox = el("div", "timeline-facts");
-  factsBox.style.display = "none";
   (person.facts || []).forEach(function (fact) {
     factsBox.appendChild(buildTimelineFact(person, fact));
   });
   node.appendChild(factsBox);
 
-  name.addEventListener("click", function () {
-    factsBox.style.display = (factsBox.style.display === "none") ? "block" : "none";
+  var expanded = !!timelineExpanded[person.id];
+  factsBox.style.display = expanded ? "block" : "none";
+  chevron.textContent = expanded ? "\u25be" : "\u25b8";
+
+  name.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    switchTab("people");
+    showPerson(person.id);
+  });
+
+  // The facts box holds its own verdict controls; clicks there must not
+  // collapse the node, so it swallows the event before it reaches the
+  // node's toggle handler.
+  factsBox.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+  });
+
+  node.addEventListener("click", function () {
+    timelineExpanded[person.id] = !timelineExpanded[person.id];
+    var open = !!timelineExpanded[person.id];
+    factsBox.style.display = open ? "block" : "none";
+    chevron.textContent = open ? "\u25be" : "\u25b8";
   });
 
   return node;

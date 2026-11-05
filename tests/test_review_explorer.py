@@ -3638,8 +3638,41 @@ def test_discovery_shell_inline_fact_expansion_and_verdicts():
     assert "fillVerdictCell" in shell  # shared correct/incorrect/clear controls
     assert "fact.fact_id" in shell
     assert 'fillVerdictCell(cell, fact.fact_id, person.id, "person")' in shell
-    # Clicking the node toggles the facts box in place (no re-fetch).
+    # Clicking the node body (chip) toggles the facts box in place (no
+    # re-fetch); the name is a separate link target, not the toggle.
     assert "factsBox.style.display" in shell
+
+
+def test_discovery_shell_node_name_is_link_that_navigates_to_person():
+    """The node's name is a distinct link target: clicking it switches to the
+    People tab and opens the person via showPerson, and stopPropagation keeps
+    it from also toggling the chip's inline expansion."""
+    shell = review_explorer._SHELL_HTML
+    assert 'el("a", "timeline-node-name"' in shell
+    assert 'name.setAttribute("href", "#")' in shell
+    assert 'switchTab("people")' in shell
+    assert "showPerson(person.id)" in shell
+    assert "ev.stopPropagation()" in shell
+
+
+def test_discovery_shell_node_chip_toggles_expansion_with_chevron():
+    """The node body (chip) toggles inline expansion via a click handler, and
+    a chevron affordance in the header reflects open/closed state."""
+    shell = review_explorer._SHELL_HTML
+    assert "timeline-chevron" in shell
+    assert "chevron.textContent" in shell
+    assert "node.addEventListener(\"click\"" in shell
+    assert "timelineExpanded[person.id] = !timelineExpanded[person.id]" in shell
+
+
+def test_discovery_shell_expansion_is_sticky_across_rerenders():
+    """Expansion is sticky per person id: a timelineExpanded map is read on
+    rebuild to restore open/closed state, so expansion survives the
+    renderTimelineGraph re-render on tab switch and navigation away/back."""
+    shell = review_explorer._SHELL_HTML
+    assert "var timelineExpanded = {};" in shell
+    assert "var expanded = !!timelineExpanded[person.id]" in shell
+    assert "factsBox.style.display = expanded ? \"block\" : \"none\"" in shell
 
 
 def test_discovery_shell_person_node_aggregate_derived():
