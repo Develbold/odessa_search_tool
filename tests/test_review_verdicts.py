@@ -19,6 +19,7 @@ from odessa_tool.review_verdicts import (
     VERDICT_MISSING,
     VERDICT_SCHEMA_VERSION,
     VerdictStore,
+    stable_fact_key,
     store_path_for_index,
 )
 
@@ -636,3 +637,146 @@ def test_old_schema_version_lines_still_load(tmp_path: Path) -> None:
     assert set(store.resolved()) == {"fact-002"}
     assert store.recalls() == {}
     assert store.load()["fact-002"]["schema_version"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Cross-cycle stable fact key (S04) — helper + record/clear wiring
+# ---------------------------------------------------------------------------
+
+
+def test_stable_fact_key_normalizes_case_and_whitespace() -> None:
+    assert stable_fact_key("Wilhelm", "birth_year", "1895") == "wilhelm|birth_year|1895"
+    assert (
+        stable_fact_key("  Wilhelm \t GRUNEBERG ", "BIRTH_YEAR", " 1895 ")
+        == "wilhelm gruneberg|birth_year|1895"
+    )
+    # Case + internal whitespace collapse are both normalized
+    assert (
+        stable_fact_key("wilhelm gruneberg", "birth_year", "1895")
+        == stable_fact_key("WILHELM   GRUNEBERG", "BIRTH_YEAR", "1895")
+    )
+
+
+def test_stable_fact_key_joins_with_pipe() -> None:
+    key = stable_fact_key("Anna Brauer", "death_place", "Brauerdorf")
+    assert key.count("|") == 2
+    assert key == "anna brauer|death_place|brauerdorf"
+
+
+def test_stable_fact_key_empty_value_normalizes_to_empty() -> None:
+    # A relationship/marriage key can carry value="" (T02); normalization
+    # must not turn that into a stray space.
+    assert stable_fact_key("a", "b", "") == "a|b|"
+
+
+def test_record_stores_stable_key_when_provided(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_key="wilhelm|birth_year|1895",
+    )
+    assert entry["stable_key"] == "wilhelm|birth_year|1895"
+    assert store.load()[_FACT_ID]["stable_key"] == "wilhelm|birth_year|1895"
+
+
+def test_record_omits_stable_key_when_absent(tmp_path: Path) -> None:
+    """A pre-change record carries no key: the field is omitted entirely,
+    so the on-disk shape is byte-identical to pre-change records."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+    )
+    assert "stable_key" not in entry
+    assert "stable_key" not in store.load()[_FACT_ID]
+
+
+def test_record_omits_stable_key_when_empty_string(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_key="",
+    )
+    assert "stable_key" not in entry
+
+
+def test_record_recall_fact_stores_stable_key(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID,
+        field="birth_year",
+        value="1895",
+        stable_key="wilhelm|birth_year|1895",
+    )
+    assert entry["stable_key"] == "wilhelm|birth_year|1895"
+    assert store.load()[entry["fact_id"]]["stable_key"] == "wilhelm|birth_year|1895"
+
+
+def test_record_recall_fact_omits_stable_key_when_absent(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_year", value="1895"
+    )
+    assert "stable_key" not in entry
+
+
+def test_clear_carries_stable_key_from_prior_record(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_key="wilhelm|birth_year|1895",
+    )
+    tombstone = store.clear(
+        fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+    )
+    assert tombstone["verdict"] == "cleared"
+    assert tombstone["stable_key"] == "wilhelm|birth_year|1895"
+    # load() still sees the last line (the tombstone) carrying the key
+    assert store.load()[_FACT_ID]["stable_key"] == "wilhelm|birth_year|1895"
+
+
+def test_clear_without_prior_stable_key_omits_it(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+    )
+    tombstone = store.clear(
+        fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+    )
+    assert "stable_key" not in tombstone
+
+
+def test_load_reads_old_records_without_stable_key(tmp_path: Path) -> None:
+    """Old records that carry no stable_key still load unchanged; load()
+    only requires a fact_id, and the absent key reads as no key."""
+    store_path = tmp_path / "v.jsonl"
+    old_line = json.dumps({
+        "schema_version": 2, "fact_id": "fact-002", "verdict": "correct",
+        "comment": "pre-key verdict", "person_id": _PERSON_ID,
+        "fact_kind": _FACT_KIND, "recorded_at": "2026-01-01T00:00:00+00:00",
+    })
+    store_path.write_text(old_line + "\n", encoding="utf-8")
+
+    store = VerdictStore(store_path)
+    loaded = store.load()
+    assert loaded["fact-002"]["verdict"] == "correct"
+    assert "stable_key" not in loaded["fact-002"]
