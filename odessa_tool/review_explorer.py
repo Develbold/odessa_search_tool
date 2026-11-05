@@ -2746,6 +2746,16 @@ searchBox.addEventListener("input", function () {
   }, 150);
 });
 
+function clearPerson() {
+  selectedId = null;
+  renderPeople();
+  closeDocumentView();
+  var view = document.getElementById("person-view");
+  view.textContent = "";
+  view.appendChild(el("p", "hint",
+    "choose a person on the left; every derived fact appears next to the exact response text it was derived from."));
+}
+
 function showPerson(id) {
   selectedId = id;
   renderPeople();
@@ -3689,11 +3699,6 @@ openSearchBox.addEventListener("input", function () { openNameQuery = openSearch
    the anchor works in a new tab exactly because it is a plain href. */
 var PERSON_URL_PARAM = "person";
 
-function personFromLocation() {
-  var id = new URLSearchParams(window.location.search).get(PERSON_URL_PARAM);
-  return id ? id : null;
-}
-
 /* M022 S03 (R079): URL routing.  The URL is the reviewer's navigation
    audit trail -- every push/replace point carries a full-state snapshot,
    every tab/person entry point is a plain <a href> openable in a new tab,
@@ -3763,53 +3768,46 @@ function parseState() {
   return state;
 }
 
-/* Drive the existing helpers from a parsed state: switch to the tab (an
-   unknown name falls back to People) and re-open the person when named.
-   T03 wires the Open-facts filter restoration here; T04 wires Discovery. */
+/* Drive the existing helpers from a parsed state.  Every routed field is
+   restored from the destination snapshot, with absent params reset to their
+   defaults; otherwise back/forward to a URL without a param would retain
+   state from the page just left. */
 function applyState(state) {
-  /* T04 (R079): restore the Discovery orientation (zoom/scroll) and the
-     expanded nodes from the URL *before* switching tabs, so a
-     discovery-tab restore lands on the persisted pan/zoom instead of a
-     fresh fit.  A present z param overwrites discoveryView.zoom to a
-     non-null value so renderTimelineGraph takes the restoreDiscoveryView
-     branch (skipping fitDiscoveryWidth); an absent z/ex param leaves the
-     module defaults untouched (a fresh new-tab load resets the view).
-     Restored zoom is clamped into [DISCOVERY_MIN_ZOOM, DISCOVERY_MAX_ZOOM]
-     and non-finite values are ignored. */
+  /* Restore Discovery before switching tabs so its first render restores
+     rather than fits.  An absent z/ex means the default view/expansion, not
+     "keep whatever the previous history entry had". */
   if (state.zoom !== undefined && isFinite(state.zoom)) {
     discoveryView.zoom = Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, state.zoom));
     discoveryZoom = discoveryView.zoom;
     discoveryView.scrollLeft = isFinite(state.scrollLeft) ? state.scrollLeft : 0;
     discoveryView.scrollTop = isFinite(state.scrollTop) ? state.scrollTop : 0;
+  } else {
+    discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };
+    discoveryZoom = 1;
   }
-  if (state.expanded !== undefined) {
-    timelineExpanded = {};
-    state.expanded.forEach(function (id) { timelineExpanded[id] = true; });
-  }
+  timelineExpanded = {};
+  (state.expanded || []).forEach(function (id) { timelineExpanded[id] = true; });
+
+  /* Restore Open facts before switchTab starts its fetch, so both the
+     immediate cached render and the later response use the routed filters.
+     Selection values outside the known vocabularies are ignored. */
+  openNameQuery = (state.ofq || "").toLowerCase();
+  var searchBox = document.getElementById("open-search");
+  if (searchBox) { searchBox.value = state.ofq || ""; }
+  openStateSelection = {};
+  (state.ofs || []).forEach(function (s) {
+    if (OPEN_ROW_STATES.indexOf(s) !== -1) { openStateSelection[s] = true; }
+  });
+  openKindSelection = {};
+  (state.ofk || []).forEach(function (k) {
+    if (OPEN_KIND_FILTERS.indexOf(k) !== -1) { openKindSelection[k] = true; }
+  });
+
   var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
   switchTab(tab);
   if (state.person) { showPerson(state.person); }
-  /* T03 (R079): restore the Open-facts filters (name/state/kind) from the
-     URL.  An absent param leaves the module default untouched (a fresh
-     new-tab load resets filters); a present param overwrites the selection
-     objects and the name box, then re-renders the cached list so the
-     restored filter is reflected in the DOM. */
-  if (state.ofq !== undefined) {
-    openNameQuery = state.ofq;
-    var searchBox = document.getElementById("open-search");
-    if (searchBox) { searchBox.value = state.ofq; }
-  }
-  if (state.ofs !== undefined) {
-    openStateSelection = {};
-    state.ofs.forEach(function (s) { if (s) { openStateSelection[s] = true; } });
-  }
-  if (state.ofk !== undefined) {
-    openKindSelection = {};
-    state.ofk.forEach(function (k) { if (k) { openKindSelection[k] = true; } });
-  }
-  if (state.ofq !== undefined || state.ofs !== undefined || state.ofk !== undefined) {
-    renderOpenFactsList();
-  }
+  else { clearPerson(); }
+  renderOpenFactsList();
 }
 
 /* Navigate to a tab and record it in the history: switchTab stays the
@@ -4217,6 +4215,7 @@ var DISCOVERY_MAX_ZOOM = 3;        // the zoom ceiling, matching the button cap
    snapping back to a fresh fit.  zoom === null means "never fitted". */
 var discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };
 var discoveryDrag = null;          // active drag-pan state, or null when idle
+var suppressDiscoveryClick = false; // swallow only the click generated by a real pan
 var TIMELINE_NODE_WIDTH = 180;
 var TIMELINE_NODE_GAP = 48;
 var TIMELINE_TIER_GAP = 140;      // vertical spacing between adjacent generation tiers
@@ -4631,6 +4630,8 @@ document.getElementById("discovery-zoom-out").addEventListener("click", function
    (S01's click handlers are untouched).  The drag ends on mouseup or
    mouseleave. */
 document.getElementById("discovery-canvas").addEventListener("mousedown", function (ev) {
+  if (ev.button !== 0) { return; }
+  suppressDiscoveryClick = false;
   var canvas = document.getElementById("discovery-canvas");
   discoveryDrag = {
     startX: ev.clientX,
@@ -4660,11 +4661,24 @@ document.getElementById("discovery-canvas").addEventListener("mousemove", functi
 });
 
 function endDiscoveryDrag() {
+  if (discoveryDrag && discoveryDrag.panning) {
+    suppressDiscoveryClick = true;
+  }
   discoveryDrag = null;
 }
 
 document.getElementById("discovery-canvas").addEventListener("mouseup", endDiscoveryDrag);
 document.getElementById("discovery-canvas").addEventListener("mouseleave", endDiscoveryDrag);
+
+/* Browsers synthesize click after mouseup even when the pointer panned.
+   Capture and consume exactly that click before a node name/chip sees it.
+   The next ordinary mousedown rearms normal S01 name/chip activation. */
+document.getElementById("discovery-canvas").addEventListener("click", function (ev) {
+  if (!suppressDiscoveryClick) { return; }
+  suppressDiscoveryClick = false;
+  ev.preventDefault();
+  ev.stopPropagation();
+}, true);
 
 /* Pointer-anchored wheel zoom: scroll up zooms in, down zooms out, with
    the point under the cursor held fixed.  passive:false lets us cancel
@@ -4680,19 +4694,23 @@ document.getElementById("discovery-canvas").addEventListener("wheel", function (
   routeDiscovery();
 }, { passive: false });
 
-/* Boot routing (R079): read ?tab= once, validate it against the known
-   set, and restore the tab.  An unknown tab falls back to People with a
-   visible #route-note instead of a blank/error screen.  The existing
-   ?person= boot path (inside the /api/people callback below) is
-   untouched. */
+/* Boot routing (R079): parse and validate the URL snapshot up front so a
+   bad tab shows its visible note before any data lands, then stash it.
+   The snapshot is applied once the people list resolves (see the
+   /api/people callback below) so showPerson/renderPeople run against the
+   real list -- a routed person's selected-row highlight then renders in
+   its first paint instead of flashing an empty "no people" list. */
+var bootState = null;
 (function bootTabRoute() {
   var state = parseState();
   var tab = state.tab || "people";
   if (KNOWN_TABS.indexOf(tab) === -1) {
     showRouteNote("unknown tab \"" + tab + "\" — showing People instead");
-    tab = "people";
+    state.tab = "people";
+  } else {
+    state.tab = tab;
   }
-  switchTab(tab);
+  bootState = state;
 })();
 
 /* Boot: the header from /api/session, the list from /api/people, and the
@@ -4706,16 +4724,16 @@ getJSON("/api/session").then(function (result) {
 getJSON("/api/people").then(function (result) {
   if (result.status === 200) {
     people = result.payload || [];
-    renderPeople();
-    /* The shell may have been loaded through a graph node's href
-       (?person=P<n>, a native page load of this same page): open that
-       person once the list is in, so the selection highlight renders in
-       its first paint.  showPerson answers an unknown id with the
-       server's honest 404 message -- no silent swallow. */
-    var bootId = personFromLocation();
-    if (bootId !== null) { showPerson(bootId); }
   }
+  /* Apply the routed snapshot now that the people list is in place, so a
+     routed person's highlight renders on the first paint (showPerson
+     re-renders the list through the same path back/forward uses). */
+  applyState(bootState);
 }).catch(function () {
+  /* A failed list fetch still restores the routed tab/person/Discovery
+     state; the person's own fetch answers its own 404/error, then the
+     list surface is replaced with the honest fetch error. */
+  applyState(bootState);
   var list = document.getElementById("people-list");
   list.textContent = "";
   list.appendChild(el("li", "missing", "the people list could not be fetched"));

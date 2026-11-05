@@ -2894,17 +2894,23 @@ def test_shell_person_url_param_matches_graph_export_template():
     assert f'var PERSON_URL_PARAM = "{param}"' in shell
     assert "new URLSearchParams(window.location.search)" in shell
     assert ".get(PERSON_URL_PARAM)" in shell
-    # the boot actually opens the person through the existing showPerson
-    boot = shell.index("personFromLocation();")
-    assert "showPerson(bootId)" in shell[boot:boot + 400]
+    # The boot stashes the parsed snapshot and applies it once the people
+    # list resolves, so a routed person opens through the same showPerson
+    # path as back/forward navigation.
+    boot = shell.index("(function bootTabRoute()")
+    boot_zone = shell[boot:boot + 900]
+    assert "parseState()" in boot_zone
+    assert "bootState = state" in boot_zone
+    assert "applyState(bootState)" in shell
+    assert "if (state.person) { showPerson(state.person); }" in shell
 
 
 def test_root_route_serves_the_shell_for_the_person_link_target(server):
     """GET /?person=P1 -- the href every SVG node carries -- serves the
     same shell bytes as GET /: the link target is a native page load of
-    the shell itself, so the boot's personFromLocation can open the
-    person (and the anchor works in a new tab for the same reason -- no
-    JS runs before the page loads)."""
+    the shell itself, so the boot's applyState opens the person once the
+    people list resolves (and the anchor works in a new tab for the same
+    reason -- no JS runs before the page loads)."""
     status, headers, body = _get(server.base + "/?person=P1")
     assert status == 200
     assert headers["Content-Type"] == "text/html; charset=utf-8"
@@ -3880,6 +3886,22 @@ def test_discovery_shell_drag_pan_with_movement_threshold():
     assert "canvas.scrollTop = discoveryDrag.startScrollTop - dy" in shell
 
 
+def test_discovery_shell_drag_suppresses_synthesized_click():
+    """A threshold-crossing drag-pan consumes the click the browser
+    synthesizes on mouseup, so a pan never fires a node name/chip click;
+    an ordinary sub-threshold mousedown re-arms the normal click path."""
+    shell = review_explorer._SHELL_HTML
+    assert "suppressDiscoveryClick" in shell
+    # Armed only after a panning drag ends (the pan threshold was crossed).
+    assert "if (discoveryDrag && discoveryDrag.panning) {" in shell
+    assert "suppressDiscoveryClick = true;" in shell
+    # The capture-phase click handler consumes exactly that synthesized click.
+    assert "if (!suppressDiscoveryClick) { return; }" in shell
+    assert "ev.stopPropagation();" in shell
+    # Re-armed on every mousedown so sub-threshold name/chip clicks stay live.
+    assert "suppressDiscoveryClick = false;" in shell
+
+
 def test_discovery_shell_pointer_anchored_wheel_zoom():
     """The wheel zooms with the point under the cursor held fixed: a wheel
     handler registered with passive:false calls preventDefault() and routes
@@ -4169,6 +4191,40 @@ def test_shell_bad_tab_route_falls_back_to_people_with_note():
     assert "KNOWN_TABS.indexOf(tab) === -1" in shell
     assert 'tab = "people"' in shell
     assert "switchTab(tab)" in shell
+
+
+def test_shell_apply_state_resets_absent_params_to_defaults():
+    """Back/forward to a URL without a param resets that field to its
+    default instead of retaining the page just left: an absent person
+    clears the selection, an absent z/ex resets Discovery orientation and
+    expansion, and absent filters reset the Open-facts selections."""
+    shell = review_explorer._SHELL_HTML
+    # Absent person -> clearPerson (no stale selected row).
+    assert "else { clearPerson(); }" in shell
+    # Absent z -> default never-fitted Discovery view, not the prior zoom.
+    assert "discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };" in shell
+    assert "discoveryZoom = 1;" in shell
+    # Absent ex -> empty expanded-node set.
+    assert "timelineExpanded = {};" in shell
+    # Absent filters -> empty selections and an empty name query.
+    assert "openStateSelection = {};" in shell
+    assert "openKindSelection = {};" in shell
+    assert "openNameQuery = (state.ofq || \"\").toLowerCase();" in shell
+
+
+def test_shell_boot_defers_state_application_until_people_list_resolves():
+    """The boot parses and validates the URL up front but defers applyState
+    to the /api/people callback, so a routed person's selected-row highlight
+    renders against the real list on the first paint (no empty-list flash)."""
+    shell = review_explorer._SHELL_HTML
+    # The boot stashes the snapshot; the people callback applies it.
+    assert "bootState = state" in shell
+    people_zone = shell[shell.index('getJSON("/api/people")'):shell.index('getJSON("/api/verdicts")')]
+    assert "applyState(bootState)" in people_zone
+    # The boot IIFE itself no longer applies state synchronously.
+    boot = shell.index("(function bootTabRoute()")
+    people_start = shell.index('getJSON("/api/people")')
+    assert "applyState(" not in shell[boot:people_start]
 
 
 def test_shell_person_links_are_openable_anchors():
