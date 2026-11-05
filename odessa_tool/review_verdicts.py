@@ -93,6 +93,30 @@ def _recall_digest_id(payload: str) -> str:
     return f"missing/{digest[:12]}"
 
 
+def _normalize_key_part(text) -> str:
+    """Casefold and collapse internal whitespace for one stable-key part.
+
+    ``"  Wilhelm \t GRUNEBERG "`` → ``"wilhelm gruneberg"`` so a re-run's
+    shifted person/fact ids still resolve to the same key even when the
+    name's case or spacing drifted between cycles.
+    """
+    return " ".join(str(text).split()).casefold()
+
+
+def stable_fact_key(name, field, value) -> str:
+    """Cross-cycle fact identity: ``"<name>|<field>|<value>"``, each part
+    normalized via :func:`_normalize_key_part`.
+
+    The reviewer's name + field + value is the identity that survives a
+    re-run's shifted person/fact ids; a future cycle cannot reconstruct
+    the old cycle's name/field/value from the new index, so callers
+    persist this key on the sidecar at write time.
+    """
+    return "|".join(
+        (_normalize_key_part(name), _normalize_key_part(field), _normalize_key_part(value))
+    )
+
+
 def _recall_person_id(
     given: str, surname: str, relation: str | None, anchor_person_id: str | None
 ) -> str:
@@ -233,12 +257,18 @@ class VerdictStore:
         comment: str,
         person_id: str,
         fact_kind: str,
+        stable_key: str = "",
     ) -> dict:
         """Validate and append a verdict record; return the persisted dict.
 
         Raises ValueError for an invalid verdict or an empty fact_id.
         Guarantees exactly one physical line per call even when *comment*
         contains newline characters.
+
+        *stable_key*, when non-empty, is stored as ``"stable_key"`` on the
+        record so a later cycle can match the fact back to a prior verdict;
+        when empty the field is omitted entirely so a pre-change record
+        "carries no key" (additive field only).
         """
         if verdict not in ALLOWED_VERDICTS:
             raise ValueError(
@@ -256,6 +286,8 @@ class VerdictStore:
             "fact_kind": fact_kind,
             "recorded_at": datetime.now(timezone.utc).isoformat(),
         }
+        if stable_key:
+            entry["stable_key"] = stable_key
         self._append(entry)
         return entry
 
@@ -265,13 +297,18 @@ class VerdictStore:
         Also the tombstone path for recall reports: passing a recall's
         fact_id/person_id/fact_kind appends ``verdict == "cleared"`` on
         that id, which ``recalls()`` then drops.
+
+        Inherits the latest record's ``stable_key`` (default "") so a
+        cleared tombstone keeps the fact "reviewed" across cycles.
         """
+        prior = self.load().get(fact_id, {})
         return self.record(
             fact_id=fact_id,
             verdict="cleared",
             comment="",
             person_id=person_id,
             fact_kind=fact_kind,
+            stable_key=prior.get("stable_key", ""),
         )
 
     # ------------------------------------------------------------------
@@ -339,6 +376,7 @@ class VerdictStore:
         field: str,
         value: str,
         comment: str = "",
+        stable_key: str = "",
     ) -> dict:
         """Validate and append a missing-fact recall; return the record.
 
@@ -347,6 +385,10 @@ class VerdictStore:
         and *value* is the claimed value the export should carry.  The
         id is a content digest that excludes the comment; validation
         happens before any append.
+
+        *stable_key* is stored the same way as :meth:`record` (omitted
+        when empty) so a recall_fact folded row can carry the cross-cycle
+        "reviewed" marker.
 
         Raises ValueError for an empty person_id, a field outside the
         vital vocabulary, or an empty value.
@@ -372,6 +414,8 @@ class VerdictStore:
             "fact_kind": "recall_fact",
             "recorded_at": datetime.now(timezone.utc).isoformat(),
         }
+        if stable_key:
+            entry["stable_key"] = stable_key
         self._append(entry)
         return entry
 

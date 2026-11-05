@@ -217,7 +217,10 @@ def test_a_register_document_read_by_n_subjects_is_identity_scanned_once(monkeyp
     subjects through the real ``extract_relatives`` cost ONE per-row
     identity pass (the shared index's cold build, on subject 1) plus one
     want lookup per subject -- NOT the per-subject row re-scan (rows x
-    (1 + subjects), the pre-T04 shape this replaces)."""
+    (1 + subjects), the pre-T04 shape this replaces). R083 adds a second,
+    equally-memoized identity pass over the register's parent cells (the
+    sibling/spouse ``_relationship_index``), which is also built once per
+    document, never once per subject."""
     real_identity = registers._identity
     calls: list[tuple[str, str]] = []
 
@@ -239,20 +242,33 @@ def test_a_register_document_read_by_n_subjects_is_identity_scanned_once(monkeyp
     assert not results[2].person_facts, "an absent subject matches nothing (the empty lookup is a miss, not an error)"
 
     rows = registers._parse_rows(_REGISTER_DOC)  # memo hit -- no identity calls
-    assert len(calls) == len(rows) + len(subjects), (
-        f"one per-row identity pass per document plus one want lookup per subject "
-        f"expected, got {len(calls)} calls for {len(rows)} rows and {len(subjects)} "
-        f"subjects (pre-T04 shape: rows x (1 + subjects) = {len(rows) * (1 + len(subjects))})"
+    # R083: the sibling/spouse index resolves the father and mother identity
+    # of every row that names both -- two _identity calls per such row, once
+    # per document (memoized), never once per subject.
+    parent_calls = sum(2 for r in rows if r.father_name() and r.mother_name())
+    assert len(calls) == len(rows) + parent_calls + len(subjects), (
+        f"one per-row identity pass + one per-parent-cell pass per document "
+        f"plus one want lookup per subject expected, got {len(calls)} calls for "
+        f"{len(rows)} rows, {parent_calls} parent-cell identities and {len(subjects)} "
+        f"subjects (pre-T04 shape: rows x (1 + subjects) = "
+        f"{len(rows) * (1 + len(subjects))})"
     )
-    # And the one row pass really is the cold build on subject 1: subject
-    # 1's want lookup first, then all rows in document order, then each
-    # later subject's want lookup only.
+    # And the row pass really is the cold build on subject 1: subject 1's
+    # want lookup first, then all rows in document order, then the
+    # parent-cell pass, then each later subject's want lookup only.
     assert calls[0] == subjects[0], calls
     assert calls[1:1 + len(rows)] == [(r.given, r.surname) for r in rows], calls
-    assert calls[1 + len(rows):] == list(subjects[1:]), calls
+    assert calls[-(len(subjects) - 1):] == list(subjects[1:]), calls
 
     info = registers._identity_index.cache_info()
-    assert info.misses == 1 and info.hits == 2, info
+    # misses==1 (one cold build); hits is 2 (the two later subjects' direct
+    # lookups) + 1 (``_relationship_index``'s own cold build reads the
+    # already-built index once more) = 3.
+    assert info.misses == 1 and info.hits == 3, info
+    rel_info = registers._relationship_index.cache_info()
+    # S06: the absent name-row subject also reaches the spouse lookup, so
+    # the shared relationship memo now serves BOTH later subjects.
+    assert rel_info.misses == 1 and rel_info.hits == 2, rel_info
 
 
 def test_same_name_rows_match_in_document_row_order_through_the_index():

@@ -626,8 +626,8 @@ def test_shell_has_documents_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-documents"' in shell
     assert 'id="documents-pane"' in shell
-    assert ">Documents</button>" in shell
-    assert 'switchTab("documents")' in shell
+    assert 'href="?tab=documents"' in shell
+    assert 'navigateTab("documents", "push")' in shell
     # The pane is toggled with the same .active convention as open facts.
     assert '#documents-pane.active' in shell
 
@@ -652,12 +652,13 @@ def test_shell_documents_row_opens_raw_text_and_cited_by():
 
 def test_shell_documents_cited_by_jumps_to_person():
     """Every cited-by entry's people are person-links that jump back to the
-    person via showPerson, switching to the People tab first -- the primary
+    person -- anchors openable in a new tab via personLink, which switches to
+    the People tab and opens the person through openPerson -- the primary
     endpoint and, for relationships/marriages, the secondary endpoint too."""
     shell = review_explorer._SHELL_HTML
-    assert 'switchTab("people")' in shell
-    assert "showPerson(item.person_id)" in shell
-    assert "showPerson(item.person_b_id)" in shell
+    assert '"?tab=people&person="' in shell
+    assert "personLink(item.person_id" in shell
+    assert "personLink(item.person_b_id" in shell
     assert 'item.person_b_name || item.person_b_id' in shell
 
 
@@ -779,7 +780,7 @@ def test_documents_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-documents"' in html
     assert 'id="documents-pane"' in html
-    assert 'switchTab("documents")' in html
+    assert 'navigateTab("documents", "push")' in html
     assert 'getJSON("/api/documents")' in html
 
     status, headers, rows = _json(server.base + "/api/documents")
@@ -1027,8 +1028,8 @@ def test_shell_has_relationships_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-relationships"' in shell
     assert 'id="relationships-pane"' in shell
-    assert ">Relationships</button>" in shell
-    assert 'switchTab("relationships")' in shell
+    assert 'href="?tab=relationships"' in shell
+    assert 'navigateTab("relationships", "push")' in shell
     # The pane is toggled with the same .active convention as the others.
     assert '#relationships-pane.active' in shell
 
@@ -1262,7 +1263,7 @@ def test_relationships_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-relationships"' in html
     assert 'id="relationships-pane"' in html
-    assert 'switchTab("relationships")' in html
+    assert 'navigateTab("relationships", "push")' in html
     assert 'getJSON("/api/relationships")' in html
 
     status, headers, rows = _json(server.base + "/api/relationships")
@@ -1664,7 +1665,7 @@ def test_shell_badge_css_legible_on_both_backgrounds():
     assert re.search(r"\.badge-linked\s*\{[^}]*background[^}]*\}", style), (
         "the normal-surface badge rule must be in the style block"
     )
-    assert re.search(r"#people-list li\.selected button \.badge-linked\s*\{", style), (
+    assert re.search(r"#people-list li\.selected a \.badge-linked\s*\{", style), (
         "the selected dark-background badge rule must be in the style block"
     )
 
@@ -2893,17 +2894,23 @@ def test_shell_person_url_param_matches_graph_export_template():
     assert f'var PERSON_URL_PARAM = "{param}"' in shell
     assert "new URLSearchParams(window.location.search)" in shell
     assert ".get(PERSON_URL_PARAM)" in shell
-    # the boot actually opens the person through the existing showPerson
-    boot = shell.index("personFromLocation();")
-    assert "showPerson(bootId)" in shell[boot:boot + 400]
+    # The boot stashes the parsed snapshot and applies it once the people
+    # list resolves, so a routed person opens through the same showPerson
+    # path as back/forward navigation.
+    boot = shell.index("(function bootTabRoute()")
+    boot_zone = shell[boot:boot + 900]
+    assert "parseState()" in boot_zone
+    assert "bootState = state" in boot_zone
+    assert "applyState(bootState)" in shell
+    assert "if (state.person) { showPerson(state.person); }" in shell
 
 
 def test_root_route_serves_the_shell_for_the_person_link_target(server):
     """GET /?person=P1 -- the href every SVG node carries -- serves the
     same shell bytes as GET /: the link target is a native page load of
-    the shell itself, so the boot's personFromLocation can open the
-    person (and the anchor works in a new tab for the same reason -- no
-    JS runs before the page loads)."""
+    the shell itself, so the boot's applyState opens the person once the
+    people list resolves (and the anchor works in a new tab for the same
+    reason -- no JS runs before the page loads)."""
     status, headers, body = _get(server.base + "/?person=P1")
     assert status == 200
     assert headers["Content-Type"] == "text/html; charset=utf-8"
@@ -3149,10 +3156,10 @@ def test_verdict_summary_shell_has_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-summary"' in shell
     assert 'id="summary-pane"' in shell
-    assert ">Verdict summary</button>" in shell
-    assert 'switchTab("summary")' in shell
+    assert 'href="?tab=summary"' in shell
+    assert 'navigateTab("summary", "push")' in shell
     assert '#summary-pane.active' in shell
-    assert 'id="tab-summary"' in shell  # the tab button exists
+    assert 'id="tab-summary"' in shell  # the tab link exists
 
 
 def test_verdict_summary_shell_fetches_and_renders_kind_rows():
@@ -3177,7 +3184,10 @@ def test_verdict_summary_shell_deep_link_prefilters_kind_and_state():
     filter state plus the new kind selection."""
     shell = review_explorer._SHELL_HTML
     assert "openFactKindState" in shell
-    assert 'switchTab("open")' in shell
+    # M022 S03 (R079): the deep link is routed (navigateTab wraps
+    # switchTab + pushState) rather than a bare switchTab.
+    assert 'navigateTab("open", "push")' in shell
+    assert 'switchTab(name)' in shell
     # The deep link sets the kind and state selections.
     assert "openKindSelection" in shell
     assert "openStateSelection" in shell
@@ -3216,7 +3226,9 @@ def test_verdict_summary_shell_deep_link_clears_name_and_single_selects():
     assert 'openStateSelection = {}' in zone
     assert "openKindSelection[kind] = true" in zone
     assert "openStateSelection[state] = true" in zone
-    assert 'switchTab("open")' in zone
+    # M022 S03 (R079): the deep link navigates through the router so its
+    # snapshot (tab + kind + state) lands in the history entry.
+    assert 'navigateTab("open", "push")' in zone
 
 
 # -- Verdict summary offline battery + shell smoke (M019 S01 T03) --------
@@ -3295,7 +3307,7 @@ def test_verdict_summary_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-summary"' in html
     assert 'id="summary-pane"' in html
-    assert 'switchTab("summary")' in html
+    assert 'navigateTab("summary", "push")' in html
     assert 'getJSON("/api/verdict-summary")' in html
 
     status, headers, payload = _json(server.base + "/api/verdict-summary")
@@ -3419,6 +3431,137 @@ def test_timeline_payload_preserves_index_order_exactly(tmp_path):
     assert [r["type"] for r in payload["relationships"]] == ["parent-child"]
 
 
+def test_timeline_payload_carries_family_buckets_and_spouse_marriage_facts(server):
+    """Each person's timeline entry carries a ``family`` object with all
+    four buckets; parent-child is directional (P1 is Jakob's parent, so P1
+    lists P3 as a child and P3 lists P1 as a parent) while spouse is
+    symmetric; spouse edges carry the recorded marriage facts (per-field
+    fact_id/value/evidence_text) mirrored on both ends."""
+    status, _, payload = _json(server.base + "/api/timeline")
+    assert status == 200
+    people = {p["id"]: p for p in payload["people"]}
+
+    p1 = people["P1"]
+    assert set(p1["family"]) == {"parents", "children", "spouses", "siblings"}
+    # Direction: Wilhelm (P1) is Jakob's (P3) parent.
+    assert [e["id"] for e in p1["family"]["children"]] == ["P3"]
+    assert p1["family"]["parents"] == []
+    child_edge = p1["family"]["children"][0]
+    assert child_edge["type"] == "parent-child"
+    digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
+    assert child_edge["fact_id"] == f"rel/parent-child/P1/P3/{digest}"
+    assert child_edge["name"] == "Jakob Brauer"
+    assert child_edge["confidence"] == 0.9
+
+    p3 = people["P3"]
+    assert [e["id"] for e in p3["family"]["parents"]] == ["P1"]
+    assert p3["family"]["children"] == []
+
+    # Symmetry: the spouse edge appears on both ends.
+    assert [e["id"] for e in p1["family"]["spouses"]] == ["P2"]
+    assert [e["id"] for e in people["P2"]["family"]["spouses"]] == ["P1"]
+
+    # Spouse edges carry the recorded marriage facts (year + place) with
+    # the per-field shape the Relationships tab already exposes.
+    spouse_edge = p1["family"]["spouses"][0]
+    assert spouse_edge["type"] == "spouse"
+    spouse_digest = hashlib.sha1(f"{URL_FAMILY}|spouse_row".encode()).hexdigest()[:12]
+    assert spouse_edge["fact_id"] == f"rel/spouse/P1/P2/{spouse_digest}"
+    marriage_facts = spouse_edge["marriage_facts"]
+    assert [f["field"] for f in marriage_facts] == ["marriage_year", "marriage_place"]
+    year = next(f for f in marriage_facts if f["field"] == "marriage_year")
+    assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    assert year["value"] == "1920"
+    assert year["evidence_text"] == "married 1920"
+    place = next(f for f in marriage_facts if f["field"] == "marriage_place")
+    assert place["fact_id"] == "marriage/P1/P2/marriage_place"
+    assert place["value"] == "Sarata"
+
+    # The other spouse sees the same marriage facts mirrored.
+    p2_spouse = people["P2"]["family"]["spouses"][0]
+    assert [f["field"] for f in p2_spouse["marriage_facts"]] == [
+        "marriage_year", "marriage_place"
+    ]
+
+    # The unlinked person (P4) has all four buckets, each empty (honest).
+    p4 = people["P4"]
+    assert p4["family"] == {"parents": [], "children": [], "spouses": [], "siblings": []}
+
+
+def test_timeline_family_spouse_edge_without_marriage_is_honest_gap(tmp_path):
+    """A spouse edge with no recorded marriage carries an empty
+    ``marriage_facts`` list -- the honest gap, never a fabricated row and
+    never a missing key (INV-03 shape: visible, not silent)."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [
+            {"type": "spouse", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/spouse/P1/P2/1", "confidence": 0.5, "evidence": {}},
+        ],
+        # No marriage entry at all: the spouse edge exists, the marriage
+        # does not -- exactly the gap this test pins.
+        "marriages": [],
+        "documents": [],
+        "documents_dir": "docs",
+    }
+    index_path = tmp_path / "timeline_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+
+    session = ReviewSession.load(index_path)
+    payload = session.timeline_payload()
+    p1 = next(p for p in payload["people"] if p["id"] == "P1")
+    spouse_edge = p1["family"]["spouses"][0]
+    assert spouse_edge["marriage_facts"] == []
+
+
+def test_timeline_family_payload_is_a_copy_not_shared_adjacency(tmp_path):
+    """The timeline's family payload is a fresh copy of the session's
+    shared ``_adjacency``: mutating a returned edge must not mutate the
+    adjacency the other payloads (person detail, relationships) read."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [
+            {"type": "spouse", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/spouse/P1/P2/1", "confidence": 0.5,
+             "evidence": {"evidence_text": "spouse row"}},
+        ],
+        "marriages": [],
+        "documents": [],
+        "documents_dir": "docs",
+    }
+    index_path = tmp_path / "timeline_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+
+    session = ReviewSession.load(index_path)
+    payload = session.timeline_payload()
+    p1 = next(p for p in payload["people"] if p["id"] == "P1")
+
+    # Mutate the returned edge: the shared adjacency must be unaffected.
+    p1["family"]["spouses"][0]["name"] = "CORRUPTED"
+    p1["family"]["spouses"][0]["evidence"]["evidence_text"] = "CORRUPTED"
+    adjacency_edge = session._adjacency["P1"]["spouses"][0]
+    assert adjacency_edge["name"] == "Bob Cee"
+    assert adjacency_edge["evidence"]["evidence_text"] == "spouse row"
+
+
 def test_timeline_route_read_only_no_write_verbs(server):
     """GET /api/timeline is read-only: every write verb answers 405 with
     the honest JSON body -- a timeline request can never write."""
@@ -3460,8 +3603,8 @@ def test_discovery_shell_has_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-discovery"' in shell
     assert 'id="discovery-pane"' in shell
-    assert ">Discovery</button>" in shell
-    assert 'switchTab("discovery")' in shell
+    assert 'href="?tab=discovery"' in shell
+    assert 'navigateTab("discovery", "push")' in shell
     assert '#discovery-pane.active' in shell
 
 
@@ -3487,12 +3630,12 @@ def test_discovery_shell_depth_badge_per_node():
 
 def test_discovery_shell_edges_drawn_between_nodes():
     """Relationship edges are drawn on a canvas behind the nodes: the edge
-    layer uses a 2d context and a quadratic curve joining each related
-    pair's two endpoints."""
+    layer uses a 2d context and line segments joining each related pair's
+    two endpoints (routed by relationship type)."""
     shell = review_explorer._SHELL_HTML
     assert "discovery-edges" in shell
     assert 'getContext("2d")' in shell
-    assert "quadraticCurveTo" in shell
+    assert "ctx.moveTo(xa, ya)" in shell
     assert "rel.person_a" in shell
     assert "rel.person_b" in shell
 
@@ -3507,8 +3650,117 @@ def test_discovery_shell_inline_fact_expansion_and_verdicts():
     assert "fillVerdictCell" in shell  # shared correct/incorrect/clear controls
     assert "fact.fact_id" in shell
     assert 'fillVerdictCell(cell, fact.fact_id, person.id, "person")' in shell
-    # Clicking the node toggles the facts box in place (no re-fetch).
+    # Clicking the node body (chip) toggles the facts box in place (no
+    # re-fetch); the name is a separate link target, not the toggle.
     assert "factsBox.style.display" in shell
+
+
+def test_discovery_shell_node_name_is_link_that_navigates_to_person():
+    """The node's name is a distinct link target: clicking it switches to the
+    People tab and opens the person via openPerson, and stopPropagation keeps
+    it from also toggling the chip's inline expansion.  The name is a real
+    <a href="?tab=people&person=..."> openable in a new tab."""
+    shell = review_explorer._SHELL_HTML
+    assert 'el("a", "timeline-node-name"' in shell
+    assert 'name.setAttribute("href", "?tab=people&person="' in shell
+    assert "openPerson(person.id)" in shell
+    assert "ev.stopPropagation()" in shell
+
+
+def test_discovery_shell_node_chip_toggles_expansion_with_chevron():
+    """The node body (chip) toggles inline expansion via a click handler, and
+    a chevron affordance in the header reflects open/closed state."""
+    shell = review_explorer._SHELL_HTML
+    assert "timeline-chevron" in shell
+    assert "chevron.textContent" in shell
+    assert "node.addEventListener(\"click\"" in shell
+    assert "timelineExpanded[person.id] = !timelineExpanded[person.id]" in shell
+
+
+def test_discovery_shell_expansion_is_sticky_across_rerenders():
+    """Expansion is sticky per person id: a timelineExpanded map is read on
+    rebuild to restore open/closed state, so expansion survives the
+    renderTimelineGraph re-render on tab switch and navigation away/back."""
+    shell = review_explorer._SHELL_HTML
+    assert "var timelineExpanded = {};" in shell
+    assert "var expanded = !!timelineExpanded[person.id]" in shell
+    assert "factsBox.style.display = expanded ? \"block\" : \"none\"" in shell
+
+
+def test_discovery_routing_writes_and_restores_url_state():
+    """T04 (R079): the Discovery view's zoom/scroll/expanded nodes are routed
+    state.  Each mutation (wheel/button zoom, drag-pan, node expand/collapse)
+    writes the URL in place via replaceState through a routeDiscovery helper,
+    and applyState restores the orientation/expansion from z/sx/sy/ex with the
+    zoom clamped into the bounds and non-finite values rejected (a malformed
+    ?z= cannot poison the view)."""
+    shell = review_explorer._SHELL_HTML
+    # A dedicated replaceState helper for the Discovery view.
+    assert "function routeDiscovery()" in shell
+    assert 'history.replaceState(null, "", serializeState())' in shell
+    # Each mutation calls it (in-place, no back-stack spam).
+    assert "routeDiscovery();" in shell
+    # applyState restores the orientation, clamped + finite-guarded.
+    assert "isFinite(state.zoom)" in shell
+    assert "discoveryView.zoom = Math.max(" in shell
+    assert "Math.min(DISCOVERY_MAX_ZOOM, state.zoom)" in shell
+    assert "timelineExpanded = {};" in shell
+    # Floats round to 2 decimals so URLs stay tidy.
+    assert "toFixed(2)" in shell
+
+
+def test_discovery_shell_renders_four_family_buckets():
+    """The expanded node's family section renders the four buckets (parents,
+    children, spouses, siblings) from the person's family payload, wired
+    into buildTimelineNode right after the person's own facts."""
+    shell = review_explorer._SHELL_HTML
+    assert "buildTimelineFamily" in shell
+    assert "factsBox.appendChild(buildTimelineFamily(person))" in shell
+    for bucket in ("parents", "children", "spouses", "siblings"):
+        assert ('"' + bucket + '"') in shell
+    assert "timeline-family-bucket" in shell
+    assert "person.family" in shell
+
+
+def test_discovery_shell_family_members_are_links_with_relationship_verdicts():
+    """Each family member renders as a clickable person-link that jumps to
+    the person, plus a relationship verdict control wired to the edge's
+    fact_id (kind "relationship"), reusing the shared verdict machinery."""
+    shell = review_explorer._SHELL_HTML
+    assert "buildTimelineFamilyRow" in shell
+    assert "personLink(edge.id" in shell
+    assert 'relationshipVerdictControl(edge.fact_id, person.id, "relationship")' in shell
+    assert "fillVerdictCell" in shell
+
+
+def test_discovery_shell_spouse_rows_show_marriage_facts_or_honest_gap():
+    """Spouse rows additionally render the edge's marriage_facts list with
+    per-field marriage verdict controls (kind "marriage"); an empty list
+    shows the explicit 'no recorded marriage facts' hint."""
+    shell = review_explorer._SHELL_HTML
+    assert "edge.marriage_facts" in shell
+    assert "buildTimelineMarriageFact" in shell
+    assert 'relationshipVerdictControl(mf.fact_id, person.id, "marriage")' in shell
+    assert "no recorded marriage facts" in shell
+
+
+def test_discovery_shell_unnamed_members_render_pid_fallback():
+    """A family member with no recorded name renders the honest
+    '(unnamed) P<id>' fallback and stays clickable (the name is the button
+    label, not a silent gap)."""
+    shell = review_explorer._SHELL_HTML
+    assert "timelineFamilyDisplayName" in shell
+    assert '"(unnamed) " + edge.id' in shell
+    assert "edge.name" in shell
+
+
+def test_discovery_shell_no_family_discovered_empty_state():
+    """A person with no family edges across all four buckets shows an
+    explicit 'no family discovered' note (INV-03 shape: the gap is visible,
+    never silent) instead of four empty buckets."""
+    shell = review_explorer._SHELL_HTML
+    assert "no family discovered" in shell
+    assert "timeline-family-empty" in shell
 
 
 def test_discovery_shell_person_node_aggregate_derived():
@@ -3518,7 +3770,7 @@ def test_discovery_shell_person_node_aggregate_derived():
     shell = review_explorer._SHELL_HTML
     assert "timelineAggregateFor" in shell
     assert "timeline-aggregate" in shell
-    assert "verdicts[fact.fact_id]" in shell
+    assert "verdicts[factId]" in shell
     assert '=== "correct"' in shell
     assert '=== "incorrect"' in shell
     assert "open" in shell
@@ -3560,6 +3812,150 @@ def test_discovery_shell_zoomable_canvas():
     assert 'scale("' in shell or "scale(" in shell
     assert 'id="discovery-zoom-in"' in shell
     assert 'id="discovery-zoom-out"' in shell
+
+
+# -- Discovery timeline generation-tiered layout (M022 S02 T01) -----------
+
+
+def test_discovery_shell_has_generation_helpers():
+    """The served shell defines the generation-tiered layout helpers:
+    timelineGenerationY (maps a signed generation to a y), timelineStageHeight
+    (computes the total stage height from the people's generations), and the
+    TIMELINE_TIER_GAP / TIMELINE_UNPLACED_GAP spacing constants."""
+    shell = review_explorer._SHELL_HTML
+    assert "function timelineGenerationY(generation)" in shell
+    assert "function timelineStageHeight(people)" in shell
+    assert "TIMELINE_TIER_GAP" in shell
+    assert "TIMELINE_UNPLACED_GAP" in shell
+
+
+def test_discovery_shell_node_top_derived_from_generation():
+    """Node vertical placement is derived from each person's generation
+    (not a single fixed row), so ancestors, the subject, and descendants
+    land on different tiers."""
+    shell = review_explorer._SHELL_HTML
+    assert "node.style.top = timelineGenerationY(person.generation) + \"px\"" in shell
+    assert "TIMELINE_ROW_Y" not in shell
+
+
+def test_discovery_shell_stage_height_computed_not_fixed():
+    """The stage and its edge canvas are sized from timelineStageHeight,
+    so a taller generation span yields a taller (vertically scrollable)
+    stage instead of a constant 720px box."""
+    shell = review_explorer._SHELL_HTML
+    assert "var stageHeight = timelineStageHeight(people);" in shell
+    assert 'stageEl.style.height = stageHeight + "px"' in shell
+    assert "canvas.height = stageHeight" in shell
+    assert "TIMELINE_STAGE_HEIGHT" not in shell
+
+
+def test_discovery_shell_unplaced_tier_handles_missing_generation():
+    """A person whose generation is null/undefined (no relationship path
+    back to the subject) is routed to a separated bottom tier rather than
+    crashing or colliding with a numbered tier."""
+    shell = review_explorer._SHELL_HTML
+    assert "generation === null || generation === undefined" in shell
+    assert "TIMELINE_UNPLACED_GAP" in shell
+
+
+def test_discovery_shell_edges_route_by_relationship_type():
+    """Edges branch on the relationship type: parent-child edges route
+    vertically between generations while spouse/sibling edges join
+    horizontally within a single tier."""
+    shell = review_explorer._SHELL_HTML
+    assert 'if (rel.type === "parent-child")' in shell
+    assert "timelineGenerationY(people[ia].generation)" in shell
+    assert "timelineGenerationY(people[ib].generation)" in shell
+
+
+# -- Discovery timeline drag-pan, wheel-zoom, fit-width, sticky view ------
+# (M022 S02 T02)
+
+
+def test_discovery_shell_drag_pan_with_movement_threshold():
+    """The graph pans by mouse drag past a movement threshold: a mousedown
+    records the start, a mousemove beyond DISCOVERY_DRAG_THRESHOLD shifts the
+    canvas scroll, and the drag ends on mouseup/mouseleave."""
+    shell = review_explorer._SHELL_HTML
+    assert "DISCOVERY_DRAG_THRESHOLD" in shell
+    assert 'addEventListener("mousedown"' in shell
+    assert 'addEventListener("mousemove"' in shell
+    assert 'addEventListener("mouseup"' in shell
+    assert 'addEventListener("mouseleave"' in shell
+    assert "canvas.scrollLeft = discoveryDrag.startScrollLeft - dx" in shell
+    assert "canvas.scrollTop = discoveryDrag.startScrollTop - dy" in shell
+
+
+def test_discovery_shell_drag_suppresses_synthesized_click():
+    """A threshold-crossing drag-pan consumes the click the browser
+    synthesizes on mouseup, so a pan never fires a node name/chip click;
+    an ordinary sub-threshold mousedown re-arms the normal click path."""
+    shell = review_explorer._SHELL_HTML
+    assert "suppressDiscoveryClick" in shell
+    # Armed only after a panning drag ends (the pan threshold was crossed).
+    assert "if (discoveryDrag && discoveryDrag.panning) {" in shell
+    assert "suppressDiscoveryClick = true;" in shell
+    # The capture-phase click handler consumes exactly that synthesized click.
+    assert "if (!suppressDiscoveryClick) { return; }" in shell
+    assert "ev.stopPropagation();" in shell
+    # Re-armed on every mousedown so sub-threshold name/chip clicks stay live.
+    assert "suppressDiscoveryClick = false;" in shell
+
+
+def test_discovery_shell_pointer_anchored_wheel_zoom():
+    """The wheel zooms with the point under the cursor held fixed: a wheel
+    handler registered with passive:false calls preventDefault() and routes
+    through applyDiscoveryZoom with the cursor as the anchor."""
+    shell = review_explorer._SHELL_HTML
+    assert "function applyDiscoveryZoom(factor, anchorX, anchorY)" in shell
+    assert 'addEventListener("wheel"' in shell
+    assert "ev.preventDefault();" in shell
+    assert "passive: false" in shell
+    assert "applyDiscoveryZoom(factor, anchorX, anchorY)" in shell
+
+
+def test_discovery_shell_fit_width_on_first_render():
+    """fitDiscoveryWidth sets the zoom so the stage's full horizontal extent
+    fits the canvas viewport width, and is applied on the first render (when
+    the persisted view has never been fitted)."""
+    shell = review_explorer._SHELL_HTML
+    assert "function fitDiscoveryWidth()" in shell
+    assert "canvas.clientWidth / stageWidth" in shell
+    assert "discoveryView.zoom === null" in shell
+    assert "fitDiscoveryWidth();" in shell
+
+
+def test_discovery_shell_sticky_view_restored_on_rerender():
+    """The pan/zoom survives a tab switch: the view (zoom + scroll) is
+    persisted in discoveryView and re-applied by restoreDiscoveryView after a
+    re-render instead of snapping back to a fresh fit."""
+    shell = review_explorer._SHELL_HTML
+    assert "var discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 }" in shell
+    assert "function restoreDiscoveryView()" in shell
+    assert "restoreDiscoveryView();" in shell
+
+
+def test_discovery_shell_zoom_label_reflects_all_zoom_paths():
+    """The zoom label reflects the current zoom for every path — buttons,
+    wheel, and fit-width — because all three route through setDiscoveryZoom,
+    which writes the label."""
+    shell = review_explorer._SHELL_HTML
+    assert "function setDiscoveryZoom(newZoom)" in shell
+    assert 'getElementById("discovery-zoom-label").textContent' in shell
+    assert 'id="discovery-zoom-label"' in shell
+    assert 'id="discovery-zoom-in"' in shell
+    assert 'id="discovery-zoom-out"' in shell
+
+
+def test_discovery_shell_zoom_is_clamped_and_fit_width_guards_zero():
+    """Boundary handling: the zoom is clamped to 0.25x-3x in setDiscoveryZoom
+    (so wheel/buttons cannot over- or under-zoom), and fitDiscoveryWidth
+    guards against a zero-width (not-yet-laid-out) stage with `|| 1`."""
+    shell = review_explorer._SHELL_HTML
+    assert "DISCOVERY_MIN_ZOOM" in shell
+    assert "DISCOVERY_MAX_ZOOM" in shell
+    assert "Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, newZoom))" in shell
+    assert "stage.offsetWidth || 1" in shell
 
 
 # -- Discovery timeline offline battery + shell smoke (M020 S01 T03) -----
@@ -3630,17 +4026,22 @@ def test_discovery_offline_battery_order_depth_verdict_state_no_stored_aggregate
 
     # The aggregate is derived, never stored: no person carries a
     # correct/incorrect/open/aggregate key in the payload -- the aggregate
-    # exists only as a client-side reduction over the verdicts map.
+    # exists only as a client-side reduction over the verdicts map.  The
+    # ``family`` key is legitimate adjacency (parents/children/spouses/
+    # siblings), not a stored aggregate.
     for p in payload["people"]:
-        assert set(p) == {"id", "name", "generation", "depth_discovered", "facts"}, p
+        assert set(p) == {
+            "id", "name", "generation", "depth_discovered", "facts", "family"
+        }, p
         assert "aggregate" not in p
 
 
 def test_discovery_offline_battery_aggregate_derived_from_verdicts_not_stored():
     """The person-node aggregate is derived, never stored: timelineAggregateFor
     counts correct/incorrect/open over the single shared verdicts map
-    (verdicts[fact.fact_id]) for each of the person's facts, and never reads
-    a stored aggregate field on the person nor a verdict baked into the
+    (verdicts[factId]) for each of the person's facts AND every family-edge
+    and marriage-fact fact_id across the node's four family buckets, and never
+    reads a stored aggregate field on the person nor a verdict baked into the
     payload -- so it can never drift from its facts' verdicts."""
     shell = review_explorer._SHELL_HTML
     start = shell.index("function timelineAggregateFor")
@@ -3648,8 +4049,15 @@ def test_discovery_offline_battery_aggregate_derived_from_verdicts_not_stored():
     zone = shell[start:end]
 
     # Derived from the shared verdicts map keyed by fact_id.
-    assert "verdicts[fact.fact_id]" in zone
+    assert "verdicts[factId]" in zone
     assert "(person.facts || [])" in zone
+    # Family edges and marriage facts are tallied too (not just person.facts).
+    assert "person.family" in zone
+    assert "marriage_facts" in zone
+    assert "parents" in zone and "children" in zone
+    assert "spouses" in zone and "siblings" in zone
+    # A missing/absent fact_id is skipped, never counted.
+    assert "if (!factId) { return; }" in zone
     assert '=== "correct"' in zone and "correct += 1" in zone
     assert '=== "incorrect"' in zone and "incorrect += 1" in zone
     assert "open += 1" in zone
@@ -3701,7 +4109,7 @@ def test_discovery_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-discovery"' in html
     assert 'id="discovery-pane"' in html
-    assert 'switchTab("discovery")' in html
+    assert 'navigateTab("discovery", "push")' in html
     assert 'getJSON("/api/timeline")' in html
 
     status, headers, payload = _json(server.base + "/api/timeline")
@@ -3709,3 +4117,308 @@ def test_discovery_tab_reachable_over_live_server(server):
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert set(payload) == {"people", "relationships"}
     assert payload["people"]
+
+
+# -- Shell URL routing (M022 S03 T05): source-pin + launch smoke ---------
+
+
+def _tab_bar_zone() -> str:
+    """Isolate the #tab-bar region (its anchors and nothing else) so the
+    tabs-as-links assertion never trips over buttons elsewhere in the shell."""
+    shell = review_explorer._SHELL_HTML
+    start = shell.index('id="tab-bar"')
+    end = shell.index('id="layout"', start)
+    return shell[start:end]
+
+
+def test_shell_tab_bar_is_six_anchor_links_not_buttons():
+    """The six top-level tabs are real <a href="?tab=..."> anchors (openable
+    in a new tab), never <button> elements: the tab bar region holds exactly
+    the six tab links and no button."""
+    bar = _tab_bar_zone()
+    for name in ("people", "open", "documents", "relationships", "summary", "discovery"):
+        assert f'href="?tab={name}"' in bar, f"?tab={name} anchor missing"
+        assert f'id="tab-{name}"' in bar
+    # Each is an anchor carrying the tab-btn class (the active class toggling
+    # in switchTab still reads getElementById("tab-people") etc.).
+    assert bar.count("<a href=") == 6
+    assert "<button" not in bar
+    assert 'class="tab-btn' in bar
+
+
+def test_shell_history_and_back_forward_wiring():
+    """The URL routing is wired to the browser history: pushState for tab and
+    person selection, replaceState for the in-place sub-state (filters and
+    discovery orientation), and a popstate listener restores the prior state
+    on back/forward."""
+    shell = review_explorer._SHELL_HTML
+    assert "history.pushState" in shell
+    assert "history.replaceState" in shell
+    assert 'window.addEventListener("popstate"' in shell
+    assert "applyState(parseState())" in shell
+    # navigateTab writes the full snapshot; openPerson pushes a person step.
+    assert "function navigateTab(name, mode)" in shell
+    assert "history.pushState(null, \"\", serializeState())" in shell
+
+
+def test_shell_routing_param_constants_are_pinned():
+    """Every routed param name is a named constant, so the source-pin tests
+    hold them against drift, and the existing PERSON_URL_PARAM is preserved."""
+    shell = review_explorer._SHELL_HTML
+    assert 'var PERSON_URL_PARAM = "person"' in shell
+    assert 'var TAB_URL_PARAM = "tab"' in shell
+    assert 'var OF_QUERY_PARAM = "ofq"' in shell
+    assert 'var OF_STATE_PARAM = "ofs"' in shell
+    assert 'var OF_KIND_PARAM = "ofk"' in shell
+    assert 'var DISCOVERY_ZOOM_PARAM = "z"' in shell
+    assert 'var DISCOVERY_SCROLL_X_PARAM = "sx"' in shell
+    assert 'var DISCOVERY_SCROLL_Y_PARAM = "sy"' in shell
+    assert 'var EXPANDED_PARAM = "ex"' in shell
+    # The known-tab set is the single source of truth the validation reads.
+    assert 'var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"]' in shell
+
+
+def test_shell_bad_tab_route_falls_back_to_people_with_note():
+    """An unknown ?tab= surfaces a visible #route-note instead of a blank or
+    error screen: the boot validates the tab against KNOWN_TABS, falls back to
+    People, and calls showRouteNote -- no thrown error, no silent blank."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="route-note"' in shell
+    assert "function showRouteNote(message)" in shell
+    assert "unknown tab" in shell
+    assert "showing People instead" in shell
+    # The boot fallback: unknown tab -> People, with the visible note.
+    assert "KNOWN_TABS.indexOf(tab) === -1" in shell
+    assert 'tab = "people"' in shell
+    assert "switchTab(tab)" in shell
+
+
+def test_shell_apply_state_resets_absent_params_to_defaults():
+    """Back/forward to a URL without a param resets that field to its
+    default instead of retaining the page just left: an absent person
+    clears the selection, an absent z/ex resets Discovery orientation and
+    expansion, and absent filters reset the Open-facts selections."""
+    shell = review_explorer._SHELL_HTML
+    # Absent person -> clearPerson (no stale selected row).
+    assert "else { clearPerson(); }" in shell
+    # Absent z -> default never-fitted Discovery view, not the prior zoom.
+    assert "discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };" in shell
+    assert "discoveryZoom = 1;" in shell
+    # Absent ex -> empty expanded-node set.
+    assert "timelineExpanded = {};" in shell
+    # Absent filters -> empty selections and an empty name query.
+    assert "openStateSelection = {};" in shell
+    assert "openKindSelection = {};" in shell
+    assert "openNameQuery = (state.ofq || \"\").toLowerCase();" in shell
+
+
+def test_shell_boot_defers_state_application_until_people_list_resolves():
+    """The boot parses and validates the URL up front but defers applyState
+    to the /api/people callback, so a routed person's selected-row highlight
+    renders against the real list on the first paint (no empty-list flash)."""
+    shell = review_explorer._SHELL_HTML
+    # The boot stashes the snapshot; the people callback applies it.
+    assert "bootState = state" in shell
+    people_zone = shell[shell.index('getJSON("/api/people")'):shell.index('getJSON("/api/verdicts")')]
+    assert "applyState(bootState)" in people_zone
+    # The boot IIFE itself no longer applies state synchronously.
+    boot = shell.index("(function bootTabRoute()")
+    people_start = shell.index('getJSON("/api/people")')
+    assert "applyState(" not in shell[boot:people_start]
+
+
+def test_shell_person_links_are_openable_anchors():
+    """Person entry points are <a href="?tab=people&person=<id>"> anchors built
+    by personLink -- openable in a new tab -- and route through openPerson
+    (switch to People + showPerson + pushState) on a left-click."""
+    shell = review_explorer._SHELL_HTML
+    assert 'function personLink(id, label, cls)' in shell
+    assert '"?tab=people&person=" + encodeURIComponent(id)' in shell
+    assert "ev.preventDefault()" in shell
+    assert "openPerson(id)" in shell
+    assert "function openPerson(id)" in shell
+    assert 'switchTab("people");' in shell
+    assert "showPerson(id);" in shell
+
+
+def test_shell_discovery_serialization_rounds_floats_to_two_decimals():
+    """The Discovery orientation (z/sx/sy) serializes with two-decimal rounding
+    so URLs stay tidy; the rounding lives in the serializeState helper."""
+    shell = review_explorer._SHELL_HTML
+    assert "toFixed(2)" in shell
+    assert "Number(discoveryView.zoom.toFixed(2))" in shell
+    assert "Number(discoveryView.scrollLeft.toFixed(2))" in shell
+    assert "Number(discoveryView.scrollTop.toFixed(2))" in shell
+
+
+def test_shell_static_anchor_hrefs_are_minimal_full_state_is_serialized():
+    """New-tab minimalism: the static anchor hrefs carry only the minimal
+    ?tab= / ?tab=people&person= URL (no ofq/z/ex), while the full-state
+    snapshot is what serializeState writes through pushState/replaceState."""
+    shell = review_explorer._SHELL_HTML
+    bar = _tab_bar_zone()
+    # The tab links carry only ?tab=<name> -- no sub-state params leak in.
+    for param in ("ofq=", "ofs=", "ofk=", "z=", "sx=", "sy=", "ex="):
+        assert param not in bar, f"tab-bar href must not carry {param}"
+    # The person link carries only ?tab=people&person= (the id is the suffix).
+    person_zone = shell[shell.index("function personLink"):shell.index("function evidenceCell")]
+    assert 'setAttribute("href", "?tab=people&person="' in person_zone
+    # The full snapshot is what the router writes, not the anchor href.
+    assert "params.set(TAB_URL_PARAM, currentTabName)" in shell
+    assert "params.set(PERSON_URL_PARAM, selectedId)" in shell
+    assert "params.set(OF_QUERY_PARAM, openNameQuery)" in shell
+    assert "params.set(DISCOVERY_ZOOM_PARAM" in shell
+    assert "params.set(EXPANDED_PARAM, expanded.join(\",\"))" in shell
+
+
+def test_shell_url_routing_reachable_over_live_server(server):
+    """Launch smoke: GET / serves the routed shell (the six tab anchors and the
+    routing params are present in the served bytes), and the root route stays
+    read-only -- every write verb answers 405, so navigation never writes."""
+    status, headers, body = _get(server.base + "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    for name in ("people", "open", "documents", "relationships", "summary", "discovery"):
+        assert f'href="?tab={name}"' in html
+    assert 'id="route-note"' in html
+    assert "history.pushState" in html
+    assert "history.replaceState" in html
+    assert 'window.addEventListener("popstate"' in html
+
+    port = server.port
+    for verb, body_ in (("POST", b"{}"), ("PUT", b""), ("PATCH", b"")):
+        status, _, payload = _raw_request(port, verb, "/", body=body_)
+        assert status == 405, f"{verb} /"
+        assert "not allowed" in payload["error"]
+    status, _, payload = _raw_delete(port, "/")
+    assert status == 405 and "not allowed" in payload["error"]
+
+
+def _fresh_server(tmp_path: Path) -> types.SimpleNamespace:
+    """A throwaway explorer over a fresh export, so a write-path test never
+    pollutes the shared module-scoped fixtures."""
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path,
+        docs_dir,
+        subject_given="Wilhelm",
+        subject_surname="Gruneberg",
+        review_graphs_dir=None,
+        linked_ids=None,
+    )
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, name="review-explorer", daemon=True)
+    worker.start()
+    return types.SimpleNamespace(
+        port=port, index_path=index_path, httpd=httpd, worker=worker,
+    )
+
+
+def test_verdict_post_computes_cross_cycle_stable_key(tmp_path: Path) -> None:
+    """POST /api/verdicts persists the fact's cross-cycle stable key
+    computed from the index entry, so a later cycle can match it back."""
+    srv = _fresh_server(tmp_path)
+    try:
+        body = json.dumps({
+            "fact_id": "P1/birth_year", "verdict": "correct",
+            "comment": "confirmed", "person_id": "P1", "fact_kind": "person",
+        }).encode("utf-8")
+        status, _, payload = _raw_post(srv.port, "/api/verdicts", body)
+        assert status == 200
+        assert payload["stable_key"] == "wilhelm gruneberg|birth_year|1891"
+        # The store persists the same key on disk.
+        store = review_verdicts.VerdictStore.for_index(srv.index_path)
+        assert store.load()["P1/birth_year"]["stable_key"] == "wilhelm gruneberg|birth_year|1891"
+    finally:
+        srv.httpd.shutdown()
+        srv.httpd.server_close()
+        srv.worker.join(timeout=5)
+
+
+def test_recall_fact_post_computes_cross_cycle_stable_key(tmp_path: Path) -> None:
+    """POST /api/recalls (fact kind) persists the cross-cycle stable key
+    from the person's display name + field + value."""
+    srv = _fresh_server(tmp_path)
+    try:
+        body = json.dumps({
+            "recall_kind": "fact", "person_id": "P3", "field": "birth_place",
+            "value": "Farnwald", "comment": "named in the family sheet header",
+        }).encode("utf-8")
+        status, _, payload = _raw_post(srv.port, "/api/recalls", body)
+        assert status == 200
+        assert payload["stable_key"] == "jakob brauer|birth_place|farnwald"
+    finally:
+        srv.httpd.shutdown()
+        srv.httpd.server_close()
+        srv.worker.join(timeout=5)
+
+
+# -- Cross-cycle "reviewed" badge shell (M022 S04 T03) --------------------
+
+
+def test_shell_reviewed_badge_css_and_helper():
+    """The reviewed badge has a dedicated CSS class (muted, distinct from
+    the stale/judged badges) and a shared reviewedBadge helper that builds
+    it from the prior verdict via el()/createTextNode only."""
+    shell = review_explorer._SHELL_HTML
+    assert ".badge-reviewed" in shell
+    assert "function reviewedBadge(reviewed)" in shell
+    assert 'el("span", "badge badge-reviewed"' in shell
+
+
+def test_shell_reviewed_badge_never_builds_markup_from_data():
+    """The reviewed badge renders the prior verdict/comment/recorded_at
+    through el()/textContent/createTextNode -- never innerHTML from data,
+    the one injection surface the page has (XSS/INV-05)."""
+    shell = review_explorer._SHELL_HTML
+    start = shell.index("function reviewedBadge(reviewed)")
+    end = shell.index("\n}\n", start)
+    body = shell[start:end]
+    assert "reviewed.verdict" in body
+    assert "reviewed.comment" in body
+    assert "reviewed.recorded_at" in body
+    assert "createTextNode" in body
+    assert "innerHTML" not in body
+
+
+def _shell_function_body(shell: str, name: str) -> str:
+    """Extract one top-level ``function name(...) { ... }`` body from the
+    embedded shell, so a renderer's field access is pinned to the right
+    function rather than a loose substring anywhere in the file."""
+    start = shell.index(f"function {name}(")
+    end = shell.index("\n}\n", start)
+    return shell[start:end]
+
+
+def test_shell_open_facts_reads_reviewed_field():
+    """buildOpenRow renders the reviewed badge straight off the payload's
+    row.reviewed field (no client-side key computation)."""
+    body = _shell_function_body(review_explorer._SHELL_HTML, "buildOpenRow")
+    assert "row.reviewed" in body
+    assert "reviewedBadge(row.reviewed)" in body
+
+
+def test_shell_relationships_reads_reviewed_field():
+    """Relationship edge rows read row.reviewed (buildRelationshipRow) and
+    marriage fields read field.reviewed (buildRelationshipField), both
+    rendering the badge off the payload only."""
+    shell = review_explorer._SHELL_HTML
+    row_body = _shell_function_body(shell, "buildRelationshipRow")
+    assert "row.reviewed" in row_body
+    assert "reviewedBadge(row.reviewed)" in row_body
+    field_body = _shell_function_body(shell, "buildRelationshipField")
+    assert "field.reviewed" in field_body
+    assert "reviewedBadge(field.reviewed)" in field_body
+
+
+def test_shell_discovery_reads_reviewed_field():
+    """buildTimelineFact renders the reviewed badge on each node's fact via
+    fact.reviewed, read straight off the timeline payload."""
+    body = _shell_function_body(review_explorer._SHELL_HTML, "buildTimelineFact")
+    assert "fact.reviewed" in body
+    assert "reviewedBadge(fact.reviewed)" in body

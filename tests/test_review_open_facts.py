@@ -1298,3 +1298,198 @@ def test_api_open_answers_byte_identically_with_a_query_string(open_facts_server
     assert body_query == body_plain
     assert headers_query["Content-Type"] == headers_plain["Content-Type"]
 
+
+
+# ---------------------------------------------------------------------------
+# Cross-cycle "reviewed" marker (M022 S04 T02): the read path matches each
+# current fact's stable key against prior-cycle sidecar records and exposes
+# a `reviewed` field {verdict, comment, recorded_at} (or None) on the open,
+# relationships and timeline payloads.
+# ---------------------------------------------------------------------------
+
+
+def _seed_reviewed(
+    store: review_verdicts.VerdictStore,
+    fact_id: str,
+    stable_key: str,
+    verdict: str = "correct",
+    comment: str = "confirmed",
+    fact_kind: str = "person",
+) -> dict:
+    """Seed a sidecar record under a shifted (non-current) fact_id carrying
+    an explicit stable key -- the prior-cycle shape: the fact_id is not in
+    the current export, but the stable key should match a current fact."""
+    return store.record(
+        fact_id=fact_id,
+        verdict=verdict,
+        comment=comment,
+        person_id="P1",
+        fact_kind=fact_kind,
+        stable_key=stable_key,
+    )
+
+
+def test_reviewed_marker_on_open_person_fact(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    rec = _seed_reviewed(
+        store,
+        "prior/P1/birth_year",
+        review_verdicts.stable_fact_key("Wilhelm Gruneberg", "birth_year", "1891"),
+        verdict="correct",
+        comment="confirmed by reviewer",
+    )
+    payload = session.open_facts_payload()
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["reviewed"] == {
+        "verdict": "correct",
+        "comment": "confirmed by reviewer",
+        "recorded_at": rec["recorded_at"],
+    }
+
+
+def test_reviewed_marker_absent_when_value_changed(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    _seed_reviewed(
+        store,
+        "prior/P1/birth_year",
+        review_verdicts.stable_fact_key("Wilhelm Gruneberg", "birth_year", "1899"),
+    )
+    payload = session.open_facts_payload()
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["reviewed"] is None
+
+
+def test_reviewed_marker_case_and_whitespace_insensitive(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    rec = _seed_reviewed(
+        store,
+        "prior/P1/birth_year",
+        review_verdicts.stable_fact_key("  WILHELM   GRUNEBERG ", "Birth_Year", "1891"),
+        verdict="incorrect",
+        comment="wrong value",
+    )
+    payload = session.open_facts_payload()
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row["reviewed"] == {
+        "verdict": "incorrect",
+        "comment": "wrong value",
+        "recorded_at": rec["recorded_at"],
+    }
+
+
+def test_record_without_stable_key_never_matches(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    # A prior-cycle record with no stable_key (pre-change shape) can never
+    # match, even though its verdict/comment are present on the stale row.
+    store.record(
+        fact_id="prior/P1/birth_year",
+        verdict="correct",
+        comment="no key",
+        person_id="P1",
+        fact_kind="person",
+    )
+    payload = session.open_facts_payload()
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["reviewed"] is None
+
+
+def test_missing_sidecar_reviewed_none_everywhere(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    payload = session.open_facts_payload()
+    assert payload["rows"], "fixture must produce open rows"
+    for row in payload["rows"]:
+        assert row["reviewed"] is None
+    for row in session.relationships_payload():
+        if row["kind"] == "marriage":
+            for field in row["fields"]:
+                assert field["reviewed"] is None
+        else:
+            assert row["reviewed"] is None
+    timeline = session.timeline_payload()
+    for person in timeline["people"]:
+        for fact in person["facts"]:
+            assert fact["reviewed"] is None
+    for rel in timeline["relationships"]:
+        assert rel["reviewed"] is None
+
+
+def test_reviewed_marker_on_relationship_and_marriage(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    rel_rec = _seed_reviewed(
+        store,
+        "prior/rel/parent-child",
+        "jakob brauer / wilhelm gruneberg|parent-child|",
+        verdict="correct",
+        comment="father link confirmed",
+        fact_kind="relationship",
+    )
+    mar_rec = _seed_reviewed(
+        store,
+        "prior/marriage/year",
+        "anna gruneberg / wilhelm gruneberg|marriage_year|1920",
+        verdict="incorrect",
+        comment="year wrong",
+        fact_kind="marriage",
+    )
+    rows = session.relationships_payload()
+    parent_child = [r for r in rows if r["kind"] == "parent-child"]
+    assert parent_child, "fixture must carry a parent-child relationship"
+    assert parent_child[0]["reviewed"] == {
+        "verdict": "correct",
+        "comment": "father link confirmed",
+        "recorded_at": rel_rec["recorded_at"],
+    }
+    marriage = [r for r in rows if r["kind"] == "marriage"]
+    assert marriage, "fixture must carry a marriage"
+    year_field = [f for f in marriage[0]["fields"] if f["field"] == "marriage_year"]
+    assert year_field, "fixture must carry marriage_year"
+    assert year_field[0]["reviewed"] == {
+        "verdict": "incorrect",
+        "comment": "year wrong",
+        "recorded_at": mar_rec["recorded_at"],
+    }
+
+
+def test_reviewed_marker_on_timeline(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    rec = _seed_reviewed(
+        store,
+        "prior/P1/birth_year",
+        "wilhelm gruneberg|birth_year|1891",
+        verdict="correct",
+        comment="confirmed",
+    )
+    rel_rec = _seed_reviewed(
+        store,
+        "prior/rel/parent-child",
+        "jakob brauer / wilhelm gruneberg|parent-child|",
+        verdict="correct",
+        comment="father link",
+        fact_kind="relationship",
+    )
+    timeline = session.timeline_payload()
+    wilhelm = [p for p in timeline["people"] if p["name"] == "Wilhelm Gruneberg"]
+    assert wilhelm, "fixture must carry Wilhelm"
+    birth_year = [f for f in wilhelm[0]["facts"] if f["field"] == "birth_year"]
+    assert birth_year, "fixture must carry Wilhelm's birth_year"
+    assert birth_year[0]["reviewed"] == {
+        "verdict": "correct",
+        "comment": "confirmed",
+        "recorded_at": rec["recorded_at"],
+    }
+    parent_child = [r for r in timeline["relationships"] if r["type"] == "parent-child"]
+    assert parent_child, "fixture must carry a parent-child relationship"
+    assert parent_child[0]["reviewed"] == {
+        "verdict": "correct",
+        "comment": "father link",
+        "recorded_at": rel_rec["recorded_at"],
+    }

@@ -3343,3 +3343,78 @@ guaranteed.  The cost is wasted time on a full replay that should have
 short-circuited.  A fix would make ``run_search`` re-raise
 ``CacheMissError`` (the way it already re-raises ``RequestBudgetExceeded``)
 so the abort propagates as designed.
+
+## 36. Register sibling/spouse edge derivation (R083): the missing-relationship recall closes to `now_found` offline; the real-corpus before/after is the owed operator step (M022/S05 T01+T02+T03)
+
+The R083 gap was that the columnar vital register parser
+(``odessa_tool/registers.py::register_candidates``) emitted only the
+crawl subject's own row, its parent-child facts, and each parent's
+column-stated sex -- never a ``RelationCandidate`` of any kind.  Two
+register rows sharing the same Father and Mother cells therefore both
+became nodes (each with parent-child edges to the shared parents) but
+never gained a sibling edge between them, and the named father/mother
+couple never gained a spouse edge.  A missing-person recall filed as
+"X, sibling of an already-present person" consequently answered
+``still_missing``: the replayed graph carried both people and both parents
+but not the sibling edge -- the gap was the edge alone, never the people.
+
+**What landed (T01+T02).** The register parser now derives two
+subject-relative edges from the shared cells (INV-01 preserved):
+``sibling`` -- two rows sharing the same resolved father AND mother are
+full siblings, emitted when the subject's own row names that parent pair;
+``spouse`` -- the father and mother a row names are a couple, derived when
+the subject is one of the two parents.  Both ride a memoized per-document
+``_relationship_index`` and are emitted as ``RelationCandidate``s, so
+``crawl.py``'s relatives loop stores them through the ordinary
+sanity/structural gates (INV-03).  Full siblings only: half-siblings
+sharing a single parent are deliberately not linked (the shared-parentage
+signal alone does not assert full siblinghood).
+
+**Offline closure proof (T03).**
+``tests/test_crawl_recall_relationship_proof.py`` builds the previous
+export through the real ``export_review`` API with the pre-T02 parser
+(sibling/spouse derivation disabled), files a
+``record_recall_person(given="Gustav", surname="Steinmark",
+relation="sibling", anchor_person_id=<Karl>)`` through the real
+``VerdictStore``, and asserts the same recall answers ``still_missing``
+under the pre-T02 parser and ``now_found`` under the current engine, with
+the replayed graph carrying the sibling edge (the closure is a stored
+edge, never a misfiled report).  Name-free (``SYNTHETIC_POOL`` only,
+INV-05) and offline; the full suite is green.
+
+**Owed operator step (not fabricated as done; MEM079).** The real-corpus
+before/after is an operator run at the main checkout: it needs the
+gitignored reviewed root's export base, verdicts sidecar, documents store
+and warm ``.odessa_cache`` -- none reachable from the worktree.  The
+``still_missing``/``now_found`` recall counts are the observable signal,
+measured against the same export and sidecar with the old and the new
+register parser respectively.
+
+**Exact operator command (main checkout only; INV-05 keeps the real base
+name, real names and the report JSON in gitignored space).**
+
+    # Before the fix (pre-M022 register parser): a missing-sibling/spouse
+    # recall report still counts still_missing.
+    odessa-tool review-harness odessa_results/<base>_review.json --json
+
+    # After the fix (M022): the same report flips to now_found.
+    odessa-tool review-harness odessa_results/<base>_review.json --json
+
+  Compare the ``"counts"`` block: ``"still_missing"`` should fall and
+  ``"now_found"`` rise by the number of live sibling/spouse recall
+  reports whose asserted edge the register now derives.  A still-open
+  relationship recall (verdict ``missing``, ``recall_kind`` ``person`` with
+  ``relation`` ``sibling``/``spouse``) in the base-scoped verdicts sidecar
+  is what moves.
+
+**Optional gate (D098).** The verdict-ground-truth gate (section 32)
+also re-checks every live recall against the replayed export; a recovered
+sibling/spouse edge moves its recall from ``recalls-open-work`` to
+``recalls-found``, and the floor's ``correct-lost`` must stay 0:
+
+    cd <main checkout>
+    python3 scripts/verdict_ground_truth_gate.py \
+        --index odessa_results/<base>_review.json \
+        --given <G> --surname <S> --contact "<contact>" \
+        --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
+        --on-miss abort --output-dir <tmp-output-dir> --cache-dir .odessa_cache

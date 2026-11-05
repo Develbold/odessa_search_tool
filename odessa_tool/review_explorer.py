@@ -753,6 +753,8 @@ class ReviewSession:
             resolved: dict[str, dict] = {}
         else:
             resolved = self.verdicts.resolved()
+        reviewed_by = self._reviewed_by_key()
+        fact_map = _index_fact_map(self)
 
         rows: list[dict] = []
         for rel in self.relationships:
@@ -773,6 +775,9 @@ class ReviewSession:
                 "document_url": evidence.get("document_url"),
                 "confidence": rel.get("confidence"),
                 "verdict": resolved.get(fact_id) if fact_id else None,
+                "reviewed": _reviewed_dict(
+                    reviewed_by.get(_fact_stable_key(fact_map.get(fact_id, {})))
+                ) if fact_id else None,
             })
 
         for marriage in self.marriages:
@@ -787,6 +792,9 @@ class ReviewSession:
                     "document": fact.get("document"),
                     "document_url": fact.get("document_url"),
                     "verdict": resolved.get(fact_id) if fact_id else None,
+                    "reviewed": _reviewed_dict(
+                        reviewed_by.get(_fact_stable_key(fact_map.get(fact_id, {})))
+                    ) if fact_id else None,
                 })
             rows.append({
                 "kind": "marriage",
@@ -879,6 +887,37 @@ class ReviewSession:
         except OSError as exc:
             return 500, f"cannot read the graph file {name}: {exc}", b""
 
+    def _reviewed_by_key(self) -> dict[str, dict]:
+        """Map each prior-cycle stable key to its newest prior record.
+
+        Walks ``self.verdicts.load()`` (every record, verdicts and recall
+        reports alike, last-line-wins per fact_id) and keeps, per non-empty
+        ``stable_key``, the record with the highest ``recorded_at``; ties
+        break by ``fact_id`` ascending (the same rule as
+        ``_pick_newest_recall``).  Records that carry no ``stable_key``
+        (pre-change records) never match.  Returns ``{}`` when the sidecar
+        is absent or the session holds no store, so the read path degrades
+        to "not reviewed" silently (INV-03 shape: the gap is visible, never
+        fabricated).
+        """
+        if self.verdicts is None:
+            return {}
+        by_key: dict[str, dict] = {}
+        for fact_id, rec in self.verdicts.load().items():
+            key = rec.get("stable_key")
+            if not key:
+                continue
+            current = by_key.get(key)
+            if current is None:
+                by_key[key] = rec
+                continue
+            cur_date = current.get("recorded_at") or ""
+            cur_id = current.get("fact_id") or ""
+            new_date = rec.get("recorded_at") or ""
+            if new_date > cur_date or (new_date == cur_date and fact_id < cur_id):
+                by_key[key] = rec
+        return by_key
+
     # -- open-facts payload (M013 S01) --------------------------------
 
     def open_facts_payload(self) -> dict:
@@ -929,11 +968,16 @@ class ReviewSession:
             malformed = self.verdicts.malformed_lines()
 
         fact_map = _index_fact_map(self)
+        reviewed_by = self._reviewed_by_key()
         folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
-            self, recalls, fact_map, resolved
+            self, recalls, fact_map, resolved, reviewed_by
         )
-        open_rows = _open_verdict_rows(self, fact_map, resolved, latest, folded_export_ids)
-        standalone_rows = _standalone_recall_rows(self, recalls, folded_recall_ids)
+        open_rows = _open_verdict_rows(
+            self, fact_map, resolved, latest, folded_export_ids, reviewed_by
+        )
+        standalone_rows = _standalone_recall_rows(
+            self, recalls, folded_recall_ids, reviewed_by
+        )
         stale_rows = _stale_verdict_rows(self, resolved, fact_map)
 
         rows = _order_open_facts_rows(open_rows + folded_rows + standalone_rows + stale_rows)
@@ -993,7 +1037,9 @@ class ReviewSession:
             latest = self.verdicts.load()
 
         fact_map = _index_fact_map(self)
-        folded_export_ids, _, _ = _folded_recall_rows(self, recalls, fact_map, resolved)
+        folded_export_ids, _, _ = _folded_recall_rows(
+            self, recalls, fact_map, resolved, {}
+        )
 
         kinds: dict[str, dict[str, int]] = {
             kind: {"correct": 0, "incorrect": 0, "recall": 0,
@@ -1049,6 +1095,38 @@ class ReviewSession:
 
     # -- timeline payload (M020 S01 T01) ------------------------------
 
+    def _timeline_family_for(self, person_id: str) -> dict:
+        """Per-person family adjacency for the timeline payload: the four
+        buckets (parents / children / spouses / siblings) with each edge
+        deep-copied from the shared ``_adjacency`` (never mutated -- the
+        copy is a ``json.loads(json.dumps(...))`` round-trip), and spouse
+        edges additionally carrying their recorded marriage facts.
+
+        Marriage facts are looked up by the same ``marriages_by_pair`` key
+        every other payload uses (``tuple(sorted((person_id, other)))``)
+        and attached as a list of ``{field, fact_id, value,
+        evidence_text}`` -- an empty list when no marriage is recorded, the
+        honest gap (INV-03 shape: visible, never silent). No recomputation,
+        no schema change, no new verdict kind.
+        """
+        family = json.loads(json.dumps(self._adjacency[person_id]))
+        for edge in family.get("spouses", []):
+            pair = tuple(sorted((person_id, edge["id"])))
+            marriage = self.marriages_by_pair.get(pair)
+            if marriage is None:
+                edge["marriage_facts"] = []
+                continue
+            edge["marriage_facts"] = [
+                {
+                    "field": fact.get("field"),
+                    "fact_id": fact.get("fact_id"),
+                    "value": fact.get("value"),
+                    "evidence_text": fact.get("evidence_text"),
+                }
+                for fact in (marriage.get("facts") or [])
+            ]
+        return family
+
     def timeline_payload(self) -> dict:
         """The Discovery timeline graph payload: every person in the
         index's own id order (the search's discovery order, P0..Pn),
@@ -1067,6 +1145,8 @@ class ReviewSession:
             resolved: dict[str, dict] = {}
         else:
             resolved = self.verdicts.resolved()
+        reviewed_by = self._reviewed_by_key()
+        fact_map = _index_fact_map(self)
 
         people: list[dict] = []
         for person in self.people:  # index order == id order (discovery order)
@@ -1078,6 +1158,9 @@ class ReviewSession:
                     "field": fact.get("field"),
                     "value": fact.get("value"),
                     "verdict": resolved.get(fid) if fid else None,
+                    "reviewed": _reviewed_dict(
+                        reviewed_by.get(_fact_stable_key(fact_map.get(fid, {})))
+                    ) if fid else None,
                 })
             people.append({
                 "id": person["id"],
@@ -1085,15 +1168,20 @@ class ReviewSession:
                 "generation": person.get("generation"),
                 "depth_discovered": person.get("depth_discovered"),
                 "facts": facts,
+                "family": self._timeline_family_for(person["id"]),
             })
 
         relationships: list[dict] = []
         for rel in self.relationships:
+            fid = rel.get("fact_id")
             relationships.append({
                 "type": rel["type"],
                 "person_a": rel["person_a"],
                 "person_b": rel["person_b"],
-                "fact_id": rel.get("fact_id"),
+                "fact_id": fid,
+                "reviewed": _reviewed_dict(
+                    reviewed_by.get(_fact_stable_key(fact_map.get(fid, {})))
+                ) if fid else None,
             })
 
         return {"people": people, "relationships": relationships}
@@ -1102,6 +1190,60 @@ class ReviewSession:
 # ----------------------------------------------------------------------
 # Open-facts payload helpers (M013 S01)
 # ----------------------------------------------------------------------
+
+
+def _fact_stable_key(info: dict) -> str:
+    """The cross-cycle stable key for one ``_index_fact_map`` value.
+
+    Uses ``review_verdicts.stable_fact_key`` so the write path (cycle 1)
+    and the read path (cycle 2) compute the identical key (R082):
+
+    - person:       name = display name, field/value = the person fact;
+    - warning:      name = display name, field ``"warning"``, value = the
+      warning text;
+    - relationship: name = the sorted pair (the same ``_pair_name`` rule),
+      field = the edge type, value = "";
+    - marriage:     name = the sorted pair, field/value = the marriage fact.
+
+    Unknown kinds answer ``""`` -- a key that never matches a stored
+    record -- so a kind the caller does not expect degrades to "not
+    reviewed" instead of fabricating a match (INV-03 shape).
+    """
+    kind = info.get("kind")
+    entry = info.get("entry") or {}
+    if kind == "person":
+        return review_verdicts.stable_fact_key(
+            info.get("person_name"), entry.get("field"), entry.get("value")
+        )
+    if kind == "warning":
+        return review_verdicts.stable_fact_key(
+            info.get("person_name"), "warning", entry.get("text")
+        )
+    if kind == "relationship":
+        pair = ReviewSession._pair_name(
+            info.get("person_name"), info.get("person_b_name")
+        )
+        return review_verdicts.stable_fact_key(pair, entry.get("type"), "")
+    if kind == "marriage":
+        pair = ReviewSession._pair_name(
+            info.get("person_name"), info.get("person_b_name")
+        )
+        return review_verdicts.stable_fact_key(
+            pair, entry.get("field"), entry.get("value")
+        )
+    return ""
+
+
+def _reviewed_dict(rec: dict | None) -> dict | None:
+    """The ``reviewed`` payload field drawn from a matched prior record:
+    ``{verdict, comment, recorded_at}``, or None when there is no match."""
+    if not rec:
+        return None
+    return {
+        "verdict": rec.get("verdict"),
+        "comment": rec.get("comment"),
+        "recorded_at": rec.get("recorded_at"),
+    }
 
 
 def _index_fact_map(session: ReviewSession) -> dict[str, dict]:
@@ -1174,6 +1316,7 @@ def _open_verdict_rows(
     resolved: dict[str, dict],
     latest: dict[str, dict],
     folded_export_ids: set[str],
+    reviewed_by: dict[str, dict],
 ) -> list[dict]:
     """Plain open-verdict rows: one per index fact not in resolved() and
     not represented by a folded recall row."""
@@ -1194,6 +1337,7 @@ def _open_verdict_rows(
             "stale": False,
             "counted": True,
             "judged": False,
+            "reviewed": _reviewed_dict(reviewed_by.get(_fact_stable_key(info))),
         })
         if info["kind"] == "relationship":
             row.setdefault("person_a", info["person_id"])
@@ -1221,6 +1365,7 @@ def _folded_recall_rows(
     recalls: dict[str, dict],
     fact_map: dict[str, dict],
     resolved: dict[str, dict],
+    reviewed_by: dict[str, dict],
 ) -> tuple[set[str], set[str], list[dict]]:
     """Fold live fact-kind recalls onto export facts they name.
 
@@ -1261,6 +1406,13 @@ def _folded_recall_rows(
             "judged": export_fid in resolved,
             "stale": False,
             "counted": True,
+            "reviewed": _reviewed_dict(
+                reviewed_by.get(
+                    review_verdicts.stable_fact_key(
+                        person_name, chosen.get("field"), chosen.get("value")
+                    )
+                )
+            ),
         })
         rows.append(row)
     return folded_export_ids, folded_recall_ids, rows
@@ -1285,6 +1437,7 @@ def _standalone_recall_rows(
     session: ReviewSession,
     recalls: dict[str, dict],
     folded_recall_ids: set[str],
+    reviewed_by: dict[str, dict],
 ) -> list[dict]:
     """Live recall reports that did not fold onto an export fact."""
     rows: list[dict] = []
@@ -1295,6 +1448,14 @@ def _standalone_recall_rows(
         person = session.people_by_id.get(person_id)
         person_name = session._person_name(person) if person else None
         stale = bool(person_id and person_id not in session.people_by_id)
+        # Only a fact-kind recall carries the name/field/value identity the
+        # cross-cycle key needs; a person-kind recall has no field/value, so
+        # its ``reviewed`` is always None (no key is ever written for it).
+        key = ""
+        if rec.get("fact_kind") == "recall_fact":
+            key = review_verdicts.stable_fact_key(
+                person_name, rec.get("field"), rec.get("value")
+            )
         row = dict(rec)
         row.update({
             "kind": rec["fact_kind"],
@@ -1307,6 +1468,7 @@ def _standalone_recall_rows(
             "judged": False,
             "stale": stale,
             "counted": True,
+            "reviewed": _reviewed_dict(reviewed_by.get(key)),
         })
         rows.append(row)
     return rows
@@ -1340,6 +1502,7 @@ def _stale_verdict_rows(
             "stale": True,
             "counted": False,
             "judged": False,
+            "reviewed": _reviewed_dict(rec),
         })
     return rows
 
@@ -1649,10 +1812,15 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             person_id = ""
         if not isinstance(fact_kind, str):
             fact_kind = ""
+        # The cross-cycle stable key is computed from the index entry at
+        # write time (R082): a future cycle cannot reconstruct this cycle's
+        # name/field/value from its shifted ids, so it is persisted now.
+        info = _index_fact_map(self.session).get(fact_id, {})
         try:
             record = self.session.verdicts.record(
                 fact_id=fact_id, verdict=verdict, comment=comment,
                 person_id=person_id, fact_kind=fact_kind,
+                stable_key=_fact_stable_key(info),
             )
         except ValueError as exc:
             self._send_json_error(400, str(exc))
@@ -1782,11 +1950,19 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             )
         if not isinstance(value, str) or not value:
             raise ValueError("value must be a non-empty string")
+        # The cross-cycle stable key uses the person's display name (the
+        # only name/field/value identity a recall record carries), so a
+        # later cycle can fold and match this recall under shifted ids.
+        person = self.session.people_by_id[person_id]
+        stable_key = review_verdicts.stable_fact_key(
+            self.session._person_name(person), field, value
+        )
         return self.session.verdicts.record_recall_fact(
             person_id=person_id,
             field=field,
             value=value,
             comment=comment,
+            stable_key=stable_key,
         )
 
     def _handle_delete_recall(self, recall_id: str) -> None:
@@ -1959,15 +2135,15 @@ label[for=search] { font-size: 0.8rem; color: #6b6353; }
 #search { width: 100%; margin-top: 0.2rem; padding: 0.4rem; font-size: 0.95rem; border: 1px solid #b9b29f; border-radius: 4px; }
 #people-count { margin: 0.4rem 0 0.2rem; }
 #people-list { list-style: none; margin: 0; padding: 0; flex: 1 1 auto; overflow-y: auto; }
-#people-list li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; }
-#people-list li button:hover { background: #ece6d8; }
-#people-list li.selected button { background: #2f3b2f; color: #f4f1ea; }
+#people-list li a { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; color: inherit; text-decoration: none; }
+#people-list li a:hover { background: #ece6d8; }
+#people-list li.selected a { background: #2f3b2f; color: #f4f1ea; }
 /* Linked-GEDCOM badge (S03): marks everyone the linked GEDCOM export Siedkamp
    contain. Its own colors keep it legible on the normal background and on
    the selected button's dark one (-- the selected rule flips to a light
    surface so the badge never vanishes when the person is open). */
 .badge-linked { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; margin-right: 0.3rem; border-radius: 3px; background: #e7eede; color: #1a4a1a; border: 1px solid #9fae91; }
-#people-list li.selected button .badge-linked { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
+#people-list li.selected a .badge-linked { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
 .hint { color: #77705f; font-style: italic; font-size: 0.85rem; }
 .missing { color: #8a3b2e; font-size: 0.85rem; }
 .fact-id { font-family: ui-monospace, monospace; font-size: 0.75rem; color: #6b6353; }
@@ -1977,7 +2153,7 @@ th { background: #ece6d8; }
 td code { font-family: ui-monospace, monospace; font-size: 0.82rem; }
 button.doc-btn { font: inherit; font-size: 0.82rem; cursor: pointer; background: #e7eede; border: 1px solid #9fae91; border-radius: 4px; padding: 0.1rem 0.45rem; }
 button.doc-btn:hover { background: #d5e0c6; }
-button.person-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
+a.person-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
 .note { color: #7a6a3a; font-size: 0.82rem; font-style: italic; }
 h2 { margin: 0.1rem 0 0.2rem; }
 h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
@@ -2011,7 +2187,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .family-graph { max-width: 100%; height: auto; display: block; border: 1px solid #c8c0af; margin: 0.4rem 0; }
 /* Open facts tab (M013 S02): workbench pane, person-grouped rows. */
 #tab-bar { flex: 0 0 auto; padding: 0.4rem 1rem 0; background: #f4f1ea; border-bottom: 1px solid #d8d2c4; }
-.tab-btn { font: inherit; font-size: 0.9rem; padding: 0.35rem 0.8rem; border: 1px solid #b9b29f; border-bottom: none; border-radius: 4px 4px 0 0; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
+.tab-btn { display: inline-block; font: inherit; font-size: 0.9rem; padding: 0.35rem 0.8rem; border: 1px solid #b9b29f; border-bottom: none; border-radius: 4px 4px 0 0; background: #e8e4da; color: inherit; text-decoration: none; cursor: pointer; margin-right: 0.3rem; }
 .tab-btn:hover { background: #f0ece0; }
 .tab-btn.active { background: #fff; font-weight: bold; }
 #open-facts-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
@@ -2028,6 +2204,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .badge { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; border-radius: 3px; margin-left: 0.3rem; }
 .badge-stale { background: #f4e8d4; color: #7a5c2e; }
 .badge-judged { background: #e7eede; color: #1a4a1a; }
+.badge-reviewed { background: #e8e8ef; color: #4a4a6a; }
 .open-actions { display: block; margin-top: 0.3rem; }
 .open-actions > * { display: inline-block; margin-right: 0.4rem; vertical-align: middle; }
 .open-comment { font: inherit; font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 160px; }
@@ -2095,13 +2272,21 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .discovery-edges { position: absolute; top: 0; left: 0; pointer-events: none; }
 .timeline-node { position: absolute; width: 180px; background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.4rem; box-sizing: border-box; }
 .timeline-node-header { display: flex; align-items: center; gap: 0.3rem; margin-bottom: 0.3rem; }
-.timeline-node-name { font-weight: bold; cursor: pointer; }
+.timeline-node-name { font-weight: bold; color: #2c4a2c; text-decoration: underline; cursor: pointer; }
+.timeline-chevron { color: #6b5d45; cursor: pointer; }
 .timeline-depth { font-size: 0.75rem; color: #4a3f2f; background: #e8e4da; border-radius: 999px; padding: 0.05rem 0.4rem; white-space: nowrap; }
 .timeline-aggregate { font-size: 0.75rem; color: #4a3f2f; margin-top: 0.2rem; }
 .timeline-facts { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
 .timeline-fact { font-size: 0.82rem; margin: 0.2rem 0; }
 .timeline-fact-line { font-size: 0.82rem; }
 .timeline-verdict { margin-top: 0.15rem; }
+.timeline-family { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
+.timeline-family-bucket { margin: 0.25rem 0; }
+.timeline-family-label { font-size: 0.75rem; font-weight: bold; color: #4a3f2f; text-transform: uppercase; letter-spacing: 0.02em; }
+.timeline-family-row { font-size: 0.82rem; margin: 0.15rem 0; padding-left: 0.4rem; }
+.timeline-family-empty { font-size: 0.78rem; color: #6b5d45; }
+.timeline-marriage-fact { margin: 0.15rem 0 0.15rem 0.6rem; }
+.timeline-marriage-fact-line { font-size: 0.78rem; color: #4a3f2f; }
 </style>
 </head>
 <body>
@@ -2109,13 +2294,14 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <h1>Odessa review explorer</h1>
 <p id="session-line" class="hint">loading the review session…</p>
 </header>
+<div id="route-note" class="note" hidden></div>
 <div id="tab-bar">
-<button type="button" id="tab-people" class="tab-btn active">People</button>
-<button type="button" id="tab-open" class="tab-btn">Open facts</button>
-<button type="button" id="tab-documents" class="tab-btn">Documents</button>
-<button type="button" id="tab-relationships" class="tab-btn">Relationships</button>
-<button type="button" id="tab-summary" class="tab-btn">Verdict summary</button>
-<button type="button" id="tab-discovery" class="tab-btn">Discovery</button>
+<a href="?tab=people" id="tab-people" class="tab-btn active">People</a>
+<a href="?tab=open" id="tab-open" class="tab-btn">Open facts</a>
+<a href="?tab=documents" id="tab-documents" class="tab-btn">Documents</a>
+<a href="?tab=relationships" id="tab-relationships" class="tab-btn">Relationships</a>
+<a href="?tab=summary" id="tab-summary" class="tab-btn">Verdict summary</a>
+<a href="?tab=discovery" id="tab-discovery" class="tab-btn">Discovery</a>
 </div>
 <div id="layout">
 <nav id="people-pane">
@@ -2172,6 +2358,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 
 var people = [];
 var selectedId = null;
+var currentTabName = "people";
 var searchTimer = null;
 var verdicts = {};
 var recalls = {};
@@ -2530,8 +2717,7 @@ function renderPeople() {
   shown.forEach(function (p) {
     var li = document.createElement("li");
     if (p.id === selectedId) { li.className = "selected"; }
-    var btn = document.createElement("button");
-    btn.type = "button";
+    var link = personLink(p.id, "", null);
     /* The linked-GEDCOM badge (S03): strictly true -- a pre-S03 index
        serves null/missing and a stamped-out person serves false, and
        none of those renders a badge, so the bar shows only the people
@@ -2540,11 +2726,10 @@ function renderPeople() {
       var badge = el("span", "badge-linked", "ged");
       badge.title = "in linked GEDCOM export";
       badge.setAttribute("aria-label", "in linked GEDCOM export");
-      btn.appendChild(badge);
+      link.appendChild(badge);
     }
-    btn.appendChild(document.createTextNode(p.name || p.id));
-    btn.addEventListener("click", function () { showPerson(p.id); });
-    li.appendChild(btn);
+    link.appendChild(document.createTextNode(p.name || p.id));
+    li.appendChild(link);
     list.appendChild(li);
   });
   count.textContent = shown.length + " of " + people.length + " people shown";
@@ -2560,6 +2745,16 @@ searchBox.addEventListener("input", function () {
     renderPeople();
   }, 150);
 });
+
+function clearPerson() {
+  selectedId = null;
+  renderPeople();
+  closeDocumentView();
+  var view = document.getElementById("person-view");
+  view.textContent = "";
+  view.appendChild(el("p", "hint",
+    "choose a person on the left; every derived fact appears next to the exact response text it was derived from."));
+}
 
 function showPerson(id) {
   selectedId = id;
@@ -2582,6 +2777,32 @@ function renderPersonError(id, payload) {
   view.appendChild(el("h2", null, id));
   view.appendChild(el("p", "missing",
     payload && payload.error ? payload.error : "the person could not be fetched"));
+}
+
+/* M022 S03 (R079): the routed person entry point.  openPerson switches to
+   the People tab (person detail lives there) and opens the person through
+   the pure showPerson, then writes the serialized snapshot to history so a
+   person selection is a real navigation step back/forward restores.  A bad
+   id still lands on the honest 404 (renderPersonError) with the URL holding
+   the requested id -- no thrown error. */
+function openPerson(id) {
+  switchTab("people");
+  showPerson(id);
+  history.pushState(null, "", serializeState());
+}
+
+/* A person entry point as a plain <a href="?tab=people&person=<id>">
+   anchor: a left-click is a SPA pushState (preventDefault + openPerson),
+   while a middle-click/new-tab performs a native load of the minimal URL
+   the boot restores through ?person= (and ?tab=people). */
+function personLink(id, label, cls) {
+  var a = el("a", cls, label);
+  a.setAttribute("href", "?tab=people&person=" + encodeURIComponent(id));
+  a.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    openPerson(id);
+  });
+  return a;
 }
 
 function evidenceCell(evidenceText, evidenceNote) {
@@ -2740,9 +2961,7 @@ function familySection(bucket, edges, personId) {
   edges.forEach(function (edge) {
     var row = document.createElement("tr");
     var personCell = el("td");
-    personCell.appendChild(actionButton(edge.name || edge.id, function () {
-      showPerson(edge.id);
-    }, "person-link"));
+    personCell.appendChild(personLink(edge.id, edge.name || edge.id, "person-link"));
     if (edge.fact_id) { personCell.appendChild(el("div", "fact-id", edge.fact_id)); }
     row.appendChild(personCell);
     row.appendChild(el("td", null,
@@ -2769,9 +2988,7 @@ function marriagesSection(marriages, personId) {
     var other = marriage.other_spouse || {};
     var line = el("p");
     line.appendChild(el("strong", null, "married to "));
-    line.appendChild(actionButton(other.name || other.id, function () {
-      showPerson(other.id);
-    }, "person-link"));
+    line.appendChild(personLink(other.id, other.name || other.id, "person-link"));
     box.appendChild(line);
     box.appendChild(factsTable(marriage.facts || [], personId || "", "marriage"));
   });
@@ -3040,6 +3257,7 @@ function openRowSummaryKind(row) {
 }
 
 function switchTab(name) {
+  currentTabName = name;
   var peopleBtn = document.getElementById("tab-people");
   var openBtn = document.getElementById("tab-open");
   var documentsBtn = document.getElementById("tab-documents");
@@ -3224,15 +3442,28 @@ function renderOpenFactsList() {
   });
 }
 
+/* Cross-cycle "reviewed" badge (M022 S04 T03): a read-only hint that the
+   fact was already adjudicated in a prior search cycle.  The badge text is
+   the prior verdict verbatim ("correct"/"incorrect"/"missing"/"cleared")
+   plus, when present, the prior comment and recorded_at -- all via el()/
+   createTextNode/textContent, never markup built from data (XSS/INV-05). */
+function reviewedBadge(reviewed) {
+  var badge = el("span", "badge badge-reviewed", "reviewed: " + reviewed.verdict);
+  if (reviewed.comment) {
+    badge.appendChild(document.createTextNode(" \u2014 " + reviewed.comment));
+  }
+  if (reviewed.recorded_at) {
+    badge.appendChild(document.createTextNode(" (" + reviewed.recorded_at + ")"));
+  }
+  return badge;
+}
+
 function buildOpenRow(row) {
   var box = el("div", "open-row");
   var header = el("div", "open-row-header");
   var name = row.person_name || row.person_id || "unanchored";
   if (row.person_id) {
-    header.appendChild(actionButton(name, function () {
-      switchTab("people");
-      showPerson(row.person_id);
-    }, "person-link"));
+    header.appendChild(personLink(row.person_id, name, "person-link"));
   } else {
     header.appendChild(el("span", null, name));
   }
@@ -3243,6 +3474,7 @@ function buildOpenRow(row) {
   }
   if (row.stale) { header.appendChild(el("span", "badge badge-stale", "stale")); }
   if (row.judged) { header.appendChild(el("span", "badge badge-judged", "fact judged")); }
+  if (row.reviewed) { header.appendChild(reviewedBadge(row.reviewed)); }
   box.appendChild(header);
   if (row.field || row.value !== undefined) {
     var line = el("div", "open-fact-id", "");
@@ -3398,20 +3630,43 @@ function deleteJSON(url, errSpan, onOk) {
   });
 }
 
-document.getElementById("tab-people").addEventListener("click", function () { switchTab("people"); });
-document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
-document.getElementById("tab-documents").addEventListener("click", function () { switchTab("documents"); });
-document.getElementById("tab-relationships").addEventListener("click", function () { switchTab("relationships"); });
-document.getElementById("tab-summary").addEventListener("click", function () { switchTab("summary"); });
-document.getElementById("tab-discovery").addEventListener("click", function () { switchTab("discovery"); });
+/* M022 S03 (R079): the tab anchors are routed.  A left-click is an SPA
+   pushState through navigateTab (preventDefault stops the native href
+   load); a middle-click / open-in-new-tab performs a native load of the
+   minimal ?tab= URL in the anchor's href. */
+document.getElementById("tab-people").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("people", "push"); });
+document.getElementById("tab-open").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("open", "push"); });
+document.getElementById("tab-documents").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("documents", "push"); });
+document.getElementById("tab-relationships").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("relationships", "push"); });
+document.getElementById("tab-summary").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("summary", "push"); });
+document.getElementById("tab-discovery").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("discovery", "push"); });
 
 /* M016 S01: the filter controls re-render from the cached payload only
    -- toggling a chip or typing in the name box never issues a request.
    The People tab debounces its search only because that search hits the
    server; this filter renders per keystroke straight from the cache. */
+/* M022 S03 (R079): the Open-facts filters are routed state written via
+   replaceState -- no back-stack spam for a per-keystroke or per-chip
+   change.  serializeState already emits ofq/ofs/ofk for any non-default
+   value, so one replace after the re-render is all the wiring needs. */
+function routeOpenFacts() {
+  history.replaceState(null, "", serializeState());
+}
+
+/* M022 S03 (R079): the Discovery view's zoom/scroll/expanded nodes are
+   routed state written via replaceState on every mutation (wheel/button
+   zoom, drag-pan, node expand/collapse) -- no back-stack spam for a
+   per-gesture change.  serializeState already emits z/sx/sy/ex for any
+   non-default value, so one replace after the mutation is all the
+   wiring needs. */
+function routeDiscovery() {
+  history.replaceState(null, "", serializeState());
+}
+
 function toggleOpenState(state) {
   openStateSelection[state] = !openStateSelection[state];
   renderOpenFactsList();
+  routeOpenFacts();
 }
 
 /* M019 S01: the kind filter is single-select (radio): clicking a kind
@@ -3426,10 +3681,11 @@ function toggleOpenKind(kind) {
     openKindSelection[kind] = true;
   }
   renderOpenFactsList();
+  routeOpenFacts();
 }
 
 var openSearchBox = document.getElementById("open-search");
-openSearchBox.addEventListener("input", function () { openNameQuery = openSearchBox.value.toLowerCase(); renderOpenFactsList(); });
+openSearchBox.addEventListener("input", function () { openNameQuery = openSearchBox.value.toLowerCase(); renderOpenFactsList(); routeOpenFacts(); });
 
 /* Link-target contract (M008 T05), restated here: every node of an
    inlined family graph hyperlinks to the shell's person-selection URL --
@@ -3443,10 +3699,144 @@ openSearchBox.addEventListener("input", function () { openNameQuery = openSearch
    the anchor works in a new tab exactly because it is a plain href. */
 var PERSON_URL_PARAM = "person";
 
-function personFromLocation() {
-  var id = new URLSearchParams(window.location.search).get(PERSON_URL_PARAM);
-  return id ? id : null;
+/* M022 S03 (R079): URL routing.  The URL is the reviewer's navigation
+   audit trail -- every push/replace point carries a full-state snapshot,
+   every tab/person entry point is a plain <a href> openable in a new tab,
+   and a bad route surfaces a visible note instead of a blank screen.  The
+   param names below are pinned here (the source-pin tests hold them). */
+var TAB_URL_PARAM = "tab";           // active top-level tab
+var OF_QUERY_PARAM = "ofq";          // Open-facts name filter (percent-encoded text)
+var OF_STATE_PARAM = "ofs";          // Open-facts state filter, comma-separated subset
+var OF_KIND_PARAM = "ofk";           // Open-facts kind filter, comma-separated subset
+var DISCOVERY_ZOOM_PARAM = "z";      // Discovery zoom (0.25x-3x, 2 decimals)
+var DISCOVERY_SCROLL_X_PARAM = "sx"; // Discovery horizontal scroll (2 decimals)
+var DISCOVERY_SCROLL_Y_PARAM = "sy"; // Discovery vertical scroll (2 decimals)
+var EXPANDED_PARAM = "ex";           // Discovery expanded node ids, comma-separated
+var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"];
+
+/* The full routing snapshot: tab, selected person, Open-facts filters,
+   Discovery orientation and expanded nodes.  Only non-default values are
+   written, so a fresh tab load carries the minimal ?tab= link while a
+   push/replace point writes the whole state. */
+function serializeState() {
+  var params = new URLSearchParams();
+  if (currentTabName && currentTabName !== "people") {
+    params.set(TAB_URL_PARAM, currentTabName);
+  }
+  if (selectedId) { params.set(PERSON_URL_PARAM, selectedId); }
+  if (openNameQuery) { params.set(OF_QUERY_PARAM, openNameQuery); }
+  var states = OPEN_ROW_STATES.filter(function (s) { return openStateSelection[s]; });
+  if (states.length) { params.set(OF_STATE_PARAM, states.join(",")); }
+  var kinds = OPEN_KIND_FILTERS.filter(function (k) { return openKindSelection[k]; });
+  if (kinds.length) { params.set(OF_KIND_PARAM, kinds.join(",")); }
+  if (discoveryView.zoom !== null) {
+    params.set(DISCOVERY_ZOOM_PARAM, Number(discoveryView.zoom.toFixed(2)));
+    params.set(DISCOVERY_SCROLL_X_PARAM, Number(discoveryView.scrollLeft.toFixed(2)));
+    params.set(DISCOVERY_SCROLL_Y_PARAM, Number(discoveryView.scrollTop.toFixed(2)));
+  }
+  var expanded = Object.keys(timelineExpanded).filter(function (id) { return timelineExpanded[id]; });
+  if (expanded.length) { params.set(EXPANDED_PARAM, expanded.join(",")); }
+  var qs = params.toString();
+  return qs ? "?" + qs : "?";
 }
+
+/* Read window.location.search into a plain state object.  Values are
+   left raw here -- tab/person are canonicalized in applyState, and the
+   filter/discovery params are applied by T03/T04. */
+function parseState() {
+  var q = new URLSearchParams(window.location.search);
+  var state = { tab: null, person: null };
+  state.tab = q.get(TAB_URL_PARAM);
+  var person = q.get(PERSON_URL_PARAM);
+  if (person) { state.person = person; }
+  var ofq = q.get(OF_QUERY_PARAM);
+  if (ofq !== null) { state.ofq = ofq; }
+  var ofs = q.get(OF_STATE_PARAM);
+  if (ofs !== null) { state.ofs = ofs.split(","); }
+  var ofk = q.get(OF_KIND_PARAM);
+  if (ofk !== null) { state.ofk = ofk.split(","); }
+  var z = q.get(DISCOVERY_ZOOM_PARAM);
+  if (z !== null) {
+    state.zoom = Number(z);
+    var sx = q.get(DISCOVERY_SCROLL_X_PARAM);
+    var sy = q.get(DISCOVERY_SCROLL_Y_PARAM);
+    state.scrollLeft = sx === null ? 0 : Number(sx);
+    state.scrollTop = sy === null ? 0 : Number(sy);
+  }
+  var ex = q.get(EXPANDED_PARAM);
+  if (ex !== null) { state.expanded = ex.split(",").filter(function (id) { return id !== ""; }); }
+  return state;
+}
+
+/* Drive the existing helpers from a parsed state.  Every routed field is
+   restored from the destination snapshot, with absent params reset to their
+   defaults; otherwise back/forward to a URL without a param would retain
+   state from the page just left. */
+function applyState(state) {
+  /* Restore Discovery before switching tabs so its first render restores
+     rather than fits.  An absent z/ex means the default view/expansion, not
+     "keep whatever the previous history entry had". */
+  if (state.zoom !== undefined && isFinite(state.zoom)) {
+    discoveryView.zoom = Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, state.zoom));
+    discoveryZoom = discoveryView.zoom;
+    discoveryView.scrollLeft = isFinite(state.scrollLeft) ? state.scrollLeft : 0;
+    discoveryView.scrollTop = isFinite(state.scrollTop) ? state.scrollTop : 0;
+  } else {
+    discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };
+    discoveryZoom = 1;
+  }
+  timelineExpanded = {};
+  (state.expanded || []).forEach(function (id) { timelineExpanded[id] = true; });
+
+  /* Restore Open facts before switchTab starts its fetch, so both the
+     immediate cached render and the later response use the routed filters.
+     Selection values outside the known vocabularies are ignored. */
+  openNameQuery = (state.ofq || "").toLowerCase();
+  var searchBox = document.getElementById("open-search");
+  if (searchBox) { searchBox.value = state.ofq || ""; }
+  openStateSelection = {};
+  (state.ofs || []).forEach(function (s) {
+    if (OPEN_ROW_STATES.indexOf(s) !== -1) { openStateSelection[s] = true; }
+  });
+  openKindSelection = {};
+  (state.ofk || []).forEach(function (k) {
+    if (OPEN_KIND_FILTERS.indexOf(k) !== -1) { openKindSelection[k] = true; }
+  });
+
+  var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
+  switchTab(tab);
+  if (state.person) { showPerson(state.person); }
+  else { clearPerson(); }
+  renderOpenFactsList();
+}
+
+/* Navigate to a tab and record it in the history: switchTab stays the
+   pure-DOM function (all its existing callers are unaffected), while this
+   wrapper writes the full serialized snapshot to the URL via pushState or
+   replaceState. */
+function navigateTab(name, mode) {
+  switchTab(name);
+  if (mode === "replace") {
+    history.replaceState(null, "", serializeState());
+  } else {
+    history.pushState(null, "", serializeState());
+  }
+}
+
+/* A visible note for a bad route (an unknown tab), rendered under the
+   header instead of a blank/error screen. */
+function showRouteNote(message) {
+  var note = document.getElementById("route-note");
+  if (!note) { return; }
+  note.textContent = message;
+  note.hidden = false;
+}
+
+/* Back/forward restores the prior tab (and person once T02 lands) from
+   the URL, so the history is the reviewer's navigation audit trail. */
+window.addEventListener("popstate", function () {
+  applyState(parseState());
+});
 
 /* Documents tab (M017 S01 T02): one URL-alphabetical row per stored
    document from /api/documents, each row expanding in place to the raw
@@ -3539,25 +3929,16 @@ function renderCitedBy(items) {
 
 function citedByItem(item) {
   var li = el("li");
-  li.appendChild(actionButton(item.person_name || item.person_id, function () {
-    switchTab("people");
-    showPerson(item.person_id);
-  }, "person-link"));
+  li.appendChild(personLink(item.person_id, item.person_name || item.person_id, "person-link"));
   if (item.kind === "person") {
     li.appendChild(document.createTextNode(
       " — " + (item.field || "fact") + (item.value !== undefined ? " = " + item.value : "")));
   } else if (item.kind === "relationship") {
     li.appendChild(document.createTextNode(" — " + (item.type || "relationship") + " with "));
-    li.appendChild(actionButton(item.person_b_name || item.person_b_id, function () {
-      switchTab("people");
-      showPerson(item.person_b_id);
-    }, "person-link"));
+    li.appendChild(personLink(item.person_b_id, item.person_b_name || item.person_b_id, "person-link"));
   } else { // marriage
     li.appendChild(document.createTextNode(" — married to "));
-    li.appendChild(actionButton(item.person_b_name || item.person_b_id, function () {
-      switchTab("people");
-      showPerson(item.person_b_id);
-    }, "person-link"));
+    li.appendChild(personLink(item.person_b_id, item.person_b_name || item.person_b_id, "person-link"));
     if (item.field || item.value !== undefined) {
       li.appendChild(document.createTextNode(
         " (" + (item.field || "") + (item.value !== undefined ? " = " + item.value : "") + ")"));
@@ -3660,15 +4041,9 @@ function relationshipVerdictControl(factId, personId, factKind) {
 
 function relationshipPeopleLine(row, connector) {
   var line = el("div", "relationship-people");
-  line.appendChild(actionButton(row.person_a_name || row.person_a, function () {
-    switchTab("people");
-    showPerson(row.person_a);
-  }, "person-link"));
+  line.appendChild(personLink(row.person_a, row.person_a_name || row.person_a, "person-link"));
   line.appendChild(document.createTextNode(" " + connector + " "));
-  line.appendChild(actionButton(row.person_b_name || row.person_b, function () {
-    switchTab("people");
-    showPerson(row.person_b);
-  }, "person-link"));
+  line.appendChild(personLink(row.person_b, row.person_b_name || row.person_b, "person-link"));
   return line;
 }
 
@@ -3677,6 +4052,7 @@ function buildRelationshipRow(row) {
   var header = el("div", "relationship-row-header");
   header.appendChild(el("span", "relationship-pair", row.pair_name || ""));
   header.appendChild(el("span", "relationship-kind", row.kind));
+  if (row.reviewed) { header.appendChild(reviewedBadge(row.reviewed)); }
   box.appendChild(header);
   if (row.kind === "marriage") {
     box.appendChild(relationshipPeopleLine(row, "married to"));
@@ -3711,6 +4087,7 @@ function buildRelationshipField(row, field) {
   if (field.evidence) {
     line.appendChild(document.createTextNode(" — " + field.evidence));
   }
+  if (field.reviewed) { line.appendChild(reviewedBadge(field.reviewed)); }
   box.appendChild(line);
   if (field.fact_id) {
     box.appendChild(el("div", "fact-id", field.fact_id));
@@ -3813,7 +4190,10 @@ function openFactKindState(kind, state) {
   openKindSelection[kind] = true;
   openStateSelection = {};
   openStateSelection[state] = true;
-  switchTab("open");
+  /* M022 S03 (R079): the summary deep-link is a navigation (not an
+     in-place filter tweak), so it pushes a history entry whose snapshot
+     carries the just-set kind + state; back returns to the summary. */
+  navigateTab("open", "push");
 }
 
 /* Discovery timeline graph (M020 S01 T02): the whole corpus drawn in the
@@ -3825,14 +4205,72 @@ function openFactKindState(kind, state) {
    correct/incorrect controls wired to /api/verdicts. */
 
 var timelineCache = null;
+var timelineExpanded = {};
 var discoveryZoom = 1;
+var DISCOVERY_DRAG_THRESHOLD = 4;  // px of movement before a drag becomes a pan (vs a click)
+var DISCOVERY_MIN_ZOOM = 0.25;     // the zoom floor, matching the button cap
+var DISCOVERY_MAX_ZOOM = 3;        // the zoom ceiling, matching the button cap
+/* The reviewer's view of the graph: zoom plus scroll position, persisted
+   so a tab switch away and back restores the same orientation instead of
+   snapping back to a fresh fit.  zoom === null means "never fitted". */
+var discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };
+var discoveryDrag = null;          // active drag-pan state, or null when idle
+var suppressDiscoveryClick = false; // swallow only the click generated by a real pan
 var TIMELINE_NODE_WIDTH = 180;
 var TIMELINE_NODE_GAP = 48;
-var TIMELINE_ROW_Y = 120;
-var TIMELINE_STAGE_HEIGHT = 720;
+var TIMELINE_TIER_GAP = 140;      // vertical spacing between adjacent generation tiers
+var TIMELINE_UNPLACED_GAP = 80;   // extra separation above the unplaced bottom tier
+var TIMELINE_TIER_TOP = 20;       // top padding before the highest tier
+
+/* The vertical span is derived once per render by timelineStageHeight
+   and shared with timelineGenerationY so a generation maps to a stable
+   y.  Generation 0 (the subject) is the reference: ancestors (positive)
+   sit above it, descendants (negative) below it, and a missing generation
+   (no relationship path back to the subject) falls to a separated bottom
+   tier. */
+var timelineTopGeneration = 0;
+var timelineBottomGeneration = 0;
+var timelineHasUnplaced = false;
 
 function timelineX(index) {
   return index * (TIMELINE_NODE_WIDTH + TIMELINE_NODE_GAP);
+}
+
+function timelineGenerationY(generation) {
+  /* Map a signed generation offset to a y coordinate.  Positive
+     generations are ancestors (above), 0 is the subject (vertical
+     center), negative generations are descendants (below).  A
+     null/undefined generation has no path back to the subject and sits
+     in a separated bottom tier, below every numbered tier. */
+  if (generation === null || generation === undefined) {
+    var numberedRows = timelineTopGeneration - timelineBottomGeneration + 1;
+    return TIMELINE_TIER_TOP + numberedRows * TIMELINE_TIER_GAP + TIMELINE_UNPLACED_GAP;
+  }
+  return TIMELINE_TIER_TOP + (timelineTopGeneration - generation) * TIMELINE_TIER_GAP;
+}
+
+function timelineStageHeight(people) {
+  /* Compute the total stage height from the people's generations: the
+     span of numbered tiers (highest ancestor down to lowest descendant)
+     plus a separated unplaced tier when any person lacks a generation.
+     Records the span on the module-level anchors timelineGenerationY
+     reads, so node tops and the stage height always agree. */
+  var gens = [];
+  var hasUnplaced = false;
+  (people || []).forEach(function (p) {
+    var g = p.generation;
+    if (g === null || g === undefined) { hasUnplaced = true; }
+    else { gens.push(g); }
+  });
+  var topGen = gens.length ? Math.max.apply(null, gens) : 0;
+  var bottomGen = gens.length ? Math.min.apply(null, gens) : 0;
+  timelineTopGeneration = topGen;
+  timelineBottomGeneration = bottomGen;
+  timelineHasUnplaced = hasUnplaced;
+  var rows = topGen - bottomGen + 1;
+  var height = TIMELINE_TIER_TOP + rows * TIMELINE_TIER_GAP;
+  if (hasUnplaced) { height += TIMELINE_UNPLACED_GAP + TIMELINE_TIER_GAP; }
+  return height;
 }
 
 function renderDiscovery() {
@@ -3860,16 +4298,17 @@ function renderTimelineGraph() {
   if (shownEl) { shownEl.textContent = people.length + " people"; }
 
   var stageWidth = Math.max(1, people.length) * (TIMELINE_NODE_WIDTH + TIMELINE_NODE_GAP);
+  var stageHeight = timelineStageHeight(people);
   stageEl.style.width = stageWidth + "px";
-  stageEl.style.height = TIMELINE_STAGE_HEIGHT + "px";
+  stageEl.style.height = stageHeight + "px";
 
   // Edge layer: a canvas sized to the stage and drawn behind the nodes.
   var canvas = document.createElement("canvas");
   canvas.className = "discovery-edges";
   canvas.width = stageWidth;
-  canvas.height = TIMELINE_STAGE_HEIGHT;
+  canvas.height = stageHeight;
   canvas.style.width = stageWidth + "px";
-  canvas.style.height = TIMELINE_STAGE_HEIGHT + "px";
+  canvas.style.height = stageHeight + "px";
   stageEl.appendChild(canvas);
 
   var indexById = {};
@@ -3884,11 +4323,18 @@ function renderTimelineGraph() {
     if (ia === undefined || ib === undefined) { return; }
     var xa = timelineX(ia) + TIMELINE_NODE_WIDTH / 2;
     var xb = timelineX(ib) + TIMELINE_NODE_WIDTH / 2;
-    var ya = TIMELINE_ROW_Y + 20;
-    var yb = TIMELINE_ROW_Y + 20;
+    var ya = timelineGenerationY(people[ia].generation) + 20;
+    var yb = timelineGenerationY(people[ib].generation) + 20;
     ctx.beginPath();
     ctx.moveTo(xa, ya);
-    ctx.quadraticCurveTo((xa + xb) / 2, ya - 60 - Math.abs(xb - xa) * 0.3, xb, yb);
+    if (rel.type === "parent-child") {
+      // A generation change: route vertically between tiers, then across.
+      ctx.lineTo(xa, yb);
+      ctx.lineTo(xb, yb);
+    } else {
+      // Spouse/sibling stay within one generation: a horizontal join.
+      ctx.lineTo(xb, yb);
+    }
     ctx.stroke();
   });
 
@@ -3898,15 +4344,26 @@ function renderTimelineGraph() {
   });
 
   renderTimelineAggregates();
+
+  // Fit the width on the first render, or restore the prior pan/zoom on a
+  // re-render (a tab switch), so the reviewer's orientation survives.
+  if (discoveryView.zoom === null) {
+    fitDiscoveryWidth();
+  } else {
+    restoreDiscoveryView();
+  }
 }
 
 function buildTimelineNode(person, index) {
   var node = el("div", "timeline-node");
   node.style.left = timelineX(index) + "px";
-  node.style.top = TIMELINE_ROW_Y + "px";
+  node.style.top = timelineGenerationY(person.generation) + "px";
 
   var header = el("div", "timeline-node-header");
-  var name = el("span", "timeline-node-name", person.name || person.id);
+  var chevron = el("span", "timeline-chevron");
+  header.appendChild(chevron);
+  var name = el("a", "timeline-node-name", person.name || person.id);
+  name.setAttribute("href", "?tab=people&person=" + encodeURIComponent(person.id));
   header.appendChild(name);
   var depth = (person.depth_discovered === null || person.depth_discovered === undefined)
     ? "\u2014" : person.depth_discovered;
@@ -3917,16 +4374,40 @@ function buildTimelineNode(person, index) {
   agg.setAttribute("data-person-id", person.id);
   node.appendChild(agg);
 
-  // Inline fact expansion: clicking the node reveals its facts in place.
+  // Inline fact expansion: clicking the node body (chip) toggles its
+  // facts box in place; the name is a separate link target that navigates
+  // to the full person view.  Expansion is sticky per person id, so it
+  // survives re-renders (verdict re-derives and tab switches).
   var factsBox = el("div", "timeline-facts");
-  factsBox.style.display = "none";
   (person.facts || []).forEach(function (fact) {
     factsBox.appendChild(buildTimelineFact(person, fact));
   });
+  factsBox.appendChild(buildTimelineFamily(person));
   node.appendChild(factsBox);
 
-  name.addEventListener("click", function () {
-    factsBox.style.display = (factsBox.style.display === "none") ? "block" : "none";
+  var expanded = !!timelineExpanded[person.id];
+  factsBox.style.display = expanded ? "block" : "none";
+  chevron.textContent = expanded ? "\u25be" : "\u25b8";
+
+  name.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openPerson(person.id);
+  });
+
+  // The facts box holds its own verdict controls; clicks there must not
+  // collapse the node, so it swallows the event before it reaches the
+  // node's toggle handler.
+  factsBox.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+  });
+
+  node.addEventListener("click", function () {
+    timelineExpanded[person.id] = !timelineExpanded[person.id];
+    var open = !!timelineExpanded[person.id];
+    factsBox.style.display = open ? "block" : "none";
+    chevron.textContent = open ? "\u25be" : "\u25b8";
+    routeDiscovery();
   });
 
   return node;
@@ -3939,6 +4420,7 @@ function buildTimelineFact(person, fact) {
   line.appendChild(document.createTextNode(
     ": " + (fact.value === undefined || fact.value === null ? "" : fact.value)
   ));
+  if (fact.reviewed) { line.appendChild(reviewedBadge(fact.reviewed)); }
   box.appendChild(line);
   box.appendChild(timelineFactVerdictControl(person, fact));
   return box;
@@ -3954,17 +4436,111 @@ function timelineFactVerdictControl(person, fact) {
   return cell;
 }
 
+/* A family member's display name: the recorded name, or an honest
+   "(unnamed) P<id>" fallback when the edge carries no name (INV-03 shape
+   -- the gap is visible, never silent). */
+function timelineFamilyDisplayName(edge) {
+  return edge.name ? edge.name : "(unnamed) " + edge.id;
+}
+
+/* The four family buckets (parents / children / spouses / siblings) shown
+   inside an expanded Discovery node, mirroring the person page's family
+   section.  Rows are sorted by casefolded display name (so unnamed members
+   sort on their P<id> suffix); each member is a clickable person-link that
+   jumps to the person, plus a relationship verdict control wired to the
+   edge's fact_id.  A person with no family edges in any bucket shows an
+   explicit "no family discovered" note. */
+function buildTimelineFamily(person) {
+  var box = el("div", "timeline-family");
+  var family = person.family || {};
+  var buckets = ["parents", "children", "spouses", "siblings"];
+  var total = 0;
+  buckets.forEach(function (bucket) {
+    total += (family[bucket] || []).length;
+  });
+  if (total === 0) {
+    box.appendChild(el("div", "timeline-family-empty hint", "no family discovered"));
+    return box;
+  }
+  buckets.forEach(function (bucket) {
+    var edges = (family[bucket] || []).slice().sort(function (a, b) {
+      var na = timelineFamilyDisplayName(a).toLowerCase();
+      var nb = timelineFamilyDisplayName(b).toLowerCase();
+      if (na < nb) { return -1; }
+      if (na > nb) { return 1; }
+      return 0;
+    });
+    var bucketBox = el("div", "timeline-family-bucket");
+    bucketBox.appendChild(el("div", "timeline-family-label", bucket));
+    if (!edges.length) {
+      bucketBox.appendChild(el("div", "timeline-family-empty hint", "none"));
+    } else {
+      edges.forEach(function (edge) {
+        bucketBox.appendChild(buildTimelineFamilyRow(person, edge, bucket));
+      });
+    }
+    box.appendChild(bucketBox);
+  });
+  return box;
+}
+
+function buildTimelineFamilyRow(person, edge, bucket) {
+  var row = el("div", "timeline-family-row");
+  row.appendChild(personLink(edge.id, timelineFamilyDisplayName(edge), "person-link"));
+  row.appendChild(relationshipVerdictControl(edge.fact_id, person.id, "relationship"));
+  if (bucket === "spouses") {
+    var marriageFacts = edge.marriage_facts || [];
+    if (!marriageFacts.length) {
+      row.appendChild(el("div", "timeline-family-empty hint", "no recorded marriage facts"));
+    } else {
+      marriageFacts.forEach(function (mf) {
+        row.appendChild(buildTimelineMarriageFact(person, mf));
+      });
+    }
+  }
+  return row;
+}
+
+/* One recorded marriage field (marriage_year, marriage_place, ...) inside
+   a spouse row, mirroring the Relationships tab's marriage couple rows:
+   field name, value, evidence text, and a per-field marriage verdict
+   control wired to the field's own fact_id. */
+function buildTimelineMarriageFact(person, mf) {
+  var box = el("div", "timeline-marriage-fact");
+  var line = el("div", "timeline-marriage-fact-line");
+  line.appendChild(el("strong", null, mf.field || "field"));
+  if (mf.value !== undefined && mf.value !== null && mf.value !== "") {
+    line.appendChild(document.createTextNode(" = " + mf.value));
+  }
+  if (mf.evidence_text) {
+    line.appendChild(document.createTextNode(" \u2014 " + mf.evidence_text));
+  }
+  box.appendChild(line);
+  box.appendChild(relationshipVerdictControl(mf.fact_id, person.id, "marriage"));
+  return box;
+}
+
 /* The person-node aggregate: the correct / incorrect / open counts of its
-   facts' current verdicts, derived live from the single verdicts map --
-   never stored, never baked into the payload. */
+   facts' current verdicts -- plus every family-edge and marriage-fact
+   verdict across the node's four family buckets -- derived live from the
+   single verdicts map, never stored, never baked into the payload. */
 function timelineAggregateFor(person) {
   var correct = 0, incorrect = 0, open = 0;
-  (person.facts || []).forEach(function (fact) {
-    var v = verdicts[fact.fact_id];
+  function tally(factId) {
+    if (!factId) { return; }  /* a missing/absent fact_id is skipped, never counted */
+    var v = verdicts[factId];
     if (!v) { open += 1; }
     else if (v.verdict === "correct") { correct += 1; }
     else if (v.verdict === "incorrect") { incorrect += 1; }
     else { open += 1; }
+  }
+  (person.facts || []).forEach(function (fact) { tally(fact.fact_id); });
+  var family = person.family || {};
+  ["parents", "children", "spouses", "siblings"].forEach(function (bucket) {
+    (family[bucket] || []).forEach(function (edge) {
+      tally(edge.fact_id);
+      (edge.marriage_facts || []).forEach(function (mf) { tally(mf.fact_id); });
+    });
   });
   return { correct: correct, incorrect: incorrect, open: open };
 }
@@ -3984,18 +4560,158 @@ function renderTimelineAggregates() {
    place (a no-op when the timeline is not rendered). */
 onVerdictChange = renderTimelineAggregates;
 
-/* Zoom controls: scale the whole stage (nodes + edges together) so the
-   whole-corpus graph can be read at a glance or inspected in detail. */
+/* Zoom + pan: scale the whole stage (nodes + edges together) so the
+   whole-corpus graph can be read at a glance or inspected in detail.
+   Zoom is bounded 0.25x-3x (the button cap), anchored to the pointer on
+   the wheel and left in place on the buttons, and drag-to-pan moves the
+   canvas scroll position past a small movement threshold so name/chip
+   clicks on a node still fire.  The view (zoom + scroll) is persisted in
+   discoveryView and re-applied on every re-render. */
+
+function setDiscoveryZoom(newZoom) {
+  /* Clamp and apply an absolute zoom, then persist it.  Returns the
+     clamped value.  Shared by the buttons, wheel, and fit-width so the
+     label always reflects the current zoom. */
+  newZoom = Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, newZoom));
+  discoveryZoom = newZoom;
+  discoveryView.zoom = newZoom;
+  document.getElementById("discovery-stage").style.transform = "scale(" + newZoom + ")";
+  document.getElementById("discovery-zoom-label").textContent = Math.round(newZoom * 100) + "%";
+  return newZoom;
+}
+
+function applyDiscoveryZoom(factor, anchorX, anchorY) {
+  /* Zoom to a new absolute factor, keeping the content point under the
+     anchor fixed: the scroll is rescaled by the zoom ratio so the cursor
+     stays over the same content.  With no anchor (button zoom), the
+     scroll is left in place. */
+  var canvas = document.getElementById("discovery-canvas");
+  var oldZoom = discoveryZoom;
+  var newZoom = setDiscoveryZoom(factor);
+  var ratio = newZoom / oldZoom;
+  if (anchorX !== undefined && anchorY !== undefined) {
+    canvas.scrollLeft = (canvas.scrollLeft + anchorX) * ratio - anchorX;
+    canvas.scrollTop = (canvas.scrollTop + anchorY) * ratio - anchorY;
+  }
+  discoveryView.scrollLeft = canvas.scrollLeft;
+  discoveryView.scrollTop = canvas.scrollTop;
+}
+
+function fitDiscoveryWidth() {
+  /* Set the zoom so the stage's full horizontal extent fits the canvas
+     viewport width (clamped to the zoom bounds), applied on first render. */
+  var canvas = document.getElementById("discovery-canvas");
+  var stage = document.getElementById("discovery-stage");
+  var stageWidth = stage.offsetWidth || 1;
+  applyDiscoveryZoom(canvas.clientWidth / stageWidth, 0, 0);
+}
+
+function restoreDiscoveryView() {
+  /* Re-apply the persisted zoom and scroll after a re-render, so a tab
+     switch away and back lands on the same pan/zoom. */
+  setDiscoveryZoom(discoveryView.zoom);
+  document.getElementById("discovery-canvas").scrollLeft = discoveryView.scrollLeft;
+  document.getElementById("discovery-canvas").scrollTop = discoveryView.scrollTop;
+}
+
 document.getElementById("discovery-zoom-in").addEventListener("click", function () {
-  discoveryZoom = Math.min(3, discoveryZoom + 0.25);
-  document.getElementById("discovery-stage").style.transform = "scale(" + discoveryZoom + ")";
-  document.getElementById("discovery-zoom-label").textContent = Math.round(discoveryZoom * 100) + "%";
+  applyDiscoveryZoom(discoveryZoom + 0.25);
+  routeDiscovery();
 });
 document.getElementById("discovery-zoom-out").addEventListener("click", function () {
-  discoveryZoom = Math.max(0.25, discoveryZoom - 0.25);
-  document.getElementById("discovery-stage").style.transform = "scale(" + discoveryZoom + ")";
-  document.getElementById("discovery-zoom-label").textContent = Math.round(discoveryZoom * 100) + "%";
+  applyDiscoveryZoom(discoveryZoom - 0.25);
+  routeDiscovery();
 });
+
+/* Drag-to-pan: a mousedown records the start; a mousemove that travels
+   past DISCOVERY_DRAG_THRESHOLD switches into pan mode and shifts the
+   canvas scroll by the drag delta.  Movement under the threshold leaves
+   the pointer alone, so node name/chip clicks still reach their handlers
+   (S01's click handlers are untouched).  The drag ends on mouseup or
+   mouseleave. */
+document.getElementById("discovery-canvas").addEventListener("mousedown", function (ev) {
+  if (ev.button !== 0) { return; }
+  suppressDiscoveryClick = false;
+  var canvas = document.getElementById("discovery-canvas");
+  discoveryDrag = {
+    startX: ev.clientX,
+    startY: ev.clientY,
+    startScrollLeft: canvas.scrollLeft,
+    startScrollTop: canvas.scrollTop,
+    panning: false
+  };
+});
+
+document.getElementById("discovery-canvas").addEventListener("mousemove", function (ev) {
+  if (!discoveryDrag) { return; }
+  var canvas = document.getElementById("discovery-canvas");
+  var dx = ev.clientX - discoveryDrag.startX;
+  var dy = ev.clientY - discoveryDrag.startY;
+  if (!discoveryDrag.panning) {
+    if (Math.abs(dx) < DISCOVERY_DRAG_THRESHOLD && Math.abs(dy) < DISCOVERY_DRAG_THRESHOLD) {
+      return;
+    }
+    discoveryDrag.panning = true;
+  }
+  canvas.scrollLeft = discoveryDrag.startScrollLeft - dx;
+  canvas.scrollTop = discoveryDrag.startScrollTop - dy;
+  discoveryView.scrollLeft = canvas.scrollLeft;
+  discoveryView.scrollTop = canvas.scrollTop;
+  routeDiscovery();
+});
+
+function endDiscoveryDrag() {
+  if (discoveryDrag && discoveryDrag.panning) {
+    suppressDiscoveryClick = true;
+  }
+  discoveryDrag = null;
+}
+
+document.getElementById("discovery-canvas").addEventListener("mouseup", endDiscoveryDrag);
+document.getElementById("discovery-canvas").addEventListener("mouseleave", endDiscoveryDrag);
+
+/* Browsers synthesize click after mouseup even when the pointer panned.
+   Capture and consume exactly that click before a node name/chip sees it.
+   The next ordinary mousedown rearms normal S01 name/chip activation. */
+document.getElementById("discovery-canvas").addEventListener("click", function (ev) {
+  if (!suppressDiscoveryClick) { return; }
+  suppressDiscoveryClick = false;
+  ev.preventDefault();
+  ev.stopPropagation();
+}, true);
+
+/* Pointer-anchored wheel zoom: scroll up zooms in, down zooms out, with
+   the point under the cursor held fixed.  passive:false lets us cancel
+   the default page scroll so the wheel drives zoom instead. */
+document.getElementById("discovery-canvas").addEventListener("wheel", function (ev) {
+  ev.preventDefault();
+  var canvas = document.getElementById("discovery-canvas");
+  var rect = canvas.getBoundingClientRect();
+  var anchorX = ev.clientX - rect.left;
+  var anchorY = ev.clientY - rect.top;
+  var factor = (ev.deltaY < 0) ? discoveryZoom * 1.15 : discoveryZoom / 1.15;
+  applyDiscoveryZoom(factor, anchorX, anchorY);
+  routeDiscovery();
+}, { passive: false });
+
+/* Boot routing (R079): parse and validate the URL snapshot up front so a
+   bad tab shows its visible note before any data lands, then stash it.
+   The snapshot is applied once the people list resolves (see the
+   /api/people callback below) so showPerson/renderPeople run against the
+   real list -- a routed person's selected-row highlight then renders in
+   its first paint instead of flashing an empty "no people" list. */
+var bootState = null;
+(function bootTabRoute() {
+  var state = parseState();
+  var tab = state.tab || "people";
+  if (KNOWN_TABS.indexOf(tab) === -1) {
+    showRouteNote("unknown tab \"" + tab + "\" — showing People instead");
+    state.tab = "people";
+  } else {
+    state.tab = tab;
+  }
+  bootState = state;
+})();
 
 /* Boot: the header from /api/session, the list from /api/people, and the
    persisted verdicts from /api/verdicts -- the three requests the shell
@@ -4008,16 +4724,16 @@ getJSON("/api/session").then(function (result) {
 getJSON("/api/people").then(function (result) {
   if (result.status === 200) {
     people = result.payload || [];
-    renderPeople();
-    /* The shell may have been loaded through a graph node's href
-       (?person=P<n>, a native page load of this same page): open that
-       person once the list is in, so the selection highlight renders in
-       its first paint.  showPerson answers an unknown id with the
-       server's honest 404 message -- no silent swallow. */
-    var bootId = personFromLocation();
-    if (bootId !== null) { showPerson(bootId); }
   }
+  /* Apply the routed snapshot now that the people list is in place, so a
+     routed person's highlight renders on the first paint (showPerson
+     re-renders the list through the same path back/forward uses). */
+  applyState(bootState);
 }).catch(function () {
+  /* A failed list fetch still restores the routed tab/person/Discovery
+     state; the person's own fetch answers its own 404/error, then the
+     list surface is replaced with the honest fetch error. */
+  applyState(bootState);
   var list = document.getElementById("people-list");
   list.textContent = "";
   list.appendChild(el("li", "missing", "the people list could not be fetched"));
