@@ -3675,6 +3675,61 @@ def test_discovery_shell_expansion_is_sticky_across_rerenders():
     assert "factsBox.style.display = expanded ? \"block\" : \"none\"" in shell
 
 
+def test_discovery_shell_renders_four_family_buckets():
+    """The expanded node's family section renders the four buckets (parents,
+    children, spouses, siblings) from the person's family payload, wired
+    into buildTimelineNode right after the person's own facts."""
+    shell = review_explorer._SHELL_HTML
+    assert "buildTimelineFamily" in shell
+    assert "factsBox.appendChild(buildTimelineFamily(person))" in shell
+    for bucket in ("parents", "children", "spouses", "siblings"):
+        assert ('"' + bucket + '"') in shell
+    assert "timeline-family-bucket" in shell
+    assert "person.family" in shell
+
+
+def test_discovery_shell_family_members_are_links_with_relationship_verdicts():
+    """Each family member renders as a clickable person-link that jumps to
+    the person, plus a relationship verdict control wired to the edge's
+    fact_id (kind "relationship"), reusing the shared verdict machinery."""
+    shell = review_explorer._SHELL_HTML
+    assert "buildTimelineFamilyRow" in shell
+    assert 'switchTab("people")' in shell
+    assert "showPerson(edge.id)" in shell
+    assert 'relationshipVerdictControl(edge.fact_id, person.id, "relationship")' in shell
+    assert "fillVerdictCell" in shell
+
+
+def test_discovery_shell_spouse_rows_show_marriage_facts_or_honest_gap():
+    """Spouse rows additionally render the edge's marriage_facts list with
+    per-field marriage verdict controls (kind "marriage"); an empty list
+    shows the explicit 'no recorded marriage facts' hint."""
+    shell = review_explorer._SHELL_HTML
+    assert "edge.marriage_facts" in shell
+    assert "buildTimelineMarriageFact" in shell
+    assert 'relationshipVerdictControl(mf.fact_id, person.id, "marriage")' in shell
+    assert "no recorded marriage facts" in shell
+
+
+def test_discovery_shell_unnamed_members_render_pid_fallback():
+    """A family member with no recorded name renders the honest
+    '(unnamed) P<id>' fallback and stays clickable (the name is the button
+    label, not a silent gap)."""
+    shell = review_explorer._SHELL_HTML
+    assert "timelineFamilyDisplayName" in shell
+    assert '"(unnamed) " + edge.id' in shell
+    assert "edge.name" in shell
+
+
+def test_discovery_shell_no_family_discovered_empty_state():
+    """A person with no family edges across all four buckets shows an
+    explicit 'no family discovered' note (INV-03 shape: the gap is visible,
+    never silent) instead of four empty buckets."""
+    shell = review_explorer._SHELL_HTML
+    assert "no family discovered" in shell
+    assert "timeline-family-empty" in shell
+
+
 def test_discovery_shell_person_node_aggregate_derived():
     """The person-node aggregate is derived live from the single verdicts
     map (never stored, never baked into the payload): correct/incorrect/open

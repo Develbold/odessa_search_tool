@@ -2136,6 +2136,13 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .timeline-fact { font-size: 0.82rem; margin: 0.2rem 0; }
 .timeline-fact-line { font-size: 0.82rem; }
 .timeline-verdict { margin-top: 0.15rem; }
+.timeline-family { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
+.timeline-family-bucket { margin: 0.25rem 0; }
+.timeline-family-label { font-size: 0.75rem; font-weight: bold; color: #4a3f2f; text-transform: uppercase; letter-spacing: 0.02em; }
+.timeline-family-row { font-size: 0.82rem; margin: 0.15rem 0; padding-left: 0.4rem; }
+.timeline-family-empty { font-size: 0.78rem; color: #6b5d45; }
+.timeline-marriage-fact { margin: 0.15rem 0 0.15rem 0.6rem; }
+.timeline-marriage-fact-line { font-size: 0.78rem; color: #4a3f2f; }
 </style>
 </head>
 <body>
@@ -3963,6 +3970,7 @@ function buildTimelineNode(person, index) {
   (person.facts || []).forEach(function (fact) {
     factsBox.appendChild(buildTimelineFact(person, fact));
   });
+  factsBox.appendChild(buildTimelineFamily(person));
   node.appendChild(factsBox);
 
   var expanded = !!timelineExpanded[person.id];
@@ -4013,6 +4021,93 @@ function timelineFactVerdictControl(person, fact) {
   }
   fillVerdictCell(cell, fact.fact_id, person.id, "person");
   return cell;
+}
+
+/* A family member's display name: the recorded name, or an honest
+   "(unnamed) P<id>" fallback when the edge carries no name (INV-03 shape
+   -- the gap is visible, never silent). */
+function timelineFamilyDisplayName(edge) {
+  return edge.name ? edge.name : "(unnamed) " + edge.id;
+}
+
+/* The four family buckets (parents / children / spouses / siblings) shown
+   inside an expanded Discovery node, mirroring the person page's family
+   section.  Rows are sorted by casefolded display name (so unnamed members
+   sort on their P<id> suffix); each member is a clickable person-link that
+   jumps to the person, plus a relationship verdict control wired to the
+   edge's fact_id.  A person with no family edges in any bucket shows an
+   explicit "no family discovered" note. */
+function buildTimelineFamily(person) {
+  var box = el("div", "timeline-family");
+  var family = person.family || {};
+  var buckets = ["parents", "children", "spouses", "siblings"];
+  var total = 0;
+  buckets.forEach(function (bucket) {
+    total += (family[bucket] || []).length;
+  });
+  if (total === 0) {
+    box.appendChild(el("div", "timeline-family-empty hint", "no family discovered"));
+    return box;
+  }
+  buckets.forEach(function (bucket) {
+    var edges = (family[bucket] || []).slice().sort(function (a, b) {
+      var na = timelineFamilyDisplayName(a).toLowerCase();
+      var nb = timelineFamilyDisplayName(b).toLowerCase();
+      if (na < nb) { return -1; }
+      if (na > nb) { return 1; }
+      return 0;
+    });
+    var bucketBox = el("div", "timeline-family-bucket");
+    bucketBox.appendChild(el("div", "timeline-family-label", bucket));
+    if (!edges.length) {
+      bucketBox.appendChild(el("div", "timeline-family-empty hint", "none"));
+    } else {
+      edges.forEach(function (edge) {
+        bucketBox.appendChild(buildTimelineFamilyRow(person, edge, bucket));
+      });
+    }
+    box.appendChild(bucketBox);
+  });
+  return box;
+}
+
+function buildTimelineFamilyRow(person, edge, bucket) {
+  var row = el("div", "timeline-family-row");
+  row.appendChild(actionButton(timelineFamilyDisplayName(edge), function () {
+    switchTab("people");
+    showPerson(edge.id);
+  }, "person-link"));
+  row.appendChild(relationshipVerdictControl(edge.fact_id, person.id, "relationship"));
+  if (bucket === "spouses") {
+    var marriageFacts = edge.marriage_facts || [];
+    if (!marriageFacts.length) {
+      row.appendChild(el("div", "timeline-family-empty hint", "no recorded marriage facts"));
+    } else {
+      marriageFacts.forEach(function (mf) {
+        row.appendChild(buildTimelineMarriageFact(person, mf));
+      });
+    }
+  }
+  return row;
+}
+
+/* One recorded marriage field (marriage_year, marriage_place, ...) inside
+   a spouse row, mirroring the Relationships tab's marriage couple rows:
+   field name, value, evidence text, and a per-field marriage verdict
+   control wired to the field's own fact_id. */
+function buildTimelineMarriageFact(person, mf) {
+  var box = el("div", "timeline-marriage-fact");
+  var line = el("div", "timeline-marriage-fact-line");
+  line.appendChild(el("strong", null, mf.field || "field"));
+  if (mf.value !== undefined && mf.value !== null && mf.value !== "") {
+    line.appendChild(document.createTextNode(" = " + mf.value));
+  }
+  if (mf.evidence_text) {
+    line.appendChild(document.createTextNode(" \u2014 " + mf.evidence_text));
+  }
+  box.appendChild(line);
+  box.appendChild(relationshipVerdictControl(mf.fact_id, person.id, "marriage"));
+  return box;
 }
 
 /* The person-node aggregate: the correct / incorrect / open counts of its
