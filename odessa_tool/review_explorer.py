@@ -4111,16 +4111,26 @@ function buildTimelineMarriageFact(person, mf) {
 }
 
 /* The person-node aggregate: the correct / incorrect / open counts of its
-   facts' current verdicts, derived live from the single verdicts map --
-   never stored, never baked into the payload. */
+   facts' current verdicts -- plus every family-edge and marriage-fact
+   verdict across the node's four family buckets -- derived live from the
+   single verdicts map, never stored, never baked into the payload. */
 function timelineAggregateFor(person) {
   var correct = 0, incorrect = 0, open = 0;
-  (person.facts || []).forEach(function (fact) {
-    var v = verdicts[fact.fact_id];
+  function tally(factId) {
+    if (!factId) { return; }  /* a missing/absent fact_id is skipped, never counted */
+    var v = verdicts[factId];
     if (!v) { open += 1; }
     else if (v.verdict === "correct") { correct += 1; }
     else if (v.verdict === "incorrect") { incorrect += 1; }
     else { open += 1; }
+  }
+  (person.facts || []).forEach(function (fact) { tally(fact.fact_id); });
+  var family = person.family || {};
+  ["parents", "children", "spouses", "siblings"].forEach(function (bucket) {
+    (family[bucket] || []).forEach(function (edge) {
+      tally(edge.fact_id);
+      (edge.marriage_facts || []).forEach(function (mf) { tally(mf.fact_id); });
+    });
   });
   return { correct: correct, incorrect: incorrect, open: open };
 }

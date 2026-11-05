@@ -3737,7 +3737,7 @@ def test_discovery_shell_person_node_aggregate_derived():
     shell = review_explorer._SHELL_HTML
     assert "timelineAggregateFor" in shell
     assert "timeline-aggregate" in shell
-    assert "verdicts[fact.fact_id]" in shell
+    assert "verdicts[factId]" in shell
     assert '=== "correct"' in shell
     assert '=== "incorrect"' in shell
     assert "open" in shell
@@ -3862,8 +3862,9 @@ def test_discovery_offline_battery_order_depth_verdict_state_no_stored_aggregate
 def test_discovery_offline_battery_aggregate_derived_from_verdicts_not_stored():
     """The person-node aggregate is derived, never stored: timelineAggregateFor
     counts correct/incorrect/open over the single shared verdicts map
-    (verdicts[fact.fact_id]) for each of the person's facts, and never reads
-    a stored aggregate field on the person nor a verdict baked into the
+    (verdicts[factId]) for each of the person's facts AND every family-edge
+    and marriage-fact fact_id across the node's four family buckets, and never
+    reads a stored aggregate field on the person nor a verdict baked into the
     payload -- so it can never drift from its facts' verdicts."""
     shell = review_explorer._SHELL_HTML
     start = shell.index("function timelineAggregateFor")
@@ -3871,8 +3872,15 @@ def test_discovery_offline_battery_aggregate_derived_from_verdicts_not_stored():
     zone = shell[start:end]
 
     # Derived from the shared verdicts map keyed by fact_id.
-    assert "verdicts[fact.fact_id]" in zone
+    assert "verdicts[factId]" in zone
     assert "(person.facts || [])" in zone
+    # Family edges and marriage facts are tallied too (not just person.facts).
+    assert "person.family" in zone
+    assert "marriage_facts" in zone
+    assert "parents" in zone and "children" in zone
+    assert "spouses" in zone and "siblings" in zone
+    # A missing/absent fact_id is skipped, never counted.
+    assert "if (!factId) { return; }" in zone
     assert '=== "correct"' in zone and "correct += 1" in zone
     assert '=== "incorrect"' in zone and "incorrect += 1" in zone
     assert "open += 1" in zone
