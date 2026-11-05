@@ -332,6 +332,10 @@ def _clear_module_memos() -> None:
     # text-keyed stack -- without this clear, a second run over the same
     # corpus would hit run 1's index and report a zero row pass.
     registers._identity_index.cache_clear()
+    # R083: the sibling/spouse relationship index is the same text-keyed
+    # stack -- without this clear, a second run would hit run 1's index
+    # and report a zero parent-cell identity pass.
+    registers._relationship_index.cache_clear()
     normalization.normalize_name.cache_clear()
 
 

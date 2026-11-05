@@ -2004,5 +2004,17 @@ def extract_relatives(
     register_result = register_candidates(document_text, subject_given, subject_surname, document_url)
     result.person_facts.extend(register_result.person_facts)
     result.parent_child_facts.extend(register_result.parent_child_facts)
+    # R083: the register's sibling/spouse RelationCandidates (emitted from
+    # shared Father/Mother cells) join the prose/sheet candidates, so
+    # crawl.py's relatives loop stores those edges through the same
+    # sanity/structural gates. Deduplicated against the same ``seen`` set
+    # the sheet candidates use, so a register candidate that collides with a
+    # prose/sheet one for the same (pattern, name, url) is not double-stored.
+    for candidate in register_result.candidates:
+        dedup_key = (candidate.pattern_name, normalize_name(candidate.raw_name), document_url)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        result.relatives.append(candidate)
 
     return result

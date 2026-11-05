@@ -117,11 +117,12 @@ def test_counter_values_lay_on_the_current_stage_formulas(capsys):
     - block parses = sheets x 1 (T02's shared per-document parse memo: one
       parse per block per document; was (1 + subjects) x blocks at the
       T01 pre-refactor baseline that T05's record keeps).
-    - identity = rows + subjects (T04's shared identity index: the rows'
-      one per-document normalization pass in the index's cold build, on
-      subject 1, plus one want lookup per subject; was (rows + 1) x
-      subjects at the T03 stage -- the per-subject register row scan T04
-      removed -- against the T01 baseline).
+    - identity = rows + subjects + 2 x rows (T04's shared identity index:
+      the rows' one per-document normalization pass plus one want lookup
+      per subject, PLUS R083's sibling/spouse relationship index resolving
+      each row's father and mother cells once per document -- 2 _identity
+      calls per row that names both parents; was rows + subjects before
+      R083, and (rows + 1) x subjects at the T03 stage).
     - splits = 1 (T03's shared scan-block builder: one
       parsing.split_paragraphs call per document, consumed by every
       subject from the _scan_blocks memo; was subjects at the T02 stage,
@@ -133,7 +134,10 @@ def test_counter_values_lay_on_the_current_stage_formulas(capsys):
     rows = _table_rows(out)
     sheets, n_rows, subjects = 40, 60, 2
     assert rows["family-group sheets"]["block_parses"] == sheets, rows
-    assert rows["REG-FM register"]["identity"] == n_rows + subjects, rows
+    # R083: every register row names both a father and a mother, so the
+    # sibling/spouse index adds 2 _identity calls per row to T04's
+    # rows + subjects.
+    assert rows["REG-FM register"]["identity"] == n_rows + subjects + 2 * n_rows, rows
     assert rows["family-group sheets"]["splits"] == 1, rows
     assert rows["REG-FM register"]["splits"] == 1, rows
     # Subject-relative work is real, not vacuous, on both corpora.

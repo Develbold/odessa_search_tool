@@ -91,6 +91,7 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
+from .models import RelationCandidate
 
 # A register header names its columns. Both a Father and a Mother column
 # are required: the single-"Parents" and combined "Father/Mother" layouts
@@ -627,6 +628,28 @@ def _separable(a: _Row, b: _Row) -> bool:
     return bool(pa and pb and pa != pb)
 
 
+def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
+    """The (father, mother) resolved-name pair that identifies a set of
+    full siblings in a register. Returns None when either parent's full
+    name cannot be resolved -- an unusable father cell (R010's name-shape
+    refusal or a two-word cell withheld by the surname rule) or a mother
+    cell without the "Surname, Given" shape. Two rows sharing this key
+    are full siblings; a row whose key is None never participates.
+
+    Uses ``father_name()``/``mother_name()`` (the resolved full names,
+    father's surname inferred from the family surname) rather than the raw
+    cells, so two siblings whose cells differ only in transcription still
+    collapse onto one key via ``normalize_name``, while two different
+    fathers both named "Sterbweiderich" under different family surnames stay
+    apart (the child's surname IS the father's in a patrilineal register).
+    """
+    father = row.father_name()
+    mother = row.mother_name()
+    if not father or not mother:
+        return None
+    return (normalize_name(father), normalize_name(mother))
+
+
 @lru_cache(maxsize=1)
 def _variants():
     """The spelling-variant table, read once per process rather than once
@@ -694,6 +717,54 @@ def _identity_index(document_text: str) -> dict[PersonKey, tuple[_Row, ...]]:
     for row in _parse_rows(document_text):
         grouped.setdefault(_identity(row.given, row.surname), []).append(row)
     return {key: tuple(rows) for key, rows in grouped.items()}
+
+
+@lru_cache(maxsize=1024)
+def _relationship_index(document_text: str):
+    """Per-document, subject-independent index of the sibling and spouse
+    relationships the register's shared Father/Mother cells state (R083).
+
+    Built once per document text instead of once per subject -- the same
+    D-01/D-02 memoization rationale as ``_identity_index`` next to which it
+    lives. The subject-relative half of sibling/spouse emission is only the
+    comparison against the subject's ``want`` key; everything this index
+    computes (each row's parent pair, each row's father/mother identity) is
+    a property of the document itself, so it is scanned once, not once per
+    subject (INV-01 is preserved: this index DERIVES candidate pairs, it
+    does not choose which subject they attach to -- ``register_candidates``
+    below does that against ``want``).
+
+    Returns ``(siblings, spouses)``:
+
+    * ``siblings`` maps a parent-pair key (the resolved father+mother
+      names) to the ``(identity_key, _Row)`` of every row sharing that
+      pair -- all of them full siblings.
+    * ``spouses`` maps a parent's identity key to a set of
+      ``(other_parent_full_name, child _Row)``, one couple per child row
+      (father -> mother and mother -> father).
+
+    The parent identities are computed with the same ``_identity``
+    vocabulary as the row index (variant-table resolution, never raw
+    spelling), so a subject matches a father/mother cell through the same
+    spelling variants that match a register row.
+    """
+    from .extraction import split_full_name  # circular at module scope
+
+    siblings: dict[tuple[str, str], list[tuple[PersonKey, _Row]]] = {}
+    spouses: dict[PersonKey, set[tuple[str, _Row]]] = {}
+    for key, key_rows in _identity_index(document_text).items():
+        for row in key_rows:
+            pair_key = _parent_pair_key(row)
+            if pair_key is not None:
+                siblings.setdefault(pair_key, []).append((key, row))
+            father = row.father_name()
+            mother = row.mother_name()
+            if father and mother:
+                father_key = _identity(*split_full_name(father))
+                mother_key = _identity(*split_full_name(mother))
+                spouses.setdefault(father_key, set()).add((mother, row))
+                spouses.setdefault(mother_key, set()).add((father, row))
+    return siblings, spouses
 
 
 def register_candidates(document_text: str, subject_given: str, subject_surname: str, document_url: str):
@@ -860,4 +931,81 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
             "register withheld %d father edge(s) (%s): %s",
             non_name_father_count, REFUSAL_NON_NAME_FATHER, document_url,
         )
+
+    # --- Sibling and spouse derivation (R083) ------------------------------
+    # The register's Father/Mother columns state two relationship edges the
+    # name-cell loop above never emits, and which R083 needs so a
+    # missing-person recall can close against a stored edge between two
+    # already-present people:
+    #
+    #   * sibling -- two rows sharing the same resolved father AND mother
+    #     are full siblings. The subject's own row names its parents; every
+    #     OTHER row sharing that parent pair is a sibling of the subject.
+    #   * spouse -- the father and mother a row names are a couple. When
+    #     the SUBJECT appears as a parent cell (father or mother) in some
+    #     row, the other parent is the subject's spouse.
+    #
+    # Both are emitted as RelationCandidates so crawl.py's relatives loop
+    # stores them through the ordinary sanity/structural gates (INV-03: a
+    # rejected edge keeps the person with a note, never drops the node).
+    # INV-01 holds: only edges involving the SUBJECT are derived -- a
+    # sibling edge between two non-subject people, or a spouse edge between
+    # two non-subject parents, is never emitted from this subject's visit
+    # (each such person derives its own edges on its own visit). The
+    # candidate pairs themselves come from the per-document
+    # ``_relationship_index`` (subject-independent, memoized); the only
+    # subject-relative step here is the comparison against ``want``.
+
+    siblings, spouses = _relationship_index(document_text)
+
+    # Siblings: the subject's own rows name its parent pair; every other row
+    # sharing that pair is a full sibling of the subject. Sorted by parent
+    # pair and then by document row order so the candidate list is
+    # byte-deterministic across processes (Python string hashing is
+    # randomized, so a bare set iteration would not be).
+    sibling_keys = {k for r in matching if (k := _parent_pair_key(r))}
+    if sibling_keys:
+        seen_siblings: set[str] = set()
+        for pair_key in sorted(sibling_keys):
+            for key, row in siblings.get(pair_key, ()):
+                if key == want:
+                    continue  # the subject's own row -- never a self-sibling edge
+                sibling_name = f"{row.given} {row.surname}"
+                dedup_key = normalize_name(sibling_name)
+                if dedup_key in seen_siblings:
+                    continue
+                seen_siblings.add(dedup_key)
+                result.candidates.append(RelationCandidate(
+                    raw_name=sibling_name,
+                    relation_type="sibling",
+                    role="subject-is-sibling",
+                    confidence=0.85,
+                    pattern_name="register_sibling",
+                    evidence_snippet=row.raw[:400],
+                    document_url=document_url,
+                ))
+
+    # Spouse: when the subject appears as a parent cell in a row, the other
+    # parent is the subject's spouse. Deduped by normalized name (a couple
+    # appears once per child row, so one pair yields one candidate); the
+    # candidate and its evidence row are chosen deterministically (sorted by
+    # name then row text) so the output is byte-stable across processes.
+    seen_spouses: set[str] = set()
+    for raw_name, child_row in sorted(
+        spouses.get(want, ()), key=lambda t: (normalize_name(t[0]), t[1].raw)
+    ):
+        dedup_key = normalize_name(raw_name)
+        if dedup_key in seen_spouses:
+            continue
+        seen_spouses.add(dedup_key)
+        result.candidates.append(RelationCandidate(
+            raw_name=raw_name,
+            relation_type="spouse",
+            role="subject-is-spouse",
+            confidence=0.85,
+            pattern_name="register_spouse",
+            evidence_snippet=child_row.raw[:400],
+            document_url=document_url,
+        ))
+
     return result
