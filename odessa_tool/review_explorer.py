@@ -1049,6 +1049,38 @@ class ReviewSession:
 
     # -- timeline payload (M020 S01 T01) ------------------------------
 
+    def _timeline_family_for(self, person_id: str) -> dict:
+        """Per-person family adjacency for the timeline payload: the four
+        buckets (parents / children / spouses / siblings) with each edge
+        deep-copied from the shared ``_adjacency`` (never mutated -- the
+        copy is a ``json.loads(json.dumps(...))`` round-trip), and spouse
+        edges additionally carrying their recorded marriage facts.
+
+        Marriage facts are looked up by the same ``marriages_by_pair`` key
+        every other payload uses (``tuple(sorted((person_id, other)))``)
+        and attached as a list of ``{field, fact_id, value,
+        evidence_text}`` -- an empty list when no marriage is recorded, the
+        honest gap (INV-03 shape: visible, never silent). No recomputation,
+        no schema change, no new verdict kind.
+        """
+        family = json.loads(json.dumps(self._adjacency[person_id]))
+        for edge in family.get("spouses", []):
+            pair = tuple(sorted((person_id, edge["id"])))
+            marriage = self.marriages_by_pair.get(pair)
+            if marriage is None:
+                edge["marriage_facts"] = []
+                continue
+            edge["marriage_facts"] = [
+                {
+                    "field": fact.get("field"),
+                    "fact_id": fact.get("fact_id"),
+                    "value": fact.get("value"),
+                    "evidence_text": fact.get("evidence_text"),
+                }
+                for fact in (marriage.get("facts") or [])
+            ]
+        return family
+
     def timeline_payload(self) -> dict:
         """The Discovery timeline graph payload: every person in the
         index's own id order (the search's discovery order, P0..Pn),
@@ -1085,6 +1117,7 @@ class ReviewSession:
                 "generation": person.get("generation"),
                 "depth_discovered": person.get("depth_discovered"),
                 "facts": facts,
+                "family": self._timeline_family_for(person["id"]),
             })
 
         relationships: list[dict] = []

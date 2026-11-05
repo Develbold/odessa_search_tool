@@ -3419,6 +3419,137 @@ def test_timeline_payload_preserves_index_order_exactly(tmp_path):
     assert [r["type"] for r in payload["relationships"]] == ["parent-child"]
 
 
+def test_timeline_payload_carries_family_buckets_and_spouse_marriage_facts(server):
+    """Each person's timeline entry carries a ``family`` object with all
+    four buckets; parent-child is directional (P1 is Jakob's parent, so P1
+    lists P3 as a child and P3 lists P1 as a parent) while spouse is
+    symmetric; spouse edges carry the recorded marriage facts (per-field
+    fact_id/value/evidence_text) mirrored on both ends."""
+    status, _, payload = _json(server.base + "/api/timeline")
+    assert status == 200
+    people = {p["id"]: p for p in payload["people"]}
+
+    p1 = people["P1"]
+    assert set(p1["family"]) == {"parents", "children", "spouses", "siblings"}
+    # Direction: Wilhelm (P1) is Jakob's (P3) parent.
+    assert [e["id"] for e in p1["family"]["children"]] == ["P3"]
+    assert p1["family"]["parents"] == []
+    child_edge = p1["family"]["children"][0]
+    assert child_edge["type"] == "parent-child"
+    digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
+    assert child_edge["fact_id"] == f"rel/parent-child/P1/P3/{digest}"
+    assert child_edge["name"] == "Jakob Brauer"
+    assert child_edge["confidence"] == 0.9
+
+    p3 = people["P3"]
+    assert [e["id"] for e in p3["family"]["parents"]] == ["P1"]
+    assert p3["family"]["children"] == []
+
+    # Symmetry: the spouse edge appears on both ends.
+    assert [e["id"] for e in p1["family"]["spouses"]] == ["P2"]
+    assert [e["id"] for e in people["P2"]["family"]["spouses"]] == ["P1"]
+
+    # Spouse edges carry the recorded marriage facts (year + place) with
+    # the per-field shape the Relationships tab already exposes.
+    spouse_edge = p1["family"]["spouses"][0]
+    assert spouse_edge["type"] == "spouse"
+    spouse_digest = hashlib.sha1(f"{URL_FAMILY}|spouse_row".encode()).hexdigest()[:12]
+    assert spouse_edge["fact_id"] == f"rel/spouse/P1/P2/{spouse_digest}"
+    marriage_facts = spouse_edge["marriage_facts"]
+    assert [f["field"] for f in marriage_facts] == ["marriage_year", "marriage_place"]
+    year = next(f for f in marriage_facts if f["field"] == "marriage_year")
+    assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    assert year["value"] == "1920"
+    assert year["evidence_text"] == "married 1920"
+    place = next(f for f in marriage_facts if f["field"] == "marriage_place")
+    assert place["fact_id"] == "marriage/P1/P2/marriage_place"
+    assert place["value"] == "Sarata"
+
+    # The other spouse sees the same marriage facts mirrored.
+    p2_spouse = people["P2"]["family"]["spouses"][0]
+    assert [f["field"] for f in p2_spouse["marriage_facts"]] == [
+        "marriage_year", "marriage_place"
+    ]
+
+    # The unlinked person (P4) has all four buckets, each empty (honest).
+    p4 = people["P4"]
+    assert p4["family"] == {"parents": [], "children": [], "spouses": [], "siblings": []}
+
+
+def test_timeline_family_spouse_edge_without_marriage_is_honest_gap(tmp_path):
+    """A spouse edge with no recorded marriage carries an empty
+    ``marriage_facts`` list -- the honest gap, never a fabricated row and
+    never a missing key (INV-03 shape: visible, not silent)."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [
+            {"type": "spouse", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/spouse/P1/P2/1", "confidence": 0.5, "evidence": {}},
+        ],
+        # No marriage entry at all: the spouse edge exists, the marriage
+        # does not -- exactly the gap this test pins.
+        "marriages": [],
+        "documents": [],
+        "documents_dir": "docs",
+    }
+    index_path = tmp_path / "timeline_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+
+    session = ReviewSession.load(index_path)
+    payload = session.timeline_payload()
+    p1 = next(p for p in payload["people"] if p["id"] == "P1")
+    spouse_edge = p1["family"]["spouses"][0]
+    assert spouse_edge["marriage_facts"] == []
+
+
+def test_timeline_family_payload_is_a_copy_not_shared_adjacency(tmp_path):
+    """The timeline's family payload is a fresh copy of the session's
+    shared ``_adjacency``: mutating a returned edge must not mutate the
+    adjacency the other payloads (person detail, relationships) read."""
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "B"},
+        "people": [
+            {"id": "P1", "primary_given": "Ann", "primary_surname": "Bee",
+             "given_names": [], "surnames": [], "facts": []},
+            {"id": "P2", "primary_given": "Bob", "primary_surname": "Cee",
+             "given_names": [], "surnames": [], "facts": []},
+        ],
+        "relationships": [
+            {"type": "spouse", "person_a": "P1", "person_a_name": "Ann Bee",
+             "person_b": "P2", "person_b_name": "Bob Cee",
+             "fact_id": "rel/spouse/P1/P2/1", "confidence": 0.5,
+             "evidence": {"evidence_text": "spouse row"}},
+        ],
+        "marriages": [],
+        "documents": [],
+        "documents_dir": "docs",
+    }
+    index_path = tmp_path / "timeline_review.json"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+
+    session = ReviewSession.load(index_path)
+    payload = session.timeline_payload()
+    p1 = next(p for p in payload["people"] if p["id"] == "P1")
+
+    # Mutate the returned edge: the shared adjacency must be unaffected.
+    p1["family"]["spouses"][0]["name"] = "CORRUPTED"
+    p1["family"]["spouses"][0]["evidence"]["evidence_text"] = "CORRUPTED"
+    adjacency_edge = session._adjacency["P1"]["spouses"][0]
+    assert adjacency_edge["name"] == "Bob Cee"
+    assert adjacency_edge["evidence"]["evidence_text"] == "spouse row"
+
+
 def test_timeline_route_read_only_no_write_verbs(server):
     """GET /api/timeline is read-only: every write verb answers 405 with
     the honest JSON body -- a timeline request can never write."""
@@ -3630,9 +3761,13 @@ def test_discovery_offline_battery_order_depth_verdict_state_no_stored_aggregate
 
     # The aggregate is derived, never stored: no person carries a
     # correct/incorrect/open/aggregate key in the payload -- the aggregate
-    # exists only as a client-side reduction over the verdicts map.
+    # exists only as a client-side reduction over the verdicts map.  The
+    # ``family`` key is legitimate adjacency (parents/children/spouses/
+    # siblings), not a stored aggregate.
     for p in payload["people"]:
-        assert set(p) == {"id", "name", "generation", "depth_discovered", "facts"}, p
+        assert set(p) == {
+            "id", "name", "generation", "depth_discovered", "facts", "family"
+        }, p
         assert "aggregate" not in p
 
 
