@@ -3681,6 +3681,28 @@ def test_discovery_shell_expansion_is_sticky_across_rerenders():
     assert "factsBox.style.display = expanded ? \"block\" : \"none\"" in shell
 
 
+def test_discovery_routing_writes_and_restores_url_state():
+    """T04 (R079): the Discovery view's zoom/scroll/expanded nodes are routed
+    state.  Each mutation (wheel/button zoom, drag-pan, node expand/collapse)
+    writes the URL in place via replaceState through a routeDiscovery helper,
+    and applyState restores the orientation/expansion from z/sx/sy/ex with the
+    zoom clamped into the bounds and non-finite values rejected (a malformed
+    ?z= cannot poison the view)."""
+    shell = review_explorer._SHELL_HTML
+    # A dedicated replaceState helper for the Discovery view.
+    assert "function routeDiscovery()" in shell
+    assert 'history.replaceState(null, "", serializeState())' in shell
+    # Each mutation calls it (in-place, no back-stack spam).
+    assert "routeDiscovery();" in shell
+    # applyState restores the orientation, clamped + finite-guarded.
+    assert "isFinite(state.zoom)" in shell
+    assert "discoveryView.zoom = Math.max(" in shell
+    assert "Math.min(DISCOVERY_MAX_ZOOM, state.zoom)" in shell
+    assert "timelineExpanded = {};" in shell
+    # Floats round to 2 decimals so URLs stay tidy.
+    assert "toFixed(2)" in shell
+
+
 def test_discovery_shell_renders_four_family_buckets():
     """The expanded node's family section renders the four buckets (parents,
     children, spouses, siblings) from the person's family payload, wired

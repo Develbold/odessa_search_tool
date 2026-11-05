@@ -3482,6 +3482,16 @@ function routeOpenFacts() {
   history.replaceState(null, "", serializeState());
 }
 
+/* M022 S03 (R079): the Discovery view's zoom/scroll/expanded nodes are
+   routed state written via replaceState on every mutation (wheel/button
+   zoom, drag-pan, node expand/collapse) -- no back-stack spam for a
+   per-gesture change.  serializeState already emits z/sx/sy/ex for any
+   non-default value, so one replace after the mutation is all the
+   wiring needs. */
+function routeDiscovery() {
+  history.replaceState(null, "", serializeState());
+}
+
 function toggleOpenState(state) {
   openStateSelection[state] = !openStateSelection[state];
   renderOpenFactsList();
@@ -3596,6 +3606,25 @@ function parseState() {
    unknown name falls back to People) and re-open the person when named.
    T03 wires the Open-facts filter restoration here; T04 wires Discovery. */
 function applyState(state) {
+  /* T04 (R079): restore the Discovery orientation (zoom/scroll) and the
+     expanded nodes from the URL *before* switching tabs, so a
+     discovery-tab restore lands on the persisted pan/zoom instead of a
+     fresh fit.  A present z param overwrites discoveryView.zoom to a
+     non-null value so renderTimelineGraph takes the restoreDiscoveryView
+     branch (skipping fitDiscoveryWidth); an absent z/ex param leaves the
+     module defaults untouched (a fresh new-tab load resets the view).
+     Restored zoom is clamped into [DISCOVERY_MIN_ZOOM, DISCOVERY_MAX_ZOOM]
+     and non-finite values are ignored. */
+  if (state.zoom !== undefined && isFinite(state.zoom)) {
+    discoveryView.zoom = Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, state.zoom));
+    discoveryZoom = discoveryView.zoom;
+    discoveryView.scrollLeft = isFinite(state.scrollLeft) ? state.scrollLeft : 0;
+    discoveryView.scrollTop = isFinite(state.scrollTop) ? state.scrollTop : 0;
+  }
+  if (state.expanded !== undefined) {
+    timelineExpanded = {};
+    state.expanded.forEach(function (id) { timelineExpanded[id] = true; });
+  }
   var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
   switchTab(tab);
   if (state.person) { showPerson(state.person); }
@@ -4216,6 +4245,7 @@ function buildTimelineNode(person, index) {
     var open = !!timelineExpanded[person.id];
     factsBox.style.display = open ? "block" : "none";
     chevron.textContent = open ? "\u25be" : "\u25b8";
+    routeDiscovery();
   });
 
   return node;
@@ -4423,9 +4453,11 @@ function restoreDiscoveryView() {
 
 document.getElementById("discovery-zoom-in").addEventListener("click", function () {
   applyDiscoveryZoom(discoveryZoom + 0.25);
+  routeDiscovery();
 });
 document.getElementById("discovery-zoom-out").addEventListener("click", function () {
   applyDiscoveryZoom(discoveryZoom - 0.25);
+  routeDiscovery();
 });
 
 /* Drag-to-pan: a mousedown records the start; a mousemove that travels
@@ -4460,6 +4492,7 @@ document.getElementById("discovery-canvas").addEventListener("mousemove", functi
   canvas.scrollTop = discoveryDrag.startScrollTop - dy;
   discoveryView.scrollLeft = canvas.scrollLeft;
   discoveryView.scrollTop = canvas.scrollTop;
+  routeDiscovery();
 });
 
 function endDiscoveryDrag() {
@@ -4480,6 +4513,7 @@ document.getElementById("discovery-canvas").addEventListener("wheel", function (
   var anchorY = ev.clientY - rect.top;
   var factor = (ev.deltaY < 0) ? discoveryZoom * 1.15 : discoveryZoom / 1.15;
   applyDiscoveryZoom(factor, anchorX, anchorY);
+  routeDiscovery();
 }, { passive: false });
 
 /* Boot routing (R079): read ?tab= once, validate it against the known
