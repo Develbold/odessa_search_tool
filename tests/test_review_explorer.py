@@ -4300,3 +4300,69 @@ def test_recall_fact_post_computes_cross_cycle_stable_key(tmp_path: Path) -> Non
         srv.httpd.shutdown()
         srv.httpd.server_close()
         srv.worker.join(timeout=5)
+
+
+# -- Cross-cycle "reviewed" badge shell (M022 S04 T03) --------------------
+
+
+def test_shell_reviewed_badge_css_and_helper():
+    """The reviewed badge has a dedicated CSS class (muted, distinct from
+    the stale/judged badges) and a shared reviewedBadge helper that builds
+    it from the prior verdict via el()/createTextNode only."""
+    shell = review_explorer._SHELL_HTML
+    assert ".badge-reviewed" in shell
+    assert "function reviewedBadge(reviewed)" in shell
+    assert 'el("span", "badge badge-reviewed"' in shell
+
+
+def test_shell_reviewed_badge_never_builds_markup_from_data():
+    """The reviewed badge renders the prior verdict/comment/recorded_at
+    through el()/textContent/createTextNode -- never innerHTML from data,
+    the one injection surface the page has (XSS/INV-05)."""
+    shell = review_explorer._SHELL_HTML
+    start = shell.index("function reviewedBadge(reviewed)")
+    end = shell.index("\n}\n", start)
+    body = shell[start:end]
+    assert "reviewed.verdict" in body
+    assert "reviewed.comment" in body
+    assert "reviewed.recorded_at" in body
+    assert "createTextNode" in body
+    assert "innerHTML" not in body
+
+
+def _shell_function_body(shell: str, name: str) -> str:
+    """Extract one top-level ``function name(...) { ... }`` body from the
+    embedded shell, so a renderer's field access is pinned to the right
+    function rather than a loose substring anywhere in the file."""
+    start = shell.index(f"function {name}(")
+    end = shell.index("\n}\n", start)
+    return shell[start:end]
+
+
+def test_shell_open_facts_reads_reviewed_field():
+    """buildOpenRow renders the reviewed badge straight off the payload's
+    row.reviewed field (no client-side key computation)."""
+    body = _shell_function_body(review_explorer._SHELL_HTML, "buildOpenRow")
+    assert "row.reviewed" in body
+    assert "reviewedBadge(row.reviewed)" in body
+
+
+def test_shell_relationships_reads_reviewed_field():
+    """Relationship edge rows read row.reviewed (buildRelationshipRow) and
+    marriage fields read field.reviewed (buildRelationshipField), both
+    rendering the badge off the payload only."""
+    shell = review_explorer._SHELL_HTML
+    row_body = _shell_function_body(shell, "buildRelationshipRow")
+    assert "row.reviewed" in row_body
+    assert "reviewedBadge(row.reviewed)" in row_body
+    field_body = _shell_function_body(shell, "buildRelationshipField")
+    assert "field.reviewed" in field_body
+    assert "reviewedBadge(field.reviewed)" in field_body
+
+
+def test_shell_discovery_reads_reviewed_field():
+    """buildTimelineFact renders the reviewed badge on each node's fact via
+    fact.reviewed, read straight off the timeline payload."""
+    body = _shell_function_body(review_explorer._SHELL_HTML, "buildTimelineFact")
+    assert "fact.reviewed" in body
+    assert "reviewedBadge(fact.reviewed)" in body

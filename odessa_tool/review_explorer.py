@@ -2204,6 +2204,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .badge { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; border-radius: 3px; margin-left: 0.3rem; }
 .badge-stale { background: #f4e8d4; color: #7a5c2e; }
 .badge-judged { background: #e7eede; color: #1a4a1a; }
+.badge-reviewed { background: #e8e8ef; color: #4a4a6a; }
 .open-actions { display: block; margin-top: 0.3rem; }
 .open-actions > * { display: inline-block; margin-right: 0.4rem; vertical-align: middle; }
 .open-comment { font: inherit; font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 160px; }
@@ -3431,6 +3432,22 @@ function renderOpenFactsList() {
   });
 }
 
+/* Cross-cycle "reviewed" badge (M022 S04 T03): a read-only hint that the
+   fact was already adjudicated in a prior search cycle.  The badge text is
+   the prior verdict verbatim ("correct"/"incorrect"/"missing"/"cleared")
+   plus, when present, the prior comment and recorded_at -- all via el()/
+   createTextNode/textContent, never markup built from data (XSS/INV-05). */
+function reviewedBadge(reviewed) {
+  var badge = el("span", "badge badge-reviewed", "reviewed: " + reviewed.verdict);
+  if (reviewed.comment) {
+    badge.appendChild(document.createTextNode(" \u2014 " + reviewed.comment));
+  }
+  if (reviewed.recorded_at) {
+    badge.appendChild(document.createTextNode(" (" + reviewed.recorded_at + ")"));
+  }
+  return badge;
+}
+
 function buildOpenRow(row) {
   var box = el("div", "open-row");
   var header = el("div", "open-row-header");
@@ -3447,6 +3464,7 @@ function buildOpenRow(row) {
   }
   if (row.stale) { header.appendChild(el("span", "badge badge-stale", "stale")); }
   if (row.judged) { header.appendChild(el("span", "badge badge-judged", "fact judged")); }
+  if (row.reviewed) { header.appendChild(reviewedBadge(row.reviewed)); }
   box.appendChild(header);
   if (row.field || row.value !== undefined) {
     var line = el("div", "open-fact-id", "");
@@ -4036,6 +4054,7 @@ function buildRelationshipRow(row) {
   var header = el("div", "relationship-row-header");
   header.appendChild(el("span", "relationship-pair", row.pair_name || ""));
   header.appendChild(el("span", "relationship-kind", row.kind));
+  if (row.reviewed) { header.appendChild(reviewedBadge(row.reviewed)); }
   box.appendChild(header);
   if (row.kind === "marriage") {
     box.appendChild(relationshipPeopleLine(row, "married to"));
@@ -4070,6 +4089,7 @@ function buildRelationshipField(row, field) {
   if (field.evidence) {
     line.appendChild(document.createTextNode(" — " + field.evidence));
   }
+  if (field.reviewed) { line.appendChild(reviewedBadge(field.reviewed)); }
   box.appendChild(line);
   if (field.fact_id) {
     box.appendChild(el("div", "fact-id", field.fact_id));
@@ -4401,6 +4421,7 @@ function buildTimelineFact(person, fact) {
   line.appendChild(document.createTextNode(
     ": " + (fact.value === undefined || fact.value === null ? "" : fact.value)
   ));
+  if (fact.reviewed) { line.appendChild(reviewedBadge(fact.reviewed)); }
   box.appendChild(line);
   box.appendChild(timelineFactVerdictControl(person, fact));
   return box;
