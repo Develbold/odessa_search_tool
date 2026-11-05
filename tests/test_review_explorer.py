@@ -4236,3 +4236,67 @@ def test_shell_url_routing_reachable_over_live_server(server):
         assert "not allowed" in payload["error"]
     status, _, payload = _raw_delete(port, "/")
     assert status == 405 and "not allowed" in payload["error"]
+
+
+def _fresh_server(tmp_path: Path) -> types.SimpleNamespace:
+    """A throwaway explorer over a fresh export, so a write-path test never
+    pollutes the shared module-scoped fixtures."""
+    index_path = tmp_path / "gruneWoltdamm_review.json"
+    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    export_review(
+        _build_graph(),
+        {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        {URL_UNFETCHED: SNIPPET_TEXT},
+        index_path,
+        docs_dir,
+        subject_given="Wilhelm",
+        subject_surname="Gruneberg",
+        review_graphs_dir=None,
+        linked_ids=None,
+    )
+    httpd = build_server(index_path, 0)
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, name="review-explorer", daemon=True)
+    worker.start()
+    return types.SimpleNamespace(
+        port=port, index_path=index_path, httpd=httpd, worker=worker,
+    )
+
+
+def test_verdict_post_computes_cross_cycle_stable_key(tmp_path: Path) -> None:
+    """POST /api/verdicts persists the fact's cross-cycle stable key
+    computed from the index entry, so a later cycle can match it back."""
+    srv = _fresh_server(tmp_path)
+    try:
+        body = json.dumps({
+            "fact_id": "P1/birth_year", "verdict": "correct",
+            "comment": "confirmed", "person_id": "P1", "fact_kind": "person",
+        }).encode("utf-8")
+        status, _, payload = _raw_post(srv.port, "/api/verdicts", body)
+        assert status == 200
+        assert payload["stable_key"] == "wilhelm gruneberg|birth_year|1891"
+        # The store persists the same key on disk.
+        store = review_verdicts.VerdictStore.for_index(srv.index_path)
+        assert store.load()["P1/birth_year"]["stable_key"] == "wilhelm gruneberg|birth_year|1891"
+    finally:
+        srv.httpd.shutdown()
+        srv.httpd.server_close()
+        srv.worker.join(timeout=5)
+
+
+def test_recall_fact_post_computes_cross_cycle_stable_key(tmp_path: Path) -> None:
+    """POST /api/recalls (fact kind) persists the cross-cycle stable key
+    from the person's display name + field + value."""
+    srv = _fresh_server(tmp_path)
+    try:
+        body = json.dumps({
+            "recall_kind": "fact", "person_id": "P3", "field": "birth_place",
+            "value": "Farnwald", "comment": "named in the family sheet header",
+        }).encode("utf-8")
+        status, _, payload = _raw_post(srv.port, "/api/recalls", body)
+        assert status == 200
+        assert payload["stable_key"] == "jakob brauer|birth_place|farnwald"
+    finally:
+        srv.httpd.shutdown()
+        srv.httpd.server_close()
+        srv.worker.join(timeout=5)

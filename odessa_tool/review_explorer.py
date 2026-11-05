@@ -753,6 +753,8 @@ class ReviewSession:
             resolved: dict[str, dict] = {}
         else:
             resolved = self.verdicts.resolved()
+        reviewed_by = self._reviewed_by_key()
+        fact_map = _index_fact_map(self)
 
         rows: list[dict] = []
         for rel in self.relationships:
@@ -773,6 +775,9 @@ class ReviewSession:
                 "document_url": evidence.get("document_url"),
                 "confidence": rel.get("confidence"),
                 "verdict": resolved.get(fact_id) if fact_id else None,
+                "reviewed": _reviewed_dict(
+                    reviewed_by.get(_fact_stable_key(fact_map.get(fact_id, {})))
+                ) if fact_id else None,
             })
 
         for marriage in self.marriages:
@@ -787,6 +792,9 @@ class ReviewSession:
                     "document": fact.get("document"),
                     "document_url": fact.get("document_url"),
                     "verdict": resolved.get(fact_id) if fact_id else None,
+                    "reviewed": _reviewed_dict(
+                        reviewed_by.get(_fact_stable_key(fact_map.get(fact_id, {})))
+                    ) if fact_id else None,
                 })
             rows.append({
                 "kind": "marriage",
@@ -879,6 +887,37 @@ class ReviewSession:
         except OSError as exc:
             return 500, f"cannot read the graph file {name}: {exc}", b""
 
+    def _reviewed_by_key(self) -> dict[str, dict]:
+        """Map each prior-cycle stable key to its newest prior record.
+
+        Walks ``self.verdicts.load()`` (every record, verdicts and recall
+        reports alike, last-line-wins per fact_id) and keeps, per non-empty
+        ``stable_key``, the record with the highest ``recorded_at``; ties
+        break by ``fact_id`` ascending (the same rule as
+        ``_pick_newest_recall``).  Records that carry no ``stable_key``
+        (pre-change records) never match.  Returns ``{}`` when the sidecar
+        is absent or the session holds no store, so the read path degrades
+        to "not reviewed" silently (INV-03 shape: the gap is visible, never
+        fabricated).
+        """
+        if self.verdicts is None:
+            return {}
+        by_key: dict[str, dict] = {}
+        for fact_id, rec in self.verdicts.load().items():
+            key = rec.get("stable_key")
+            if not key:
+                continue
+            current = by_key.get(key)
+            if current is None:
+                by_key[key] = rec
+                continue
+            cur_date = current.get("recorded_at") or ""
+            cur_id = current.get("fact_id") or ""
+            new_date = rec.get("recorded_at") or ""
+            if new_date > cur_date or (new_date == cur_date and fact_id < cur_id):
+                by_key[key] = rec
+        return by_key
+
     # -- open-facts payload (M013 S01) --------------------------------
 
     def open_facts_payload(self) -> dict:
@@ -929,11 +968,16 @@ class ReviewSession:
             malformed = self.verdicts.malformed_lines()
 
         fact_map = _index_fact_map(self)
+        reviewed_by = self._reviewed_by_key()
         folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
-            self, recalls, fact_map, resolved
+            self, recalls, fact_map, resolved, reviewed_by
         )
-        open_rows = _open_verdict_rows(self, fact_map, resolved, latest, folded_export_ids)
-        standalone_rows = _standalone_recall_rows(self, recalls, folded_recall_ids)
+        open_rows = _open_verdict_rows(
+            self, fact_map, resolved, latest, folded_export_ids, reviewed_by
+        )
+        standalone_rows = _standalone_recall_rows(
+            self, recalls, folded_recall_ids, reviewed_by
+        )
         stale_rows = _stale_verdict_rows(self, resolved, fact_map)
 
         rows = _order_open_facts_rows(open_rows + folded_rows + standalone_rows + stale_rows)
@@ -993,7 +1037,9 @@ class ReviewSession:
             latest = self.verdicts.load()
 
         fact_map = _index_fact_map(self)
-        folded_export_ids, _, _ = _folded_recall_rows(self, recalls, fact_map, resolved)
+        folded_export_ids, _, _ = _folded_recall_rows(
+            self, recalls, fact_map, resolved, {}
+        )
 
         kinds: dict[str, dict[str, int]] = {
             kind: {"correct": 0, "incorrect": 0, "recall": 0,
@@ -1099,6 +1145,8 @@ class ReviewSession:
             resolved: dict[str, dict] = {}
         else:
             resolved = self.verdicts.resolved()
+        reviewed_by = self._reviewed_by_key()
+        fact_map = _index_fact_map(self)
 
         people: list[dict] = []
         for person in self.people:  # index order == id order (discovery order)
@@ -1110,6 +1158,9 @@ class ReviewSession:
                     "field": fact.get("field"),
                     "value": fact.get("value"),
                     "verdict": resolved.get(fid) if fid else None,
+                    "reviewed": _reviewed_dict(
+                        reviewed_by.get(_fact_stable_key(fact_map.get(fid, {})))
+                    ) if fid else None,
                 })
             people.append({
                 "id": person["id"],
@@ -1122,11 +1173,15 @@ class ReviewSession:
 
         relationships: list[dict] = []
         for rel in self.relationships:
+            fid = rel.get("fact_id")
             relationships.append({
                 "type": rel["type"],
                 "person_a": rel["person_a"],
                 "person_b": rel["person_b"],
-                "fact_id": rel.get("fact_id"),
+                "fact_id": fid,
+                "reviewed": _reviewed_dict(
+                    reviewed_by.get(_fact_stable_key(fact_map.get(fid, {})))
+                ) if fid else None,
             })
 
         return {"people": people, "relationships": relationships}
@@ -1135,6 +1190,60 @@ class ReviewSession:
 # ----------------------------------------------------------------------
 # Open-facts payload helpers (M013 S01)
 # ----------------------------------------------------------------------
+
+
+def _fact_stable_key(info: dict) -> str:
+    """The cross-cycle stable key for one ``_index_fact_map`` value.
+
+    Uses ``review_verdicts.stable_fact_key`` so the write path (cycle 1)
+    and the read path (cycle 2) compute the identical key (R082):
+
+    - person:       name = display name, field/value = the person fact;
+    - warning:      name = display name, field ``"warning"``, value = the
+      warning text;
+    - relationship: name = the sorted pair (the same ``_pair_name`` rule),
+      field = the edge type, value = "";
+    - marriage:     name = the sorted pair, field/value = the marriage fact.
+
+    Unknown kinds answer ``""`` -- a key that never matches a stored
+    record -- so a kind the caller does not expect degrades to "not
+    reviewed" instead of fabricating a match (INV-03 shape).
+    """
+    kind = info.get("kind")
+    entry = info.get("entry") or {}
+    if kind == "person":
+        return review_verdicts.stable_fact_key(
+            info.get("person_name"), entry.get("field"), entry.get("value")
+        )
+    if kind == "warning":
+        return review_verdicts.stable_fact_key(
+            info.get("person_name"), "warning", entry.get("text")
+        )
+    if kind == "relationship":
+        pair = ReviewSession._pair_name(
+            info.get("person_name"), info.get("person_b_name")
+        )
+        return review_verdicts.stable_fact_key(pair, entry.get("type"), "")
+    if kind == "marriage":
+        pair = ReviewSession._pair_name(
+            info.get("person_name"), info.get("person_b_name")
+        )
+        return review_verdicts.stable_fact_key(
+            pair, entry.get("field"), entry.get("value")
+        )
+    return ""
+
+
+def _reviewed_dict(rec: dict | None) -> dict | None:
+    """The ``reviewed`` payload field drawn from a matched prior record:
+    ``{verdict, comment, recorded_at}``, or None when there is no match."""
+    if not rec:
+        return None
+    return {
+        "verdict": rec.get("verdict"),
+        "comment": rec.get("comment"),
+        "recorded_at": rec.get("recorded_at"),
+    }
 
 
 def _index_fact_map(session: ReviewSession) -> dict[str, dict]:
@@ -1207,6 +1316,7 @@ def _open_verdict_rows(
     resolved: dict[str, dict],
     latest: dict[str, dict],
     folded_export_ids: set[str],
+    reviewed_by: dict[str, dict],
 ) -> list[dict]:
     """Plain open-verdict rows: one per index fact not in resolved() and
     not represented by a folded recall row."""
@@ -1227,6 +1337,7 @@ def _open_verdict_rows(
             "stale": False,
             "counted": True,
             "judged": False,
+            "reviewed": _reviewed_dict(reviewed_by.get(_fact_stable_key(info))),
         })
         if info["kind"] == "relationship":
             row.setdefault("person_a", info["person_id"])
@@ -1254,6 +1365,7 @@ def _folded_recall_rows(
     recalls: dict[str, dict],
     fact_map: dict[str, dict],
     resolved: dict[str, dict],
+    reviewed_by: dict[str, dict],
 ) -> tuple[set[str], set[str], list[dict]]:
     """Fold live fact-kind recalls onto export facts they name.
 
@@ -1294,6 +1406,13 @@ def _folded_recall_rows(
             "judged": export_fid in resolved,
             "stale": False,
             "counted": True,
+            "reviewed": _reviewed_dict(
+                reviewed_by.get(
+                    review_verdicts.stable_fact_key(
+                        person_name, chosen.get("field"), chosen.get("value")
+                    )
+                )
+            ),
         })
         rows.append(row)
     return folded_export_ids, folded_recall_ids, rows
@@ -1318,6 +1437,7 @@ def _standalone_recall_rows(
     session: ReviewSession,
     recalls: dict[str, dict],
     folded_recall_ids: set[str],
+    reviewed_by: dict[str, dict],
 ) -> list[dict]:
     """Live recall reports that did not fold onto an export fact."""
     rows: list[dict] = []
@@ -1328,6 +1448,14 @@ def _standalone_recall_rows(
         person = session.people_by_id.get(person_id)
         person_name = session._person_name(person) if person else None
         stale = bool(person_id and person_id not in session.people_by_id)
+        # Only a fact-kind recall carries the name/field/value identity the
+        # cross-cycle key needs; a person-kind recall has no field/value, so
+        # its ``reviewed`` is always None (no key is ever written for it).
+        key = ""
+        if rec.get("fact_kind") == "recall_fact":
+            key = review_verdicts.stable_fact_key(
+                person_name, rec.get("field"), rec.get("value")
+            )
         row = dict(rec)
         row.update({
             "kind": rec["fact_kind"],
@@ -1340,6 +1468,7 @@ def _standalone_recall_rows(
             "judged": False,
             "stale": stale,
             "counted": True,
+            "reviewed": _reviewed_dict(reviewed_by.get(key)),
         })
         rows.append(row)
     return rows
@@ -1373,6 +1502,7 @@ def _stale_verdict_rows(
             "stale": True,
             "counted": False,
             "judged": False,
+            "reviewed": _reviewed_dict(rec),
         })
     return rows
 
@@ -1682,10 +1812,15 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             person_id = ""
         if not isinstance(fact_kind, str):
             fact_kind = ""
+        # The cross-cycle stable key is computed from the index entry at
+        # write time (R082): a future cycle cannot reconstruct this cycle's
+        # name/field/value from its shifted ids, so it is persisted now.
+        info = _index_fact_map(self.session).get(fact_id, {})
         try:
             record = self.session.verdicts.record(
                 fact_id=fact_id, verdict=verdict, comment=comment,
                 person_id=person_id, fact_kind=fact_kind,
+                stable_key=_fact_stable_key(info),
             )
         except ValueError as exc:
             self._send_json_error(400, str(exc))
@@ -1815,11 +1950,19 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             )
         if not isinstance(value, str) or not value:
             raise ValueError("value must be a non-empty string")
+        # The cross-cycle stable key uses the person's display name (the
+        # only name/field/value identity a recall record carries), so a
+        # later cycle can fold and match this recall under shifted ids.
+        person = self.session.people_by_id[person_id]
+        stable_key = review_verdicts.stable_fact_key(
+            self.session._person_name(person), field, value
+        )
         return self.session.verdicts.record_recall_fact(
             person_id=person_id,
             field=field,
             value=value,
             comment=comment,
+            stable_key=stable_key,
         )
 
     def _handle_delete_recall(self, recall_id: str) -> None:
