@@ -626,8 +626,8 @@ def test_shell_has_documents_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-documents"' in shell
     assert 'id="documents-pane"' in shell
-    assert ">Documents</button>" in shell
-    assert 'switchTab("documents")' in shell
+    assert 'href="?tab=documents"' in shell
+    assert 'navigateTab("documents", "push")' in shell
     # The pane is toggled with the same .active convention as open facts.
     assert '#documents-pane.active' in shell
 
@@ -779,7 +779,7 @@ def test_documents_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-documents"' in html
     assert 'id="documents-pane"' in html
-    assert 'switchTab("documents")' in html
+    assert 'navigateTab("documents", "push")' in html
     assert 'getJSON("/api/documents")' in html
 
     status, headers, rows = _json(server.base + "/api/documents")
@@ -1027,8 +1027,8 @@ def test_shell_has_relationships_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-relationships"' in shell
     assert 'id="relationships-pane"' in shell
-    assert ">Relationships</button>" in shell
-    assert 'switchTab("relationships")' in shell
+    assert 'href="?tab=relationships"' in shell
+    assert 'navigateTab("relationships", "push")' in shell
     # The pane is toggled with the same .active convention as the others.
     assert '#relationships-pane.active' in shell
 
@@ -1262,7 +1262,7 @@ def test_relationships_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-relationships"' in html
     assert 'id="relationships-pane"' in html
-    assert 'switchTab("relationships")' in html
+    assert 'navigateTab("relationships", "push")' in html
     assert 'getJSON("/api/relationships")' in html
 
     status, headers, rows = _json(server.base + "/api/relationships")
@@ -3149,10 +3149,10 @@ def test_verdict_summary_shell_has_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-summary"' in shell
     assert 'id="summary-pane"' in shell
-    assert ">Verdict summary</button>" in shell
-    assert 'switchTab("summary")' in shell
+    assert 'href="?tab=summary"' in shell
+    assert 'navigateTab("summary", "push")' in shell
     assert '#summary-pane.active' in shell
-    assert 'id="tab-summary"' in shell  # the tab button exists
+    assert 'id="tab-summary"' in shell  # the tab link exists
 
 
 def test_verdict_summary_shell_fetches_and_renders_kind_rows():
@@ -3295,7 +3295,7 @@ def test_verdict_summary_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-summary"' in html
     assert 'id="summary-pane"' in html
-    assert 'switchTab("summary")' in html
+    assert 'navigateTab("summary", "push")' in html
     assert 'getJSON("/api/verdict-summary")' in html
 
     status, headers, payload = _json(server.base + "/api/verdict-summary")
@@ -3591,8 +3591,8 @@ def test_discovery_shell_has_tab_and_pane():
     shell = review_explorer._SHELL_HTML
     assert 'id="tab-discovery"' in shell
     assert 'id="discovery-pane"' in shell
-    assert ">Discovery</button>" in shell
-    assert 'switchTab("discovery")' in shell
+    assert 'href="?tab=discovery"' in shell
+    assert 'navigateTab("discovery", "push")' in shell
     assert '#discovery-pane.active' in shell
 
 
@@ -4060,7 +4060,7 @@ def test_discovery_tab_reachable_over_live_server(server):
     html = body.decode("utf-8")
     assert 'id="tab-discovery"' in html
     assert 'id="discovery-pane"' in html
-    assert 'switchTab("discovery")' in html
+    assert 'navigateTab("discovery", "push")' in html
     assert 'getJSON("/api/timeline")' in html
 
     status, headers, payload = _json(server.base + "/api/timeline")

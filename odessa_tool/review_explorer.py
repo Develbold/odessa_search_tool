@@ -2044,7 +2044,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .family-graph { max-width: 100%; height: auto; display: block; border: 1px solid #c8c0af; margin: 0.4rem 0; }
 /* Open facts tab (M013 S02): workbench pane, person-grouped rows. */
 #tab-bar { flex: 0 0 auto; padding: 0.4rem 1rem 0; background: #f4f1ea; border-bottom: 1px solid #d8d2c4; }
-.tab-btn { font: inherit; font-size: 0.9rem; padding: 0.35rem 0.8rem; border: 1px solid #b9b29f; border-bottom: none; border-radius: 4px 4px 0 0; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
+.tab-btn { display: inline-block; font: inherit; font-size: 0.9rem; padding: 0.35rem 0.8rem; border: 1px solid #b9b29f; border-bottom: none; border-radius: 4px 4px 0 0; background: #e8e4da; color: inherit; text-decoration: none; cursor: pointer; margin-right: 0.3rem; }
 .tab-btn:hover { background: #f0ece0; }
 .tab-btn.active { background: #fff; font-weight: bold; }
 #open-facts-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
@@ -2150,13 +2150,14 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <h1>Odessa review explorer</h1>
 <p id="session-line" class="hint">loading the review session…</p>
 </header>
+<div id="route-note" class="note" hidden></div>
 <div id="tab-bar">
-<button type="button" id="tab-people" class="tab-btn active">People</button>
-<button type="button" id="tab-open" class="tab-btn">Open facts</button>
-<button type="button" id="tab-documents" class="tab-btn">Documents</button>
-<button type="button" id="tab-relationships" class="tab-btn">Relationships</button>
-<button type="button" id="tab-summary" class="tab-btn">Verdict summary</button>
-<button type="button" id="tab-discovery" class="tab-btn">Discovery</button>
+<a href="?tab=people" id="tab-people" class="tab-btn active">People</a>
+<a href="?tab=open" id="tab-open" class="tab-btn">Open facts</a>
+<a href="?tab=documents" id="tab-documents" class="tab-btn">Documents</a>
+<a href="?tab=relationships" id="tab-relationships" class="tab-btn">Relationships</a>
+<a href="?tab=summary" id="tab-summary" class="tab-btn">Verdict summary</a>
+<a href="?tab=discovery" id="tab-discovery" class="tab-btn">Discovery</a>
 </div>
 <div id="layout">
 <nav id="people-pane">
@@ -2213,6 +2214,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 
 var people = [];
 var selectedId = null;
+var currentTabName = "people";
 var searchTimer = null;
 var verdicts = {};
 var recalls = {};
@@ -3081,6 +3083,7 @@ function openRowSummaryKind(row) {
 }
 
 function switchTab(name) {
+  currentTabName = name;
   var peopleBtn = document.getElementById("tab-people");
   var openBtn = document.getElementById("tab-open");
   var documentsBtn = document.getElementById("tab-documents");
@@ -3439,12 +3442,16 @@ function deleteJSON(url, errSpan, onOk) {
   });
 }
 
-document.getElementById("tab-people").addEventListener("click", function () { switchTab("people"); });
-document.getElementById("tab-open").addEventListener("click", function () { switchTab("open"); });
-document.getElementById("tab-documents").addEventListener("click", function () { switchTab("documents"); });
-document.getElementById("tab-relationships").addEventListener("click", function () { switchTab("relationships"); });
-document.getElementById("tab-summary").addEventListener("click", function () { switchTab("summary"); });
-document.getElementById("tab-discovery").addEventListener("click", function () { switchTab("discovery"); });
+/* M022 S03 (R079): the tab anchors are routed.  A left-click is an SPA
+   pushState through navigateTab (preventDefault stops the native href
+   load); a middle-click / open-in-new-tab performs a native load of the
+   minimal ?tab= URL in the anchor's href. */
+document.getElementById("tab-people").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("people", "push"); });
+document.getElementById("tab-open").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("open", "push"); });
+document.getElementById("tab-documents").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("documents", "push"); });
+document.getElementById("tab-relationships").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("relationships", "push"); });
+document.getElementById("tab-summary").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("summary", "push"); });
+document.getElementById("tab-discovery").addEventListener("click", function (ev) { ev.preventDefault(); navigateTab("discovery", "push"); });
 
 /* M016 S01: the filter controls re-render from the cached payload only
    -- toggling a chip or typing in the name box never issues a request.
@@ -3488,6 +3495,112 @@ function personFromLocation() {
   var id = new URLSearchParams(window.location.search).get(PERSON_URL_PARAM);
   return id ? id : null;
 }
+
+/* M022 S03 (R079): URL routing.  The URL is the reviewer's navigation
+   audit trail -- every push/replace point carries a full-state snapshot,
+   every tab/person entry point is a plain <a href> openable in a new tab,
+   and a bad route surfaces a visible note instead of a blank screen.  The
+   param names below are pinned here (the source-pin tests hold them). */
+var TAB_URL_PARAM = "tab";           // active top-level tab
+var OF_QUERY_PARAM = "ofq";          // Open-facts name filter (percent-encoded text)
+var OF_STATE_PARAM = "ofs";          // Open-facts state filter, comma-separated subset
+var OF_KIND_PARAM = "ofk";           // Open-facts kind filter, comma-separated subset
+var DISCOVERY_ZOOM_PARAM = "z";      // Discovery zoom (0.25x-3x, 2 decimals)
+var DISCOVERY_SCROLL_X_PARAM = "sx"; // Discovery horizontal scroll (2 decimals)
+var DISCOVERY_SCROLL_Y_PARAM = "sy"; // Discovery vertical scroll (2 decimals)
+var EXPANDED_PARAM = "ex";           // Discovery expanded node ids, comma-separated
+var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"];
+
+/* The full routing snapshot: tab, selected person, Open-facts filters,
+   Discovery orientation and expanded nodes.  Only non-default values are
+   written, so a fresh tab load carries the minimal ?tab= link while a
+   push/replace point writes the whole state. */
+function serializeState() {
+  var params = new URLSearchParams();
+  if (currentTabName && currentTabName !== "people") {
+    params.set(TAB_URL_PARAM, currentTabName);
+  }
+  if (selectedId) { params.set(PERSON_URL_PARAM, selectedId); }
+  if (openNameQuery) { params.set(OF_QUERY_PARAM, openNameQuery); }
+  var states = OPEN_ROW_STATES.filter(function (s) { return openStateSelection[s]; });
+  if (states.length) { params.set(OF_STATE_PARAM, states.join(",")); }
+  var kinds = OPEN_KIND_FILTERS.filter(function (k) { return openKindSelection[k]; });
+  if (kinds.length) { params.set(OF_KIND_PARAM, kinds.join(",")); }
+  if (discoveryView.zoom !== null) {
+    params.set(DISCOVERY_ZOOM_PARAM, Number(discoveryView.zoom.toFixed(2)));
+    params.set(DISCOVERY_SCROLL_X_PARAM, Number(discoveryView.scrollLeft.toFixed(2)));
+    params.set(DISCOVERY_SCROLL_Y_PARAM, Number(discoveryView.scrollTop.toFixed(2)));
+  }
+  var expanded = Object.keys(timelineExpanded).filter(function (id) { return timelineExpanded[id]; });
+  if (expanded.length) { params.set(EXPANDED_PARAM, expanded.join(",")); }
+  var qs = params.toString();
+  return qs ? "?" + qs : "?";
+}
+
+/* Read window.location.search into a plain state object.  Values are
+   left raw here -- tab/person are canonicalized in applyState, and the
+   filter/discovery params are applied by T03/T04. */
+function parseState() {
+  var q = new URLSearchParams(window.location.search);
+  var state = { tab: null, person: null };
+  state.tab = q.get(TAB_URL_PARAM);
+  var person = q.get(PERSON_URL_PARAM);
+  if (person) { state.person = person; }
+  var ofq = q.get(OF_QUERY_PARAM);
+  if (ofq !== null) { state.ofq = ofq; }
+  var ofs = q.get(OF_STATE_PARAM);
+  if (ofs !== null) { state.ofs = ofs.split(","); }
+  var ofk = q.get(OF_KIND_PARAM);
+  if (ofk !== null) { state.ofk = ofk.split(","); }
+  var z = q.get(DISCOVERY_ZOOM_PARAM);
+  if (z !== null) {
+    state.zoom = Number(z);
+    var sx = q.get(DISCOVERY_SCROLL_X_PARAM);
+    var sy = q.get(DISCOVERY_SCROLL_Y_PARAM);
+    state.scrollLeft = sx === null ? 0 : Number(sx);
+    state.scrollTop = sy === null ? 0 : Number(sy);
+  }
+  var ex = q.get(EXPANDED_PARAM);
+  if (ex !== null) { state.expanded = ex.split(",").filter(function (id) { return id !== ""; }); }
+  return state;
+}
+
+/* Drive the existing helpers from a parsed state: switch to the tab (an
+   unknown name falls back to People) and re-open the person when named.
+   T03/T04 wire the filter and Discovery restoration here. */
+function applyState(state) {
+  var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
+  switchTab(tab);
+  if (state.person) { showPerson(state.person); }
+}
+
+/* Navigate to a tab and record it in the history: switchTab stays the
+   pure-DOM function (all its existing callers are unaffected), while this
+   wrapper writes the full serialized snapshot to the URL via pushState or
+   replaceState. */
+function navigateTab(name, mode) {
+  switchTab(name);
+  if (mode === "replace") {
+    history.replaceState(null, "", serializeState());
+  } else {
+    history.pushState(null, "", serializeState());
+  }
+}
+
+/* A visible note for a bad route (an unknown tab), rendered under the
+   header instead of a blank/error screen. */
+function showRouteNote(message) {
+  var note = document.getElementById("route-note");
+  if (!note) { return; }
+  note.textContent = message;
+  note.hidden = false;
+}
+
+/* Back/forward restores the prior tab (and person once T02 lands) from
+   the URL, so the history is the reviewer's navigation audit trail. */
+window.addEventListener("popstate", function () {
+  applyState(parseState());
+});
 
 /* Documents tab (M017 S01 T02): one URL-alphabetical row per stored
    document from /api/documents, each row expanding in place to the raw
@@ -4336,6 +4449,21 @@ document.getElementById("discovery-canvas").addEventListener("wheel", function (
   var factor = (ev.deltaY < 0) ? discoveryZoom * 1.15 : discoveryZoom / 1.15;
   applyDiscoveryZoom(factor, anchorX, anchorY);
 }, { passive: false });
+
+/* Boot routing (R079): read ?tab= once, validate it against the known
+   set, and restore the tab.  An unknown tab falls back to People with a
+   visible #route-note instead of a blank/error screen.  The existing
+   ?person= boot path (inside the /api/people callback below) is
+   untouched. */
+(function bootTabRoute() {
+  var state = parseState();
+  var tab = state.tab || "people";
+  if (KNOWN_TABS.indexOf(tab) === -1) {
+    showRouteNote("unknown tab \"" + tab + "\" — showing People instead");
+    tab = "people";
+  }
+  switchTab(tab);
+})();
 
 /* Boot: the header from /api/session, the list from /api/people, and the
    persisted verdicts from /api/verdicts -- the three requests the shell
