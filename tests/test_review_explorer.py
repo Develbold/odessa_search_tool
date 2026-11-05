@@ -4095,3 +4095,144 @@ def test_discovery_tab_reachable_over_live_server(server):
     assert headers["Content-Type"] == "application/json; charset=utf-8"
     assert set(payload) == {"people", "relationships"}
     assert payload["people"]
+
+
+# -- Shell URL routing (M022 S03 T05): source-pin + launch smoke ---------
+
+
+def _tab_bar_zone() -> str:
+    """Isolate the #tab-bar region (its anchors and nothing else) so the
+    tabs-as-links assertion never trips over buttons elsewhere in the shell."""
+    shell = review_explorer._SHELL_HTML
+    start = shell.index('id="tab-bar"')
+    end = shell.index('id="layout"', start)
+    return shell[start:end]
+
+
+def test_shell_tab_bar_is_six_anchor_links_not_buttons():
+    """The six top-level tabs are real <a href="?tab=..."> anchors (openable
+    in a new tab), never <button> elements: the tab bar region holds exactly
+    the six tab links and no button."""
+    bar = _tab_bar_zone()
+    for name in ("people", "open", "documents", "relationships", "summary", "discovery"):
+        assert f'href="?tab={name}"' in bar, f"?tab={name} anchor missing"
+        assert f'id="tab-{name}"' in bar
+    # Each is an anchor carrying the tab-btn class (the active class toggling
+    # in switchTab still reads getElementById("tab-people") etc.).
+    assert bar.count("<a href=") == 6
+    assert "<button" not in bar
+    assert 'class="tab-btn' in bar
+
+
+def test_shell_history_and_back_forward_wiring():
+    """The URL routing is wired to the browser history: pushState for tab and
+    person selection, replaceState for the in-place sub-state (filters and
+    discovery orientation), and a popstate listener restores the prior state
+    on back/forward."""
+    shell = review_explorer._SHELL_HTML
+    assert "history.pushState" in shell
+    assert "history.replaceState" in shell
+    assert 'window.addEventListener("popstate"' in shell
+    assert "applyState(parseState())" in shell
+    # navigateTab writes the full snapshot; openPerson pushes a person step.
+    assert "function navigateTab(name, mode)" in shell
+    assert "history.pushState(null, \"\", serializeState())" in shell
+
+
+def test_shell_routing_param_constants_are_pinned():
+    """Every routed param name is a named constant, so the source-pin tests
+    hold them against drift, and the existing PERSON_URL_PARAM is preserved."""
+    shell = review_explorer._SHELL_HTML
+    assert 'var PERSON_URL_PARAM = "person"' in shell
+    assert 'var TAB_URL_PARAM = "tab"' in shell
+    assert 'var OF_QUERY_PARAM = "ofq"' in shell
+    assert 'var OF_STATE_PARAM = "ofs"' in shell
+    assert 'var OF_KIND_PARAM = "ofk"' in shell
+    assert 'var DISCOVERY_ZOOM_PARAM = "z"' in shell
+    assert 'var DISCOVERY_SCROLL_X_PARAM = "sx"' in shell
+    assert 'var DISCOVERY_SCROLL_Y_PARAM = "sy"' in shell
+    assert 'var EXPANDED_PARAM = "ex"' in shell
+    # The known-tab set is the single source of truth the validation reads.
+    assert 'var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"]' in shell
+
+
+def test_shell_bad_tab_route_falls_back_to_people_with_note():
+    """An unknown ?tab= surfaces a visible #route-note instead of a blank or
+    error screen: the boot validates the tab against KNOWN_TABS, falls back to
+    People, and calls showRouteNote -- no thrown error, no silent blank."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="route-note"' in shell
+    assert "function showRouteNote(message)" in shell
+    assert "unknown tab" in shell
+    assert "showing People instead" in shell
+    # The boot fallback: unknown tab -> People, with the visible note.
+    assert "KNOWN_TABS.indexOf(tab) === -1" in shell
+    assert 'tab = "people"' in shell
+    assert "switchTab(tab)" in shell
+
+
+def test_shell_person_links_are_openable_anchors():
+    """Person entry points are <a href="?tab=people&person=<id>"> anchors built
+    by personLink -- openable in a new tab -- and route through openPerson
+    (switch to People + showPerson + pushState) on a left-click."""
+    shell = review_explorer._SHELL_HTML
+    assert 'function personLink(id, label, cls)' in shell
+    assert '"?tab=people&person=" + encodeURIComponent(id)' in shell
+    assert "ev.preventDefault()" in shell
+    assert "openPerson(id)" in shell
+    assert "function openPerson(id)" in shell
+    assert 'switchTab("people");' in shell
+    assert "showPerson(id);" in shell
+
+
+def test_shell_discovery_serialization_rounds_floats_to_two_decimals():
+    """The Discovery orientation (z/sx/sy) serializes with two-decimal rounding
+    so URLs stay tidy; the rounding lives in the serializeState helper."""
+    shell = review_explorer._SHELL_HTML
+    assert "toFixed(2)" in shell
+    assert "Number(discoveryView.zoom.toFixed(2))" in shell
+    assert "Number(discoveryView.scrollLeft.toFixed(2))" in shell
+    assert "Number(discoveryView.scrollTop.toFixed(2))" in shell
+
+
+def test_shell_static_anchor_hrefs_are_minimal_full_state_is_serialized():
+    """New-tab minimalism: the static anchor hrefs carry only the minimal
+    ?tab= / ?tab=people&person= URL (no ofq/z/ex), while the full-state
+    snapshot is what serializeState writes through pushState/replaceState."""
+    shell = review_explorer._SHELL_HTML
+    bar = _tab_bar_zone()
+    # The tab links carry only ?tab=<name> -- no sub-state params leak in.
+    for param in ("ofq=", "ofs=", "ofk=", "z=", "sx=", "sy=", "ex="):
+        assert param not in bar, f"tab-bar href must not carry {param}"
+    # The person link carries only ?tab=people&person= (the id is the suffix).
+    person_zone = shell[shell.index("function personLink"):shell.index("function evidenceCell")]
+    assert 'setAttribute("href", "?tab=people&person="' in person_zone
+    # The full snapshot is what the router writes, not the anchor href.
+    assert "params.set(TAB_URL_PARAM, currentTabName)" in shell
+    assert "params.set(PERSON_URL_PARAM, selectedId)" in shell
+    assert "params.set(OF_QUERY_PARAM, openNameQuery)" in shell
+    assert "params.set(DISCOVERY_ZOOM_PARAM" in shell
+    assert "params.set(EXPANDED_PARAM, expanded.join(\",\"))" in shell
+
+
+def test_shell_url_routing_reachable_over_live_server(server):
+    """Launch smoke: GET / serves the routed shell (the six tab anchors and the
+    routing params are present in the served bytes), and the root route stays
+    read-only -- every write verb answers 405, so navigation never writes."""
+    status, headers, body = _get(server.base + "/")
+    assert status == 200
+    html = body.decode("utf-8")
+    for name in ("people", "open", "documents", "relationships", "summary", "discovery"):
+        assert f'href="?tab={name}"' in html
+    assert 'id="route-note"' in html
+    assert "history.pushState" in html
+    assert "history.replaceState" in html
+    assert 'window.addEventListener("popstate"' in html
+
+    port = server.port
+    for verb, body_ in (("POST", b"{}"), ("PUT", b""), ("PATCH", b"")):
+        status, _, payload = _raw_request(port, verb, "/", body=body_)
+        assert status == 405, f"{verb} /"
+        assert "not allowed" in payload["error"]
+    status, _, payload = _raw_delete(port, "/")
+    assert status == 405 and "not allowed" in payload["error"]
