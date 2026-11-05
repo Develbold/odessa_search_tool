@@ -1,0 +1,89 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "tool": "browser_navigate",
+      "status": "success",
+      "durationMs": 872,
+      "beforeUrl": "about:blank",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#1 | browser_navigate | success | 872ms | url=\"http://127.0.0.1:37873/\" | URL changed to http://127.0.0.1:37873/; title changed to Odessa review explorer; landmarks 0→5; buttons 0→15 | Warnings: JS: Failed to load resource: the server responded with a status of 404 (Not Found)\nUse browser_get_console_logs/browser_get_network_logs for full diagnostics."
+    },
+    {
+      "id": 2,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 166,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#2 | browser_click | success | 166ms | selector=\"#tab-discovery\" | SOFT-FAIL (no observable state change) | focus changed; buttons 15→57; links 0→7; inputs 2→18"
+    },
+    {
+      "id": 3,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 149,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#3 | browser_click | success | 149ms | selector=\".timeline-node-name\" | SOFT-FAIL (no observable state change) | focus changed; buttons 57→83; inputs 18→34; headings changed"
+    },
+    {
+      "id": 4,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 213,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#4 | browser_click | success | 213ms | selector=\"#tab-discovery\" | SOFT-FAIL (no observable state change) | focus changed; visible text changed"
+    },
+    {
+      "id": 5,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 131,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#5 | browser_click | success | 131ms | selector=\".timeline-aggregate[data-person-id=\\\"P1\\\"]\" | SOFT-FAIL (no observable state change) | focus changed; visible text changed"
+    },
+    {
+      "id": 6,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 119,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#6 | browser_click | success | 119ms | selector=\".timeline-family-row button.person-link\" | SOFT-FAIL (no observable state change) | buttons 83→62; inputs 34→26; headings changed; visible text changed"
+    },
+    {
+      "id": 7,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 204,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#7 | browser_click | success | 204ms | selector=\"#tab-discovery\" | SOFT-FAIL (no observable state change) | focus changed; visible text changed"
+    },
+    {
+      "id": 8,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 145,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#8 | browser_click | success | 145ms | selector=\".timeline-node .timeline-family > .timeline-family-bucket...\" | SOFT-FAIL (no observable state change) | focus changed; buttons 62→63; visible text changed"
+    },
+    {
+      "id": 9,
+      "tool": "browser_click",
+      "status": "success",
+      "durationMs": 122,
+      "beforeUrl": "http://127.0.0.1:37873/",
+      "afterUrl": "http://127.0.0.1:37873/",
+      "line": "#9 | browser_click | success | 122ms | selector=\".timeline-aggregate[data-person-id=\\\"P7\\\"]\" | SOFT-FAIL (no observable state change) | visible text changed"
+    }
+  ],
+  "retained": 9,
+  "totalRecorded": 9,
+  "bounded": false,
+  "summary": "Timeline: 9 browser actions recorded."
+}

@@ -1,0 +1,85 @@
+- banner:
+  - heading "Odessa review explorer" [level=1]
+  - paragraph:
+    - strong: "review session: Wilhelm Gruneberg"
+    - text: "— 7 people, 5 relationships, 1 marriages; documents: 0 stored, 0 snippet, 0 cited without text, 0 truncated"
+- button "People"
+- button "Open facts"
+- button "Documents"
+- button "Relationships"
+- button "Verdict summary"
+- button "Discovery"
+- strong: discovery timeline
+- text: — the whole corpus in the search's discovery order; edges join related people, each node carries its depth and its facts' verdicts, and clicking a node expands its facts inline7 people
+- button "zoom in"
+- button "zoom out"
+- text: ▾
+- link "Wilhelm Gruneberg":
+  - /url: "#"
+- text: depth 0 2 correct · 0 incorrect · 7 open
+- strong: birth_year
+- text: ": 1891"
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- strong: birth_place
+- text: ": Sarata"
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- text: parents
+- button "Karl Gruneberg"
+- text: correct
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- button "clear"
+- text: children
+- button "Jakob Brauer"
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- text: spouses
+- button "Anna Gruneberg"
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- strong: marriage_year
+- text: = 1920 — married 1920 correct
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- button "clear"
+- strong: marriage_place
+- text: = Sarata — at Sarata
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- button "Maria Weber"
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- text: no recorded marriage facts siblings
+- button "(unnamed) P5"
+- textbox "comment"
+- button "correct"
+- button "incorrect"
+- text: ▸
+- link "Anna Gruneberg":
+  - /url: "#"
+- text: depth 0 1 correct · 0 incorrect · 2 open ▸
+- link "Jakob Brauer":
+  - /url: "#"
+- text: depth 1 0 correct · 0 incorrect · 1 open ▸
+- link "Karl Gruneberg":
+  - /url: "#"
+- text: depth 1 1 correct · 0 incorrect · 0 open ▸
+- link "P5":
+  - /url: "#"
+- text: depth 2 0 correct · 0 incorrect · 1 open ▸
+- link "Maria Weber":
+  - /url: "#"
+- text: depth 2 0 correct · 0 incorrect · 1 open ▾
+- link "Elisabeth Brauer":
+  - /url: "#"
+- text: depth 3 0 correct · 0 incorrect · 0 open no family discovered
