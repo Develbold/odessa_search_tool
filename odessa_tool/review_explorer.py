@@ -3870,11 +3870,59 @@ var timelineExpanded = {};
 var discoveryZoom = 1;
 var TIMELINE_NODE_WIDTH = 180;
 var TIMELINE_NODE_GAP = 48;
-var TIMELINE_ROW_Y = 120;
-var TIMELINE_STAGE_HEIGHT = 720;
+var TIMELINE_TIER_GAP = 140;      // vertical spacing between adjacent generation tiers
+var TIMELINE_UNPLACED_GAP = 80;   // extra separation above the unplaced bottom tier
+var TIMELINE_TIER_TOP = 20;       // top padding before the highest tier
+
+/* The vertical span is derived once per render by timelineStageHeight
+   and shared with timelineGenerationY so a generation maps to a stable
+   y.  Generation 0 (the subject) is the reference: ancestors (positive)
+   sit above it, descendants (negative) below it, and a missing generation
+   (no relationship path back to the subject) falls to a separated bottom
+   tier. */
+var timelineTopGeneration = 0;
+var timelineBottomGeneration = 0;
+var timelineHasUnplaced = false;
 
 function timelineX(index) {
   return index * (TIMELINE_NODE_WIDTH + TIMELINE_NODE_GAP);
+}
+
+function timelineGenerationY(generation) {
+  /* Map a signed generation offset to a y coordinate.  Positive
+     generations are ancestors (above), 0 is the subject (vertical
+     center), negative generations are descendants (below).  A
+     null/undefined generation has no path back to the subject and sits
+     in a separated bottom tier, below every numbered tier. */
+  if (generation === null || generation === undefined) {
+    var numberedRows = timelineTopGeneration - timelineBottomGeneration + 1;
+    return TIMELINE_TIER_TOP + numberedRows * TIMELINE_TIER_GAP + TIMELINE_UNPLACED_GAP;
+  }
+  return TIMELINE_TIER_TOP + (timelineTopGeneration - generation) * TIMELINE_TIER_GAP;
+}
+
+function timelineStageHeight(people) {
+  /* Compute the total stage height from the people's generations: the
+     span of numbered tiers (highest ancestor down to lowest descendant)
+     plus a separated unplaced tier when any person lacks a generation.
+     Records the span on the module-level anchors timelineGenerationY
+     reads, so node tops and the stage height always agree. */
+  var gens = [];
+  var hasUnplaced = false;
+  (people || []).forEach(function (p) {
+    var g = p.generation;
+    if (g === null || g === undefined) { hasUnplaced = true; }
+    else { gens.push(g); }
+  });
+  var topGen = gens.length ? Math.max.apply(null, gens) : 0;
+  var bottomGen = gens.length ? Math.min.apply(null, gens) : 0;
+  timelineTopGeneration = topGen;
+  timelineBottomGeneration = bottomGen;
+  timelineHasUnplaced = hasUnplaced;
+  var rows = topGen - bottomGen + 1;
+  var height = TIMELINE_TIER_TOP + rows * TIMELINE_TIER_GAP;
+  if (hasUnplaced) { height += TIMELINE_UNPLACED_GAP + TIMELINE_TIER_GAP; }
+  return height;
 }
 
 function renderDiscovery() {
@@ -3902,16 +3950,17 @@ function renderTimelineGraph() {
   if (shownEl) { shownEl.textContent = people.length + " people"; }
 
   var stageWidth = Math.max(1, people.length) * (TIMELINE_NODE_WIDTH + TIMELINE_NODE_GAP);
+  var stageHeight = timelineStageHeight(people);
   stageEl.style.width = stageWidth + "px";
-  stageEl.style.height = TIMELINE_STAGE_HEIGHT + "px";
+  stageEl.style.height = stageHeight + "px";
 
   // Edge layer: a canvas sized to the stage and drawn behind the nodes.
   var canvas = document.createElement("canvas");
   canvas.className = "discovery-edges";
   canvas.width = stageWidth;
-  canvas.height = TIMELINE_STAGE_HEIGHT;
+  canvas.height = stageHeight;
   canvas.style.width = stageWidth + "px";
-  canvas.style.height = TIMELINE_STAGE_HEIGHT + "px";
+  canvas.style.height = stageHeight + "px";
   stageEl.appendChild(canvas);
 
   var indexById = {};
@@ -3926,11 +3975,18 @@ function renderTimelineGraph() {
     if (ia === undefined || ib === undefined) { return; }
     var xa = timelineX(ia) + TIMELINE_NODE_WIDTH / 2;
     var xb = timelineX(ib) + TIMELINE_NODE_WIDTH / 2;
-    var ya = TIMELINE_ROW_Y + 20;
-    var yb = TIMELINE_ROW_Y + 20;
+    var ya = timelineGenerationY(people[ia].generation) + 20;
+    var yb = timelineGenerationY(people[ib].generation) + 20;
     ctx.beginPath();
     ctx.moveTo(xa, ya);
-    ctx.quadraticCurveTo((xa + xb) / 2, ya - 60 - Math.abs(xb - xa) * 0.3, xb, yb);
+    if (rel.type === "parent-child") {
+      // A generation change: route vertically between tiers, then across.
+      ctx.lineTo(xa, yb);
+      ctx.lineTo(xb, yb);
+    } else {
+      // Spouse/sibling stay within one generation: a horizontal join.
+      ctx.lineTo(xb, yb);
+    }
     ctx.stroke();
   });
 
@@ -3945,7 +4001,7 @@ function renderTimelineGraph() {
 function buildTimelineNode(person, index) {
   var node = el("div", "timeline-node");
   node.style.left = timelineX(index) + "px";
-  node.style.top = TIMELINE_ROW_Y + "px";
+  node.style.top = timelineGenerationY(person.generation) + "px";
 
   var header = el("div", "timeline-node-header");
   var chevron = el("span", "timeline-chevron");

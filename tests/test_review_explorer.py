@@ -3618,12 +3618,12 @@ def test_discovery_shell_depth_badge_per_node():
 
 def test_discovery_shell_edges_drawn_between_nodes():
     """Relationship edges are drawn on a canvas behind the nodes: the edge
-    layer uses a 2d context and a quadratic curve joining each related
-    pair's two endpoints."""
+    layer uses a 2d context and line segments joining each related pair's
+    two endpoints (routed by relationship type)."""
     shell = review_explorer._SHELL_HTML
     assert "discovery-edges" in shell
     assert 'getContext("2d")' in shell
-    assert "quadraticCurveTo" in shell
+    assert "ctx.moveTo(xa, ya)" in shell
     assert "rel.person_a" in shell
     assert "rel.person_b" in shell
 
@@ -3779,6 +3779,60 @@ def test_discovery_shell_zoomable_canvas():
     assert 'scale("' in shell or "scale(" in shell
     assert 'id="discovery-zoom-in"' in shell
     assert 'id="discovery-zoom-out"' in shell
+
+
+# -- Discovery timeline generation-tiered layout (M022 S02 T01) -----------
+
+
+def test_discovery_shell_has_generation_helpers():
+    """The served shell defines the generation-tiered layout helpers:
+    timelineGenerationY (maps a signed generation to a y), timelineStageHeight
+    (computes the total stage height from the people's generations), and the
+    TIMELINE_TIER_GAP / TIMELINE_UNPLACED_GAP spacing constants."""
+    shell = review_explorer._SHELL_HTML
+    assert "function timelineGenerationY(generation)" in shell
+    assert "function timelineStageHeight(people)" in shell
+    assert "TIMELINE_TIER_GAP" in shell
+    assert "TIMELINE_UNPLACED_GAP" in shell
+
+
+def test_discovery_shell_node_top_derived_from_generation():
+    """Node vertical placement is derived from each person's generation
+    (not a single fixed row), so ancestors, the subject, and descendants
+    land on different tiers."""
+    shell = review_explorer._SHELL_HTML
+    assert "node.style.top = timelineGenerationY(person.generation) + \"px\"" in shell
+    assert "TIMELINE_ROW_Y" not in shell
+
+
+def test_discovery_shell_stage_height_computed_not_fixed():
+    """The stage and its edge canvas are sized from timelineStageHeight,
+    so a taller generation span yields a taller (vertically scrollable)
+    stage instead of a constant 720px box."""
+    shell = review_explorer._SHELL_HTML
+    assert "var stageHeight = timelineStageHeight(people);" in shell
+    assert 'stageEl.style.height = stageHeight + "px"' in shell
+    assert "canvas.height = stageHeight" in shell
+    assert "TIMELINE_STAGE_HEIGHT" not in shell
+
+
+def test_discovery_shell_unplaced_tier_handles_missing_generation():
+    """A person whose generation is null/undefined (no relationship path
+    back to the subject) is routed to a separated bottom tier rather than
+    crashing or colliding with a numbered tier."""
+    shell = review_explorer._SHELL_HTML
+    assert "generation === null || generation === undefined" in shell
+    assert "TIMELINE_UNPLACED_GAP" in shell
+
+
+def test_discovery_shell_edges_route_by_relationship_type():
+    """Edges branch on the relationship type: parent-child edges route
+    vertically between generations while spouse/sibling edges join
+    horizontally within a single tier."""
+    shell = review_explorer._SHELL_HTML
+    assert 'if (rel.type === "parent-child")' in shell
+    assert "timelineGenerationY(people[ia].generation)" in shell
+    assert "timelineGenerationY(people[ib].generation)" in shell
 
 
 # -- Discovery timeline offline battery + shell smoke (M020 S01 T03) -----
