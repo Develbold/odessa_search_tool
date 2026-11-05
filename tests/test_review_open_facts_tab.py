@@ -219,17 +219,15 @@ def test_shell_open_tab_has_no_inner_html_or_external_reference():
 
 
 def test_shell_open_tab_jump_reuses_show_person():
-    """Clicking a person link in the Open facts tab switches back to the People
-    tab and calls the existing showPerson -- no new navigation path."""
+    """Clicking a person link in the Open facts tab jumps back to the person
+    via the routed personLink anchor -- openPerson switches to the People tab
+    and calls the existing showPerson, with no separate navigation path."""
     tab = _tab_zone()
     match = re.search(r"function buildOpenRow\(row\).*?\}", tab, re.DOTALL)
     assert match is not None, "buildOpenRow must exist"
     zone = match.group(0)
-    assert "switchTab(\"people\")" in zone or "switchTab('people')" in zone, (
-        "person link must switch back to the People tab"
-    )
-    assert "showPerson(row.person_id)" in zone, (
-        "person link must call the existing showPerson"
+    assert 'personLink(row.person_id, name, "person-link")' in zone, (
+        "person link must route through the personLink anchor"
     )
 
 

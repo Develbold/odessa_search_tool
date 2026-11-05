@@ -1992,15 +1992,15 @@ label[for=search] { font-size: 0.8rem; color: #6b6353; }
 #search { width: 100%; margin-top: 0.2rem; padding: 0.4rem; font-size: 0.95rem; border: 1px solid #b9b29f; border-radius: 4px; }
 #people-count { margin: 0.4rem 0 0.2rem; }
 #people-list { list-style: none; margin: 0; padding: 0; flex: 1 1 auto; overflow-y: auto; }
-#people-list li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; }
-#people-list li button:hover { background: #ece6d8; }
-#people-list li.selected button { background: #2f3b2f; color: #f4f1ea; }
+#people-list li a { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; color: inherit; text-decoration: none; }
+#people-list li a:hover { background: #ece6d8; }
+#people-list li.selected a { background: #2f3b2f; color: #f4f1ea; }
 /* Linked-GEDCOM badge (S03): marks everyone the linked GEDCOM export Siedkamp
    contain. Its own colors keep it legible on the normal background and on
    the selected button's dark one (-- the selected rule flips to a light
    surface so the badge never vanishes when the person is open). */
 .badge-linked { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; margin-right: 0.3rem; border-radius: 3px; background: #e7eede; color: #1a4a1a; border: 1px solid #9fae91; }
-#people-list li.selected button .badge-linked { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
+#people-list li.selected a .badge-linked { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
 .hint { color: #77705f; font-style: italic; font-size: 0.85rem; }
 .missing { color: #8a3b2e; font-size: 0.85rem; }
 .fact-id { font-family: ui-monospace, monospace; font-size: 0.75rem; color: #6b6353; }
@@ -2010,7 +2010,7 @@ th { background: #ece6d8; }
 td code { font-family: ui-monospace, monospace; font-size: 0.82rem; }
 button.doc-btn { font: inherit; font-size: 0.82rem; cursor: pointer; background: #e7eede; border: 1px solid #9fae91; border-radius: 4px; padding: 0.1rem 0.45rem; }
 button.doc-btn:hover { background: #d5e0c6; }
-button.person-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
+a.person-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
 .note { color: #7a6a3a; font-size: 0.82rem; font-style: italic; }
 h2 { margin: 0.1rem 0 0.2rem; }
 h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
@@ -2573,8 +2573,7 @@ function renderPeople() {
   shown.forEach(function (p) {
     var li = document.createElement("li");
     if (p.id === selectedId) { li.className = "selected"; }
-    var btn = document.createElement("button");
-    btn.type = "button";
+    var link = personLink(p.id, "", null);
     /* The linked-GEDCOM badge (S03): strictly true -- a pre-S03 index
        serves null/missing and a stamped-out person serves false, and
        none of those renders a badge, so the bar shows only the people
@@ -2583,11 +2582,10 @@ function renderPeople() {
       var badge = el("span", "badge-linked", "ged");
       badge.title = "in linked GEDCOM export";
       badge.setAttribute("aria-label", "in linked GEDCOM export");
-      btn.appendChild(badge);
+      link.appendChild(badge);
     }
-    btn.appendChild(document.createTextNode(p.name || p.id));
-    btn.addEventListener("click", function () { showPerson(p.id); });
-    li.appendChild(btn);
+    link.appendChild(document.createTextNode(p.name || p.id));
+    li.appendChild(link);
     list.appendChild(li);
   });
   count.textContent = shown.length + " of " + people.length + " people shown";
@@ -2625,6 +2623,32 @@ function renderPersonError(id, payload) {
   view.appendChild(el("h2", null, id));
   view.appendChild(el("p", "missing",
     payload && payload.error ? payload.error : "the person could not be fetched"));
+}
+
+/* M022 S03 (R079): the routed person entry point.  openPerson switches to
+   the People tab (person detail lives there) and opens the person through
+   the pure showPerson, then writes the serialized snapshot to history so a
+   person selection is a real navigation step back/forward restores.  A bad
+   id still lands on the honest 404 (renderPersonError) with the URL holding
+   the requested id -- no thrown error. */
+function openPerson(id) {
+  switchTab("people");
+  showPerson(id);
+  history.pushState(null, "", serializeState());
+}
+
+/* A person entry point as a plain <a href="?tab=people&person=<id>">
+   anchor: a left-click is a SPA pushState (preventDefault + openPerson),
+   while a middle-click/new-tab performs a native load of the minimal URL
+   the boot restores through ?person= (and ?tab=people). */
+function personLink(id, label, cls) {
+  var a = el("a", cls, label);
+  a.setAttribute("href", "?tab=people&person=" + encodeURIComponent(id));
+  a.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    openPerson(id);
+  });
+  return a;
 }
 
 function evidenceCell(evidenceText, evidenceNote) {
@@ -2783,9 +2807,7 @@ function familySection(bucket, edges, personId) {
   edges.forEach(function (edge) {
     var row = document.createElement("tr");
     var personCell = el("td");
-    personCell.appendChild(actionButton(edge.name || edge.id, function () {
-      showPerson(edge.id);
-    }, "person-link"));
+    personCell.appendChild(personLink(edge.id, edge.name || edge.id, "person-link"));
     if (edge.fact_id) { personCell.appendChild(el("div", "fact-id", edge.fact_id)); }
     row.appendChild(personCell);
     row.appendChild(el("td", null,
@@ -2812,9 +2834,7 @@ function marriagesSection(marriages, personId) {
     var other = marriage.other_spouse || {};
     var line = el("p");
     line.appendChild(el("strong", null, "married to "));
-    line.appendChild(actionButton(other.name || other.id, function () {
-      showPerson(other.id);
-    }, "person-link"));
+    line.appendChild(personLink(other.id, other.name || other.id, "person-link"));
     box.appendChild(line);
     box.appendChild(factsTable(marriage.facts || [], personId || "", "marriage"));
   });
@@ -3273,10 +3293,7 @@ function buildOpenRow(row) {
   var header = el("div", "open-row-header");
   var name = row.person_name || row.person_id || "unanchored";
   if (row.person_id) {
-    header.appendChild(actionButton(name, function () {
-      switchTab("people");
-      showPerson(row.person_id);
-    }, "person-link"));
+    header.appendChild(personLink(row.person_id, name, "person-link"));
   } else {
     header.appendChild(el("span", null, name));
   }
@@ -3693,25 +3710,16 @@ function renderCitedBy(items) {
 
 function citedByItem(item) {
   var li = el("li");
-  li.appendChild(actionButton(item.person_name || item.person_id, function () {
-    switchTab("people");
-    showPerson(item.person_id);
-  }, "person-link"));
+  li.appendChild(personLink(item.person_id, item.person_name || item.person_id, "person-link"));
   if (item.kind === "person") {
     li.appendChild(document.createTextNode(
       " — " + (item.field || "fact") + (item.value !== undefined ? " = " + item.value : "")));
   } else if (item.kind === "relationship") {
     li.appendChild(document.createTextNode(" — " + (item.type || "relationship") + " with "));
-    li.appendChild(actionButton(item.person_b_name || item.person_b_id, function () {
-      switchTab("people");
-      showPerson(item.person_b_id);
-    }, "person-link"));
+    li.appendChild(personLink(item.person_b_id, item.person_b_name || item.person_b_id, "person-link"));
   } else { // marriage
     li.appendChild(document.createTextNode(" — married to "));
-    li.appendChild(actionButton(item.person_b_name || item.person_b_id, function () {
-      switchTab("people");
-      showPerson(item.person_b_id);
-    }, "person-link"));
+    li.appendChild(personLink(item.person_b_id, item.person_b_name || item.person_b_id, "person-link"));
     if (item.field || item.value !== undefined) {
       li.appendChild(document.createTextNode(
         " (" + (item.field || "") + (item.value !== undefined ? " = " + item.value : "") + ")"));
@@ -3814,15 +3822,9 @@ function relationshipVerdictControl(factId, personId, factKind) {
 
 function relationshipPeopleLine(row, connector) {
   var line = el("div", "relationship-people");
-  line.appendChild(actionButton(row.person_a_name || row.person_a, function () {
-    switchTab("people");
-    showPerson(row.person_a);
-  }, "person-link"));
+  line.appendChild(personLink(row.person_a, row.person_a_name || row.person_a, "person-link"));
   line.appendChild(document.createTextNode(" " + connector + " "));
-  line.appendChild(actionButton(row.person_b_name || row.person_b, function () {
-    switchTab("people");
-    showPerson(row.person_b);
-  }, "person-link"));
+  line.appendChild(personLink(row.person_b, row.person_b_name || row.person_b, "person-link"));
   return line;
 }
 
@@ -4136,7 +4138,7 @@ function buildTimelineNode(person, index) {
   var chevron = el("span", "timeline-chevron");
   header.appendChild(chevron);
   var name = el("a", "timeline-node-name", person.name || person.id);
-  name.setAttribute("href", "#");
+  name.setAttribute("href", "?tab=people&person=" + encodeURIComponent(person.id));
   header.appendChild(name);
   var depth = (person.depth_discovered === null || person.depth_discovered === undefined)
     ? "\u2014" : person.depth_discovered;
@@ -4165,8 +4167,7 @@ function buildTimelineNode(person, index) {
   name.addEventListener("click", function (ev) {
     ev.preventDefault();
     ev.stopPropagation();
-    switchTab("people");
-    showPerson(person.id);
+    openPerson(person.id);
   });
 
   // The facts box holds its own verdict controls; clicks there must not
@@ -4258,10 +4259,7 @@ function buildTimelineFamily(person) {
 
 function buildTimelineFamilyRow(person, edge, bucket) {
   var row = el("div", "timeline-family-row");
-  row.appendChild(actionButton(timelineFamilyDisplayName(edge), function () {
-    switchTab("people");
-    showPerson(edge.id);
-  }, "person-link"));
+  row.appendChild(personLink(edge.id, timelineFamilyDisplayName(edge), "person-link"));
   row.appendChild(relationshipVerdictControl(edge.fact_id, person.id, "relationship"));
   if (bucket === "spouses") {
     var marriageFacts = edge.marriage_facts || [];

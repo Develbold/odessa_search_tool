@@ -652,12 +652,13 @@ def test_shell_documents_row_opens_raw_text_and_cited_by():
 
 def test_shell_documents_cited_by_jumps_to_person():
     """Every cited-by entry's people are person-links that jump back to the
-    person via showPerson, switching to the People tab first -- the primary
+    person -- anchors openable in a new tab via personLink, which switches to
+    the People tab and opens the person through openPerson -- the primary
     endpoint and, for relationships/marriages, the secondary endpoint too."""
     shell = review_explorer._SHELL_HTML
-    assert 'switchTab("people")' in shell
-    assert "showPerson(item.person_id)" in shell
-    assert "showPerson(item.person_b_id)" in shell
+    assert '"?tab=people&person="' in shell
+    assert "personLink(item.person_id" in shell
+    assert "personLink(item.person_b_id" in shell
     assert 'item.person_b_name || item.person_b_id' in shell
 
 
@@ -1664,7 +1665,7 @@ def test_shell_badge_css_legible_on_both_backgrounds():
     assert re.search(r"\.badge-linked\s*\{[^}]*background[^}]*\}", style), (
         "the normal-surface badge rule must be in the style block"
     )
-    assert re.search(r"#people-list li\.selected button \.badge-linked\s*\{", style), (
+    assert re.search(r"#people-list li\.selected a \.badge-linked\s*\{", style), (
         "the selected dark-background badge rule must be in the style block"
     )
 
@@ -3645,13 +3646,13 @@ def test_discovery_shell_inline_fact_expansion_and_verdicts():
 
 def test_discovery_shell_node_name_is_link_that_navigates_to_person():
     """The node's name is a distinct link target: clicking it switches to the
-    People tab and opens the person via showPerson, and stopPropagation keeps
-    it from also toggling the chip's inline expansion."""
+    People tab and opens the person via openPerson, and stopPropagation keeps
+    it from also toggling the chip's inline expansion.  The name is a real
+    <a href="?tab=people&person=..."> openable in a new tab."""
     shell = review_explorer._SHELL_HTML
     assert 'el("a", "timeline-node-name"' in shell
-    assert 'name.setAttribute("href", "#")' in shell
-    assert 'switchTab("people")' in shell
-    assert "showPerson(person.id)" in shell
+    assert 'name.setAttribute("href", "?tab=people&person="' in shell
+    assert "openPerson(person.id)" in shell
     assert "ev.stopPropagation()" in shell
 
 
@@ -3694,8 +3695,7 @@ def test_discovery_shell_family_members_are_links_with_relationship_verdicts():
     fact_id (kind "relationship"), reusing the shared verdict machinery."""
     shell = review_explorer._SHELL_HTML
     assert "buildTimelineFamilyRow" in shell
-    assert 'switchTab("people")' in shell
-    assert "showPerson(edge.id)" in shell
+    assert "personLink(edge.id" in shell
     assert 'relationshipVerdictControl(edge.fact_id, person.id, "relationship")' in shell
     assert "fillVerdictCell" in shell
 
