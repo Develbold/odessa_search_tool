@@ -3835,6 +3835,80 @@ def test_discovery_shell_edges_route_by_relationship_type():
     assert "timelineGenerationY(people[ib].generation)" in shell
 
 
+# -- Discovery timeline drag-pan, wheel-zoom, fit-width, sticky view ------
+# (M022 S02 T02)
+
+
+def test_discovery_shell_drag_pan_with_movement_threshold():
+    """The graph pans by mouse drag past a movement threshold: a mousedown
+    records the start, a mousemove beyond DISCOVERY_DRAG_THRESHOLD shifts the
+    canvas scroll, and the drag ends on mouseup/mouseleave."""
+    shell = review_explorer._SHELL_HTML
+    assert "DISCOVERY_DRAG_THRESHOLD" in shell
+    assert 'addEventListener("mousedown"' in shell
+    assert 'addEventListener("mousemove"' in shell
+    assert 'addEventListener("mouseup"' in shell
+    assert 'addEventListener("mouseleave"' in shell
+    assert "canvas.scrollLeft = discoveryDrag.startScrollLeft - dx" in shell
+    assert "canvas.scrollTop = discoveryDrag.startScrollTop - dy" in shell
+
+
+def test_discovery_shell_pointer_anchored_wheel_zoom():
+    """The wheel zooms with the point under the cursor held fixed: a wheel
+    handler registered with passive:false calls preventDefault() and routes
+    through applyDiscoveryZoom with the cursor as the anchor."""
+    shell = review_explorer._SHELL_HTML
+    assert "function applyDiscoveryZoom(factor, anchorX, anchorY)" in shell
+    assert 'addEventListener("wheel"' in shell
+    assert "ev.preventDefault();" in shell
+    assert "passive: false" in shell
+    assert "applyDiscoveryZoom(factor, anchorX, anchorY)" in shell
+
+
+def test_discovery_shell_fit_width_on_first_render():
+    """fitDiscoveryWidth sets the zoom so the stage's full horizontal extent
+    fits the canvas viewport width, and is applied on the first render (when
+    the persisted view has never been fitted)."""
+    shell = review_explorer._SHELL_HTML
+    assert "function fitDiscoveryWidth()" in shell
+    assert "canvas.clientWidth / stageWidth" in shell
+    assert "discoveryView.zoom === null" in shell
+    assert "fitDiscoveryWidth();" in shell
+
+
+def test_discovery_shell_sticky_view_restored_on_rerender():
+    """The pan/zoom survives a tab switch: the view (zoom + scroll) is
+    persisted in discoveryView and re-applied by restoreDiscoveryView after a
+    re-render instead of snapping back to a fresh fit."""
+    shell = review_explorer._SHELL_HTML
+    assert "var discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 }" in shell
+    assert "function restoreDiscoveryView()" in shell
+    assert "restoreDiscoveryView();" in shell
+
+
+def test_discovery_shell_zoom_label_reflects_all_zoom_paths():
+    """The zoom label reflects the current zoom for every path — buttons,
+    wheel, and fit-width — because all three route through setDiscoveryZoom,
+    which writes the label."""
+    shell = review_explorer._SHELL_HTML
+    assert "function setDiscoveryZoom(newZoom)" in shell
+    assert 'getElementById("discovery-zoom-label").textContent' in shell
+    assert 'id="discovery-zoom-label"' in shell
+    assert 'id="discovery-zoom-in"' in shell
+    assert 'id="discovery-zoom-out"' in shell
+
+
+def test_discovery_shell_zoom_is_clamped_and_fit_width_guards_zero():
+    """Boundary handling: the zoom is clamped to 0.25x-3x in setDiscoveryZoom
+    (so wheel/buttons cannot over- or under-zoom), and fitDiscoveryWidth
+    guards against a zero-width (not-yet-laid-out) stage with `|| 1`."""
+    shell = review_explorer._SHELL_HTML
+    assert "DISCOVERY_MIN_ZOOM" in shell
+    assert "DISCOVERY_MAX_ZOOM" in shell
+    assert "Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, newZoom))" in shell
+    assert "stage.offsetWidth || 1" in shell
+
+
 # -- Discovery timeline offline battery + shell smoke (M020 S01 T03) -----
 
 

@@ -3868,6 +3868,14 @@ function openFactKindState(kind, state) {
 var timelineCache = null;
 var timelineExpanded = {};
 var discoveryZoom = 1;
+var DISCOVERY_DRAG_THRESHOLD = 4;  // px of movement before a drag becomes a pan (vs a click)
+var DISCOVERY_MIN_ZOOM = 0.25;     // the zoom floor, matching the button cap
+var DISCOVERY_MAX_ZOOM = 3;        // the zoom ceiling, matching the button cap
+/* The reviewer's view of the graph: zoom plus scroll position, persisted
+   so a tab switch away and back restores the same orientation instead of
+   snapping back to a fresh fit.  zoom === null means "never fitted". */
+var discoveryView = { zoom: null, scrollLeft: 0, scrollTop: 0 };
+var discoveryDrag = null;          // active drag-pan state, or null when idle
 var TIMELINE_NODE_WIDTH = 180;
 var TIMELINE_NODE_GAP = 48;
 var TIMELINE_TIER_GAP = 140;      // vertical spacing between adjacent generation tiers
@@ -3996,6 +4004,14 @@ function renderTimelineGraph() {
   });
 
   renderTimelineAggregates();
+
+  // Fit the width on the first render, or restore the prior pan/zoom on a
+  // re-render (a tab switch), so the reviewer's orientation survives.
+  if (discoveryView.zoom === null) {
+    fitDiscoveryWidth();
+  } else {
+    restoreDiscoveryView();
+  }
 }
 
 function buildTimelineNode(person, index) {
@@ -4206,18 +4222,120 @@ function renderTimelineAggregates() {
    place (a no-op when the timeline is not rendered). */
 onVerdictChange = renderTimelineAggregates;
 
-/* Zoom controls: scale the whole stage (nodes + edges together) so the
-   whole-corpus graph can be read at a glance or inspected in detail. */
+/* Zoom + pan: scale the whole stage (nodes + edges together) so the
+   whole-corpus graph can be read at a glance or inspected in detail.
+   Zoom is bounded 0.25x-3x (the button cap), anchored to the pointer on
+   the wheel and left in place on the buttons, and drag-to-pan moves the
+   canvas scroll position past a small movement threshold so name/chip
+   clicks on a node still fire.  The view (zoom + scroll) is persisted in
+   discoveryView and re-applied on every re-render. */
+
+function setDiscoveryZoom(newZoom) {
+  /* Clamp and apply an absolute zoom, then persist it.  Returns the
+     clamped value.  Shared by the buttons, wheel, and fit-width so the
+     label always reflects the current zoom. */
+  newZoom = Math.max(DISCOVERY_MIN_ZOOM, Math.min(DISCOVERY_MAX_ZOOM, newZoom));
+  discoveryZoom = newZoom;
+  discoveryView.zoom = newZoom;
+  document.getElementById("discovery-stage").style.transform = "scale(" + newZoom + ")";
+  document.getElementById("discovery-zoom-label").textContent = Math.round(newZoom * 100) + "%";
+  return newZoom;
+}
+
+function applyDiscoveryZoom(factor, anchorX, anchorY) {
+  /* Zoom to a new absolute factor, keeping the content point under the
+     anchor fixed: the scroll is rescaled by the zoom ratio so the cursor
+     stays over the same content.  With no anchor (button zoom), the
+     scroll is left in place. */
+  var canvas = document.getElementById("discovery-canvas");
+  var oldZoom = discoveryZoom;
+  var newZoom = setDiscoveryZoom(factor);
+  var ratio = newZoom / oldZoom;
+  if (anchorX !== undefined && anchorY !== undefined) {
+    canvas.scrollLeft = (canvas.scrollLeft + anchorX) * ratio - anchorX;
+    canvas.scrollTop = (canvas.scrollTop + anchorY) * ratio - anchorY;
+  }
+  discoveryView.scrollLeft = canvas.scrollLeft;
+  discoveryView.scrollTop = canvas.scrollTop;
+}
+
+function fitDiscoveryWidth() {
+  /* Set the zoom so the stage's full horizontal extent fits the canvas
+     viewport width (clamped to the zoom bounds), applied on first render. */
+  var canvas = document.getElementById("discovery-canvas");
+  var stage = document.getElementById("discovery-stage");
+  var stageWidth = stage.offsetWidth || 1;
+  applyDiscoveryZoom(canvas.clientWidth / stageWidth, 0, 0);
+}
+
+function restoreDiscoveryView() {
+  /* Re-apply the persisted zoom and scroll after a re-render, so a tab
+     switch away and back lands on the same pan/zoom. */
+  setDiscoveryZoom(discoveryView.zoom);
+  document.getElementById("discovery-canvas").scrollLeft = discoveryView.scrollLeft;
+  document.getElementById("discovery-canvas").scrollTop = discoveryView.scrollTop;
+}
+
 document.getElementById("discovery-zoom-in").addEventListener("click", function () {
-  discoveryZoom = Math.min(3, discoveryZoom + 0.25);
-  document.getElementById("discovery-stage").style.transform = "scale(" + discoveryZoom + ")";
-  document.getElementById("discovery-zoom-label").textContent = Math.round(discoveryZoom * 100) + "%";
+  applyDiscoveryZoom(discoveryZoom + 0.25);
 });
 document.getElementById("discovery-zoom-out").addEventListener("click", function () {
-  discoveryZoom = Math.max(0.25, discoveryZoom - 0.25);
-  document.getElementById("discovery-stage").style.transform = "scale(" + discoveryZoom + ")";
-  document.getElementById("discovery-zoom-label").textContent = Math.round(discoveryZoom * 100) + "%";
+  applyDiscoveryZoom(discoveryZoom - 0.25);
 });
+
+/* Drag-to-pan: a mousedown records the start; a mousemove that travels
+   past DISCOVERY_DRAG_THRESHOLD switches into pan mode and shifts the
+   canvas scroll by the drag delta.  Movement under the threshold leaves
+   the pointer alone, so node name/chip clicks still reach their handlers
+   (S01's click handlers are untouched).  The drag ends on mouseup or
+   mouseleave. */
+document.getElementById("discovery-canvas").addEventListener("mousedown", function (ev) {
+  var canvas = document.getElementById("discovery-canvas");
+  discoveryDrag = {
+    startX: ev.clientX,
+    startY: ev.clientY,
+    startScrollLeft: canvas.scrollLeft,
+    startScrollTop: canvas.scrollTop,
+    panning: false
+  };
+});
+
+document.getElementById("discovery-canvas").addEventListener("mousemove", function (ev) {
+  if (!discoveryDrag) { return; }
+  var canvas = document.getElementById("discovery-canvas");
+  var dx = ev.clientX - discoveryDrag.startX;
+  var dy = ev.clientY - discoveryDrag.startY;
+  if (!discoveryDrag.panning) {
+    if (Math.abs(dx) < DISCOVERY_DRAG_THRESHOLD && Math.abs(dy) < DISCOVERY_DRAG_THRESHOLD) {
+      return;
+    }
+    discoveryDrag.panning = true;
+  }
+  canvas.scrollLeft = discoveryDrag.startScrollLeft - dx;
+  canvas.scrollTop = discoveryDrag.startScrollTop - dy;
+  discoveryView.scrollLeft = canvas.scrollLeft;
+  discoveryView.scrollTop = canvas.scrollTop;
+});
+
+function endDiscoveryDrag() {
+  discoveryDrag = null;
+}
+
+document.getElementById("discovery-canvas").addEventListener("mouseup", endDiscoveryDrag);
+document.getElementById("discovery-canvas").addEventListener("mouseleave", endDiscoveryDrag);
+
+/* Pointer-anchored wheel zoom: scroll up zooms in, down zooms out, with
+   the point under the cursor held fixed.  passive:false lets us cancel
+   the default page scroll so the wheel drives zoom instead. */
+document.getElementById("discovery-canvas").addEventListener("wheel", function (ev) {
+  ev.preventDefault();
+  var canvas = document.getElementById("discovery-canvas");
+  var rect = canvas.getBoundingClientRect();
+  var anchorX = ev.clientX - rect.left;
+  var anchorY = ev.clientY - rect.top;
+  var factor = (ev.deltaY < 0) ? discoveryZoom * 1.15 : discoveryZoom / 1.15;
+  applyDiscoveryZoom(factor, anchorX, anchorY);
+}, { passive: false });
 
 /* Boot: the header from /api/session, the list from /api/people, and the
    persisted verdicts from /api/verdicts -- the three requests the shell
