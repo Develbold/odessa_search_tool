@@ -27,7 +27,7 @@ the site's content.
 To keep that true in practice, the tool:
 
 - enforces a **request budget per run** (`--max-requests`, default 100)
-  and a **minimum delay between requests** (`--delay`, default 2.5s),
+  and a **minimum delay between requests** (`--delay`, default 1s),
 - sends a **descriptive User-Agent** naming the tool and a contact you
   provide (`--contact`, required -- use a real way to reach you, e.g. an
   email address; it is never auto-filled from any account information),
@@ -98,7 +98,7 @@ Key options:
 | `--max-generations` | How many generations *above* the starting person to search (default 5). An ancestor further up is still recorded when a searched relative's document names them, it is just not searched in its own right. Descendants are deliberately not bounded by this -- following a line forward is limited only by `--max-tree-search-depth` |
 | `--strategy` | Search order: `direct-first` (default) or `bfs`. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins. `bfs` is the plain breadth-first hop order the tool used before. Both orders search exactly the same people and both `--max-tree-search-depth` and `--max-generations` bounds still apply -- the flag changes only who is searched first |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
-| `--delay` | Minimum seconds between requests (default 2.5) |
+| `--delay` | Minimum seconds between requests (default 1) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
 | `--categories` | Only search these search categories, named as the site's search page shows them (default: all 16). Matched case-insensitively against any part of the name, so `--categories bessarabian` picks "Bessarabian Collection"; a name matching nothing, or more than one category, is an error listing the valid names. Each category costs 2 requests per person, so this is the single biggest lever on how expensive a run is |
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |

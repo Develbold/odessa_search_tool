@@ -8,7 +8,7 @@ dependency so the interesting half is testable without either. Only
 The display is driven by log records rather than a timer, which keeps
 the whole thing single-threaded: a redraw happens on the same thread
 that just finished mutating the graph, so it can never read a
-half-updated one. At the default 2.5s delay every request logs, so that
+half-updated one. At the default 1s delay every request logs, so that
 is also frequent enough to look alive.
 """
 

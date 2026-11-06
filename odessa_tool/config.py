@@ -85,7 +85,7 @@ class CrawlConfig:
     max_docs_per_person: int = 10
 
     # Politeness
-    request_delay_seconds: float = 2.5
+    request_delay_seconds: float = 1.0
     contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email
 
     # HTTP response cache -- keyed on (method, url, params/data), stored

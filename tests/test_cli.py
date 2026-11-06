@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from odessa_tool import cli, crawl
+from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import FactSource, SearchHit
 from odessa_tool.normalization import load_variant_table
@@ -26,6 +27,20 @@ def _parse(*extra):
 
 def test_max_docs_per_person_defaults_to_ten():
     assert _parse().max_docs_per_person == 10
+
+
+def test_delay_defaults_to_one_second():
+    # The CLI default, the config default, and the README --delay flag-table
+    # row must agree on 1 second. Drift pin mirroring the documented-default
+    # pin style of tests/test_docs_search_order.py.
+    assert _parse().delay == 1.0
+    assert CrawlConfig(given_name="Otto", surname="Brenner").request_delay_seconds == 1.0
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    delay_row = next(
+        line for line in readme.splitlines() if line.lstrip().startswith("| `--delay`")
+    )
+    assert "(default 1)" in delay_row
 
 
 def test_max_docs_per_person_reaches_the_crawl_config(tmp_path, monkeypatch):

@@ -59,7 +59,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "only who is searched first. Both crawl bounds still apply.",
     )
     parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 2 requests per searched category plus --max-docs-per-person more -- 42 with the defaults, 12 with a single --categories")
-    parser.add_argument("--delay", type=float, default=2.5, help="Minimum seconds between requests (default 2.5)")
+    parser.add_argument("--delay", type=float, default=1.0, help="Minimum seconds between requests (default 1)")
     parser.add_argument(
         "--max-docs-per-person", type=int, default=10,
         help="How many not-yet-fetched documents to open per person (default 10). A document already "
