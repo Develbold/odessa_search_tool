@@ -300,6 +300,7 @@ def write_gedcom(
                 lines.append(f"2 DATE {_format_gedcom_date(fam.marriage_year)}")
             if fam.marriage_place:
                 lines.append(f"2 PLAC {_escape(fam.marriage_place)}")
+            _emit_citations(lines, 2, fam.marriage_provenance, ["marriage_year", "marriage_place"])
         for child_id in fam.child_ids:
             lines.append(f"1 CHIL {indi_xref[child_id]}")
         notes = fam_notes.get(fam.id, [])

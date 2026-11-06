@@ -903,6 +903,50 @@ def test_recorded_marriages_returns_a_copy_of_the_provenance():
     assert prov_again["marriage_place"] == src
 
 
+def test_families_carries_marriage_provenance_onto_family_group():
+    """T01: the marriage provenance recorded via record_marriage is
+    carried onto the derived FamilyGroup (the family-level analogue of
+    Person.fact_provenance), so the GEDCOM MARR path can cite it."""
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+
+    g.add_relationship(Relationship("spouse", father.id, mother.id, 0.8, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", father.id, child.id, 0.9, _evidence("u2")))
+    g.add_relationship(Relationship("parent-child", mother.id, child.id, 0.9, _evidence("u3")))
+
+    year_src = FactSource("https://example.invalid/s1.txt", "husband row: married 1932")
+    place_src = FactSource("https://example.invalid/s2.txt", "wife row: Sterbweideenstal")
+    g.record_marriage(
+        father.id, mother.id, "1932", "Sterbweideenstal",
+        fact_sources={"marriage_year": year_src, "marriage_place": place_src},
+    )
+
+    fam = g.families(min_confidence=0.5)[0]
+    assert (fam.marriage_year, fam.marriage_place) == ("1932", "Sterbweideenstal")
+    assert fam.marriage_provenance["marriage_year"] == year_src
+    assert fam.marriage_provenance["marriage_place"] == place_src
+
+
+def test_families_marriage_provenance_is_a_copy_not_a_live_reference():
+    """Mutating the carried provenance must not corrupt the graph's own
+    _marriage_provenance, and a re-derivation returns the pristine copy."""
+    g = PersonGraph()
+    a = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    b = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", a.id, b.id, 0.8, _evidence("u1")))
+    src = FactSource("https://example.invalid/sheet.txt", "wife row")
+    g.record_marriage(
+        a.id, b.id, "1932", "Sterbweideenstal",
+        fact_sources={"marriage_year": src, "marriage_place": src},
+    )
+    fam = g.families(min_confidence=0.5)[0]
+    fam.marriage_provenance["marriage_year"] = FactSource("https://example.invalid/forged.txt", "forged")
+    ((_, _, _, _, prov),) = g.recorded_marriages()
+    assert prov["marriage_year"] == src
+
+
 # ---------------------------------------------------------------------------
 # Plurality citation policy (T04): day/month or within-threshold year
 # disagreements use majority-citation value instead of first-seen.

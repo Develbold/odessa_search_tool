@@ -11,15 +11,22 @@ from pathlib import Path
 
 from gedcom.parser import Parser
 
+import json
+
 from odessa_tool.gedcom_export import write_gedcom
 from odessa_tool.graph import PersonGraph
-from odessa_tool.models import FactSource
+from odessa_tool.models import Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
+from odessa_tool.review_export import export_review
 
 VARIANTS = load_variant_table()
 
 URL1 = "https://example.invalid/doc1.txt"
 URL2 = "https://example.invalid/doc2.txt"
+
+
+def _evidence(url="https://example.invalid/a.txt"):
+    return Evidence(document_url=url, search_name="", category="", snippet_text="evidence", pattern_name="test_pattern")
 
 
 def _graph_with_birt_provenance(
@@ -48,6 +55,28 @@ def _graph_with_birt_provenance(
     if sex_url is not None:
         attrs["sex"] = "M"
     g.merge_person_attrs(person.id, fact_sources=fact_sources, **attrs)
+    return g
+
+
+def _graph_with_marriage_provenance(
+    marriage_year_url: str = URL1,
+    marriage_year_ev: str = "married 1932 row",
+    marriage_place_url: str = URL1,
+    marriage_place_ev: str = "married 1932 row",
+) -> PersonGraph:
+    g = PersonGraph()
+    husband = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    wife = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    g.merge_person_attrs(husband.id, sex="M")
+    g.merge_person_attrs(wife.id, sex="F")
+    g.add_relationship(Relationship("spouse", husband.id, wife.id, 0.8, _evidence()))
+    g.record_marriage(
+        husband.id, wife.id, "1932", "Sterbweideenstal",
+        fact_sources={
+            "marriage_year": FactSource(document_url=marriage_year_url, evidence_text=marriage_year_ev),
+            "marriage_place": FactSource(document_url=marriage_place_url, evidence_text=marriage_place_ev),
+        },
+    )
     return g
 
 
@@ -252,3 +281,144 @@ def test_all_cited_sour_xrefs_are_defined(tmp_path: Path):
     cited = set(_sour_xrefs_in_text(text))
     defined = _defined_sour_xrefs(text)
     assert cited == defined, f"cited={cited} defined={defined}"
+
+
+# ---------------------------------------------------------------------------
+# MARR citations (T02): the MARR emit path cites FamilyGroup.marriage_provenance
+# with the same SOUR/PAGE/TEXT shape as BIRT/DEAT/SEX.
+# ---------------------------------------------------------------------------
+
+def test_marr_citation_carries_page_and_text(tmp_path: Path):
+    g = _graph_with_marriage_provenance()
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+
+    assert "1 MARR" in text
+    assert "2 DATE 1932" in text
+    assert "2 PLAC Sterbweideenstal" in text
+    assert "2 SOUR @S1@" in text
+    assert f"3 PAGE {URL1}" in text
+    assert "3 DATA" in text
+    assert "4 TEXT married 1932 row" in text
+
+
+def test_marr_same_row_collapses_to_one_citation(tmp_path: Path):
+    g = _graph_with_marriage_provenance(
+        marriage_year_url=URL1, marriage_year_ev="m. row",
+        marriage_place_url=URL1, marriage_place_ev="m. row",
+    )
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+
+    marr_start = text.index("1 MARR")
+    next_top = text.index("\n1 ", marr_start + 1) if "\n1 " in text[marr_start:] else len(text)
+    marr_section = text[marr_start:next_top]
+    assert marr_section.count("2 SOUR") == 1, "same row must collapse to one MARR citation"
+
+
+def test_marr_different_docs_produce_two_citations(tmp_path: Path):
+    g = _graph_with_marriage_provenance(
+        marriage_year_url=URL1, marriage_year_ev="year row",
+        marriage_place_url=URL2, marriage_place_ev="place row",
+    )
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+
+    marr_start = text.index("1 MARR")
+    next_top = text.index("\n1 ", marr_start + 1) if "\n1 " in text[marr_start:] else len(text)
+    marr_section = text[marr_start:next_top]
+    assert marr_section.count("2 SOUR") == 2
+    assert URL1 in marr_section
+    assert URL2 in marr_section
+
+
+def test_marr_no_provenance_emits_no_sour_and_still_exports(tmp_path: Path):
+    g = PersonGraph()
+    husband = g.get_or_create_person("Otto", "Brenner", VARIANTS, 0)
+    wife = g.get_or_create_person("Anna", "Weber", VARIANTS, 1)
+    g.merge_person_attrs(husband.id, sex="M")
+    g.merge_person_attrs(wife.id, sex="F")
+    g.add_relationship(Relationship("spouse", husband.id, wife.id, 0.8, _evidence()))
+    g.record_marriage(husband.id, wife.id, "1932", "Sterbweideenstal")  # no fact_sources
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+
+    assert "1 MARR" in text
+    assert "2 DATE 1932" in text
+    assert "2 PLAC Sterbweideenstal" in text
+    assert "2 SOUR" not in text
+    assert re.search(r"0 @S\d+@ SOUR", text) is None
+
+
+def test_marr_citation_matches_review_export_provenance(tmp_path: Path):
+    """The MARR citation names the same document URL and matched row
+    text that the review export's marriage provenance records (R017)."""
+    url = "https://example.invalid/sheet.txt"
+    snippet = "wife row with the m. remark"
+    g = _graph_with_marriage_provenance(
+        marriage_year_url=url, marriage_year_ev=snippet,
+        marriage_place_url=url, marriage_place_ev=snippet,
+    )
+    # The graph's own record must agree with what the GEDCOM cites.
+    ((_, _, year, place, prov),) = g.recorded_marriages()
+    assert prov["marriage_year"].document_url == url
+    assert prov["marriage_year"].evidence_text == snippet
+
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+    assert "1 MARR" in text
+    assert f"3 PAGE {url}" in text
+    assert f"4 TEXT {snippet}" in text
+
+
+def test_marr_citation_matches_review_export_index(tmp_path: Path):
+    """End-to-end cross-surface check: the MARR SOUR/PAGE/TEXT citation in
+    the GEDCOM names the exact document URL and evidence snippet that the
+    review export's marriages section records for each marriage field
+    (R017/R036), not merely the graph's internal provenance."""
+    year_url = "https://example.invalid/register-marriage.txt"
+    year_ev = "Otto Brenner m. Anna Weber 1932"
+    place_url = "https://example.invalid/family-sheet.txt"
+    place_ev = "married at Sterbweideenstal"
+    g = _graph_with_marriage_provenance(
+        marriage_year_url=year_url, marriage_year_ev=year_ev,
+        marriage_place_url=place_url, marriage_place_ev=place_ev,
+    )
+
+    # The review export's own serialized index for the marriage facts.
+    index_path = tmp_path / "review.json"
+    export_review(
+        g, {}, {},
+        index_path, tmp_path / "review_documents",
+        subject_given="Otto", subject_surname="Brenner",
+        linked_ids=None, review_graphs_dir=None,
+    )
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    assert len(index["marriages"]) == 1
+    marriage = index["marriages"][0]
+    review_by_field = {
+        f["field"]: (f["document_url"], f["evidence_text"])
+        for f in marriage["facts"]
+    }
+
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    text = out.read_text(encoding="utf-8")
+
+    # The MARR block must cite both provenance rows with the review
+    # export's recorded document URL (PAGE) and evidence snippet (TEXT).
+    marr_start = text.index("1 MARR")
+    next_top = text.index("\n1 ", marr_start + 1) if "\n1 " in text[marr_start:] else len(text)
+    marr_section = text[marr_start:next_top]
+    for field, (doc_url, ev_text) in review_by_field.items():
+        assert doc_url in marr_section, f"{field}: review URL {doc_url!r} not cited"
+        assert ev_text in marr_section, f"{field}: review snippet {ev_text!r} not cited"
+    assert f"3 PAGE {year_url}" in marr_section
+    assert f"3 PAGE {place_url}" in marr_section
+    assert f"4 TEXT {year_ev}" in marr_section
+    assert f"4 TEXT {place_ev}" in marr_section

@@ -157,3 +157,11 @@ class FamilyGroup:
     notes: list[str] = field(default_factory=list)
     marriage_year: Optional[str] = None
     marriage_place: Optional[str] = None
+    # Per marriage field (marriage_year, marriage_place): which document
+    # supplied the value that won the merge, and the matched source text
+    # that states it (R016/R031) -- the family-level analogue of
+    # Person.fact_provenance, carried from PersonGraph._marriage_provenance
+    # so the GEDCOM MARR path can emit SOUR/PAGE/TEXT citations.
+    # Populated only for fields whose winning value actually recorded
+    # provenance; a field absent from here is an honest gap.
+    marriage_provenance: dict[str, FactSource] = field(default_factory=dict)

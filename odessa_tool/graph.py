@@ -1428,5 +1428,6 @@ class PersonGraph:
                     group.husb_id = only
             if key in self._marriages:
                 group.marriage_year, group.marriage_place = self._marriages[key]
+                group.marriage_provenance = dict(self._marriage_provenance.get(key, {}))
 
         return list(groups.values())
