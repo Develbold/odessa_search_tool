@@ -2004,6 +2004,10 @@ def extract_relatives(
     register_result = register_candidates(document_text, subject_given, subject_surname, document_url)
     result.person_facts.extend(register_result.person_facts)
     result.parent_child_facts.extend(register_result.parent_child_facts)
+    # MARR (T02): the register's MarriageFacts (a marriage register's
+    # groom/bride pairs) join the family-sheet marriages, so crawl.py's
+    # marriage loop records them through the same sanity/structural gates.
+    result.marriages.extend(register_result.marriages)
     # R083: the register's sibling/spouse RelationCandidates (emitted from
     # shared Father/Mother cells) join the prose/sheet candidates, so
     # crawl.py's relatives loop stores those edges through the same

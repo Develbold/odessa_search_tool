@@ -24,6 +24,7 @@ def clear_memos():
     the suite stays deterministic regardless of run order (D-07)."""
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
+    registers._parse_marr_rows.cache_clear()
     registers._refusal_reason.cache_clear()
     registers._identity_index.cache_clear()
     registers._relationship_index.cache_clear()
@@ -34,6 +35,7 @@ def clear_memos():
     yield
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
+    registers._parse_marr_rows.cache_clear()
     registers._refusal_reason.cache_clear()
     registers._identity_index.cache_clear()
     registers._relationship_index.cache_clear()

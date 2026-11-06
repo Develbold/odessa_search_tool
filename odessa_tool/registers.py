@@ -490,6 +490,394 @@ def _parse_rows(text: str) -> list[_Row]:
     return rows
 
 
+# --- MARR: the marriage register (docs/vital_record_formats.md section 2) ---
+#
+# A marriage register states one event per row: a groom and a bride, each a
+# full "Surname, Given" name, plus a marriage date and place. Unlike REG-FM's
+# father column there is no surname to infer -- both name columns name their
+# person outright -- so this is the cleanest family in the corpus (the
+# survey's own words: of 27,407 rows, 27,385 groom and 27,251 bride fields
+# parse as "Surname, Given"). It yields spouse edges only: no parents, no
+# birth data.
+#
+# Detection follows docs/vital_record_formats.md section 4 step 2, extended
+# one family: a header line whose tokens contain both a Groom and a Bride
+# column is MARR (a Father+Mother header is REG-FM, handled above; the two
+# never overlap because no register names all four roles). The date/year/
+# place columns rejoin into one when-blob exactly as REG-FM's do -- the
+# "Date" and "Year" columns hold one day+month+year between them and must
+# be re-parsed as one date, the same reason ``_parse_rows`` joins its
+# when-blob rather than reading each column positionally.
+
+
+def _find_marr_header(text: str) -> tuple[int, str] | tuple[None, None]:
+    """The MARR header line: the first line in the header scan window
+    naming both a Groom and a Bride column. Mirrors ``_find_header`` (which
+    keys on Father+Mother) so the two families are detected independently."""
+    for i, line in enumerate(text.splitlines()[:_HEADER_SCAN_LINES]):
+        low = line.lower()
+        if "groom" in low and "bride" in low:
+            return i, line
+    return None, None
+
+
+def _marr_roles(labels: list[str]) -> dict[str, object] | None:
+    """Map MARR column labels onto groom/bride/date roles. Both name
+    columns state a full "Surname, Given" name, so -- unlike REG-FM's
+    father cell -- nothing is inferred. The date/year/place columns join
+    into one when-blob, exactly as REG-FM's do."""
+    roles: dict[str, object] = {}
+    when: list[int] = []
+    for i, label in enumerate(labels):
+        low = label.lower()
+        if "groom" in low:
+            roles.setdefault("groom", i)
+        elif "bride" in low:
+            roles.setdefault("bride", i)
+        elif any(w in low for w in ("date", "year", "place")):
+            when.append(i)
+    roles["when"] = when
+    if {"groom", "bride"} <= roles.keys():
+        return roles
+    return None
+
+
+# A MARR name cell is "Surname, Given". The groom column is cleanly cut (the
+# Date header token starts with a 2+-space gap), but the bride column is NOT:
+# the header's trailing provenance columns are single-space separated
+# ("Bride Last, First Film/It Pg Reg Remakrs" is ONE header token), so a
+# cut at the bride column's start leaves the film/page/register/remarks text
+# glued onto the bride's name. The survey's own finding ("Surname, Given"
+# parses on 99.9% of both name columns) says the given name is a single
+# token -- so the name is the surname up to the first comma plus the single
+# given-name token that follows it, and anything after that (the digit-led
+# film number, page, register, remarks) is provenance, not part of the name.
+# Reading only that much is the conservative choice: a multi-word given name
+# is the 0.1% shape this deliberately does not guess at.
+_MARR_NAME_RE = re.compile(r"^([^,]+),\s*(\S+)")
+
+
+def _marr_name(cell: str) -> str | None:
+    """The full "Given Surname" name from a MARR name cell, or None when
+    the cell does not state a "Surname, Given" name. Stops at the first
+    whitespace after the given name so a bride cell's trailing provenance
+    (film/page/register/remarks) is never folded into the name."""
+    m = _MARR_NAME_RE.match(cell.strip())
+    if not m:
+        return None
+    return f"{m.group(2).strip()} {m.group(1).strip()}"
+
+
+@dataclass(frozen=True)
+class _MarriageRow:
+    """One parsed MARR register line: a marriage between a groom and a
+    bride, each a full "Given Surname" name stated outright, plus the
+    marriage date and place. Frozen (D-08) for the same reason as
+    ``_Row``: the memoized ``_parse_marr_rows`` hands the same row object
+    to every subject who reads this document, so a future write must be a
+    loud ``FrozenInstanceError`` rather than one subject's reading leaking
+    into another's."""
+
+    groom: str
+    bride: str
+    marriage_year: str | None
+    marriage_place: str | None
+    raw: str
+
+
+@lru_cache(maxsize=1024)
+def _parse_marr_rows(text: str) -> list[_MarriageRow]:
+    """Parse a MARR marriage register's rows into (groom, bride, date,
+    place) -- the subject-independent half of marriage-register
+    extraction, the sibling of ``_parse_rows`` computed once per document
+    text instead of once per subject who reads it. A non-MARR document
+    (no Groom+Bride header) returns [] -- a REG-FM register, a family
+    sheet, or prose all reach ``_find_marr_header``'s empty path for free.
+
+    Keyed on the document text itself, not the URL, bounded at 1024, for
+    the identical D-01/D-02/D-06 reasons as ``_parse_rows``. Column
+    geometry is derived once with the same hybrid (header token offsets
+    snapped to data gutters) as the REG-FM parse; a document whose columns
+    cannot be established with confidence is refused rather than parsed
+    into misaligned couples.
+    """
+    index, header = _find_marr_header(text)
+    if header is None:
+        return []
+    if len(_header_tokens(header)) < 4:
+        return []
+    lines = text.splitlines()[index + 1:]
+    if len(_data_rows(lines)) < _MIN_DATA_ROWS:
+        return []
+    established = _column_cuts(header, lines)
+    if established is None:
+        return []
+    cuts, labels = established
+    roles = _marr_roles(labels)
+    if roles is None:
+        return []
+
+    rows: list[_MarriageRow] = []
+    for raw in _data_rows(lines):
+        fields = _cut(raw, cuts)
+        if max(int(roles["groom"]), int(roles["bride"])) >= len(fields):
+            continue
+        groom = _marr_name(fields[int(roles["groom"])])
+        bride = _marr_name(fields[int(roles["bride"])])
+        if not groom or not bride:
+            continue
+        blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
+        year = _YEAR_RE.search(blob)
+        day_month = _DAY_MONTH_RE.search(blob)
+        date = f"{day_month.group()} {year.group(1)}" if (day_month and year) else (
+            year.group(1) if year else None)
+        place = _YEAR_RE.sub("", blob)
+        place = _DAY_MONTH_RE.sub("", place)
+        place = re.sub(r"\s+", " ", place).strip() or None
+        rows.append(_MarriageRow(
+            groom=groom,
+            bride=bride,
+            marriage_year=date,
+            marriage_place=place,
+            raw=raw.rstrip(),
+        ))
+    return rows
+
+
+# --- REG-P: the register with a single "Parents" column -------------------
+#
+# A REG-P register states one event per row too, but instead of REG-FM's
+# separate Father and Mother columns it packs both parents into ONE
+# free-text "Parents" cell -- in at least eight incompatible encodings
+# (docs/vital_record_formats.md section 2): "Johann Ablass" (two bare
+# words), "Sterbweiderich A./Rosina Sauer" (father / mother-maidenname),
+# "Abel, Christian, Klein, Chris" (comma form), blank, one bare word,
+# three/four-plus bare words, and a rare "h:/w:" prefix that names a
+# spouse, not a parent.
+#
+# Only the two encodings whose father/mother split is unambiguous are
+# parsed (``_parse_reg_p_parents`` below); every other shape yields no
+# parents, so nothing is fabricated (survey section 5d, failing closed).
+# The father is a given name whose surname is implied by the patrilineal
+# family -- the same inference REG-FM's father column makes, and the same
+# conservative single-word rule gates it in the emission step. The mother
+# states her maiden surname outright, so nothing is inferred for her.
+
+
+def _find_reg_p_header(text: str) -> tuple[int, str] | tuple[None, None]:
+    """The REG-P header line: the first line in the header scan window
+    naming a single "Parents" column and no separate Father+Mother pair.
+    Mirrors ``_find_header`` (Father+Mother) and ``_find_marr_header``
+    (Groom+Bride) so the three register families are detected
+    independently; a Father+Mother header is REG-FM and is skipped here,
+    so the two never overlap (no register names all three role sets)."""
+    for i, line in enumerate(text.splitlines()[:_HEADER_SCAN_LINES]):
+        low = line.lower()
+        if "father" in low and "mother" in low:
+            continue  # REG-FM, not REG-P
+        if re.search(r"\bparents?\b", low):
+            return i, line
+    return None, None
+
+
+def _reg_p_roles(labels: list[str]) -> dict[str, object] | None:
+    """Map REG-P column labels onto name/parents/when roles. Unlike REG-FM
+    there is a single "Parents" column rather than separate Father and
+    Mother columns; the date/year/place columns join into one when-blob
+    exactly as the other register families' do. The column-0 name fallback
+    mirrors ``_roles`` so a register whose name label is not "last"/"name"
+    (e.g. "Entry") still yields its name column."""
+    roles: dict[str, object] = {}
+    when: list[int] = []
+    for i, label in enumerate(labels):
+        low = label.lower()
+        if "last" in low or "name" in low:
+            roles.setdefault("name", i)
+        elif re.search(r"\bparents?\b", low):
+            roles.setdefault("parents", i)
+        elif any(w in low for w in ("date", "year", "place", "village")):
+            when.append(i)
+    roles["when"] = when
+    if "name" not in roles and 0 not in (roles.get("parents"),) and 0 not in when:
+        roles["name"] = 0
+    if {"name", "parents"} <= roles.keys():
+        return roles
+    return None
+
+
+def _parse_reg_p_parents(cell: str) -> tuple[str, str]:
+    """Split a REG-P free-text Parents cell into (father, mother),
+    conservatively.
+
+    The single Parents column packs father and mother into one cell with no
+    fixed separator and at least eight incompatible encodings (survey,
+    docs/vital_record_formats.md section 2). Only the two whose split is
+    unambiguous are parsed; every other shape yields ("", "") so no
+    fabricated parent is emitted (failing closed, 5d):
+
+    * Slash form "Sterbweiderich/Eva Meyer": father = the left side (a given
+      name whose surname is implied by the patrilineal family), mother =
+      the right side (given name + stated maiden surname, given/surname
+      ordering). Split on the single "/"; a multi-slash or empty side is
+      refused.
+
+    * Comma form "Abel, Christian, Klein, Chris": four comma-separated
+      fields -- father "Surname, Given", mother "Surname, Given"
+      (surname/given ordering). The mother's maiden surname is stated
+      outright and is recovered ("Chris Klein"); the father is withheld:
+      his surname is stated rather than implied, and it differs from the
+      child's in exactly the remarriage/illegitimacy cases the
+      implied-surname rule exists to avoid guessing at (INV-02, survey
+      section 5a).
+
+    One bare word, two/three/four-plus bare words, and the "h:/w:" spouse
+    prefix are ambiguous or name a spouse rather than a parent, and yield
+    ("", "").
+    """
+    cell = cell.strip()
+    if not cell:
+        return "", ""
+    if "/" in cell:
+        if cell.count("/") != 1:
+            return "", ""
+        father, mother = (p.strip() for p in cell.split("/", 1))
+        if not father or not mother:
+            return "", ""
+        return father, mother
+    parts = [p.strip() for p in cell.split(",")]
+    if len(parts) == 4 and all(parts):
+        # father "Surname, Given" (withheld), mother "Surname, Given".
+        msurname, mgiven = parts[2], parts[3]
+        return "", f"{mgiven} {msurname}"
+    return "", ""
+
+
+@dataclass(frozen=True)
+class _RegPRow:
+    """One parsed REG-P register line: a name, a when-blob (birth for
+    birth-/baptism-kind rows, death for death-kind rows), and the father
+    and mother recovered from the single free-text Parents cell. Frozen
+    (D-08) for the same reason as ``_Row`` and ``_MarriageRow``: the
+    memoized ``_parse_reg_p_rows`` hands the same row object to every
+    subject who reads this document, so a future write must be a loud
+    ``FrozenInstanceError`` rather than one subject's reading leaking into
+    another's.
+
+    ``father`` is the given-name-only cell whose surname is implied by the
+    family ("" when the cell cannot name a father), ``mother`` the full
+    "Given Surname" maiden name ("" when the cell cannot name a mother)."""
+
+    surname: str
+    given: str
+    birth_year: str | None
+    birth_place: str | None
+    father: str
+    mother: str
+    raw: str
+    death_year: str | None = None
+    death_place: str | None = None
+
+    def father_name(self) -> str | None:
+        """The father's full name, or None when the row cannot say it.
+
+        The father cell is a given name only -- the surname is implied by
+        the patrilineal family, exactly as REG-FM's father column. A
+        single word names a father under the child's own surname
+        (inferred); two words ("Sterbweiderich A." -- two given names, or a
+        given name plus an initial) are genuinely ambiguous and emit
+        nothing (INV-02). Unlike REG-FM's ``_Row.father_name`` there is no
+        "second word states the family surname" case here: in the REG-P
+        slash form the father's surname never appears on his own side, so
+        any multi-word father cell is withheld rather than guessed at.
+        """
+        words = self.father.split()
+        if len(words) == 1:
+            return f"{words[0]} {self.surname}"
+        return None
+
+    def mother_name(self) -> str | None:
+        """The mother's full name: her stated maiden surname, already
+        recovered in "Given Surname" order at parse time. Nothing is
+        inferred -- the Parents cell states her surname outright."""
+        return self.mother or None
+
+
+@lru_cache(maxsize=1024)
+def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
+    """Parse a REG-P register's rows into (name, when, father, mother) --
+    the subject-independent half of REG-P extraction, the sibling of
+    ``_parse_rows`` and ``_parse_marr_rows`` computed once per document
+    text instead of once per subject who reads it. A non-REG-P document
+    (no single-Parents header) returns [] -- a REG-FM register, a family
+    sheet, or prose all reach ``_find_reg_p_header``'s empty path for free.
+
+    Keyed on the document text itself, not the URL, bounded at 1024, for
+    the identical D-01/D-02/D-06 reasons as ``_parse_rows``. Column
+    geometry is derived once with the same hybrid (header token offsets
+    snapped to data gutters); the record kind is derived conservatively the
+    same way as REG-FM's (kind from the document's own leading lines,
+    cross-checked against the header) and a REG-P document with more than
+    one Parents header line -- a section compilation -- is refused rather
+    than parsed into rows whose dates ride whichever section was first.
+    """
+    index, header = _find_reg_p_header(text)
+    if header is None:
+        return []
+    if len(_header_tokens(header)) < 4:
+        return []
+    kind, kind_reason = _derive_record_kind(text, index, header)
+    if kind is None:
+        # kind-undecidable / kind-disagrees -- the same refusal REG-FM
+        # applies; the record kind must be established before a row's
+        # when-blob can be routed to birth or death data.
+        return []
+    lines = text.splitlines()[index + 1:]
+    # REG-P multi-section guard, keyed on the format's own "Parents"
+    # column instead of a Father+Mother pair (which _derive_record_kind
+    # keys on and never sees in a REG-P header).
+    if any(re.search(r"\bparents?\b", l.lower()) for l in lines):
+        return []
+    if len(_data_rows(lines)) < _MIN_DATA_ROWS:
+        return []
+    established = _column_cuts(header, lines)
+    if established is None:
+        return []
+    cuts, labels = established
+    roles = _reg_p_roles(labels)
+    if roles is None:
+        return []
+
+    death_rows = kind == _KIND_DEATH
+
+    rows: list[_RegPRow] = []
+    for raw in _data_rows(lines):
+        fields = _cut(raw, cuts)
+        if int(roles["parents"]) >= len(fields):
+            continue
+        name = re.match(r"^([^,]+),\s*(.+)$", fields[int(roles["name"])])
+        if not name:
+            continue
+        blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
+        year = _YEAR_RE.search(blob)
+        day_month = _DAY_MONTH_RE.search(blob)
+        date = f"{day_month.group()} {year.group(1)}" if (day_month and year) else (
+            year.group(1) if year else None)
+        place = _YEAR_RE.sub("", blob)
+        place = _DAY_MONTH_RE.sub("", place)
+        place = re.sub(r"\s+", " ", place).strip() or None
+        father, mother = _parse_reg_p_parents(fields[int(roles["parents"])])
+        rows.append(_RegPRow(
+            surname=name.group(1).strip(), given=name.group(2).strip(),
+            birth_year=None if death_rows else date,
+            birth_place=None if death_rows else place,
+            father=father, mother=mother,
+            raw=raw.rstrip(),
+            death_year=date if death_rows else None,
+            death_place=place if death_rows else None,
+        ))
+    return rows
+
+
 # D053's columnar register class: a document that presents as a columnar
 # vital-register table is a columnar register class even when
 # ``_refusal_reason`` refuses to parse it -- the docs/vital_record_formats.md
@@ -778,12 +1166,108 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     produces, so nothing downstream needs to know where a fact came from.
     """
     from .extraction import (  # circular at module scope
-        FamilySheetResult, ParentChildFact, PersonFact,
+        FamilySheetResult, MarriageFact, ParentChildFact, PersonFact,
         _collapse_record_birth_values, _context_key, _record_context_birth_data,
+        split_full_name,
     )
 
     result = FamilySheetResult()
     if not document_text:
+        return result
+
+    # MARR (marriage register): one marriage per row between a groom and a
+    # bride, each a full "Surname, Given" name stated outright. A MARR
+    # document carries no Father+Mother header, so _parse_rows returns []
+    # for it and the REG-FM path below would refuse it; the two families
+    # never overlap (no register names all four roles). Subject-relative
+    # emission (INV-01): a MarriageFact is emitted only when the subject is
+    # the groom or the bride -- the same rule the family-sheet path applies,
+    # so a whole marriage register is not replayed as one marriage per
+    # visiting subject. Matching goes through the variant table (_identity),
+    # exactly like the REG-FM subject match, so a register that spells a
+    # spouse differently than the family sheets still links the marriage to
+    # the right person. Neither spouse carries birth data (a marriage row
+    # states only the event), so the birth/context fields stay None and
+    # crawl.py resolves each side by name alone.
+    marr_rows = _parse_marr_rows(document_text)
+    if marr_rows:
+        want = _identity(subject_given, subject_surname)
+        for row in marr_rows:
+            groom_given, groom_surname = split_full_name(row.groom)
+            bride_given, bride_surname = split_full_name(row.bride)
+            if want not in (
+                _identity(groom_given, groom_surname),
+                _identity(bride_given, bride_surname),
+            ):
+                continue
+            # R036: the matched row is the evidence for the marriage fact --
+            # carried as the evidence_snippet the marriage's FactSource
+            # cites, exactly as the family-sheet path carries its block
+            # snippet, so the exported marriage provenance resolves to the
+            # row verbatim.
+            result.marriages.append(MarriageFact(
+                spouse_a=row.groom,
+                spouse_b=row.bride,
+                marriage_year=row.marriage_year,
+                marriage_place=row.marriage_place,
+                document_url=document_url,
+                evidence_snippet=row.raw[:400],
+            ))
+        return result
+
+    # REG-P (single "Parents" column): one event per row, father and
+    # mother packed into one free-text cell. A REG-P document carries no
+    # Father+Mother header, so _parse_rows returns [] for it (refused as
+    # no-header below) and the two families never overlap (no register
+    # names all three role sets). Subject-relative emission (INV-01): the
+    # subject is the child named in the name column, and only the
+    # subject's own row emits parent-child facts -- matching goes through
+    # the variant table (_identity), exactly like the REG-FM subject
+    # match. The father's surname is implied by the family and is only
+    # emitted for a single-word father cell (marked with a distinguishing
+    # note); a two-word father cell emits nothing (INV-02). The mother's
+    # maiden surname is stated outright, so nothing is inferred for her.
+    reg_p_rows = _parse_reg_p_rows(document_text)
+    if reg_p_rows:
+        want = _identity(subject_given, subject_surname)
+        for row in reg_p_rows:
+            if _identity(row.given, row.surname) != want:
+                continue
+            full_name = f"{row.given} {row.surname}"
+            # R015: the register row IS the evidence for the vital fields
+            # it states -- birth for birth-/baptism-kind rows, death for
+            # death-kind ones (T03); each supplied field cites the row's
+            # own raw line.
+            subject_evidence = {
+                field_name: row.raw
+                for field_name in ("birth_year", "birth_place", "death_year", "death_place")
+                if getattr(row, field_name)
+            }
+            result.person_facts.append(PersonFact(
+                full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
+                None, None, True,
+                document_url=document_url, evidence=subject_evidence,
+            ))
+            for parent_name, inferred in (
+                (row.father_name(), True), (row.mother_name(), False),
+            ):
+                if not parent_name:
+                    continue
+                # R-snip: the evidence snippet stays a plain substring of
+                # the document text -- the inference marker is display-only
+                # provenance and rides separately (evidence_note), so the
+                # explorer and every snippet consumer can match the row
+                # verbatim against what was stored.
+                evidence = row.raw[:400]
+                evidence_note = (
+                    "(father's surname inferred from the family surname)"
+                    if inferred else ""
+                )
+                result.parent_child_facts.append(ParentChildFact(
+                    parent_name, full_name, document_url, evidence,
+                    child_birth_year=row.birth_year, child_birth_place=row.birth_place,
+                    evidence_note=evidence_note,
+                ))
         return result
 
     rows = _parse_rows(document_text)

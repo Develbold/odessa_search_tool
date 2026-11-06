@@ -8,10 +8,16 @@ the format behind ~78% of the documents the crawl fetches and discards.
 from __future__ import annotations
 
 import dataclasses
+import logging
 
 import pytest
 
+from odessa_tool import crawl
+from odessa_tool.config import CrawlConfig
+from odessa_tool.models import FactSource, SearchHit
 from odessa_tool.registers import _Row, register_candidates
+
+from .conftest import load_fixture
 
 _URL = "https://example.invalid/arc190ba.txt"
 
@@ -380,3 +386,434 @@ def test_a_header_without_a_survey_keyword_does_not_classify():
         "Woltdamm        Jakob          Tarutino    2             something",
     ])
     assert is_columnar_register(doc) is False
+
+
+# ----------------------------------------------------------------------
+# MARR: the marriage register (T01 -- detection and row parsing)
+# ----------------------------------------------------------------------
+
+# Synthetic fixture, same shape as bess/arcis/link/arc193ma.txt: one
+# marriage per row -- groom, bride, date, place -- with both name columns
+# stating each spouse's full name. No real personal data.
+_MARR_DOC = """Alt Arcis Marriage Records, 1930-1942
+
+Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
+
+Weber, Otto           31 May 1940 Alt Arcis  Mueller, Anna   1198694 74 18  Anna from Sarata
+Kessler, Sterbweiderich    7 Oct  1937 Alt Arcis  Braun, Emma     1198694 17 60  Emma from Sterbweideenstal
+Schmidt, Jakob        9 Sep  1937 Alt Arcis  Vogt, Ida       1198694 14 49  widow of someone
+Dornfeld, Konrad      15 Jun 1938 Neu Arcis  Weber, Lydia    1198694 20 55
+Fischer, Georg        21 Apr 1941 Alt Arcis  Klein, Anna     1198694 33 70
+"""
+
+
+def _marr_rows(doc):
+    from odessa_tool.registers import _parse_marr_rows
+
+    return _parse_marr_rows(doc)
+
+
+def test_marr_rows_parse_groom_bride_date_and_place():
+    rows = _marr_rows(_MARR_DOC)
+    assert len(rows) == 5
+    by_groom = {r.groom: r for r in rows}
+    row = by_groom["Otto Weber"]
+    assert row.bride == "Anna Mueller"
+    assert row.marriage_year == "31 May 1940"
+    assert row.marriage_place == "Alt Arcis"
+
+
+def test_marr_every_row_states_both_spouses_and_a_date():
+    rows = _marr_rows(_MARR_DOC)
+    assert all(r.groom and r.bride for r in rows)
+    # A marriage register states no birth data and no parents, so the only
+    # recoverable facts are the two spouses and the marriage date/place.
+    assert all(r.marriage_year for r in rows)
+    assert all(r.marriage_place for r in rows)
+
+
+def test_marr_place_that_abuts_the_bride_column_is_not_merged_into_the_name():
+    # The fixed-width trap MARR shares with REG-FM: a place that fills its
+    # column abuts the bride column with a single space, so a naive 2+-space
+    # split would glue "Alt Arcis" onto the bride's name. The hybrid column
+    # cut must keep them apart.
+    rows = _marr_rows(_MARR_DOC)
+    brides = {r.bride for r in rows}
+    assert "Anna Mueller" in brides
+    assert not any("Alt Arcis" in b for b in brides)
+
+
+def test_a_reg_fm_register_does_not_parse_as_marr():
+    # A Father+Mother header names no Groom/Bride columns, so the MARR
+    # parser returns nothing for it -- the two families never overlap.
+    assert _marr_rows(_DOC) == []
+
+
+def test_prose_does_not_parse_as_marr():
+    assert _marr_rows("Otto Weber married Anna Mueller in 1922.") == []
+
+
+def test_a_marr_row_cannot_be_mutated():
+    # D-08: the memoized _parse_marr_rows hands the same _MarriageRow to
+    # every subject who reads the document, so a future write must fail
+    # loudly rather than leak one subject's reading into another's.
+    from odessa_tool.registers import _MarriageRow
+
+    row = _MarriageRow(
+        groom="Otto Weber", bride="Anna Mueller",
+        marriage_year="31 May 1940", marriage_place="Alt Arcis", raw="x",
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.bride = "Someone Else"
+
+
+# ---------------------------------------------------------------------------
+# MARR MarriageFact emission (T02 -- through the register_facts seam)
+# ---------------------------------------------------------------------------
+
+
+def test_marr_emits_a_marriage_fact_when_the_subject_is_the_groom():
+    r = _facts(_MARR_DOC, "Otto", "Weber")
+    assert len(r.marriages) == 1
+    mf = r.marriages[0]
+    assert mf.spouse_a == "Otto Weber"
+    assert mf.spouse_b == "Anna Mueller"
+    assert mf.marriage_year == "31 May 1940"
+    assert mf.marriage_place == "Alt Arcis"
+
+
+def test_marr_emits_a_marriage_fact_when_the_subject_is_the_bride():
+    r = _facts(_MARR_DOC, "Anna", "Mueller")
+    assert len(r.marriages) == 1
+    mf = r.marriages[0]
+    assert {mf.spouse_a, mf.spouse_b} == {"Otto Weber", "Anna Mueller"}
+    assert mf.marriage_year == "31 May 1940"
+    assert mf.marriage_place == "Alt Arcis"
+
+
+def test_marr_emits_no_marriage_for_a_subject_who_is_neither_spouse():
+    # INV-01: only rows whose groom or bride is the subject are emitted -- a
+    # subject who appears in neither spouse column gets no marriage, so the
+    # whole register is not replayed as one marriage per visiting subject.
+    r = _facts(_MARR_DOC, "Konrad", "Kessler")
+    assert r.marriages == []
+
+
+def test_marr_marriage_fact_carries_the_matched_row_as_evidence():
+    # R036: the MarriageFact cites the matched row's own line, so the
+    # exported marriage provenance resolves to the row verbatim.
+    r = _facts(_MARR_DOC, "Otto", "Weber")
+    mf = r.marriages[0]
+    assert "Weber, Otto" in mf.evidence_snippet
+    assert "Mueller, Anna" in mf.evidence_snippet
+    # The snippet is a verbatim substring of the document text.
+    assert mf.evidence_snippet.strip() in _MARR_DOC
+
+
+def test_marr_subject_matching_goes_through_the_variant_table():
+    # A marriage register spells the bride "Magdalene" while the family
+    # sheets that named her as the crawl subject spell her "Magdalena".
+    # Matching must go through the variant table, exactly as the REG-FM
+    # subject match does.
+    doc = "\n".join([
+        "Alt Arcis Marriage Records",
+        "",
+        "Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg",
+        "Weber, Otto           31 May 1940 Alt Arcis  Steinmark, Magdalene 1198694 74 18",
+        "Kessler, Sterbweiderich    7 Oct  1937 Alt Arcis  Braun, Emma         1198694 17 60",
+        "Schmidt, Jakob        9 Sep  1937 Alt Arcis  Vogt, Ida           1198694 14 49",
+        "Dornfeld, Konrad      15 Jun 1938 Neu Arcis  Weber, Lydia        1198694 20 55",
+        "Fischer, Georg        21 Apr 1941 Alt Arcis  Klein, Anna         1198694 33 70",
+    ])
+    r = _facts(doc, "Magdalena", "Steinmark")
+    assert len(r.marriages) == 1
+    assert r.marriages[0].spouse_b == "Magdalene Steinmark"
+
+
+# ---------------------------------------------------------------------------
+# REG-P: the register with a single "Parents" column (T01 -- detection and
+# Parents-cell parsing)
+# ---------------------------------------------------------------------------
+
+# Synthetic fixture, same shape as stpete/gluc/link/gluc188b.txt: one row
+# per person -- name, date, place, and a single free-text "Parents" cell.
+# The parents cells below exercise the encodings the survey documents
+# (docs/vital_record_formats.md section 2, REG-P). No real personal data.
+_REG_P_DOC = """Neudorf Birth Records, 1880-1890
+
+Last, First                   Date   Year Place         Parents                   Film/It   Pge
+Weber, Christina              18 Oct 1883 Neudorf       Johann Georg              2766533/1 14
+Kessler, Karolina             30 Nov 1881 Neudorf       Sterbweiderich/Karolina Klein  2766533/1 14
+Fischer, Johann               16 Apr 1885 Klein Neudorf Otto/Eva Sauer            2766533/1 14
+Dornfeld, Heinrich            8 May  1878 Woltdammdorf      Sterbweiderich A./Rosina Sauer 2766533/1 14
+Braun, Lydia                  20 Oct 1883 Neudorf       Klein, Otto, Sauer, Anna  2766533/1 14
+Vogt, Georg                   15 Jun 1881 Neudorf                                 2766533/1 14
+"""
+
+
+def _reg_p_rows(doc):
+    from odessa_tool.registers import _parse_reg_p_rows
+
+    return _parse_reg_p_rows(doc)
+
+
+def test_reg_p_header_is_detected_as_the_single_parents_column():
+    rows = _reg_p_rows(_REG_P_DOC)
+    assert len(rows) == 6
+
+
+def test_reg_p_name_date_and_place_parse():
+    rows = _reg_p_rows(_REG_P_DOC)
+    by_surname = {r.surname: r for r in rows}
+    row = by_surname["Fischer"]
+    assert row.given == "Johann"
+    assert row.birth_year == "16 Apr 1885"
+    assert row.birth_place == "Klein Neudorf"
+
+
+def test_reg_p_slash_form_splits_father_from_mother():
+    rows = _reg_p_rows(_REG_P_DOC)
+    row = {r.surname: r for r in rows}["Fischer"]
+    # "Otto/Eva Sauer": father is a given name (surname implied), mother
+    # states her given name and maiden surname.
+    assert row.father == "Otto"
+    assert row.mother == "Eva Sauer"
+
+
+def test_reg_p_slash_form_mother_keeps_given_surname_order():
+    rows = _reg_p_rows(_REG_P_DOC)
+    row = {r.surname: r for r in rows}["Kessler"]
+    # "Sterbweiderich/Karolina Klein": the mother side is given/surname order.
+    assert row.father == "Sterbweiderich"
+    assert row.mother == "Karolina Klein"
+
+
+def test_reg_p_two_bare_words_are_ambiguous_and_yield_no_parents():
+    rows = _reg_p_rows(_REG_P_DOC)
+    row = {r.surname: r for r in rows}["Weber"]
+    # "Johann Georg" could be father given+surname or father+mother; without
+    # a separator it cannot be split honestly, so no parents are recovered.
+    assert row.father == ""
+    assert row.mother == ""
+
+
+def test_reg_p_comma_form_recovers_mother_and_withholds_father():
+    rows = _reg_p_rows(_REG_P_DOC)
+    row = {r.surname: r for r in rows}["Braun"]
+    # "Klein, Otto, Sauer, Anna": the mother's maiden surname is stated
+    # outright (recovered as "Anna Sauer"); the father's stated surname may
+    # differ from the child's, so it is withheld rather than guessed at.
+    assert row.father == ""
+    assert row.mother == "Anna Sauer"
+
+
+def test_reg_p_blank_parents_cell_yields_no_parents():
+    rows = _reg_p_rows(_REG_P_DOC)
+    row = {r.surname: r for r in rows}["Vogt"]
+    assert row.father == ""
+    assert row.mother == ""
+
+
+def test_reg_p_parents_cell_negative_shapes_yield_nothing():
+    # Multi-slash, empty sides, a wrong comma arity, and the h:/w: spouse
+    # prefix are ambiguous or name a spouse rather than a parent, and must
+    # yield no parents (failing closed).
+    from odessa_tool.registers import _parse_reg_p_parents
+
+    for cell in (
+        "Sterbweiderich/Georg/Eva",  # multi-slash
+        "/Eva Sauer",            # empty father side
+        "Sterbweiderich/",            # empty mother side
+        "h: Georg",              # spouse prefix, not a parent
+        "Klein, Otto, Sauer",     # three comma fields, not four
+        "Klein, Otto, Sauer, Anna, more",  # five comma fields
+    ):
+        assert _parse_reg_p_parents(cell) == ("", ""), cell
+
+
+def test_a_reg_fm_register_does_not_parse_as_reg_p():
+    # A Father+Mother header names no single Parents column, so the REG-P
+    # parser returns nothing for it -- the two families never overlap.
+    assert _reg_p_rows(_DOC) == []
+
+
+def test_prose_does_not_parse_as_reg_p():
+    assert _reg_p_rows("Otto Weber was born in 1900.") == []
+
+
+def test_a_reg_p_row_cannot_be_mutated():
+    # D-08: the memoized _parse_reg_p_rows hands the same _RegPRow to every
+    # subject who reads the document, so a future write must fail loudly
+    # rather than leak one subject's reading into another's.
+    from odessa_tool.registers import _RegPRow
+
+    row = _RegPRow(
+        surname="Fischer", given="Johann", birth_year="16 Apr 1885",
+        birth_place="Klein Neudorf", father="Sterbweiderich", mother="Eva Sauer",
+        raw="x",
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        row.father = "Someone Else"
+
+
+# REG-P emission (T02): parent-child facts with the implied-surname rule
+# ---------------------------------------------------------------------------
+
+
+def _reg_p_facts(given, surname):
+    return register_candidates(_REG_P_DOC, given, surname, _URL)
+
+
+def test_reg_p_single_word_father_emits_an_implied_surname_edge():
+    # "Otto/Eva Sauer": the father is a single given name, so his surname
+    # is implied by the family and the edge carries a distinguishing note.
+    r = _reg_p_facts("Johann", "Fischer")
+    pcfs = [p for p in r.parent_child_facts if p.child_name == "Johann Fischer"]
+    fathers = [p for p in pcfs if p.parent_name == "Otto Fischer"]
+    assert fathers, "a single-word father emits an edge with the child's surname"
+    edge = fathers[0]
+    assert "\n" not in edge.evidence_snippet
+    assert "(father's surname inferred" not in edge.evidence_snippet
+    assert edge.evidence_note == "(father's surname inferred from the family surname)"
+
+
+def test_reg_p_two_word_father_emits_nothing():
+    # "Sterbweiderich A./Rosina Sauer": the father cell is two words (a given
+    # name plus an initial) -- ambiguous, so no father edge (INV-02); the
+    # mother is still emitted.
+    r = _reg_p_facts("Heinrich", "Dornfeld")
+    fathers = [p.parent_name for p in r.parent_child_facts if p.child_name == "Heinrich Dornfeld"]
+    assert not any(n.startswith("Sterbweiderich") for n in fathers)
+    assert "Rosina Sauer" in fathers
+
+
+def test_reg_p_mother_uses_stated_maiden_surname_without_inference():
+    # The mother states her maiden surname outright, so nothing is inferred
+    # and no inference note rides the edge.
+    r = _reg_p_facts("Johann", "Fischer")
+    mothers = [
+        p for p in r.parent_child_facts
+        if p.child_name == "Johann Fischer" and p.parent_name == "Eva Sauer"
+    ]
+    assert mothers
+    assert mothers[0].evidence_note == ""
+
+
+def test_reg_p_comma_form_emits_the_mother_only():
+    # "Klein, Otto, Sauer, Anna": the comma form states the father's
+    # surname (which may differ from the child's), so he is withheld and
+    # only the mother's stated maiden surname is emitted.
+    r = _reg_p_facts("Lydia", "Braun")
+    parents = {p.parent_name for p in r.parent_child_facts if p.child_name == "Lydia Braun"}
+    assert parents == {"Anna Sauer"}
+
+
+def test_reg_p_only_the_subject_row_emits_facts():
+    # INV-01: a whole register is not replayed as facts per visiting
+    # subject -- only the subject's own row emits parent-child facts.
+    r = _reg_p_facts("Johann", "Fischer")
+    child_names = {p.child_name for p in r.parent_child_facts}
+    assert child_names == {"Johann Fischer"}
+
+
+def test_reg_p_emits_the_child_person_fact_with_birth_data():
+    r = _reg_p_facts("Johann", "Fischer")
+    child = next(f for f in r.person_facts if f.raw_name == "Johann Fischer")
+    assert child.birth_year == "16 Apr 1885"
+    assert child.birth_place == "Klein Neudorf"
+
+
+def test_reg_p_two_bare_words_yield_no_parent_edges():
+    # "Johann Georg" cannot be split honestly, so the child is still
+    # recorded (INV-03) but no parent edge is fabricated.
+    r = _reg_p_facts("Christina", "Weber")
+    assert any(f.raw_name == "Christina Weber" for f in r.person_facts)
+    assert not any(p.child_name == "Christina Weber" for p in r.parent_child_facts)
+
+
+# ---------------------------------------------------------------------------
+# S03 T01: offline re-export proof -- MARR and REG-P facts emit through the
+# real crawl/orchestrator with per-fact provenance (document URL + matched
+# row). The transport is stubbed (offline, structurally no live request),
+# matching the cache-only re-export's zero-live-request guarantee, and the
+# fixtures are the same invented names the seam-level tests above use
+# (INV-05: no real personal data).
+# ---------------------------------------------------------------------------
+
+_MARR_URL = "https://example.invalid/marr_register.txt"
+_REG_P_URL = "https://example.invalid/reg_p_register.txt"
+
+
+def _run_crawl(monkeypatch, given, surname, documents):
+    """Drive the real orchestrator over stubbed transport (offline)."""
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(
+        session, form_config, g, s, logger, village_filter, max_hits, state=None
+    ):
+        if (g, s) == (given, surname):
+            return [SearchHit(document_url=url, snippet=text) for url, text in documents.items()]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return documents.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name=given,
+        surname=surname,
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    return crawl.run_crawl(config, logging.getLogger("test_registers_offline"))
+
+
+def test_marr_marriage_emits_with_row_provenance_through_the_orchestrator(monkeypatch):
+    doc = load_fixture("document_marr_register.txt")
+    graph = _run_crawl(monkeypatch, "Otto", "Weber", {_MARR_URL: doc})
+
+    recorded = graph.recorded_marriages()
+    assert len(recorded) == 1
+    a_id, b_id, year, place, prov = recorded[0]
+    assert (year, place) == ("31 May 1940", "Alt Arcis")
+    names = {graph.get_person(pid).display_name() for pid in (a_id, b_id)}
+    assert names == {"Otto Weber", "Anna Mueller"}
+    # R036/R031: both marriage fields cite the MARR document and the matched
+    # register row verbatim -- the same row that states the event.
+    row = next(l for l in doc.splitlines() if l.startswith("Weber, Otto"))
+    assert prov["marriage_year"] == FactSource(_MARR_URL, row.rstrip())
+    assert prov["marriage_place"] == FactSource(_MARR_URL, row.rstrip())
+
+
+def test_reg_p_parent_facts_emit_with_row_provenance_through_the_orchestrator(monkeypatch):
+    doc = load_fixture("document_reg_p_register.txt")
+    graph = _run_crawl(monkeypatch, "Johann", "Fischer", {_REG_P_URL: doc})
+
+    johann = next(p for p in graph.people() if p.display_name() == "Johann Fischer")
+    # The register row states his birth data; the winning facts cite the row.
+    assert johann.birth_year == "16 Apr 1885"
+    assert johann.birth_place == "Klein Neudorf"
+    row = next(l for l in doc.splitlines() if l.startswith("Fischer, Johann"))
+    assert johann.fact_provenance["birth_year"] == FactSource(_REG_P_URL, row.rstrip())
+    assert johann.fact_provenance["birth_place"] == FactSource(_REG_P_URL, row.rstrip())
+
+    # Both parents become people: the father's surname is implied by the
+    # family, the mother's maiden surname is stated outright.
+    names = {p.display_name() for p in graph.people()}
+    assert "Otto Fischer" in names
+    assert "Eva Sauer" in names
+
+    parents_of_johann = {
+        graph.get_person(rel.person_a).display_name()
+        for rel in graph.relationships()
+        if rel.type == "parent-child"
+        and graph.get_person(rel.person_b).display_name() == "Johann Fischer"
+    }
+    assert parents_of_johann == {"Otto Fischer", "Eva Sauer"}
+
+
