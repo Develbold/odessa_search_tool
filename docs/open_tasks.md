@@ -3418,3 +3418,20 @@ sibling/spouse edge moves its recall from ``recalls-open-work`` to
         --given <G> --surname <S> --contact "<contact>" \
         --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
         --on-miss abort --output-dir <tmp-output-dir> --cache-dir .odessa_cache
+
+### Live recrawl follow-up: recorded 2026-11-06 (operator run at the main checkout)
+
+A live recrawl of the reviewed root finished 2026-11-06 (10:33), the
+first live run since the R083 register sibling/spouse derivation landed.
+Name-free run facts: 251 people / 416 relationships / 8 live requests
+(39 served from cache).  The fresh review index lists 269 parent-child,
+74 sibling and 35 spouse relationship edges -- the sibling and spouse
+edges the register parser now derives from rows sharing resolved
+father/mother cells (this section) alongside the pre-R083 family-sheet
+and marriage-record edges.  The still_missing -> now_found
+recall-closure measurement against this fresh export remains the owed
+operator step (MEM079): run ``odessa-tool review-harness
+odessa_results/<base>_review.json --json`` at the main checkout and
+compare the ``counts`` block -- the live sibling/spouse recall reports
+should move from ``still_missing`` to ``now_found`` now that the export
+carries the derived edges.
