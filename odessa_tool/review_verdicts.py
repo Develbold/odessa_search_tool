@@ -117,6 +117,89 @@ def stable_fact_key(name, field, value) -> str:
     )
 
 
+def _attr_or_key(obj, key, default=None):
+    """Duck-typed field read: dict key first, then attribute.
+
+    ``stable_key_for_fact`` must read a ``FactEntry`` (review_harness, an
+    attribute-holding dataclass) and the equivalent ``_index_fact_map``
+    value (review_explorer, a dict) with the same code path, so a
+    fact_id-shifted cycle computes the identical key from either shape.
+    """
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def person_display_name(person) -> str:
+    """The reviewer-facing display name for one person entry.
+
+    ``"<primary_given> <primary_surname>"`` with surrounding whitespace
+    stripped -- the same rule the explorer's ``_person_name`` uses, so a
+    person fact and a warning on the same person share one name part
+    (R082: the write path and read path agree).
+    """
+    return (
+        f"{person.get('primary_given') or ''} {person.get('primary_surname') or ''}"
+    ).strip()
+
+
+def pair_display_name(a_name, b_name) -> str:
+    """The canonical two-person label: the two names casefolded and
+    alphabetized, joined by ``" / "``.
+
+    Mirrors the explorer's ``_pair_name`` grouping rule.  A missing name
+    contributes nothing, so an unnamed endpoint sorts on its partner
+    alone; direction is preserved by the caller, never by this key.
+    """
+    parts = sorted(part.casefold() for part in (a_name or "", b_name or "") if part)
+    return " / ".join(parts)
+
+
+def stable_key_for_fact(info) -> str:
+    """The cross-cycle stable key for one verdict-able fact.
+
+    Duck-typed over a ``FactEntry`` (review_harness) or the equivalent
+    ``_index_fact_map`` value (review_explorer): reads ``kind``, ``entry``
+    and ``owner`` via :func:`_attr_or_key`, so the write path (cycle 1)
+    and the read path (cycle 2) compute the identical key (R082):
+
+    - person:       name = the person's display name, field/value = the
+      person fact;
+    - warning:      name = display name, field ``"warning"``, value = the
+      warning text;
+    - relationship: name = the sorted pair, field = the edge type,
+      value = "";
+    - marriage:     name = the sorted pair, field/value = the marriage
+      fact.
+
+    Unknown kinds answer ``""`` -- a key that never matches a stored
+    record -- so an unexpected kind degrades to "not reviewed" instead
+    of fabricating a match (INV-03 shape).
+    """
+    kind = _attr_or_key(info, "kind")
+    entry = _attr_or_key(info, "entry") or {}
+    owner = _attr_or_key(info, "owner") or {}
+    if kind == "person":
+        return stable_fact_key(
+            person_display_name(owner), entry.get("field"), entry.get("value")
+        )
+    if kind == "warning":
+        return stable_fact_key(
+            person_display_name(owner), "warning", entry.get("text")
+        )
+    if kind == "relationship":
+        pair = pair_display_name(
+            _attr_or_key(owner, "person_a_name"), _attr_or_key(owner, "person_b_name")
+        )
+        return stable_fact_key(pair, entry.get("type"), "")
+    if kind == "marriage":
+        pair = pair_display_name(
+            _attr_or_key(owner, "person_a_name"), _attr_or_key(owner, "person_b_name")
+        )
+        return stable_fact_key(pair, entry.get("field"), entry.get("value"))
+    return ""
+
+
 def _recall_person_id(
     given: str, surname: str, relation: str | None, anchor_person_id: str | None
 ) -> str:

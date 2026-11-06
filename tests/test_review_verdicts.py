@@ -19,7 +19,10 @@ from odessa_tool.review_verdicts import (
     VERDICT_MISSING,
     VERDICT_SCHEMA_VERSION,
     VerdictStore,
+    pair_display_name,
+    person_display_name,
     stable_fact_key,
+    stable_key_for_fact,
     store_path_for_index,
 )
 
@@ -780,3 +783,108 @@ def test_load_reads_old_records_without_stable_key(tmp_path: Path) -> None:
     loaded = store.load()
     assert loaded["fact-002"]["verdict"] == "correct"
     assert "stable_key" not in loaded["fact-002"]
+
+
+# ---------------------------------------------------------------------------
+# person_display_name / pair_display_name / stable_key_for_fact (T01)
+# ---------------------------------------------------------------------------
+
+
+def _fact_entry(kind, entry, owner):
+    """A duck-typed FactEntry stand-in with attribute access (mirrors
+    review_harness.FactEntry's kind/entry/owner fields)."""
+    return type("FactEntry", (), {"kind": kind, "entry": entry, "owner": owner})()
+
+
+def test_person_display_name_joins_given_and_surname() -> None:
+    assert (
+        person_display_name({"primary_given": "Wilhelm", "primary_surname": "Gruneberg"})
+        == "Wilhelm Gruneberg"
+    )
+
+
+def test_person_display_name_missing_part_is_stripped() -> None:
+    # A person with no given name (or no surname) still yields a clean name.
+    assert person_display_name({"primary_given": "", "primary_surname": "Brauer"}) == "Brauer"
+    assert person_display_name({"primary_given": "Anna", "primary_surname": ""}) == "Anna"
+    assert person_display_name({"primary_given": "", "primary_surname": ""}) == ""
+
+
+def test_pair_display_name_sorts_and_casefolds() -> None:
+    assert pair_display_name("Wilhelm Gruneberg", "Anna Brauer") == "anna brauer / wilhelm gruneberg"
+    # Direction is irrelevant to the key.
+    assert pair_display_name("Anna Brauer", "Wilhelm Gruneberg") == "anna brauer / wilhelm gruneberg"
+
+
+def test_pair_display_name_missing_name_contributes_nothing() -> None:
+    assert pair_display_name("Wilhelm Gruneberg", None) == "wilhelm gruneberg"
+    assert pair_display_name(None, None) == ""
+
+
+def test_stable_key_for_fact_person_kind() -> None:
+    info = _fact_entry(
+        "person",
+        {"field": "birth_year", "value": "1895"},
+        {"primary_given": "Wilhelm", "primary_surname": "Gruneberg"},
+    )
+    assert stable_key_for_fact(info) == "wilhelm gruneberg|birth_year|1895"
+
+
+def test_stable_key_for_fact_warning_kind() -> None:
+    info = _fact_entry(
+        "warning",
+        {"text": "withheld edge: no source"},
+        {"primary_given": "Wilhelm", "primary_surname": "Gruneberg"},
+    )
+    assert stable_key_for_fact(info) == "wilhelm gruneberg|warning|withheld edge: no source"
+
+
+def test_stable_key_for_fact_relationship_kind() -> None:
+    info = _fact_entry(
+        "relationship",
+        {"type": "parent-child"},
+        {"person_a_name": "Wilhelm Gruneberg", "person_b_name": "Anna Brauer"},
+    )
+    assert stable_key_for_fact(info) == "anna brauer / wilhelm gruneberg|parent-child|"
+
+
+def test_stable_key_for_fact_marriage_kind() -> None:
+    info = _fact_entry(
+        "marriage",
+        {"field": "marriage_year", "value": "1920"},
+        {"person_a_name": "Wilhelm Gruneberg", "person_b_name": "Anna Brauer"},
+    )
+    assert stable_key_for_fact(info) == "anna brauer / wilhelm gruneberg|marriage_year|1920"
+
+
+def test_stable_key_for_fact_unknown_kind_is_empty() -> None:
+    info = _fact_entry(
+        "unexpected-kind",
+        {"field": "birth_year", "value": "1895"},
+        {"primary_given": "Wilhelm", "primary_surname": "Gruneberg"},
+    )
+    assert stable_key_for_fact(info) == ""
+
+
+def test_stable_key_for_fact_accepts_dict_shape() -> None:
+    # The same function reads the equivalent _index_fact_map-style dict,
+    # so the write and read paths cannot drift apart.
+    info = {
+        "kind": "person",
+        "entry": {"field": "birth_year", "value": "1895"},
+        "owner": {"primary_given": "Wilhelm", "primary_surname": "Gruneberg"},
+    }
+    assert stable_key_for_fact(info) == "wilhelm gruneberg|birth_year|1895"
+
+
+def test_stable_key_for_fact_relationship_value_is_empty() -> None:
+    # A relationship key carries value="" (T02) -- normalization must not
+    # turn that into a stray space.
+    info = _fact_entry(
+        "relationship",
+        {"type": "spouse"},
+        {"person_a_name": "Wilhelm Gruneberg", "person_b_name": "Anna Brauer"},
+    )
+    key = stable_key_for_fact(info)
+    assert key.endswith("|")
+    assert key == "anna brauer / wilhelm gruneberg|spouse|"
