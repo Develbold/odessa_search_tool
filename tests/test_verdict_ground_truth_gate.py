@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 from odessa_tool.normalization import PersonKey, VariantTable
 from odessa_tool.review_harness import FactEntry
+from odessa_tool.review_verdicts import stable_key_for_fact
 
 from scripts import verdict_ground_truth_gate as gate
 
@@ -40,7 +41,8 @@ _EMPTY_VARIANTS = VariantTable({}, {}, {})
 def _orig_export() -> SimpleNamespace:
     """A synthetic original review export carrying three correct-marked
     facts: a person vital fact (birth year), a parent-child relationship,
-    and a marriage fact (marriage year)."""
+    and a marriage fact (marriage year).  Owners carry display names so
+    ``stable_key_for_fact`` computes meaningful cross-cycle keys."""
     return SimpleNamespace(
         person_keys={"p1": KA, "p2": KB},
         variant_table=_EMPTY_VARIANTS,
@@ -48,49 +50,78 @@ def _orig_export() -> SimpleNamespace:
             "f1": FactEntry(
                 "f1", "person",
                 {"field": "birth_year", "value": "1880"},
-                {"id": "p1"},
+                {"id": "p1", "primary_given": "Anna", "primary_surname": "Mustermann"},
             ),
             "f2": FactEntry(
                 "f2", "relationship",
                 {},
-                {"type": "parent-child", "person_a": "p1", "person_b": "p2"},
+                {"type": "parent-child", "person_a": "p1", "person_b": "p2",
+                 "person_a_name": "Anna Mustermann", "person_b_name": "Johann Mustermann"},
             ),
             "f3": FactEntry(
                 "f3", "marriage",
                 {"field": "marriage_year", "value": "1900"},
-                {"person_a": "p1", "person_b": "p2"},
+                {"person_a": "p1", "person_b": "p2",
+                 "person_a_name": "Anna Mustermann", "person_b_name": "Johann Mustermann"},
             ),
         },
     )
 
 
-def _fresh_facts(*, drop_fact: bool = False, drop_person: bool = False) -> gate.ExportFacts:
-    """A synthetic replayed export.  By default it holds every correct
-    fact; ``drop_fact`` removes the birth-year fact (fact-missing),
-    ``drop_person`` removes person A entirely (stale/person-absent)."""
-    person_keys = {KA, KB}
-    if drop_person:
-        person_keys = {KB}
-    person_facts = {(KA, "birth_year", "1880")}
-    if drop_fact or drop_person:
-        person_facts = set()
-    parent_child_pairs = {(KA, KB)}
-    marriage_pair = gate._sorted_key_pair(KA, KB)
-    if drop_person:
-        parent_child_pairs = set()
-        marriage_pair = None
-    marriage_facts = set()
-    marriage_pairs = set()
+_ANNA = {"id": "p1", "primary_given": "Anna", "primary_surname": "Mustermann"}
+_JOHANN = {"id": "p2", "primary_given": "Johann", "primary_surname": "Mustermann"}
+
+
+def _fresh_export(
+    *,
+    drop_fact: bool = False,
+    drop_person: bool = False,
+    fact_id_prefix: str = "g",
+) -> SimpleNamespace:
+    """A synthetic replayed export carrying a full ``person_keys`` map,
+    an ``index`` (for ``build_export_facts``) and ``facts_by_id`` (for the
+    stable_key map).  By default it holds every correct fact;
+    ``drop_fact`` removes the birth-year fact (fact-missing), ``drop_person``
+    removes person A entirely (stale/person-absent).  The ``facts_by_id``
+    ids use ``fact_id_prefix`` so a caller can shift them off the original
+    export's ids and still match via stable_key."""
+    anna = dict(_ANNA)
+    johann = dict(_JOHANN)
+    anna["facts"] = [] if (drop_fact or drop_person) else [{"field": "birth_year", "value": "1880"}]
+    johann["facts"] = []
+    people = [johann] if drop_person else [anna, johann]
+    relationships = []
+    marriages = []
+    facts_by_id = {}
     if not drop_person:
-        marriage_facts = {(marriage_pair, "marriage_year", "1900")}
-        marriage_pairs = {marriage_pair}
-    return gate.ExportFacts(
-        person_keys=person_keys,
-        person_facts=person_facts,
-        parent_child_pairs=parent_child_pairs,
-        symmetric_pairs=set(),
-        marriage_facts=marriage_facts,
-        marriage_pairs=marriage_pairs,
+        relationships = [
+            {"type": "parent-child", "person_a": "p1", "person_b": "p2",
+             "person_a_name": "Anna Mustermann", "person_b_name": "Johann Mustermann"},
+        ]
+        marriages = [
+            {"person_a": "p1", "person_b": "p2",
+             "person_a_name": "Anna Mustermann", "person_b_name": "Johann Mustermann",
+             "facts": [{"field": "marriage_year", "value": "1900"}]},
+        ]
+        facts_by_id = {
+            f"{fact_id_prefix}1": FactEntry(
+                f"{fact_id_prefix}1", "person",
+                {"field": "birth_year", "value": "1880"}, _ANNA),
+            f"{fact_id_prefix}2": FactEntry(
+                f"{fact_id_prefix}2", "relationship", {},
+                {"type": "parent-child", "person_a": "p1", "person_b": "p2",
+                 "person_a_name": "Anna Mustermann", "person_b_name": "Johann Mustermann"}),
+            f"{fact_id_prefix}3": FactEntry(
+                f"{fact_id_prefix}3", "marriage",
+                {"field": "marriage_year", "value": "1900"},
+                {"person_a": "p1", "person_b": "p2",
+                 "person_a_name": "Anna Mustermann", "person_b_name": "Johann Mustermann"}),
+        }
+    return SimpleNamespace(
+        person_keys={"p2": KB} if drop_person else {"p1": KA, "p2": KB},
+        variant_table=_EMPTY_VARIANTS,
+        index={"people": people, "relationships": relationships, "marriages": marriages},
+        facts_by_id=facts_by_id,
     )
 
 
@@ -104,7 +135,7 @@ def test_zero_loss_evaluates_green():
     """A complete correct-marked set with all facts present must pass the
     floor gate: every fact found, zero lost, floor_green True."""
     orig = _orig_export()
-    fresh = _fresh_facts()
+    fresh = _fresh_export()
     result = gate.evaluate_gate(orig, fresh, _ALL_CORRECT, {})
 
     assert result.correct_total == 3
@@ -126,7 +157,7 @@ def test_dropped_fact_reds_floor_gate():
     """A correct-marked fact whose value disappears (person still present)
     is a fact-missing loss and reds the floor gate loudly."""
     orig = _orig_export()
-    fresh = _fresh_facts(drop_fact=True)
+    fresh = _fresh_export(drop_fact=True)
     result = gate.evaluate_gate(orig, fresh, _ALL_CORRECT, {})
 
     assert result.correct_lost == 1
@@ -143,7 +174,7 @@ def test_dropped_person_reds_floor_gate_as_stale():
     """A correct-marked fact whose person is absent from the replay export
     is a stale (person-absent) loss and reds every fact that rides on it."""
     orig = _orig_export()
-    fresh = _fresh_facts(drop_person=True)
+    fresh = _fresh_export(drop_person=True)
     result = gate.evaluate_gate(orig, fresh, _ALL_CORRECT, {})
 
     # All three facts involve person A (f1's owner, f2/f3's endpoint), so
@@ -159,7 +190,7 @@ def test_dropped_person_reds_floor_gate_as_stale():
 def test_incorrect_marked_facts_are_reported_not_required():
     """An incorrect-marked fact is counted, never a floor-gate loss."""
     orig = _orig_export()
-    fresh = _fresh_facts()
+    fresh = _fresh_export()
     resolved = dict(_ALL_CORRECT)
     resolved["f9"] = {"verdict": "incorrect"}  # an id the export lacks -> ignored
     resolved["f2"] = {"verdict": "incorrect"}  # re-mark f2 as incorrect
@@ -177,7 +208,7 @@ def test_person_recall_found_and_open_work():
     """A person-kind recall is found when the identity key is present, and
     open-work when still absent; never reds."""
     orig = _orig_export()
-    fresh = _fresh_facts()
+    fresh = _fresh_export()
     recalls = {
         "r1": {"verdict": "missing", "recall_kind": "person",
                "given": "Anna", "surname": "Mustermann"},
@@ -197,7 +228,7 @@ def test_fact_recall_found_and_open_work():
     """A fact-kind recall is found when (person, field, value) is present,
     open-work when still missing; never reds."""
     orig = _orig_export()
-    fresh = _fresh_facts()
+    fresh = _fresh_export()
     recalls = {
         "r3": {"verdict": "missing", "recall_kind": "fact",
                "person_id": "p1", "field": "birth_year", "value": "1880"},
@@ -213,6 +244,70 @@ def test_fact_recall_found_and_open_work():
 
 
 # --- build_export_facts pins the indexer against a synthetic export ---------
+
+
+def test_fact_id_shifted_fresh_export_matches_via_stable_key():
+    """A migrated verdict carrying a ``stable_key`` matches the fresh export
+    even when the fresh export's fact_ids have shifted (R083): the fact is
+    resolved by stable_key against the fresh export, never by the stale
+    fact_id, so a shifted fact_id no longer reds the floor gate."""
+    orig = _orig_export()
+    # The fresh export's fact ids are shifted (g1/g2/g3 vs f1/f2/f3) but the
+    # fact content -- and thus the stable_key -- is unchanged.
+    fresh = _fresh_export(fact_id_prefix="g")
+    sk_person = stable_key_for_fact(orig.facts_by_id["f1"])
+    # The verdict's fact_id no longer exists in the original export (a
+    # drifted id), but its stable_key resolves against the fresh export.
+    assert "gone_f1" not in orig.facts_by_id
+    resolved = {"gone_f1": {"verdict": "correct", "stable_key": sk_person}}
+
+    result = gate.evaluate_gate(orig, fresh, resolved, {})
+
+    assert result.correct_total == 1
+    assert result.correct_found == 1
+    assert result.correct_lost == 0
+    assert result.unknown_facts == 0
+    assert result.floor_green is True
+
+
+def test_migrated_verdict_with_unknown_stable_key_falls_back_to_fact_id():
+    """A migrated verdict whose stable_key is absent from the fresh export
+    (e.g. the fact itself is now gone) falls back to the original fact_id
+    lookup, so an un-shifted fact_id still resolves and the loss is
+    classified against the original export's identity keys."""
+    orig = _orig_export()
+    fresh = _fresh_export(drop_fact=True)  # birth_year fact is gone
+    sk_person = stable_key_for_fact(orig.facts_by_id["f1"])
+    # stable_key present but the fresh export no longer carries that fact
+    # content; the verdict's fact_id still names f1 in the original export.
+    resolved = {"f1": {"verdict": "correct", "stable_key": sk_person}}
+
+    result = gate.evaluate_gate(orig, fresh, resolved, {})
+
+    assert result.correct_total == 1
+    assert result.correct_found == 0
+    assert result.correct_lost == 1
+    assert result.losses[0]["reason"] == gate.REASON_FACT_MISSING
+    assert result.floor_green is False
+
+
+def test_unmigrated_verdict_still_resolves_by_fact_id():
+    """An un-migrated verdict (no stable_key field) still resolves by its
+    original fact_id against the original export -- the pre-change path is
+    preserved for records the migration has not yet back-filled."""
+    orig = _orig_export()
+    fresh = _fresh_export()
+    # No stable_key on the record: the fact_id lookup against orig_export is
+    # the only resolution path.
+    resolved = {"f1": {"verdict": "correct"}}
+
+    result = gate.evaluate_gate(orig, fresh, resolved, {})
+
+    assert result.correct_total == 1
+    assert result.correct_found == 1
+    assert result.correct_lost == 0
+    assert result.floor_green is True
+
 
 def test_build_export_facts_reads_index_own_state():
     """The present-fact indexer reads a review export's own index into the

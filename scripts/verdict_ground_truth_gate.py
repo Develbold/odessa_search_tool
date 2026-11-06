@@ -74,6 +74,7 @@ from odessa_tool.review_harness import load_review_export  # noqa: E402
 from odessa_tool.review_verdicts import (  # noqa: E402
     RECALL_FACT_FIELDS,
     VerdictStore,
+    stable_key_for_fact,
     store_path_for_index,
 )
 
@@ -217,7 +218,7 @@ class GateResult:
         return self.correct_lost == 0
 
 
-def _fact_is_found(orig_export, fresh: ExportFacts, fact) -> tuple[bool, str | None]:
+def _fact_is_found(fact_export, fresh: ExportFacts, fact) -> tuple[bool, str | None]:
     """Whether a correct-marked fact is present in the replayed export.
 
     Returns ``(found, reason)``.  ``found=True`` means the exact fact is
@@ -225,12 +226,18 @@ def _fact_is_found(orig_export, fresh: ExportFacts, fact) -> tuple[bool, str | N
     identity key is gone from the replay -- a *stale* loss),
     ``REASON_FACT_MISSING`` (the person is present but this fact value is
     not), or ``REASON_NOT_EVALUABLE`` (a partial-name key that cannot be
-    identity-matched, D-08 -- never a red)."""
+    identity-matched, D-08 -- never a red).
+
+    ``fact_export`` is the export the *fact* was resolved from -- the
+    fresh export when the fact was matched by stable_key, the original
+    export when it fell back to the fact_id lookup -- so its
+    ``person_keys`` map resolves the fact's owner ids to identity keys
+    (a fact_id shift cannot silently mis-resolve a person)."""
     kind = fact.kind
     if kind == "person":
         field = fact.entry.get("field")
         value = fact.entry.get("value")
-        key = orig_export.person_keys.get(fact.owner.get("id"))
+        key = fact_export.person_keys.get(fact.owner.get("id"))
         if key is None or not key.is_matchable:
             return False, REASON_NOT_EVALUABLE
         if key not in fresh.person_keys:
@@ -239,8 +246,8 @@ def _fact_is_found(orig_export, fresh: ExportFacts, fact) -> tuple[bool, str | N
             return True, None
         return False, REASON_FACT_MISSING
     if kind == "relationship":
-        key_a = orig_export.person_keys.get(fact.owner.get("person_a"))
-        key_b = orig_export.person_keys.get(fact.owner.get("person_b"))
+        key_a = fact_export.person_keys.get(fact.owner.get("person_a"))
+        key_b = fact_export.person_keys.get(fact.owner.get("person_b"))
         if (
             key_a is None or key_b is None
             or not key_a.is_matchable or not key_b.is_matchable
@@ -257,8 +264,8 @@ def _fact_is_found(orig_export, fresh: ExportFacts, fact) -> tuple[bool, str | N
     if kind == "marriage":
         field = fact.entry.get("field")
         value = fact.entry.get("value")
-        key_a = orig_export.person_keys.get(fact.owner.get("person_a"))
-        key_b = orig_export.person_keys.get(fact.owner.get("person_b"))
+        key_a = fact_export.person_keys.get(fact.owner.get("person_a"))
+        key_b = fact_export.person_keys.get(fact.owner.get("person_b"))
         if (
             key_a is None or key_b is None
             or not key_a.is_matchable or not key_b.is_matchable
@@ -321,7 +328,7 @@ def _classify_recall(orig_export, fresh: ExportFacts, rec: dict) -> tuple[str, s
 
 def evaluate_gate(
     orig_export,
-    fresh_facts: ExportFacts,
+    fresh_export,
     resolved: dict[str, dict],
     recalls: dict[str, dict],
 ) -> GateResult:
@@ -334,7 +341,25 @@ def evaluate_gate(
     review_harness states).  Correct-marked person/relationship/marriage
     facts are the floor gate; warning-kind verdicts and incorrect-marked
     facts are reported, never required; recalls ride the soft
-    current-iteration gate."""
+    current-iteration gate.
+
+    Fact resolution now prefers the cross-cycle ``stable_key`` (R082): a
+    migrated verdict record carries ``stable_key`` and is looked up against
+    a stable_key-indexed map built from the fresh export, so a fact_id
+    shift (R083 sibling/spouse derivation) no longer breaks matching.  An
+    un-migrated record (no ``stable_key``) falls back to the original
+    fact_id lookup against ``orig_export``; either way the fact is resolved
+    against the export it actually came from, so ``_fact_is_found`` reads
+    the right ``person_keys`` map."""
+    fresh_facts = build_export_facts(fresh_export)
+    # stable_key -> FactEntry over the fresh export, so a verdict recorded
+    # against a shifted fact_id still resolves to the same content.
+    fresh_by_stable_key: dict[str, object] = {}
+    for fresh_fact in fresh_export.facts_by_id.values():
+        key = stable_key_for_fact(fresh_fact)
+        if key:
+            fresh_by_stable_key[key] = fresh_fact
+
     result = GateResult()
     for fact_id, rec in sorted(resolved.items()):
         verdict = rec.get("verdict")
@@ -348,7 +373,18 @@ def evaluate_gate(
                 file=sys.stderr,
             )
             continue
-        fact = orig_export.facts_by_id.get(fact_id)
+        # Resolve the fact the verdict names: stable_key first (migrated
+        # record, fact_id-shift-proof), fact_id fallback (un-migrated).
+        fact = None
+        fact_export = orig_export
+        stable_key = rec.get("stable_key")
+        if stable_key:
+            fact = fresh_by_stable_key.get(stable_key)
+            if fact is not None:
+                fact_export = fresh_export
+        if fact is None:
+            fact = orig_export.facts_by_id.get(fact_id)
+            fact_export = orig_export
         if fact is None:
             result.unknown_facts += 1
             continue
@@ -363,7 +399,7 @@ def evaluate_gate(
             continue
         # correct-marked fact: the floor gate.
         result.correct_total += 1
-        found, reason = _fact_is_found(orig_export, fresh_facts, fact)
+        found, reason = _fact_is_found(fact_export, fresh_facts, fact)
         if found:
             result.correct_found += 1
         elif reason == REASON_NOT_EVALUABLE:
@@ -396,11 +432,11 @@ def evaluate_gate(
 def load_gate_inputs(orig_index_path: Path | str, fresh_index_path: Path | str):
     """Load the original export, the replayed export, and the base-scoped
     verdict sidecar (read-only).  Returns
-    ``(orig_export, fresh_facts, resolved, recalls)``."""
+    ``(orig_export, fresh_export, resolved, recalls)``."""
     orig_export = load_review_export(orig_index_path)
     fresh_export = load_review_export(fresh_index_path)
     store = VerdictStore.for_index(Path(orig_index_path))
-    return orig_export, build_export_facts(fresh_export), store.resolved(), store.recalls()
+    return orig_export, fresh_export, store.resolved(), store.recalls()
 
 
 # ----------------------------------------------------------------------
@@ -693,14 +729,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        orig_export, fresh_facts, resolved, recalls = load_gate_inputs(
+        orig_export, fresh_export, resolved, recalls = load_gate_inputs(
             args.index, fresh_index
         )
     except (OSError, ValueError) as exc:
         print(f"verdict-ground-truth gate: error: {exc}", file=sys.stderr)
         return 2
 
-    result = evaluate_gate(orig_export, fresh_facts, resolved, recalls)
+    result = evaluate_gate(orig_export, fresh_export, resolved, recalls)
 
     report_path = Path(args.report) if args.report else (
         Path(args.output_dir) / f"{export_base_name(args.given, args.surname)}_gate_report.json"
