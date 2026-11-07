@@ -284,9 +284,22 @@ _ROLE_TO_RELATION_LABEL = {
 }
 
 
+def _symmetric_endpoint_order(a_id: str, b_id: str) -> tuple[str, str]:
+    """Canonical (person_a, person_b) for a symmetric relationship
+    (sibling/spouse): numeric id order, so the same pair always maps to
+    the same directed edge and, downstream, the same fact_id -- regardless
+    of which endpoint happened to be the search subject when the edge was
+    discovered.  Person ids are ``P<n>`` (see :meth:`PersonGraph._new_id`),
+    so the numeric suffix is the stable order key."""
+    return (a_id, b_id) if int(a_id[1:]) <= int(b_id[1:]) else (b_id, a_id)
+
+
 def build_relationship(subject: Person, relative: Person, candidate: RelationCandidate) -> Relationship:
     """Decide edge direction from the candidate's role and build the
-    Relationship. Parent-child edges always point parent -> child."""
+    Relationship. Parent-child edges always point parent -> child; sibling
+    and spouse edges are symmetric, so their endpoints are stored in
+    canonical (numeric id) order to keep one relationship from producing
+    two direction-dependent edges and fact_ids."""
     evidence = Evidence(
         document_url=candidate.document_url,
         search_name=subject.display_name(),
@@ -300,7 +313,7 @@ def build_relationship(subject: Person, relative: Person, candidate: RelationCan
     elif candidate.role in _SUBJECT_IS_PARENT_ROLES:
         person_a, person_b = subject.id, relative.id  # parent, child
     else:
-        person_a, person_b = subject.id, relative.id  # symmetric
+        person_a, person_b = _symmetric_endpoint_order(subject.id, relative.id)
 
     return Relationship(
         type=candidate.relation_type,

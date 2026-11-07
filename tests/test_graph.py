@@ -518,6 +518,54 @@ def test_build_relationship_subject_is_parent_list_role_makes_subject_the_parent
     assert rel.person_b == child.id  # child
 
 
+def test_build_relationship_sibling_keeps_lower_id_as_person_a():
+    g = PersonGraph()
+    subject = g.get_or_create_person("Lydia", "Mueller", VARIANTS, 0)  # P1
+    relative = g.get_or_create_person("Emma", "Mueller", VARIANTS, 1)  # P2
+    candidate = RelationCandidate(
+        raw_name="Emma Mueller", relation_type="sibling", role="subject-is-sibling",
+        confidence=0.65, pattern_name="family_sheet_sibling",
+        evidence_snippet="children: Lydia ... Emma", document_url="https://example.invalid/a.txt",
+    )
+    rel = build_relationship(subject, relative, candidate)
+    assert rel.type == "sibling"
+    assert rel.person_a == subject.id  # P1 < P2, so subject stays person_a
+    assert rel.person_b == relative.id
+
+
+def test_build_relationship_spouse_flips_to_lower_id_when_relative_is_lower():
+    g = PersonGraph()
+    relative = g.get_or_create_person("Gottlieb", "Weber", VARIANTS, 0)  # P1
+    subject = g.get_or_create_person("Lydia", "Mueller", VARIANTS, 1)  # P2
+    candidate = RelationCandidate(
+        raw_name="Gottlieb Weber", relation_type="spouse", role="subject-is-spouse",
+        confidence=0.85, pattern_name="family_sheet_spouse",
+        evidence_snippet="wife: Lydia Mueller", document_url="https://example.invalid/a.txt",
+    )
+    rel = build_relationship(subject, relative, candidate)
+    assert rel.type == "spouse"
+    assert rel.person_a == relative.id  # P1 < P2: canonical order puts relative first
+    assert rel.person_b == subject.id
+
+
+def test_symmetric_pair_discovered_both_directions_yields_one_edge():
+    g = PersonGraph()
+    a = g.get_or_create_person("Lydia", "Mueller", VARIANTS, 0)  # P1
+    b = g.get_or_create_person("Pauline", "Mueller", VARIANTS, 1)  # P2
+    candidate = RelationCandidate(
+        raw_name="Pauline Mueller", relation_type="sibling", role="subject-is-sibling",
+        confidence=0.85, pattern_name="register_sibling",
+        evidence_snippet="Mueller, Pauline", document_url="https://example.invalid/reg.txt",
+    )
+    rel_ab = build_relationship(a, b, candidate)  # a discovers b
+    rel_ba = build_relationship(b, a, candidate)  # b discovers a (same source)
+    assert (rel_ab.person_a, rel_ab.person_b) == (a.id, b.id)
+    assert (rel_ba.person_a, rel_ba.person_b) == (a.id, b.id)
+    g.add_relationship(rel_ab)
+    g.add_relationship(rel_ba)
+    assert len(list(g.relationships())) == 1
+
+
 def test_add_relationship_dedups_identical_evidence():
     g = PersonGraph()
     a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
