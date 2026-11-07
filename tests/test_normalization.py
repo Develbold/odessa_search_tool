@@ -65,10 +65,72 @@ def test_variant_table_merges_known_given_name_spellings():
 def test_variant_table_does_not_merge_unrelated_people():
     table = load_variant_table()
     karl_stumpp = person_identity_key("Karl", "Stumpp", table)
-    karlfreimarkMusterberg = person_identity_key("Karl", "Steinmark", table)
+    karl_steinmark = person_identity_key("Karl", "Steinmark", table)
     peter_stumpp = person_identity_key("Peter", "Stumpp", table)
-    assert karl_stumpp != karlfreimarkMusterberg
+    assert karl_stumpp != karl_steinmark
     assert karl_stumpp != peter_stumpp
+
+
+def test_new_given_name_variant_pairs_merge():
+    # Every transliteration variant added to given_name_groups must resolve
+    # onto the same identity key as its canonical spelling, whichever order
+    # the two spellings arrive in. Surname is synthetic (INV-05); only the
+    # given-name pair is under test.
+    table = load_variant_table()
+    surname = "Mustermann"
+    pairs = [
+        ("Pauline", "Paulina"),
+        ("Elisabeth", "Elisabetha"),
+        ("Wilhelmine", "Wilhelmina"),
+        ("Rosine", "Rosina"),
+        ("Henriette", "Henrietta"),
+        ("Sophie", "Sophia"),
+        ("Luise", "Luisa"),
+        ("Louise", "Louisa"),
+        ("Justine", "Justina"),
+        ("Euphrosine", "Euphrosina"),
+        ("Euphrosine", "Euphrosyne"),
+        ("Euphrosine", "Euphrosyna"),
+        ("Jakob", "Jacob"),
+        ("Artur", "Arthur"),
+        ("Josef", "Joseph"),
+        ("Emanuel", "Imanuel"),
+        ("Emanuel", "Immanuel"),
+        ("Emanuel", "Emmanuel"),
+        ("Simon", "Simion"),
+        ("Lydia", "Lidia"),
+        ("Katharina", "Katharine"),
+    ]
+    for canonical, variant in pairs:
+        key_canonical = person_identity_key(canonical, surname, table)
+        key_variant = person_identity_key(variant, surname, table)
+        assert key_canonical == key_variant, f"{canonical}/{variant} should merge"
+        # The shared side of the key is the canonical spelling's normalized form.
+        assert key_variant.given == normalize_name(canonical)
+
+
+def test_register_vs_sheet_pauline_paulina_split_resolves():
+    # The real defect: a register wrote the given name one way and the family
+    # sheet the other ("Pauline" vs "Paulina"), splitting one woman into two
+    # nodes (P5/P12). The given_name_groups fix must merge them onto one
+    # identity key. The real family's surname is deliberately not committed
+    # here (INV-05); the surname is synthetic, but the given-name split is
+    # exactly the one that split.
+    table = load_variant_table()
+    key_register = person_identity_key("Pauline", "Mustermann", table)
+    key_sheet = person_identity_key("Paulina", "Mustermann", table)
+    assert key_register == key_sheet
+    assert key_register.given == "pauline"
+
+
+def test_given_name_variants_do_not_merge_different_names():
+    # Mirrors test_variant_table_does_not_merge_unrelated_people: a genuinely
+    # different given name under the same surname still yields two distinct
+    # keys -- variant groups merge spellings, never distinct names.
+    table = load_variant_table()
+    pauline = person_identity_key("Pauline", "Mustermann", table)
+    wilhelmine = person_identity_key("Wilhelmine", "Mustermann", table)
+    assert pauline != wilhelmine
 
 
 def test_normalize_place_merges_known_place_spellings():
