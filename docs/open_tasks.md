@@ -3435,3 +3435,124 @@ odessa_results/<base>_review.json --json`` at the main checkout and
 compare the ``counts`` block -- the live sibling/spouse recall reports
 should move from ``still_missing`` to ``now_found`` now that the export
 carries the derived edges.
+
+## 37. Family-sheet sibling edges form a star, not a clique: sibling candidates are emitted without birth data, so same-named siblings cannot be disambiguated (INV-02)
+
+**Found on the reviewed root (2026-11-06); name-free here — real data stays in the gitignored `odessa_results/`.**
+
+A Koblenz family sheet lists N children under one couple, and the review
+explorer's per-person family view shows only a *star* around whichever
+child has a unique name — the other N-1 sibling↔sibling edges are missing.
+Measured on the reviewed root: five full siblings produce only four edges
+(the unique-named sibling ↔ each of the other four), not the expected
+`N choose 2`.
+
+**Root cause — sibling candidates carry no birth data.** In
+`extraction.py` `_family_sheet_candidates`, the `is_child` branch emits a
+sibling candidate with `add(name, "subject-is-sibling", "sibling",
+"family_sheet_sibling")` — *no* `birth_year`/`birth_place`. Spouse
+candidates pass them (`birth_year=h_row.birth_year,
+birth_place=h_row.birth_place`). So in `crawl.py`'s relatives loop,
+`rel_birth_year` is `None`, `resolve_identity_suffix` returns `None`, and
+the sibling resolves to the *default* (first-created) node for that name.
+When two same-named people exist (two children of the same given name
+across two sheets, split by birth data under INV-02), every sibling edge
+for that name lands on the default node — and the other same-named
+person's edges are dropped. The record-context fallback in `add()` does
+not rescue this: the child row *has* its own birth data, it is simply
+never passed.
+
+**Reproduction.** `extract_relatives` and queue-less `process_search_hit`
+both emit the full clique (verified against the real document); only
+`run_crawl` (real queue + `visited_identities` + identity resolution)
+drops the non-hub edges, splitting a same-named child into two nodes
+(`Identity kept distinct from another same-named person (disambiguated by
+birth year/place)`) while the sibling edge attaches to the default.
+
+**Fix.** Pass the sibling's own birth data through `add()` — mirror the
+spouse call:
+
+    add(name, "subject-is-sibling", "sibling", "family_sheet_sibling",
+        birth_year=sibling.birth_year, birth_place=sibling.birth_place)
+
+plus a synthetic regression test: a family sheet with two same-named
+children of different birth data, where the current code drops one
+sibling edge and the fix links both.  Milestone M026.
+
+**Related but separate (D121):** one child's source birth year is a
+transcription typo (a year ~90 years off), which the chronological check
+correctly rejects as a parent edge; that is a source-data correction, not
+this code fix.
+
+## 38. Two still-missing recall reports on the reviewed root: one source typo (INV-03 correct), one death-year identity leak (candidate fix + workarounds ideated)
+
+**Found on the reviewed root (2026-11-06/07); name-free here — real data
+stays in the gitignored `odessa_results/`.**
+
+The reviewed root's recall sidecar holds 9 missing-person reports. The
+harness re-classifies them as 5 `now_found`, 2 already-present (misfiled),
+and 2 genuinely `still_missing`. The two still-missing are two distinct
+root causes — one is correct behaviour, one is a real identity-resolution
+gap.
+
+### Case 1 — a source birth-year typo (~90y off): INV-03 working as designed
+
+A family-sheet child carries a birth year ~90 years before its parents'
+(the D121 typo noted in §37). `check_parent_child` rejects the edge
+(`gap -62y < MIN_PARENT_CHILD_GAP_YEARS 12`); the person node survives
+with a sibling edge but no parent edges. This is the documented recall
+cost of a source-data error — no engine fix links it without guessing
+the year (INV-02 forbids). The warning note is recorded on the person.
+Workaround D below (correct the source / document the gap) is the only
+honest disposition.
+
+### Case 2 — a same-named infant's death year leaks onto the husband's identity
+
+A father's sheet lists **two same-named sons**: the husband (born 1907,
+married 1928) and an infant entry whose stated death year (1890)
+precedes its own stated birth year (1894) — a died-before-born source
+typo. Three layers each independently fail to split them, and the
+infant's death year poisons the husband's identity:
+
+1. `_collision_suffix_for` (extraction.py) only detects a child named
+after a *parent/grandparent*, never child-vs-child siblings — two
+same-named sons get no suffix.
+2. `resolve_identity_suffix` (graph.py) checks only `birth_year`/
+`birth_place`; the 13-year gap (1907 vs 1894) is inside
+`CONFLICTING_YEAR_GAP_THRESHOLD = 18`, so no split.
+3. `death_year` is never passed into identity resolution at all
+(crawl.py's person_facts loop derives the suffix from birth data only).
+
+Result: `check_lifespan` logs "death year 1890 precedes birth year 1907",
+and `check_marriage` rejects the 1928 marriage (`1928 > 1890`). The
+parent-child edges to the couple's children survive (they resolve each
+parent independently by name+birth), so the symptom is **children linked
+to both parents, but the two parents never linked to each other**.
+
+### Workarounds ideated (against two cautions: don't lower the threshold; defer the full sibling-collision change)
+
+- **A — context-sensitive conflict threshold.** Thread the fact's
+  `document_url` into `resolve_identity_suffix` and use a tiny gap
+  (≈0–2y) when the two facts come from the *same* document/sheet (same-
+  sheet same-name = provably different people), keep 18y across
+  documents (transcription noise). Closes case 2 and the general
+  same-sheet sibling merge without globally shrinking the knob.
+- **B — death-data identity signal (the targeted fix).** Extend
+  `resolve_identity_suffix` to accept `death_year`/`death_place` and
+  treat a death-before-birth (the fact's own, or vs the existing
+  identity's birth) as a split. Minimal, closes case 2, touches neither
+  the threshold nor sibling machinery. Residual: two *living* same-named
+  siblings (no death data) still merge.
+- **C — sibling-pair collision suffix, scoped to death data.** Extend
+  `_collision_suffix_for` to child-vs-child, but only when at least one
+  colliding child carries death data (the dead-child/reuse-name pattern
+  — a child who died early, then a same-named later child). Cheaper than the fully-general
+  sibling collision; defers two-living-same-name (no signal exists, so
+  it is correctly left for a human merge).
+- **D — no code.** Correct the source typos and/or record the gap; the
+  recall report plus the harness `still_missing` are the durable signal.
+
+**Recommendation:** ship B first (single-function change + one regression
+test), then A as the principled follow-up for B's living-sibling
+residual, C-scoped as a lower-cost alternative to A if the change should
+stay in extraction.py. D for case 1 and as the permanent safety net.
