@@ -90,7 +90,9 @@ def test_no_queue_seam_call_never_reads_config():
     # anywhere on the path: the queue=None replay rides exactly this
     # call shape, with config=None.
     assert len(list(graph.people())) == 6
-    assert len(list(graph.relationships())) == 6
+    # 6 parent-child/spouse edges plus the M029 sibling clique edge
+    # between the sheet's two children.
+    assert len(list(graph.relationships())) == 7
 
 
 def test_seam_call_matches_stubbed_transport_run_crawl(monkeypatch):
@@ -174,5 +176,6 @@ def test_queue_none_performs_no_bfs_growth():
         ("parent-child", "P3", "P1"),
         ("parent-child", "P4", "P5"),
         ("parent-child", "P4", "P6"),
+        ("sibling", "P5", "P6"),
         ("spouse", "P1", "P4"),
     ]

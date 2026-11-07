@@ -937,6 +937,7 @@ class FamilySheetResult:
     person_facts: list[PersonFact] = field(default_factory=list)
     marriages: list["MarriageFact"] = field(default_factory=list)
     parent_child_facts: list["ParentChildFact"] = field(default_factory=list)
+    sibling_facts: list["SiblingFact"] = field(default_factory=list)
 
 
 @dataclass
@@ -1012,6 +1013,44 @@ class ParentChildFact:
     parent_context_birth_place: str | None = None
     child_context_birth_year: str | None = None
     child_context_birth_place: str | None = None
+
+
+@dataclass
+class SiblingFact:
+    """A sibling pair pulled directly from a family group sheet,
+    independent of which family member the crawl subject happened to
+    match. Emitted as a clique over the sheet's children, so a single
+    visit links every child to every other child -- the crawl must be
+    able to record the full sibling clique even when it only ever
+    searches the parent (a child's full name almost never appears as a
+    contiguous phrase in the source, so searching a child by name returns
+    no hits and would never reach this sheet).
+
+    Mirrors ParentChildFact: each side carries its own birth data and a
+    same-sheet collision suffix, so the crawl can resolve both sides
+    independently without relying on whichever identity is the default
+    under a shared name.
+    """
+
+    sibling_a_name: str
+    sibling_b_name: str
+    document_url: str
+    evidence_snippet: str
+    sibling_a_identity_suffix: str | None = None
+    sibling_b_identity_suffix: str | None = None
+    # A parser-added provenance annotation that is NOT part of the source
+    # text (same contract as ParentChildFact.evidence_note).
+    evidence_note: str = ""
+    sibling_a_birth_year: str | None = None
+    sibling_a_birth_place: str | None = None
+    sibling_b_birth_year: str | None = None
+    sibling_b_birth_place: str | None = None
+    # D074 record-context birth data, identity-resolution ONLY, per side
+    # (same contract as ParentChildFact's context fields).
+    sibling_a_context_birth_year: str | None = None
+    sibling_a_context_birth_place: str | None = None
+    sibling_b_context_birth_year: str | None = None
+    sibling_b_context_birth_place: str | None = None
 
 
 def _family_sheet_candidates(
@@ -1286,6 +1325,47 @@ def _family_sheet_candidates(
                             )
                         )
 
+            # Sibling clique (M029): every unordered pair of named children
+            # in this sheet becomes one SiblingFact, independent of the
+            # subject. A child's full name almost never appears as a
+            # contiguous phrase in the source (the child row carries only
+            # the given name), so searching a child by name usually returns
+            # no hits and the subject-is-sibling path alone leaves the
+            # sibling edges as a star around whichever child happened to be
+            # found -- the parent's visit must connect the children to each
+            # other here instead. Per-side data mirrors the parent_child_facts
+            # loop: own row birth data, else the record-context data for that
+            # canonical name (identity routing only), and a same-sheet
+            # collision suffix.
+            _named_children: list[tuple[_PersonRow, str, str | None, str | None, str | None]] = []
+            for _child in _sc_children:
+                _child_name = _child.full_name(family_surname)
+                if not _child_name:
+                    continue
+                _child_ctx_year, _child_ctx_place = (None, None)
+                if _child.birth_year is None and _child.birth_place is None:
+                    _child_ctx_year, _child_ctx_place = _record_context_for_mention(
+                        context_blocks, block_index, _context_key(_child.given, family_surname),
+                    )
+                _named_children.append(
+                    (_child, _child_name, _collision_suffix_for(_child), _child_ctx_year, _child_ctx_place)
+                )
+            for _i in range(len(_named_children)):
+                for _j in range(_i + 1, len(_named_children)):
+                    _row_a, _name_a, _suffix_a, _ctx_y_a, _ctx_p_a = _named_children[_i]
+                    _row_b, _name_b, _suffix_b, _ctx_y_b, _ctx_p_b = _named_children[_j]
+                    result.sibling_facts.append(
+                        SiblingFact(
+                            _name_a, _name_b, document_url, snippet,
+                            sibling_a_identity_suffix=_suffix_a,
+                            sibling_b_identity_suffix=_suffix_b,
+                            sibling_a_birth_year=_row_a.birth_year, sibling_a_birth_place=_row_a.birth_place,
+                            sibling_b_birth_year=_row_b.birth_year, sibling_b_birth_place=_row_b.birth_place,
+                            sibling_a_context_birth_year=_ctx_y_a, sibling_a_context_birth_place=_ctx_p_a,
+                            sibling_b_context_birth_year=_ctx_y_b, sibling_b_context_birth_place=_ctx_p_b,
+                        )
+                    )
+
             # Grandparent-to-spouse parent_child_facts: scoped to the subject's
             # couple so a multi-family sheet only links each grandparent pair to
             # the spouse whose family name was reconciled to them, not positionally
@@ -1495,12 +1575,6 @@ def _family_sheet_candidates(
                     if normalize_name(sibling.given or "") == normalize_name(subject_given):
                         continue
                     fact(sibling, family_surname, _collision_suffix_for(sibling))
-                    name = sibling.full_name(family_surname)
-                    if name:
-                        add(
-                            name, "subject-is-sibling", "sibling", "family_sheet_sibling",
-                            birth_year=sibling.birth_year, birth_place=sibling.birth_place,
-                        )
                 for gp in sheet.extra_grandparents:
                     fact(gp)
 
@@ -1649,6 +1723,7 @@ class ExtractionResult:
     person_facts: list[PersonFact] = field(default_factory=list)
     marriages: list[MarriageFact] = field(default_factory=list)
     parent_child_facts: list[ParentChildFact] = field(default_factory=list)
+    sibling_facts: list[SiblingFact] = field(default_factory=list)
 
 
 @lru_cache(maxsize=1024)
@@ -2007,6 +2082,34 @@ def extract_relatives(
 
     result.marriages.extend(sheet_result.marriages)
     result.parent_child_facts.extend(sheet_result.parent_child_facts)
+    # M029/T03: fold sibling facts with a dedup guard. A multi-block
+    # document can emit the same child pair from two family-sheet blocks
+    # (e.g. the same couple transcribed twice in one compilation), and a
+    # duplicate sibling edge is noise, not signal -- the clique is a set
+    # of unordered pairs, so the second (a, b, url) is dropped. The key
+    # carries each side's own birth data and identity suffix, exactly
+    # like the candidate dedup above, so two same-named siblings split
+    # apart by birth data (INV-02) are NOT collapsed -- only the truly
+    # identical pair from a re-transcribed block is. sibling_a/b are
+    # emitted in a deterministic order, so the unordered pair needs no
+    # sorting here.
+    seen_sibling_pairs: set[tuple] = set()
+    for sf in sheet_result.sibling_facts:
+        key = (
+            normalize_name(sf.sibling_a_name),
+            sf.sibling_a_birth_year,
+            sf.sibling_a_birth_place,
+            sf.sibling_a_identity_suffix,
+            normalize_name(sf.sibling_b_name),
+            sf.sibling_b_birth_year,
+            sf.sibling_b_birth_place,
+            sf.sibling_b_identity_suffix,
+            sf.document_url,
+        )
+        if key in seen_sibling_pairs:
+            continue
+        seen_sibling_pairs.add(key)
+        result.sibling_facts.append(sf)
 
     # Columnar vital registers -- birth/death/baptism lists with their own
     # Father and Mother columns. A different shape entirely from the

@@ -658,15 +658,100 @@ def test_same_named_siblings_receive_both_sibling_edges_as_a_clique():
     otto_ids = {p.id for p in ottos}
 
     # Karl (the subject child) must hold a sibling edge to BOTH same-named
-    # siblings. Pre-T01 the sibling candidate carried no birth data, so
-    # both collapsed onto the default identity and the same-named
-    # sibling's edge was dropped -- a star, not a clique.
+    # siblings, and every such edge must flow through the SiblingFact path
+    # (pattern family_sheet_sibling_fact) -- not the now-removed
+    # subject-is-sibling candidate, which carried no birth data and so
+    # collapsed both Ottos onto the default identity, dropping one edge
+    # and leaving a star instead of a clique (M029/S02).
     sibling_ids = set()
+    sibling_patterns = set()
     for rel in graph.relationships():
         if rel.type != "sibling":
             continue
         if rel.person_a == karl.id:
             sibling_ids.add(rel.person_b)
+            sibling_patterns.add(rel.evidence.pattern_name)
         elif rel.person_b == karl.id:
             sibling_ids.add(rel.person_a)
+            sibling_patterns.add(rel.evidence.pattern_name)
     assert sibling_ids == otto_ids, (sibling_ids, otto_ids)
+    assert sibling_patterns == {"family_sheet_sibling_fact"}, sibling_patterns
+
+
+# ----------------------------------------------------------------------
+# M029/S01/T05: the family-sheet sibling clique. A single visit with the
+# PARENT as the subject must link every child to every sibling (a full
+# clique), not a star around whichever child the crawl happened to search.
+# The root cause is that a child's full name almost never appears as a
+# contiguous phrase in the source (the child row carries only the given
+# name), so searching a child by name finds nothing and the old
+# subject-is-sibling path -- which only fired when a child was the subject
+# -- left the clique as a star. All names are SYNTHETIC_POOL names (INV-05).
+# ----------------------------------------------------------------------
+
+_SIBLING_CLIQUE_PARENT_SHEET = (
+    "husband:   Weber           Gustav          1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna            1 Jan 1902 Arzis\n"
+    "children:                  Karl            1 Jan 1925 Arzis\n"
+    "                           Otto            1 Jan 1927 Arzis\n"
+    "                           Berta           1 Jan 1929 Arzis\n"
+)
+
+
+def test_parent_visit_links_every_child_to_every_sibling_as_a_clique():
+    table = load_variant_table()
+    graph = PersonGraph()
+
+    # The subject is the WIFE (a parent), not any child.
+    _visit_hit(
+        graph, "Anna", "Mueller", _SIBLING_CLIQUE_PARENT_SHEET,
+        "https://example.invalid/weber_parent_clique.txt", table,
+    )
+
+    children = [
+        p for p in graph.people()
+        if p.primary_surname == "Weber"
+        and p.primary_given in ("Karl", "Otto", "Berta")
+    ]
+    assert len(children) == 3, [(p.primary_given, p.id) for p in children]
+    child_ids = {p.id for p in children}
+
+    # Every child must hold a sibling edge to BOTH of the other two
+    # children -- a full 3-edge clique, not a star.
+    neighbors: dict[str, set[str]] = {pid: set() for pid in child_ids}
+    for rel in graph.relationships():
+        if rel.type != "sibling":
+            continue
+        if rel.person_a in child_ids and rel.person_b in child_ids:
+            neighbors[rel.person_a].add(rel.person_b)
+            neighbors[rel.person_b].add(rel.person_a)
+    for pid, others in neighbors.items():
+        assert others == child_ids - {pid}, (pid, others)
+
+
+def test_sibling_facts_are_deduped_across_blocks():
+    # M029/S01/T03: the same couple transcribed into two family-sheet
+    # blocks of one compilation document emits the same child pair twice;
+    # extract_relatives must fold it into a single SiblingFact per
+    # (sibling_a, sibling_b, document_url) pair -- a duplicate sibling
+    # edge is noise, not signal. Names are SYNTHETIC_POOL names (INV-05).
+    sheet = (
+        "husband:   Weber           Gustav          1 Jan 1900 Arzis\n"
+        "wife:      Mueller         Anna            1 Jan 1902 Arzis\n"
+        "children:                  Karl            1 Jan 1925 Arzis\n"
+        "                           Otto            1 Jan 1927 Arzis\n"
+    )
+    document = sheet + "\nsome unrelated prose line about the village\n\n" + sheet
+
+    result = extract_relatives(
+        document, "Anna", "Mueller", "https://example.invalid/weber_dup.txt",
+    )
+
+    pairs = [
+        (sf.sibling_a_name, sf.sibling_b_name, sf.document_url)
+        for sf in result.sibling_facts
+    ]
+    # The full clique is one unordered pair (Karl<->Otto), emitted once.
+    assert pairs == [
+        ("Karl Weber", "Otto Weber", "https://example.invalid/weber_dup.txt"),
+    ], pairs

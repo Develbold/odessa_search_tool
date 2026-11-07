@@ -10,7 +10,7 @@ from . import presence
 from . import sanity
 from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
-from .graph import PersonGraph, build_relationship
+from .graph import PersonGraph, _symmetric_endpoint_order, build_relationship
 from .http_client import PoliteSession, RequestBudgetExceeded
 from .models import Evidence, FactSource, Person, Relationship, SearchHit
 from .normalization import VariantTable, load_variant_table, person_identity_key
@@ -781,6 +781,127 @@ def process_search_hit(
             and rel_identity not in visited_identities
         ):
             queue.append((rel_given, rel_surname, depth + 1))
+
+    # Sibling clique pulled off a family sheet (M029): every unordered
+    # child pair the sheet names, independent of which family member the
+    # crawl subject matched -- mirroring the parent_child_facts loop above.
+    # This is what links a parent's children to each other even when the
+    # crawl never searches any child as its own subject (a child's full
+    # name almost never appears as a contiguous phrase in the source, so
+    # the search-by-name path finds nothing for them).
+    #
+    # Runs AFTER the relatives loop above so a prose spouse candidate
+    # (processed there) keeps its first claim on a pair that the sheet
+    # also lists as siblings -- the structural check below then rejects
+    # the sibling edge as contradictory, preserving the original
+    # spouse-before-sibling order.
+    for sf in extraction.sibling_facts:
+        a_given, a_surname = split_full_name(sf.sibling_a_name)
+        b_given, b_surname = split_full_name(sf.sibling_b_name)
+        if not (a_given and a_surname and b_given and b_surname):
+            continue
+        # Each side resolves independently through its own birth data (or
+        # the record-context data, identity routing only), plus a same-sheet
+        # collision suffix -- the same check/persist pattern as parent_child_facts.
+        a_birth_year = sf.sibling_a_birth_year if sf.sibling_a_birth_year is not None else sf.sibling_a_context_birth_year
+        a_birth_place = sf.sibling_a_birth_place if sf.sibling_a_birth_place is not None else sf.sibling_a_context_birth_place
+        b_birth_year = sf.sibling_b_birth_year if sf.sibling_b_birth_year is not None else sf.sibling_b_context_birth_year
+        b_birth_place = sf.sibling_b_birth_place if sf.sibling_b_birth_place is not None else sf.sibling_b_context_birth_place
+        sibling_a = graph.get_or_create_person(
+            a_given, a_surname, variant_table, depth + 1,
+            identity_suffix=(
+                sf.sibling_a_identity_suffix
+                or graph.resolve_identity_suffix(a_given, a_surname, variant_table, a_birth_year, a_birth_place)
+            ),
+        )
+        sibling_b = graph.get_or_create_person(
+            b_given, b_surname, variant_table, depth + 1,
+            identity_suffix=(
+                sf.sibling_b_identity_suffix
+                or graph.resolve_identity_suffix(b_given, b_surname, variant_table, b_birth_year, b_birth_place)
+            ),
+        )
+        graph.merge_person_attrs(
+            sibling_a.id,
+            birth_year=sf.sibling_a_birth_year, birth_place=sf.sibling_a_birth_place,
+            fact_sources={
+                f: FactSource(sf.document_url, sf.evidence_snippet, note=sf.evidence_note)
+                for f in ("birth_year", "birth_place") if getattr(sf, f"sibling_a_{f}")
+            } or None,
+        )
+        graph.merge_person_attrs(
+            sibling_b.id,
+            birth_year=sf.sibling_b_birth_year, birth_place=sf.sibling_b_birth_place,
+            fact_sources={
+                f: FactSource(sf.document_url, sf.evidence_snippet, note=sf.evidence_note)
+                for f in ("birth_year", "birth_place") if getattr(sf, f"sibling_b_{f}")
+            } or None,
+        )
+        if sibling_a.id == sibling_b.id:
+            # A person cannot be their own sibling: both sides of this
+            # sibling fact collapsed to one node (two same-named children
+            # with no distinguishing birth data). Keep the person, skip
+            # the self-loop (INV-03 shape).
+            continue
+
+        # Only link children who share a validly-recorded parent: a child
+        # whose parent-child edge was rejected (chronological or structural
+        # implausibility) has no parent in the parent-child graph, and must
+        # NOT be pulled into the sibling clique -- the rejected edge leaves
+        # that person unlinked, not linked to siblings (INV-03).
+        pcg = graph._parent_child_graph
+        parents_a = set(pcg.predecessors(sibling_a.id)) if pcg.has_node(sibling_a.id) else set()
+        parents_b = set(pcg.predecessors(sibling_b.id)) if pcg.has_node(sibling_b.id) else set()
+        if not (parents_a & parents_b):
+            continue
+
+        violation = sanity.check_siblings(sibling_a, sibling_b)
+        if violation is None:
+            structural_reason = graph.check_structural_integrity(sibling_a.id, sibling_b.id, "sibling")
+            if structural_reason:
+                violation = sanity.SanityViolation(structural_reason)
+        if violation is not None:
+            logger.warning(
+                "[depth %d] Not linking %s as sibling to %s: %s",
+                depth, sibling_a.display_name(), sibling_b.display_name(), violation.reason,
+            )
+            graph.merge_person_attrs(
+                sibling_b.id,
+                notes=[
+                    f"Not linked as sibling to {sibling_a.display_name()}: {violation.reason} "
+                    f"(pattern family_sheet_sibling_fact, source {sf.document_url})"
+                ],
+            )
+            continue
+
+        a_id, b_id = _symmetric_endpoint_order(sibling_a.id, sibling_b.id)
+        graph.add_relationship(Relationship(
+            type="sibling",
+            person_a=a_id,
+            person_b=b_id,
+            confidence=0.85,
+            evidence=Evidence(
+                document_url=sf.document_url,
+                search_name=person.display_name(),
+                category="",
+                snippet_text=sf.evidence_snippet,
+                pattern_name="family_sheet_sibling_fact",
+                note=sf.evidence_note,
+            ),
+        ))
+
+        for key, key_given, key_surname, key_id in (
+            (person_identity_key(a_given, a_surname, variant_table), a_given, a_surname, sibling_a.id),
+            (person_identity_key(b_given, b_surname, variant_table), b_given, b_surname, sibling_b.id),
+        ):
+            key_identity = (key.given, key.surname)
+            if (
+                queue is not None
+                and _hop_gate_allows(config, graph, key_id, depth)
+                and _generation_gate_allows(graph, key_id, config.max_generations)
+                and key_identity not in visited_identities
+            ):
+                queue.append((key_given, key_surname, depth + 1))
 
 
 @dataclass

@@ -8,7 +8,9 @@ import logging
 
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
+from odessa_tool.graph import PersonGraph
 from odessa_tool.models import SearchHit
+from odessa_tool.normalization import load_variant_table
 
 _DOC_A_URL = "https://example.invalid/family_a.txt"
 _DOC_B_URL = "https://example.invalid/family_b.txt"
@@ -198,3 +200,56 @@ def test_run_crawl_prefers_parent_child_over_conflicting_sibling(monkeypatch):
     assert graph.get_person(fam.husb_id).id == father.id
     assert set(fam.child_ids) == {otto.id, brother.id}
     assert otto.id in families[0].child_ids
+
+
+# ----------------------------------------------------------------------
+# M029/S01/T05: the family-sheet sibling clique regression. A single
+# visit with the PARENT as the subject must link every child to every
+# sibling (a full 3-edge clique), not a star around whichever child the
+# crawl happened to search first. The child row carries only the given
+# name, so a child's full name almost never appears as a contiguous
+# phrase in the source; searching a child by name finds nothing, and the
+# old subject-is-sibling path (which only fired when a child was the
+# subject) left the clique as a star. Names are SYNTHETIC_POOL (INV-05).
+# ----------------------------------------------------------------------
+
+_SIBLING_CLIQUE_PARENT_SHEET = (
+    "husband:   Weber           Gustav          1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna            1 Jan 1902 Arzis\n"
+    "children:                  Karl            1 Jan 1925 Arzis\n"
+    "                           Otto            1 Jan 1927 Arzis\n"
+    "                           Berta           1 Jan 1929 Arzis\n"
+)
+
+
+def test_sibling_clique_parent_subject_links_every_child_to_every_sibling():
+    table = load_variant_table()
+    graph = PersonGraph()
+
+    # The subject is the WIFE (a parent), not any child.
+    anna = graph.get_or_create_person("Anna", "Mueller", table, 0)
+    crawl.process_search_hit(
+        graph, anna, "Anna", "Mueller", _SIBLING_CLIQUE_PARENT_SHEET,
+        "https://example.invalid/weber_parent_clique.txt", 0, None, table,
+        logging.getLogger("test_crawl_structural_sibling_clique"), queue=None,
+    )
+
+    children = [
+        p for p in graph.people()
+        if p.primary_surname == "Weber"
+        and p.primary_given in ("Karl", "Otto", "Berta")
+    ]
+    assert len(children) == 3, [(p.primary_given, p.id) for p in children]
+    child_ids = {p.id for p in children}
+
+    # Every child must hold a sibling edge to BOTH of the other two
+    # children -- a full 3-edge clique, not a star.
+    neighbors: dict[str, set[str]] = {pid: set() for pid in child_ids}
+    for rel in graph.relationships():
+        if rel.type != "sibling":
+            continue
+        if rel.person_a in child_ids and rel.person_b in child_ids:
+            neighbors[rel.person_a].add(rel.person_b)
+            neighbors[rel.person_b].add(rel.person_a)
+    for pid, others in neighbors.items():
+        assert others == child_ids - {pid}, (pid, others)
