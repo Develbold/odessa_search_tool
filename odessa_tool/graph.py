@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import deque
-from typing import Literal
+from typing import Iterable, Literal
 
 import networkx as nx
 
@@ -370,6 +370,22 @@ class PersonGraph:
         self._lineage_ancestors: set[str] = set()
         self._lineage_descendants: set[str] = set()
         self._lineage_component: set[str] = set()
+        # M027/S01 phase-1: the direct-ancestor person ids the crawl actually
+        # searched during the ancestors-first ancestor climb (oldest-first).
+        # Populated by crawl.run_crawl when strategy == "ancestors-first";
+        # phase 2 (S02) re-anchors on the oldest members of this set.  Empty
+        # under direct-first/bfs (phase 1 is not performed).
+        self.direct_ancestors: set[str] = set()
+        # M027/S02 phase-2: the ancestor-anchored downward sweep state.
+        # ``_phase2_active`` flips true once ``activate_phase2`` has run
+        # (only under ancestors-first, after the phase-1 climb drains);
+        # ``_phase2_descendants`` is the descendant scope -- everyone
+        # reachable downward from any direct ancestor via parent-child
+        # edges -- and grows as the sweep discovers deeper descendants.
+        # Empty and inactive under direct-first/bfs (phase 2 is not
+        # performed), so their enqueue gates stay byte-identical.
+        self._phase2_active: bool = False
+        self._phase2_descendants: set[str] = set()
 
     @property
     def identity_version(self) -> int:
@@ -1129,6 +1145,54 @@ class PersonGraph:
         generation = self._generation.get(person_id)
         return generation is None or generation <= max_generations
 
+    def descendants_of(self, person_ids: Iterable[str]) -> set[str]:
+        """Every node reachable downward from any of ``person_ids`` via
+        parent-child edges (the transitive closure over the
+        parent-child-only graph).  Used by phase 2 (M027/S02) to compute
+        the ancestor-anchored descendant scope from the collected direct
+        ancestors.  Purely read-only on the pcg -- no memo bump needed
+        (nothing here changes topology or identity)."""
+        result: set[str] = set()
+        stack = list(person_ids)
+        while stack:
+            pid = stack.pop()
+            for child in self._parent_child_graph.successors(pid):
+                if child not in result:
+                    result.add(child)
+                    stack.append(child)
+        return result
+
+    def activate_phase2(self) -> None:
+        """M027/S02: re-anchor on the collected direct ancestors and mark
+        the ancestor-anchored downward sweep active.
+
+        Computes ``_phase2_descendants`` as everyone currently reachable
+        downward from ``direct_ancestors`` via parent-child edges, then
+        flips ``_phase2_active`` so ``is_phase2_descendant`` (and, through
+        it, SearchQueue's classification and crawl.py's enqueue gates)
+        start consulting the ancestor-anchored scope instead of
+        root-relative lineage.  Idempotent: a second call is a no-op.  The
+        scope grows afterward as ``add_relationship`` links a descendant
+        parent to a newly-discovered child.
+
+        Does not bump ``_topology_version``: activation changes no node,
+        edge or generation root -- it only computes a read-only reachable
+        set, and the phase-2 classification lives outside the lineage
+        memo (which stays root-relative)."""
+        if self._phase2_active:
+            return
+        self._phase2_descendants = self.descendants_of(self.direct_ancestors)
+        self._phase2_active = True
+
+    def is_phase2_descendant(self, person_id: str) -> bool:
+        """True only while phase 2 is active and ``person_id`` is a
+        descendant of the collected direct-ancestor set -- the
+        ancestor-anchored classification, distinct from root-relative
+        ``lineage()`` (a root sibling like August is ``"collateral"`` by
+        lineage but a phase-2 descendant).  Always False under
+        direct-first/bfs and before ``activate_phase2`` runs."""
+        return self._phase2_active and person_id in self._phase2_descendants
+
     def lineage(self, person_id: str) -> Lineage:
         """Classify ``person_id`` relative to the crawl root using
         parent-child reachability only.
@@ -1269,6 +1333,13 @@ class PersonGraph:
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
             self._parent_child_graph.add_edge(rel.person_a, rel.person_b)
+            # M027/S02: a descendant's newly-linked child joins the
+            # ancestor-anchored phase-2 scope (the downward sweep discovers
+            # deeper descendants as it searches).  Inactive under
+            # direct-first/bfs and before activate_phase2 runs, so this
+            # mutates nothing there.
+            if self._phase2_active and rel.person_a in self._phase2_descendants:
+                self._phase2_descendants.add(rel.person_b)
         # D085: bumped only here -- the duplicate-evidence early return
         # above mutates nothing, so bumping there would only waste rebuilds.
         self._topology_version += 1

@@ -75,12 +75,18 @@ class CrawlConfig:
     max_generations: int = 5
     max_requests: int = 100
 
-    # Search order strategy -- ordering only: changes who is searched first,
-    # never who is eligible (eligibility stays in crawl.py's enqueue gates).
-    # "direct-first" serves ancestors before descendants before collateral;
-    # "bfs" preserves the original FIFO order.  Does not interact with either
-    # crawl bound.
-    search_strategy: str = "direct-first"
+    # Search order strategy.  The default "ancestors-first" is a two-phase
+    # crawl: it climbs the direct ancestor line oldest-first up to
+    # max_generations, then sweeps back down -- searching the descendants of
+    # those oldest ancestors within the remaining request budget.  Because
+    # that downward sweep reaches people a direct-line-first order never
+    # does, ancestors-first is an *eligibility expansion*, not a pure
+    # re-ordering.  "direct-first" serves the direct line before collateral
+    # (ancestors then descendants then siblings/spouses/cousins) and "bfs"
+    # restores the original FIFO hop order -- both are rollbacks that search
+    # the same people as each other.  max_tree_search_depth and
+    # max_generations both still apply.
+    search_strategy: str = "ancestors-first"
     max_hits_per_category: int = 20
     max_docs_per_person: int = 10
 

@@ -253,6 +253,11 @@ def test_strategy_identical_eligibility(monkeypatch):
     """The set of people searched is identical between direct-first and bfs;
     only the sequence differs.  Guards against one strategy silently skipping
     people the other would find.
+
+    ancestors-first is an eligibility EXPANSION, not a pure re-ordering: at
+    the same depth gate it climbs to older ancestors beyond the
+    max_tree_search_depth hop gate, so it searches a strict superset of the
+    direct-first set (D126).
     """
     hits_for_otto = [
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
@@ -291,6 +296,28 @@ def test_strategy_identical_eligibility(monkeypatch):
     assert searched["direct-first"] != searched["bfs"], (
         "direct-first and bfs produced identical search order — "
         "one of them is not working correctly"
+    )
+
+    # ancestors-first is an eligibility EXPANSION (D126): at the same depth
+    # gate it climbs to older ancestors beyond the hop gate, so it searches a
+    # strict superset of the direct-first set.
+    df1_calls = _run(
+        _config(max_tree_search_depth=1, strategy="direct-first"),
+        _make_stubs(hits_for_otto, hits_for_Sterbweiderich),
+        monkeypatch,
+    )
+    af1_calls = _run(
+        _config(max_tree_search_depth=1, strategy="ancestors-first"),
+        _make_stubs(hits_for_otto, hits_for_Sterbweiderich),
+        monkeypatch,
+    )
+    df1_set = set(df1_calls)
+    af1_set = set(af1_calls)
+    assert df1_set < af1_set, (
+        "ancestors-first must be an eligibility EXPANSION over direct-first "
+        f"(a strict superset) at the same depth gate: "
+        f"direct-first-only={sorted(df1_set - af1_set)}, "
+        f"ancestors-first-only={sorted(af1_set - df1_set)}"
     )
 
 
@@ -467,3 +494,194 @@ def test_tight_budget_direct_first_finishes_current_person_before_stopping(monke
         f"New searches started after budget exceeded: "
         f"{set(search_calls) - {('Otto', 'Brenner')}}"
     )
+
+
+# ---------------------------------------------------------------------------
+# ancestors-first phase-1 (M027/S01): ancestor climb beyond the hop gate
+# ---------------------------------------------------------------------------
+
+def _run_graph(config, stubs, monkeypatch):
+    """Run the crawl with stubs; return (ordered_search_calls, graph)."""
+    fake_discover, fake_search, fake_fetch = stubs
+    monkeypatch.setattr(crawl, "discover_form", fake_discover)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    search_calls: list[tuple[str, str]] = []
+
+    def recording_search(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        search_calls.append((given, surname))
+        return fake_search(session, form_config, given, surname, logger, village_filter, max_hits, state)
+
+    monkeypatch.setattr(crawl, "search_all_categories", recording_search)
+    logger = logging.getLogger("test_crawl_direct_first")
+    graph = crawl.run_crawl(config, logger)
+    return search_calls, graph
+
+
+def _full_fixture_hits():
+    """Otto's nuclear + parents sheets, and Sterbweiderich's grandparents sheet."""
+    hits_for_otto = [
+        SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
+        SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
+    ]
+    hits_for_Sterbweiderich = [
+        SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
+    ]
+    return _make_stubs(hits_for_otto, hits_for_Sterbweiderich)
+
+
+def test_ancestors_first_phase1_reaches_oldest_ancestors_beyond_hop_gate(monkeypatch):
+    """Under ancestors-first the ancestor up-climb is bounded by
+    max_generations, not the max_tree_search_depth hop gate: with
+    max_tree_search_depth=1 the grandparents (Wilhelm/Martha, depth 2) are
+    still searched, and served oldest-first (before the still-pending
+    mother Marta)."""
+    calls, graph = _run_graph(
+        _config(max_tree_search_depth=1, strategy="ancestors-first"),
+        _full_fixture_hits(),
+        monkeypatch,
+    )
+    given_names = [g for g, _ in calls]
+
+    # Grandparents (depth 2) searched despite the depth-1 hop gate.
+    assert "Wilhelm" in given_names, f"grandfather Wilhelm not climbed to: {given_names}"
+    assert "Martha" in given_names, f"grandmother Martha not climbed to: {given_names}"
+
+    # Oldest-first: grandparents (generation 2) served before the
+    # still-pending mother Marta (generation 1).
+    assert given_names.index("Wilhelm") < given_names.index("Marta"), (
+        f"grandfather should precede mother (oldest-first): {given_names}"
+    )
+
+    # Phase-1 collection: every climbed direct ancestor is recorded for
+    # phase 2 re-anchoring.
+    people_by_id = {p.id: p for p in graph.people()}
+    ancestor_given = {people_by_id[pid].primary_given for pid in graph.direct_ancestors}
+    assert {"Sterbweiderich", "Marta", "Wilhelm", "Martha"}.issubset(ancestor_given), (
+        f"direct_ancestors missing a climbed ancestor: {ancestor_given}"
+    )
+
+
+def test_direct_first_does_not_climb_beyond_hop_gate(monkeypatch):
+    """direct-first keeps the max_tree_search_depth hop gate exactly as
+    before: with depth=1 the grandparents are NOT searched, and the phase-1
+    direct-ancestor set stays empty (ancestors-first is non-default)."""
+    calls, graph = _run_graph(
+        _config(max_tree_search_depth=1, strategy="direct-first"),
+        _full_fixture_hits(),
+        monkeypatch,
+    )
+    given_names = [g for g, _ in calls]
+
+    assert "Wilhelm" not in given_names, (
+        f"direct-first climbed beyond the hop gate: {given_names}"
+    )
+    assert "Martha" not in given_names, (
+        f"direct-first climbed beyond the hop gate: {given_names}"
+    )
+    # Phase-1 is not performed under direct-first.
+    assert graph.direct_ancestors == set()
+
+
+# ---------------------------------------------------------------------------
+# ancestors-first phase-2 (M027/S02): ancestor-anchored downward descendant
+# enumeration, budget-bounded (no generation/depth cap).  All names are
+# SYNTHETIC_POOL (INV-05): Karl/Vogt/Sophie/Gustav/Brenner.
+# ---------------------------------------------------------------------------
+
+_URL_KARL_FAMILY = "https://example.invalid/karl_family.txt"
+# Karl's own family: wife Sophie (a spouse married into the family) and son
+# Gustav (Otto's grandchild, depth 2 -- beyond the max_tree_search_depth=1
+# hop gate that only the phase-2 downward sweep can cross).
+_TEXT_KARL_FAMILY = (
+    "husband:   Brenner        Karl             1 Jan 1920 Arzis\n"
+    "wife:      Vogt           Sophie           1 Jan 1922 Arzis\n"
+    "children:                 Gustav           1 Jan 1945 Arzis\n"
+)
+
+
+def _full_fixture_with_grandchild():
+    """The full ancestor set plus Karl's own family, so phase 2 has a deep
+    descendant (Gustav, a grandchild) to sweep toward."""
+    hits_for_otto = [
+        SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
+        SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
+    ]
+    hits_for_Sterbweiderich = [
+        SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
+    ]
+    return _make_stubs(
+        hits_for_otto, hits_for_Sterbweiderich,
+        extra_hits={("Karl", "Brenner"): [SearchHit(document_url=_URL_KARL_FAMILY, snippet=_TEXT_KARL_FAMILY)]},
+    )
+
+
+def test_ancestors_first_phase2_enumerates_descendants_beyond_the_hop_gate(monkeypatch):
+    """Phase 2 re-anchors on the collected direct ancestors and sweeps their
+    descendants downward with no depth/generation cap: the grandchild Gustav
+    (depth 2, beyond the max_tree_search_depth=1 hop gate) and the
+    collateral-through-ancestor August (Otto's sibling, a child of Sterbweiderich)
+    are both searched.  Sophie -- Karl's spouse, married into the family, not
+    a descendant of the ancestor set -- is NOT swept (sideways spread stays
+    hop-capped)."""
+    calls, graph = _run_graph(
+        _config(max_tree_search_depth=1, strategy="ancestors-first"),
+        _full_fixture_with_grandchild(),
+        monkeypatch,
+    )
+    given_names = [g for g, _ in calls]
+
+    # Gustav is a grandchild (depth 2): the phase-1 hop gate alone would
+    # never enqueue him; only the phase-2 downward sweep reaches him.
+    assert "Gustav" in given_names, (
+        f"grandchild Gustav must be reached by the phase-2 downward sweep: {given_names}"
+    )
+    # August is collateral by root-relative lineage (Otto's sibling) but a
+    # descendant of Sterbweiderich -- the ancestor-anchored scope must reach him.
+    assert "August" in given_names, (
+        f"collateral-through-ancestor August must be reached by phase 2: {given_names}"
+    )
+    # Sophie is Karl's spouse (married in): not a descendant of the ancestor
+    # set, so the downward sweep must not enumerate her (sideways spread
+    # remains hop-capped at max_tree_search_depth=1).
+    assert "Sophie" not in given_names, (
+        f"the married-in spouse Sophie must not be swept by phase 2: {given_names}"
+    )
+
+    # Phase 1 (ancestor climb) completes before phase 2 (downward sweep):
+    # every ancestor is searched before the phase-2-only reachables.
+    ancestor_positions = [i for i, g in enumerate(given_names) if g in _KNOWN_ANCESTORS]
+    assert ancestor_positions, "no ancestor searches recorded"
+    for g in ("Gustav", "August"):
+        assert max(ancestor_positions) < given_names.index(g), (
+            f"{g} must be searched after the ancestor climb (phase 1 before phase 2): {given_names}"
+        )
+
+    # Phase 2 genuinely activated, ancestor-anchored.
+    assert graph._phase2_active, "phase 2 must be active after the ancestor climb"
+    assert graph.direct_ancestors, "the ancestor set must be non-empty for phase 2"
+
+
+def test_direct_first_and_bfs_do_not_activate_phase2(monkeypatch):
+    """Phase 2 is ancestors-first-only: direct-first and bfs never collect
+    direct_ancestors and never activate the downward sweep, so their enqueue
+    gates stay byte-identical to before M027 (is_phase2_descendant is always
+    False)."""
+    for strategy in ("direct-first", "bfs"):
+        calls, graph = _run_graph(
+            _config(max_tree_search_depth=2, strategy=strategy),
+            _full_fixture_hits(),
+            monkeypatch,
+        )
+        assert graph.direct_ancestors == set(), (
+            f"{strategy} must not collect direct ancestors: {graph.direct_ancestors}"
+        )
+        assert not graph._phase2_active, f"{strategy} must not activate phase 2"
+        assert graph._phase2_descendants == set(), (
+            f"{strategy} must not compute a phase-2 descendant scope: {graph._phase2_descendants}"
+        )
+        # No person may classify as a phase-2 descendant under these
+        # strategies.
+        assert not any(graph.is_phase2_descendant(p.id) for p in graph.people()), (
+            f"{strategy} must leave is_phase2_descendant False for every person"
+        )

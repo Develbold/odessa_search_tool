@@ -96,7 +96,7 @@ Key options:
 | `--given` / `--surname` | Starting person (required) |
 | `--max-tree-search-depth` | How many relationship hops to follow out from the starting person (default 2). This is what bounds *sideways* spread: spouse and sibling links cost no generations at all, so a chain of marriages walks the whole village if nothing stops it |
 | `--max-generations` | How many generations *above* the starting person to search (default 5). An ancestor further up is still recorded when a searched relative's document names them, it is just not searched in its own right. Descendants are deliberately not bounded by this -- following a line forward is limited only by `--max-tree-search-depth` |
-| `--strategy` | Search order: `direct-first` (default) or `bfs`. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins. `bfs` is the plain breadth-first hop order the tool used before. Both orders search exactly the same people and both `--max-tree-search-depth` and `--max-generations` bounds still apply -- the flag changes only who is searched first |
+| `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor both `--max-tree-search-depth` and `--max-generations` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
@@ -884,9 +884,10 @@ plain FIFO -- the order the tool used before. For each person popped:
 5. Every newly-discovered relative is added to the queue at `depth + 1`,
    until `--max-tree-search-depth` or `--max-requests` is reached. An
    ancestor more than `--max-generations` above the starting person is
-   recorded but never queued. Under `--strategy direct-first` the queue
-   is not a plain FIFO: the tier each entry belongs to is recomputed at
-   pop time (see [Search order](#search-order) below), so a person who
+   recorded but never queued. Under `--strategy direct-first` (and, for its
+   ancestor-anchored phases, `--strategy ancestors-first`) the queue is not
+   a plain FIFO: the tier each entry belongs to is recomputed at pop time
+   (see [Search order](#search-order) below), so a person who
    was queued as collateral can be promoted to a direct-line tier if the
    graph grows to show a path before their turn comes.
 
@@ -902,11 +903,22 @@ forever.
 
 #### Search order
 
-Under `--strategy direct-first` (the default) the queue has five tiers,
-drained most-direct-first: **self** → **ancestor** → **descendant** →
-**collateral** → **unconnected**. Within a tier, arrival order is preserved,
-so two ancestors discovered at the same step are searched in the order they
-were found.
+The default `--strategy ancestors-first` is a two-phase crawl. Phase one
+climbs the direct ancestor line oldest-first -- great-grandparent before
+grandparent before parent -- up to `--max-generations`. Phase two sweeps
+back down from those oldest ancestors, searching their descendants within
+whatever request budget remains. Because that downward sweep reaches people
+a direct-line-first order never does, ancestors-first is an *eligibility
+expansion*: it searches more people than the rollbacks, not merely the same
+people in a different order.
+
+`--strategy direct-first` (a rollback) drains the queue most-direct-first
+across five tiers: **self** → **ancestor** → **descendant** → **collateral**
+→ **unconnected**. `--strategy bfs` restores the plain breadth-first hop
+order the tool used before. `direct-first` and `bfs` search exactly the same
+people as each other -- neither adds or removes anyone relative to the other.
+Within a tier, arrival order is preserved, so two ancestors discovered at the
+same step are searched in the order they were found.
 
 Directness is computed from parent-child paths to the starting person in
 the *growing* graph -- it is never guessed from relationship labels. Because
@@ -920,11 +932,11 @@ promotion is visible in the log as:
 Re-promoted REDACTED REDACTED: collateral -> ancestor
 ```
 
-The set of people eligible for search is identical under both strategies:
-`--strategy` does not add or remove anyone. Both `--max-tree-search-depth`
-and `--max-generations` bound the search space exactly as before. A person
-the classifier cannot place (no known path to the starting person yet) lands
-in the `unconnected` tier and is served last -- it is never dropped.
+All three strategies honor both `--max-tree-search-depth` and
+`--max-generations`; the flag changes which people are searched and in what
+order, never the bounds themselves. A person the classifier cannot place (no
+known path to the starting person yet) lands in the `unconnected` tier and is
+served last -- it is never dropped.
 
 Every pop logs the tier it used:
 

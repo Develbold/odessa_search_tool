@@ -251,3 +251,115 @@ def test_guard_note_phrases_are_distinct_from_the_families_same_sex_note():
             assert guard.split(":")[0].strip() != family.split(":")[0].strip(), (
                 "the guard phrase must be distinguishable from the families() phrase"
             )
+
+
+# ----------------------------------------------------------------------
+# ancestors-first phase-2 (M027/S02): the downward sweep has no depth /
+# generation cap, so the request budget (INV-04) is its only bound.  A
+# budget exhausted mid-sweep must finish the in-flight person and stop --
+# never run away through the deeper descendants it would otherwise reach.
+# ----------------------------------------------------------------------
+
+_P2_NUCLEAR_URL = "https://example.invalid/p2_otto_nuclear.txt"
+_P2_NUCLEAR = (
+    "husband:   Brenner        Otto             1 Jan 1890 Arzis\n"
+    "wife:      Weber          Anna             1 Jan 1892 Arzis\n"
+    "children:                 Karl             1 Jan 1920 Arzis\n"
+    "children:                 Emma             1 Jan 1922 Arzis\n"
+)
+_P2_PARENTS_URL = "https://example.invalid/p2_otto_parents.txt"
+_P2_PARENTS = (
+    "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+    "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
+    "children:                 Otto             1 Jan 1890 Arzis\n"
+    "children:                 August           1 Jan 1893 Arzis\n"
+)
+_P2_GRANDPARENTS_URL = "https://example.invalid/p2_Sterbweiderich_grandparents.txt"
+_P2_GRANDPARENTS = (
+    "husband:   Brenner        Wilhelm          1 Jan 1835 Arzis\n"
+    "wife:      Fischer        Martha           1 Jan 1837 Arzis\n"
+    "children:                 Sterbweiderich        1 Jan 1860 Arzis\n"
+)
+_P2_KARL_URL = "https://example.invalid/p2_karl_family.txt"
+_P2_KARL = (
+    "husband:   Brenner        Karl             1 Jan 1920 Arzis\n"
+    "wife:      Vogt           Sophie           1 Jan 1922 Arzis\n"
+    "children:                 Gustav           1 Jan 1945 Arzis\n"
+)
+
+_P2_DOCS = {
+    _P2_NUCLEAR_URL: _P2_NUCLEAR,
+    _P2_PARENTS_URL: _P2_PARENTS,
+    _P2_GRANDPARENTS_URL: _P2_GRANDPARENTS,
+    _P2_KARL_URL: _P2_KARL,
+}
+
+
+def test_ancestors_first_phase2_stops_at_budget_exhaustion_without_runaway(monkeypatch):
+    """The phase-2 downward sweep carries no depth/generation cap, so its only
+    bound is the request budget.  With the budget exhausted on the first
+    phase-2 descendant (Karl, Otto's son), the crawl finishes Karl's own
+    search (INV-04: finish the in-flight person) and stops -- it does not run
+    away through Emma / August / Gustav.
+
+    Names are SYNTHETIC_POOL (INV-05): Brenner/Weber/Keller/Fischer/Vogt and
+    Otto/Anna/Karl/Emma/Sterbweiderich/Marta/August/Wilhelm/Martha/Sophie/Gustav.
+    """
+    search_calls: list[tuple[str, str]] = []
+
+    def fake_discover(session, logger):
+        return {}
+
+    def fake_search(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        search_calls.append((given, surname))
+        if (given, surname) == ("Karl", "Brenner"):
+            if not session.allow_over_budget:
+                raise RequestBudgetExceeded("budget exhausted in phase 2")
+            return [SearchHit(document_url=_P2_KARL_URL, snippet=_P2_KARL)]
+        return {
+            ("Otto", "Brenner"): [
+                SearchHit(document_url=_P2_NUCLEAR_URL, snippet=_P2_NUCLEAR),
+                SearchHit(document_url=_P2_PARENTS_URL, snippet=_P2_PARENTS),
+            ],
+            ("Sterbweiderich", "Brenner"): [
+                SearchHit(document_url=_P2_GRANDPARENTS_URL, snippet=_P2_GRANDPARENTS),
+            ],
+        }.get((given, surname), [])
+
+    def fake_fetch(session, url, logger):
+        return _P2_DOCS.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Brenner",
+        max_tree_search_depth=1,
+        max_generations=5,
+        max_requests=1,
+        search_strategy="ancestors-first",
+        contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_crawl_budget")
+    graph = crawl.run_crawl(config, logger)
+
+    # Karl's own search was finished (INV-04): his family is fully discovered
+    # even though the budget ran out on him.
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    assert "Gustav" in people_by_given, "Karl's family must be fully discovered"
+    assert "Sophie" in people_by_given, "Karl's wife must be discovered"
+
+    # No runaway: nothing is searched after Karl.  Karl appears twice (the
+    # budget-exhausted attempt, then the retry that completes once
+    # allow_over_budget is set); Emma / August / Gustav are never started.
+    first_karl = search_calls.index(("Karl", "Brenner"))
+    after_karl = [name for name in search_calls[first_karl + 1:] if name != ("Karl", "Brenner")]
+    assert not after_karl, (
+        f"the downward sweep ran away after budget exhaustion: {search_calls}"
+    )
+    for not_started in ("Emma", "August", "Gustav"):
+        assert not any(g == not_started for g, _ in search_calls), (
+            f"{not_started} must not be searched after the budget ran out: {search_calls}"
+        )

@@ -89,6 +89,7 @@ def _run_crawl(
         surname=surname,
         max_tree_search_depth=0,
         max_requests=10,
+        search_strategy="direct-first",
         contact="test@example.invalid",
     )
     return crawl.run_crawl(config, _LOG)

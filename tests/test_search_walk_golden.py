@@ -14,8 +14,9 @@ old per-call churn (person_identity_key normalization once per classify per
 pending entry) vanishes while every tier answer and the entire pop sequence
 stay byte-identical.
 
-Golden-capture provenance (non-circular pin): the two GOLDEN_* pop
-sequences were captured from PRE-S04 code -- before any M011/S04 change --
+Golden-capture provenance (non-circular pin): the direct-first and bfs
+GOLDEN_* pop sequences were captured from PRE-S04 code -- before any
+M011/S04 change --
 in this worktree on 2026-10-12 via
 `scripts/compare_search_order.py --mode synthetic --max-requests 100`
 (gsd_exec b2e0491f), and re-verified to reproduce verbatim on the T01
@@ -23,7 +24,9 @@ in this worktree on 2026-10-12 via
 (gsd_exec f32bf61d).  The assertions below therefore prove byte-identity
 against a record the change could not have influenced.  If they ever fail,
 the change altered ordering semantics -- that is a bug to fix, never a
-literal to update.
+literal to update.  GOLDEN_ANCESTORS_FIRST is a new M027/S03 pin captured
+from the M027 state via the same compare harness (never hand-edited); it is
+not a pre-S04 record, so it is marked as such inline above its literal.
 
 INV-05: the golden names come from the committed synthetic fixture family
 in scripts/compare_search_order.py (SYNTHETIC_POOL vocabulary); every other
@@ -657,6 +660,26 @@ GOLDEN_BFS: list[tuple[str, str]] = [
     ("Martha Fischer", "ancestor"),
 ]
 
+# ancestors-first (M027/S03): the oldest-first ancestor climb then the
+# ancestor-anchored phase-2 downward sweep.  The root's siblings (August,
+# Georg, Paul) -- collateral by root-relative lineage -- are reclassified
+# 'descendant' because they are descendants of the collected direct-ancestor
+# set.  Captured via the same compare harness from the M027 state; a failure
+# is a semantic change, never a literal to update.
+GOLDEN_ANCESTORS_FIRST: list[tuple[str, str]] = [
+    ("Otto Brenner", "self"),
+    ("Sterbweiderich Brenner", "ancestor"),
+    ("Wilhelm Brenner", "ancestor"),
+    ("Martha Fischer", "ancestor"),
+    ("Marta Keller", "ancestor"),
+    ("Karl Brenner", "descendant"),
+    ("Emma Brenner", "descendant"),
+    ("August Brenner", "descendant"),
+    ("Georg Brenner", "descendant"),
+    ("Paul Brenner", "descendant"),
+    ("Anna Weber", "collateral"),
+]
+
 
 def _load_compare_script():
     spec = importlib.util.spec_from_file_location("compare_search_order", _SCRIPT_PATH)
@@ -703,6 +726,22 @@ def test_golden_bfs_pop_sequence_byte_identical():
     )
 
 
+def test_golden_ancestors_first_pop_sequence_byte_identical():
+    """Same pin for ancestors-first (M027/S03): the oldest-first ancestor
+    climb then the ancestor-anchored phase-2 downward sweep, with the root's
+    siblings reclassified 'descendant'.  Captured from the M027 state via the
+    same compare harness; a failure is a semantic change, never a literal to
+    update."""
+    mod = _load_compare_script()
+    order, requests = mod._run_strategy("ancestors-first", _GOLDEN_CONFIG_KWARGS, mode="synthetic")
+    assert requests > 0, "the synthetic walk must have run"
+    assert order == GOLDEN_ANCESTORS_FIRST, (
+        f"ancestors-first pop sequence DRIFTED from the M027 golden literal:"
+        f"\n  captured: {GOLDEN_ANCESTORS_FIRST!r}"
+        f"\n  now:      {order!r}"
+    )
+
+
 def test_golden_literals_are_mutually_distinct():
     """Guard the pin against a vacuous copy-paste: the two captured
     sequences differ (they only agree through the second element), so each
@@ -714,3 +753,22 @@ def test_golden_literals_are_mutually_distinct():
     assert GOLDEN_DIRECT_FIRST != GOLDEN_BFS
     assert GOLDEN_DIRECT_FIRST[0] == GOLDEN_BFS[0], "only the first entry (the root) agrees"
     assert GOLDEN_DIRECT_FIRST[1] != GOLDEN_BFS[1]
+
+    # ancestors-first reaches the same NAMES as direct-first but reclassifies
+    # the root's siblings (collateral -> descendant) under the ancestor-
+    # anchored phase-2 scope, so the (name, tier) PAIRS differ -- that is the
+    # eligibility expansion (D126) captured at the golden level.
+    def _names(order: list[tuple[str, str]]) -> list[str]:
+        return sorted(name for name, _ in order)
+
+    assert _names(GOLDEN_ANCESTORS_FIRST) == _names(GOLDEN_DIRECT_FIRST), (
+        "ancestors-first and direct-first must reach the same NAMES at this "
+        "budget; the expansion reclassifies, it does not drop anyone"
+    )
+    assert sorted(GOLDEN_ANCESTORS_FIRST) != sorted(GOLDEN_DIRECT_FIRST), (
+        "ancestors-first must reclassify the root's siblings (collateral -> "
+        "descendant), so its (name, tier) pairs differ from direct-first's"
+    )
+    assert GOLDEN_ANCESTORS_FIRST[0] == ("Otto Brenner", "self"), (
+        "every strategy starts with the root"
+    )

@@ -49,9 +49,15 @@ what makes a re-run after a code change cost no requests.
 `cli.py` builds a `CrawlConfig` (every tunable lives there, including
 `min_confidence_for_structural_fam`), then `crawl.run_crawl` drives a
 `SearchQueue` (`odessa_tool/search_order.py`) whose default strategy is
-direct-first — ancestors before descendants before collaterals — and
-returns a `PersonGraph` that the four exporters serialize. `--strategy bfs`
-restores the old FIFO. The data flow is one-directional: `site` → `parsing`
+ancestors-first — a two-phase crawl: climb the direct ancestor line
+oldest-first up to `max_generations`, then sweep back down searching the
+descendants of those oldest ancestors within the remaining request budget —
+and returns a `PersonGraph` that the four exporters serialize.
+`--strategy direct-first` serves the direct line before collaterals
+(ancestors → descendants → siblings/spouses/cousins) and `--strategy bfs`
+restores the old FIFO; both are rollbacks that search the same people as
+each other, while ancestors-first searches more (an eligibility expansion).
+The data flow is one-directional: `site` → `parsing`
 → `extraction`/`registers` → `graph` (+ `sanity`; lineage classification
 reads `PersonGraph.lineage()` from `search_order.py`) →
 `gedcom_export`/`graph_export`/`csv_export`.
@@ -97,27 +103,33 @@ hops (containing sideways spread — spouse/sibling links cost zero
 generations), `max_generations` counts signed parent-child distance from
 the root and bounds only how far *up* the crawl climbs.
 
-Search ordering (`search_order.py`): tiers are ancestors → descendants →
-collateral, drained most-direct-first with arrival order preserved within a
-tier. Tier is never stored — `SearchQueue.popleft()` re-classifies every
-pending entry at pop time, and that re-classification IS the re-promotion
-mechanism (no separate reprioritization call exists, and none should be
-added). Since D085 (M011/S04) `lineage()` classifies against per-version
+Search ordering (`search_order.py`): the default `ancestors-first` strategy
+runs two phases (climb the ancestor line oldest-first, then sweep the
+descendants of the oldest ancestors budget-only); the `direct-first`
+rollback drains tiers ancestors → descendants → collateral most-direct-first
+with arrival order preserved within a tier. Tier is never stored —
+`SearchQueue.popleft()` re-classifies every pending entry at pop time, and
+that re-classification IS the re-promotion mechanism (no separate
+reprioritization call exists, and none should be added). Since D085 (M011/S04)
+`lineage()` classifies against per-version
 reachability sets recomputed lazily on graph mutation, so any new
 `PersonGraph` mutation path must bump the matching version counters
 (`identity_version`, `topology_version`) or both memos -- `SearchQueue`'s
 resolve memo included -- silently serve stale answers. A `resolve=None`/unclassifiable entry lands in the `unconnected`
 tier, served last and never dropped — this preserves INV-03's shape (a
 failed check rejects the tier, never the entry). `bfs` is a single-tier
-deque inside the same `SearchQueue` class so both strategies share one
+deque inside the same `SearchQueue` class so all three strategies share one
 enqueue gate and eligibility cannot drift.
 
-Ordering-only boundary (maintenance rule): ordering changes who is
-searched first, never who is eligible or how many requests a run may
-spend. `max_tree_search_depth`, `max_generations`, and INV-04's soft
-budget are untouched by strategy. `search_order.py` deliberately does not
-`import crawl`. `--strategy bfs` is the field rollback switch — identical
-eligibility, no cache keys or on-disk state involved.
+Ordering/eligibility boundary (maintenance rule): `--strategy` changes who
+is searched first and — for `ancestors-first` — who is eligible: it is an
+eligibility *expansion* (the phase-2 downward sweep reaches people a
+direct-line-first order never does). `direct-first` and `bfs` remain
+ordering-only: identical eligibility, no cache keys or on-disk state
+involved, and `--strategy bfs` is the field rollback switch.
+`max_tree_search_depth`, `max_generations`, and INV-04's soft budget are
+untouched by any strategy. `search_order.py` deliberately does not
+`import crawl`.
 
 `tui.py`'s `CrawlState` holds live references to the crawl's own working
 set (session, graph, queue, visited); passing it in changes nothing about
@@ -154,5 +166,7 @@ Search-order regression battery: `tests/test_search_order.py`
 (`SearchQueue` unit tests), `tests/test_crawl_direct_first.py` (acceptance
 tests over the real orchestrator with stubbed transport — verifies
 direct-first reaches the direct line under budgets where bfs spends
-everything laterally), `tests/test_graph_lineage.py` (lineage
+everything laterally), `tests/test_search_walk_golden.py` (byte-identical
+golden pop sequences, including the ancestors-first golden),
+`tests/test_graph_lineage.py` (lineage
 classification).

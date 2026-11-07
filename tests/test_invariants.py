@@ -423,6 +423,221 @@ def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(mo
     )
 
 
+# -- INV-01 on the phase-2 path (M027/S02): subject-relative extraction -------
+# still relative to the searched subject during the ancestor-anchored
+# downward sweep.  Root Otto Brenner; father Sterbweiderich (ancestor); Otto's son
+# Karl has a son Gustav (depth 2) -- beyond the max_tree_search_depth=1 hop
+# gate, so ONLY the phase-2 downward sweep reaches him.  Gustav's own sheet
+# names his wife Luise; when phase 2 searches Gustav, extraction must anchor
+# on Gustav (his wife Luise), never on Otto's wife Anna or Karl's wife Sophie.
+# All names SYNTHETIC_POOL (INV-05).
+_INV01_P2_OTTO_URL = "https://example.invalid/p2_inv01_otto.txt"
+_INV01_P2_OTTO_TEXT = (
+    "husband:   Brenner        Otto             1 Jan 1890 Arzis\n"
+    "wife:      Weber          Anna             1 Jan 1892 Arzis\n"
+    "children:                 Karl             1 Jan 1920 Arzis\n"
+)
+_INV01_P2_PARENTS_URL = "https://example.invalid/p2_inv01_parents.txt"
+_INV01_P2_PARENTS_TEXT = (
+    "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+    "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
+    "children:                 Otto             1 Jan 1890 Arzis\n"
+)
+_INV01_P2_KARL_URL = "https://example.invalid/p2_inv01_karl.txt"
+_INV01_P2_KARL_TEXT = (
+    "husband:   Brenner        Karl             1 Jan 1920 Arzis\n"
+    "wife:      Vogt           Sophie           1 Jan 1922 Arzis\n"
+    "children:                 Gustav           1 Jan 1945 Arzis\n"
+)
+_INV01_P2_GUSTAV_URL = "https://example.invalid/p2_inv01_gustav.txt"
+_INV01_P2_GUSTAV_TEXT = (
+    "husband:   Brenner        Gustav           1 Jan 1945 Arzis\n"
+    "wife:      Voigt          Luise            1 Jan 1947 Arzis\n"
+)
+
+
+def test_inv_01_subject_relative_extraction_holds_on_the_phase2_path(monkeypatch):
+    """During phase 2 the ancestor-anchored sweep searches Gustav (a depth-2
+    descendant reachable ONLY through the phase-2 downward sweep) as its own
+    subject, so Gustav's sheet yields Gustav's wife Luise -- never Otto's wife
+    Anna or Karl's wife Sophie.  Proves INV-01's subject-relative extraction
+    is not weakened by the phase-2 re-anchoring."""
+    search_calls: list[tuple[str, str]] = []
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        search_calls.append((given, surname))
+        return {
+            ("Otto", "Brenner"): [
+                SearchHit(document_url=_INV01_P2_OTTO_URL, snippet=_INV01_P2_OTTO_TEXT),
+                SearchHit(document_url=_INV01_P2_PARENTS_URL, snippet=_INV01_P2_PARENTS_TEXT),
+            ],
+            ("Karl", "Brenner"): [
+                SearchHit(document_url=_INV01_P2_KARL_URL, snippet=_INV01_P2_KARL_TEXT),
+            ],
+            ("Gustav", "Brenner"): [
+                SearchHit(document_url=_INV01_P2_GUSTAV_URL, snippet=_INV01_P2_GUSTAV_TEXT),
+            ],
+        }.get((given, surname), [])
+
+    def fake_fetch_document(session, url, logger):
+        return {
+            _INV01_P2_OTTO_URL: _INV01_P2_OTTO_TEXT,
+            _INV01_P2_PARENTS_URL: _INV01_P2_PARENTS_TEXT,
+            _INV01_P2_KARL_URL: _INV01_P2_KARL_TEXT,
+            _INV01_P2_GUSTAV_URL: _INV01_P2_GUSTAV_TEXT,
+        }.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto", surname="Brenner",
+        max_tree_search_depth=1, max_generations=5, max_requests=100,
+        search_strategy="ancestors-first", contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_invariants")
+    graph = crawl.run_crawl(config, logger)
+
+    # Gustav is depth 2 -- reachable ONLY via the phase-2 downward sweep
+    # (the max_tree_search_depth=1 hop gate would block him in phase 1).
+    assert ("Gustav", "Brenner") in search_calls, (
+        f"Gustav must be reached by the phase-2 sweep: {search_calls}"
+    )
+    assert graph._phase2_active, "phase 2 must be active for the downward sweep"
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    # Subject-relative: Gustav's own wife is extracted (extraction anchored
+    # on Gustav, the searched subject).
+    assert "Luise" in people_by_given, (
+        f"Gustav's own wife Luise must be extracted when phase 2 searches Gustav. "
+        f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
+    )
+
+    # No cross-subject leak: Luise is Gustav's spouse, never Otto's or Karl's.
+    gustav = people_by_given["Gustav"]
+    otto = people_by_given["Otto"]
+    karl = people_by_given["Karl"]
+    luise = people_by_given["Luise"]
+    spouse_edges = {
+        frozenset((r.person_a, r.person_b)) for r in graph.relationships() if r.type == "spouse"
+    }
+    assert frozenset((gustav.id, luise.id)) in spouse_edges, (
+        f"Luise must be Gustav's spouse, not anyone else's. {invariants.INV_01.consequence}"
+    )
+    assert frozenset((otto.id, luise.id)) not in spouse_edges, (
+        "Luise must not attach to Otto -- the extraction must stay subject-relative "
+        f"during phase 2. {invariants.INV_01.consequence}"
+    )
+    assert frozenset((karl.id, luise.id)) not in spouse_edges, (
+        "Luise must not attach to Karl -- the extraction must stay subject-relative "
+        f"during phase 2. {invariants.INV_01.consequence}"
+    )
+
+
+# -- INV-03 on the phase-2 path (M027/S02): a rejected edge never drops ------
+# the person, even when the rejection happens during the ancestor-anchored
+# downward sweep.  Root Otto Falk; father Sterbweiderich (ancestor); Otto's sibling
+# Emil (a phase-2 descendant) has a child Paul whose birth year is too close
+# to Emil's to be plausible, so the parent-child edge is rejected -- but Paul
+# stays a Person node with a note, and is never walked further.  All names
+# SYNTHETIC_POOL (INV-05): Falk/Voigt, Otto/Sterbweiderich/Marta/Emil/Luise/Hans/
+# Paul/Maria.
+_INV03_P2_OTTO_URL = "https://example.invalid/p2_inv03_otto.txt"
+_INV03_P2_OTTO_TEXT = (
+    "husband:   Falk            Sterbweiderich        1 Jan 1860 Arzis\n"
+    "wife:      Voigt           Marta            1 Jan 1862 Arzis\n"
+    "children:                 Otto             1 Jan 1890 Arzis\n"
+    "children:                 Emil             1 Jan 1893 Arzis\n"
+)
+_INV03_P2_EMIL_URL = "https://example.invalid/p2_inv03_emil.txt"
+_INV03_P2_EMIL_TEXT = (
+    "husband:   Falk            Emil             1 Jan 1893 Arzis\n"
+    "wife:      Voigt           Luise            1 Jan 1895 Arzis\n"
+    "children:                 Hans             1 Jan 1920 Arzis\n"
+    "children:                 Paul             1 Jan 1898 Arzis\n"
+    "children:                 Maria\n"
+)
+
+
+def test_inv_03_a_rejected_edge_on_the_phase2_path_keeps_the_person(monkeypatch):
+    """A chronological rejection during the phase-2 downward sweep still
+    keeps the rejected person as a node with a note (INV-03), never drops
+    them, and never walks them further."""
+    search_calls: list[tuple[str, str]] = []
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        search_calls.append((given, surname))
+        return {
+            ("Otto", "Falk"): [
+                SearchHit(document_url=_INV03_P2_OTTO_URL, snippet=_INV03_P2_OTTO_TEXT),
+            ],
+            ("Emil", "Falk"): [
+                SearchHit(document_url=_INV03_P2_EMIL_URL, snippet=_INV03_P2_EMIL_TEXT),
+            ],
+        }.get((given, surname), [])
+
+    def fake_fetch_document(session, url, logger):
+        return {
+            _INV03_P2_OTTO_URL: _INV03_P2_OTTO_TEXT,
+            _INV03_P2_EMIL_URL: _INV03_P2_EMIL_TEXT,
+        }.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto", surname="Falk",
+        max_tree_search_depth=1, max_generations=5, max_requests=100,
+        search_strategy="ancestors-first", contact="test@example.invalid",
+    )
+    logger = logging.getLogger("test_invariants")
+    graph = crawl.run_crawl(config, logger)
+
+    # Emil (Otto's sibling, a phase-2 descendant) was searched by the sweep.
+    assert ("Emil", "Falk") in search_calls, (
+        f"Emil must be searched by the phase-2 sweep: {search_calls}"
+    )
+
+    people_by_given = {p.primary_given: p for p in graph.people()}
+    # The rejected child Paul still gets a Person/GEDCOM entry (INV-03: the
+    # rejection is of the edge, never of the person).
+    assert "Paul" in people_by_given, (
+        f"the implausible child must still get a Person entry during phase 2. "
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+    assert "Hans" in people_by_given, "the plausible sibling must be linked"
+    assert "Maria" in people_by_given, "the no-birth-data child must be linked"
+
+    paul = people_by_given["Paul"]
+    emil = people_by_given["Emil"]
+
+    parent_edges_to_paul = {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == paul.id
+    }
+    assert emil.id not in parent_edges_to_paul, (
+        f"the rejected parent-child edge must not be recorded. "
+        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
+    )
+
+    assert any("Not linked as parent-child" in note for note in paul.notes), (
+        f"the rejected person must carry an explanatory note. {invariants.INV_03.consequence}"
+    )
+
+    # The rejected person is never walked further.
+    assert not any(g == "Paul" for g, _ in search_calls), (
+        f"a rejected person must never be walked further. {invariants.INV_03.consequence}"
+    )
+
+
 # -- INV-02 structural half: an import denylist scoped to the identity ---
 # path (D-01, D-02), with its bite proved rather than assumed (D-04).
 # Entirely module-private to this file (D-10): nothing goes into

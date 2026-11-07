@@ -18,14 +18,17 @@ if TYPE_CHECKING:
 # PersonGraph.lineage() returns (graph.py:22, Lineage alias).
 TIER_ORDER = ("self", "ancestor", "descendant", "collateral", "unconnected")
 
-STRATEGIES = ("direct-first", "bfs")
+STRATEGIES = ("direct-first", "bfs", "ancestors-first")
 
 _TIER_INDEX: dict[str, int] = {t: i for i, t in enumerate(TIER_ORDER)}
 
 
 class SearchQueue:
     """A deque-compatible queue that serves entries in direct-line-first tier
-    order when strategy="direct-first", or plain FIFO when strategy="bfs".
+    order when strategy="direct-first", plain FIFO when strategy="bfs", or
+    direct-line-first with the ancestor tier ordered oldest-first when
+    strategy="ancestors-first" (M027/S01 phase-1 ancestor climb).
+    ancestors-first is the default strategy (M027/S03).
 
     Entries are (given, surname, depth) 3-tuples -- same shape as the bare
     deque they replace.  The tier is never stored; it is recomputed at pop
@@ -55,7 +58,7 @@ class SearchQueue:
     def __init__(
         self,
         graph: "PersonGraph",
-        strategy: str = "direct-first",
+        strategy: str = "ancestors-first",
         resolve: Callable[[str, str], str | None] | None = None,
     ) -> None:
         if strategy not in STRATEGIES:
@@ -97,19 +100,11 @@ class SearchQueue:
             raise IndexError("pop from an empty SearchQueue")
         if self._strategy == "bfs":
             return self._arrival.popleft()
-        # direct-first: classify everything currently queued and return the
-        # first entry from the most-direct non-empty tier.
-        tier_buckets: list[list[tuple[str, str, int]]] = [[] for _ in TIER_ORDER]
-        for entry in self._arrival:
-            tier_buckets[_TIER_INDEX[self._classify(entry)]].append(entry)
-        # Find the most-direct non-empty tier
-        for bucket in tier_buckets:
-            if bucket:
-                chosen = bucket[0]
-                self._arrival.remove(chosen)
-                return chosen
-        # Should be unreachable because _arrival is non-empty above
-        raise IndexError("pop from an empty SearchQueue")  # pragma: no cover
+        # direct-first / ancestors-first: classify everything currently queued
+        # and return the first entry from the most-direct non-empty tier.
+        chosen = self._service_order()[0]
+        self._arrival.remove(chosen)
+        return chosen
 
     def __len__(self) -> int:
         return len(self._arrival)
@@ -122,13 +117,10 @@ class SearchQueue:
         if self._strategy == "bfs":
             yield from self._arrival
             return
-        # direct-first: bucket and yield in tier order, preserving arrival
-        # order within each tier, without mutating _arrival.
-        tier_buckets: list[list[tuple[str, str, int]]] = [[] for _ in TIER_ORDER]
-        for entry in self._arrival:
-            tier_buckets[_TIER_INDEX[self._classify(entry)]].append(entry)
-        for bucket in tier_buckets:
-            yield from bucket
+        # direct-first / ancestors-first: yield in tier order (ancestors-first
+        # additionally oldest-first within the ancestor tier), preserving
+        # arrival order within each tier, without mutating _arrival.
+        yield from self._service_order()
 
     # ------------------------------------------------------------------
     # Tier inspection helpers (used by T02/T03)
@@ -152,24 +144,65 @@ class SearchQueue:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _classify(self, entry: tuple[str, str, int]) -> str:
+    def _resolve_person_id(self, entry: tuple[str, str, int]) -> str | None:
+        """Resolve an entry's (given, surname) to a person_id through the
+        D085 per-version memo.  Returns None when there is no resolver or
+        the name does not resolve."""
         given, surname, _ = entry
-        if self._resolve is not None:
-            # D085: the memo invalidates on an identity-version change (new
-            # person created -- the only resolution-changing mutation).  The
-            # no-resolver case (self._resolve is None) skips this whole block
-            # and classifies 'unconnected' below, consulting and populating
-            # nothing.
-            version = self._graph.identity_version
-            if self._resolve_memo_version != version:
-                self._resolve_memo.clear()
-                self._resolve_memo_version = version
-            memo_key = (given, surname)
-            if memo_key in self._resolve_memo:
-                person_id = self._resolve_memo[memo_key]
-            else:
-                person_id = self._resolve(given, surname)
-                self._resolve_memo[memo_key] = person_id
-            if person_id is not None:
-                return self._graph.lineage(person_id)
+        if self._resolve is None:
+            return None
+        version = self._graph.identity_version
+        if self._resolve_memo_version != version:
+            self._resolve_memo.clear()
+            self._resolve_memo_version = version
+        memo_key = (given, surname)
+        if memo_key in self._resolve_memo:
+            return self._resolve_memo[memo_key]
+        person_id = self._resolve(given, surname)
+        self._resolve_memo[memo_key] = person_id
+        return person_id
+
+    def _classify(self, entry: tuple[str, str, int]) -> str:
+        person_id = self._resolve_person_id(entry)
+        if person_id is not None:
+            # M027/S02 phase-2: once the ancestor-anchored downward sweep
+            # is active, a descendant of the collected direct-ancestor set
+            # classifies as "descendant" regardless of its root-relative
+            # lineage (a root sibling is collateral by lineage but a
+            # phase-2 descendant).  Inactive otherwise, so direct-first/bfs
+            # and phase 1 keep the root-relative classification unchanged.
+            if self._graph.is_phase2_descendant(person_id):
+                return "descendant"
+            return self._graph.lineage(person_id)
         return "unconnected"
+
+    def _ancestor_sort_key(self, entry: tuple[str, str, int]) -> tuple[int, int]:
+        """Directs-first phase-1 ordering key for the ancestor tier:
+        oldest (highest generation) first, with arrival order as tie-break
+        (``sorted`` is stable, so equal keys keep arrival order).  Returns
+        ``(0, -generation)`` for a resolved person with a known generation
+        -- more-negative means older, so it sorts first -- and ``(1, 0)``
+        for an unresolvable or generation-less entry, which sorts after
+        every resolved ancestor."""
+        person_id = self._resolve_person_id(entry)
+        if person_id is None:
+            return (1, 0)
+        generation = self._graph.generation(person_id)
+        if generation is None:
+            return (1, 0)
+        return (0, -generation)
+
+    def _service_order(self) -> list[tuple[str, str, int]]:
+        """Every pending entry in service order (the order popleft would
+        return them), without mutating ``_arrival``.  Direct-first buckets
+        by tier preserving arrival order; ancestors-first additionally sorts
+        the ancestor tier oldest-first (phase-1 climb)."""
+        tier_buckets: list[list[tuple[str, str, int]]] = [[] for _ in TIER_ORDER]
+        for entry in self._arrival:
+            tier_buckets[_TIER_INDEX[self._classify(entry)]].append(entry)
+        if self._strategy == "ancestors-first":
+            tier_buckets[_TIER_INDEX["ancestor"]].sort(key=self._ancestor_sort_key)
+        ordered: list[tuple[str, str, int]] = []
+        for bucket in tier_buckets:
+            ordered.extend(bucket)
+        return ordered

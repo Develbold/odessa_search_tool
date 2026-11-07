@@ -1,4 +1,4 @@
-"""Docs-vs-code consistency for --strategy and the direct-first ordering.
+"""Docs-vs-code consistency for --strategy and the search ordering.
 
 Documentation written once drifts: the milestone's docs contract (README
 describes the tiered ordering, the flag, and the default) is only durable
@@ -129,9 +129,9 @@ def test_argparse_choices_match_the_module():
 
 def test_documented_default_matches_crawl_config():
     default = _code_default()
-    assert default == "direct-first", (
+    assert default == "ancestors-first", (
         "CrawlConfig.search_strategy's default drifted from the documented "
-        "direct-first default"
+        "ancestors-first default"
     )
     row = _strategy_row()
     assert default in row, "README.md's --strategy row does not name the default value"
@@ -178,19 +178,22 @@ def test_readme_documents_the_durable_per_pop_log_line():
     )
 
 
-def test_readme_states_both_strategies_search_the_same_people():
+def test_readme_documents_the_eligibility_difference():
     section = _search_order_section()
-    assert "both strategies" in section, (
-        "README.md's Search order section no longer compares the two strategies"
+    # The load-bearing eligibility claim: ancestors-first searches MORE
+    # people than the rollbacks (an eligibility expansion), while
+    # direct-first and bfs search exactly the same people as each other.
+    assert "eligibility" in section, (
+        "README.md's Search order section no longer names the eligibility "
+        "difference between ancestors-first and the rollbacks"
     )
-    # The same-people claim, phrased tolerantly: either wording must carry it.
     assert (
-        "identical" in section
-        or "same people" in section
+        "same people" in section
+        or "identical" in section
         or "does not add or remove anyone" in section
     ), (
-        "README.md's Search order section no longer states that eligibility is "
-        "identical under both strategies"
+        "README.md's Search order section no longer states that direct-first "
+        "and bfs search the same people as each other"
     )
 
 

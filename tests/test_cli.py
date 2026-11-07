@@ -90,14 +90,15 @@ def test_categories_reach_the_crawl_config(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# --strategy wiring (M005 S02 T03): direct-first is the default, bfs is
-# selectable, the value reaches CrawlConfig.search_strategy, and an invalid
-# value is rejected before the crawl starts.
+# --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
+# is the default, bfs and direct-first are selectable, the value reaches
+# CrawlConfig.search_strategy, and an invalid value is rejected before the
+# crawl starts.
 # ---------------------------------------------------------------------------
 
 
-def test_strategy_defaults_to_direct_first():
-    assert _parse().strategy == "direct-first"
+def test_strategy_defaults_to_ancestors_first():
+    assert _parse().strategy == "ancestors-first"
 
 
 def test_strategy_bfs_parses():
@@ -146,7 +147,7 @@ def test_strategy_reaches_crawl_config(tmp_path, monkeypatch):
     assert captured["config"].search_strategy == "bfs"
 
 
-def test_strategy_direct_first_reaches_crawl_config_as_default(tmp_path, monkeypatch):
+def test_strategy_ancestors_first_reaches_crawl_config_as_default(tmp_path, monkeypatch):
     captured = {}
 
     def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
@@ -162,7 +163,7 @@ def test_strategy_direct_first_reaches_crawl_config_as_default(tmp_path, monkeyp
     ])
 
     assert exit_code == 0
-    assert captured["config"].search_strategy == "direct-first"
+    assert captured["config"].search_strategy == "ancestors-first"
 
 
 def test_tui_is_off_by_default():

@@ -69,7 +69,7 @@ def test_tier_order_values():
 
 
 def test_strategies_values():
-    assert set(STRATEGIES) == {"direct-first", "bfs"}
+    assert set(STRATEGIES) == {"direct-first", "bfs", "ancestors-first"}
 
 
 # ---------------------------------------------------------------------------
@@ -342,6 +342,116 @@ def test_peek_tier_returns_current_classification():
 
     collateral_entry = ("Wolthorst", "Steinmark", 2)
     assert q.peek_tier(collateral_entry) == "collateral"
+
+
+# ---------------------------------------------------------------------------
+# ancestors-first: phase-1 ancestor climb (M027/S01)
+# ---------------------------------------------------------------------------
+
+def _build_four_generation_graph():
+    """root <- father <- grandfather <- great-grandfather, plus a
+    descendant (child) and a collateral (uncle).  Generations: root 0,
+    father 1, grandfather 2, great-grandfather 3."""
+    graph = PersonGraph()
+    table = load_variant_table()
+    root = graph.get_or_create_person("Lydia", "Steinmark", table, 0)
+    graph.set_generation_root(root.id)
+    father = graph.get_or_create_person("Jakob", "Steinmark", table, 1)
+    grandfather = graph.get_or_create_person("Michael", "Steinmark", table, 2)
+    great_grandfather = graph.get_or_create_person("Heinz", "Steinmark", table, 3)
+    uncle = graph.get_or_create_person("Wolthorst", "Steinmark", table, 2)
+    child = graph.get_or_create_person("Otto", "Tannberg", table, 1)
+
+    graph.add_relationship(_rel("parent-child", great_grandfather.id, grandfather.id))
+    graph.add_relationship(_rel("parent-child", grandfather.id, father.id))
+    graph.add_relationship(_rel("parent-child", father.id, root.id))
+    graph.add_relationship(_rel("parent-child", grandfather.id, uncle.id))
+    graph.add_relationship(_rel("parent-child", root.id, child.id))
+    return graph, table, root, father, grandfather, great_grandfather, uncle, child
+
+
+def test_ancestors_first_serves_ancestors_oldest_first():
+    """Under ancestors-first the ancestor tier is served oldest-first, by
+    generation descending, independent of arrival order."""
+    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+        _build_four_generation_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
+
+    # Enqueue the three ancestors in REVERSE age order (father first) to
+    # prove the ordering is by generation, not arrival.
+    q.append(("Jakob", "Steinmark", 1))      # father (generation 1)
+    q.append(("Michael", "Steinmark", 2))    # grandfather (generation 2)
+    q.append(("Heinz", "Steinmark", 3))      # great-grandfather (generation 3)
+
+    assert q.popleft() == ("Heinz", "Steinmark", 3)      # oldest first
+    assert q.popleft() == ("Michael", "Steinmark", 2)
+    assert q.popleft() == ("Jakob", "Steinmark", 1)      # youngest last
+
+
+def test_ancestors_first_arrival_tie_break_within_generation():
+    """Two ancestors at the same generation keep arrival order (stable sort)."""
+    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+        _build_four_generation_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
+
+    # A second great-grandparent (generation 3) via a distinct parent line.
+    great_grandmother = graph.get_or_create_person("Wilhelmine", "Steinmark", table, 3)
+    graph.add_relationship(_rel("parent-child", great_grandmother.id, grandfather.id))
+
+    q.append(("Wilhelmine", "Steinmark", 3))
+    q.append(("Heinz", "Steinmark", 3))
+
+    assert q.popleft() == ("Wilhelmine", "Steinmark", 3)
+    assert q.popleft() == ("Heinz", "Steinmark", 3)
+
+
+def test_ancestors_first_leaves_other_tiers_ordered_as_direct_first():
+    """Under ancestors-first, only the ancestor tier is re-ordered; the
+    descendant/collateral/unconnected tiers keep the same relative
+    precedence as direct-first (ancestor < descendant < collateral <
+    unconnected)."""
+    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+        _build_four_generation_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
+
+    unknown_entry = ("Unknown", "Stranger", 1)       # unconnected
+    descendant_entry = ("Otto", "Tannberg", 1)        # descendant
+    collateral_entry = ("Wolthorst", "Steinmark", 2)     # collateral
+    ancestor_entry = ("Jakob", "Steinmark", 1)       # ancestor
+
+    q.append(unknown_entry)
+    q.append(descendant_entry)
+    q.append(collateral_entry)
+    q.append(ancestor_entry)
+
+    assert q.popleft() == ancestor_entry
+    assert q.popleft() == descendant_entry
+    assert q.popleft() == collateral_entry
+    assert q.popleft() == unknown_entry
+
+
+def test_ancestors_first_iter_matches_popleft_order():
+    """__iter__ under ancestors-first yields the same oldest-first order
+    popleft returns, without mutating the queue."""
+    graph, table, root, father, grandfather, great_grandfather, uncle, child = \
+        _build_four_generation_graph()
+    resolve = _make_resolver(graph, table)
+    q = SearchQueue(graph, strategy="ancestors-first", resolve=resolve)
+
+    q.append(("Jakob", "Steinmark", 1))
+    q.append(("Michael", "Steinmark", 2))
+    q.append(("Heinz", "Steinmark", 3))
+
+    assert list(q) == [
+        ("Heinz", "Steinmark", 3),
+        ("Michael", "Steinmark", 2),
+        ("Jakob", "Steinmark", 1),
+    ]
+    # Iteration must not have drained the queue
+    assert len(q) == 3
 
 
 # ---------------------------------------------------------------------------

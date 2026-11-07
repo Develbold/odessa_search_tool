@@ -51,12 +51,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "-- following a line forward is limited only by --max-tree-search-depth",
     )
     parser.add_argument(
-        "--strategy", choices=search_order.STRATEGIES, default="direct-first",
-        help="Search order strategy (default: direct-first). direct-first searches the direct "
-             "line before collateral relatives — ancestors first, then descendants, then "
-             "siblings, spouses, and cousins; bfs is the plain breadth-first hop order the "
-             "tool used before. Both orders search exactly the same people; this flag changes "
-             "only who is searched first. Both crawl bounds still apply.",
+        "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
+        help="Search order strategy (default: ancestors-first). ancestors-first is a "
+             "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
+             "--max-generations, then searches the descendants of those oldest ancestors "
+             "within the remaining request budget -- so it searches more people than the "
+             "rollbacks. direct-first searches the direct line before collateral relatives "
+             "-- ancestors first, then descendants, then siblings, spouses, and cousins; "
+             "bfs is the plain breadth-first hop order the tool used before. direct-first "
+             "and bfs search exactly the same people as each other; both crawl bounds "
+             "still apply.",
     )
     parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 2 requests per searched category plus --max-docs-per-person more -- 42 with the defaults, 12 with a single --categories")
     parser.add_argument("--delay", type=float, default=1.0, help="Minimum seconds between requests (default 1)")
