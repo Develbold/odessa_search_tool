@@ -1497,7 +1497,10 @@ def _family_sheet_candidates(
                     fact(sibling, family_surname, _collision_suffix_for(sibling))
                     name = sibling.full_name(family_surname)
                     if name:
-                        add(name, "subject-is-sibling", "sibling", "family_sheet_sibling")
+                        add(
+                            name, "subject-is-sibling", "sibling", "family_sheet_sibling",
+                            birth_year=sibling.birth_year, birth_place=sibling.birth_place,
+                        )
                 for gp in sheet.extra_grandparents:
                     fact(gp)
 
@@ -1913,7 +1916,19 @@ def extract_relatives(
 
     sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
     for candidate in sheet_result.candidates:
-        dedup_key = (candidate.pattern_name, normalize_name(candidate.raw_name), document_url)
+        # The dedup key carries the candidate's own birth data (only ever
+        # set on a family-sheet spouse/sibling row) so two same-named
+        # siblings/spouses from one sheet -- which identity resolution
+        # splits by birth data -- are not collapsed into a single
+        # candidate here. Prose/register candidates never carry birth
+        # data, so their keys are unchanged.
+        dedup_key = (
+            candidate.pattern_name,
+            normalize_name(candidate.raw_name),
+            candidate.birth_year,
+            candidate.birth_place,
+            document_url,
+        )
         if dedup_key in seen:
             continue
         seen.add(dedup_key)

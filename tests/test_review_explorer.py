@@ -377,6 +377,33 @@ def test_people_list_shape_and_sort_order(server):
     assert p4["fact_count"] == 0 and p4["note_count"] == 1
 
 
+def test_people_list_sorted_by_numeric_person_id(tmp_path):
+    """The People tab sorts by numeric person id, not lexical: a person
+    list whose index order has P10 before P2 comes out P1, P2, ... P10
+    (not P1, P10, P2).  Person ids are always ``P<integer>``
+    (graph._new_id), so the numeric key strips the 'P' and compares
+    integers -- P10 sorts after P2, P100 after P10."""
+    def person(pid):
+        return {
+            "id": pid, "primary_given": pid, "primary_surname": "Surname",
+            "given_names": [], "surnames": [], "facts": [], "notes": [],
+        }
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "A", "surname": "Surname"},
+        # Deliberately out of numeric order, with P10 and P100 both
+        # preceding P2 so a lexical sort (P1, P10, P100, P2) would be
+        # visibly wrong.
+        "people": [person("P2"), person("P10"), person("P1"), person("P100")],
+        "relationships": [],
+        "marriages": [],
+        "documents": [],
+    }
+    session = ReviewSession(index, tmp_path / "i.json", tmp_path)
+    payload = session.people_payload(None)
+    assert [p["id"] for p in payload] == ["P1", "P2", "P10", "P100"]
+
+
 def test_people_query_filter_both_name_orders(server):
     _, _, given_first = _json(server.base + "/api/people?q=Wilhelm%20Gruneberg")
     _, _, surname_first = _json(server.base + "/api/people?q=Gruneberg%20Wilhelm")

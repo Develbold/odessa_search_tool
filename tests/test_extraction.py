@@ -1,8 +1,12 @@
 import dataclasses
+import logging
 
 import pytest
 
+from odessa_tool import crawl
 from odessa_tool.extraction import _PersonRow, extract_relatives, split_full_name
+from odessa_tool.graph import PersonGraph
+from odessa_tool.normalization import load_variant_table
 from .conftest import load_fixture
 
 
@@ -600,3 +604,69 @@ def test_no_field_can_be_written_onto_a_shared_family_sheet_row_the_frozen_row_g
         row.birth_year = "1 Jan 1900"
     with pytest.raises(dataclasses.FrozenInstanceError):
         row.surname = "Other"
+
+
+# ----------------------------------------------------------------------
+# M026/S01/T02: same-named sibling clique regression (INV-02 split by
+# birth data). The family_sheet_sibling candidate now carries its row's
+# own birth data (T01), so two same-named children with different birth
+# data resolve to two distinct Person nodes and the crawl subject gets a
+# sibling edge to BOTH -- the full clique, not a star collapsed onto the
+# default identity. All names are SYNTHETIC_POOL names (INV-05).
+# ----------------------------------------------------------------------
+
+_SIBLING_LOGGER = logging.getLogger("test_extraction_sibling_clique")
+_SIBLING_LOGGER.addHandler(logging.NullHandler())
+
+_SIBLING_CLIQUE_SHEET = (
+    "husband:   Weber           Gustav          1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna            1 Jan 1902 Arzis\n"
+    "children:                  Karl            1 Jan 1925 Arzis\n"
+    "                           Otto            1 Jan 1927 Arzis\n"
+    "                           Otto            1 Jan 1929 Sarata\n"
+)
+
+
+def _visit_hit(graph, given, surname, text, url, table, depth=0):
+    """Drive one family sheet through the real engine seam
+    (``crawl.process_search_hit`` with ``queue=None``), the offline
+    convention also used by tests/test_crawl_budget.py."""
+    person = graph.get_or_create_person(given, surname, table, depth)
+    crawl.process_search_hit(
+        graph, person, given, surname, text, url, depth, None, table,
+        _SIBLING_LOGGER, queue=None,
+    )
+    return person
+
+
+def test_same_named_siblings_receive_both_sibling_edges_as_a_clique():
+    table = load_variant_table()
+    graph = PersonGraph()
+
+    karl = _visit_hit(
+        graph, "Karl", "Weber", _SIBLING_CLIQUE_SHEET,
+        "https://example.invalid/weber_siblings.txt", table,
+    )
+
+    # The two "Otto Weber" children are split into two distinct Person
+    # nodes by their conflicting birth places (Arzis vs Sarata).
+    ottos = [
+        p for p in graph.people()
+        if p.primary_given == "Otto" and p.primary_surname == "Weber"
+    ]
+    assert len(ottos) == 2, [(p.birth_year, p.birth_place) for p in ottos]
+    otto_ids = {p.id for p in ottos}
+
+    # Karl (the subject child) must hold a sibling edge to BOTH same-named
+    # siblings. Pre-T01 the sibling candidate carried no birth data, so
+    # both collapsed onto the default identity and the same-named
+    # sibling's edge was dropped -- a star, not a clique.
+    sibling_ids = set()
+    for rel in graph.relationships():
+        if rel.type != "sibling":
+            continue
+        if rel.person_a == karl.id:
+            sibling_ids.add(rel.person_b)
+        elif rel.person_b == karl.id:
+            sibling_ids.add(rel.person_a)
+    assert sibling_ids == otto_ids, (sibling_ids, otto_ids)

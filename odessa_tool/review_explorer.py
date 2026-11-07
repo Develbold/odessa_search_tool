@@ -516,7 +516,7 @@ class ReviewSession:
         """
         tokens = (q or "").split()
         payload = []
-        for person in sorted(self.people, key=lambda p: p["id"]):
+        for person in sorted(self.people, key=lambda p: int(p["id"][1:])):
             if tokens and not self._name_query_matches(person, tokens):
                 continue
             payload.append({
