@@ -1569,4 +1569,18 @@ def run_crawl(
         session.request_count,
         session.cache_hit_count,
     )
+
+    # M035/S02: post-crawl fused-spouse pass. Run only after the crawl
+    # is complete so the split sees every spouse edge and can never
+    # leave a half-processed person (INV-04's soft budget already
+    # finished each person). Pure post-processing: no request budget,
+    # no cache, no queue mutation.
+    splits = graph.split_fused_spouses()
+    graph.flag_multiple_spouses()
+    flagged = sum(1 for person in graph.people() if len(graph.spouses_of(person.id)) >= 2)
+    logger.info(
+        "Fused-spouse split: %d identity(ies) split, %d flagged for review",
+        splits,
+        flagged,
+    )
     return graph

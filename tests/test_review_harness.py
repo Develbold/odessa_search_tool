@@ -1464,6 +1464,12 @@ def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
     monkeypatch.setattr(
         _graph.PersonGraph, "subject_visit_conflict", lambda *a, **kw: None,
     )
+    # M035/S02: split_fused_spouses now also fires on this scenario (with the
+    # D050a gate disabled, Karl-1895 gains Emma, and Anna/Emma's birth years
+    # conflict). Disable it so this test isolates the D050a gate -- exactly as
+    # it already disables subject_visit_conflict in the baseline phase.
+    monkeypatch.setattr(_graph.PersonGraph, "split_fused_spouses", lambda self: 0)
+    monkeypatch.setattr(_graph.PersonGraph, "flag_multiple_spouses", lambda self: None)
     assert cli.main([
         "--given", "Karl", "--surname", "Fischer",
         "--contact", "test@example.invalid",

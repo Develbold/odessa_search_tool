@@ -1564,3 +1564,274 @@ class PersonGraph:
                 group.marriage_provenance = dict(self._marriage_provenance.get(key, {}))
 
         return list(groups.values())
+
+    def spouses_of(self, person_id: str) -> list[str]:
+        """The spouse person_ids linked to ``person_id`` by spouse edges,
+        in deterministic numeric-id order.
+
+        Spouse edges are symmetric and stored canonically (see
+        build_relationship), so a spouse may sit on either end of an
+        edge; both are checked. Purely read-only -- nothing here changes
+        topology or identity, so no memo bump is needed."""
+        spouse_ids: set[str] = set()
+        for rel in self.relationships():
+            if rel.type != "spouse":
+                continue
+            if rel.person_a == person_id:
+                spouse_ids.add(rel.person_b)
+            elif rel.person_b == person_id:
+                spouse_ids.add(rel.person_a)
+        return sorted(spouse_ids, key=lambda pid: int(pid[1:]))
+
+    def children_of(self, person_id: str) -> list[str]:
+        """The child person_ids of ``person_id`` via parent-child edges
+        (which always point parent -> child, see build_relationship), in
+        deterministic numeric-id order. Read-only -- no memo bump needed."""
+        child_ids: set[str] = set()
+        for rel in self.relationships():
+            if rel.type == "parent-child" and rel.person_a == person_id:
+                child_ids.add(rel.person_b)
+        return sorted(child_ids, key=lambda pid: int(pid[1:]))
+
+    def split_fused_spouses(self) -> int:
+        """Split every person linked to spouses with conflicting birth
+        years into one identity per conflict-free spouse cluster.
+
+        The fused-spouse defect (docs/open_tasks.md "Second instance of
+        the same defect, more severe (a fused spouse)"): name-only
+        identity matching (INV-02) merges two *different* same-named
+        people -- e.g. two Karl Lindemanns -- into one Person node, each
+        with their own spouse of a different generation. The spouses'
+        birth years sit more than CONFLICTING_YEAR_GAP_THRESHOLD apart,
+        which is the only signal left once the people themselves have
+        been fused: their own birth data is gone (it was never kept
+        apart), but their spouses' is not.
+
+        For each person with >=2 spouses, cluster those spouses by birth
+        year (_cluster_spouses_by_birth): two spouses >threshold apart
+        land in different clusters, while a no-birth-year spouse
+        conflicts with nothing and stays with the first compatible
+        cluster. The first (compatible) cluster stays on the original
+        identity; every additional cluster is split off onto a fresh
+        Person (_split_off_spouse_cluster) that re-routes that cluster's
+        spouse edges and the children whose co-parent sits in the
+        cluster. A person whose spouses are all compatible (or carry no
+        year) keeps one identity -- that is the ordinary remarriage
+        case, which must not be split.
+
+        Returns the number of new identities created. Idempotent: a
+        second call finds no remaining conflicting-spouse person and
+        returns 0. The snapshot of person ids is taken up front, because
+        each split-off identity holds exactly one conflict-free cluster
+        and so can never itself need a further split.
+
+        D085: a split bumps _identity_version once (the new Person) and
+        _topology_version once per split (the edge moves), via
+        _split_off_spouse_cluster."""
+        splits = 0
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            spouse_ids = self.spouses_of(person_id)
+            if len(spouse_ids) < 2:
+                continue
+            clusters = _cluster_spouses_by_birth(self, spouse_ids)
+            if len(clusters) < 2:
+                continue
+            for cluster in clusters[1:]:
+                self._split_off_spouse_cluster(person_id, cluster)
+                splits += 1
+        return splits
+
+    def _split_off_spouse_cluster(self, person_id: str, spouse_cluster: list[str]) -> str:
+        """Split one conflict-free spouse cluster off ``person_id`` onto a
+        fresh identity, and return the new person's id.
+
+        The new Person copies the original's attributes (name spellings,
+        sex, vital data, sources, provenance, depth) and gains the
+        'Identity kept distinct ... split off because this person is
+        linked to spouses with conflicting birth data' note, so the
+        split is reviewable in every export exactly like the existing
+        identity-suffix splits. It is deliberately NOT added to
+        _identity_index: the crawl that fused these people has already
+        finished, and there is no canonical suffix to index under (the
+        two people's own birth data was never kept apart) -- a repeat
+        mention would collide with the default key.
+
+        Then the cluster's spouse edges move from the original onto the
+        new identity (including the marriage record), and every child of
+        the original whose co-parent sits in the cluster follows, so the
+        split-off identity carries a complete, internally consistent
+        family of its own rather than a spouse with no children. INV-03
+        shape: the original person is never dropped -- it keeps the
+        first compatible cluster and simply loses the conflicting ones.
+
+        Bumps _identity_version once (the new Person) and
+        _topology_version once (the edge moves), satisfying the D085
+        contract that every node creation / edge mutation invalidates the
+        matching memo."""
+        original = self._people[person_id]
+        new_id = self._new_id()
+        new_person = Person(
+            id=new_id,
+            primary_given=original.primary_given,
+            primary_surname=original.primary_surname,
+            given_names=set(original.given_names),
+            surnames=set(original.surnames),
+            sex=original.sex,
+            birth_year=original.birth_year,
+            birth_place=original.birth_place,
+            death_year=original.death_year,
+            death_place=original.death_place,
+            notes=list(original.notes),
+            sources=list(original.sources),
+            depth_discovered=original.depth_discovered,
+            fact_provenance=dict(original.fact_provenance),
+        )
+        new_person.notes.append(
+            "Identity kept distinct from another same-named person: split off because this "
+            "person is linked to spouses with conflicting birth data -- verify this split "
+            "is correct."
+        )
+        self._people[new_id] = new_person
+        self.g.add_node(new_id)
+        # A split identity occupies the same tree slot as its original, so
+        # it inherits the generation (when one has been assigned).
+        if person_id in self._generation:
+            self._generation[new_id] = self._generation[person_id]
+        # D085: the new Person is the identity mutation.
+        self._identity_version += 1
+
+        spouse_set = set(spouse_cluster)
+        for spouse_id in spouse_cluster:
+            self._move_spouse_edges(person_id, new_id, spouse_id)
+        for child_id in self.children_of(person_id):
+            co_parents = set(self._parent_child_graph.predecessors(child_id)) - {person_id}
+            if co_parents & spouse_set:
+                self._move_child_edge(person_id, new_id, child_id)
+
+        # D085: the edge moves are the topology mutation (one bump, not
+        # one per edge).
+        self._topology_version += 1
+        return new_id
+
+    def _move_spouse_edges(self, old_id: str, new_id: str, spouse_id: str) -> None:
+        """Re-point every spouse edge between ``old_id`` and ``spouse_id``
+        onto ``new_id`` (in place of ``old_id``), keeping the symmetric
+        canonical endpoint order and moving the recorded marriage and its
+        provenance alongside the edge."""
+        for u, v in ((old_id, spouse_id), (spouse_id, old_id)):
+            if not self.g.has_edge(u, v):
+                continue
+            for key, data in list(self.g.get_edge_data(u, v).items()):
+                rel = data["rel"]
+                if rel.type != "spouse":
+                    continue
+                self.g.remove_edge(u, v, key=key)
+                a = new_id if rel.person_a == old_id else rel.person_a
+                b = new_id if rel.person_b == old_id else rel.person_b
+                a, b = _symmetric_endpoint_order(a, b)
+                moved = Relationship(
+                    type=rel.type, person_a=a, person_b=b,
+                    confidence=rel.confidence, evidence=rel.evidence,
+                )
+                self.g.add_edge(a, b, rel=moved, undirected=True)
+        self._move_marriage(old_id, new_id, spouse_id)
+
+    def _move_child_edge(self, old_id: str, new_id: str, child_id: str) -> None:
+        """Re-point every parent-child edge ``old_id -> child_id`` onto
+        ``new_id -> child_id``, and keep the parent-child-only graph in
+        step so lineage / cycle checks still see the correct ancestry."""
+        if self.g.has_edge(old_id, child_id):
+            for key, data in list(self.g.get_edge_data(old_id, child_id).items()):
+                rel = data["rel"]
+                if rel.type != "parent-child":
+                    continue
+                self.g.remove_edge(old_id, child_id, key=key)
+                moved = Relationship(
+                    type=rel.type, person_a=new_id, person_b=child_id,
+                    confidence=rel.confidence, evidence=rel.evidence,
+                )
+                self.g.add_edge(new_id, child_id, rel=moved, undirected=False)
+        if self._parent_child_graph.has_edge(old_id, child_id):
+            self._parent_child_graph.remove_edge(old_id, child_id)
+        self._parent_child_graph.add_edge(new_id, child_id)
+
+    def _move_marriage(self, old_id: str, new_id: str, spouse_id: str) -> None:
+        """Move the recorded marriage (and its provenance) for the couple
+        ``{old_id, spouse_id}`` to ``{new_id, spouse_id}``, so the
+        split-off identity's family still exports its MARR data."""
+        old_key = frozenset({old_id, spouse_id})
+        new_key = frozenset({new_id, spouse_id})
+        if old_key in self._marriages:
+            self._marriages[new_key] = self._marriages.pop(old_key)
+        if old_key in self._marriage_provenance:
+            self._marriage_provenance[new_key] = self._marriage_provenance.pop(old_key)
+
+    def flag_multiple_spouses(self) -> None:
+        """Add a stable 'Linked to N spouses (names) -- verify ...' note
+        to every person still linked to >=2 spouses.
+
+        After split_fused_spouses has separated the conflicting clusters,
+        a person with >=2 remaining spouses is the *legitimate* remarriage
+        case -- one real person who married more than once (or a person
+        whose spouses all carry no birth year, so no conflict was
+        detectable). That person is not split, but the human reviewer
+        must still see that multiple spouses exist and judge them, which
+        this note makes visible in every export. The note is deduped by
+        the 'Linked to ' prefix, so a re-run replaces the old note rather
+        than stacking a second one (idempotent)."""
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            spouse_ids = self.spouses_of(person_id)
+            if len(spouse_ids) < 2:
+                continue
+            names = sorted(self._people[s].display_name() for s in spouse_ids)
+            note = (
+                f"Linked to {len(spouse_ids)} spouses ({', '.join(names)}) -- verify "
+                "these are distinct marriages of one person, not two same-named people "
+                "fused into one."
+            )
+            person = self._people[person_id]
+            person.notes = [n for n in person.notes if not n.startswith("Linked to ")]
+            person.notes.append(note)
+
+
+def _spouse_years_conflict(a: str | None, b: str | None) -> bool:
+    """Do two spouses' birth years conflict? Two years more than
+    CONFLICTING_YEAR_GAP_THRESHOLD apart are more likely two different
+    same-named people, each married to a different-generation spouse,
+    than one person's two spouses (INV-02's fused-spouse signal, see
+    split_fused_spouses). A missing or unparseable year is no evidence of
+    anything and conflicts with nothing -- the remarriage case, where one
+    spouse's birth data simply never made it into the graph."""
+    year_a = _extract_year(a)
+    year_b = _extract_year(b)
+    if year_a is None or year_b is None:
+        return False
+    return abs(year_a - year_b) > CONFLICTING_YEAR_GAP_THRESHOLD
+
+
+def _cluster_spouses_by_birth(graph: "PersonGraph", spouse_ids: list[str]) -> list[list[str]]:
+    """Partition ``spouse_ids`` into conflict-free clusters by birth
+    year, preserving input order and putting the first cluster first.
+
+    Greedy, in the given order: each spouse joins the first cluster none
+    of whose members' birth years conflict with its own (a no-year
+    spouse conflicts with nothing and so lands in the first compatible
+    cluster); a spouse that conflicts with every existing cluster starts
+    a new one. The first cluster is therefore the one the original
+    identity keeps under split_fused_spouses, and a no-year spouse stays
+    with it -- the remarriage case must not be split. The caller passes
+    spouse ids already in deterministic order (spouses_of), so the
+    partition itself is deterministic."""
+    clusters: list[list[str]] = []
+    for spouse_id in spouse_ids:
+        spouse_year = graph._people[spouse_id].birth_year
+        for cluster in clusters:
+            if not any(
+                _spouse_years_conflict(spouse_year, graph._people[m].birth_year)
+                for m in cluster
+            ):
+                cluster.append(spouse_id)
+                break
+        else:
+            clusters.append([spouse_id])
+    return clusters
