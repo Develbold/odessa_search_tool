@@ -1942,7 +1942,7 @@ def extract_relatives(
     withheld_spouse_candidates = 0
 
     windows = _context_windows(document_text, subject_given, subject_surname)
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str, str | None, str | None, str]] = set()
 
     for window in windows:
         for pattern in PATTERNS:
@@ -2164,7 +2164,18 @@ def extract_relatives(
     # the sheet candidates use, so a register candidate that collides with a
     # prose/sheet one for the same (pattern, name, url) is not double-stored.
     for candidate in register_result.candidates:
-        dedup_key = (candidate.pattern_name, normalize_name(candidate.raw_name), document_url)
+        # The dedup key carries the candidate's own birth data -- mirrors
+        # the sheet-candidate fold directly above (which carries birth
+        # data after M026) -- so two same-named register siblings, which
+        # identity resolution splits by birth data, are not collapsed into
+        # a single candidate here.
+        dedup_key = (
+            candidate.pattern_name,
+            normalize_name(candidate.raw_name),
+            candidate.birth_year,
+            candidate.birth_place,
+            document_url,
+        )
         if dedup_key in seen:
             continue
         seen.add(dedup_key)

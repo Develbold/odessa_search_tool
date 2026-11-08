@@ -368,6 +368,59 @@ def test_register_candidates_over_empty_document_text_returns_an_empty_result_an
     assert not r.marriages
 
 
+# ---------------------------------------------------------------------------
+# S01 T02: register_sibling candidates carry the sibling row's OWN birth
+# data, and two same-named siblings with distinct birth years are both
+# emitted (the widened seen_siblings dedup key must not collapse them).
+# ---------------------------------------------------------------------------
+
+
+def _sibling_candidates(r):
+    return [c for c in r.candidates if c.pattern_name == "register_sibling"]
+
+
+def test_register_sibling_candidate_carries_the_siblings_own_birth_data():
+    # The subject Magdalene Steinmark has two full siblings in _DOC -- Lydia
+    # and Pauline, all sharing the Sterbweiderich / Christiana Quellenfeld parent
+    # pair. Each register_sibling candidate must carry the sibling row's OWN
+    # birth data (read from that row, not the subject's), so identity
+    # resolution can split a same-named sibling onto a distinct Person.
+    r = _facts(_DOC, "Magdalene", "Steinmark")
+    sibs = {c.raw_name: c for c in _sibling_candidates(r)}
+    assert "Lydia Steinmark" in sibs
+    assert "Pauline Steinmark" in sibs
+    assert sibs["Lydia Steinmark"].birth_year == "20 Oct 1904"
+    assert sibs["Lydia Steinmark"].birth_place == "Neu Arcis"
+    assert sibs["Pauline Steinmark"].birth_year == "25 Oct 1909"
+    assert sibs["Pauline Steinmark"].birth_place == "Neu Arcis"
+
+
+# Two same-named full siblings, same parent pair, distinct birth years: the
+# widened seen_siblings dedup key carries each row's birth data, so both
+# must survive as distinct candidates instead of collapsing onto one.
+_TWIN_NAME_DOC = """Neu Arcis Birth Records, 1900-1920
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Steinmark, Anna               20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Anna               18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 15
+Steinmark, Magdalene          25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 16
+Steinmark, Pauline             8 May 1910 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 17
+Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
+"""
+
+
+def test_two_same_named_siblings_with_distinct_birth_years_are_both_emitted():
+    # Two "Anna Steinmark" rows share one parent pair but carry distinct
+    # birth years. The widened seen_siblings dedup key must NOT collapse
+    # them before identity resolution can split them by birth data: both
+    # are emitted as distinct candidates, each with its own birth data.
+    r = _facts(_TWIN_NAME_DOC, "Magdalene", "Steinmark")
+    annas = [c for c in _sibling_candidates(r) if c.raw_name == "Anna Steinmark"]
+    assert len(annas) == 2, "both same-named siblings survive the dedup key"
+    got = {(c.birth_year, c.birth_place) for c in annas}
+    assert got == {("20 Oct 1904", "Neu Arcis"), ("18 Jan 1908", "Neu Arcis")}
+
+
 # ----------------------------------------------------------------------
 # D053: the columnar-register document-shape classifier
 # ----------------------------------------------------------------------

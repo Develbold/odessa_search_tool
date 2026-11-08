@@ -1504,13 +1504,17 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     # randomized, so a bare set iteration would not be).
     sibling_keys = {k for r in matching if (k := _parent_pair_key(r))}
     if sibling_keys:
-        seen_siblings: set[str] = set()
+        # The dedup key carries the sibling row's own birth data -- mirrors
+        # the M026 family-sheet sibling precedent -- so two same-named
+        # siblings (distinct birth years) are not collapsed before identity
+        # resolution can split them by birth data (INV-02).
+        seen_siblings: set[tuple[str, str | None, str | None]] = set()
         for pair_key in sorted(sibling_keys):
             for key, row in siblings.get(pair_key, ()):
                 if key == want:
                     continue  # the subject's own row -- never a self-sibling edge
                 sibling_name = f"{row.given} {row.surname}"
-                dedup_key = normalize_name(sibling_name)
+                dedup_key = (normalize_name(sibling_name), row.birth_year, row.birth_place)
                 if dedup_key in seen_siblings:
                     continue
                 seen_siblings.add(dedup_key)
@@ -1522,6 +1526,8 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
                     pattern_name="register_sibling",
                     evidence_snippet=row.raw[:400],
                     document_url=document_url,
+                    birth_year=row.birth_year,
+                    birth_place=row.birth_place,
                 ))
 
     # Spouse: when the subject appears as a parent cell in a row, the other
