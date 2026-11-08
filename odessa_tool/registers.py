@@ -246,7 +246,24 @@ def _column_cuts(header: str, lines: list[str]) -> tuple[list[int], list[str]] |
     return cuts, labels
 
 
-def _roles(labels: list[str]) -> dict[str, object] | None:
+def _is_when_label(low: str, kind: str | None) -> bool:
+    """Whether a column label names the event's date or place.
+
+    "date"/"year"/"place"/"village" mark the event's when. But a label
+    naming the *person's* birth ("Birthplace", "Birth Place", "Born")
+    is not the event place in a death register -- there it is the
+    deceased's origin, and folding it into the death-place blob produced
+    doubled strings like "Neu Arcis 29 Neu Arcis" (the "29" is the
+    register page, fused onto "Birthplace" by _header_tokens' single-space
+    token boundary). In a birth/baptism register those labels describe the
+    event itself and are kept.
+    """
+    if kind == _KIND_DEATH and ("birth" in low or "born" in low):
+        return False
+    return any(w in low for w in ("date", "year", "place", "village"))
+
+
+def _roles(labels: list[str], kind: str | None = None) -> dict[str, object] | None:
     """Map column labels onto the roles this parser needs. A combined
     "Father/Mother" column is a different layout and is refused."""
     roles: dict[str, object] = {}
@@ -261,7 +278,7 @@ def _roles(labels: list[str]) -> dict[str, object] | None:
             roles.setdefault("father", i)
         elif "mother" in low:
             roles.setdefault("mother", i)
-        elif any(w in low for w in ("date", "year", "place", "village")):
+        elif _is_when_label(low, kind):
             when.append(i)
     roles["when"] = when
     # Fallback: if no name column found and column 0 wasn't assigned to another
@@ -446,7 +463,7 @@ def _parse_rows(text: str) -> list[_Row]:
     if established is None:
         return []
     cuts, labels = established
-    roles = _roles(labels)
+    roles = _roles(labels, kind)
     if roles is None:
         return []
 
@@ -967,7 +984,7 @@ def _refusal_reason(text: str) -> str | None:
         return REFUSAL_NO_HEADER
     if len(_header_tokens(header)) < 4:
         return REFUSAL_TOO_FEW_HEADER_TOKENS
-    kind_unused, kind_reason = _derive_record_kind(text, index, header)
+    kind, kind_reason = _derive_record_kind(text, index, header)
     if kind_reason is not None:
         return kind_reason
     lines = text.splitlines()[index + 1:]
@@ -977,7 +994,7 @@ def _refusal_reason(text: str) -> str | None:
     if established is None:
         return REFUSAL_STRADDLES_CUT
     _, labels = established
-    if _roles(labels) is None:
+    if _roles(labels, kind) is None:
         # Same distinction the survey draws: one label naming both parents
         # is a different layout (combined-father-mother-column), not a
         # missing role mapping.
