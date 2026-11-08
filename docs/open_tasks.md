@@ -3529,6 +3529,21 @@ parent-child edges to the couple's children survive (they resolve each
 parent independently by name+birth), so the symptom is **children linked
 to both parents, but the two parents never linked to each other**.
 
+**Second instance of the same defect, more severe (a fused spouse).**
+On the same reviewed root one name fuses FOUR distinct women: the
+correct wife (b. ~1878–79, d. 1929) plus three different same-named
+women from a death register (died 1867, 1871 and 1878 — each a
+different person, distinguished by the register's father/mother
+columns). The register states no birth year, and the women's birth
+years all sit inside the 18y threshold, so `resolve_identity_suffix`
+(birth-only) never splits them; the three death years land on the
+default node, each recorded only as a "Possible distinct person
+merged" note, never acted on. The node ends up with **two husbands**
+(the correct one plus another woman's spouse) and three conflicting
+death years (`1929` vs `1871`/`1878`/`1867`). Same fix: death data —
+and the death register's father/mother columns — must participate in
+identity routing.
+
 ### Workarounds ideated (against two cautions: don't lower the threshold; defer the full sibling-collision change)
 
 - **A — context-sensitive conflict threshold.** Thread the fact's
