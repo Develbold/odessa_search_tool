@@ -231,6 +231,7 @@ def process_search_hit(
         pf_birth_place = pf.birth_place if pf.birth_place is not None else pf.context_birth_place
         identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
+            pf.death_year, pf.death_place,
         )
         if not identity_suffix:
             for (

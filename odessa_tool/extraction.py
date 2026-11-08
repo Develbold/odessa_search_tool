@@ -49,7 +49,7 @@ from .parsing import split_paragraphs
 # record-context value collapse compares stated years through it, so no new
 # year comparison vocabulary is introduced (D074). graph.py does not import
 # this module, so a module-scope import is cycle-free.
-from .graph import _extract_year
+from .graph import _extract_year, _describe_conflict, _canonical_identity_suffix, _death_precedes_birth
 
 _log = logging.getLogger(__name__)
 
@@ -2035,6 +2035,37 @@ def extract_relatives(
             # merged shape here is exactly the infant-death-row poison).
             unmerged_facts.append(pf)
             continue
+        if existing is not None and pf.identity_suffix is None:
+            # M032: same-name split. Two same-named facts are two different
+            # people, not the same person named from two angles, when either
+            # (a) their own birth data conflicts beyond the machinery's
+            # threshold (the Sterbweiderich-no-children defect: father b. 1894 vs
+            # infant b. 1914, a 20y gap), or (b) a death-before-birth
+            # impossibility holds (docs §37 Case 2: an infant d. 1890
+            # cannot be an adult b. 1907, even when the 13y birth gap sits
+            # inside the threshold). The merge below is first-wins on birth
+            # and lets the later fact's death ride along -- fusing either
+            # case would poison the earlier identity with the later fact's
+            # death. Keep the later fact distinct under a canonical suffix
+            # from its own birth/death data so crawl.py routes it to its own
+            # identity (INV-02: the split is driven by stated vital data,
+            # not a heuristic).
+            birth_conflict = (
+                _describe_conflict("birth_year", existing.birth_year, pf.birth_year)
+                or _describe_conflict("birth_place", existing.birth_place, pf.birth_place)
+            )
+            death_before_birth = (
+                _death_precedes_birth(pf.death_year, existing.birth_year)
+                or _death_precedes_birth(existing.death_year, pf.birth_year)
+            )
+            if birth_conflict is not None or death_before_birth:
+                split_suffix = _canonical_identity_suffix(
+                    pf.birth_year or pf.birth_place or pf.death_year or pf.death_place
+                )
+                if split_suffix is not None:
+                    pf.identity_suffix = split_suffix
+                    unmerged_facts.append(pf)
+                    continue
         if existing is None:
             facts_by_key[key] = pf
         else:

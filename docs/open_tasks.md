@@ -3581,3 +3581,28 @@ the one milestone that fixes this issue; then A as the follow-up for the
 living-sibling residual, C-scoped as a lower-cost alternative to A if the
 change should stay in extraction.py. D for case 1 and as the permanent
 safety net.
+
+### Residual after M032/S01 — the cross-document same-place death-before-birth gap
+
+M032/S01 shipped the death-data split at two layers, now deliberately
+**asymmetric**:
+
+- **extraction merge (same-document).** `extract_relatives`'s cross-row
+  merge splits two same-named facts on death-before-birth *without* a
+  place guard, so a father's sheet listing two same-named sons from the
+  same village (the §38 Case 2 shape) splits correctly at extraction.
+- **`resolve_identity_suffix` (cross-document).** The death-before-birth
+  signal is gated on `_fact_positively_agrees_with_variant`, which returns
+  True when the fact and the default share a birth *place* even when their
+  birth years differ. So two same-named people from the same village whose
+  facts arrive in *different* documents — one died before the other was
+  born — are still fused: the death leaks onto the default identity and
+  `check_marriage`/`check_lifespan` reject the later marriage.
+
+The same-place guard is a real judgment call: "same place = one person
+with a death-year typo" vs. "death-before-birth = two people". It
+protects against over-splitting a single person whose death year is a
+source typo, but it also misses the cross-document same-village case. Left
+open deliberately: decide whether death-before-birth should override
+place-agreement (aligning `resolve_identity_suffix` with the extraction
+merge), or keep the asymmetry and record it as intended.

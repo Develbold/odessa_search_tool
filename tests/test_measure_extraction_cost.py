@@ -148,17 +148,22 @@ def test_counter_values_lay_on_the_current_stage_formulas(capsys):
 def test_the_subject_relative_work_is_the_planned_shape(capsys):
     """The register sweep must emit the plan-time probe's per-row shape:
     the row's own fact plus the two parent-cell mentions for every
-    matching row (at the smoke scale: the subject-row count x 3), so
-    the measured baseline includes the register emission the shared
-    identity map feeds post-refactor."""
+    matching row. At the smoke scale (--subjects 2) each subject's name
+    appears 10 times (five rows per block, stride 48), and -- since S02's
+    parent-pair split (M032) now emits parentage for same-named rows that
+    differ only in their Father/Mother columns -- every matching row emits
+    its own fact plus the father-cell and mother-cell mentions: the
+    subject-row count x 3, the measured baseline the shared identity map
+    feeds post-refactor."""
     mod = _load_script()
     mod.main(_SMOKE)
     out = capsys.readouterr().out
     rows = _table_rows(out)
-    # --rows 60 --subjects 2: rows where i % 48 < 10 name a subject, two
-    # rows per subject; each emits its own fact + the father-cell and
-    # mother-cell mentions.
-    assert rows["REG-FM register"]["facts"] == 20, rows
+    # --rows 60 --subjects 2: rows where i % 48 < 10 name a subject (20
+    # rows total, 10 per subject); each emits its own fact + the
+    # father-cell and mother-cell mentions (S02 parent-pair split), so
+    # 20 x 3 facts.
+    assert rows["REG-FM register"]["facts"] == 60, rows
     # The sheet corpus's subjects sit in one block in every 2; each
     # matching block's grandparent emission must emit real facts.
     assert rows["family-group sheets"]["facts"] > 0, rows

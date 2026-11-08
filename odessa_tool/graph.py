@@ -88,6 +88,25 @@ def _canonical_identity_suffix(value: str | None) -> str | None:
     return normalize_place(value)
 
 
+def _death_precedes_birth(death_value: str | None, birth_value: str | None) -> bool:
+    """Does one person's stated death year precede another's stated birth
+    year? A death before a birth is physically impossible for one person,
+    so two facts stating that combination are two different same-named
+    people -- a split signal the birth-data-only conflict check alone
+    cannot see (the birth data may sit inside the within-threshold gap).
+
+    Strict: only fires when BOTH values parse to a year (via
+    _extract_year, the machinery's own extraction) and death < birth.
+    A missing or unparseable side is not evidence of anything, and an
+    equal year never fires (same-year death/birth is ordinary source
+    noise, not an impossibility)."""
+    death = _extract_year(death_value)
+    birth = _extract_year(birth_value)
+    if death is None or birth is None:
+        return False
+    return death < birth
+
+
 _CONFLICT_FIELD_LABELS = {
     "birth_year": "birth year",
     "death_year": "death year",
@@ -469,8 +488,8 @@ class PersonGraph:
         )
         if identity_suffix:
             person.notes.append(
-                "Identity kept distinct from another same-named person (disambiguated by birth "
-                "year/place) -- verify this split is correct."
+                "Identity kept distinct from another same-named person (disambiguated by birth/"
+                "death data or register parent columns) -- verify this split is correct."
             )
         self._people[person.id] = person
         if key.is_matchable:
@@ -490,6 +509,7 @@ class PersonGraph:
     def resolve_identity_suffix(
         self, given: str, surname: str, variant_table: VariantTable,
         birth_year: str | None, birth_place: str | None,
+        death_year: str | None = None, death_place: str | None = None,
     ) -> str | None:
         """Would merging a fact with this birth_year/birth_place into the
         *existing* default (unsuffixed) person under (given, surname)
@@ -537,7 +557,7 @@ class PersonGraph:
         conflict there is no signal that it belongs to anyone else
         (this residual stays conservative and is deliberately recorded
         as open work in docs/open_tasks.md)."""
-        if not birth_year and not birth_place:
+        if not birth_year and not birth_place and not death_year and not death_place:
             return None
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
@@ -561,12 +581,41 @@ class PersonGraph:
                 return self._log_identity_rejoined(agreeing[0])
             return None
         existing = self._people[existing_id]
-        conflicts_with_default = any(
-            new_value and existing_value
-            and _describe_conflict(field_name, existing_value, new_value)
-            for field_name, new_value, existing_value in (
-                ("birth_year", birth_year, existing.birth_year),
-                ("birth_place", birth_place, existing.birth_place),
+        # Death-before-birth is the one death-data split signal this adds: a
+        # fact whose stated death year precedes the default's birth year (or
+        # whose birth year postdates the default's recorded death) is
+        # physically impossible for one person, so they are two different
+        # same-named people -- the fused-spouse defect's signal, invisible to
+        # the birth-data-only check when the infant's own birth year sits
+        # inside CONFLICTING_YEAR_GAP_THRESHOLD of the adult's. A death year
+        # that merely conflicts with the default's recorded death year (two
+        # far-apart death years, no birth relation) is NOT a split here: it
+        # stays the ordinary merge-conflict note (merge_person_attrs's
+        # _describe_conflict), because two conflicting death dates are as
+        # likely one person with a source error as two people (see
+        # tests/test_review_replay.py's Heinrich born 1923 / d.1900-vs-1942
+        # lifespan fixture). And the signal never fires when the fact's own
+        # birth data positively agrees with the default's -- that is the same
+        # person, whose impossible death is a lifespan data error (check_lifespan),
+        # not a second identity.
+        birth_agrees_with_default = _fact_positively_agrees_with_variant(
+            existing, birth_year, birth_place,
+        )
+        conflicts_with_default = (
+            (
+                not birth_agrees_with_default
+                and (
+                    _death_precedes_birth(death_year, existing.birth_year)
+                    or _death_precedes_birth(existing.death_year, birth_year)
+                )
+            )
+            or any(
+                new_value and existing_value
+                and _describe_conflict(field_name, existing_value, new_value)
+                for field_name, new_value, existing_value in (
+                    ("birth_year", birth_year, existing.birth_year),
+                    ("birth_place", birth_place, existing.birth_place),
+                )
             )
         )
         if not conflicts_with_default:
@@ -588,7 +637,7 @@ class PersonGraph:
         ]
         if len(agreeing) == 1:
             return self._log_identity_rejoined(agreeing[0])
-        return _canonical_identity_suffix(birth_year or birth_place)
+        return _canonical_identity_suffix(birth_year or birth_place or death_year or death_place)
 
     def _split_off_variants(self, given_key: str, surname_key: str) -> list[tuple[str, Person]]:
         """The (canonical suffix, person) pairs of every split-off identity

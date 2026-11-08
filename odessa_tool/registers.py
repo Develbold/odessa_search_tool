@@ -1055,6 +1055,20 @@ def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
     return (normalize_name(father), normalize_name(mother))
 
 
+def _parent_pair_suffix(row: _Row) -> str | None:
+    """A stable identity suffix keyed by a register row's resolved
+    parent pair (S02), so same-named rows that differ only in their
+    Father/Mother columns split into distinct identities instead of
+    fusing. None when the parent pair cannot resolve (withheld father
+    cell, or a non-'Surname, Given' mother cell), so such a row never
+    splits by this signal and keeps its parentage withheld (INV-03)."""
+    key = _parent_pair_key(row)
+    if key is None:
+        return None
+    father, mother = key
+    return f"register-parents {father} {mother}"
+
+
 @lru_cache(maxsize=1)
 def _variants():
     """The spelling-variant table, read once per process rather than once
@@ -1342,6 +1356,17 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         for i in range(len(distinct)) for j in range(i + 1, len(distinct))
     )
 
+    # S02: split only when the rows ARE provably different but NOT
+    # birth-separable, and at least two distinct resolved parent pairs
+    # exist. The register's Father/Mother columns then become the
+    # distinguishing signal that keeps four same-named deceased women
+    # apart instead of fusing them (death-year conflict is deliberately
+    # not a split signal -- D134).
+    split_by_parents = (
+        unseparable
+        and len({_parent_pair_key(r) for r in matching if _parent_pair_key(r) is not None}) >= 2
+    )
+
     non_name_father_count = 0
     for row in matching:
         full_name = f"{row.given} {row.surname}"
@@ -1360,14 +1385,18 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
         ctx_year, ctx_place = (None, None)
         if row.birth_year is None and row.birth_place is None:
             ctx_year, ctx_place = _record_context(row.given, row.surname)
+        suffix = _parent_pair_suffix(row) if split_by_parents else None
         result.person_facts.append(PersonFact(
             full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
-            None, None, True,
+            None, suffix, True,
             document_url=document_url, evidence=subject_evidence,
             context_birth_year=ctx_year, context_birth_place=ctx_place,
         ))
-        if unseparable:
-            continue
+        if split_by_parents:
+            if suffix is None:
+                continue   # cannot split this row by parent pair; withhold parentage
+        elif unseparable:
+            continue       # unchanged pre-S02 behaviour
         # The sex is a property of WHICH labelled column produced the name
         # (D-14), never of the name text: a conventionally female given
         # name in the Father column still names a father. It is attached
@@ -1401,6 +1430,9 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
                 parent_name, full_name, document_url, evidence,
                 child_birth_year=row.birth_year, child_birth_place=row.birth_place,
                 evidence_note=evidence_note,
+                # S02: the child side routes to the same parent-pair-split
+                # identity as the row's own PersonFact above.
+                child_identity_suffix=suffix,
                 # T03: the child side IS this row's own mention, so a row
                 # that states no birth data (death-kind or undated) takes
                 # the same record context here. The parent side

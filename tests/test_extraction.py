@@ -296,6 +296,66 @@ def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first
     assert facts_by_name["Lydia Mustermann"].birth_year == "20 Oct 1904"
 
 
+def test_extract_relatives_splits_same_named_sons_on_death_before_birth():
+    # M032 docs §37 Case 2: a father's sheet lists two same-named sons, the
+    # adult (b. 1907) and an infant whose death year (1890) precedes the
+    # adult's birth year (1907) -- a physical impossibility the birth-only
+    # conflict check misses because the 13y birth gap sits inside the 18y
+    # threshold. The cross-row merge used to fuse them first-wins, leaking
+    # the infant's death onto the adult. Now the death-before-birth signal
+    # splits them at extraction time.
+    text = (
+        "husband:   Quellenfeld      Karl             1 Jan 1850 Arzis\n"
+        "wife:      Moosbeck         Anna             1 Jan 1855 Arzis\n"
+        "children:                  August           1 Jan 1907 Arzis\n"
+        "                           August           1 Jan 1894 Arzis             d. 1890\n"
+    )
+    result = extract_relatives(text, "Karl", "Quellenfeld", "https://example.invalid/doc.txt")
+    august_facts = [pf for pf in result.person_facts if pf.raw_name == "August Quellenfeld"]
+    assert len(august_facts) == 2, [(pf.birth_year, pf.death_year, pf.identity_suffix) for pf in august_facts]
+    by_birth = {pf.birth_year: pf for pf in august_facts}
+    adult = by_birth["1 Jan 1907"]
+    infant = by_birth["1 Jan 1894"]
+    assert adult.identity_suffix is None
+    assert adult.death_year is None
+    assert infant.identity_suffix == "1894"
+    assert infant.death_year == "1890"
+
+
+def test_extract_relatives_splits_same_named_people_on_birth_conflict():
+    # M032 Sterbweiderich-no-children root cause: one document holds the adult
+    # Sterbweiderich (b. 8 Jan 1894, husband) and a same-named infant Sterbweiderich
+    # (b. 1 May 1914, d. 4 May 1914) as a child in a sibling's sheet. The
+    # 20y birth gap exceeds CONFLICTING_YEAR_GAP_THRESHOLD=18, so the
+    # cross-row merge must split them rather than fuse first-wins into
+    # `birth='8 Jan 1894' death='4 May 1914'` (which poisoned the adult
+    # with the infant's death and refused his marriage/children). The
+    # death-before-birth signal does NOT fire here -- the infant's death
+    # (1914) is AFTER the adult's birth (1894) -- so the birth-conflict
+    # split is the only fix.
+    text = (
+        "husband:   Weber           Sterbweiderich        8 Jan 1894 Sterbweideenstal\n"
+        "wife:      Mueller         Maria            3 Jun 1894 Sterbweideenstal\n"
+        "children:                  Hulda            29 Oct 1919\n"
+        "\n"
+        "husband:   Weber           Jakob            27 Jul 1889 Sterbweideenstal\n"
+        "wife:      Woltdammmann        Wilhelmine       22 Jul 1891 Woltkuhley\n"
+        "children:                  Sterbweiderich        1 May 1914             d. 4 May 1914\n"
+    )
+    result = extract_relatives(text, "Sterbweiderich", "Weber", "https://example.invalid/doc.txt")
+    Sterbweiderich_facts = [pf for pf in result.person_facts if pf.raw_name == "Sterbweiderich Weber"]
+    assert len(Sterbweiderich_facts) == 2, [
+        (pf.birth_year, pf.death_year, pf.identity_suffix) for pf in Sterbweiderich_facts
+    ]
+    by_birth = {pf.birth_year: pf for pf in Sterbweiderich_facts}
+    adult = by_birth["8 Jan 1894"]
+    infant = by_birth["1 May 1914"]
+    assert adult.identity_suffix is None
+    assert adult.death_year is None
+    assert infant.identity_suffix == "1914"
+    assert infant.death_year == "4 May 1914"
+
+
 def test_extract_relatives_spouse_candidate_carries_birth_data():
     # Real-world bug: a spouse candidate (e.g. "wife: Kienholz Katharina")
     # only ever carried a raw name string, with no birth data -- so the

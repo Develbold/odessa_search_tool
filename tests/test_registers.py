@@ -15,7 +15,7 @@ import pytest
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.models import FactSource, SearchHit
-from odessa_tool.registers import _Row, register_candidates
+from odessa_tool.registers import _Row, _parent_pair_key, _parent_pair_suffix, register_candidates
 
 from .conftest import load_fixture
 
@@ -104,13 +104,25 @@ Kienweide, Catharina         17 Apr  1872 Teplitz       Georg           Dornweid
 """
 
 
-def test_an_unseparable_same_name_collision_emits_no_parent_links():
-    # Both rows match the subject and the existing guards (birth year,
-    # birth place) cannot tell them apart, so linking either parent pair
-    # would assert a parentage decided by document order.
+def test_a_parent_pair_collision_splits_and_emits_links():
+    # Two same-named girls with different parents but the same birth year
+    # and place: the birth-year/place guards can't separate them, so S02
+    # splits them by the register's Father/Mother columns and routes each
+    # girl's parentage to her own identity instead of withholding it.
     r = _facts(_COLLIDING, "Lydia", "Lichtenfeld")
-    assert any(f.raw_name == "Lydia Lichtenfeld" for f in r.person_facts), "the person is still recorded"
-    assert not r.parent_child_facts, "but no parentage is asserted"
+    subjects = [f for f in r.person_facts if f.raw_name == "Lydia Lichtenfeld"]
+    assert subjects, "the person is still recorded"
+    # Each girl carries a distinct parent-pair identity suffix, keyed on
+    # normalized resolved names (never a raw cell, never a real name).
+    assert {f.identity_suffix for f in subjects} == {
+        "register-parents johann lichtenfeld euphrosina dornaue",
+        "register-parents wilhelm lichtenfeld karolina heidebrunn",
+    }
+    assert r.parent_child_facts, "each girl's parentage is emitted, not withheld"
+    assert {p.child_identity_suffix for p in r.parent_child_facts} == {
+        "register-parents johann lichtenfeld euphrosina dornaue",
+        "register-parents wilhelm lichtenfeld karolina heidebrunn",
+    }
 
 
 def test_a_separable_same_name_collision_still_emits_links():
@@ -205,15 +217,76 @@ def test_parent_person_facts_are_never_marked_as_the_crawl_subject():
     assert all(f.sex is None for f in subject_facts)
 
 
-def test_an_unseparable_collision_withholds_the_parent_person_facts_too():
-    # The withholding withholds: no parentage is asserted, so no sex-
-    # bearing parent fact may be emitted either -- a parent PersonFact
-    # for a document-order-decided parent would be asserting the same
-    # thing the withheld ParentChildFact would have.
+def test_a_parent_pair_collision_emits_parent_person_facts():
+    # The split emits parentage, so the sex-bearing parent facts are now
+    # emitted alongside the subject facts -- each parent routed to its
+    # own pair, with sex still coming from the labelled column (D-14).
     r = _facts(_COLLIDING, "Lydia", "Lichtenfeld")
-    assert {f.raw_name for f in r.person_facts} == {"Lydia Lichtenfeld"}
-    assert not any(f.sex for f in r.person_facts)
-    assert not r.parent_child_facts
+    parents = [f for f in r.person_facts if not f.is_subject]
+    assert {(f.raw_name, f.sex) for f in parents} == {
+        ("Johann Lichtenfeld", "M"),
+        ("Euphrosina Dornaue", "F"),
+        ("Wilhelm Lichtenfeld", "M"),
+        ("Karolina Heidebrunn", "F"),
+    }
+    assert r.parent_child_facts
+
+
+def test_parent_pair_suffix_is_stable_and_distinct():
+    # S02's suffix is keyed on the resolved (normalized) parent names, so it
+    # is deterministic per parent pair and distinct across different pairs --
+    # the signal that keeps same-named rows with different parents apart.
+    johann = _Row(
+        surname="Lichtenfeld", given="Lydia", birth_year="3 Feb 1880",
+        birth_place="Paris", father="Johann", mother="Dornaue, Euphrosina", raw="x",
+    )
+    wilhelm = _Row(
+        surname="Lichtenfeld", given="Lydia", birth_year="14 Sep 1880",
+        birth_place="Paris", father="Wilhelm", mother="Heidebrunn, Karolina", raw="x",
+    )
+    johann_suffix = _parent_pair_suffix(johann)
+    wilhelm_suffix = _parent_pair_suffix(wilhelm)
+    assert johann_suffix == "register-parents johann lichtenfeld euphrosina dornaue"
+    assert wilhelm_suffix == "register-parents wilhelm lichtenfeld karolina heidebrunn"
+    assert johann_suffix != wilhelm_suffix, "different parent pairs split apart"
+    # Repeat calls are byte-stable: the key is normalized, never a live cell.
+    assert _parent_pair_suffix(johann) == johann_suffix
+    assert _parent_pair_suffix(wilhelm) == wilhelm_suffix
+
+
+def test_parent_pair_suffix_is_none_for_unresolvable_parents():
+    # A row that cannot resolve its parent pair must not split by it (INV-03):
+    # a two-word father cell withheld by the surname rule, or a mother cell
+    # without the required surname-comma-given shape, both yield None.
+    ambiguous_father = _Row(
+        surname="Dornfeld", given="Jakob", birth_year="28 Dec 1861",
+        birth_place="Neu Arcis", father="Johann Georg", mother="Quellmoor, Eva", raw="x",
+    )
+    assert _parent_pair_suffix(ambiguous_father) is None
+    shapeless_mother = _Row(
+        surname="Lichtenfeld", given="Lydia", birth_year="3 Feb 1880",
+        birth_place="Paris", father="Johann", mother="Dornaue Euphrosina", raw="x",
+    )
+    assert _parent_pair_suffix(shapeless_mother) is None
+
+
+def test_same_parent_pair_is_not_split():
+    # Two same-named rows sharing ONE parent pair are not provably different
+    # and carry only a single distinct resolved parent pair, so S02 must not
+    # mint a split suffix: the pre-S02 emission -- one identity, parentage
+    # emitted -- survives (guard against over-splitting).
+    doc = _COLLIDING.replace(
+        "Lichtenfeld, Lydia           14 Sep  1880 Paris         Wilhelm         Heidebrunn, Karolina     2884125/2 172",
+        "Lichtenfeld, Lydia            3 Feb  1880 Paris         Johann          Dornaue, Euphrosina      2884125/2 172",
+    )
+    r = _facts(doc, "Lydia", "Lichtenfeld")
+    subjects = [f for f in r.person_facts if f.raw_name == "Lydia Lichtenfeld"]
+    assert subjects, "the person is still recorded"
+    assert all(f.identity_suffix is None for f in subjects), (
+        "one parent pair is no split signal"
+    )
+    pcfs = [p for p in r.parent_child_facts if p.child_name == "Lydia Lichtenfeld"]
+    assert len(pcfs) == 4, "each row's father and mother are both emitted"
 
 
 def test_parentchildfact_still_carries_no_sex():
