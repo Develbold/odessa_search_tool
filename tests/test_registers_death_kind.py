@@ -85,6 +85,35 @@ DEATH_REGISTER_DOC = _register_doc(
 )
 _DEATH_REGISTER_URL = "https://example.invalid/weber-death-register.txt"
 
+
+# The real arc186db.txt death-register geometry: the header carries a
+# "Birthplace" column (the deceased's origin) that _header_tokens fuses with
+# the register page ("Pge Birthplace"), and pre-fix _roles' "place" substring
+# folded BOTH into death_place, producing "Neu Arcis 29 Neu Arcis".
+_DEATH_BIRTHPLACE_HEADER = (
+    "Last, First                   Date   Year Place      Father     "
+    "Mother                  Film/It   Pge Birthplace  Remarks"
+)
+
+
+def _death_birthplace_row(name, date, year_place, father, mother, film, pge_bp):
+    return (
+        f"{name:<30}{date:<7}{year_place:<16}{father:<11}"
+        f"{mother:<24}{film:<10}{pge_bp:<16}"
+    )
+
+
+DEATH_BIRTHPLACE_DOC = "\n".join([
+    "Neu Arcis Death Records, 1861-1880 (R. Vennhaus)",
+    "",
+    _DEATH_BIRTHPLACE_HEADER,
+    _death_birthplace_row("Weber, Sterbweiderich", "29 Sep", "1853 Arzis", "Sterbweiderich", "Mueller, Christina", "1766533/1", "14  Arzis"),
+    _death_birthplace_row("Weber, Otto", "2 Mar", "1854 Arzis", "Sterbweiderich", "Mueller, Christina", "1766533/1", "14  Arzis"),
+    _death_birthplace_row("Dornbrunn, Jakob", "28 Dec", "1856 Arzis", "Adam", "Quellmoor, Eva", "1766532/1", "109 Arzis"),
+    _death_birthplace_row("Steinmark, Magdalene", "18 Jan", "1858 Arzis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1", "14  Arzis"),
+    _death_birthplace_row("Quellenfeld, Christiana", "23 Jun", "1858 Arzis", "Peter", "", "2766533/1", "14  Arzis"),
+]) + "\n"
+
 # The register-shaped adult's own sheet: his birth data and his real 1878
 # marriage -- the marriage the infant death row must not kill.
 ADULT_SEED_DOC = (
@@ -283,6 +312,20 @@ def test_death_kind_rows_state_death_data_and_never_birth_data():
     deceased = next(r for r in rows if r.given == "Sterbweiderich" and r.surname == "Weber")
     assert deceased.death_year == "29 Sep 1853"
     assert deceased.death_place == "Arzis"
+
+
+def test_death_register_birthplace_column_does_not_enter_death_place():
+    """The deceased's origin column ("Birthplace", fused with the register
+    page as "Pge Birthplace") must not leak into death_place: a death-kind
+    row states a single place with no page number and no doubled place (the
+    "Neu Arcis 29 Neu Arcis" defect)."""
+    rows = _parse_rows(DEATH_BIRTHPLACE_DOC)
+    assert rows, "the death register with a Birthplace column parses (kind=death)"
+    deceased = next(r for r in rows if r.given == "Sterbweiderich" and r.surname == "Weber")
+    assert deceased.death_year == "29 Sep 1853"
+    assert deceased.death_place == "Arzis"
+    for r in rows:
+        assert r.death_place == "Arzis", r
 
 
 def test_death_kind_candidates_emit_death_facts_with_no_birth_data_and_context_free_pcfs():
