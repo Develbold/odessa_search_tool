@@ -3087,6 +3087,79 @@ below the landed total; `recalls-found` plus `recalls-open-work` must
 keep covering every live missing-marked recall as S02 recovers the
 fact-kind ones.
 
+**Regression harness and the per-milestone Contract convention (M038).**
+The gate above is now backed by three layers, and this note records the
+PROTOCOL only -- it never records a measured number (MEM079: a green run
+that was not measured is not a green run, and a count pasted into a
+tracked doc is a fabricated measurement waiting to be quoted).
+
+1. **Committed name-free golden baseline** --
+   `tests/golden/ground_truth_baseline.json`: `schema_version`, a
+   `corpus_id` digest (`sha1(casefold(given)|casefold(surname))[:12]`
+   of the reviewed subject, so a different corpus is rejected instead of
+   compared), `recorded_at`, a `note` spelling out the contract, and the
+   `counts` from the last measured green run.  Only counters actually
+   measured are pinned; anything not measured on that run is deliberately
+   absent rather than invented.  `correct_found` is a **floor, not a
+   ceiling** -- it may be raised after a reviewed improvement, never
+   lowered to make a red run green.
+2. **Pinned corpus-gated test** --
+   `tests/test_verdict_ground_truth_gate_real.py` drives
+   `gate.parse_args` + `gate.run_and_evaluate` (the same entry points the
+   wrapper uses, so the two cannot drift) and asserts the contract:
+   the computed `corpus_id` equals the golden's, so a foreign corpus is
+   rejected instead of compared; `correct_lost == 0` -- every
+   reviewer-confirmed fact is still found by a zero-request replay (a
+   partial-name fact is reported `correct_not_evaluable`, never red);
+   `correct_found >= baseline["correct_found"]` (no regression);
+   `recalls_found + recalls_open_work == recalls_total` (recall
+   accounting stays complete); and `correct_total` equals
+   found+lost+not-evaluable.  Where the corpus or warm cache is absent
+   (worktrees, CI) the corpus test loud-SKIPs with a printed reason; the
+   corpus-independent pins and the offline teeth meta-test (foreign
+   corpus, floor loss, regression, recall gap, replay abort each fail)
+   still run, so the contract's failure branches are always exercised.
+3. **Source-bound check wrapper** -- `scripts/ground_truth_check.py`
+   discovers the reviewed corpus itself (newest
+   `odessa_results/*_review.json` that actually has a sibling verdicts
+   sidecar, so a stray re-export cannot shadow reviewed ground truth),
+   reads the subject from the index, runs the gate, and prints exactly
+   one JSON line:
+
+       {"source_revision": "sha256:<hex>", "floor_green": <bool>, "counts": {...}}
+
+   `counts` is `GateResult.as_counts()` verbatim; `source_revision` is
+   the sha256 of `git ls-files -s` (the *tracked index* -- an unstaged
+   edit does not move it; when a milestone validator reports its own
+   content-hashed revision, that value is authoritative and is the one to
+   record).  Exit codes: `0` floor green, `1` floor red (the JSON line is
+   still printed so a red run leaves evidence), `2` could not measure --
+   and exit 2 prints **no** result line at all, so "could not measure"
+   can never be read as either a pass or a red.  A missing corpus, a
+   missing sidecar, a missing `.odessa_cache`, an unreadable index or a
+   replay abort all take the exit-2 path with an explicit MEM079 message.
+   INV-05: stdout is counts, a digest and a boolean -- nothing else; the
+   names and per-fact detail stay in the gitignored replay output dir.
+
+**Per-milestone convention.**  Ground-truth regression evidence belongs
+in every milestone's validation, recorded from the main checkout (the
+corpus and cache are gitignored operator state, MEM079):
+
+    python scripts/ground_truth_check.py
+
+Record the single JSON line it prints as the milestone's Contract
+verification evidence with `verificationClass=Contract`,
+`evidenceClass=runtime`, and `testedSourceRevision` set to the run's
+`sha256:<...>` (or the validator's own authoritative source revision when
+it reports one).  Exit 0 is the only outcome that supports a passing
+Contract row.  Exit 1 must be recorded as-is and fixed -- the golden is
+never lowered.  Exit 2 is a gap in the evidence, recorded as "could not
+measure" with the MEM079 reason; it is neither a pass nor a regression,
+and no number may be quoted for it.  Where a milestone's Contract row
+cannot be produced because the corpus is unreachable from the executing
+checkout, say so explicitly in the validation rather than substituting
+the corpus-gated test's loud skip for a measurement.
+
 ## 33. Held-text recovery: zero-request re-derivation of missing vital facts for present recalled persons (M015/S02)
 
 S02 closes one half of the recall loop section 32 left open: a

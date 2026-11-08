@@ -21,7 +21,10 @@ The two directions pinned:
   console report carries ``FLOOR GATE FAILED`` with a per-kind breakdown.
 """
 
+import json
 from types import SimpleNamespace
+
+import pytest
 
 from odessa_tool.normalization import PersonKey, VariantTable
 from odessa_tool.review_harness import FactEntry
@@ -334,3 +337,162 @@ def test_build_export_facts_reads_index_own_state():
     assert (KA, "birth_year", "1880") in facts.person_facts
     assert (KA, KB) in facts.parent_child_pairs
     assert (gate._sorted_key_pair(KA, KB), "marriage_year", "1900") in facts.marriage_facts
+
+
+# --- as_counts: the full name-free count dict -------------------------------
+
+def test_as_counts_returns_full_name_free_count_dict():
+    """``as_counts`` returns the full name-free count dict -- every expected
+    key present, correct values for a synthetic result, and no names or
+    non-count fields (losses / recall_details) leaking in (INV-05)."""
+    result = gate.GateResult(
+        correct_total=5,
+        correct_found=4,
+        correct_lost=1,
+        correct_not_evaluable=0,
+        incorrect_reported=2,
+        warnings_correct=1,
+        warnings_incorrect=0,
+        unknown_facts=0,
+        recalls_total=3,
+        recalls_found=2,
+        recalls_open_work=1,
+        recalls_failed=0,
+    )
+    result.losses = [{"fact_id": "f1", "kind": "person", "reason": "fact-missing"}]
+    result.recall_details = [{"fact_id": "r1", "outcome": "found", "reason": None}]
+
+    counts = result.as_counts()
+
+    expected = {
+        "correct_total": 5,
+        "correct_found": 4,
+        "correct_lost": 1,
+        "correct_not_evaluable": 0,
+        "incorrect_reported": 2,
+        "warnings_correct": 1,
+        "warnings_incorrect": 0,
+        "unknown_facts": 0,
+        "recalls_total": 3,
+        "recalls_found": 2,
+        "recalls_open_work": 1,
+        "recalls_failed": 0,
+    }
+    assert counts == expected
+    assert set(counts) == set(expected)
+    assert all(isinstance(v, int) for v in counts.values())
+    # Name-bearing / non-count fields never enter the count dict.
+    assert "losses" not in counts
+    assert "recall_details" not in counts
+
+
+def test_as_counts_matches_report_json_counts():
+    """``as_counts`` is the same dict ``format_report_json`` writes under
+    ``counts`` -- the programmatic surface and the name-bearing report
+    cannot drift (the golden-baseline pin reads ``as_counts``)."""
+    orig = _orig_export()
+    fresh = _fresh_export()
+    result = gate.evaluate_gate(orig, fresh, _ALL_CORRECT, {})
+
+    payload = json.loads(
+        gate.format_report_json(
+            result, orig,
+            generated_at="2026-01-01T00:00:00+00:00",
+            fresh_index="fresh.json",
+            fresh_live_requests=0,
+        )
+    )
+
+    assert result.as_counts() == payload["counts"]
+
+
+# --- parse_args / run_and_evaluate: the programmatic surface ---------------
+
+def test_parse_args_exposes_the_cli_surface_with_defaults():
+    """``parse_args`` is the extracted CLI surface: required flags land on
+    the Namespace and every tunable keeps its documented default, so the
+    real-corpus test drives the programmatic path with the same shape the
+    CLI exposes."""
+    args = gate.parse_args([
+        "--index", "orig_review.json",
+        "--given", "Anna",
+        "--surname", "Mustermann",
+        "--contact", "tester@example.com",
+        "--output-dir", "tmp_out",
+    ])
+
+    assert args.index == "orig_review.json"
+    assert args.given == "Anna"
+    assert args.surname == "Mustermann"
+    assert args.contact == "tester@example.com"
+    assert args.output_dir == "tmp_out"
+    # Defaults the replay and report depend on.
+    assert args.cache_dir == ".odessa_cache"
+    assert args.max_tree_search_depth == 2
+    assert args.max_generations == 5
+    assert args.max_requests == 5000
+    assert args.on_miss == "abort"
+    assert args.report is None
+
+
+def test_parse_args_rejects_a_missing_required_flag():
+    """Negative path: a required flag left out is a loud argparse failure
+    (SystemExit), never a silently defaulted empty index/given/surname."""
+    with pytest.raises(SystemExit):
+        gate.parse_args(["--given", "Anna", "--surname", "Mustermann"])
+
+
+def test_run_and_evaluate_composes_replay_load_and_evaluate(monkeypatch):
+    """``run_and_evaluate`` is the programmatic path: it drives the replay,
+    loads the gate inputs from (original index, fresh index), and returns
+    the raw ``evaluate_gate`` result -- no console report, no report JSON."""
+    args = SimpleNamespace(
+        index="orig_review.json", given="Anna", surname="Mustermann"
+    )
+    expected = gate.GateResult(correct_total=1, correct_found=1)
+    calls = {}
+
+    def fake_run_replay(got_args):
+        calls["replay"] = got_args
+        return "fresh_review.json", 0
+
+    def fake_load_gate_inputs(orig_index_path, fresh_index_path):
+        calls["load"] = (orig_index_path, fresh_index_path)
+        return _orig_export(), _fresh_export(), _ALL_CORRECT, {}
+
+    monkeypatch.setattr(gate, "run_replay", fake_run_replay)
+    monkeypatch.setattr(gate, "load_gate_inputs", fake_load_gate_inputs)
+    monkeypatch.setattr(gate, "evaluate_gate", lambda *a, **k: expected)
+
+    result = gate.run_and_evaluate(args)
+
+    assert result is expected
+    assert calls["replay"] is args
+    assert calls["load"] == ("orig_review.json", "fresh_review.json")
+
+
+def test_as_counts_is_all_zeros_for_a_default_result():
+    """Boundary: a fresh ``GateResult`` reports a full zero dict (every key
+    present, no accidental omission) -- the baseline shape a green run with
+    no verdicts compares against."""
+    counts = gate.GateResult().as_counts()
+
+    assert len(counts) == 12
+    assert set(counts.values()) == {0}
+
+
+def test_run_and_evaluate_propagates_replay_failure(monkeypatch):
+    """Negative path: a replay failure is a loud SystemExit from the
+    programmatic path too -- ``run_and_evaluate`` must never swallow it and
+    return a green-looking GateResult for a replay that never ran."""
+    def fake_run_replay(got_args):
+        raise SystemExit(2)
+
+    monkeypatch.setattr(gate, "run_replay", fake_run_replay)
+
+    with pytest.raises(SystemExit):
+        gate.run_and_evaluate(
+            SimpleNamespace(
+                index="orig_review.json", given="Anna", surname="Mustermann"
+            )
+        )

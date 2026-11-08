@@ -217,6 +217,27 @@ class GateResult:
         (partial name, D-08) is an honest gap, reported but never red."""
         return self.correct_lost == 0
 
+    def as_counts(self) -> dict[str, int]:
+        """The full name-free count dict, in the exact shape
+        ``format_report_json`` writes under ``counts``.  This is the
+        programmatic surface the real-corpus test and the golden baseline
+        compare against: names, values, losses and recall detail never
+        enter it (INV-05)."""
+        return {
+            "correct_total": self.correct_total,
+            "correct_found": self.correct_found,
+            "correct_lost": self.correct_lost,
+            "correct_not_evaluable": self.correct_not_evaluable,
+            "incorrect_reported": self.incorrect_reported,
+            "warnings_correct": self.warnings_correct,
+            "warnings_incorrect": self.warnings_incorrect,
+            "unknown_facts": self.unknown_facts,
+            "recalls_total": self.recalls_total,
+            "recalls_found": self.recalls_found,
+            "recalls_open_work": self.recalls_open_work,
+            "recalls_failed": self.recalls_failed,
+        }
+
 
 def _fact_is_found(fact_export, fresh: ExportFacts, fact) -> tuple[bool, str | None]:
     """Whether a correct-marked fact is present in the replayed export.
@@ -488,20 +509,10 @@ def format_report_json(
         "generated_at": generated_at,
         "fresh_index": fresh_index,
         "fresh_live_request_lines": fresh_live_requests,
-        "counts": {
-            "correct_total": result.correct_total,
-            "correct_found": result.correct_found,
-            "correct_lost": result.correct_lost,
-            "correct_not_evaluable": result.correct_not_evaluable,
-            "incorrect_reported": result.incorrect_reported,
-            "warnings_correct": result.warnings_correct,
-            "warnings_incorrect": result.warnings_incorrect,
-            "unknown_facts": result.unknown_facts,
-            "recalls_total": result.recalls_total,
-            "recalls_found": result.recalls_found,
-            "recalls_open_work": result.recalls_open_work,
-            "recalls_failed": result.recalls_failed,
-        },
+        # One source of truth: the report's counts are the programmatic
+        # GateResult.as_counts() dict, so the CLI report and the golden
+        # baseline cannot drift (INV-05: name-free either way).
+        "counts": result.as_counts(),
         "losses": [
             {**loss, "fact": _fact_label(orig_export, orig_export.facts_by_id[loss["fact_id"]])}
             for loss in result.losses
@@ -694,7 +705,10 @@ def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
     return fresh_index, live
 
 
-def main(argv: list[str] | None = None) -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Build and parse the gate's CLI arguments (extracted from ``main`` so
+    the real-corpus test can drive ``run_and_evaluate`` programmatically
+    with the same flag surface the CLI exposes)."""
     parser = argparse.ArgumentParser(
         description="Replay the current algorithm from the warm cache and gate the "
                     "reviewer's verdicts against it (no live requests).")
@@ -718,7 +732,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", default=None,
                         help="Path for the gate report JSON (defaults to "
                              "<output-dir>/<base>_gate_report.json)")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def run_and_evaluate(args: argparse.Namespace) -> GateResult:
+    """The programmatic path: drive the cache-only replay, load the gate
+    inputs, and evaluate -- returning the raw ``GateResult`` without the
+    console report or report JSON that ``main`` layers on top.  The
+    real-corpus test calls this (via ``parse_args``) so it can pin
+    ``as_counts()`` directly.
+
+    ``main`` keeps its own replay/load/evaluate/report flow intact so
+    ``orig_export`` stays in scope for ``format_report_json`` (the
+    name-bearing report); this helper intentionally does not return it."""
+    fresh_index, _live = run_replay(args)
+    orig_export, fresh_export, resolved, recalls = load_gate_inputs(
+        args.index, fresh_index
+    )
+    return evaluate_gate(orig_export, fresh_export, resolved, recalls)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     try:
         fresh_index, live = run_replay(args)
