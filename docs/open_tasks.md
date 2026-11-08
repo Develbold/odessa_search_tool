@@ -3566,8 +3566,18 @@ identity routing.
   it is correctly left for a human merge).
 - **D — no code.** Correct the source typos and/or record the gap; the
   recall report plus the harness `still_missing` are the durable signal.
+- **E — death-register parent columns as identity disambiguator.** Death
+  records (the "Neu Arcis Death Records 1861–1880" register) state a
+  death date plus father/mother columns but no birth year. Use those
+  parent columns to disambiguate same-named deceased people whose death
+  facts otherwise all route to the default node — the fused-mother case
+  (four distinct women) is exactly this. Closes what B alone cannot,
+  because there is no birth data to split on.
 
-**Recommendation:** ship B first (single-function change + one regression
-test), then A as the principled follow-up for B's living-sibling
-residual, C-scoped as a lower-cost alternative to A if the change should
-stay in extraction.py. D for case 1 and as the permanent safety net.
+**Recommendation:** ship **B** (death-data signal — closes Case 2's
+death-before-birth) and **E** (death-register parent columns — closes the
+fused-mother case, where the register carries no birth year) together as
+the one milestone that fixes this issue; then A as the follow-up for the
+living-sibling residual, C-scoped as a lower-cost alternative to A if the
+change should stay in extraction.py. D for case 1 and as the permanent
+safety net.
