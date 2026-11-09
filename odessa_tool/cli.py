@@ -51,6 +51,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "-- following a line forward is limited only by --max-tree-search-depth",
     )
     parser.add_argument(
+        "--search-discovered-parents", type=int, default=1, metavar="N",
+        help="Extra relationship hops granted to a person discovered through a parent cell "
+             "(a family-sheet father:/mother: row or a register Father/Mother column) so their "
+             "own family sheet is searched and its children are not silently lost (default 1: "
+             "one hop beyond --max-tree-search-depth). Still bounded by --max-generations. "
+             "0 restores the pre-M042/S06 behaviour exactly",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -98,10 +106,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--formats", nargs="+", default=list(_DEFAULT_EXPORT_FORMATS),
         choices=["gedcom", "graphml", "dot", "png", "csv", "review"],
         help="Which output formats to write. 'review' adds the machine-readable review index "
-             "(<base>_review.json) plus the documents store (<base>_review_documents/) and the "
-             "per-person family graphs directory (<base>_review_graphs/) that together form a "
-             "self-contained review session -- it is a default member; pass "
-             "--formats explicitly without it to skip",
+             "(<base>_review.json) plus the documents store (<base>_review_documents/) that "
+             "form a self-contained review session; family graphs are rendered on demand "
+             "by the review explorer, so no graph directory is written. It is a default "
+             "member; pass --formats explicitly without it to skip",
     )
     parser.add_argument(
         "--review-only", action="store_true",
@@ -155,6 +163,12 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
 
+    # R089: the discovered-parents bound is a non-negative hop allowance;
+    # 0 is the documented rollback switch, a negative value has no meaning
+    # (and must never silently tighten the ordinary hop gate).
+    if args.search_discovered_parents < 0:
+        parser.error("--search-discovered-parents must be >= 0")
+
     # --review-only (D082, M011 S01 T04) resolves BEFORE CrawlConfig is
     # built, so the export leg reads the resolved formats -- a flag that
     # never reaches CrawlConfig is worse than no flag at all, and this
@@ -177,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         surname=args.surname,
         max_tree_search_depth=args.max_tree_search_depth,
         max_generations=args.max_generations,
+        search_discovered_parents=args.search_discovered_parents,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,
@@ -288,11 +303,13 @@ def main(argv: list[str] | None = None) -> int:
         # explain why they are unlinked.
         review_index_path = config.output_dir / f"{base_name}_review.json"
         review_documents_dir = config.output_dir / f"{base_name}_review_documents"
-        review_graphs_dir = config.output_dir / f"{base_name}_review_graphs"
         counts = export_review(
             graph, document_texts, snippet_texts, review_index_path, review_documents_dir,
             subject_given=config.given_name, subject_surname=config.surname,
-            review_graphs_dir=review_graphs_dir,
+            # No export-time graph store: family SVGs are rendered on demand
+            # by the review explorer when a person page is opened, so a run
+            # never pays for hundreds of matplotlib pages nobody views.
+            review_graphs_dir=None,
             logger=logger,
             linked_ids=linked_ids,
             replayed_not_fetched_urls=frozenset(inherited_document_urls),
@@ -304,9 +321,8 @@ def main(argv: list[str] | None = None) -> int:
             counts["snippet"], counts["absent"],
         )
         logger.info(
-            "Wrote review graphs: %s (%d present, %d absent, %d rendered, %d unchanged)",
-            review_graphs_dir, counts["graphs"]["present"], counts["graphs"]["absent"],
-            counts["graphs_rendered"], counts["graphs_unchanged"],
+            "Review family graphs render on demand in the review explorer "
+            "(no SVG store written)."
         )
 
     return 0

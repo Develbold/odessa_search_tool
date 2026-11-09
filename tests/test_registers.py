@@ -437,7 +437,7 @@ Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfel
 """
 
 
-def test_sibling_derivation_is_scoped_to_the_subjects_own_parent_pair():
+def test_sibling_derivation_is_scoped_to_the_subjects_own_parent_pair(caplog):
     # The 1892 Anna's own row names Johann + Mueller, Maria, so her only
     # full sibling here is the 1895 co-child Pauline -- never Emma, the
     # co-child of the 1906 Anna's different couple (the cross-family link
@@ -455,14 +455,17 @@ def test_sibling_derivation_is_scoped_to_the_subjects_own_parent_pair():
     )
     assert sorted(c.raw_name for c in _sibling_candidates(r_1906)) == ["Emma Weber"]
 
-    # No threaded birth data (the None default every direct call site uses)
-    # keeps the pre-fix conflated behaviour, so the default is
-    # behaviour-preserving and the scoping only ever narrows an unsound
-    # result.
-    r_none = _facts(_TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber")
-    assert sorted(c.raw_name for c in _sibling_candidates(r_none)) == [
-        "Emma Weber", "Pauline Weber",
-    ]
+    # No threaded birth data (the None default every direct call site uses):
+    # the matches still cover TWO parent pairs, so neither can be attributed
+    # to the subject. M042/S03 (A1) withholds the derivation instead of
+    # unioning the pairs (the pre-S03 cross-family shape) and logs the
+    # refusal at DEBUG, following the M037 spouse precedent.
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        r_none = _facts(_TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber")
+    assert _sibling_candidates(r_none) == []
+    assert any(
+        "ambiguous-same-name-sibling" in rec.getMessage() for rec in caplog.records
+    ), "the withheld sibling derivation must be logged"
 
     # Boundary: a place-only subject that positively disagrees with every
     # row's stated place excludes them all -- withhold, never guess.
@@ -473,15 +476,13 @@ def test_sibling_derivation_is_scoped_to_the_subjects_own_parent_pair():
     assert _sibling_candidates(r_place) == []
 
     # Boundary: unusable subject data (no 4-digit year, blank place) has
-    # nothing to compare against, so it degrades to the legacy derivation
-    # rather than crashing or over-withholding.
+    # nothing to compare against, so BOTH parent pairs remain -- withhold the
+    # ambiguous pairs rather than unioning them (M042/S03, A1).
     r_malformed = register_candidates(
         _TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber", _URL,
         subject_birth_year="unknown", subject_birth_place="",
     )
-    assert sorted(c.raw_name for c in _sibling_candidates(r_malformed)) == [
-        "Emma Weber", "Pauline Weber",
-    ]
+    assert _sibling_candidates(r_malformed) == []
 
 
 # M037/S01 (T02): two same-named people, each appearing BOTH as its own name

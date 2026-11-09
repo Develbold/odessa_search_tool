@@ -75,6 +75,25 @@ class CrawlConfig:
     max_generations: int = 5
     max_requests: int = 100
 
+    # R089 (M042/S06): extra hop levels granted to a person named ONLY by a
+    # parent cell (a family-sheet ``father:``/``mother:`` grandparent row or
+    # a register Father/Mother column). Such a person -- typically a
+    # grandparent or a parent-in-law -- is discovered as an edge endpoint
+    # while a relative's document is processed, and a plain
+    # ``max_tree_search_depth`` hop gate leaves them unsearched exactly at
+    # the boundary, so their own family sheet (and the children recorded
+    # there) never enters the graph.
+    #
+    # The bound is explicit and additive: a parent-cell-discovered person
+    # is enqueued when ``hop + 1 <= max_tree_search_depth + this value``
+    # AND they pass the ordinary ``max_generations`` bound. The default of
+    # 1 searches exactly the next parent-cell hop beyond the normal gate
+    # (the measured recall gap); 0 restores the pre-M042/S06 eligibility
+    # byte-for-byte, which is the rollback switch and the test control.
+    # This is a discovery-class exemption, never a change to the hop budget
+    # for any other relationship class.
+    search_discovered_parents: int = 1
+
     # Search order strategy.  The default "ancestors-first" is a two-phase
     # crawl: it climbs the direct ancestor line oldest-first up to
     # max_generations, then sweeps back down -- searching the descendants of

@@ -70,7 +70,7 @@ source .venv/bin/activate
 pip install -e ".[dev,dot,tui]"
 ```
 
-- `matplotlib` is a core requirement (installed automatically) for the per-person review graphs.
+- `matplotlib` is a core requirement (installed automatically) for the per-person review graphs, which the explorer renders on demand.
 - `dot`/`tui` extras are optional (nicer Graphviz graph exports, live
   status display); the core tool only needs `requests`,
   `beautifulsoup4`, `lxml`, `networkx`, `matplotlib`.
@@ -96,7 +96,8 @@ Key options:
 | `--given` / `--surname` | Starting person (required) |
 | `--max-tree-search-depth` | How many relationship hops to follow out from the starting person (default 2). This is what bounds *sideways* spread: spouse and sibling links cost no generations at all, so a chain of marriages walks the whole village if nothing stops it |
 | `--max-generations` | How many generations *above* the starting person to search (default 5). An ancestor further up is still recorded when a searched relative's document names them, it is just not searched in its own right. Descendants are deliberately not bounded by this -- following a line forward is limited only by `--max-tree-search-depth` |
-| `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor both `--max-tree-search-depth` and `--max-generations` |
+| `--search-discovered-parents` | Extra relationship hops granted to a person named **only** by a parent cell -- a family-sheet `father:`/`mother:` grandparent row or a register Father/Mother column (default 1: one hop beyond `--max-tree-search-depth`). Such a person is otherwise created but never searched, so the children on their own family sheet are silently lost; the bound is still capped by `--max-generations` and `--max-requests`. `0` restores the pre-M042/S06 behaviour exactly (the rollback switch) |
+| `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
@@ -142,24 +143,23 @@ writes a self-contained review session into `--output-dir`:
   the engine actually processed (`kind: "snippet"`); and a cited URL
   whose text was never held gets only an index entry (`kind: "absent"`,
   no file) -- the gap is visible, nothing is invented.
-- `<base>_review_graphs/` -- one SVG per person whose immediate-family
-  graph could be rendered at export time, named `P<n>.svg`. Each SVG
-  arranges the family by generation -- parents on the top row, the
-  person centered with siblings to the left and right, the spouse
-  heading the children's row below -- and the sheet stretches the
-  space between same-row nodes dynamically to what the painted name
-  labels measure, so no two name boxes intersect (families whose
-  names already fit render exactly as before) -- and every node
-  (person) in it is a live link to that person's page, so you can
-  walk the family by clicking (see the "Open a person" bullet
-  below). The review explorer
-  serves these inline, automatically, above the family tables when you
-  open a person. A person with no graph (no recorded family edges, or a
-  render failure during export) shows an honest note with the reason
-  instead of a broken image. An export written before this store existed
-  still serves normally -- the explorer shows the honest note for every
-  person; an export written by an earlier version of this store (static
-  `P<n>.png` images, no links) also keeps serving as-is.
+- **No export-time graph store.** The review export deliberately does
+  **not** render a family SVG for every person. That render is the
+  dominant export cost (roughly 100 ms per family-edged person, minutes
+  on a real corpus), and a review session usually opens only a handful
+  of people. Instead the explorer renders a person's immediate-family
+  SVG **on demand** from the review index the first time that person's
+  page is opened, and caches it in memory for the rest of the session.
+  Nothing is written to the export directory. The sheet is the same
+  deterministic layout as before: parents on the top row, the person
+  centered with siblings to the left and right, the spouse heading the
+  children's row below, name labels spaced by their painted width, and
+  every node a live link to that person's page (see the "Open a
+  person" bullet below). A person with no recorded family edges shows
+  an honest note instead of a broken image. An older export that still
+  carries a `<base>_review_graphs/` directory (including the pre-M008
+  static `P<n>.png` images) keeps serving those files byte-for-byte;
+  its presence is simply optional now.
 
 The store is deliberately independent of the `.odessa_cache` response
 format: reading a review session needs no cache access and no network. A
@@ -167,10 +167,10 @@ fresh copy of `odessa_results/` **is** a complete review session -- every
 extracted fact, the exact text it was extracted from, and the URL it came
 from.
 
-Re-running the export writes only changed graph files: a family whose
-content is unchanged since the last export is not re-rendered (the store
-carries its `_content_hashes.json` sidecar, which the explorer never
-serves -- its graphs route names only `P<n>.svg` files from the index).
+Re-running the export writes no graph files at all. (The exporter still
+supports an explicit `review_graphs_dir` for callers that want a static
+store, and that path keeps the content-hash re-render skip; the CLI does
+not use it.)
 
 Every stored document is the complete response text -- nothing is
 trimmed, so every cited evidence snippet can be matched verbatim
@@ -218,20 +218,20 @@ the export:
   written without `gedcom` among the formats wrote no linked GEDCOM, so
   its list serves unmarked.
 - **Open a person** to see the person's immediate-family graph inline,
-  automatically, above the family tables -- an SVG rendered into
-  `<base>_review_graphs/` at export time (see the store list above) and
-  inlined into the page so it is clickable. The arrangement is
-  generational: parents on the top row, the person alone centered with
-  siblings to the left and right, the spouse heading the children's row
-  below. Every node in it is a live link to that person's own page --
-  click a parent, sibling, spouse or child to walk the family (each
-  opened page carries its own one-hop graph); the links are plain
-  anchors, so they also work in new tabs, and hovering a node highlights
-  it (plain CSS, no script). A person with no graph shows an honest
-  note with the reason (no family edges / render failed / this export
-  has no graphs store), never a broken image; an export written before
-  the graphs store still serves, and an export written by the earlier
-  PNG version of it keeps serving its static `P<n>.png` images as-is.
+  automatically, above the family tables. The SVG is rendered **on
+  demand** by the explorer from the review index the first time the
+  person is opened, then inlined into the page so it is clickable --
+  there is no export-time graph pass and no graph directory to wait
+  for. The arrangement is generational: parents on the top row, the
+  person alone centered with siblings to the left and right, the spouse
+  heading the children's row below. Every node in it is a live link to
+  that person's own page -- click a parent, sibling, spouse or child to
+  walk the family (each opened page renders its own one-hop graph); the
+  links are plain anchors, so they also work in new tabs, and hovering
+  a node highlights it (plain CSS, no script). A person with no family
+  edges shows an honest note, never a broken image; an older export
+  that still carries a graph store keeps serving its files as-is,
+  including the earlier PNG version.
   Below the graph: every derived vital fact, relationship
   (parents, spouses, children, siblings) and marriage, each with the
   evidence snippet it was extracted from, its stable fact id, and a
@@ -884,7 +884,12 @@ plain FIFO -- the order the tool used before. For each person popped:
 5. Every newly-discovered relative is added to the queue at `depth + 1`,
    until `--max-tree-search-depth` or `--max-requests` is reached. An
    ancestor more than `--max-generations` above the starting person is
-   recorded but never queued. Under `--strategy direct-first` (and, for its
+   recorded but never queued. One deliberate exception: a person named
+   **only** by a parent cell (`father:`/`mother:` grandparent row or a
+   register Father/Mother column) is granted up to
+   `--search-discovered-parents` extra hops (default 1) so their own family
+   sheet is searched -- still capped by `--max-generations` and the request
+   budget. Under `--strategy direct-first` (and, for its
    ancestor-anchored phases, `--strategy ancestors-first`) the queue is not
    a plain FIFO: the tier each entry belongs to is recomputed at pop time
    (see [Search order](#search-order) below), so a person who
@@ -932,9 +937,10 @@ promotion is visible in the log as:
 Re-promoted REDACTED REDACTED: collateral -> ancestor
 ```
 
-All three strategies honor both `--max-tree-search-depth` and
-`--max-generations`; the flag changes which people are searched and in what
-order, never the bounds themselves. A person the classifier cannot place (no
+All three strategies honor `--max-tree-search-depth`, `--max-generations`
+and the bounded parent-cell allowance `--search-discovered-parents`; the
+strategy flag changes which people are searched and in what order, never the
+bounds themselves. A person the classifier cannot place (no
 known path to the starting person yet) lands in the `unconnected` tier and is
 served last -- it is never dropped.
 
@@ -1206,6 +1212,16 @@ This is inherently noisy. Known limitations:
   split same-named identity only when its stated birth data exactly
   agrees with that one identity -- anything ambiguous stays a separate
   duplicate node for you to merge by hand.
+- **Parent-cell-only discovery is bounded.** A person named only by a
+  parent cell (`father:`/`mother:` grandparent row or a register
+  Father/Mother column) is searched up to `--search-discovered-parents`
+  extra hops beyond the normal gate (default 1), because without it the
+  children on their own family sheet are silently lost. It is still a
+  bound, not a guarantee: a parent-cell-only person discovered further out
+  than that (or beyond `--max-generations`) is recorded with their edge
+  but never searched, so their own family sheet's children stay absent.
+  Raise the flag to trade request budget for that recall; `0` restores the
+  pre-M042/S06 behaviour.
 - **Partial results by design.** The request budget means a
   well-documented family can exhaust `--max-requests` before
   `--max-tree-search-depth` is reached. The crawl always returns what it has found so far rather

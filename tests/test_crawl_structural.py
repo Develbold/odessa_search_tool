@@ -1,6 +1,8 @@
 """Integration tests for the remaining graph-structural-integrity checks:
-a 3rd distinct parent recorded for one child, and a relationship type
-that contradicts one already recorded between the same two people."""
+a 3rd distinct parent recorded for one child (M042/S04 splits the child by
+the record's own parent pair instead of rejecting the edge), and a
+relationship type that contradicts one already recorded between the same
+two people."""
 
 from __future__ import annotations
 
@@ -18,12 +20,11 @@ _DOC_B_URL = "https://example.invalid/family_b.txt"
 # Two unrelated real families that both happen to have a "Weber" husband
 # and a child named "Otto" -- name-only identity matching collapses both
 # "Otto Weber" children into one Person, so the second sheet's parents
-# would be a 3rd and 4th distinct parent for the same child. Otto's own
+# would be a 3rd and 4th distinct parent for the same child.  Otto's own
 # birth year+place is deliberately identical in both sheets, so the
-# identity-conflict check (which would otherwise correctly split two
-# "Otto"s with differing birth data into distinct people) doesn't kick
-# in here -- this test is specifically about the too-many-parents check,
-# not the identity-collision one (covered separately elsewhere).
+# birth-data conflict check cannot separate them; since M042/S04 the
+# record's own parent PAIR is the signal that splits them (one identity per
+# pair), instead of rejecting the second family's parents.
 _FAMILY_A_TEXT = (
     "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
     "wife:      Mueller         Anna             1 Jan 1873 Arzis\n"
@@ -36,7 +37,7 @@ _FAMILY_B_TEXT = (
 )
 
 
-def test_run_crawl_rejects_a_third_distinct_parent(monkeypatch):
+def test_run_crawl_splits_a_third_parent_onto_the_pair_identity(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
@@ -65,22 +66,25 @@ def test_run_crawl_rejects_a_third_distinct_parent(monkeypatch):
     logger = logging.getLogger("test_crawl_structural")
     graph = crawl.run_crawl(config, logger)
 
-    people_by_given = {p.primary_given: p for p in graph.people()}
-    otto = people_by_given["Otto"]
+    otti = [p for p in graph.people() if p.primary_given == "Otto"]
+    by_id = {p.id: p for p in graph.people()}
 
-    parents_of_otto = {
-        rel.person_a for rel in graph.relationships()
-        if rel.type == "parent-child" and rel.person_b == otto.id
-    }
-    assert len(parents_of_otto) == 2
-    assert people_by_given["Sterbweiderich"].id in parents_of_otto
-    assert people_by_given["Anna"].id in parents_of_otto
-    # Karl/Berta still get Person/GEDCOM entries, just not linked as parents
-    assert "Karl" in people_by_given
-    assert "Berta" in people_by_given
-    assert people_by_given["Karl"].id not in parents_of_otto
-    assert people_by_given["Berta"].id not in parents_of_otto
-    assert any("2 recorded parents" in note for note in otto.notes)
+    def _parent_names(child) -> frozenset[tuple[str, str]]:
+        return frozenset(
+            (by_id[rel.person_a].primary_given, by_id[rel.person_a].primary_surname)
+            for rel in graph.relationships()
+            if rel.type == "parent-child" and rel.person_b == child.id
+        )
+
+    # Endpoint SETS, never node counts: each Otto identity carries exactly
+    # one family's parent pair, and both relationships survive the split.
+    pair_sets = {_parent_names(otto) for otto in otti}
+    assert frozenset({("Sterbweiderich", "Weber"), ("Anna", "Mueller")}) in pair_sets
+    assert frozenset({("Karl", "Weber"), ("Berta", "Schmidt")}) in pair_sets, (
+        "the second family's parent pair must keep its parent-child edges on "
+        "a distinct Otto identity instead of being rejected"
+    )
+    assert not any("2 recorded parents" in note for otto in otti for note in otto.notes)
 
 
 _MARRIED_TEXT = "Otto Weber married Anna Weber in 1905."

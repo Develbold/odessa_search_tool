@@ -2279,9 +2279,10 @@ def test_shell_recall_fact_fields_mirror_the_store():
 # -- per-person graphs (S02 T01) -------------------------------------------
 
 
-def test_graphs_dir_absent_load_succeeds_and_every_person_no_graphs_store(tmp_path):
-    """Pre-M007 export (no graphs_dir key): load succeeds, graphs_dir is None,
-    every person payload carries {"file": None, "reason": "no-graphs-store"}."""
+def test_graphs_dir_absent_names_dynamic_svgs_for_family_people(tmp_path):
+    """An export with no graphs_dir key (the default now) still produces a
+    graph payload for every person: family-edged people name the on-demand
+    ``P<n>.svg``, everyone else honestly reports no-family-edges."""
     index_path = tmp_path / "gruneWoltdamm_review.json"
     docs_dir = tmp_path / "gruneWoltdamm_review_documents"
     export_review(
@@ -2293,18 +2294,31 @@ def test_graphs_dir_absent_load_succeeds_and_every_person_no_graphs_store(tmp_pa
         review_graphs_dir=None,
         linked_ids=None,
     )
-    # Confirm the index has no graphs_dir key (pre-M007 shape).
+    # Confirm the index has no graphs_dir key (no export-time store).
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert "graphs_dir" not in index
 
     session = ReviewSession.load(index_path)
     assert session.graphs_dir is None
+    endpoint_ids = {
+        endpoint
+        for rel in index["relationships"]
+        for endpoint in (rel["person_a"], rel["person_b"])
+    }
+    assert endpoint_ids, "fixture must contain family edges"
 
     for person in session.people:
         payload = session.person_payload(person["id"])
-        assert payload["graph"] == {"file": None, "reason": "no-graphs-store"}, (
-            f"person {person['id']} should have no-graphs-store reason"
-        )
+        if person["id"] in endpoint_ids:
+            assert payload["graph"] == {
+                "file": f"{person['id']}.svg",
+                "reason": None,
+            }, f"person {person['id']} should name its on-demand SVG"
+        else:
+            assert payload["graph"] == {
+                "file": None,
+                "reason": "no-family-edges",
+            }, f"person {person['id']} has no family edges"
 
 
 def test_graphs_dir_present_resolves_to_sibling_and_entries_pass_through(tmp_path):
@@ -2338,15 +2352,16 @@ def test_graphs_dir_present_resolves_to_sibling_and_entries_pass_through(tmp_pat
         assert isinstance(g, dict) and "file" in g and "reason" in g, (
             f"person {pid} graph must be a dict with file/reason"
         )
-        # If S01 wrote a graph entry, the payload matches it exactly.
+        # If S01 wrote a static file entry, the payload matches it exactly.
         if isinstance(person_entry.get("graph"), dict):
             assert g["file"] == person_entry["graph"]["file"]
             assert g["reason"] == person_entry["graph"]["reason"]
 
 
-def test_person_entry_without_graph_key_under_graphs_bearing_index_is_not_in_index(tmp_path):
-    """A person entry with no graph key under a graphs-bearing index yields
-    {"file": None, "reason": "not-in-index"}."""
+def test_person_entry_without_graph_key_falls_back_to_dynamic(tmp_path):
+    """A person entry with no graph key under a graphs-bearing index still
+    gets an on-demand SVG when the person has family edges; the static
+    store simply has nothing to pass through for them."""
     index_path = tmp_path / "gruneWoltdamm_review.json"
     docs_dir = tmp_path / "gruneWoltdamm_review_documents"
     graphs_dir = tmp_path / "gruneWoltdamm_review_graphs"
@@ -2368,7 +2383,7 @@ def test_person_entry_without_graph_key_under_graphs_bearing_index_is_not_in_ind
 
     session = ReviewSession.load(index_path)
     payload = session.person_payload("P1")
-    assert payload["graph"] == {"file": None, "reason": "not-in-index"}
+    assert payload["graph"] == {"file": "P1.svg", "reason": None}
 
 
 @pytest.mark.parametrize("bad_name", ["", ".", "..", "a/b", "/abs", 123])
@@ -2573,14 +2588,76 @@ def test_graph_route_404_unknown_name_no_reason(graphs_server):
         assert f"no graph file named {name}" in payload["error"]
 
 
-def test_graph_route_404_no_graphs_store(server):
-    """GET /api/graphs/<name> on an export without graphs_dir yields 404
-    with the honest no-graphs-store message, either extension (the store
-    absence is extension-blind)."""
-    for name in ("P1.png", "P1.svg"):
-        status, _, payload = _json(server.base + f"/api/graphs/{name}")
-        assert status == 404, name
-        assert "no-graphs-store" in payload["error"] or "no graphs" in payload["error"].lower()
+def test_graph_route_dynamic_svg_without_graphs_store(server):
+    """GET /api/graphs/P1.svg on an export without graphs_dir renders the
+    family on demand; the legacy .png name has no static file and 404s with
+    the honest generic message."""
+    status, headers, body = _get(server.base + "/api/graphs/P1.svg")
+    assert status == 200
+    assert headers["Content-Type"] == "image/svg+xml"
+    assert body.startswith(b"<?xml") and b"<svg" in body
+
+    status, _, payload = _json(server.base + "/api/graphs/P1.png")
+    assert status == 404
+    assert "no graph file named P1.png" in payload["error"]
+
+
+def test_graph_route_render_failure_is_an_honest_500(server, monkeypatch):
+    """A renderer that raises yields an honest 500 naming the person and
+    the cause -- never a traceback, never a stale or partial body -- and a
+    later request retries instead of caching the failure."""
+    import odessa_tool.review_graph_render as render_module
+
+    calls: list[str] = []
+
+    def boom(index, person_id):
+        calls.append(person_id)
+        raise RuntimeError("matplotlib exploded")
+
+    monkeypatch.setattr(render_module, "render_person_svg_bytes", boom)
+    # The module-scoped fixture may already have cached P1 from an earlier
+    # test; a cache hit would bypass the failing renderer entirely.
+    server.httpd.session._graph_bytes_cache.clear()
+
+    status, headers, payload = _json(server.base + "/api/graphs/P1.svg")
+    assert status == 500
+    assert "cannot render the graph for P1" in payload["error"]
+    assert "matplotlib exploded" in payload["error"]
+    assert "Traceback" not in payload["error"]
+
+    # The failure is not cached: the next request renders again (and the
+    # same honest 500 comes back while the renderer is still broken).
+    status, _, payload = _json(server.base + "/api/graphs/P1.svg")
+    assert status == 500
+    assert calls == ["P1", "P1"]
+
+
+def test_dynamic_graph_cache_is_bounded_and_reused(export, monkeypatch):
+    """The in-memory SVG cache is bounded (LRU-evicting past 128 entries)
+    and a cached sheet is served without re-rendering -- the protection
+    that keeps a long review session's memory and render cost bounded."""
+    import odessa_tool.review_graph_render as render_module
+
+    calls: list[str] = []
+
+    def fake_render(index, person_id):
+        calls.append(person_id)
+        return b"<svg>" + person_id.encode("utf-8")
+
+    monkeypatch.setattr(render_module, "render_person_svg_bytes", fake_render)
+    session = ReviewSession.load(export[0])
+
+    for i in range(130):
+        session._dynamic_graph_bytes(f"X{i}")
+
+    assert len(session._graph_bytes_cache) == 128
+    assert "X0" not in session._graph_bytes_cache
+    assert "X1" not in session._graph_bytes_cache
+    assert "X129" in session._graph_bytes_cache
+
+    rendered = len(calls)
+    assert session._dynamic_graph_bytes("X129") == b"<svg>X129"
+    assert len(calls) == rendered, "a cached sheet must not render again"
 
 
 def test_graph_route_403_foreign_host(graphs_server):
@@ -2721,18 +2798,18 @@ def test_graph_route_serves_pre_m008_png_store(pre_m008_png_server):
     assert again == expected
 
 
-def test_graph_route_pre_m008_png_store_honest_404s(pre_m008_png_server):
-    """The honest 404 vocabulary works on a pre-M008 PNG store too: a
-    no-family-edges person's file 404s with the index reason, and a name
-    the old store never wrote (.svg) 404s with the generic message --
-    the dual-extension regex serves what exists, never invents."""
+def test_graph_route_pre_m008_png_store_and_dynamic_svg_fallback(pre_m008_png_server):
+    """A pre-M008 PNG store keeps serving its PNG files byte-identically;
+    an .svg request the old store never wrote falls back to the on-demand
+    renderer (the person has family edges) rather than inventing a PNG."""
     srv = pre_m008_png_server
     status, _, payload = _json(srv.base + "/api/graphs/P4.png")
     assert status == 404
     assert payload["error"] == "no-family-edges"
-    status, _, payload = _json(srv.base + "/api/graphs/P1.svg")
-    assert status == 404
-    assert "no graph file named P1.svg" in payload["error"]
+    status, headers, body = _get(srv.base + "/api/graphs/P1.svg")
+    assert status == 200
+    assert headers["Content-Type"] == "image/svg+xml"
+    assert body.startswith(b"<?xml") and b"<svg" in body
 
 
 def test_graph_route_pre_m008_png_store_untouched(pre_m008_png_server):
@@ -2742,7 +2819,7 @@ def test_graph_route_pre_m008_png_store_untouched(pre_m008_png_server):
     before = _snapshot(srv.export_root)
     _get(srv.base + "/api/graphs/P1.png")
     _json(srv.base + "/api/graphs/P4.png")
-    _json(srv.base + "/api/graphs/P1.svg")
+    _get(srv.base + "/api/graphs/P1.svg")
     assert _snapshot(srv.export_root) == before
 
 

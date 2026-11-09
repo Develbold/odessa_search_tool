@@ -3,7 +3,10 @@ derived fact with its provenance, plus the raw response text of every
 document the crawl processed, written under --output-dir as
 ``<base>_review.json`` plus one stdlib-JSON file per document in
 ``<base>_review_documents/``, and (when review_graphs_dir is supplied)
-one per-person immediate-family SVG in ``<base>_review_graphs/``.
+one per-person immediate-family SVG in ``<base>_review_graphs/``.  The CLI
+passes ``None``: a normal run writes no graph store and the review explorer
+renders each family on demand from the index.  The explicit store path
+remains for tools/tests that want static SVGs ahead of time.
 
 The export is a pure function of (graph, document_texts, snippet_texts,
 paths, config): it reads no cache, touches no network, holds no module

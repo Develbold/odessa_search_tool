@@ -64,6 +64,13 @@ REFUSAL_NON_NAME_FATHER = "non-name-father-cell"
 # is withheld for that name rather than linking the subject to the other
 # person's spouse (INV-02: a withheld edge, never a wrong one).
 REFUSAL_AMBIGUOUS_SAME_NAME_SPOUSE = "ambiguous-same-name-spouse"
+# M042/S03 (A1): a name that covers rows from more than one parent pair --
+# with no birth data, or with data that cannot narrow the rows to one pair --
+# cannot attribute ANY of those pairs. The pre-S03 derivation unioned them and
+# linked the subject to every family's co-children (the cross-family sibling
+# edge); refusing to guess keeps the edge withheld instead (INV-02),
+# following the M037 spouse precedent above.
+REFUSAL_AMBIGUOUS_SAME_NAME_SIBLING = "ambiguous-same-name-sibling"
 # T03 (record-kind honesty -- the survey's never-landed step 3): the three
 # ways a document can fail to establish its event class honestly. The kind
 # derivation runs inside _parse_rows at the same point of the same checks
@@ -1242,7 +1249,9 @@ def register_candidates(
     via ``extraction.extract_relatives`` (M037/S01). They default to None
     so every direct call site keeps today's behaviour; when present they
     scope the sibling derivation to the subject's own rows (see the
-    derivation below).
+    derivation below). When a name still covers more than one parent pair
+    after that scoping -- including the no-birth-data case -- the sibling
+    derivation is withheld instead of unioning the pairs (M042/S03, A1).
     """
     from .extraction import (  # circular at module scope
         FamilySheetResult, MarriageFact, ParentChildFact, PersonFact,
@@ -1342,10 +1351,17 @@ def register_candidates(
                     "(father's surname inferred from the family surname)"
                     if inferred else ""
                 )
+                # M042/S04: the row states this child's other parent in
+                # the opposite column -- the record's own parent pair.
+                other_parent_name = row.mother_name() if inferred else row.father_name()
                 result.parent_child_facts.append(ParentChildFact(
                     parent_name, full_name, document_url, evidence,
                     child_birth_year=row.birth_year, child_birth_place=row.birth_place,
                     evidence_note=evidence_note,
+                    co_parent_name=other_parent_name or None,
+                    # R089: the parent is named only by a Father/Mother
+                    # column -- the register parent-cell class.
+                    parent_cell_only=True,
                 ))
         return result
 
@@ -1491,6 +1507,14 @@ def register_candidates(
                 # the father's identity -- the poison class this slice
                 # eliminates.
                 child_context_birth_year=ctx_year, child_context_birth_place=ctx_place,
+                # M042/S04: the row's opposite column names this child's
+                # other parent -- the record's own parent pair, used to
+                # split a fused child by the pair instead of dropping the
+                # third-parent edge.
+                co_parent_name=(row.mother_name() or None) if inferred else (row.father_name() or None),
+                # R089: the parent is named only by a Father/Mother column
+                # -- the register parent-cell class.
+                parent_cell_only=True,
             ))
             # The parent becomes a named individual in their own right, so
             # graph.families() can fill its HUSB/WIFE slots from the sex
@@ -1543,7 +1567,8 @@ def register_candidates(
     # ``_relationship_index`` (subject-independent, memoized); the only
     # subject-relative steps here are the comparison against ``want`` and,
     # for siblings, the birth-data scoping of which matching rows are the
-    # subject's own (M037/S01).
+    # subject's own (M037/S01) plus the one-parent-pair ambiguity refusal
+    # (M042/S03, A1).
 
     siblings, spouses = _relationship_index(document_text)
 
@@ -1571,9 +1596,32 @@ def register_candidates(
     else:
         # No birth data to scope by (every direct call, the parent-cell-only
         # subject whose ``matching`` is empty, the single-person register):
-        # keep the all-``matching`` derivation exactly as before.
+        # keep the all-``matching`` derivation -- but only when the matches
+        # agree on ONE parent pair (the ambiguity guard just below).
         sibling_sources = matching
     sibling_keys = {k for r in sibling_sources if (k := _parent_pair_key(r))}
+    # M042/S03 (A1): a name that still covers rows from more than one parent
+    # pair cannot be attributed to any one of those pairs. Unioning their
+    # siblings -- the pre-S03 shape -- linked the subject to every family's
+    # co-children (the cross-family sibling edge). A single pair is
+    # unambiguous and keeps today's derivation; two or more are withheld
+    # rather than guessed (INV-02: a withheld edge, never a wrong one),
+    # following the M037 spouse refuse-and-log precedent below. Withheld
+    # pairs cover both the no-birth-data residual and the case where the
+    # threaded birth data positively disagrees with all but several rows.
+    if len(sibling_keys) > 1:
+        withheld = {
+            normalize_name(f"{row.given} {row.surname}")
+            for pair_key in sibling_keys
+            for key, row in siblings.get(pair_key, ())
+            if key != want
+        }
+        if withheld:
+            logger.debug(
+                "register withheld %d sibling candidate(s) (%s): %s",
+                len(withheld), REFUSAL_AMBIGUOUS_SAME_NAME_SIBLING, document_url,
+            )
+        sibling_keys = set()
     if sibling_keys:
         # The dedup key carries the sibling row's own birth data -- mirrors
         # the M026 family-sheet sibling precedent -- so two same-named

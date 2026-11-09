@@ -19,7 +19,6 @@ import shutil
 
 from odessa_tool import cli, crawl
 from odessa_tool.models import SearchHit
-from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE
 
 _FGS_URL = "https://example.invalid/fgs_doc.txt"
 _REG_URL = "https://example.invalid/reg_doc.txt"
@@ -195,7 +194,9 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
     graphs_dir = tmp_path / _GRAPHS_NAME
     assert index_path.is_file(), "review index not written"
     assert documents_dir.is_dir(), "documents store not written"
-    assert graphs_dir.is_dir(), "review graphs dir not written"
+    assert not graphs_dir.exists(), (
+        "a default run must not pre-render an export-time graph store"
+    )
 
     index_text = index_path.read_text(encoding="utf-8")
     index = json.loads(index_text)
@@ -229,30 +230,10 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
     # (c) every person fact's evidence/value appears in the stored text
     _assert_facts_cite_held_text(index, documents_dir)
 
-    # graphs store: index records graphs_dir and per-person graph entries;
-    # husband/wife/child have edges so they must have clickable SVGs
-    assert index["graphs_dir"] == _GRAPHS_NAME
-    for person in index["people"]:
-        assert "graph" in person, f"person {person['id']} is missing a 'graph' key"
-    linked_people = [p for p in index["people"] if p["graph"]["file"] is not None]
-    assert linked_people, "fixture family has relationships -- at least one SVG expected"
-    for p in linked_people:
-        graph_path = graphs_dir / p["graph"]["file"]
-        assert graph_path.is_file(), (
-            f"SVG {p['graph']['file']!r} listed in index but not on disk"
-        )
-        assert PERSON_GRAPH_FILENAME_RE.match(p["graph"]["file"]), (
-            f"graph filename {p['graph']['file']!r} does not match "
-            "PERSON_GRAPH_FILENAME_RE"
-        )
-        svg_bytes = graph_path.read_bytes()
-        assert svg_bytes.startswith(b"<?xml") and b"<svg" in svg_bytes, (
-            f"graph {p['graph']['file']!r} is not an SVG document"
-        )
-        assert b"<a xlink:href" in svg_bytes, (
-            f"graph {p['graph']['file']!r} carries no per-node hyperlink anchors "
-            "-- the clickable store contract broke at the CLI wiring"
-        )
+    # No export-time graph store and no per-person graph keys: the
+    # explorer renders each family on demand from the index alone.
+    assert "graphs_dir" not in index
+    assert all("graph" not in person for person in index["people"])
 
     # (e) fresh-checkout simulation: copy ONLY the review artifacts to a
     # second directory and re-resolve every reference from the copy alone.
@@ -260,20 +241,33 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
     fresh.mkdir()
     index_copy = fresh / _INDEX_NAME
     docs_copy = fresh / _DOCS_NAME
-    graphs_copy = fresh / _GRAPHS_NAME
     shutil.copy2(index_path, index_copy)
     shutil.copytree(documents_dir, docs_copy)
-    shutil.copytree(graphs_dir, graphs_copy)
 
     copied_text = index_copy.read_text(encoding="utf-8")
     copied_index = json.loads(copied_text)
     _assert_self_contained(copied_text, [str(tmp_path), str(fresh)])
     _assert_every_citation_resolves(copied_index, docs_copy)
     _assert_facts_cite_held_text(copied_index, docs_copy)
-    # Graph files are present in the copy too
-    for p in copied_index["people"]:
-        if p["graph"]["file"] is not None:
-            assert (graphs_copy / p["graph"]["file"]).exists()
+
+    # The copied index is enough to render the family graphs on demand;
+    # the rendered sheets are real clickable SVGs.
+    from odessa_tool.review_graph_render import render_person_svg_bytes
+
+    endpoint_ids = {
+        endpoint
+        for rel in copied_index["relationships"]
+        for endpoint in (rel["person_a"], rel["person_b"])
+    }
+    assert endpoint_ids, "fixture family has relationships -- graphs expected"
+    for person_id in sorted(endpoint_ids):
+        svg_bytes = render_person_svg_bytes(copied_index, person_id)
+        assert svg_bytes.startswith(b"<?xml") and b"<svg" in svg_bytes, (
+            f"on-demand graph for {person_id} is not an SVG document"
+        )
+        assert b"<a xlink:href" in svg_bytes, (
+            f"on-demand graph for {person_id} carries no per-node hyperlinks"
+        )
 
 
 def test_no_fetch_documents_run_serves_the_processed_snippets(monkeypatch, tmp_path):

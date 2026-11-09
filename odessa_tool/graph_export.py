@@ -1401,24 +1401,28 @@ def _person_family_figure_svg(flat: nx.MultiDiGraph, subject_id: str):
     return _person_family_figure_common(flat, subject_id, with_links=True)
 
 
-def _draw_person_svg_matplotlib(
-    flat: nx.MultiDiGraph, person_id: str, svg_path: Path
-) -> None:
-    """matplotlib SVG writer for the per-person family sheet. Raises on
-    failure -- render_person_svg owns the never-raise contract.
+def _render_person_svg_bytes_from_flat(
+    flat: nx.MultiDiGraph, person_id: str
+) -> bytes:
+    """Render one per-person family sheet to SVG bytes, without touching
+    the filesystem. Raises on failure -- callers own the never-raise /
+    error-reporting contract.
 
-    Saves through plt.savefig (the module-level seam the contract test
-    monkeypatches, mirroring _draw_person_png_matplotlib) into a
-    buffer, so the bytes get the _scoped_hover_style finish before
-    they touch the disk. The rc_context pins the two determinism
-    levers at save time (fonttype and hashsalt are consulted during
-    rendering, not figure creation): svg.fonttype 'none' is the
-    measured T02 choice -- real selectable <text> elements instead of
-    vector glyph paths, 2.2-2.3x smaller on the densest fixture families
-    (measured on the shipped two-phase figure: Adam's 7-node family
-    45,519B as path glyphs vs 19,497B as text)
-    -- and the fixed hashsalt keeps the generated element ids stable.
-    The metadata suppresses the <dc:date> timestamp (matplotlib's
+    This is the shared render body for the export-time writer
+    (``_draw_person_svg_matplotlib``) and the explorer's on-demand
+    renderer (``review_graph_render``). Keeping one body means a lazily
+    rendered sheet is byte-identical to an export-time rendered one for
+    the same flat graph: same figure builder, same rc_context, same
+    metadata, same post-save hover-style surgery.
+
+    The rc_context pins the two determinism levers at save time (fonttype
+    and hashsalt are consulted during rendering, not figure creation):
+    svg.fonttype 'none' is the measured T02 choice -- real selectable
+    <text> elements instead of vector glyph paths, 2.2-2.3x smaller on
+    the densest fixture families (measured on the shipped two-phase
+    figure: Adam's 7-node family 45,519B as path glyphs vs 19,497B as
+    text) -- and the fixed hashsalt keeps the generated element ids
+    stable. The metadata suppresses the <dc:date> timestamp (matplotlib's
     default would break the byte-determinism contract) and pins the
     Creator (the default names the matplotlib version)."""
     import io
@@ -1440,10 +1444,22 @@ def _draw_person_svg_matplotlib(
                 bbox_inches="tight",
                 metadata={"Date": None, "Creator": "odessa-tool"},
             )
-        svg_path.parent.mkdir(parents=True, exist_ok=True)
-        svg_path.write_bytes(_scoped_hover_style(buffer.getvalue()))
+        return _scoped_hover_style(buffer.getvalue())
     finally:
         plt.close(figure)
+
+
+def _draw_person_svg_matplotlib(
+    flat: nx.MultiDiGraph, person_id: str, svg_path: Path
+) -> None:
+    """matplotlib SVG writer for the per-person family sheet. Raises on
+    failure -- render_person_svg owns the never-raise contract.
+
+    The save itself lives in ``_render_person_svg_bytes_from_flat`` (the
+    shared byte-deterministic body); this writer only puts those bytes on
+    disk."""
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    svg_path.write_bytes(_render_person_svg_bytes_from_flat(flat, person_id))
 
 
 def _render_person_svg_from_flat(

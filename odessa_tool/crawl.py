@@ -24,11 +24,161 @@ from .tui import CrawlState, Phase
 _FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
 
 
+def _resolve_named_person(
+    graph: PersonGraph,
+    full_name: str | None,
+    birth_year: str | None,
+    birth_place: str | None,
+    variant_table: VariantTable,
+    depth: int,
+) -> Person | None:
+    """Resolve a stated full name + its own birth data to a Person through
+    the same resolve_identity_suffix/get_or_create seam every other fact
+    side uses. None when the name is unusable (both parts are required).
+
+    Used for the record's OWN co-parent (M042/S04 parent pair): resolving
+    it with its stated data is what keeps the pair from collapsing onto a
+    same-named default different from the one the record means."""
+    if not full_name:
+        return None
+    given, surname = split_full_name(full_name)
+    if not given or not surname:
+        return None
+    return graph.get_or_create_person(
+        given, surname, variant_table, depth + 1,
+        identity_suffix=graph.resolve_identity_suffix(
+            given, surname, variant_table, birth_year, birth_place,
+        ),
+    )
+
+
+def _recorded_marriage_context(
+    graph: PersonGraph, parent_id: str, co_parent_id: str,
+) -> tuple[str | None, tuple[str, ...]]:
+    """The parent's recorded marriage to the child's other recorded parent,
+    plus every OTHER recorded marriage year of that parent.
+
+    Used by the B1 later-marriage check (M042/S05): the marriage year between
+    this parent and its co-parent is read against the parent's other unions --
+    an earlier union is the positive evidence that a pre-marriage child belongs
+    to it rather than to this later-marriage identity. Pure graph read; no
+    mutation, no name comparison."""
+    pair = {parent_id, co_parent_id}
+    marriage_year: str | None = None
+    other_years: list[str] = []
+    for person_a, person_b, year, _place, _sources in graph.recorded_marriages():
+        if not year:
+            continue
+        if {person_a, person_b} == pair:
+            marriage_year = year
+        elif parent_id in (person_a, person_b):
+            other_years.append(year)
+    return marriage_year, tuple(other_years)
+
+
+def _rekey_marriage_pair(
+    marriage_by_pair: dict[frozenset[str], MarriageFact],
+    old_key: frozenset[str],
+    new_key: frozenset[str],
+) -> None:
+    """Move this document's marriage entry to the identity pair that actually
+    received the spouse edge after a concurrent-spouse split (M042/S05).
+    ``graph._split_off_spouse_cluster`` moves the recorded marriage in the
+    graph; this keeps the local lookup in step so the spouse edge still sees
+    its own marriage year."""
+    if old_key == new_key:
+        return
+    fact = marriage_by_pair.pop(old_key, None)
+    if fact is not None:
+        marriage_by_pair[new_key] = fact
+
+
+def _withhold_impossible_parent_child_edges(
+    graph: PersonGraph,
+    person: Person,
+    document_url: str,
+    logger: logging.Logger,
+    depth: int,
+) -> None:
+    """Re-check edges recorded BEFORE this person's birth data arrived
+    (M042/S04 impossible-gap guard).
+
+    A dateless child row can be linked to its parent when the record
+    states no dates; when a later document states the child's birth year,
+    an already-recorded parent-child edge can become physically impossible
+    (the parent was younger than ``MIN_PARENT_CHILD_GAP_YEARS`` at the
+    child's birth). The edge is then withheld -- the person and every other
+    edge stay (INV-03), both endpoints carry a note naming the measured
+    birth gap, and the withholding is logged. Only this below-minimum gap is
+    re-checked: absence of evidence is not a contradiction (missing dates
+    never fire), and the other chronological bounds were already enforced
+    when their edge was first recorded.
+
+    Deliberately narrow: this is the after-the-fact mirror of
+    ``sanity.check_parent_child``'s below-minimum arm, for exactly the case
+    where the birth fact arrives on a document processed after the edge."""
+    pcg = graph._parent_child_graph
+    if not pcg.has_node(person.id):
+        return
+    person_birth = sanity.parse_date(person.birth_year)
+    if person_birth is None:
+        return
+
+    def _gap_violation(parent: Person, child: Person) -> str | None:
+        parent_birth = sanity.parse_date(parent.birth_year)
+        child_birth = sanity.parse_date(child.birth_year)
+        if parent_birth is None or child_birth is None:
+            return None
+        gap = child_birth.year - parent_birth.year
+        if gap >= sanity.MIN_PARENT_CHILD_GAP_YEARS:
+            return None
+        return (
+            f"parent/child birth-year gap of {gap}y is below the plausible minimum "
+            f"({sanity.MIN_PARENT_CHILD_GAP_YEARS}y)"
+        )
+
+    for parent_id in list(pcg.predecessors(person.id)):
+        parent = graph.get_person(parent_id)
+        reason = _gap_violation(parent, person)
+        if reason is None:
+            continue
+        note = (
+            f"Not linked as parent-child to {parent.display_name()}: {reason} -- the "
+            f"child's birth data arrived after the edge was first recorded "
+            f"(source {document_url})"
+        )
+        removed = graph.withhold_relationship(parent_id, person.id, "parent-child", note)
+        if removed:
+            logger.warning(
+                "[depth %d] Withholding parent-child edge %s -> %s on %s: %s",
+                depth, parent.display_name(), person.display_name(), document_url, reason,
+            )
+
+    for child_id in list(pcg.successors(person.id)):
+        child = graph.get_person(child_id)
+        reason = _gap_violation(person, child)
+        if reason is None:
+            continue
+        note = (
+            f"Not linked as parent-child to {child.display_name()}: {reason} -- the "
+            f"parent's birth data arrived after the edge was first recorded "
+            f"(source {document_url})"
+        )
+        removed = graph.withhold_relationship(person.id, child_id, "parent-child", note)
+        if removed:
+            logger.warning(
+                "[depth %d] Withholding parent-child edge %s -> %s on %s: %s",
+                depth, person.display_name(), child.display_name(), document_url, reason,
+            )
+
+
 def _hop_gate_allows(
     config: CrawlConfig,
     graph: PersonGraph,
     person_id: str,
     depth: int,
+    *,
+    parent_cell_discovered: bool = False,
 ) -> bool:
     """The tree-search-depth hop gate for enqueuing ``person_id``, discovered
     at ``depth``, for its own search.
@@ -45,6 +195,18 @@ def _hop_gate_allows(
     not depth-bounded).  Inactive under direct-first/bfs, so their gates are
     untouched.
 
+    R089 (M042/S06) adds a second, explicit discovery-class relaxation:
+    a person named ONLY by a parent cell (a family-sheet
+    ``father:``/``mother:`` grandparent row or a register Father/Mother
+    column) may be searched up to ``config.search_discovered_parents`` hop
+    levels beyond the normal gate. It is not a general hop-budget increase
+    -- only the caller that enqueues the parent side of a
+    ``ParentChildFact`` with ``parent_cell_only`` set passes
+    ``parent_cell_discovered=True`` -- and the ordinary
+    ``_generation_gate_allows`` bound is still required by the caller. With
+    ``search_discovered_parents`` <= 0 the pre-M042/S06 gate is restored
+    exactly.
+
     ``config`` is never None here: this is only reached through the
     ``queue is not None`` arm of an enqueue gate, which already guards
     the offline replay path (where ``config=None`` and no BFS growth
@@ -57,6 +219,14 @@ def _hop_gate_allows(
         return True
     if graph.is_phase2_descendant(person_id):
         return True
+    if parent_cell_discovered:
+        # A non-positive value is the pre-M042/S06 rollback: fall through to
+        # the ordinary hop gate instead of letting a negative value tighten
+        # it below baseline.
+        if config.search_discovered_parents > 0:
+            return depth + 1 <= (
+                config.max_tree_search_depth + config.search_discovered_parents
+            )
     return depth + 1 <= config.max_tree_search_depth
 
 
@@ -168,6 +338,15 @@ def process_search_hit(
         subject_birth_year=person.birth_year,
         subject_birth_place=person.birth_place,
     )
+
+    # The relatives loop below is the only consumer of the subject-relative
+    # candidate list, and the conflict gate further down may re-target this
+    # document to a distinct same-named identity. Keep the default list in a
+    # local so a routed visit can re-scope it without disturbing the facts
+    # (person_facts / parent_child_facts / marriages) already processed above
+    # -- those resolve every name independently and are deliberately left
+    # anchored to the record's own data (M042/S03, A2).
+    relative_candidates = extraction.relatives
 
     if extraction.self_surname_aliases:
         graph.merge_person_attrs(person.id, surnames=extraction.self_surname_aliases)
@@ -338,6 +517,12 @@ def process_search_hit(
         if violation:
             logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)
             graph.merge_person_attrs(fact_person.id, notes=[f"Sanity check: {violation.reason}"])
+        # M042/S04: this fact may be the first place the person's birth data
+        # is stated -- re-check edges recorded from an earlier, dateless
+        # document, and withhold any that the new date makes impossible.
+        _withhold_impossible_parent_child_edges(
+            graph, fact_person, document_url, logger, depth,
+        )
 
     # The BFS queue only stores (given, surname, depth) -- no
     # identity_suffix -- so `person` above was resolved back to
@@ -410,6 +595,22 @@ def process_search_hit(
                     depth, document_url, person.display_name(),
                     subject_relationship_conflict, document_subject.display_name(),
                 )
+                # M042/S03 (A2): extraction ran with the SEARCHED person's
+                # birth data, so a register's sibling derivation selected the
+                # searched family's parent pair -- and those candidates would
+                # now be attached to the ROUTED identity, the other family.
+                # The routed identity is the one whose stated data this
+                # document's subject row carries, so re-run the same pass with
+                # that data and use ITS relatives for this visit. The smallest
+                # change that lets only the register (and any other
+                # birth-data-scoped derivation) see the routed identity: every
+                # other extraction output is unchanged by the birth data and
+                # is ignored here.
+                relative_candidates = extract_relatives(
+                    text, given, surname, document_url,
+                    subject_birth_year=subject_birth_year,
+                    subject_birth_place=subject_birth_place,
+                ).relatives
             else:
                 # Defensive fallback: a conflict was detected but no split
                 # identity could be resolved from the row's stated data
@@ -471,6 +672,21 @@ def process_search_hit(
                 parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
             ),
         )
+        # M042/S04 parent pair: the record's OWN other parent for this child
+        # (extraction attaches it to every fact). Resolved with its own
+        # stated data -- never by bare name -- so the pair is a real,
+        # data-backed signal rather than a spelling coincidence.
+        co_parent_person = _resolve_named_person(
+            graph,
+            pcf.co_parent_name,
+            pcf.co_parent_birth_year if pcf.co_parent_birth_year is not None else pcf.co_parent_context_birth_year,
+            pcf.co_parent_birth_place if pcf.co_parent_birth_place is not None else pcf.co_parent_context_birth_place,
+            variant_table,
+            depth,
+        )
+        fact_parent_pair_ids: tuple[str, ...] | None = None
+        if co_parent_person is not None and co_parent_person.id != parent_person.id:
+            fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
         # child_identity_suffix (set when this child shares a name
         # with the husband/wife/a grandparent in this same sheet)
         # keeps them a distinct Person here even though parent_person
@@ -550,12 +766,146 @@ def process_search_hit(
                 for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
             } or None,
         )
+        # M042/S04: new birth data on either side may make an edge recorded
+        # from an earlier dateless document impossible -- withhold it.
+        _withhold_impossible_parent_child_edges(graph, parent_person, pcf.document_url, logger, depth)
+        _withhold_impossible_parent_child_edges(graph, child_person, pcf.document_url, logger, depth)
+
+        # M042/S04 (D2): a parent-cell claim across an already-recorded
+        # sibling pair is contradictory. Resolve it by the parent-pair data
+        # -- shared parents support the sibling reading, otherwise the
+        # stated parent cell wins -- and make the losing side explicit.
+        conflict_disposition = graph.resolve_relation_type_conflict(
+            parent_person.id, child_person.id, "parent-child",
+        )
+        if conflict_disposition is not None and conflict_disposition[0] == "parent-child":
+            graph.withhold_relationship(
+                parent_person.id, child_person.id, "sibling",
+                f"Sibling edge withheld: {conflict_disposition[1]} "
+                f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})",
+            )
 
         violation = sanity.check_parent_child(parent_person, child_person)
+        # M042/S05 (B1): a same-named woman across two marriages. When this
+        # parent's recorded marriage to the child's other recorded parent
+        # began years after the child's birth, and the same parent has an
+        # earlier recorded marriage that accounts for the birth, the child
+        # belongs to that earlier union -- not to this later-marriage identity.
+        # Only the parent side that carries an earlier marriage is withheld;
+        # the other parent's own identity is not contradicted (a child born
+        # before its parents' wedding is a real shape), so its edge stays.
+        if violation is None and co_parent_person is not None:
+            marriage_year, other_marriage_years = _recorded_marriage_context(
+                graph, parent_person.id, co_parent_person.id,
+            )
+            violation = sanity.check_marriage_before_child_birth(
+                parent_person, child_person, marriage_year, other_marriage_years,
+            )
+        if violation is None and conflict_disposition is not None and conflict_disposition[0] == "sibling":
+            violation = sanity.SanityViolation(conflict_disposition[1])
+        third_parent_rejection = False
         if violation is None:
             structural_reason = graph.check_structural_integrity(parent_person.id, child_person.id, "parent-child")
             if structural_reason:
                 violation = sanity.SanityViolation(structural_reason)
+                third_parent_rejection = "recorded parents" in structural_reason
+
+        # M042/S04 (D1): the bare parent name may have landed on a
+        # same-named default that is chronologically impossible as this
+        # child's parent, while the record's own parent PAIR names a
+        # different, already-resolved identity (the co-parent's spouse).
+        # Re-attempt the edge on that identity before rejecting the right
+        # parent for the wrong node's data; only a unique, already-paired
+        # identity qualifies, so nothing is guessed.
+        if violation is not None and co_parent_person is not None:
+            paired_parent_suffix = graph.resolve_parent_identity_suffix_for_co_parent(
+                parent_given, parent_surname, variant_table, co_parent_person.id,
+            )
+            if paired_parent_suffix is not None:
+                paired_parent = graph.get_or_create_person(
+                    parent_given, parent_surname, variant_table, depth + 1,
+                    identity_suffix=paired_parent_suffix,
+                )
+                paired_violation = sanity.check_parent_child(paired_parent, child_person)
+                if paired_violation is None:
+                    paired_structural = graph.check_structural_integrity(
+                        paired_parent.id, child_person.id, "parent-child",
+                    )
+                    if paired_structural:
+                        paired_violation = sanity.SanityViolation(paired_structural)
+                if paired_violation is None:
+                    logger.info(
+                        "[depth %d] Parent pair on %s picks %s over %s for child %s "
+                        "(co-parent %s); re-attempting the parent-child edge.",
+                        depth, document_url, paired_parent.display_name(),
+                        parent_person.display_name(), child_person.display_name(),
+                        co_parent_person.display_name(),
+                    )
+                    parent_person = paired_parent
+                    graph.merge_person_attrs(
+                        parent_person.id,
+                        birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
+                        fact_sources={
+                            f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+                            for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
+                        } or None,
+                    )
+                    if fact_parent_pair_ids is not None:
+                        fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
+                    violation = None
+
+        # M042/S04 (D1 third parent): before the structural gate rejects a
+        # 3rd distinct parent, compare the recorded parent set with the
+        # fact's own parent PAIR. A provably different pair splits the child
+        # onto its own identity (bounded to one per (name, parent pair)), so
+        # the relationship survives instead of being dropped; an
+        # unprovable/incomplete pair keeps today's rejection and warning.
+        if (
+            violation is not None
+            and third_parent_rejection
+            and fact_parent_pair_ids is not None
+            and graph.would_exceed_max_parents(child_person.id, parent_person.id)
+        ):
+            split_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
+                child_given, child_surname, variant_table, parent_person.id,
+                child_birth_year, child_birth_place, parent_pair_ids=fact_parent_pair_ids,
+            )
+            if split_suffix is not None:
+                split_child = graph.get_or_create_person(
+                    child_given, child_surname, variant_table, depth + 1,
+                    identity_suffix=split_suffix,
+                )
+                graph.merge_person_attrs(
+                    split_child.id,
+                    birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
+                    fact_sources={
+                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+                        for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
+                    } or None,
+                )
+                split_violation = sanity.check_parent_child(parent_person, split_child)
+                if split_violation is None:
+                    split_structural = graph.check_structural_integrity(
+                        parent_person.id, split_child.id, "parent-child",
+                    )
+                    if split_structural:
+                        split_violation = sanity.SanityViolation(split_structural)
+                if split_violation is None:
+                    logger.info(
+                        "[depth %d] Parent pair on %s splits child %s from %s: the "
+                        "record states a different parent pair %s (stated child data: %s) "
+                        "-- routing the edge to the pair-specific identity instead of "
+                        "rejecting the third parent.",
+                        depth, document_url, child_person.display_name(), split_child.display_name(),
+                        [graph.get_person(pid).display_name() for pid in fact_parent_pair_ids],
+                        (pcf.child_birth_year or pcf.child_birth_place or "none stated"),
+                    )
+                    child_person = split_child
+                    _withhold_impossible_parent_child_edges(
+                        graph, child_person, pcf.document_url, logger, depth,
+                    )
+                    violation = None
+
         if violation is not None:
             logger.warning(
                 "[depth %d] Not linking %s as parent of %s: %s",
@@ -585,14 +935,17 @@ def process_search_hit(
             ),
         ))
 
-        for key, key_given, key_surname, key_id in (
-            (parent_key, parent_given, parent_surname, parent_person.id),
-            (child_key, child_given, child_surname, child_person.id),
+        for key, key_given, key_surname, key_id, is_parent_cell in (
+            (parent_key, parent_given, parent_surname, parent_person.id, pcf.parent_cell_only),
+            (child_key, child_given, child_surname, child_person.id, False),
         ):
             key_identity = (key.given, key.surname)
             if (
                 queue is not None
-                and _hop_gate_allows(config, graph, key_id, depth)
+                and _hop_gate_allows(
+                    config, graph, key_id, depth,
+                    parent_cell_discovered=is_parent_cell,
+                )
                 and _generation_gate_allows(graph, key_id, config.max_generations)
                 and key_identity not in visited_identities
             ):
@@ -680,7 +1033,12 @@ def process_search_hit(
             } or None,
         )
 
-    for candidate in ([] if document_subject is None else extraction.relatives):
+    for candidate in ([] if document_subject is None else relative_candidates):
+        # The anchor this candidate is attached to. Normally the document's
+        # own subject, but the spouse-consistency resolution below may move
+        # THIS candidate's family onto a split-off same-named identity; the
+        # change is per-candidate, never a re-anchoring of the whole loop.
+        edge_subject = document_subject
         rel_given, rel_surname = split_full_name(candidate.raw_name)
         if not rel_given or not rel_surname:
             # A bare single-word match (only a given name, or only a
@@ -709,6 +1067,22 @@ def process_search_hit(
                 rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
             ),
         )
+        # M042/S04 (D2): the mirror of the family-sheet sibling-clique fix
+        # -- a stated sibling candidate whose bare name resolved onto the
+        # subject's own same-named PARENT is re-resolved onto the distinct
+        # same-named child sharing the subject's recorded parent, before
+        # its birth data is merged onto the wrong node.
+        if candidate.relation_type == "sibling" and "parent-child" in graph.relation_types_between(
+            edge_subject.id, relative.id
+        ):
+            sibling_suffix = graph.resolve_sibling_identity_suffix_for_parent_collision(
+                rel_given, rel_surname, variant_table, edge_subject.id, relative.id,
+            )
+            if sibling_suffix is not None:
+                relative = graph.get_or_create_person(
+                    rel_given, rel_surname, variant_table, depth + 1,
+                    identity_suffix=sibling_suffix,
+                )
         if candidate.birth_year or candidate.birth_place:
             graph.merge_person_attrs(
                 relative.id,
@@ -718,12 +1092,73 @@ def process_search_hit(
                     for f in ("birth_year", "birth_place") if getattr(candidate, f)
                 } or None,
             )
-        rel = build_relationship(document_subject, relative, candidate)
+        # M042/S05 spouse consistency: two spouses whose recorded
+        # childbearing windows overlap are not one person's two marriages.
+        # The record's own dated children are the evidence; when one side of
+        # this proposed spouse edge already has a spouse with an overlapping
+        # window, the new union's family is split onto a distinct same-named
+        # identity (the hub keeps its first family). When BOTH sides already
+        # carry an overlapping union, no split is justified over the other,
+        # so the edge is withheld with a note rather than fused (INV-03).
+        if candidate.relation_type == "spouse":
+            subject_conflict = graph.concurrent_spouse_conflict(edge_subject.id, relative.id)
+            relative_conflict = graph.concurrent_spouse_conflict(relative.id, edge_subject.id)
+            if subject_conflict is not None and relative_conflict is not None:
+                reason = (
+                    "both people already have a recorded spouse whose childbearing "
+                    "window overlaps this proposed union"
+                )
+                logger.info(
+                    "[depth %d] Not linking %s as spouse to %s: %s",
+                    depth, relative.display_name(), edge_subject.display_name(), reason,
+                )
+                graph.merge_person_attrs(
+                    edge_subject.id,
+                    notes=[
+                        f"Not linked as spouse to {relative.display_name()}: {reason} "
+                        f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
+                    ],
+                )
+                graph.merge_person_attrs(
+                    relative.id,
+                    notes=[
+                        f"Not linked as spouse to {edge_subject.display_name()}: {reason} "
+                        f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
+                    ],
+                )
+                continue
+            if subject_conflict is not None:
+                old_key = frozenset({edge_subject.id, relative.id})
+                original_hub = edge_subject
+                split_hub_id = graph.split_concurrent_spouse_cluster(edge_subject.id, relative.id)
+                edge_subject = graph.get_person(split_hub_id)
+                _rekey_marriage_pair(marriage_by_pair, old_key, frozenset({edge_subject.id, relative.id}))
+                logger.info(
+                    "[depth %d] Concurrent-spouse split on %s: %s keeps %s; the union with "
+                    "%s (overlapping childbearing windows) moves to %s.",
+                    depth, candidate.document_url, original_hub.display_name(),
+                    graph.get_person(subject_conflict).display_name(),
+                    relative.display_name(), edge_subject.display_name(),
+                )
+            elif relative_conflict is not None:
+                old_key = frozenset({edge_subject.id, relative.id})
+                original_hub = relative
+                split_hub_id = graph.split_concurrent_spouse_cluster(relative.id, edge_subject.id)
+                relative = graph.get_person(split_hub_id)
+                _rekey_marriage_pair(marriage_by_pair, old_key, frozenset({edge_subject.id, relative.id}))
+                logger.info(
+                    "[depth %d] Concurrent-spouse split on %s: %s keeps %s; the union with "
+                    "%s (overlapping childbearing windows) moves to %s.",
+                    depth, candidate.document_url, original_hub.display_name(),
+                    graph.get_person(relative_conflict).display_name(),
+                    edge_subject.display_name(), relative.display_name(),
+                )
+        rel = build_relationship(edge_subject, relative, candidate)
 
         if candidate.relation_type == "parent-child":
             violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
         elif candidate.relation_type == "sibling":
-            violation = sanity.check_siblings(document_subject, relative)
+            violation = sanity.check_siblings(edge_subject, relative)
         elif candidate.relation_type == "spouse":
             # D050c: the same-sex spouse-edge guard (the marriage loop's
             # mirror, above). Both endpoints carrying a RECORDED sex, and
@@ -733,22 +1168,22 @@ def process_search_hit(
             # nodes stay, and the candidate is not walked further. An
             # unrecorded sex on either side is the ordinary missing-data
             # case and falls through to the date checks unchanged.
-            sex_violation = sanity.check_spouse_sex(document_subject, relative)
+            sex_violation = sanity.check_spouse_sex(edge_subject, relative)
             if sex_violation is not None:
                 logger.info(
                     "[depth %d] Not linking %s as spouse to %s: %s",
-                    depth, relative.display_name(), document_subject.display_name(), sex_violation.reason,
+                    depth, relative.display_name(), edge_subject.display_name(), sex_violation.reason,
                 )
                 graph.merge_person_attrs(
                     relative.id,
                     notes=[
-                        f"Not linked as spouse to {document_subject.display_name()}: {sex_violation.reason} "
+                        f"Not linked as spouse to {edge_subject.display_name()}: {sex_violation.reason} "
                         f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
                     ],
                 )
                 continue
-            mf = marriage_by_pair.get(frozenset({document_subject.id, relative.id}))
-            violation = sanity.check_marriage(document_subject, relative, mf.marriage_year) if mf else None
+            mf = marriage_by_pair.get(frozenset({edge_subject.id, relative.id}))
+            violation = sanity.check_marriage(edge_subject, relative, mf.marriage_year) if mf else None
         else:
             violation = None
 
@@ -770,7 +1205,7 @@ def process_search_hit(
             graph.merge_person_attrs(
                 relative.id,
                 notes=[
-                    f"Not linked as {candidate.relation_type} to {document_subject.display_name()}: "
+                    f"Not linked as {candidate.relation_type} to {edge_subject.display_name()}: "
                     f"{violation.reason} (pattern {candidate.pattern_name}, source {candidate.document_url})"
                 ],
             )
@@ -826,6 +1261,36 @@ def process_search_hit(
                 or graph.resolve_identity_suffix(b_given, b_surname, variant_table, b_birth_year, b_birth_place)
             ),
         )
+        # M042/S04 (D2): a sibling fact whose bare name resolved onto a
+        # same-named PARENT of the other child is the same-name-merge
+        # corruption, not a real sibling edge. The record itself states the
+        # pair; re-resolve that side onto the distinct same-named child
+        # that shares the other side's recorded parent (the pcf loop has
+        # already minted it for this sheet's child list), so the sibling
+        # edge lands where the record puts it. Only an existing, unique,
+        # parent-sharing split identity qualifies -- no guessing, and no
+        # recursive split.
+        for _side in ("a", "b"):
+            if sibling_a.id == sibling_b.id:
+                break
+            if "parent-child" not in graph.relation_types_between(sibling_a.id, sibling_b.id):
+                break
+            if _side == "a":
+                suffix = graph.resolve_sibling_identity_suffix_for_parent_collision(
+                    a_given, a_surname, variant_table, sibling_b.id, sibling_a.id,
+                )
+                if suffix is not None:
+                    sibling_a = graph.get_or_create_person(
+                        a_given, a_surname, variant_table, depth + 1, identity_suffix=suffix,
+                    )
+            else:
+                suffix = graph.resolve_sibling_identity_suffix_for_parent_collision(
+                    b_given, b_surname, variant_table, sibling_a.id, sibling_b.id,
+                )
+                if suffix is not None:
+                    sibling_b = graph.get_or_create_person(
+                        b_given, b_surname, variant_table, depth + 1, identity_suffix=suffix,
+                    )
         graph.merge_person_attrs(
             sibling_a.id,
             birth_year=sf.sibling_a_birth_year, birth_place=sf.sibling_a_birth_place,
@@ -841,6 +1306,12 @@ def process_search_hit(
                 f: FactSource(sf.document_url, sf.evidence_snippet, note=sf.evidence_note)
                 for f in ("birth_year", "birth_place") if getattr(sf, f"sibling_b_{f}")
             } or None,
+        )
+        _withhold_impossible_parent_child_edges(graph, sibling_a, sf.document_url, logger, depth)
+        _withhold_impossible_parent_child_edges(graph, sibling_b, sf.document_url, logger, depth)
+        parent_child_collision = (
+            sibling_a.id != sibling_b.id
+            and "parent-child" in graph.relation_types_between(sibling_a.id, sibling_b.id)
         )
         if sibling_a.id == sibling_b.id:
             # A person cannot be their own sibling: both sides of this
@@ -858,6 +1329,26 @@ def process_search_hit(
         parents_a = set(pcg.predecessors(sibling_a.id)) if pcg.has_node(sibling_a.id) else set()
         parents_b = set(pcg.predecessors(sibling_b.id)) if pcg.has_node(sibling_b.id) else set()
         if not (parents_a & parents_b):
+            if parent_child_collision:
+                # M042/S04: the contradictory pair is never silently
+                # dropped -- the parent-child reading stands, the sibling
+                # claim is withheld with an explicit note on both people.
+                note = (
+                    f"Sibling edge to {{}} withheld: the two are already recorded as "
+                    f"parent-child and share no recorded parent (pattern "
+                    f"family_sheet_sibling_fact, source {sf.document_url})"
+                )
+                graph.merge_person_attrs(
+                    sibling_a.id, notes=[note.format(sibling_b.display_name())],
+                )
+                graph.merge_person_attrs(
+                    sibling_b.id, notes=[note.format(sibling_a.display_name())],
+                )
+                logger.info(
+                    "[depth %d] Not linking %s as sibling to %s: already recorded as "
+                    "parent-child and no shared parent supports the sibling reading.",
+                    depth, sibling_b.display_name(), sibling_a.display_name(),
+                )
             continue
 
         violation = sanity.check_siblings(sibling_a, sibling_b)
@@ -1401,9 +1892,10 @@ def run_crawl(
         state.max_tree_search_depth = config.max_tree_search_depth
         state.max_generations = config.max_generations
     logger.info(
-        "Starting crawl from %s (tree search depth %d, %d generations up, request budget %d)",
+        "Starting crawl from %s (tree search depth %d, %d generations up, "
+        "%d extra parent-cell hop(s), request budget %d)",
         root_person.display_name(), config.max_tree_search_depth, config.max_generations,
-        config.max_requests,
+        config.search_discovered_parents, config.max_requests,
     )
 
     budget_exhausted = False

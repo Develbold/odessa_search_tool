@@ -650,6 +650,23 @@ class PersonGraph:
             if v_given == given_key and v_surname == surname_key and suffix is not None
         ]
 
+    def _is_split_identity(self, person_id: str) -> bool:
+        """Is this Person an indexed split-off identity (its key carries a
+        canonical suffix), rather than the default identity for its name?
+
+        Used by merge_person_attrs' C1 guard (M042/S05): a person kept
+        distinct because a record's own birth data contradicted the default
+        must keep the place that split established, never have it replaced by
+        a later document's conflicting value. The scan is acceptable here
+        because it only runs on a place-field conflict (the rare path, never
+        the ordinary merge). Deliberately does not count the
+        split_fused_spouses/post-crawl clusters, which are not indexed under a
+        suffix (they have no canonical identity key)."""
+        return any(
+            pid == person_id and suffix is not None
+            for (_given, _surname, suffix), pid in self._identity_index.items()
+        )
+
     def _log_identity_rejoined(self, agreed: tuple[str, Person]) -> str:
         """Emit the [identity-rejoined] INFO line and return the agreed
         variant's canonical suffix (already the index's stored form), so
@@ -665,6 +682,7 @@ class PersonGraph:
     def resolve_child_identity_suffix_for_parent_conflict(
         self, given: str, surname: str, variant_table: VariantTable,
         parent_id: str, birth_year: str | None, birth_place: str | None,
+        parent_pair_ids: tuple[str, ...] | None = None,
     ) -> str | None:
         """A child-specific companion to resolve_identity_suffix, catching
         a case that check alone misses: two different children sharing a
@@ -703,7 +721,27 @@ class PersonGraph:
         that check -- this just applies it at identity-resolution time
         instead of after the wrong merge already happened and
         relationships built from this document were left with nothing to
-        attach to)."""
+        attach to).
+
+        M042/S04 adds the record's own parent PAIR as a second, equally
+        non-heuristic signal (``parent_pair_ids``: the distinct parent ids
+        the fact's own sheet/row states for this child). When that pair is
+        provably different from the parents already recorded on the default
+        identity (every id is a resolved, distinct Person), the fact is a
+        different family's statement about this name -- the pair itself is
+        the evidence, exactly as a register's Father/Mother columns already
+        split same-named rows (registers._parent_pair_suffix). A pair that
+        is merely incomplete (one resolvable parent) is never a pair and
+        keeps the old rejection (absence of evidence). When both signals
+        are absent the method returns None, so the caller keeps today's
+        would_exceed_max_parents rejection unchanged (no guessing).
+
+        The split is bounded to one identity per (name, parent pair): an
+        already-minted split-off identity whose recorded parent set equals
+        the fact's pair is preferred and its suffix returned, otherwise the
+        suffix is keyed on the parents' canonical names (canonicalized by
+        get_or_create_person), so repeat mentions rejoin it and no recursive
+        split can occur."""
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
@@ -718,9 +756,153 @@ class PersonGraph:
         existing_place = normalize_place(existing.birth_place) if existing.birth_place else None
         new_place = normalize_place(birth_place) if birth_place else None
         place_differs = existing_place is not None and new_place is not None and existing_place != new_place
-        if not (year_differs or place_differs):
+
+        fact_pair = frozenset(parent_pair_ids or ())
+        pair_differs = False
+        if len(fact_pair) >= MAX_PARENTS_PER_CHILD:
+            recorded = frozenset(self._parent_child_graph.predecessors(existing_id))
+            pair_differs = fact_pair != recorded
+
+        if not (year_differs or place_differs or pair_differs):
             return None
+        if pair_differs:
+            # Bound the split to one identity per (name, parent pair): an
+            # existing split-off identity already carrying exactly this
+            # pair is the same child mentioned again, not a new one.
+            for suffix, person in self._split_off_variants(key.given, key.surname):
+                recorded_pair = frozenset(self._parent_child_graph.predecessors(person.id))
+                if recorded_pair == fact_pair:
+                    return suffix
+            # Key the suffix on the parents' canonical NAMES (the registers'
+            # "register-parents ..." vocabulary), not their numeric ids:
+            # _canonical_identity_suffix reads a 3-4 digit run as a birth
+            # year, so "parents-P100-P101" would canonicalize to "100" and
+            # collide with another pair once ids reach three digits.
+            pair_names = sorted(
+                normalize_name(
+                    f"{self._people[pid].primary_given} {self._people[pid].primary_surname}"
+                )
+                for pid in fact_pair
+            )
+            return "parents-" + "-".join(pair_names)
         return birth_year or birth_place or f"distinct-from-{existing_id}"
+
+    def resolve_parent_identity_suffix_for_co_parent(
+        self, given: str, surname: str, variant_table: VariantTable,
+        co_parent_id: str,
+    ) -> str | None:
+        """The parent-side companion to the child split (M042/S04, D1).
+
+        A family sheet can name a parent with nothing but a bare name
+        while the record's own other parent row is fully resolved. When
+        the bare name's default identity is chronologically impossible as
+        the child's parent (e.g. it died before the child was born) and
+        exactly one OTHER same-named identity is already recorded as the
+        co-parent's spouse, that other identity is the one the record's
+        own parent PAIR names -- return its suffix so the caller can
+        re-attempt the edge on it instead of rejecting the right parent
+        for the wrong node's data.
+
+        Deliberately conservative (INV-02): only a split-off identity
+        already linked to the co-parent is a candidate; zero candidates
+        (nothing proves another person), two or more (ambiguous), or the
+        default itself already being the co-parent's spouse all return
+        None, which leaves today's rejection untouched. No name
+        heuristics, no edit distance -- the record's stated couple is the
+        whole signal."""
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
+        key = person_identity_key(given, surname, variant_table)
+        default_id = self._identity_index.get((key.given, key.surname, None))
+        if default_id is None or default_id == co_parent_id:
+            return None
+        co_spouses = set(self.spouses_of(co_parent_id))
+        if default_id in co_spouses:
+            return None  # the default already is the record's pair
+        candidates = [
+            (suffix, person)
+            for suffix, person in self._split_off_variants(key.given, key.surname)
+            if person.id in co_spouses and person.id != co_parent_id
+        ]
+        if len(candidates) != 1:
+            return None
+        return candidates[0][0]
+
+    def resolve_sibling_identity_suffix_for_parent_collision(
+        self, given: str, surname: str, variant_table: VariantTable,
+        other_id: str, current_id: str,
+    ) -> str | None:
+        """Resolve a sibling-side same-name collision (M042/S04, D2).
+
+        The caller has a stated SIBLING fact between ``other_id`` and a
+        person the sibling side resolved to (``current_id``), but the two
+        are already recorded as parent-child -- the bare sibling name
+        collapsed onto the parent instead of onto this family's child.
+        The record itself states the sibling pair, and the pcf loop has
+        already minted (or can find) the distinct same-named child; this
+        method returns that child's suffix.
+
+        A candidate must be a same-named identity other than
+        ``current_id``/``other_id`` that shares at least one recorded
+        parent with ``other_id`` -- the parent-pair data, not a guess,
+        supports it being the stated sibling. Exactly one candidate
+        returns its suffix; zero or several return None, leaving the
+        caller's existing rejection path untouched (INV-02/INV-03)."""
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
+        key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            return None
+        pcg = self._parent_child_graph
+        other_parents = set(pcg.predecessors(other_id)) if pcg.has_node(other_id) else set()
+        if not other_parents:
+            return None
+        candidates: list[tuple[str, Person]] = []
+        for suffix, person in self._split_off_variants(key.given, key.surname):
+            if person.id in (current_id, other_id):
+                continue
+            person_parents = set(pcg.predecessors(person.id)) if pcg.has_node(person.id) else set()
+            if not (person_parents & other_parents):
+                continue
+            candidates.append((suffix, person))
+        if len(candidates) != 1:
+            return None
+        return candidates[0][0]
+
+    def withhold_relationship(
+        self, person_a_id: str, person_b_id: str, rel_type: str, note: str,
+    ) -> int:
+        """Withhold every recorded edge of ``rel_type`` between these two
+        people, in either direction (M042/S04). INV-03 shape: the edge is
+        rejected, both Person nodes stay, and both get the explanatory
+        note -- used when birth data arrives AFTER an edge was recorded and
+        makes it impossible (a parent younger than the plausible minimum
+        at the child's birth). Returns the number of edges removed.
+
+        Only the graph's own mutation paths are touched: the parent-child
+        index edge is removed alongside the relationship edge, the
+        topology version is bumped (D085) because a pcg edge changed, and
+        the phase-2 descendant set is not rebuilt (it only ever grows as
+        the sweep discovers people; a withheld edge is still reviewable in
+        the review index). No identity index entry is touched."""
+        removed = 0
+        for a, b in ((person_a_id, person_b_id), (person_b_id, person_a_id)):
+            for key, data in list(self.g.get_edge_data(a, b, default={}).items()):
+                if data["rel"].type != rel_type:
+                    continue
+                self.g.remove_edge(a, b, key=key)
+                removed += 1
+        if removed and rel_type == "parent-child":
+            for a, b in ((person_a_id, person_b_id), (person_b_id, person_a_id)):
+                if self._parent_child_graph.has_edge(a, b):
+                    self._parent_child_graph.remove_edge(a, b)
+        if removed:
+            self._topology_version += 1
+            for person_id in (person_a_id, person_b_id):
+                person = self._people.get(person_id)
+                if person is not None and note not in person.notes:
+                    person.notes.append(note)
+        return removed
 
     def resolve_degenerate_same_name_child_suffix(
         self, parent_id: str, given: str, surname: str, variant_table: VariantTable,
@@ -1049,6 +1231,31 @@ class PersonGraph:
                 # silently discard, no note, no tally change.
                 continue
             # A second, different value for a field that's already set.
+            # M042/S05 (C1): a split identity keeps its own birth place.
+            # The split itself was established by the record's own birth
+            # data, so the place that split states is the identity's anchor;
+            # a later document's conflicting place must not replace it (and
+            # the value that loses stays visible as an evidence note). An
+            # UNSPLIT same-named node keeps the ordinary honest-conflict note
+            # below -- the guard narrows the split case only.
+            if (
+                field_name in _PLACE_FIELDS
+                and self._is_split_identity(person_id)
+                and _describe_conflict(field_name, existing, value) is not None
+            ):
+                label = _CONFLICT_FIELD_LABELS[field_name]
+                source = (
+                    new_source.document_url if new_source is not None
+                    else "another document"
+                )
+                split_note = (
+                    f"Split identity keeps its own {label} {existing!r}; ignored "
+                    f"conflicting {label} {value!r} from {source} -- this identity "
+                    "was split on birth data."
+                )
+                if split_note not in person.notes:
+                    person.notes.append(split_note)
+                continue
             # Far-year differences are flagged as a possible merged identity
             # (INV-02/INV-03) but never split here -- that is
             # resolve_identity_suffix's job.  Day/month disagreements and
@@ -1341,6 +1548,43 @@ class PersonGraph:
             types.add(data["rel"].type)
         return types
 
+    def resolve_relation_type_conflict(
+        self, person_a_id: str, person_b_id: str, proposed_type: str,
+    ) -> tuple[str, str] | None:
+        """Dispose of a proposed relationship type that contradicts one
+        already recorded between the same two people (M042/S04, D2), using
+        the parent-PAIR data as the tie-breaker instead of first-wins.
+
+        Returns ``(winner_type, note)`` when the conflict is specifically a
+        parent-child-vs-sibling contradiction, else None (the caller keeps
+        today's check_structural_integrity rejection for every other
+        conflict). A shared recorded parent set is positive evidence for
+        the sibling reading; the two people cannot then also be parent and
+        child -- so the sibling edge stands and the parent-child proposal
+        is withheld. Without a shared parent set, the explicit parent-cell
+        evidence behind the parent-child proposal wins and the name-derived
+        sibling edge is withheld. Either way the losing side carries the
+        returned note on both endpoints -- nothing is dropped silently."""
+        existing = self.relation_types_between(person_a_id, person_b_id) - {proposed_type}
+        if not existing:
+            return None
+        if proposed_type == "parent-child" and "sibling" in existing:
+            pcg = self._parent_child_graph
+            parents_a = set(pcg.predecessors(person_a_id)) if pcg.has_node(person_a_id) else set()
+            parents_b = set(pcg.predecessors(person_b_id)) if pcg.has_node(person_b_id) else set()
+            if parents_a & parents_b:
+                return (
+                    "sibling",
+                    "these two share a recorded parent, so the stated sibling edge stands -- "
+                    "this parent-child claim is withheld as contradictory",
+                )
+            return (
+                "parent-child",
+                "the stated parent-child record wins over a name-derived sibling edge that "
+                "shares no recorded parent -- the sibling edge is withheld as contradictory",
+            )
+        return None
+
     def would_exceed_max_parents(self, child_id: str, parent_id: str) -> bool:
         """Would linking parent_id as a parent of child_id give child_id
         more than MAX_PARENTS_PER_CHILD *distinct* recorded parents?
@@ -1593,6 +1837,86 @@ class PersonGraph:
                 child_ids.add(rel.person_b)
         return sorted(child_ids, key=lambda pid: int(pid[1:]))
 
+    def _childbearing_window(self, person_id: str, spouse_id: str) -> tuple[int, int] | None:
+        """The (first, last) recorded birth year of the children this person
+        shares with ``spouse_id``, or None when no such child states a year.
+
+        "Shares" means both people are recorded parents of the child -- the
+        parent-pair data the record itself states, never a name guess. A
+        missing/unparseable birth year contributes nothing (absence of
+        evidence is not evidence of absence), so a childbearing window exists
+        only when the record actually dates the children of this union."""
+        years: list[int] = []
+        for child_id in self.children_of(person_id):
+            if not self._parent_child_graph.has_node(child_id):
+                continue
+            parents = set(self._parent_child_graph.predecessors(child_id))
+            if spouse_id not in parents:
+                continue
+            year = _extract_year(self._people[child_id].birth_year)
+            if year is not None:
+                years.append(year)
+        if not years:
+            return None
+        return (min(years), max(years))
+
+    def concurrent_spouse_conflict(
+        self, person_id: str, candidate_spouse_id: str,
+    ) -> str | None:
+        """The existing spouse whose recorded childbearing window overlaps
+        the window shared with ``candidate_spouse_id``, or None.
+
+        Two wives whose dated children interleave cannot be two marriages of
+        one man (M042/S05's spouse-consistency rule): the record's own
+        childbearing years are the evidence that two same-named men were
+        fused. A spouse with no dated children has no window and conflicts
+        with nothing -- the ordinary remarriage case must not be split. Read
+        only; the caller decides between splitting and withholding."""
+        candidate_window = self._childbearing_window(person_id, candidate_spouse_id)
+        if candidate_window is None:
+            return None
+        for spouse_id in self.spouses_of(person_id):
+            if spouse_id == candidate_spouse_id:
+                continue
+            window = self._childbearing_window(person_id, spouse_id)
+            if window is not None and _windows_overlap(window, candidate_window):
+                return spouse_id
+        return None
+
+    def split_concurrent_spouse_cluster(
+        self, person_id: str, spouse_id: str,
+    ) -> str:
+        """Split the family built around ``spouse_id`` off ``person_id`` onto
+        a fresh same-named identity and return it (M042/S05).
+
+        Used only after ``concurrent_spouse_conflict`` proved the two
+        spouses' childbearing windows overlap: the record's own children are
+        the evidence that these are two same-named people, so the second
+        union gets its own identity. The spouse edge, the shared children and
+        the recorded marriage move with the cluster; the split identity does
+        NOT inherit the original's vital data (inherit_vitals=False) -- the
+        second record stated none of its own, and copying the first person's
+        dates onto it would fabricate facts. INV-03 shape: the original node
+        keeps the first family and is never dropped.
+
+        Like ``_split_off_spouse_cluster`` in the fused-spouse pass, the new
+        identity is deliberately NOT added to ``_identity_index``: there is
+        no canonical birth-data suffix to index under. A later mention of the
+        same bare name therefore resolves to the default identity again; the
+        next family that document states gets its own split through the same
+        concurrent-window rule, but a repeat mention of an ALREADY-split
+        second family cannot rejoin it. That residual is the same shape the
+        fused-spouse pass already records and is left to the human merge
+        (INV-02's conservative duplicate)."""
+        return self._split_off_spouse_cluster(
+            person_id, [spouse_id], inherit_vitals=False,
+            split_reason=(
+                "Identity kept distinct from another same-named person: split off because this "
+                "person's recorded marriages have overlapping childbearing windows (two wives "
+                "with dated, interleaving children) -- verify this split is correct."
+            ),
+        )
+
     def split_fused_spouses(self) -> int:
         """Split every person linked to spouses with conflicting birth
         years into one identity per conflict-free spouse cluster.
@@ -1641,7 +1965,10 @@ class PersonGraph:
                 splits += 1
         return splits
 
-    def _split_off_spouse_cluster(self, person_id: str, spouse_cluster: list[str]) -> str:
+    def _split_off_spouse_cluster(
+        self, person_id: str, spouse_cluster: list[str], *,
+        inherit_vitals: bool = True, split_reason: str | None = None,
+    ) -> str:
         """Split one conflict-free spouse cluster off ``person_id`` onto a
         fresh identity, and return the new person's id.
 
@@ -1677,19 +2004,22 @@ class PersonGraph:
             given_names=set(original.given_names),
             surnames=set(original.surnames),
             sex=original.sex,
-            birth_year=original.birth_year,
-            birth_place=original.birth_place,
-            death_year=original.death_year,
-            death_place=original.death_place,
+            birth_year=original.birth_year if inherit_vitals else None,
+            birth_place=original.birth_place if inherit_vitals else None,
+            death_year=original.death_year if inherit_vitals else None,
+            death_place=original.death_place if inherit_vitals else None,
             notes=list(original.notes),
             sources=list(original.sources),
             depth_discovered=original.depth_discovered,
-            fact_provenance=dict(original.fact_provenance),
+            fact_provenance=dict(original.fact_provenance) if inherit_vitals else {},
         )
         new_person.notes.append(
-            "Identity kept distinct from another same-named person: split off because this "
-            "person is linked to spouses with conflicting birth data -- verify this split "
-            "is correct."
+            split_reason
+            or (
+                "Identity kept distinct from another same-named person: split off because this "
+                "person is linked to spouses with conflicting birth data -- verify this split "
+                "is correct."
+            )
         )
         self._people[new_id] = new_person
         self.g.add_node(new_id)
@@ -1807,6 +2137,13 @@ def _spouse_years_conflict(a: str | None, b: str | None) -> bool:
     if year_a is None or year_b is None:
         return False
     return abs(year_a - year_b) > CONFLICTING_YEAR_GAP_THRESHOLD
+
+
+def _windows_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """Do two inclusive year windows intersect? Used by the
+    spouse-childbearing consistency rule (M042/S05): interleaving dated
+    children mean the two unions cannot be one person's two marriages."""
+    return a[0] <= b[1] and b[0] <= a[1]
 
 
 def _cluster_spouses_by_birth(graph: "PersonGraph", spouse_ids: list[str]) -> list[list[str]]:

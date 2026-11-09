@@ -406,10 +406,18 @@ def test_birth_kind_register_emission_is_byte_identical_golden():
             "Sterbweiderich Steinmark", "Magdalene Steinmark", _GOLDEN_URL, _MAGDALENE_RAW_ROW,
             child_birth_year="18 Jan 1908", child_birth_place="Neu Arcis",
             evidence_note="(father's surname inferred from the family surname)",
+            # M042/S04: the row's opposite column names this child's other
+            # parent -- the record's own parent pair.
+            co_parent_name="Christiana Quellenfeld",
+            # R089 (M042/S06): a register Father/Mother column is a
+            # parent-cell discovery.
+            parent_cell_only=True,
         ),
         ParentChildFact(
             "Christiana Quellenfeld", "Magdalene Steinmark", _GOLDEN_URL, _MAGDALENE_RAW_ROW,
             child_birth_year="18 Jan 1908", child_birth_place="Neu Arcis",
+            co_parent_name="Sterbweiderich Steinmark",
+            parent_cell_only=True,
         ),
     ]
 

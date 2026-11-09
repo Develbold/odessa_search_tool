@@ -1,7 +1,11 @@
-"""Review explorer (slice 03-02 T01, S03 T02, S02 T01+T02): a stdlib-only
-localhost server that turns an existing review export (S01's
-``<base>_review.json`` plus its documents store and optional graphs store)
-into an addressable read/write surface for a reviewer's browser.
+"""Review explorer (slice 03-02 T01, S03 T02, S02 T01+T02): a
+stdlib-only-at-import-time localhost server that turns an existing review
+export (S01's ``<base>_review.json`` plus its documents store and optional
+legacy graphs store) into an addressable read/write surface for a
+reviewer's browser.  Family SVGs are rendered on demand by a lazily
+imported renderer, so the heavy networkx/matplotlib dependency is paid
+only when a person's graph is actually requested -- and never at server
+startup.
 
 The contract is structural, not a matter of defaults:
 
@@ -25,12 +29,14 @@ Stores:
 
 - Documents store: a sibling directory named by the ``documents_dir`` key
   in the index (required; every schema_version 1 export has this key).
-- Graphs store (S02, optional): a sibling directory named by the
-  ``graphs_dir`` key in the index.  Pre-M007 exports that were written
-  without the graphs step carry NO ``graphs_dir`` key; they load fine and
-  serve honestly, with every person's ``graph`` payload carrying
-  ``{"file": null, "reason": "no-graphs-store"}``.  The explorer never
-  requires the graphs step to have run.
+- Graphs store (legacy, optional): a sibling directory named by the
+  ``graphs_dir`` key in an older index.  A file that exists there is
+  served byte-identically, so a pre-existing store and the pre-M008
+  ``P<n>.png`` stores keep working.  Current exports write no store:
+  the person payload names ``P<n>.svg`` and the route renders that
+  family on demand from the review index (``review_graph_render``,
+  imported lazily so this module stays stdlib-only at import time).
+  Nothing is written to the export directory by a render.
 
 Endpoints:
 
@@ -101,14 +107,14 @@ Endpoints:
                                 only when the name matches the graphs-store
                                 filename pattern (``P<digits>.svg``, the M008
                                 clickable-SVG contract, or ``P<digits>.png``,
-                                the pre-M008 stores) and resolves inside the
-                                export's graphs dir; the Content-Type follows
-                                the extension (``image/svg+xml`` / ``image/png``
-                                -- the old stores keep serving byte-identically
-                                through the same route); absent files and
-                                stores 404 with an honest reason drawn from
-                                the index vocabulary (no-family-edges /
-                                render-failed / no graphs store)
+                                the pre-M008 stores).  An existing file in a
+                                legacy ``graphs_dir`` is served byte-for-byte;
+                                a missing ``.svg`` is rendered on demand from
+                                the review index and never written to disk.
+                                The Content-Type follows the extension
+                                (``image/svg+xml`` / ``image/png``).  Absent
+                                people 404 with the honest no-family-edges /
+                                not-in-index vocabulary.
 - ``GET /api/relationships``    the Relationships tab corpus: every
                                 relationship edge (parent-child, spouse,
                                 sibling) and every recorded marriage couple
@@ -194,6 +200,8 @@ import hashlib
 import json
 import re
 import sys
+import threading
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -319,6 +327,21 @@ class ReviewSession:
             for person in self.people
             if isinstance(person.get("graph"), dict)
         }
+        # Every person named by at least one relationship.  This is the
+        # exporter's endpoint set, and the set of people whose family graph
+        # is renderable on demand (everyone else honestly has no family
+        # edges).  Computed once, read-only after construction.
+        self.family_endpoint_ids: frozenset[str] = frozenset(
+            endpoint
+            for rel in self.relationships
+            for endpoint in (rel["person_a"], rel["person_b"])
+        )
+        # Lazily rendered SVGs, bounded so a long review session cannot
+        # grow without limit.  The index is immutable for the session's
+        # lifetime, so a cached sheet cannot go stale; the lock also keeps
+        # matplotlib's process-global state safe under ThreadingHTTPServer.
+        self._graph_bytes_cache: "OrderedDict[str, bytes]" = OrderedDict()
+        self._graph_render_lock = threading.Lock()
         self._adjacency = self._build_adjacency()
         self.valid_fact_ids: frozenset[str] = self._collect_fact_ids()
         self.verdicts: review_verdicts.VerdictStore | None = None
@@ -557,22 +580,33 @@ class ReviewSession:
     def person_graph(self, person_id: str) -> dict:
         """Normalized ``{file, reason}`` graph entry for one person.
 
-        - No graphs store (pre-M007 export or step skipped):
-          ``{"file": None, "reason": "no-graphs-store"}``.
-        - Graphs store present, index entry has a dict ``graph`` with
-          ``file``/``reason``: pass it through unchanged (S01 vocabulary).
-        - Graphs store present but the person entry carries no ``graph``
-          key (or a non-dict): ``{"file": None, "reason": "not-in-index"}``.
+        - A legacy index entry naming a real static file is passed through
+          unchanged (old SVG stores and the pre-M008 PNG stores keep
+          serving byte-identically).
+        - Otherwise a person with at least one relationship names
+          ``P<n>.svg``; the route renders that family on demand.
+        - A person with no relationships, or no person entry, carries an
+          honest null with the exporter's reason vocabulary.
 
         Never raises: a malformed index entry rejects the graph, never
         the person (INV-03 shape).
         """
-        if self.graphs_dir is None:
-            return {"file": None, "reason": "no-graphs-store"}
-        raw = self.people_by_id.get(person_id, {}).get("graph")
-        if isinstance(raw, dict) and "file" in raw and "reason" in raw:
-            return {"file": raw["file"], "reason": raw["reason"]}
-        return {"file": None, "reason": "not-in-index"}
+        person = self.people_by_id.get(person_id)
+        if person is None:
+            return {"file": None, "reason": "not-in-index"}
+        raw = person.get("graph")
+        if isinstance(raw, dict) and raw.get("reason") is None:
+            file_name = raw.get("file")
+            if isinstance(file_name, str) and _GRAPH_NAME_RE.fullmatch(file_name):
+                # A legacy store's file is authoritative only while it is
+                # still on disk; a deleted file falls through to the
+                # on-demand renderer instead of serving a broken image.
+                if self.graphs_dir is not None and (self.graphs_dir / file_name).is_file():
+                    return {"file": file_name, "reason": None}
+        if person_id in self.family_endpoint_ids:
+            return {"file": f"{person_id}.svg", "reason": None}
+        reason = raw.get("reason") if isinstance(raw, dict) else None
+        return {"file": None, "reason": reason or "no-family-edges"}
 
     def person_payload(self, person_id: str) -> dict:
         """The index's own person entry, plus family adjacency, marriages,
@@ -848,44 +882,77 @@ class ReviewSession:
         except OSError as exc:
             return 500, f"cannot read the document file {name}: {exc}", b""
 
+    def _dynamic_graph_bytes(self, person_id: str) -> bytes:
+        """Render (or reuse a cached) family SVG for one person.
+
+        The cache is bounded and guarded by a lock: matplotlib uses
+        process-global state and the server is threaded. Raises whatever
+        the renderer raises; ``graph_read`` maps that to an honest HTTP
+        response.  Nothing here writes to the export directory."""
+        with self._graph_render_lock:
+            cached = self._graph_bytes_cache.get(person_id)
+            if cached is not None:
+                self._graph_bytes_cache.move_to_end(person_id)
+                return cached
+            from .review_graph_render import render_person_svg_bytes
+
+            body = render_person_svg_bytes(self.index, person_id)
+            self._graph_bytes_cache[person_id] = body
+            if len(self._graph_bytes_cache) > 128:
+                self._graph_bytes_cache.popitem(last=False)
+            return body
+
     def graph_read(self, name: str) -> tuple[int, str | None, bytes]:
         """(status, error_message, body) for GET /api/graphs/<name>.
 
-        The name must be a graphs-store filename (P<digits>.svg, the M008
-        clickable-SVG contract, or P<digits>.png, the pre-M008 stores the
-        same route keeps serving) and must resolve inside the export's
-        graphs dir; anything else is a 404. When a file is absent but the
-        index records an honest reason for that person
-        (no-family-edges/render-failed), the 404 reports it.
+        An existing file in a legacy graphs store is served byte-for-byte
+        (the old SVG stores and the pre-M008 PNG stores keep working).
+        A missing ``.svg`` is rendered on demand from the review index:
+        the person must exist and have at least one relationship.  Anything
+        else is a 404 with the index's honest reason vocabulary.
         """
-        if self.graphs_dir is None:
-            return 404, (
-                "this export has no per-person graphs store (its index names no "
-                "graphs_dir -- re-run the export to render them)"
-            ), b""
         if not _GRAPH_NAME_RE.fullmatch(name):
             return 404, (
                 f"no graph file named {_echo(name)!r} -- graph filenames are "
                 "'P' plus the person number plus '.svg' or '.png'"
             ), b""
-        path = self.graphs_dir / name
-        if path.resolve().parent != self.graphs_dir.resolve():
-            return 404, (
-                f"refusing to serve {_echo(name)!r}: outside this export's graphs dir"
-            ), b""
-        try:
-            return 200, None, path.read_bytes()
-        except FileNotFoundError:
-            # Both extensions are 4 characters (".svg"/".png"), so the
-            # person-id suffix parse is extension-blind: "P1.png" and
-            # "P1.svg" both strip to "P1".
-            person_id = name[:-4]
-            reason = self.graph_reason_by_id.get(person_id)
-            if reason is not None:
+
+        # A legacy store wins: the bytes on disk are the reviewed artifact.
+        if self.graphs_dir is not None:
+            path = self.graphs_dir / name
+            if path.resolve().parent != self.graphs_dir.resolve():
+                return 404, (
+                    f"refusing to serve {_echo(name)!r}: outside this export's graphs dir"
+                ), b""
+            try:
+                return 200, None, path.read_bytes()
+            except FileNotFoundError:
+                pass  # fall through to the on-demand path / honest 404
+            except OSError as exc:
+                return 500, f"cannot read the graph file {name}: {exc}", b""
+
+        # Both extensions are 4 characters (".svg"/.png"), so this parse is
+        # extension-blind: "P1.png" and "P1.svg" both strip to "P1".
+        person_id = name[:-4]
+        if name.endswith(".svg"):
+            if person_id not in self.people_by_id:
+                return 404, f"no graph file named {name} in this export", b""
+            if person_id not in self.family_endpoint_ids:
+                # A person with no relationship edge has no family sheet --
+                # the same honest absence an export-time render recorded.
+                reason = self.graph_reason_by_id.get(person_id) or "no-family-edges"
                 return 404, reason, b""
-            return 404, f"no graph file named {name} in this export", b""
-        except OSError as exc:
-            return 500, f"cannot read the graph file {name}: {exc}", b""
+            try:
+                return 200, None, self._dynamic_graph_bytes(person_id)
+            except Exception as exc:  # noqa: BLE001 -- honest 500, never a traceback
+                return 500, f"cannot render the graph for {person_id}: {exc}", b""
+
+        # A .png request only ever names a legacy store file, and it was
+        # absent above.  Report the index's recorded reason when there is one.
+        reason = self.graph_reason_by_id.get(person_id)
+        if reason is not None:
+            return 404, reason, b""
+        return 404, f"no graph file named {name} in this export", b""
 
     def _reviewed_by_key(self) -> dict[str, dict]:
         """Map each prior-cycle stable key to its newest prior record.

@@ -1013,6 +1013,27 @@ class ParentChildFact:
     parent_context_birth_place: str | None = None
     child_context_birth_year: str | None = None
     child_context_birth_place: str | None = None
+    # M042/S04 parent pair: the OTHER parent the same record states for
+    # this child (the husband row for a wife's fact, the wife row for a
+    # husband's fact, the other grandparent for a grandparent's fact, the
+    # other register column for a register fact). Carried per fact so the
+    # crawl can treat the record's own parent PAIR as an identity signal
+    # without re-deriving block geometry -- None when the record names
+    # only one parent, which is never a pair (absence of evidence).
+    co_parent_name: str | None = None
+    co_parent_birth_year: str | None = None
+    co_parent_birth_place: str | None = None
+    co_parent_context_birth_year: str | None = None
+    co_parent_context_birth_place: str | None = None
+    # R089 (M042/S06): the parent side of this fact is named ONLY by a
+    # parent cell -- a family-sheet ``father:``/``mother:`` grandparent row
+    # or a register Father/Mother column -- never by a ``husband:``/
+    # ``wife:``/``children:`` row. Such a person may be discoverable only
+    # through this row, so the crawl grants them its bounded parent-cell
+    # hop allowance. False for an ordinary family-sheet child fact, whose
+    # parents are the sheet's own husband:/wife: rows (already reachable
+    # through the sheet's relatives).
+    parent_cell_only: bool = False
 
 
 @dataclass
@@ -1315,6 +1336,22 @@ def _family_sheet_candidates(
                             parent_ctx_year, parent_ctx_place = _record_context_for_mention(
                                 context_blocks, block_index, _context_key(parent_row.given, parent_row.surname),
                             )
+                        # M042/S04: the record's own parent PAIR -- the other
+                        # parent row in this child's _child_parents tuple.
+                        co_parent_row = next(
+                            (p for p in _child_parents if p is not parent_row), None,
+                        )
+                        co_parent_name = co_parent_row.full_name() if co_parent_row else None
+                        co_ctx_year, co_ctx_place = (None, None)
+                        if (
+                            co_parent_row is not None
+                            and co_parent_row.birth_year is None
+                            and co_parent_row.birth_place is None
+                        ):
+                            co_ctx_year, co_ctx_place = _record_context_for_mention(
+                                context_blocks, block_index,
+                                _context_key(co_parent_row.given, co_parent_row.surname),
+                            )
                         result.parent_child_facts.append(
                             ParentChildFact(
                                 parent_name, child_name, document_url, snippet, child_suffix,
@@ -1322,6 +1359,15 @@ def _family_sheet_candidates(
                                 child_birth_year=child.birth_year, child_birth_place=child.birth_place,
                                 parent_context_birth_year=parent_ctx_year, parent_context_birth_place=parent_ctx_place,
                                 child_context_birth_year=child_ctx_year, child_context_birth_place=child_ctx_place,
+                                co_parent_name=co_parent_name,
+                                co_parent_birth_year=(
+                                    co_parent_row.birth_year if co_parent_row is not None else None
+                                ),
+                                co_parent_birth_place=(
+                                    co_parent_row.birth_place if co_parent_row is not None else None
+                                ),
+                                co_parent_context_birth_year=co_ctx_year,
+                                co_parent_context_birth_place=co_ctx_place,
                             )
                         )
 
@@ -1370,54 +1416,58 @@ def _family_sheet_candidates(
             # couple so a multi-family sheet only links each grandparent pair to
             # the spouse whose family name was reconciled to them, not positionally
             # to the first husband/wife on the sheet.
+            def _grandparent_ctx(row) -> tuple[str | None, str | None]:
+                """The record-context birth data for a grandparent row that
+                states none of its own (same D074 rule as every other side)."""
+                if row is None or row.birth_year is not None or row.birth_place is not None:
+                    return (None, None)
+                return _record_context_for_mention(
+                    context_blocks, block_index, _context_key(row.given, row.surname),
+                )
+
+            def _append_grandparent_fact(grandparent, co_grandparent, child_row, child_name) -> None:
+                """One grandparent->child fact, carrying the record's own
+                parent PAIR (the other grandparent on this side)."""
+                grandparent_name = grandparent.full_name() if grandparent else None
+                if not grandparent_name:
+                    return
+                gp_ctx_year, gp_ctx_place = _grandparent_ctx(grandparent)
+                co_ctx_year, co_ctx_place = _grandparent_ctx(co_grandparent)
+                child_ctx_year, child_ctx_place = (None, None)
+                if child_row.birth_year is None and child_row.birth_place is None:
+                    child_ctx_year, child_ctx_place = _record_context_for_mention(
+                        context_blocks, block_index, _context_key(child_row.given, child_row.surname),
+                    )
+                result.parent_child_facts.append(
+                    ParentChildFact(
+                        grandparent_name, child_name, document_url, snippet,
+                        parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
+                        child_birth_year=child_row.birth_year, child_birth_place=child_row.birth_place,
+                        parent_context_birth_year=gp_ctx_year, parent_context_birth_place=gp_ctx_place,
+                        child_context_birth_year=child_ctx_year, child_context_birth_place=child_ctx_place,
+                        co_parent_name=(co_grandparent.full_name() if co_grandparent else None),
+                        co_parent_birth_year=(
+                            co_grandparent.birth_year if co_grandparent is not None else None
+                        ),
+                        co_parent_birth_place=(
+                            co_grandparent.birth_place if co_grandparent is not None else None
+                        ),
+                        co_parent_context_birth_year=co_ctx_year,
+                        co_parent_context_birth_place=co_ctx_place,
+                        # R089: the grandparent is named only by a
+                        # father:/mother: row -- the parent-cell class.
+                        parent_cell_only=True,
+                    )
+                )
+
             _sc_husband_name = _sc_husband.full_name() if _sc_husband else None
             if _sc_husband_name:
-                for grandparent in (_sc_hf, _sc_hm):
-                    grandparent_name = grandparent.full_name() if grandparent else None
-                    if grandparent_name:
-                        husband_ctx_year, husband_ctx_place = (None, None)
-                        if _sc_husband.birth_year is None and _sc_husband.birth_place is None:
-                            husband_ctx_year, husband_ctx_place = _record_context_for_mention(
-                                context_blocks, block_index, _context_key(_sc_husband.given, _sc_husband.surname),
-                            )
-                        gp_ctx_year, gp_ctx_place = (None, None)
-                        if grandparent.birth_year is None and grandparent.birth_place is None:
-                            gp_ctx_year, gp_ctx_place = _record_context_for_mention(
-                                context_blocks, block_index, _context_key(grandparent.given, grandparent.surname),
-                            )
-                        result.parent_child_facts.append(
-                            ParentChildFact(
-                                grandparent_name, _sc_husband_name, document_url, snippet,
-                                parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
-                                child_birth_year=_sc_husband.birth_year, child_birth_place=_sc_husband.birth_place,
-                                parent_context_birth_year=gp_ctx_year, parent_context_birth_place=gp_ctx_place,
-                                child_context_birth_year=husband_ctx_year, child_context_birth_place=husband_ctx_place,
-                            )
-                        )
+                for grandparent, co_grandparent in ((_sc_hf, _sc_hm), (_sc_hm, _sc_hf)):
+                    _append_grandparent_fact(grandparent, co_grandparent, _sc_husband, _sc_husband_name)
             _sc_wife_name = _sc_wife.full_name() if _sc_wife else None
             if _sc_wife_name:
-                for grandparent in (_sc_wf, _sc_wm):
-                    grandparent_name = grandparent.full_name() if grandparent else None
-                    if grandparent_name:
-                        wife_ctx_year, wife_ctx_place = (None, None)
-                        if _sc_wife.birth_year is None and _sc_wife.birth_place is None:
-                            wife_ctx_year, wife_ctx_place = _record_context_for_mention(
-                                context_blocks, block_index, _context_key(_sc_wife.given, _sc_wife.surname),
-                            )
-                        gp_ctx_year, gp_ctx_place = (None, None)
-                        if grandparent.birth_year is None and grandparent.birth_place is None:
-                            gp_ctx_year, gp_ctx_place = _record_context_for_mention(
-                                context_blocks, block_index, _context_key(grandparent.given, grandparent.surname),
-                            )
-                        result.parent_child_facts.append(
-                            ParentChildFact(
-                                grandparent_name, _sc_wife_name, document_url, snippet,
-                                parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
-                                child_birth_year=_sc_wife.birth_year, child_birth_place=_sc_wife.birth_place,
-                                parent_context_birth_year=gp_ctx_year, parent_context_birth_place=gp_ctx_place,
-                                child_context_birth_year=wife_ctx_year, child_context_birth_place=wife_ctx_place,
-                            )
-                        )
+                for grandparent, co_grandparent in ((_sc_wf, _sc_wm), (_sc_wm, _sc_wf)):
+                    _append_grandparent_fact(grandparent, co_grandparent, _sc_wife, _sc_wife_name)
             # Log unreconcilable grandparent pairs once per sheet (INV-03: persons
             # kept, parent edges withheld — mirroring the non-name-father-cell
             # precedent in registers.py).

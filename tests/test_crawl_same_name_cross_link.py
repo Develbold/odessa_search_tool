@@ -188,9 +188,9 @@ def test_1892_subject_derives_only_its_own_co_child_as_sibling():
         ("Johann", "Weber"), ("Maria", "Mueller"),
         ("Peter", "Weber"), ("Eva", "Kessler"),
     } <= _all_names(graph)
-    # The cross-link itself is proven potent by
-    # test_no_subject_birth_data_keeps_the_legacy_conflated_siblings, where the
-    # SAME fixture links Emma to this subject once the birth data is gone.
+    # The cross-link itself is proven potent by the symmetric 1906 test just
+    # below (the SAME fixture links Emma to the 1906 subject) and at the
+    # register layer in tests/test_register_same_name_derivation.py.
 
 
 def test_1906_subject_derives_only_its_own_co_child_as_sibling():
@@ -244,20 +244,28 @@ def test_no_spouse_edge_is_derived_for_two_distinct_same_named_identities():
 
 
 # ---------------------------------------------------------------------------
-# 4. Non-vacuity: the fixture REALLY triggers the cross-link without birth
-#    data -- what the scoping above prevents is real, not hypothetical.
+# 4. Ambiguity refusal: without birth data the one name covers two parent
+#    pairs, so the derivation is withheld rather than unioned.
 # ---------------------------------------------------------------------------
 
-def test_no_subject_birth_data_keeps_the_legacy_conflated_siblings():
-    # Backward compatibility and the fixture's own proof of potency: with no
-    # threaded subject birth data (the None default every direct call site
-    # uses) the derivation keeps the documented pre-fix conflated behaviour --
-    # BOTH couples' co-children as siblings of the one subject node.
+def test_no_subject_birth_data_withholds_the_ambiguous_sibling_pairs():
+    # M042/S03 (A1): with no threaded subject birth data the register's two
+    # same-named rows still name TWO different parent pairs, so neither pair
+    # can be attributed to the subject. The pre-S03 derivation unioned them
+    # (both couples' co-children as siblings); the fix withholds the pairs
+    # rather than guessing (INV-02: a withheld edge, never a wrong one), so
+    # the cross-family edge is impossible by construction.
     graph, person = _replay(birth_year=None)
 
-    assert _partner_names(graph, person, "sibling") == {
-        ("Pauline", "Weber"), ("Emma", "Weber"),
-    }
+    assert _partner_names(graph, person, "sibling") == set()
+
+    # Non-vacuity: the document really does hold both families -- both
+    # couples' parent pairs mint nodes -- so the empty sibling set is a
+    # deliberate refusal over a two-family register, not an empty fixture.
+    assert {
+        ("Johann", "Weber"), ("Maria", "Mueller"),
+        ("Peter", "Weber"), ("Eva", "Kessler"),
+    } <= _all_names(graph)
 
 
 # ---------------------------------------------------------------------------

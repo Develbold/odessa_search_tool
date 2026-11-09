@@ -1443,6 +1443,20 @@ watchlist is the check that Siedkamp name them.
 
 ## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract; re-measured again after M009's measured label-clearance repaint; M011/S01 T05 adds the measured warm re-export skip record; M039/S02 adds the measured stress-family fan-out record)
 
+**2026-11-09 update: the CLI no longer pays this cost at all.** The review
+export's graphs step is opt-in (`export_review(..., review_graphs_dir=...)`);
+the CLI now passes `None`, so a normal run writes no `<base>_review_graphs/`
+directory. The explorer renders a person's family SVG on demand from the
+review index (`review_graph_render.py`, same deterministic matplotlib body),
+caches it in memory for the session, and writes nothing to the export. A
+review session therefore pays the per-sheet cost only for people actually
+opened. Everything below remains the measured history of the old
+export-time store and the still-supported explicit path; the `--no-review-graphs`
+toggle question is moot for the CLI, and the parallel-render draft
+(`docs/milestone-draft-parallel-svg-render.md`) is superseded by this
+on-demand design.
+
+
 **M039 update (2026-11-09, M039/S02 T01+T02): the collision model now measures
 staggered sub-rows, and the fan-out path's cost and overlap-free guarantee are
 recorded at the battery's synthetic stress scale.**  M039/S01 taught dense
@@ -3939,3 +3953,156 @@ record "Follow-ups: None"): acceptance is the offline synthetic proof
 above, matching the M036/S01+S02 closure note in section 39.  A future
 live run against the reviewed root may confirm the shape in real data,
 but nothing in this milestone depends on it.
+
+## 41. M042 measured outcome: the review-verdict identity fixes, the identity-defect census before/after, and the bounded grandparent-only discovery policy (M042/S01-S06, 2026-11-09)
+
+This is the milestone's measured record: the one place that carries the
+census baseline, what each review-verdict mechanism became, and the
+explicit default decision for the parent-cell (grandparent-only) discovery
+gap.  It closes the operator-scratchpad finding of 2026-11-08 by pointing
+at the offline reproduction recorded here; the real-corpus confirmation is
+the operator step listed at the end.
+
+### Identity-defect census: baseline and what M042 changed
+
+The measuring instrument is `scripts/report_identity_defects.py` (offline,
+read-only, name-free, deterministic; M042/S02).  Its recorded baseline is
+the Nov 2026 full operator export, carried in the script's module
+docstring:
+
+| counter | Nov 2026 baseline |
+|---|---|
+| `sibling_pairs_without_shared_parent` | 167 of 3,992 sibling pairs |
+| `name_birth_collisions` | 91 collisions / 192 nodes / 3 identical parent sets |
+| `third_parent_rejections` | 662 |
+| `duplicate_relationship_rows` | 893 extra over 702 pairs |
+| `people_with_more_than_two_parents` | post-baseline (first measured run is the baseline) |
+| `placeholder_surnames` | post-baseline |
+| `given_names_with_digits` | post-baseline |
+| `impossible_parent_child_gap` | post-baseline (added in M042/S04) |
+
+The exact command line (a fresh worktree has no export: `odessa_results/`
+is gitignored operator state and no export ships with the repository, so
+`<base>` below stands for a locally produced one, and `<stamp>` for its
+run log):
+
+```
+python3 scripts/report_identity_defects.py \
+    --export-dir odessa_results \
+    --log odessa_results/search_log_<stamp>.txt \
+    --with-baseline
+```
+
+**Before/after status.**  M042/S03-S05 fixed the mechanisms offline; their
+acceptance is the synthetic regression battery, not a live re-measure, so
+this section records the baseline and the mechanism closures rather than
+invented post-fix corpus numbers.  The real-corpus before/after is the
+owed operator step: re-run the census over a fresh export produced by the
+current code and record the five counters beside the table above.  The
+M041 malformed-name counters (`given_names_with_digits`,
+`placeholder_surnames`) remain post-baseline because M041 (R085, the
+fused-year/placeholder name recovery) has not landed in this worktree;
+the census already counts them, so the same operator run records their
+baseline.
+
+### Review-verdict mechanisms: closed, and X0 kept
+
+The 18 operator verdicts reduce to seven mechanisms plus one non-defect.
+Each now has a name-free synthetic regression fixture in
+`tests/test_review_verdict_regressions.py` (20 passed, zero strict-xfail
+markers):
+
+- **A1 / A2** (M042/S03): register sibling derivation is scoped to the
+  one parent pair of the row that became the document subject (multi-pair
+  withholds with a DEBUG refusal), and conflict routing re-derives the
+  candidates with the routed identity's own birth data.
+- **B1** (M042/S05): a child born before the parent's later marriage is not
+  attached when an earlier recorded union accounts for the birth
+  (`sanity.check_marriage_before_child_birth`).
+- **C1** (M042/S05): an indexed split identity keeps its own birth place;
+  a later conflicting value is recorded as an evidence note, never merged.
+- **D1 / D2** (M042/S04): a third parent splits the child onto a
+  parent-pair-specific identity instead of being rejected; a same-name
+  fusion no longer turns a sibling into a parent, and parent-pair data
+  settles the contradiction with explicit notes on both endpoints.
+- **E1** (M042/S05): the family-sheet spouse edge already routed the
+  candidate's stated birth data to `resolve_identity_suffix`; verified
+  already-correct and pinned with its data-less control.
+- **X0** remains expected behaviour: disagreeing birth-year sources keep
+  the plurality value and warn; it is pinned, not "fixed".
+
+Command:
+
+```
+python3 -m pytest tests/test_review_verdict_regressions.py -q
+```
+
+### Grandparent-only discovery (R089, M042/S06): the explicit default decision
+
+**The gap.**  A person named *only* by a parent cell -- a family-sheet
+`father:`/`mother:` grandparent row or a register Father/Mother column --
+is created as a person and linked by one edge, but is enqueued at
+`depth + 1`.  At the hop-gate boundary (`--max-tree-search-depth 1`, a
+parent cell read on a document processed at depth 1) they fail the gate and
+are never searched, so the children on their own family sheet never enter
+the graph.  This is the 2026-11-08 operator-scratchpad finding (no
+"Searching for" line for a person present only as a father: row; their
+children absent while the parent edge exists), reproduced offline in
+`tests/test_crawl_grandparent_discovery.py`.
+
+**The decision: a bounded discovery-class allowance, not a general
+exemption.**  `--search-discovered-parents` (default **1**) grants the
+parent-cell-only class up to N extra relationship hops beyond
+`--max-tree-search-depth`, still capped by `--max-generations` and the
+request budget.  `0` restores the pre-M042/S06 eligibility exactly and is
+the rollback switch and the test control.  Only the parent side of a
+`ParentChildFact` whose parent is named only by a parent cell
+(`ParentChildFact.parent_cell_only`) gets the allowance; an ordinary
+family-sheet child fact's parents (the sheet's own husband:/wife: rows) do
+not, which keeps the direct-first/bfs vs ancestors-first eligibility
+relationship and the D090 terminal-recall-seed contract intact.
+
+**Why not the wider option.**  Two candidates were measured on a synthetic
+four-generation parent-cell-only chain (`--max-tree-search-depth 1`,
+`--max-generations 5`):
+
+| variant | people searched | people in graph | relationships | documents read | searched depth distribution |
+|---|---:|---:|---:|---:|---|
+| pre-fix (bound 0) | 4 | 6 | 8 | 2 | 0:1, 1:3 |
+| **bounded knob (default 1)** | **6** | **9** | **16** | **4** | **0:1, 1:3, 2:2** |
+| generation-gated exemption (no hop allowance) | 9 | 11 | 23 | 6 | 0:1, 1:3, 2:2, 3:2, 4:1 |
+
+The generation-gated exemption (option (a) in the slice plan) searches
+every parent-cell-only generation within `--max-generations`, i.e. it
+climbs to generation 5 regardless of hop depth -- on this fixture, three
+extra people and two extra documents over the bounded knob, and it would
+do the same for every lateral parent within the generation bound.  The
+bounded knob closes the measured recall gap (the grandparent and their own
+family sheet are reached) with exactly one extra hop and stops there, so
+the default is the bounded knob.  The measured graph delta is on the
+synthetic chain only; the real-corpus delta is part of the operator run
+below.
+
+**Tests (offline, synthetic pool names only, INV-05).**
+
+```
+python3 -m pytest tests/test_crawl_grandparent_discovery.py -q
+python3 -m pytest tests/test_crawl_budget.py tests/test_search_order.py tests/test_search_walk_golden.py -q
+```
+
+The battery pins the fix (grandparent searched, their family sheet's
+children present), the non-vacuous control (`--search-discovered-parents
+0` reproduces the miss), the literal two-sheet boundary (a grandparent on
+the subject's own sheet was already searchable at hop 1), and the
+budget-bound control (the extra hop stops one generation short of the next
+parent-cell generation).  No cache key or on-disk state changed; the
+extraction golden diff is additive-only (`parent_cell_only`).
+
+### Owed operator step
+
+With a warm `.odessa_cache` and a fresh export from the current code,
+re-run the census command above and record the five counters beside the
+baseline table, then re-run a bounded crawl against the reviewed root and
+compare people / relationships / requests / searched-depth distribution
+with and without `--search-discovered-parents 1`.  The offline proof is
+complete and green; this is the real-corpus confirmation only.

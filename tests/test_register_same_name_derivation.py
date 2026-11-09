@@ -208,19 +208,43 @@ def test_parent_cell_only_subject_keeps_the_spouse_derivation():
     }
 
 
-def test_no_birth_data_keeps_the_legacy_conflated_shape():
-    # Backward compatibility: with no threaded subject birth data (the None
-    # default every direct call site uses) the sibling derivation keeps the
-    # documented pre-fix conflated behaviour -- BOTH couples' co-children.
-    r_default = register_candidates(_TWO_PEOPLE_PARENT_DOC, "Anna", "Weber", _URL)
-    assert sorted(c.raw_name for c in _sibling_candidates(r_default)) == [
-        "Emma Weber", "Pauline Weber",
-    ]
+def test_no_birth_data_withholds_the_ambiguous_sibling_pairs(caplog):
+    # M042/S03 (A1): with no threaded subject birth data the matches still
+    # cover TWO distinct parent pairs, so neither pair can be attributed to
+    # the subject. The pre-S03 derivation unioned them (both couples'
+    # co-children); the fix withholds the pairs instead of guessing (INV-02),
+    # following the M037 spouse precedent, and logs the refusal at DEBUG.
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        r_default = register_candidates(_TWO_PEOPLE_PARENT_DOC, "Anna", "Weber", _URL)
+    assert _sibling_candidates(r_default) == []
 
-    # A second document in which one Anna row states no mother cell: the rows
-    # are not ``_provably_different``, so the T02 identity guard cannot fire
-    # without birth data and the legacy derivation emits BOTH couples -- the
-    # pre-fix cross-family shape the birth-data scoping corrects.
+    withheld = [
+        record for record in caplog.records
+        if "ambiguous-same-name-sibling" in record.getMessage()
+    ]
+    assert withheld, "the withheld sibling derivation must be logged"
+    assert _URL in withheld[0].getMessage()
+    assert withheld[0].levelno == logging.DEBUG
+
+    # Non-vacuity: BOTH co-children really are derivable from this one
+    # document once the subject's own birth data names its parent pair --
+    # the withholding is a refusal over a two-family fixture, not an empty
+    # one.
+    r_1892 = register_candidates(
+        _TWO_PEOPLE_DOC, "Anna", "Weber", _URL, subject_birth_year="1892",
+    )
+    r_1906 = register_candidates(
+        _TWO_PEOPLE_DOC, "Anna", "Weber", _URL, subject_birth_year="1906",
+    )
+    assert sorted(c.raw_name for c in _sibling_candidates(r_1892)) == ["Pauline Weber"]
+    assert sorted(c.raw_name for c in _sibling_candidates(r_1906)) == ["Emma Weber"]
+
+
+def test_no_birth_data_keeps_the_legacy_spouse_shape_for_non_provable_rows():
+    # A document in which one Anna row states no mother cell: the rows are
+    # not ``_provably_different``, so the T02 identity guard cannot fire
+    # without birth data and the legacy spouse derivation emits BOTH couples
+    # -- the pre-fix cross-family shape the birth-data scoping corrects.
     indistinct_doc = _doc(
         _row("Weber, Anna", "20 Oct", "1892", "Neu Arcis", "Johann", "Mueller, Maria", "2766533/1 14"),
         _row("Weber, Anna", "18 Jan", "1906", "Neu Arcis", "Peter", "", "2766533/1 15"),

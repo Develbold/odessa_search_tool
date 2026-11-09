@@ -38,6 +38,14 @@ MAX_POSTHUMOUS_BIRTH_YEARS = 1
 MAX_LIFESPAN_YEARS = 110
 MIN_MARRIAGE_AGE_YEARS = 12
 MIN_SIBLING_GAP_DAYS = 270  # ~9 months; only enforced when a full day+month+year is known for both
+# A parent's recorded marriage to the child's other recorded parent may begin
+# this many years after the child's birth before the edge is treated as a
+# contradiction. One year absorbs the ordinary "married after the first child"
+# shape and date-resolution noise; a larger gap, TOGETHER WITH an earlier
+# marriage of the same parent that could account for the birth, is the
+# same-name-across-marriages reconstruction (M042/S05, B1) rather than a
+# pre-marital birth.
+MAX_MARRIAGE_AFTER_CHILD_BIRTH_YEARS = 1
 
 _MONTH_NUMBERS = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
@@ -190,6 +198,56 @@ def check_spouse_sex(spouse_a: Person, spouse_b: Person) -> SanityViolation | No
             f"both spouses carry the same recorded sex ({spouse_a.sex})"
         )
     return None
+
+
+def check_marriage_before_child_birth(
+    parent: Person,
+    child: Person,
+    marriage_year: str | None,
+    other_marriage_years: tuple[str | None, ...] = (),
+) -> SanityViolation | None:
+    """Chronological plausibility of a parent-child edge recorded from a
+    family sheet, read against the parent's own recorded marriages
+    (M042/S05, B1).
+
+    ``marriage_year`` is the parent's recorded marriage to the child's OTHER
+    recorded parent. When that marriage began more than
+    ``MAX_MARRIAGE_AFTER_CHILD_BIRTH_YEARS`` after the child's birth AND the
+    same parent has another recorded marriage that could account for the
+    birth (its year is no later than the birth), the child belongs to that
+    other union, not to this later-marriage identity. This is the
+    reconstructed same-name-woman-across-two-marriages case: a child born
+    years before the later marriage was attached to the later-marriage
+    identity only because name-only matching fused the two women.
+
+    Deliberately narrow (absence of evidence is not evidence of absence):
+    both the marriage year and the child's birth year must be stated, and an
+    earlier marriage of this same parent is required positive evidence. A
+    child born before its parents' only recorded wedding is a real,
+    everyday shape -- and the father in such a record is not a different
+    person -- so without the earlier-union evidence this returns None and
+    the edge keeps the ordinary path. A missing/unparseable year on either
+    side never fires. Callers withhold the edge and keep both Person nodes
+    (INV-03: a failed check rejects the edge, never the person)."""
+    marriage = parse_date(marriage_year)
+    birth = parse_date(child.birth_year)
+    if marriage is None or birth is None:
+        return None
+    if marriage.year - birth.year <= MAX_MARRIAGE_AFTER_CHILD_BIRTH_YEARS:
+        return None
+    earlier_unions = [
+        parsed for parsed in (parse_date(year) for year in other_marriage_years)
+        if parsed is not None
+        and parsed.year <= birth.year + MAX_MARRIAGE_AFTER_CHILD_BIRTH_YEARS
+    ]
+    if not earlier_unions:
+        return None
+    return SanityViolation(
+        f"recorded marriage ({marriage.year}) to the child's other recorded parent is "
+        f"{marriage.year - birth.year}y after {child.display_name()}'s birth ({birth.year}); "
+        f"the child belongs to {parent.display_name()}'s earlier recorded marriage "
+        f"({earlier_unions[0].year}) -- likely two same-named people fused across marriages"
+    )
 
 
 def check_marriage(spouse_a: Person, spouse_b: Person, marriage_year: str | None) -> SanityViolation | None:

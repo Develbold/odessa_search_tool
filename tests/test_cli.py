@@ -613,10 +613,10 @@ def test_formats_default_includes_review():
 
 
 def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, capsys):
-    """A plain run (no --formats flag) writes the review index, the
-    documents store, and the graphs dir into --output-dir, with the cited
-    document stored under its sha1 key and the log naming the paths and
-    counts."""
+    """A plain run (no --formats flag) writes the review index and the
+    documents store into --output-dir, with the cited document stored under
+    its sha1 key and the log naming the paths and counts. It writes no
+    export-time graph store: the explorer renders family sheets on demand."""
     import json
 
     assert _review_run(monkeypatch, tmp_path) == 0
@@ -626,11 +626,14 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
     graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
     assert index_path.is_file(), "review index not written by a default run"
     assert documents_dir.is_dir(), "review documents store not written by a default run"
-    assert graphs_dir.is_dir(), "review graphs dir not written by a default run"
+    assert not graphs_dir.exists(), (
+        "a default run must not pre-render the per-person graph store"
+    )
 
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert index["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
     assert index["documents_dir"] == "GruneWoltdamm_Wilhelm_review_documents"
+    assert "graphs_dir" not in index, "no graphs store is written any more"
     entry = next(e for e in index["documents"] if e["url"] == _REVIEW_DOC_URL)
     # Both dicts hold the URL: the fetched full text wins (document kind).
     assert entry["kind"] == "document"
@@ -640,17 +643,13 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
     assert "Wrote review index" in out
     assert "Wrote review documents store" in out
     assert "1 stored, 0 snippet, 0 absent" in out
-    assert "Wrote review graphs" in out
-    # The stub graph has one person (Wilhelm) with no family edges -> honest
-    # "0 present, 1 absent"; the M011 content-hash skip adds the rendered/
-    # unchanged breakdown (how the present count was produced).
-    assert "0 present, 1 absent" in out
-    assert "0 rendered, 0 unchanged" in out
+    assert "Review family graphs render on demand" in out
+    assert "Wrote review graphs" not in out
 
 
-def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, capsys):
-    """A run where the crawl graph includes a spouse edge writes at least
-    one SVG in the graphs dir and logs '1 present' (or more)."""
+def test_default_run_does_not_pre_render_family_graphs(tmp_path, monkeypatch, capsys):
+    """Even when the crawl graph has family edges, a default run writes no
+    graph store: the explorer renders those families on demand."""
     from odessa_tool.models import Evidence, Relationship
 
     def _stubbed_with_spouse(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
@@ -690,21 +689,10 @@ def test_default_formats_write_graphs_for_linked_person(tmp_path, monkeypatch, c
     ])
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "Wrote review graphs" in out
-    # Both Wilhelm and Anna have the spouse edge -> at least 1 present
-    import re
-    m = re.search(r"(\d+) present, (\d+) absent", out)
-    assert m, f"graphs count line not found in output:\n{out}"
-    assert int(m.group(1)) >= 1, "expected at least 1 SVG present when there are relationships"
-    # M011 T03: the fresh store rendered everything and skipped nothing.
-    m2 = re.search(r"(\d+) rendered, (\d+) unchanged", out)
-    assert m2, f"rendered/unchanged breakdown not found in output:\n{out}"
-    assert int(m2.group(1)) >= 1, "fresh store must render, not skip"
-    assert int(m2.group(2)) == 0, "a fresh store has no pre-existing SVG to skip"
+    assert "Review family graphs render on demand" in out
+    assert "Wrote review graphs" not in out
     graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
-    assert graphs_dir.is_dir()
-    svgs = list(graphs_dir.glob("*.svg"))
-    assert len(svgs) >= 1
+    assert not graphs_dir.exists(), "no export-time graph store may be written"
 
 
 def test_explicit_gedcom_formats_write_no_review_files(tmp_path, monkeypatch):
@@ -776,7 +764,7 @@ def test_review_only_reaches_crawl_config_and_writes_only_the_review_export(
     index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
     assert index_path.is_file(), "review index not written by --review-only"
     assert (tmp_path / "GruneWoltdamm_Wilhelm_review_documents").is_dir()
-    assert (tmp_path / "GruneWoltdamm_Wilhelm_review_graphs").is_dir()
+    assert not (tmp_path / "GruneWoltdamm_Wilhelm_review_graphs").exists()
     for pattern in ("*.ged", "*.graphml", "*.csv", "*.dot", "*.png"):
         assert not list(tmp_path.glob(pattern)), (
             f"{pattern} written despite --review-only"

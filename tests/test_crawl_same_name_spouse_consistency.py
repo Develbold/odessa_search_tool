@@ -1,0 +1,358 @@
+"""Acceptance fixture for M042/S05: same-name spouse consistency by the
+record's own childbearing data.
+
+Two same-named men are fused by name-only identity matching: the first
+family sheet names August Quellenfeld with full birth data (b. 1856) and
+wife Marta with children born 1878-1896; a second family sheet names a
+BARE August (no birth data) with wife Amalie and children born 1877-1884.
+Their recorded childbearing windows interleave, so they cannot be one
+man's two marriages. Before the fix the crawl attached Amalie and her
+children to August's single node (the measured multi-spouse fusion).
+
+The rule that produces the split is data-driven, never a name heuristic
+(INV-02): two spouses whose dated children's windows overlap are not one
+person's two marriages. It lives in ``PersonGraph`` and is used by the
+crawl's ONE relatives-loop spouse branch, so both the family-sheet
+spouse (``family_sheet_spouse``) and grandparent-spouse
+(``family_sheet_grandparent_spouse``) paths share it -- the grandparent
+test below drives that second path explicitly.
+
+INV-03 shape: if no split is justified over the other side (both people
+already carry an overlapping union), the spouse edge is withheld with a
+note and both Person nodes stay. Non-vacuity controls pin the legitimate
+cases: a genuine remarriage whose windows do NOT overlap stays one node
+with two spouses, and a second wife with no dated children attaches as
+today when no overlap is provable.
+
+All names are drawn from the synthetic pool (scripts/scan_personal_data.py)
+-- shape only, never real names (INV-05).
+"""
+
+from __future__ import annotations
+
+import logging
+
+from odessa_tool import crawl
+from odessa_tool.graph import PersonGraph
+from odessa_tool.normalization import load_variant_table
+
+_VARIANTS = load_variant_table()
+_LOG = logging.getLogger("test_crawl_same_name_spouse_consistency")
+
+_HUSBAND = ("August", "Quellenfeld")
+_WIFE_1 = ("Marta", "Moosbeck")
+_WIFE_2 = ("Amalie", "Tannenberg")
+
+# Family 1: full birth data on the husband, six children spanning 1878-1896.
+_SHEET_1 = (
+    "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
+    "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
+    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "                        Jakob      1 Feb 1882 Arzis\n"
+    "                        Maria      1 Mar 1883 Arzis\n"
+    "                        Otto       1 Apr 1885 Arzis\n"
+    "                        Emil       1 May 1892 Arzis\n"
+    "                        Gottlieb   1 Jun 1896 Arzis\n"
+)
+# Family 2: BARE husband row (no birth data), second wife, four children
+# whose years interleave family 1's window.
+_SHEET_2 = (
+    "husband:  Quellenfeld   August\n"
+    "wife:     Tannenberg    Amalie     1 Jan 1860 Arzis\n"
+    "children:               Wilhelm    1 Jan 1877 Arzis\n"
+    "                        Bernhard   1 Jan 1879 Arzis\n"
+    "                        Erwin      1 Jan 1881 Arzis\n"
+    "                        Konrad     1 Jan 1884 Arzis\n"
+)
+
+_FAMILY_1_CHILDREN = {"Sterbweiderich", "Jakob", "Maria", "Otto", "Emil", "Gottlieb"}
+_FAMILY_2_CHILDREN = {"Wilhelm", "Bernhard", "Erwin", "Konrad"}
+
+
+def _replay(
+    graph: PersonGraph,
+    given: str,
+    surname: str,
+    text: str,
+    *,
+    birth_year: str | None = None,
+    birth_place: str | None = None,
+    url: str,
+):
+    """Drive one (subject, document) pair through the real engine seam
+    (``crawl.process_search_hit`` queue-less), exactly as a live crawl
+    does once transport has handed it the document text."""
+    person = graph.get_or_create_person(given, surname, _VARIANTS, 0)
+    if birth_year is not None or birth_place is not None:
+        graph.merge_person_attrs(
+            person.id, birth_year=birth_year, birth_place=birth_place,
+        )
+    crawl.process_search_hit(
+        graph, person, given, surname, text, url, 0,
+        config=None, variant_table=_VARIANTS, logger=_LOG, queue=None,
+    )
+    return person
+
+
+def _named(graph: PersonGraph, given: str, surname: str):
+    return [
+        p for p in graph.people()
+        if p.primary_given == given and p.primary_surname == surname
+    ]
+
+
+def _by_spouse(graph: PersonGraph, people, wife: tuple[str, str]):
+    """The person in ``people`` linked to the named wife (a stated-fact
+    lookup, never a node count)."""
+    name = " ".join(wife)
+    return next(
+        (p for p in people if any(
+            graph.get_person(sid).display_name() == name for sid in graph.spouses_of(p.id)
+        )),
+        None,
+    )
+
+
+def _child_givens(graph: PersonGraph, person) -> set[str]:
+    return {graph.get_person(cid).primary_given for cid in graph.children_of(person.id)}
+
+
+def _parent_ids(graph: PersonGraph, child) -> set[str]:
+    return {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == child.id
+    }
+
+
+def _child_by_given(graph: PersonGraph, given: str):
+    return next(
+        (p for p in graph.people() if p.primary_given == given),
+        None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The acceptance case: interleaved childbearing splits the fused husband
+# ---------------------------------------------------------------------------
+
+def test_interleaved_childbearing_splits_into_two_same_named_husbands():
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, _SHEET_1,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_a.txt",
+    )
+    _replay(graph, *_HUSBAND, _SHEET_2, url="https://example.invalid/s05_b.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 2, (
+        f"exactly two same-named August Quellenfeld identities must exist, got {len(husbands)}"
+    )
+
+    first_family = _by_spouse(graph, husbands, _WIFE_1)
+    second_family = _by_spouse(graph, husbands, _WIFE_2)
+    assert first_family is not None and second_family is not None
+    assert first_family.id != second_family.id
+
+    # Each identity keeps its own wife and its own children -- never a
+    # node carrying both unions.
+    assert _child_givens(graph, first_family) == _FAMILY_1_CHILDREN
+    assert _child_givens(graph, second_family) == _FAMILY_2_CHILDREN
+
+    # No node has more than one concurrent spouse.
+    for husband in husbands:
+        assert len(graph.spouses_of(husband.id)) == 1, (
+            f"{husband.display_name()} must not carry both wives after the split"
+        )
+
+    # The bare second sheet states no birth data for its husband; the split
+    # identity must not fabricate the first man's dates onto him.
+    assert second_family.birth_year is None and second_family.birth_place is None
+
+    # Every child is attached to exactly its own family's couple.
+    for given in _FAMILY_1_CHILDREN:
+        child = _child_by_given(graph, given)
+        assert child is not None
+        assert first_family.id in _parent_ids(graph, child)
+        assert second_family.id not in _parent_ids(graph, child)
+    for given in _FAMILY_2_CHILDREN:
+        child = _child_by_given(graph, given)
+        assert child is not None
+        assert second_family.id in _parent_ids(graph, child)
+        assert first_family.id not in _parent_ids(graph, child)
+
+
+# ---------------------------------------------------------------------------
+# Non-vacuity: a genuine remarriage stays ONE node with two spouses
+# ---------------------------------------------------------------------------
+
+_SHEET_1_EARLY = (
+    "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
+    "wife:     Moosbeck      Marta      1 Jan 1850 Arzis\n"
+    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "                        Jakob      1 Feb 1880 Arzis\n"
+)
+# W2's first child is years after W1's window ends: a real remarriage.
+_SHEET_2_REMARRIAGE = (
+    "husband:  Quellenfeld   August\n"
+    "wife:     Tannenberg    Amalie     1 Jan 1862 Arzis\n"
+    "children:               Wilhelm    1 Jan 1890 Arzis\n"
+    "                        Bernhard   1 Jan 1892 Arzis\n"
+)
+
+
+def test_genuine_remarriage_with_non_overlapping_windows_stays_one_node():
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, _SHEET_1_EARLY,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_r1.txt",
+    )
+    first_wife = next(
+        p for p in graph.people()
+        if p.primary_given == _WIFE_1[0] and p.primary_surname == _WIFE_1[1]
+    )
+    # W1's recorded death before W2's first child -- the remarriage signal.
+    graph.merge_person_attrs(first_wife.id, death_year="1 Jan 1885")
+    _replay(graph, *_HUSBAND, _SHEET_2_REMARRIAGE, url="https://example.invalid/s05_r2.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 1, "non-overlapping childbearing windows are a real remarriage"
+    husband = husbands[0]
+    assert len(graph.spouses_of(husband.id)) == 2
+    assert _child_givens(graph, husband) == {"Sterbweiderich", "Jakob", "Wilhelm", "Bernhard"}
+
+
+_SHEET_2_NO_CHILDREN = (
+    "husband:  Quellenfeld   August\n"
+    "wife:     Tannenberg    Amalie     1 Jan 1860 Arzis\n"
+)
+
+
+def test_second_wife_with_no_dated_children_attaches_as_today():
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, _SHEET_1,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_n1.txt",
+    )
+    _replay(graph, *_HUSBAND, _SHEET_2_NO_CHILDREN, url="https://example.invalid/s05_n2.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 1, "no dated children means no provable overlap"
+    assert len(graph.spouses_of(husbands[0].id)) == 2
+
+
+# ---------------------------------------------------------------------------
+# INV-03: no split justified over the other side -> withhold with a note
+# ---------------------------------------------------------------------------
+
+_DOC_AMBIGUOUS_M = (
+    "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
+    "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
+    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "                        Jakob      1 Jan 1885 Arzis\n"
+)
+_DOC_AMBIGUOUS_OTHER_COUPLE = (
+    "husband:  Woltdammmann      Konrad     1 Jan 1850 Arzis\n"
+    "wife:     Tannenberg    Amalie     1 Jan 1860 Arzis\n"
+    "children:               Wilhelm    1 Jan 1879 Arzis\n"
+    "                        Bernhard   1 Jan 1886 Arzis\n"
+)
+_DOC_AMBIGUOUS_TOGETHER = (
+    "husband:  Quellenfeld   August\n"
+    "wife:     Tannenberg    Amalie\n"
+    "children:               Erwin      1 Jan 1882 Arzis\n"
+    "                        Otto       1 Jan 1884 Arzis\n"
+)
+
+
+def test_ambiguous_overlap_on_both_sides_withholds_the_spouse_edge_with_a_note():
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, _DOC_AMBIGUOUS_M,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_w1.txt",
+    )
+    _replay(
+        graph, *_WIFE_2, _DOC_AMBIGUOUS_OTHER_COUPLE,
+        birth_year="1 Jan 1860", birth_place="Arzis", url="https://example.invalid/s05_w2.txt",
+    )
+    _replay(graph, *_HUSBAND, _DOC_AMBIGUOUS_TOGETHER, url="https://example.invalid/s05_w3.txt")
+
+    # Non-vacuity: both people really carry their own earlier union.
+    assert len(_named(graph, *_HUSBAND)) == 1
+    assert len(_named(graph, *_WIFE_2)) == 1
+    august = _named(graph, *_HUSBAND)[0]
+    amalie = _named(graph, *_WIFE_2)[0]
+    assert {graph.get_person(s).display_name() for s in graph.spouses_of(august.id)} == {
+        "Marta Moosbeck"
+    }
+    assert {graph.get_person(s).display_name() for s in graph.spouses_of(amalie.id)} == {
+        "Konrad Woltdammmann"
+    }
+
+    # Neither side is split arbitrarily: the proposed union is withheld and
+    # both Person nodes stay (INV-03).
+    assert amalie.id not in graph.spouses_of(august.id)
+    assert august.id not in graph.spouses_of(amalie.id)
+    assert any(
+        "overlaps this proposed union" in note for note in august.notes
+    ), "the withheld spouse edge must carry an explicit note"
+    assert any(
+        "overlaps this proposed union" in note for note in amalie.notes
+    ), "the withheld spouse edge must carry an explicit note on both endpoints"
+
+
+# ---------------------------------------------------------------------------
+# The grandparent-spouse path shares the same resolution
+# ---------------------------------------------------------------------------
+
+# Grandparent sheet: the searched subject (August, BARE) is the father row of
+# the sheet's husband Otto. Its grandparent parent-child fact gives Otto the
+# pair (August, Amalie), so August's window with Amalie is {1879} -- inside
+# family 1's 1878-1880 window. The spouse candidate is emitted with the
+# family_sheet_grandparent_spouse pattern and must go through the same split.
+_SHEET_GRANDPARENT = (
+    "husband:  Quellenfeld   Otto       1 Jan 1879 Arzis\n"
+    "wife:     Woltdammmann      Lina       1 Jan 1881 Arzis\n"
+    "children:               Emil       1 Jan 1905 Arzis\n"
+    "father:   Quellenfeld   August\n"
+    "mother:   Tannenberg    Amalie     1 Jan 1860 Arzis\n"
+)
+_SHEET_1_TWO = (
+    "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
+    "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
+    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "                        Jakob      1 Feb 1880 Arzis\n"
+)
+
+
+def test_grandparent_spouse_path_uses_the_same_concurrent_window_rule():
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, _SHEET_1_TWO,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_g1.txt",
+    )
+    _replay(graph, *_HUSBAND, _SHEET_GRANDPARENT, url="https://example.invalid/s05_g2.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 2, (
+        "the grandparent-spouse path must split the fused husband, not attach a "
+        "second concurrent wife"
+    )
+    first_family = _by_spouse(graph, husbands, _WIFE_1)
+    second_family = _by_spouse(graph, husbands, _WIFE_2)
+    assert first_family is not None and second_family is not None
+    assert first_family.id != second_family.id
+    assert _child_givens(graph, first_family) == {"Sterbweiderich", "Jakob"}
+
+    otto = _child_by_given(graph, "Otto")
+    assert otto is not None
+    assert second_family.id in _parent_ids(graph, otto)
+    assert first_family.id not in _parent_ids(graph, otto)
+
+    # The edge that produced the split really came from the grandparent
+    # spouse pattern (the shared relatives-loop spouse branch).
+    patterns = {
+        rel.evidence.pattern_name for rel in graph.relationships()
+        if rel.type == "spouse"
+        and {rel.person_a, rel.person_b} == {second_family.id, _named(graph, *_WIFE_2)[0].id}
+    }
+    assert "family_sheet_grandparent_spouse" in patterns

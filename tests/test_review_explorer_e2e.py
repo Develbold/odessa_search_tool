@@ -314,7 +314,7 @@ def test_s02_era_index_serves_the_list_unmarked_without_errors(monkeypatch, tmp_
 
     # Degenerate the produced index to its S02-era shape: every person
     # entry loses the linked_gedcom stamp.  (Same strip-test pattern as
-    # test_pre_m007_export_serves_no_graphs_store.)
+    # test_export_without_graphs_dir_renders_svg_on_demand.)
     index_path = tmp_path / _INDEX_NAME
     index = json.loads(index_path.read_text(encoding="utf-8"))
     for person in index.get("people", []):
@@ -355,66 +355,42 @@ def test_s02_era_index_serves_the_list_unmarked_without_errors(monkeypatch, tmp_
 # -- per-person graphs (S02 T04) ------------------------------------------------
 
 
-def test_export_contains_graphs_dir_and_index_summary(served):
-    """The CLI-produced export has a graphs directory and the index records
-    graphs_dir; the number of SVG files in the directory plus the count of
-    persons whose index graph.file is null equals the person count."""
+def test_cli_export_does_not_pre_render_graphs(served):
+    """A CLI-produced export carries no graphs_dir and writes no graph
+    store; every family-edged person instead names the on-demand SVG the
+    explorer renders when their page opens."""
     index = served.index
-    assert "graphs_dir" in index, "index must carry a graphs_dir key"
-    graphs_dir = served.export_root / index["graphs_dir"]
-    assert graphs_dir.is_dir(), f"graphs dir {graphs_dir} must exist on disk"
+    assert "graphs_dir" not in index, "a CLI run must not write a graph store"
+    assert not (served.export_root / "GruneWoltdamm_Wilhelm_review_graphs").exists()
 
-    person_count = len(index["people"])
-    svg_count = sum(1 for f in graphs_dir.iterdir() if f.suffix == ".svg")
-    # Persons with a null graph.file (no-family-edges or render-failed) have
-    # no SVG; persons with a file do.  present + absent == person_count.
-    absent_count = sum(
-        1 for p in index["people"]
-        if not (isinstance(p.get("graph"), dict) and p["graph"].get("file"))
-    )
-    assert svg_count + absent_count == person_count, (
-        f"svg files ({svg_count}) + absent ({absent_count}) "
-        f"must equal person count ({person_count})"
+    assert index["relationships"], "fixture must contain family edges"
+    assert all("graph" not in person for person in index["people"]), (
+        "no per-person graph entry is written at export time"
     )
 
 
 def test_every_person_payload_has_graph_entry(served):
     """For every person in /api/people:
     - GET /api/people/<id> carries a 'graph' dict with 'file' and 'reason'.
-    - When graph.file is set, GET /api/graphs/<file> returns 200 with the
-      Content-Type picked by extension (image/svg+xml for the M008 .svg
-      store, image/png for pre-M008 .png stores), bytes byte-identical to
-      the file on disk, starting with the document's magic (SVG prolog /
-      PNG magic by extension).
+    - When graph.file is set, GET /api/graphs/<file> returns 200 with
+      image/svg+xml and a real SVG document rendered on demand from the
+      index (no file was written at export time).
     - When graph.file is null, the reason is one of the honest vocabulary
-      values and GET /api/graphs/<id>.svg and .png both 404 with a message.
+      values and GET /api/graphs/<id>.svg 404s with the same honest reason.
     """
-    _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
     _SVG_PROLOG = b"<?xml"
-    _HONEST_REASONS = {"no-family-edges", "render-failed", "no-graphs-store", "not-in-index"}
+    _HONEST_REASONS = {"no-family-edges", "render-failed", "not-in-index"}
 
-    def _expected_content_type(filename: str) -> str:
-        return "image/svg+xml" if filename.endswith(".svg") else "image/png"
-
-    def _asserts_document_shape(filename: str, body: bytes) -> None:
-        if filename.endswith(".svg"):
-            assert body.startswith(_SVG_PROLOG) and b"<svg" in body, (
-                f"graph bytes for {filename} are not an SVG document"
-            )
-        else:
-            assert body.startswith(_PNG_MAGIC), (
-                f"graph bytes for {filename} do not start with PNG magic"
-            )
+    endpoint_ids = {
+        endpoint
+        for rel in served.index["relationships"]
+        for endpoint in (rel["person_a"], rel["person_b"])
+    }
+    assert endpoint_ids, "fixture must contain family edges"
 
     _, _, body = _get(served.base, "/api/people")
     people = json.loads(body)
     assert people, "fixture must produce at least one person"
-
-    graphs_dir = (
-        served.export_root / served.index["graphs_dir"]
-        if "graphs_dir" in served.index
-        else None
-    )
 
     for stub in people:
         pid = stub["id"]
@@ -427,47 +403,48 @@ def test_every_person_payload_has_graph_entry(served):
         assert isinstance(g, dict), f"person {pid} graph must be a dict"
         assert "file" in g and "reason" in g, f"person {pid} graph must have file and reason"
 
+        # A family-edged person must serve a dynamic SVG, never fall back
+        # to the honest render-failed reason.
+        if pid in endpoint_ids:
+            assert g["file"] == f"{pid}.svg", (
+                f"family-edged person {pid} must name its on-demand SVG, got {g!r}"
+            )
+
         if g["file"] is not None:
             graph_file = g["file"]
+            assert graph_file.endswith(".svg")
             gstatus, gheaders, gbody = _get(served.base, f"/api/graphs/{graph_file}")
             assert gstatus == 200, (
                 f"GET /api/graphs/{graph_file} for {pid} returned {gstatus}"
             )
-            assert gheaders.get("Content-Type") == _expected_content_type(graph_file), (
-                f"Content-Type for {graph_file} must be "
-                f"{_expected_content_type(graph_file)}"
+            assert gheaders.get("Content-Type") == "image/svg+xml", (
+                f"Content-Type for {graph_file} must be image/svg+xml"
             )
-            _asserts_document_shape(graph_file, gbody)
-            if graphs_dir:
-                on_disk = (graphs_dir / graph_file).read_bytes()
-                assert gbody == on_disk, (
-                    f"served bytes for {graph_file} differ from on-disk file"
-                )
+            assert gbody.startswith(_SVG_PROLOG) and b"<svg" in gbody, (
+                f"graph bytes for {graph_file} are not an SVG document"
+            )
         else:
             assert g["reason"] in _HONEST_REASONS, (
                 f"person {pid} has graph.file=null but reason {g['reason']!r} "
                 f"is not in the honest vocabulary"
             )
-            person_num = pid  # e.g. "P1" -> try both extensions
-            for ext in (".svg", ".png"):
-                name = f"{person_num}{ext}"
-                try:
-                    urllib.request.urlopen(
-                        served.base + f"/api/graphs/{name}", timeout=10
-                    )
-                    assert False, f"GET /api/graphs/{name} should have 404'd"
-                except urllib.error.HTTPError as exc:
-                    assert exc.code == 404, (
-                        f"GET /api/graphs/{name} must 404, got {exc.code}"
-                    )
-                    err = json.loads(exc.read())
-                    assert "error" in err, "404 response must carry an error key"
+            try:
+                urllib.request.urlopen(
+                    served.base + f"/api/graphs/{pid}.svg", timeout=10
+                )
+                assert False, f"GET /api/graphs/{pid}.svg should have 404'd"
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404, (
+                    f"GET /api/graphs/{pid}.svg must 404, got {exc.code}"
+                )
+                err = json.loads(exc.read())
+                assert err["error"] == g["reason"]
 
 
-def test_pre_m007_export_serves_no_graphs_store(monkeypatch, tmp_path):
-    """Pre-M007 compatibility: an export without a graphs_dir key and without
-    the graphs directory still loads, every person payload reads
-    no-graphs-store, and /api/graphs/P1.png 404s honestly."""
+def test_export_without_graphs_dir_renders_svg_on_demand(monkeypatch, tmp_path):
+    """An export carrying no graphs_dir and no graph directory still serves
+    a real SVG for every family-edged person: the explorer rebuilds the
+    one-hop family from the index and renders it, writing nothing."""
     def fake_discover_form(session, logger):
         return {}
 
@@ -495,46 +472,53 @@ def test_pre_m007_export_serves_no_graphs_store(monkeypatch, tmp_path):
 
     index_path = tmp_path / _INDEX_NAME
     assert index_path.is_file()
-
-    # Simulate a pre-M007 export: strip graphs_dir from the index and
-    # delete the graphs directory.
     index = json.loads(index_path.read_text(encoding="utf-8"))
-    index.pop("graphs_dir", None)
-    for person in index.get("people", []):
-        person.pop("graph", None)
-    index_path.write_text(json.dumps(index), encoding="utf-8")
+    assert "graphs_dir" not in index
+    assert not (tmp_path / "GruneWoltdamm_Wilhelm_review_graphs").exists()
 
-    graphs_dir_name = f"GruneWoltdamm_Wilhelm_review_graphs"
-    graphs_dir = tmp_path / graphs_dir_name
-    if graphs_dir.exists():
-        import shutil
-        shutil.rmtree(graphs_dir)
+    endpoint_ids = {
+        endpoint
+        for rel in index["relationships"]
+        for endpoint in (rel["person_a"], rel["person_b"])
+    }
+    assert endpoint_ids, "fixture must produce at least one family edge"
 
     httpd = build_server(index_path, 0)
     port = httpd.server_address[1]
     base = f"http://127.0.0.1:{port}"
-    worker = threading.Thread(target=httpd.serve_forever, name="pre-m007-compat-e2e", daemon=True)
+    worker = threading.Thread(target=httpd.serve_forever, name="dynamic-graph-e2e", daemon=True)
     worker.start()
     try:
-        # Every person payload must carry no-graphs-store.
-        _, _, body = _get(base, "/api/people")
-        people = json.loads(body)
-        assert people, "fixture must produce at least one person"
-        for stub in people:
-            _, _, pbody = _get(base, f"/api/people/{stub['id']}")
-            person = json.loads(pbody)
-            assert person["graph"] == {"file": None, "reason": "no-graphs-store"}, (
-                f"person {stub['id']} must have no-graphs-store in pre-M007 export"
-            )
+        before = _snapshot(tmp_path)
+        for stub in json.loads(_get(base, "/api/people")[2]):
+            person = json.loads(_get(base, f"/api/people/{stub['id']}")[2])
+            if stub["id"] in endpoint_ids:
+                assert person["graph"] == {
+                    "file": f"{stub['id']}.svg", "reason": None,
+                }
+                status, headers, body = _get(
+                    base, f"/api/graphs/{stub['id']}.svg"
+                )
+                assert status == 200
+                assert headers["Content-Type"] == "image/svg+xml"
+                assert body.startswith(b"<?xml") and b"<svg" in body
+            else:
+                assert person["graph"] == {
+                    "file": None, "reason": "no-family-edges",
+                }
 
-        # /api/graphs/P1.png must 404 with an honest message.
+        # A legacy PNG name has no static file in this export and no image
+        # fallback: honest generic 404, never an invented PNG.
         try:
             urllib.request.urlopen(base + "/api/graphs/P1.png", timeout=10)
-            assert False, "GET /api/graphs/P1.png should 404 for pre-M007 export"
+            assert False, "GET /api/graphs/P1.png should 404 without a store"
         except urllib.error.HTTPError as exc:
             assert exc.code == 404
             err = json.loads(exc.read())
-            assert "no per-person graphs store" in err["error"]
+            assert "no graph file named P1.png" in err["error"]
+
+        # On-demand rendering never writes to the export directory.
+        assert _snapshot(tmp_path) == before
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -951,29 +935,30 @@ def test_pre_m008_png_export_serves_the_img_form(monkeypatch, tmp_path):
     index_path = tmp_path / _INDEX_NAME
     assert index_path.is_file()
 
-    # Rebuild the store in the pre-M008 shape: swap every rendered .svg
-    # for a synthetic .png and re-point the index entries at it (the
-    # same rebuild tests/test_review_explorer.py uses; the PNG bytes are
-    # synthetic -- magic + payload, INV-05: no real render, no real data).
+    # A current CLI export writes no graph store.  Build a pre-M008-style
+    # store by hand: one synthetic PNG per family-edged person plus the
+    # matching index entry (the PNG bytes are synthetic -- magic + payload,
+    # INV-05: no real render, no real data).
     index = json.loads(index_path.read_text(encoding="utf-8"))
-    graphs_dir = tmp_path / index["graphs_dir"]
+    graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
+    graphs_dir.mkdir()
+    index["graphs_dir"] = graphs_dir.name
+    endpoint_ids = {
+        endpoint
+        for rel in index["relationships"]
+        for endpoint in (rel["person_a"], rel["person_b"])
+    }
     png_named = []
     for entry in index["people"]:
-        g = entry.get("graph")
-        if (
-            isinstance(g, dict)
-            and isinstance(g.get("file"), str)
-            and g["file"].endswith(".svg")
-        ):
-            svg_name = g["file"]
-            png_name = svg_name[: -len(".svg")] + ".png"
-            synthetic = b"\x89PNG\r\n\x1a\n" + (
-                f"synthetic pre-M008 PNG store bytes for {png_name}"
-            ).encode("ascii")
-            (graphs_dir / png_name).write_bytes(synthetic)
-            (graphs_dir / svg_name).unlink()
-            g["file"] = png_name
-            png_named.append(png_name)
+        if entry["id"] not in endpoint_ids:
+            continue
+        png_name = f"{entry['id']}.png"
+        synthetic = b"\x89PNG\r\n\x1a\n" + (
+            f"synthetic pre-M008 PNG store bytes for {png_name}"
+        ).encode("ascii")
+        (graphs_dir / png_name).write_bytes(synthetic)
+        entry["graph"] = {"file": png_name, "reason": None}
+        png_named.append(png_name)
     index_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
     assert png_named, "the fixture must produce at least one family-edged person"
 

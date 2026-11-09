@@ -341,12 +341,13 @@ def test_inv_03_a_rejected_chronological_edge_keeps_the_person_a_node_and_a_note
 # families (mirrors tests/test_crawl_structural.py's shape, not its data).
 #
 # Two unrelated families that both happen to have a "Woltdammmann" husband
-# and a child named "Ida" -- name-only identity matching collapses both
-# "Ida Woltdammmann" children into one Person, so the second sheet's parents
-# would be a 3rd and 4th distinct parent for the same child. Ida's own
-# birth year+place is deliberately identical in both sheets so the
-# identity-conflict check doesn't split them apart first -- this guard is
-# specifically about the too-many-parents check.
+# and a child named "Ida".  Ida's own birth year+place is identical in both
+# sheets, so the birth-data conflict check cannot separate them.  The second
+# sheet names ONLY a father (no wife row), so the record states no complete
+# parent PAIR -- a lone parent is never a pair and M042/S04's pair split
+# deliberately refuses to guess: the 3rd distinct parent is rejected (edge
+# withheld, person kept, note naming the two recorded parents).  A complete
+# second pair splits the child instead (tests/test_crawl_structural.py).
 _INV03_STRUCT_DOC_A_URL = "https://example.invalid/bergmann_a.txt"
 _INV03_STRUCT_DOC_B_URL = "https://example.invalid/bergmann_b.txt"
 _INV03_STRUCT_FAMILY_A_TEXT = (
@@ -356,7 +357,6 @@ _INV03_STRUCT_FAMILY_A_TEXT = (
 )
 _INV03_STRUCT_FAMILY_B_TEXT = (
     "husband:   Woltdammmann        Paul             1 Jan 1868 Teplitz\n"
-    "wife:      Sauer           Lina             1 Jan 1871 Teplitz\n"
     "children:                  Ida              1 Jan 1900 Arzis\n"
 )
 
@@ -411,11 +411,7 @@ def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(mo
     assert "Paul" in people_by_given, (
         f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
     )
-    assert "Lina" in people_by_given, (
-        f"{invariants.INV_03.statement} {invariants.INV_03.consequence}"
-    )
     assert people_by_given["Paul"].id not in parents_of_ida
-    assert people_by_given["Lina"].id not in parents_of_ida
 
     # Note wording confirmed at odessa_tool/graph.py:609.
     assert any("2 recorded parents" in note for note in ida.notes), (
