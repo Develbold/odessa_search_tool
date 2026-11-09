@@ -100,6 +100,7 @@ def test_new_given_name_variant_pairs_merge():
         ("Simon", "Simion"),
         ("Lydia", "Lidia"),
         ("Katharina", "Katharine"),
+        ("Juliana", "Juljanna"),
     ]
     for canonical, variant in pairs:
         key_canonical = person_identity_key(canonical, surname, table)
@@ -131,6 +132,19 @@ def test_given_name_variants_do_not_merge_different_names():
     pauline = person_identity_key("Pauline", "Mustermann", table)
     wilhelmine = person_identity_key("Wilhelmine", "Mustermann", table)
     assert pauline != wilhelmine
+
+
+def test_juljanna_and_juliana_resolve_to_the_same_identity():
+    # M044/S01 regression: the observed P7 spelling "Juljanna" must not
+    # create a second wife identity beside "Juliana" -- that duplicate half
+    # inflated the reported three-spouse count. Surname is synthetic
+    # (INV-05); only the given-name spellings are under test.
+    table = load_variant_table()
+    juliana = person_identity_key("Juliana", "Mustermann", table)
+    juljanna = person_identity_key("Juljanna", "Mustermann", table)
+    assert juljanna == juliana
+    # The shared side of the key is the canonical spelling's normalized form.
+    assert juljanna.given == normalize_name("Juliana")
 
 
 def test_normalize_place_merges_known_place_spellings():

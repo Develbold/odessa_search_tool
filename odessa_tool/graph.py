@@ -31,6 +31,13 @@ from .sanity import parse_date
 
 MAX_PARENTS_PER_CHILD = 2
 
+#: A person with more than this many DISTINCT spouse identities is the
+#: measured same-name fusion signal, not an ordinary remarriage. Two
+#: spouses stay allowed (a real remarriage, including one whose children
+#: carry no dates); a third is withheld unless the childbearing rule can
+#: justify splitting the extra union onto its own identity (M044/S02).
+MAX_DISTINCT_SPOUSES = 2
+
 # How far an edge moves you between generations, walking person_a ->
 # person_b. Parent-child edges always point parent -> child (see
 # build_relationship), so following one lands a generation *younger*.
@@ -1896,6 +1903,31 @@ class PersonGraph:
             if window is not None and _windows_overlap(window, candidate_window):
                 return spouse_id
         return None
+
+    def spouse_set_has_birth_year_conflict(
+        self, person_id: str, candidate_spouse_id: str | None = None,
+    ) -> bool:
+        """Would this person's spouse set -- optionally including one new
+        candidate -- contain a pair of birth years far enough apart for the
+        post-crawl ``split_fused_spouses`` pass to separate?
+
+        The crawl's three-spouse cap must not preempt that split (M044/S02).
+        A single no-year candidate can still belong to a cluster while two
+        existing spouses conflict with each other, so this checks every pair
+        in the combined set, not just the candidate against the incumbents.
+        A missing year conflicts with nothing, exactly as in
+        ``_spouse_years_conflict``."""
+        spouse_ids = self.spouses_of(person_id)
+        if candidate_spouse_id is not None and candidate_spouse_id not in spouse_ids:
+            spouse_ids = spouse_ids + [candidate_spouse_id]
+        for index, spouse_a in enumerate(spouse_ids):
+            for spouse_b in spouse_ids[index + 1:]:
+                if _spouse_years_conflict(
+                    self._people[spouse_a].birth_year,
+                    self._people[spouse_b].birth_year,
+                ):
+                    return True
+        return False
 
     def split_concurrent_spouse_cluster(
         self, person_id: str, spouse_id: str,

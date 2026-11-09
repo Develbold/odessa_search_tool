@@ -10,9 +10,14 @@ from . import presence
 from . import sanity
 from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
-from .graph import PersonGraph, _symmetric_endpoint_order, build_relationship
+from .graph import (
+    MAX_DISTINCT_SPOUSES,
+    PersonGraph,
+    _symmetric_endpoint_order,
+    build_relationship,
+)
 from .http_client import PoliteSession, RequestBudgetExceeded
-from .models import Evidence, FactSource, Person, Relationship, SearchHit
+from .models import Evidence, FactSource, Person, RelationCandidate, Relationship, SearchHit
 from .normalization import VariantTable, load_variant_table, person_identity_key
 from .review_verdicts import VerdictStore, store_path_for_index
 from .search_order import SearchQueue
@@ -91,6 +96,64 @@ def _rekey_marriage_pair(
     fact = marriage_by_pair.pop(old_key, None)
     if fact is not None:
         marriage_by_pair[new_key] = fact
+
+
+def _third_spouse_cap_applies(
+    graph: PersonGraph, subject: Person, relative: Person,
+) -> bool:
+    """Would linking this spouse add a third distinct union that no later
+    pass could justify splitting (M044/S02)?
+
+    Deliberately false when the candidate already is a spouse (a repeat
+    evidence edge changes no identity), when either side still has room
+    below MAX_DISTINCT_SPOUSES, or when a spouse birth-year conflict exists
+    -- the post-crawl split_fused_spouses pass owns that case and must not
+    be preempted by withholding the edge during the crawl."""
+    if relative.id in graph.spouses_of(subject.id):
+        return False
+    if (
+        len(graph.spouses_of(subject.id)) < MAX_DISTINCT_SPOUSES
+        and len(graph.spouses_of(relative.id)) < MAX_DISTINCT_SPOUSES
+    ):
+        return False
+    if graph.spouse_set_has_birth_year_conflict(subject.id, relative.id):
+        return False
+    if graph.spouse_set_has_birth_year_conflict(relative.id, subject.id):
+        return False
+    return True
+
+
+def _withhold_spouse_edge(
+    graph: PersonGraph,
+    subject: Person,
+    relative: Person,
+    candidate: RelationCandidate,
+    depth: int,
+    logger: logging.Logger,
+    reason: str,
+) -> None:
+    """Withhold one proposed spouse edge with the INV-03 shape shared by
+    both spouse-consistency refusals (M042/S05, M044/S02): an INFO log line
+    plus the same reviewable note on both Person nodes, carrying the pattern
+    and source so the reviewer can adjudicate the withheld union."""
+    logger.info(
+        "[depth %d] Not linking %s as spouse to %s: %s",
+        depth, relative.display_name(), subject.display_name(), reason,
+    )
+    graph.merge_person_attrs(
+        subject.id,
+        notes=[
+            f"Not linked as spouse to {relative.display_name()}: {reason} "
+            f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
+        ],
+    )
+    graph.merge_person_attrs(
+        relative.id,
+        notes=[
+            f"Not linked as spouse to {subject.display_name()}: {reason} "
+            f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
+        ],
+    )
 
 
 def _withhold_impossible_parent_child_edges(
@@ -1100,31 +1163,21 @@ def process_search_hit(
         # identity (the hub keeps its first family). When BOTH sides already
         # carry an overlapping union, no split is justified over the other,
         # so the edge is withheld with a note rather than fused (INV-03).
+        # M044/S02 adds the last-resort cap: when no overlap is provable
+        # (an undated union) and either endpoint already carries
+        # MAX_DISTINCT_SPOUSES distinct spouses, a further spouse would
+        # make the same-name fusion worse, so the edge is withheld with
+        # the same note instead of silently attaching. A duplicate-evidence
+        # edge for an already-recorded spouse is not a new identity and is
+        # left alone.
         if candidate.relation_type == "spouse":
             subject_conflict = graph.concurrent_spouse_conflict(edge_subject.id, relative.id)
             relative_conflict = graph.concurrent_spouse_conflict(relative.id, edge_subject.id)
             if subject_conflict is not None and relative_conflict is not None:
-                reason = (
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
                     "both people already have a recorded spouse whose childbearing "
-                    "window overlaps this proposed union"
-                )
-                logger.info(
-                    "[depth %d] Not linking %s as spouse to %s: %s",
-                    depth, relative.display_name(), edge_subject.display_name(), reason,
-                )
-                graph.merge_person_attrs(
-                    edge_subject.id,
-                    notes=[
-                        f"Not linked as spouse to {relative.display_name()}: {reason} "
-                        f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
-                    ],
-                )
-                graph.merge_person_attrs(
-                    relative.id,
-                    notes=[
-                        f"Not linked as spouse to {edge_subject.display_name()}: {reason} "
-                        f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
-                    ],
+                    "window overlaps this proposed union",
                 )
                 continue
             if subject_conflict is not None:
@@ -1153,6 +1206,14 @@ def process_search_hit(
                     graph.get_person(relative_conflict).display_name(),
                     edge_subject.display_name(), relative.display_name(),
                 )
+            elif _third_spouse_cap_applies(graph, edge_subject, relative):
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
+                    f"already linked to {MAX_DISTINCT_SPOUSES} distinct spouses and no "
+                    "childbearing overlap or birth-year conflict justifies a split -- a "
+                    "further spouse is very likely another same-named person fused into this one",
+                )
+                continue
         rel = build_relationship(edge_subject, relative, candidate)
 
         if candidate.relation_type == "parent-child":

@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
 from odessa_tool import crawl
 from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import load_variant_table
@@ -238,6 +240,180 @@ def test_second_wife_with_no_dated_children_attaches_as_today():
     husbands = _named(graph, *_HUSBAND)
     assert len(husbands) == 1, "no dated children means no provable overlap"
     assert len(graph.spouses_of(husbands[0].id)) == 2
+
+
+# ---------------------------------------------------------------------------
+# Variant-spelled wife: one Person, never two spouse nodes
+# ---------------------------------------------------------------------------
+
+def _variant_sheets(first_spelling: str, second_spelling: str, *, second_birth: str | None):
+    # The family-sheet parser splits fields on 2+ spaces (_FIELD_SPLIT_RE),
+    # so a single-space spelling/date gap silently emits no relative at all
+    # -- pad every field to keep the replay exercising the spouse path.
+    wife_2 = f"wife:     Tannenberg    {second_spelling}"
+    if second_birth is not None:
+        wife_2 += f"  {second_birth} Arzis"
+    return (
+        "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
+        f"wife:     Tannenberg    {first_spelling}  1 Jan 1858 Arzis\n"
+        "children:               Sterbweiderich  1 Jan 1878 Arzis\n",
+        "husband:  Quellenfeld   August\n" + wife_2 + "\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("first_spelling", "second_spelling", "second_birth"),
+    [
+        # The observed P7 spelling pair: the wife was recorded as Juliana on
+        # one sheet and Juljanna on another, producing two spouse nodes.
+        ("Juliana", "Juljanna", "1 Jan 1860"),
+        # Generic curated pair pinned by M042/S05's variant entry.
+        ("Christina", "Christiana", "1 Jan 1860"),
+        # The second sheet may also state no birth data at all; the identity
+        # key, not the dates, must still collapse the two spellings.
+        ("Juliana", "Juljanna", None),
+    ],
+    ids=["juliana-juljanna", "christina-christiana", "juliana-juljanna-undated"],
+)
+def test_variant_spelled_wife_is_one_identity_and_one_spouse_edge(
+    first_spelling, second_spelling, second_birth,
+):
+    """A wife recorded under two curated spellings must resolve onto one
+    Person. Before the variant entry this produced two spouse nodes (the
+    duplicate half of the measured three-spouse count)."""
+    sheet_1, sheet_2 = _variant_sheets(
+        first_spelling, second_spelling, second_birth=second_birth,
+    )
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, sheet_1,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_v1.txt",
+    )
+    _replay(graph, *_HUSBAND, sheet_2, url="https://example.invalid/s05_v2.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 1
+    # Exactly one wife identity -- never a duplicate node under the second
+    # spelling (the measured duplicate half of the three-spouse report).
+    assert len(_named(graph, first_spelling, "Tannenberg")) == 1
+    assert _named(graph, second_spelling, "Tannenberg") == [], (
+        f"{second_spelling} must resolve onto the {first_spelling} identity, "
+        "not create a second wife node"
+    )
+    spouse_ids = graph.spouses_of(husbands[0].id)
+    assert len(spouse_ids) == 1, (
+        f"{first_spelling}/{second_spelling} must be one wife, got "
+        f"{len(spouse_ids)} spouse nodes"
+    )
+    spouse = graph.get_person(spouse_ids[0])
+    assert spouse.primary_surname == "Tannenberg"
+    assert spouse.primary_given == first_spelling, (
+        "the two sheets must resolve onto the first spelling's Person, not a duplicate"
+    )
+    # The existing "Linked to N spouses" review note is only added for >=2
+    # spouses; a collapsed one-wife husband must not carry it.
+    assert not any(note.startswith("Linked to ") for note in husbands[0].notes)
+
+
+# ---------------------------------------------------------------------------
+# Three-spouse cap: no provable overlap -> withhold the third, never fuse
+# ---------------------------------------------------------------------------
+
+_SHEET_THREE_WIVES_1 = (
+    "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
+    "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
+    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+)
+_SHEET_THREE_WIVES_2 = (
+    "husband:  Quellenfeld   August\n"
+    "wife:     Tannenberg    Amalie     1 Jan 1860 Arzis\n"
+)
+_SHEET_THREE_WIVES_3 = (
+    "husband:  Quellenfeld   August\n"
+    "wife:     Tannenberg    Barbara    1 Jan 1862 Arzis\n"
+)
+
+
+def test_third_distinct_spouse_is_withheld_when_no_overlap_is_provable(caplog):
+    """The measured three-spouse shape: two unions have no dated shared
+    children, so the childbearing rule cannot split them, and the fallback
+    birth-year clustering sees no conflict. The cap withholds the third
+    edge instead of leaving one node with three spouses."""
+    graph = PersonGraph()
+    caplog.set_level(logging.INFO, logger=_LOG.name)
+    _replay(
+        graph, *_HUSBAND, _SHEET_THREE_WIVES_1,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_c1.txt",
+    )
+    _replay(graph, *_HUSBAND, _SHEET_THREE_WIVES_2, url="https://example.invalid/s05_c2.txt")
+    _replay(graph, *_HUSBAND, _SHEET_THREE_WIVES_3, url="https://example.invalid/s05_c3.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 1, "undated unions cannot justify a split"
+    husband = husbands[0]
+    spouse_names = {
+        graph.get_person(sid).display_name() for sid in graph.spouses_of(husband.id)
+    }
+    assert spouse_names == {"Marta Moosbeck", "Amalie Tannenberg"}, (
+        f"the third spouse must be withheld, got {sorted(spouse_names)}"
+    )
+    assert len(graph.spouses_of(husband.id)) == 2
+    assert any(
+        "already linked to 2 distinct spouses" in note for note in husband.notes
+    ), "the withheld third spouse must carry a reviewable note"
+    bertha = next(
+        p for p in graph.people()
+        if p.primary_given == "Barbara" and p.primary_surname == "Tannenberg"
+    )
+    assert any(
+        "already linked to 2 distinct spouses" in note for note in bertha.notes
+    ), "the withheld third spouse must carry the note on the spouse side too"
+    # Slice verification: the withhold is not silent -- one INFO line names
+    # the withheld edge and both endpoints, matching the spouse-withhold
+    # vocabulary shared with the M042/S05 split refusal.
+    withheld_logs = [
+        record.getMessage() for record in caplog.records
+        if record.levelno == logging.INFO
+        and "Not linking" in record.getMessage()
+        and "already linked to 2 distinct spouses" in record.getMessage()
+    ]
+    assert withheld_logs, "the withheld third spouse must emit an INFO log line"
+    assert any(
+        "Barbara Tannenberg" in line and "August Quellenfeld" in line
+        for line in withheld_logs
+    ), f"the INFO line must name both endpoints, got {withheld_logs}"
+
+
+def test_repeat_spouse_evidence_at_the_cap_is_not_withheld():
+    """The cap fires only for a NEW distinct spouse id. A document that
+    repeats a union already recorded (same spouse identity, second evidence
+    source) must not be withheld or annotated -- there is no third
+    identity, so preserving the edge is required."""
+    graph = PersonGraph()
+    _replay(
+        graph, *_HUSBAND, _SHEET_THREE_WIVES_1,
+        birth_year="1 Jan 1856", birth_place="Arzis", url="https://example.invalid/s05_c1.txt",
+    )
+    _replay(graph, *_HUSBAND, _SHEET_THREE_WIVES_2, url="https://example.invalid/s05_c2.txt")
+    # Replay the Marta union a second time: same spouse id, new evidence.
+    _replay(graph, *_HUSBAND, _SHEET_THREE_WIVES_1, url="https://example.invalid/s05_c1_repeat.txt")
+
+    husbands = _named(graph, *_HUSBAND)
+    assert len(husbands) == 1, "repeat evidence must not create or split identity"
+    husband = husbands[0]
+    assert len(graph.spouses_of(husband.id)) == 2, (
+        "the repeat evidence edge must keep the two recorded unions"
+    )
+    assert not any(
+        "already linked to 2 distinct spouses" in note for note in husband.notes
+    ), "a duplicate-evidence spouse edge must not be withheld by the cap"
+    marta = next(
+        p for p in graph.people()
+        if p.primary_given == "Marta" and p.primary_surname == "Moosbeck"
+    )
+    assert not any(
+        "already linked to 2 distinct spouses" in note for note in marta.notes
+    ), "a duplicate-evidence spouse edge must not annotate the spouse side"
 
 
 # ---------------------------------------------------------------------------
