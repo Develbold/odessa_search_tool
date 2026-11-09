@@ -194,3 +194,71 @@ def test_a_non_parent_subject_emits_no_register_child():
     names = {(p.primary_given, p.primary_surname) for p in graph.people()}
     assert names == {absent}, "an absent subject must not pull the register's children in"
     assert _person_by_name(graph, _LYDIA) is None
+
+
+# ---------------------------------------------------------------------------
+# M046/S01: the row's child birth year also validates the parent-couple
+# spouse edge. A child's own row can make one named parent impossible; the
+# parent-child edge is already rejected, and the parent-couple marriage must
+# not survive that same rejection.
+# ---------------------------------------------------------------------------
+
+_IMPOSSIBLE_MOTHER_TEXT = _reg_doc([
+    _reg_row("Steinmark, Lydia", "16 Oct 1884", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Magdalene", "18 Jan 1886", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Pauline", "25 Oct 1887", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Emma", "3 Jul 1888", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Otto", "9 Sep 1889", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+])
+
+
+def _replay_with_mother_birth_year(mother_birth_year: str):
+    """Replay the register with the mother pre-recorded at a chosen birth
+    year, as a prior document would have done, then read the father's row."""
+    graph = PersonGraph()
+    variants = load_variant_table()
+    father = graph.get_or_create_person(*_FATHER, variants, 0)
+    graph.merge_person_attrs(father.id, birth_year="1850")
+    mother = graph.get_or_create_person(*_MOTHER, variants, 0)
+    graph.merge_person_attrs(mother.id, birth_year=mother_birth_year)
+    crawl.process_search_hit(
+        graph, father, *_FATHER, _IMPOSSIBLE_MOTHER_TEXT, _URL, 0,
+        config=None, variant_table=variants, logger=_LOG, queue=None,
+    )
+    return graph, father, mother
+
+
+def test_impossible_mother_withholds_the_register_parent_couple_spouse_edge():
+    """The measured P16 shape: mother b. 1878, register child b. 1884. The
+    parent-child edge for that mother is rejected with a 6-year gap, so the
+    same row must not marry her to the child's father."""
+    graph, father, mother = _replay_with_mother_birth_year("1878")
+
+    assert graph.spouses_of(father.id) == [], (
+        "a parent-couple spouse edge contradicted by the row's child birth year must be withheld"
+    )
+    assert any(
+        "register row's child" in note and "below the plausible minimum" in note
+        for note in mother.notes
+    ), "the impossible mother must carry the reviewable refusal note"
+    assert any(
+        "register row's child" in note for note in father.notes
+    ), "the father must carry the refusal note too"
+
+    # INV-03: the people and the plausible edges stay.
+    lydia = _person_by_name(graph, _LYDIA)
+    assert lydia is not None
+    assert _directed_edge(graph, "parent-child", father, lydia) is not None
+
+
+def test_plausible_register_parent_couple_keeps_the_spouse_edge():
+    """Non-vacuity: with a chronologically plausible mother the register
+    parent couple is still married."""
+    graph, father, mother = _replay_with_mother_birth_year("1860")
+
+    assert graph.spouses_of(father.id) == [mother.id]

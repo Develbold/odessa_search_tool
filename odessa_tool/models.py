@@ -141,6 +141,13 @@ class RelationCandidate:
     # carry no sheet/row to key a record-context lookup against).
     context_birth_year: str | None = None
     context_birth_place: str | None = None
+    # A register child row's own birth year when this candidate is the
+    # row's parent-couple spouse derivation (register_spouse). It lets the
+    # crawl apply the same parent-vs-child sanity check that already
+    # rejects the row's register_child edge, so an impossible parent is
+    # not still married to the other parent (M046/S01). None for every
+    # other pattern, including family-sheet spouse rows.
+    register_child_birth_year: str | None = None
 
 
 @dataclass

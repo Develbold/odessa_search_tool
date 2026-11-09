@@ -98,6 +98,35 @@ def _rekey_marriage_pair(
         marriage_by_pair[new_key] = fact
 
 
+def _register_parent_couple_violation(
+    subject: Person, relative: Person, candidate: RelationCandidate,
+) -> str | None:
+    """The sanity reason a register parent-couple spouse edge must be
+    withheld, or None (M046/S01).
+
+    A register row emits its parent-couple spouse candidate and its child
+    parent-child candidate independently. The child edge already runs the
+    parent-vs-child gap check; when that child's birth year makes one of the
+    named parents impossible, the same row must not still marry the two
+    parents. Only register_spouse candidates carry the child birth year, so
+    family-sheet spouse paths are untouched."""
+    if (
+        candidate.pattern_name != "register_spouse"
+        or not candidate.register_child_birth_year
+    ):
+        return None
+    for parent in (subject, relative):
+        violation = sanity.check_parent_child_birth_data(
+            parent, candidate.register_child_birth_year,
+        )
+        if violation is not None:
+            return (
+                f"the register row's child (b. {candidate.register_child_birth_year}) "
+                f"makes {parent.display_name()} implausible as a parent: {violation.reason}"
+            )
+    return None
+
+
 def _third_spouse_cap_applies(
     graph: PersonGraph, subject: Person, relative: Person,
 ) -> bool:
@@ -1171,6 +1200,15 @@ def process_search_hit(
         # edge for an already-recorded spouse is not a new identity and is
         # left alone.
         if candidate.relation_type == "spouse":
+            register_violation = _register_parent_couple_violation(
+                edge_subject, relative, candidate,
+            )
+            if register_violation is not None:
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
+                    register_violation,
+                )
+                continue
             subject_conflict = graph.concurrent_spouse_conflict(edge_subject.id, relative.id)
             relative_conflict = graph.concurrent_spouse_conflict(relative.id, edge_subject.id)
             if subject_conflict is not None and relative_conflict is not None:

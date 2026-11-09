@@ -502,6 +502,18 @@ Weber, Ida                     3 Jun 1922 Neu Arcis     Wilhelm         Weber, A
 """
 
 
+def test_register_spouse_candidate_carries_the_childs_birth_year():
+    """The parent-couple spouse candidate keeps the row's child birth data,
+    so crawl.py can apply the same parent-vs-child gap check that the
+    register_child edge already gets (M046/S01)."""
+    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    spouses = [c for c in r.candidates if c.pattern_name == "register_spouse"]
+    assert len(spouses) == 1, "one parent-couple candidate for this mother"
+    assert spouses[0].register_child_birth_year in {
+        "20 Oct 1904", "18 Jan 1908", "25 Oct 1909",
+    }
+
+
 def test_spouse_derivation_is_withheld_for_two_distinct_same_named_identities(caplog):
     # Each Anna is a Mother cell in one child row, so ``spouses`` holds two
     # couples for the one variant-conflated name -- pre-fix both husbands were

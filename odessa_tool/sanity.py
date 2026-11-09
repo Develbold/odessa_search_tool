@@ -124,9 +124,16 @@ def _max_parent_child_gap_years(parent: Person) -> int:
     return MAX_FATHER_CHILD_GAP_YEARS
 
 
-def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
+def check_parent_child_birth_data(
+    parent: Person, child_birth_year: str | None,
+) -> SanityViolation | None:
+    """The birth/death gap checks of :func:`check_parent_child` against a
+    child whose Person has not been minted yet -- e.g. a register row's
+    NAME cell, which is only a name plus birth data at derivation time.
+    Sharing this body keeps the register parent-couple spouse guard (M046)
+    and the ordinary parent-child edge check on exactly the same rule."""
     parent_birth = parse_date(parent.birth_year)
-    child_birth = parse_date(child.birth_year)
+    child_birth = parse_date(child_birth_year)
     if parent_birth and child_birth:
         gap_years = child_birth.year - parent_birth.year
         if gap_years < MIN_PARENT_CHILD_GAP_YEARS:
@@ -152,6 +159,10 @@ def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
                 f"{MAX_POSTHUMOUS_BIRTH_YEARS}y)"
             )
     return None
+
+
+def check_parent_child(parent: Person, child: Person) -> SanityViolation | None:
+    return check_parent_child_birth_data(parent, child.birth_year)
 
 
 def check_siblings(sibling_a: Person, sibling_b: Person) -> SanityViolation | None:

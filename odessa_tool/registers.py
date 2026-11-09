@@ -1715,6 +1715,7 @@ def register_candidates(
                 pattern_name="register_spouse",
                 evidence_snippet=child_row.raw[:400],
                 document_url=document_url,
+                register_child_birth_year=child_row.birth_year,
             ))
 
     # Child: the same ``spouses`` map already pairs each parent with the

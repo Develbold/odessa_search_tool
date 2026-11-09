@@ -5,6 +5,7 @@ from odessa_tool.sanity import (
     check_lifespan,
     check_marriage,
     check_parent_child,
+    check_parent_child_birth_data,
     check_siblings,
     check_spouse_sex,
 )
@@ -12,6 +13,25 @@ from odessa_tool.sanity import (
 
 def _person(given="Given", surname="Surname", **kwargs) -> Person:
     return Person(id="P1", primary_given=given, primary_surname=surname, **kwargs)
+
+
+def test_check_parent_child_birth_data_shares_the_same_gap_rule():
+    # The register parent-couple guard (M046) checks a child that has only
+    # a row's birth year, not a minted Person; it must use exactly the same
+    # 12-year minimum as the ordinary edge check.
+    parent = _person(birth_year="1878")
+    assert check_parent_child_birth_data(parent, "1884") is not None
+    assert check_parent_child_birth_data(parent, "1900") is None
+    assert check_parent_child_birth_data(parent, None) is None
+
+
+def test_check_parent_child_birth_data_skips_unparseable_dates():
+    # A date the parser cannot read is absence of evidence, not positive
+    # contradiction, so the register parent-couple guard must stay silent
+    # rather than invent a refusal from a malformed cell (M046/S01).
+    parent = _person(birth_year="1878")
+    assert check_parent_child_birth_data(parent, "about 1884") is None
+    assert check_parent_child_birth_data(_person(birth_year="?"), "1884") is None
 
 
 def test_check_parent_child_flags_too_small_a_gap():
