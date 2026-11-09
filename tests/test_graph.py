@@ -163,6 +163,39 @@ def test_resolve_child_identity_suffix_for_parent_conflict_real_world_adele_Sied
     assert bernhards_adele.id != child.id
 
 
+def test_resolve_child_identity_suffix_skips_split_off_variant_without_parent_edges():
+    """Regression (M042 crawl abort): a split-off identity can exist in
+    _people before any parent-child edge touches it. The parent-pair scan
+    must read that as "no recorded parents", not call predecessors() on a
+    node the parent-child graph does not have -- which aborted the crawl
+    with NetworkXError: The node P<n> is not in the digraph."""
+    g = PersonGraph()
+    child = g.get_or_create_person("Adele", "Tannberg", VARIANTS, 0)
+    g.merge_person_attrs(child.id, birth_year="15 Oct 1934", birth_place="Sterbweideenstal")
+    for name, surname in (("Gottlieb", "Tannberg"), ("Lydia", "Steinmark")):
+        parent = g.get_or_create_person(name, surname, VARIANTS, 0)
+        g.add_relationship(Relationship(
+            type="parent-child", person_a=parent.id, person_b=child.id,
+            confidence=0.85, evidence=_evidence(),
+        ))
+
+    # A split-off identity under the same name with no parent-child edge yet.
+    orphan = g.get_or_create_person(
+        "Adele", "Tannberg", VARIANTS, 1, identity_suffix="1900",
+    )
+    assert not g._parent_child_graph.has_node(orphan.id)
+
+    bernhard = g.get_or_create_person("Bernhard", "Tannberg", VARIANTS, 0)
+    rosina = g.get_or_create_person("Rosina", "Ahornbeck", VARIANTS, 0)
+
+    suffix = g.resolve_child_identity_suffix_for_parent_conflict(
+        "Adele", "Tannberg", VARIANTS, bernhard.id, "24 Sep 1936", None,
+        parent_pair_ids=(bernhard.id, rosina.id),
+    )
+    assert suffix is not None
+    assert suffix != "1900", "the parentless split-off identity is not this pair"
+
+
 def test_subject_visit_conflict_none_when_no_existing_data():
     g = PersonGraph()
     p = g.get_or_create_person("Anna", "Weber", VARIANTS, 0)

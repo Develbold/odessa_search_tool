@@ -650,6 +650,20 @@ class PersonGraph:
             if v_given == given_key and v_surname == surname_key and suffix is not None
         ]
 
+    def _recorded_parents(self, person_id: str) -> frozenset[str]:
+        """The parents currently recorded for one person, or the empty set
+        when the person is not a node of the parent-child graph.
+
+        ``_parent_child_graph`` only gains a node when a parent-child edge
+        touches it. A split-off identity is added to ``_people`` (and the
+        identity index) before its first parent-child edge exists, so
+        asking the graph directly can raise NetworkXError for a perfectly
+        valid Person. Absence of a node means absence of recorded parents,
+        not an unknown person -- exactly the reading the callers need."""
+        if not self._parent_child_graph.has_node(person_id):
+            return frozenset()
+        return frozenset(self._parent_child_graph.predecessors(person_id))
+
     def _is_split_identity(self, person_id: str) -> bool:
         """Is this Person an indexed split-off identity (its key carries a
         canonical suffix), rather than the default identity for its name?
@@ -760,7 +774,7 @@ class PersonGraph:
         fact_pair = frozenset(parent_pair_ids or ())
         pair_differs = False
         if len(fact_pair) >= MAX_PARENTS_PER_CHILD:
-            recorded = frozenset(self._parent_child_graph.predecessors(existing_id))
+            recorded = self._recorded_parents(existing_id)
             pair_differs = fact_pair != recorded
 
         if not (year_differs or place_differs or pair_differs):
@@ -770,7 +784,7 @@ class PersonGraph:
             # existing split-off identity already carrying exactly this
             # pair is the same child mentioned again, not a new one.
             for suffix, person in self._split_off_variants(key.given, key.surname):
-                recorded_pair = frozenset(self._parent_child_graph.predecessors(person.id))
+                recorded_pair = self._recorded_parents(person.id)
                 if recorded_pair == fact_pair:
                     return suffix
             # Key the suffix on the parents' canonical NAMES (the registers'
