@@ -421,6 +421,119 @@ def test_two_same_named_siblings_with_distinct_birth_years_are_both_emitted():
     assert got == {("20 Oct 1904", "Neu Arcis"), ("18 Jan 1908", "Neu Arcis")}
 
 
+# ---------------------------------------------------------------------------
+# M036: register_child, the parent->child direction. The negative guard the
+# new emission introduces: a "junior" named for the subject, whose row also
+# names the subject as a parent, must not derive a self-parent-child edge.
+# ---------------------------------------------------------------------------
+
+# A register where the subject (Sterbweiderich Steinmark) is a father cell in every
+# row, including one row whose NAME cell is also "Steinmark, Sterbweiderich" -- a
+# son named for his father. Row order is scrambled on purpose: the emission
+# must still be byte-deterministic (sorted by child name then row text).
+_JUNIOR_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Sterbweiderich          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 15
+Steinmark, Magdalene          25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 16
+Steinmark, Pauline             8 May 1910 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 17
+Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
+"""
+
+
+def _child_candidates(r):
+    return [c for c in r.candidates if c.pattern_name == "register_child"]
+
+
+def test_a_junior_named_for_the_subject_is_not_emitted_as_its_own_child():
+    # The junior's row names Sterbweiderich as father, so the spouse map pairs him
+    # with the subject -- but the child's identity resolves to the subject's
+    # own key, so no self-parent-child edge may be derived. Mirrors the
+    # sibling loop's ``key == want`` skip.
+    r = _facts(_JUNIOR_DOC, "Sterbweiderich", "Steinmark")
+    children = {c.raw_name for c in _child_candidates(r)}
+    assert "Sterbweiderich Steinmark" not in children
+    assert children == {"Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"}
+
+
+def test_register_child_candidates_are_byte_deterministic():
+    # The source is a set of (other_parent, child_row) tuples -- hash-randomized
+    # iteration order across processes unless sorted. Both calls in one process
+    # must agree, and the order must follow (normalized child name, row text).
+    first = [c.raw_name for c in _child_candidates(_facts(_JUNIOR_DOC, "Sterbweiderich", "Steinmark"))]
+    second = [c.raw_name for c in _child_candidates(_facts(_JUNIOR_DOC, "Sterbweiderich", "Steinmark"))]
+    assert first == second == ["Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"]
+
+
+# -- M036/S01/T02: the parent->child derivation in the tracked _DOC fixture --
+
+
+def test_a_parent_cell_subject_emits_all_three_children_as_register_child():
+    # Sterbweiderich Steinmark appears ONLY as a Father cell in _DOC -- he has no
+    # name row of his own. Every row naming him as father is his child, so the
+    # register must emit all three children as parent-child candidates, with
+    # the role/relation the graph maps to subject=parent / relative=child.
+    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    children = {c.raw_name: c for c in _child_candidates(r)}
+    assert set(children) == {"Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"}
+    for name, c in children.items():
+        assert c.relation_type == "parent-child", name
+        assert c.role == "subject-is-parent-list", name
+        assert c.pattern_name == "register_child", name
+        # No parent-context birth data: the row's OWN birth data is the
+        # child's (the register_sibling precedent).
+        assert c.context_birth_year is None, name
+        assert c.context_birth_place is None, name
+
+
+def test_a_mother_cell_subject_also_emits_the_three_children():
+    # Symmetric case: Christiana Quellenfeld is the Mother cell on the same
+    # three rows, so the derivation must fire from the mother column too.
+    r = _facts(_DOC, "Christiana", "Quellenfeld")
+    children = {c.raw_name: c for c in _child_candidates(r)}
+    assert set(children) == {"Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"}
+    for name, c in children.items():
+        assert c.relation_type == "parent-child", name
+        assert c.role == "subject-is-parent-list", name
+        assert c.pattern_name == "register_child", name
+
+
+def test_a_child_subject_emits_no_register_child_candidate():
+    # INV-01: a child is not a parent cell in its own row (nor in any sibling
+    # row), so reading the document as Magdalene Steinmark must derive no
+    # parent->child candidate for her.
+    r = _facts(_DOC, "Magdalene", "Steinmark")
+    assert _child_candidates(r) == []
+
+
+def test_register_child_carries_the_childs_own_birth_data_not_the_subjects():
+    # Birth-data propagation: identity resolution splits same-named children
+    # by their own row's birth data, so each register_child candidate must
+    # carry the child row's birth_year/birth_place -- not the subject's.
+    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    got = {
+        c.raw_name: (c.birth_year, c.birth_place)
+        for c in _child_candidates(r)
+    }
+    assert got == {
+        "Lydia Steinmark": ("20 Oct 1904", "Neu Arcis"),
+        "Magdalene Steinmark": ("18 Jan 1908", "Neu Arcis"),
+        "Pauline Steinmark": ("25 Oct 1909", "Neu Arcis"),
+    }
+
+
+def test_register_child_evidence_is_the_child_row_and_the_document_url():
+    # Provenance: the candidate's evidence snippet is the child row's own text
+    # (so the review explorer/GEDCOM provenance label the derivation source)
+    # and the document URL is carried through unchanged.
+    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    lydia = next(c for c in _child_candidates(r) if c.raw_name == "Lydia Steinmark")
+    assert lydia.document_url == _URL
+    assert "Steinmark, Lydia" in lydia.evidence_snippet
+    assert lydia.evidence_snippet in _DOC
+
+
 # ----------------------------------------------------------------------
 # D053: the columnar-register document-shape classifier
 # ----------------------------------------------------------------------

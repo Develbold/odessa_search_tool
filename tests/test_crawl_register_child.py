@@ -1,0 +1,196 @@
+"""M036/S02 regression suite: the columnar vital register's parent->child
+derivation must reach the CRAWL level, not just the parser.
+
+``registers.register_candidates`` (S01) emits the row's NAME cell as a
+``register_child`` ``RelationCandidate`` when the crawl subject appears as
+that row's Father or Mother cell -- the child named only in a parent's
+register row, never in a row of its own.  The parser-level proof lives in
+``tests/test_registers.py``; this suite proves the engine consequence: a
+parent-cell subject actually MINTS the child node and stores the
+parent-child edge through ``crawl.process_search_hit`` (queue-less), which
+is what makes the child appear in the GEDCOM export and the review
+explorer.  Without that, a child reachable only through its parents stays
+invisible to the crawl (the motivating real-world recall shape is a child
+who was filed as missing and could only be found this way).
+
+The fixture is a birth register whose five children all share the same
+Father + Mother cells, and in which NEITHER parent has a name row of its
+own -- both occur only as parents.  Every name below is drawn from
+``SYNTHETIC_POOL`` (scripts/scan_personal_data.py) and carries no real
+personal data.  The fixed-width ``_reg_row``/``_reg_doc`` helpers and the
+register header are the ones already proven to parse and emit
+``register_child``/``register_spouse`` in
+``tests/test_crawl_recall_relationship.py``.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from odessa_tool import crawl, registers
+from odessa_tool.graph import PersonGraph
+from odessa_tool.normalization import load_variant_table
+
+_LOG = logging.getLogger("test_crawl_register_child")
+
+_URL = "https://example.invalid/reg_children.txt"
+
+
+def _reg_row(last_first: str, date: str, place: str, father: str, mother: str,
+             film: str = "2766533/1 14") -> str:
+    """One fixed-width register row on the committed column grid."""
+    return f"{last_first:<30}{date:<12}{place:<15}{father:<16}{mother:<25}{film}"
+
+
+def _reg_doc(rows: list[str]) -> str:
+    """A columnar register document (5+ data rows) from fixed-width rows."""
+    return (
+        "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
+        "\n"
+        "Last, First                   Date         Year Place      Father          "
+        "Mother                   Film/It\n"
+        + "\n".join(rows) + "\n"
+    )
+
+
+# Five children of Sterbweiderich Steinmark + Christiana Quellenfeld.  NEITHER
+# parent has a name row: Sterbweiderich and Christiana occur only in the
+# Father/Mother cells, which is exactly the shape the parent->child
+# derivation exists for (a child whose only trace is a parent's row).
+REG_CHILDREN_TEXT = _reg_doc([
+    _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Pauline", "25 Oct 1909", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+    _reg_row("Steinmark, Otto", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+             "Quellenfeld, Christiana"),
+])
+
+_FATHER = ("Sterbweiderich", "Steinmark")
+_MOTHER = ("Christiana", "Quellenfeld")
+_LYDIA = ("Lydia", "Steinmark")
+
+
+def _replay(subjects: list[tuple[str, str]], text: str = REG_CHILDREN_TEXT) -> PersonGraph:
+    """Rebuild the graph through the real engine seam (``crawl.process_search_hit``,
+    queue-less) over the register, one subject per call -- the same
+    cross-product shape ``review_replay.replay_graph`` uses."""
+    graph = PersonGraph()
+    variant_table = load_variant_table()
+    for given, surname in subjects:
+        person = graph.get_or_create_person(given, surname, variant_table, 0)
+        crawl.process_search_hit(
+            graph, person, given, surname, text, _URL, 0,
+            config=None, variant_table=variant_table, logger=_LOG, queue=None,
+        )
+    return graph
+
+
+def _person_by_name(graph: PersonGraph, name: tuple[str, str]):
+    return next(
+        (p for p in graph.people() if (p.primary_given, p.primary_surname) == name),
+        None,
+    )
+
+
+def _directed_edge(graph: PersonGraph, rel_type: str, parent, child):
+    """The relationship edge of ``rel_type`` pointing parent -> child, or None.
+
+    Parent-child edges are directed (``graph.build_relationship`` puts the
+    parent in ``person_a`` and the child in ``person_b``), so unlike the
+    symmetric sibling/spouse helper this one asserts direction.
+    """
+    return next(
+        (r for r in graph.relationships()
+         if r.type == rel_type and r.person_a == parent.id and r.person_b == child.id),
+        None,
+    )
+
+
+def _register_child_candidates(given: str, surname: str):
+    """The ``register_child`` candidates the parser derives for one subject."""
+    result = registers.register_candidates(REG_CHILDREN_TEXT, given, surname, _URL)
+    return [c for c in result.candidates if c.pattern_name == "register_child"]
+
+
+# ---------------------------------------------------------------------------
+# The crawl-level consequence: a parent-cell subject mints the child node.
+# ---------------------------------------------------------------------------
+
+def test_parent_cell_subject_mints_the_child_node():
+    """Replaying Sterbweiderich Steinmark alone -- a father cell in every row and
+    no name row of his own -- must mint Lydia Steinmark as a node, carrying
+    HER row's birth year, not the subject's (the subject states none)."""
+    graph = _replay([_FATHER])
+    Sterbweiderich = _person_by_name(graph, _FATHER)
+    lydia = _person_by_name(graph, _LYDIA)
+    assert Sterbweiderich is not None, "the replayed subject must be a node"
+    assert lydia is not None, "a child named only in a parent's row must become a node"
+    assert lydia.birth_year == "20 Oct 1904"
+    assert Sterbweiderich.birth_year is None, "the subject's own row states no birth data"
+
+
+def test_parent_cell_subject_stores_a_parent_child_edge():
+    """The child node must be LINKED: a parent-child edge with the subject in
+    ``person_a`` (parent) and the child in ``person_b`` -- the edge the
+    GEDCOM FAM structure and the review explorer read."""
+    graph = _replay([_FATHER])
+    Sterbweiderich = _person_by_name(graph, _FATHER)
+    lydia = _person_by_name(graph, _LYDIA)
+    assert Sterbweiderich is not None and lydia is not None
+    edge = _directed_edge(graph, "parent-child", Sterbweiderich, lydia)
+    assert edge is not None, "the derived child must carry a parent-child edge from the subject"
+    assert edge.person_a == Sterbweiderich.id
+    assert edge.person_b == lydia.id
+
+
+def test_both_parent_cells_derive_edges_to_the_child():
+    """The mother column derives the same relation independently: replaying
+    Sterbweiderich AND Christiana gives Lydia parent-child edges to BOTH parents,
+    which is what a later recall of the child needs to resolve."""
+    graph = _replay([_FATHER, _MOTHER])
+    Sterbweiderich = _person_by_name(graph, _FATHER)
+    christiana = _person_by_name(graph, _MOTHER)
+    lydia = _person_by_name(graph, _LYDIA)
+    assert Sterbweiderich is not None and christiana is not None and lydia is not None
+    father_edge = _directed_edge(graph, "parent-child", Sterbweiderich, lydia)
+    mother_edge = _directed_edge(graph, "parent-child", christiana, lydia)
+    assert father_edge is not None, "father cell must derive the edge"
+    assert mother_edge is not None, "mother cell must derive the edge"
+
+
+# ---------------------------------------------------------------------------
+# Negative guards (INV-01 subject-relative extraction): the derivation fires
+# only when the subject IS the parent, and never for an absent person.
+# ---------------------------------------------------------------------------
+
+def test_child_as_subject_emits_no_self_parent_child_edge():
+    """Reading the same document as Lydia (a child) must derive no
+    parent->child candidate: she is no row's Father/Mother cell, so she is
+    never her own parent -- no self edge, no register_child candidate."""
+    assert _register_child_candidates(*_LYDIA) == []
+
+    graph = _replay([_LYDIA])
+    lydia = _person_by_name(graph, _LYDIA)
+    assert lydia is not None
+    self_edges = [
+        r for r in graph.relationships()
+        if r.person_a == lydia.id and r.person_b == lydia.id
+    ]
+    assert self_edges == [], "a child is not its own parent (INV-01)"
+
+
+def test_a_non_parent_subject_emits_no_register_child():
+    """A subject who is no row's parent (here a name absent from the
+    document) derives no register_child candidate and mints no child node."""
+    absent = ("Jakob", "Dornfeld")
+    assert _register_child_candidates(*absent) == []
+
+    graph = _replay([absent])
+    names = {(p.primary_given, p.primary_surname) for p in graph.people()}
+    assert names == {absent}, "an absent subject must not pull the register's children in"
+    assert _person_by_name(graph, _LYDIA) is None

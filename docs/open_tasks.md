@@ -3679,3 +3679,77 @@ source typo, but it also misses the cross-document same-village case. Left
 open deliberately: decide whether death-before-birth should override
 place-agreement (aligning `resolve_identity_suffix` with the extraction
 merge), or keep the asymmetry and record it as intended.
+
+## 39. Register parent→child edge derivation (R083 follow-up): the child named only in a parent's register row is now minted and enqueued (M036/S01+S02)
+
+Section 36 closed two of R083's three missing-relationship directions:
+the sibling edge between two rows sharing resolved Father/Mother cells,
+and the spouse edge between the couple those cells name.  It stopped
+short of the third: the **parent→child** edge from a parent cell to the
+row's name cell.  The gap's shape is a person whose name appears in no
+register row of its own -- it occurs only as the name cell of a parent's
+register row, the row in which the crawl subject is the Father or Mother
+cell.  Before M036 the parent's visit derived the spouse (the other parent
+cell) but dropped the row's name cell, so the child was never minted or
+enqueued: absent from the GEDCOM export, the review explorer, and
+therefore from any recall filed against it -- ``still_missing`` forever,
+because the person never existed in the replayed graph.
+
+**What landed (M036/S01).** ``odessa_tool/registers.py::register_candidates``
+now emits a ``register_child`` ``RelationCandidate`` for every row whose
+name cell names the subject's child, i.e. each row in which the subject
+appears as the Father or Mother cell.  It reuses
+``role="subject-is-parent-list"`` -- an existing role, already in
+``graph._SUBJECT_IS_PARENT_ROLES`` -- so ``build_relationship`` maps it to
+subject=parent / relative=child and ``crawl.py``'s ordinary relatives loop
+mints and enqueues the child (no new role, and no change needed to
+``_relationship_index``, whose ``spouses`` map already carries the row's
+``child_row``, nor to ``graph.py``, ``review_harness.py`` or
+``crawl.py``).  The candidate carries ``pattern_name="register_child"``,
+``confidence=0.85``, ``evidence_snippet=child_row.raw[:400]`` and the
+child's **own** ``birth_year``/``birth_place`` (not the subject's -- a
+parent cell states no birth data), so the child is minted with the birth
+data from its own row.
+
+Two properties keep the emission safe and deterministic.  Iteration is
+sorted by ``(normalized name, child_row.raw)``, matching the sibling and
+spouse loops, so candidate order is byte-stable across processes (Python
+set iteration is hash-randomized); a ``seen_children`` dedup keyed on
+``(normalized name, birth_year, birth_place)`` suppresses byte-identical
+rows while preserving two same-named children with distinct birth data
+for identity resolution (INV-02).  A self guard skips a child whose
+identity resolves to the subject's own key -- a "junior" named for the
+subject, whose row also names the subject as a parent, must not derive a
+self parent-child edge.  INV-01 holds: the derivation is subject-relative
+and fires only when the subject is one of the row's parents, never from
+another person's row.
+
+**Offline closure proof (M036/S02).**
+``tests/test_crawl_register_child.py`` (5 tests) drives
+``crawl.process_search_hit`` queue-less over a synthetic five-child
+register in which neither parent has a name row of its own.  A
+father-cell-only subject mints the child with the child row's own birth
+year; the parent→child edge is stored with the subject in ``person_a``;
+replaying both parents gives the child parent-child edges to both;
+replaying the child alone emits no self parent-child edge; and a subject
+who is no row's parent emits no ``register_child`` candidate at all.
+``tests/test_crawl_register_child_proof.py`` (1 test) is the end-to-end
+recall replay-acceptance: the pre-S01 engine is reproduced by filtering
+``register_child`` candidates out of ``registers.register_candidates``,
+that export lacks the child while still carrying both parents (the spouse
+derivation intact), ``record_recall_person(..., relation="child")``
+answers ``still_missing`` under the pre-S01 engine and ``now_found`` under
+the current one, and
+``review_replay.replay_graph(export).parent_child_pairs`` carries both
+parent→child edge keys -- a stored relationship, not a misfiled report
+(the MEM402 convention).  Name-free, ``SYNTHETIC_POOL`` only for the
+concrete example family (the ``Steinmark``/``Quellenfeld`` names, INV-05),
+and offline; the full suite is green.
+
+**Scope/closure note.** This is the R083 follow-up to section 36, which
+remains the parent finding for the register-derivation family.  No
+real-corpus operator step is owed by M036/S01 and M036/S02 (both record
+"Follow-ups: None"): the milestone's acceptance is the offline, synthetic
+recall proof above, not a live ``still_missing``→``now_found``
+measurement.  A future live run against the reviewed root may confirm the
+shape in real data, but nothing in this milestone depends on it.

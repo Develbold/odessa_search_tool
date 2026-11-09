@@ -1553,4 +1553,49 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
             document_url=document_url,
         ))
 
+    # Child: the same ``spouses`` map already pairs each parent with the
+    # row's child -- its ``child_row`` is the row's NAME cell (the child),
+    # which the spouse derivation above drops. When the subject is the
+    # parent named in that row, the name cell names the subject's child, so
+    # emit it as a parent-child candidate and let crawl.py mint and enqueue
+    # it for its own search. This is the parent->child direction R083's
+    # sibling/spouse derivation stops short of (M036).
+    #
+    # Role direction reuses "subject-is-parent-list" (already in
+    # graph._SUBJECT_IS_PARENT_ROLES), so build_relationship maps it to
+    # subject=parent / relative=child -- no new role, no graph.py or
+    # review_harness.py change. Sorted by child name then row text so the
+    # candidate order is byte-deterministic across processes (Python set
+    # iteration is hash-randomized), matching the sibling/spouse loops.
+    seen_children: set[tuple[str, str | None, str | None]] = set()
+    for _other_parent, child_row in sorted(
+        spouses.get(want, ()),
+        key=lambda t: (normalize_name(f"{t[1].given} {t[1].surname}"), t[1].raw),
+    ):
+        child_name = f"{child_row.given} {child_row.surname}"
+        if _identity(child_row.given, child_row.surname) == want:
+            # A "junior" named for the subject, whose row also names the
+            # subject as a parent, must not derive a self-parent-child
+            # edge -- same guard as the sibling loop's ``key == want`` skip.
+            continue
+        # The dedup key carries the child row's own birth data (the
+        # register_sibling precedent), so byte-identical child rows do not
+        # double-emit while two same-named children with distinct birth
+        # years both survive for identity resolution (INV-02).
+        dedup_key = (normalize_name(child_name), child_row.birth_year, child_row.birth_place)
+        if dedup_key in seen_children:
+            continue
+        seen_children.add(dedup_key)
+        result.candidates.append(RelationCandidate(
+            raw_name=child_name,
+            relation_type="parent-child",
+            role="subject-is-parent-list",
+            confidence=0.85,
+            pattern_name="register_child",
+            evidence_snippet=child_row.raw[:400],
+            document_url=document_url,
+            birth_year=child_row.birth_year,
+            birth_place=child_row.birth_place,
+        ))
+
     return result
