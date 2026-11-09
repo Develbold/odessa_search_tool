@@ -3753,3 +3753,114 @@ real-corpus operator step is owed by M036/S01 and M036/S02 (both record
 recall proof above, not a live ``still_missing``→``now_found``
 measurement.  A future live run against the reviewed root may confirm the
 shape in real data, but nothing in this milestone depends on it.
+
+## 40. Variant-conflation cross-link in the register sibling/spouse derivation (R083 follow-up, M037/S01+S02): both derivations now key on the subject's own identity; the identical-birth-data residual stays open
+
+Section 36 landed the register derivations that close R083's missing
+sibling and spouse edges, but both were keyed on the name alone -- the
+**variant-conflation** the given-name variant table performs, which
+collapses two same-named people onto one key -- rather than on the
+subject's identity.  Two same-named people in one given-name variant
+group -- the shape the name-only identity rule (INV-02) already has to
+keep apart everywhere else -- therefore both matched the subject key.
+The sibling derivation gathered
+``sibling_keys`` from ALL ``matching`` rows, so the subject's parent pair
+AND the other same-named person's parent pair both went in, and the
+subject was linked to the other person's full siblings as well as its
+own.  The spouse derivation read ``spouses.get(want)`` for the same
+conflated name, so it emitted every couple whose parent cell resolved to
+that name, including the other person's spouse.  The result was a
+cross-family link -- edges between people who are not related at all.
+
+Concretely, a register carrying two ``Weber, Anna`` rows (both in the
+same given-name variant group, born 1892 and 1906 to different
+Father/Mother couples, each with a co-child of its own) made the 1892
+subject a sibling of the 1906 family's co-child and a spouse of the 1906
+subject's husband.  Those are cross-family edges that must never exist.
+Names here are ``SYNTHETIC_POOL`` examples only (INV-05).
+
+**What landed (M037/S01).** The subject's already-resolved birth data
+(``person.birth_year``/``person.birth_place``) is threaded from
+``crawl.process_search_hit`` into ``extraction.extract_relatives`` and
+on to ``registers.register_candidates`` as optional keyword arguments,
+defaulting to ``None`` so every direct call site keeps its old behaviour.
+
+- **Siblings are scoped to the subject's OWN rows.**
+  ``sibling_sources`` is restricted to the ``matching`` rows
+  ``_consistent_with_subject_birth`` accepts.  That comparator is the
+  same two comparisons ``_separable`` makes and excludes a row only when
+  the row POSITIVELY disagrees with the threaded identity: a different
+  birth year (``_YEAR_RE``) or a different normalized birth place
+  (``normalize_place``), and only when both sides state the field.  A row
+  that states no birth data is deliberately kept -- absence of evidence
+  is not a contradiction, so death-kind register rows (which state death
+  data only) do not lose their sibling derivation.  ``sibling_keys`` is
+  then the parent pairs of the subject's own rows alone, so the other
+  same-named person's parent pair never enters.
+- **Spouses are WITHHELD under ambiguity.**  A Father/Mother cell states
+  no birth data, so a couple it names cannot be attributed to one of two
+  same-named identities by birth data.  When the register carries two or
+  more distinct same-named identities -- the ``_provably_different``
+  partition giving ``len(distinct) >= 2``, or the threaded birth data
+  contradicting all but one of the ``matching`` rows
+  (``birth_data_separates``) -- the spouse derivation is withheld rather
+  than guessed (INV-02: a withheld edge, never a wrong one; INV-03 keeps
+  the person and every other derived edge).  The refusal is logged at
+  DEBUG with the ``ambiguous-same-name-spouse`` refusal code and the
+  document URL.  This holds even when the threaded birth data narrows the
+  name rows to one identity: the ambiguity lives in the parent cells,
+  which that narrowing cannot touch.
+- **Unchanged paths.**  A single-person register keeps both derivations,
+  and the parent-cell-only subject whose ``matching`` is empty keeps
+  today's spouse derivation; nothing is over-withheld.
+
+**Crawl-level proof (M037/S02).**
+``tests/test_crawl_same_name_cross_link.py`` (5 tests) drives the real
+engine seam ``crawl.process_search_hit`` queue-less -- extraction,
+identity resolution, the sanity/structural gates and the graph mutations
+are all production code -- over a synthetic two-couple register with two
+same-named subjects.  Assertions are on the SET of edge-endpoint names,
+never on node counts: identity resolution is asymmetric between the two
+directions (the subject's node carries the pre-set birth year, a
+same-named row mints its own by suffix), so a count says nothing about a
+cross-link.  The 1892 subject derives only its own co-child as a sibling
+(``{Pauline}``) and never the 1906 family's; the 1906 subject
+symmetrically derives only its own (``{Emma}``); neither subject gets a
+spouse edge while both couples' children are still linked as children
+(the withholding is narrow); and a single-person register keeps both a
+sibling and a spouse edge.  The non-vacuity control is the
+no-pre-seeded-birth-data replay of the same fixture, which reproduces the
+legacy conflated sibling set ``{Pauline, Emma}`` -- proving the cross-link
+the scoping removes is real, not hypothetical.  The layer-local battery
+``tests/test_register_same_name_derivation.py`` covers the same shapes
+directly at ``registers.register_candidates``: sibling scoping, the
+withhold-and-log path (asserted to emit ``ambiguous-same-name-spouse``),
+the unambiguous single-person register, the parent-cell-only subject, and
+the ``None``-default backward-compatible shape.  Both batteries are
+offline, name-free, ``SYNTHETIC_POOL`` only (INV-05), and the full suite
+is green.
+
+**Residual.**  Two extraction-layer residuals remain, both deliberate:
+
+1. With no threaded birth data (the ``None`` default) the legacy
+   conflated behaviour is preserved for backward compatibility -- every
+   direct ``register_candidates`` call site and any crawl that reaches a
+   register hit before the subject's birth data is resolved keeps the old
+   all-``matching`` derivation.  The crawl seam threads whatever the node
+   already carries, which is why S02 merges the birth year before the
+   seam call.
+2. The sibling scoping cannot disambiguate two same-named rows that carry
+   IDENTICAL birth data (same year AND same place): no birth signal
+   exists to split them, so ``_consistent_with_subject_birth`` accepts
+   both, both parent pairs stay in ``sibling_keys``, and the sibling
+   cross-link persists for that shape.  This is the same INV-02 boundary
+   the rest of the identity machinery draws: split only what the data
+   itself keeps apart.  (The spouse derivation's own withhold is driven
+   by the ``_provably_different`` parent-cell partition, not by birth
+   data, so it is unaffected by this residual.)
+
+No real-corpus operator step is owed by M037/S01 and M037/S02 (both
+record "Follow-ups: None"): acceptance is the offline synthetic proof
+above, matching the M036/S01+S02 closure note in section 39.  A future
+live run against the reviewed root may confirm the shape in real data,
+but nothing in this milestone depends on it.

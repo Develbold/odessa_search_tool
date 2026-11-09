@@ -163,7 +163,11 @@ def process_search_hit(
     subject_key = person_identity_key(given, surname, variant_table)
     identity = (subject_key.given, subject_key.surname)
 
-    extraction = extract_relatives(text, given, surname, document_url)
+    extraction = extract_relatives(
+        text, given, surname, document_url,
+        subject_birth_year=person.birth_year,
+        subject_birth_place=person.birth_place,
+    )
 
     if extraction.self_surname_aliases:
         graph.merge_person_attrs(person.id, surnames=extraction.self_surname_aliases)

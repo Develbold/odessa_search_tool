@@ -139,8 +139,8 @@ def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypat
     # values.
     _real_register_candidates = registers.register_candidates
 
-    def _without_child_derivation(document_text, given, surname, url):
-        result = _real_register_candidates(document_text, given, surname, url)
+    def _without_child_derivation(document_text, given, surname, url, **kwargs):
+        result = _real_register_candidates(document_text, given, surname, url, **kwargs)
         result.candidates = [
             c for c in result.candidates if c.pattern_name != "register_child"
         ]

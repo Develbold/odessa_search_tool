@@ -1927,9 +1927,20 @@ def extract_relatives(
     subject_given: str,
     subject_surname: str,
     document_url: str,
+    *,
+    subject_birth_year: str | None = None,
+    subject_birth_place: str | None = None,
 ) -> ExtractionResult:
     """Find relative mentions and self-name-alias mentions near the
-    subject's own name within ``document_text``."""
+    subject's own name within ``document_text``.
+
+    ``subject_birth_year``/``subject_birth_place`` are the subject's
+    already-resolved birth data, threaded from ``crawl.process_search_hit``
+    (M037/S01) and forwarded to ``registers.register_candidates`` so the
+    register sibling derivation can scope itself to the subject's own
+    rows. Both default to None, keeping every existing call site's
+    behaviour unchanged.
+    """
     result = ExtractionResult()
     if not document_text:
         return result
@@ -2150,7 +2161,11 @@ def extract_relatives(
     # the fact types declared above.
     from .registers import register_candidates
 
-    register_result = register_candidates(document_text, subject_given, subject_surname, document_url)
+    register_result = register_candidates(
+        document_text, subject_given, subject_surname, document_url,
+        subject_birth_year=subject_birth_year,
+        subject_birth_place=subject_birth_place,
+    )
     result.person_facts.extend(register_result.person_facts)
     result.parent_child_facts.extend(register_result.parent_child_facts)
     # MARR (T02): the register's MarriageFacts (a marriage register's

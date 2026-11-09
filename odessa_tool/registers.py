@@ -58,6 +58,12 @@ REFUSAL_STRADDLES_CUT = "label-straddles-cut"
 REFUSAL_COMBINED_FATHER_MOTHER = "combined-father-mother-column"
 REFUSAL_ROLES_INCOMPLETE = "roles-incomplete"
 REFUSAL_NON_NAME_FATHER = "non-name-father-cell"
+# M037/S01 (T02): a Father/Mother cell states no birth data, so when one name
+# resolves to two or more distinct same-named identities its parent-cell
+# appearances cannot be attributed to any one of them. The spouse derivation
+# is withheld for that name rather than linking the subject to the other
+# person's spouse (INV-02: a withheld edge, never a wrong one).
+REFUSAL_AMBIGUOUS_SAME_NAME_SPOUSE = "ambiguous-same-name-spouse"
 # T03 (record-kind honesty -- the survey's never-landed step 3): the three
 # ways a document can fail to establish its event class honestly. The kind
 # derivation runs inside _parse_rows at the same point of the same checks
@@ -1033,6 +1039,33 @@ def _separable(a: _Row, b: _Row) -> bool:
     return bool(pa and pb and pa != pb)
 
 
+def _consistent_with_subject_birth(
+    row: _Row, subject_birth_year: str | None, subject_birth_place: str | None,
+) -> bool:
+    """Could this row be the subject's OWN row, judged by the birth data
+    both sides state?
+
+    A row is excluded only when it POSITIVELY disagrees with the threaded
+    subject identity on a field both sides state: a different birth year
+    (``_YEAR_RE``) or a different normalized birth place
+    (``normalize_place``) -- the same two comparisons ``_separable`` makes.
+    A row that states no birth data is deliberately NOT excluded (a
+    death-kind register row states death data only): absence of evidence
+    is not a contradiction, and dropping such rows would delete the
+    sibling derivation for every death register. This is the INV-02
+    shape -- exclude only what the data itself keeps apart, never guess.
+    """
+    subject_year = _YEAR_RE.search(subject_birth_year or "")
+    row_year = _YEAR_RE.search(row.birth_year or "")
+    if subject_year and row_year and subject_year.group(1) != row_year.group(1):
+        return False
+    subject_place = normalize_place(subject_birth_place) if subject_birth_place else None
+    row_place = normalize_place(row.birth_place) if row.birth_place else None
+    if subject_place and row_place and subject_place != row_place:
+        return False
+    return True
+
+
 def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
     """The (father, mother) resolved-name pair that identifies a set of
     full siblings in a register. Returns None when either parent's full
@@ -1190,11 +1223,26 @@ def _relationship_index(document_text: str):
     return siblings, spouses
 
 
-def register_candidates(document_text: str, subject_given: str, subject_surname: str, document_url: str):
+def register_candidates(
+    document_text: str,
+    subject_given: str,
+    subject_surname: str,
+    document_url: str,
+    *,
+    subject_birth_year: str | None = None,
+    subject_birth_place: str | None = None,
+):
     """Facts about the crawl subject from a columnar register document.
 
     Returns the same ``FamilySheetResult`` shape the family-sheet parser
     produces, so nothing downstream needs to know where a fact came from.
+
+    ``subject_birth_year``/``subject_birth_place`` are the subject's
+    already-resolved birth data, threaded from ``crawl.process_search_hit``
+    via ``extraction.extract_relatives`` (M037/S01). They default to None
+    so every direct call site keeps today's behaviour; when present they
+    scope the sibling derivation to the subject's own rows (see the
+    derivation below).
     """
     from .extraction import (  # circular at module scope
         FamilySheetResult, MarriageFact, ParentChildFact, PersonFact,
@@ -1493,7 +1541,9 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     # (each such person derives its own edges on its own visit). The
     # candidate pairs themselves come from the per-document
     # ``_relationship_index`` (subject-independent, memoized); the only
-    # subject-relative step here is the comparison against ``want``.
+    # subject-relative steps here are the comparison against ``want`` and,
+    # for siblings, the birth-data scoping of which matching rows are the
+    # subject's own (M037/S01).
 
     siblings, spouses = _relationship_index(document_text)
 
@@ -1502,7 +1552,28 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     # pair and then by document row order so the candidate list is
     # byte-deterministic across processes (Python string hashing is
     # randomized, so a bare set iteration would not be).
-    sibling_keys = {k for r in matching if (k := _parent_pair_key(r))}
+    subject_birth_known = bool(subject_birth_year or subject_birth_place)
+    if subject_birth_known:
+        # M037/S01: with the subject's already-resolved birth data in
+        # hand, restrict the sibling derivation to the parent pairs of
+        # the subject's OWN rows. Two same-named people in one variant
+        # group otherwise both land in ``matching`` and carry BOTH parent
+        # pairs into ``sibling_keys``, linking the subject to the other
+        # person's siblings (the cross-family link). Only rows the birth
+        # data positively keeps apart are excluded -- see
+        # ``_consistent_with_subject_birth``.
+        sibling_sources = [
+            row for row in matching
+            if _consistent_with_subject_birth(
+                row, subject_birth_year, subject_birth_place,
+            )
+        ]
+    else:
+        # No birth data to scope by (every direct call, the parent-cell-only
+        # subject whose ``matching`` is empty, the single-person register):
+        # keep the all-``matching`` derivation exactly as before.
+        sibling_sources = matching
+    sibling_keys = {k for r in sibling_sources if (k := _parent_pair_key(r))}
     if sibling_keys:
         # The dedup key carries the sibling row's own birth data -- mirrors
         # the M026 family-sheet sibling precedent -- so two same-named
@@ -1535,23 +1606,68 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     # appears once per child row, so one pair yields one candidate); the
     # candidate and its evidence row are chosen deterministically (sorted by
     # name then row text) so the output is byte-stable across processes.
-    seen_spouses: set[str] = set()
-    for raw_name, child_row in sorted(
-        spouses.get(want, ()), key=lambda t: (normalize_name(t[0]), t[1].raw)
-    ):
-        dedup_key = normalize_name(raw_name)
-        if dedup_key in seen_spouses:
-            continue
-        seen_spouses.add(dedup_key)
-        result.candidates.append(RelationCandidate(
-            raw_name=raw_name,
-            relation_type="spouse",
-            role="subject-is-spouse",
-            confidence=0.85,
-            pattern_name="register_spouse",
-            evidence_snippet=child_row.raw[:400],
-            document_url=document_url,
-        ))
+    #
+    # M037/S01 (T02): scope the derivation to the subject's own identity. A
+    # Father/Mother cell states no birth data, so when the register carries
+    # two or more DISTINCT same-named identities (the ``_provably_different``
+    # partition of ``matching`` above), every couple whose parent cell
+    # resolves to this name may belong to the OTHER person -- emitting them
+    # all would link the subject to the other same-named person's spouse.
+    # Because a parent cell cannot be attributed by birth data, the
+    # derivation is WITHHELD for that name rather than guessed (INV-02: a
+    # withheld edge, never a wrong one; INV-03 keeps the person and every
+    # other derived edge). This holds even when the threaded subject birth
+    # data narrows the name rows to one identity: the parent cells state no
+    # birth data, so the ambiguity they create is untouched by that
+    # narrowing. An unambiguous subject -- a single same-named row, or the
+    # parent-cell-only appearance whose ``matching`` (and ``distinct``) is
+    # empty -- keeps today's derivation exactly.
+    #
+    # ``distinct`` collapses rows that are not ``_provably_different``, so the
+    # threaded birth data contributes a second identity signal: a same-named
+    # row the subject's data positively contradicts sits alongside one it does
+    # not, which is two identities the parent cells could name even though the
+    # parent-pair partition counted one. When the birth data positively
+    # disagrees with all but one of the matching rows, the derivation is
+    # withheld for the same reason. When the birth data contradicts EVERY
+    # matching row, the subject simply has no name row in this document -- a
+    # legitimate parent-cell-only appearance -- so today's derivation is kept
+    # (that is the M022/S06 shape, MEM418).
+    subject_couples = spouses.get(want, ())
+    if subject_birth_known:
+        consistent_rows = sum(
+            1 for row in matching
+            if _consistent_with_subject_birth(
+                row, subject_birth_year, subject_birth_place,
+            )
+        )
+        birth_data_separates = 0 < consistent_rows < len(matching)
+    else:
+        birth_data_separates = False
+    if (len(distinct) >= 2 or birth_data_separates) and subject_couples:
+        logger.debug(
+            "register withheld %d spouse candidate(s) (%s): %s",
+            len({normalize_name(name) for name, _row in subject_couples}),
+            REFUSAL_AMBIGUOUS_SAME_NAME_SPOUSE, document_url,
+        )
+    else:
+        seen_spouses: set[str] = set()
+        for raw_name, child_row in sorted(
+            subject_couples, key=lambda t: (normalize_name(t[0]), t[1].raw)
+        ):
+            dedup_key = normalize_name(raw_name)
+            if dedup_key in seen_spouses:
+                continue
+            seen_spouses.add(dedup_key)
+            result.candidates.append(RelationCandidate(
+                raw_name=raw_name,
+                relation_type="spouse",
+                role="subject-is-spouse",
+                confidence=0.85,
+                pattern_name="register_spouse",
+                evidence_snippet=child_row.raw[:400],
+                document_url=document_url,
+            ))
 
     # Child: the same ``spouses`` map already pairs each parent with the
     # row's child -- its ``child_row`` is the row's NAME cell (the child),
@@ -1567,9 +1683,12 @@ def register_candidates(document_text: str, subject_given: str, subject_surname:
     # review_harness.py change. Sorted by child name then row text so the
     # candidate order is byte-deterministic across processes (Python set
     # iteration is hash-randomized), matching the sibling/spouse loops.
+    # The child derivation is deliberately NOT scoped by the T02 ambiguity
+    # guard: it is a separate derivation with its own plan (M036), and the
+    # ambiguous parent-cell case still names the row's child cell exactly.
     seen_children: set[tuple[str, str | None, str | None]] = set()
     for _other_parent, child_row in sorted(
-        spouses.get(want, ()),
+        subject_couples,
         key=lambda t: (normalize_name(f"{t[1].given} {t[1].surname}"), t[1].raw),
     ):
         child_name = f"{child_row.given} {child_row.surname}"

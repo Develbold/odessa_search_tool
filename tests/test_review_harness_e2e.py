@@ -730,8 +730,8 @@ def _install_sibling_rule(monkeypatch) -> None:
     would move ONLY the fact replay, never the whole-graph replay."""
     original = extraction.extract_relatives
 
-    def sibling_rule(document_text, subject_given, subject_surname, document_url):
-        result = original(document_text, subject_given, subject_surname, document_url)
+    def sibling_rule(document_text, subject_given, subject_surname, document_url, **kwargs):
+        result = original(document_text, subject_given, subject_surname, document_url, **kwargs)
         if document_url == _FGS_URL:
             result.relatives.append(extraction.RelationCandidate(
                 raw_name="Emil Gruneberg", relation_type="sibling",

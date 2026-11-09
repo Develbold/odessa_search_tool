@@ -439,7 +439,7 @@ def test_register_seam_monkeypatch_flips_register_verdicts(exported, monkeypatch
     assert register_person in incorrect_ids
     assert register_person.rsplit("/", 1)[0] == p6["id"]
 
-    def empty_candidates(document_text, subject_given, subject_surname, document_url):
+    def empty_candidates(document_text, subject_given, subject_surname, document_url, **kwargs):
         return extraction.FamilySheetResult()
 
     monkeypatch.setattr(registers, "register_candidates", empty_candidates)
@@ -2323,12 +2323,12 @@ def test_roadmap_demo_changed_engine_rule_moves_the_recall_to_now_found(
 
     original = extraction.extract_relatives
 
-    def sibling_rule(document_text, subject_given, subject_surname, document_url):
+    def sibling_rule(document_text, subject_given, subject_surname, document_url, **kwargs):
         # The changed engine rule: the subject's own family sheet now
         # also names the brother.  Cached sheet parsing is untouched
         # (the wrapper post-processes candidates), so no cache_clear is
         # needed between baseline and patched runs.
-        result = original(document_text, subject_given, subject_surname, document_url)
+        result = original(document_text, subject_given, subject_surname, document_url, **kwargs)
         if (subject_given, subject_surname) == ("Wilhelm", "Gruneberg") \
                 and document_url == _FGS_URL:
             result.relatives.append(extraction.RelationCandidate(
@@ -2436,8 +2436,8 @@ def test_fact_recall_flips_with_the_engine_change_and_misfiled_answers_present(
 
     original = extraction.extract_relatives
 
-    def death_rule(document_text, subject_given, subject_surname, document_url):
-        result = original(document_text, subject_given, subject_surname, document_url)
+    def death_rule(document_text, subject_given, subject_surname, document_url, **kwargs):
+        result = original(document_text, subject_given, subject_surname, document_url, **kwargs)
         if document_url == _FGS_URL:
             result.person_facts.append(extraction.PersonFact(
                 raw_name="Anna Brauer", death_year="1985", document_url=document_url,

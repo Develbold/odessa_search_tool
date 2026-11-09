@@ -421,6 +421,180 @@ def test_two_same_named_siblings_with_distinct_birth_years_are_both_emitted():
     assert got == {("20 Oct 1904", "Neu Arcis"), ("18 Jan 1908", "Neu Arcis")}
 
 
+# M037/S01: two same-named people in one given-name variant group, each with
+# its OWN Father/Mother couple. Without the threaded subject birth data both
+# rows land in ``matching`` and the subject is linked to the OTHER person's
+# siblings; with it, the sibling derivation is scoped to the subject's own
+# parent pair. All names are from SYNTHETIC_POOL (INV-05).
+_TWO_SAME_NAMED_ANNAS_DOC = """Neu Arcis Birth Records, 1900-1920
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Weber, Anna                   20 Oct 1892 Neu Arcis     Johann          Mueller, Maria           2766533/1 14
+Weber, Anna                   18 Jan 1906 Neu Arcis     Peter           Kessler, Eva             2766533/1 15
+Weber, Pauline                 5 Apr 1895 Neu Arcis     Johann          Mueller, Maria           2766533/1 16
+Weber, Emma                    9 Sep 1909 Neu Arcis     Peter           Kessler, Eva             2766533/1 17
+Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
+"""
+
+
+def test_sibling_derivation_is_scoped_to_the_subjects_own_parent_pair():
+    # The 1892 Anna's own row names Johann + Mueller, Maria, so her only
+    # full sibling here is the 1895 co-child Pauline -- never Emma, the
+    # co-child of the 1906 Anna's different couple (the cross-family link
+    # this slice removes).
+    r = register_candidates(
+        _TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber", _URL,
+        subject_birth_year="1892",
+    )
+    assert sorted(c.raw_name for c in _sibling_candidates(r)) == ["Pauline Weber"]
+
+    # The symmetric case: the 1906 Anna derives only her own co-child.
+    r_1906 = register_candidates(
+        _TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber", _URL,
+        subject_birth_year="1906",
+    )
+    assert sorted(c.raw_name for c in _sibling_candidates(r_1906)) == ["Emma Weber"]
+
+    # No threaded birth data (the None default every direct call site uses)
+    # keeps the pre-fix conflated behaviour, so the default is
+    # behaviour-preserving and the scoping only ever narrows an unsound
+    # result.
+    r_none = _facts(_TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber")
+    assert sorted(c.raw_name for c in _sibling_candidates(r_none)) == [
+        "Emma Weber", "Pauline Weber",
+    ]
+
+    # Boundary: a place-only subject that positively disagrees with every
+    # row's stated place excludes them all -- withhold, never guess.
+    r_place = register_candidates(
+        _TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber", _URL,
+        subject_birth_place="Alt Arcis",
+    )
+    assert _sibling_candidates(r_place) == []
+
+    # Boundary: unusable subject data (no 4-digit year, blank place) has
+    # nothing to compare against, so it degrades to the legacy derivation
+    # rather than crashing or over-withholding.
+    r_malformed = register_candidates(
+        _TWO_SAME_NAMED_ANNAS_DOC, "Anna", "Weber", _URL,
+        subject_birth_year="unknown", subject_birth_place="",
+    )
+    assert sorted(c.raw_name for c in _sibling_candidates(r_malformed)) == [
+        "Emma Weber", "Pauline Weber",
+    ]
+
+
+# M037/S01 (T02): two same-named people, each appearing BOTH as its own name
+# row and as a Mother cell in a different child row. A Father/Mother cell
+# states no birth data, so neither couple can be attributed to the 1892 or the
+# 1906 Anna; the spouse derivation must withhold rather than link the subject
+# to the other person's husband. All names are from SYNTHETIC_POOL (INV-05).
+_TWO_SAME_NAMED_PARENT_ANNAS_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Weber, Anna                   20 Oct 1892 Neu Arcis     Johann          Mueller, Maria           2766533/1 14
+Weber, Anna                   18 Jan 1906 Neu Arcis     Peter           Kessler, Eva             2766533/1 15
+Weber, Pauline                 5 Apr 1895 Neu Arcis     Johann          Mueller, Maria           2766533/1 16
+Weber, Emma                    9 Sep 1909 Neu Arcis     Peter           Kessler, Eva             2766533/1 17
+Weber, Otto                   12 Mar 1920 Neu Arcis     Georg           Weber, Anna              2766533/2 20
+Weber, Ida                     3 Jun 1922 Neu Arcis     Wilhelm         Weber, Anna              2766533/2 21
+"""
+
+
+def test_spouse_derivation_is_withheld_for_two_distinct_same_named_identities(caplog):
+    # Each Anna is a Mother cell in one child row, so ``spouses`` holds two
+    # couples for the one variant-conflated name -- pre-fix both husbands were
+    # emitted. With two DISTINCT same-named identities in the register, a
+    # parent cell cannot be attributed to either one, so the derivation is
+    # withheld (INV-02: never guess). The guard does not depend on the
+    # threaded birth data: narrowing the NAME rows to the 1892 Anna leaves
+    # the parent cells (which state no birth data) just as ambiguous.
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        r_scoped = register_candidates(
+            _TWO_SAME_NAMED_PARENT_ANNAS_DOC, "Anna", "Weber", _URL,
+            subject_birth_year="1892",
+        )
+        r_default = _facts(_TWO_SAME_NAMED_PARENT_ANNAS_DOC, "Anna", "Weber")
+    for result in (r_scoped, r_default):
+        assert [
+            c for c in result.candidates if c.pattern_name == "register_spouse"
+        ] == [], "no cross-family spouse candidate may be emitted"
+
+    # Non-vacuity: BOTH couples really are in this document -- the unscoped
+    # child derivation (out of T02's scope) still reads them from the same
+    # ``spouses`` map, so only the spouse derivation was withheld.
+    assert {
+        c.raw_name for c in r_default.candidates
+        if c.pattern_name == "register_child"
+    } == {"Otto Weber", "Ida Weber"}
+
+    # The withheld case is logged at DEBUG with the document URL, matching the
+    # existing refusal-logging convention (`register refused (...): <url>`).
+    withheld = [
+        rec for rec in caplog.records
+        if "ambiguous-same-name-spouse" in rec.getMessage()
+    ]
+    assert withheld, "the withheld spouse derivation must be logged"
+    assert _URL in withheld[0].getMessage()
+    assert withheld[0].levelno == logging.DEBUG
+
+
+# The same shape, but the two Anna rows are NOT ``_provably_different``: the
+# 1906 row states no mother cell, so the parent-pair partition collapses both
+# rows into one identity. The threaded subject birth data does separate them
+# (1892 vs 1906), so "positively disagrees with all but one" still withholds
+# the spouse derivation. All names are from SYNTHETIC_POOL (INV-05).
+_TWO_ANNAS_BIRTH_DATA_ONLY_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
+
+Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
+Weber, Anna                   20 Oct 1892 Neu Arcis     Johann          Mueller, Maria           2766533/1 14
+Weber, Anna                   18 Jan 1906 Neu Arcis     Peter                                    2766533/1 15
+Weber, Pauline                 5 Apr 1895 Neu Arcis     Johann          Mueller, Maria           2766533/1 16
+Weber, Otto                   12 Mar 1920 Neu Arcis     Georg           Weber, Anna              2766533/2 20
+Weber, Ida                     3 Jun 1922 Neu Arcis     Wilhelm         Weber, Anna              2766533/2 21
+"""
+
+
+def test_birth_data_separation_also_withholds_the_spouse_derivation():
+    # Without birth data the register does not itself separate the two Annas
+    # (one row states no mother), so the legacy derivation emits both couples
+    # -- the pre-fix cross-family shape.
+    r_legacy = _facts(_TWO_ANNAS_BIRTH_DATA_ONLY_DOC, "Anna", "Weber")
+    assert sorted(
+        c.raw_name for c in r_legacy.candidates
+        if c.pattern_name == "register_spouse"
+    ) == ["Georg Weber", "Wilhelm Weber"]
+
+    # With the subject's resolved birth year threaded in, the data positively
+    # disagrees with all but one of the matching rows: still two candidate
+    # identities for the same parent-cell name, so the spouse derivation is
+    # withheld rather than guessed.
+    r_scoped = register_candidates(
+        _TWO_ANNAS_BIRTH_DATA_ONLY_DOC, "Anna", "Weber", _URL,
+        subject_birth_year="1892",
+    )
+    assert [
+        c for c in r_scoped.candidates if c.pattern_name == "register_spouse"
+    ] == []
+    # The person's own facts and siblings are untouched by the spouse
+    # withholding (INV-03 keeps the person).
+    assert [
+        c.raw_name for c in _sibling_candidates(r_scoped)
+    ] == ["Pauline Weber"]
+
+
+def test_single_same_named_identity_keeps_its_spouse_derivation():
+    # Christiana Quellenfeld has exactly one name row in _DOC and also appears
+    # as the Mother cell of the Steinmark rows. A single same-named identity is
+    # unambiguous, so the T02 guard must not over-withhold: today's spouse
+    # derivation is unchanged.
+    r = _facts(_DOC, "Christiana", "Quellenfeld")
+    assert [
+        (c.raw_name, c.pattern_name) for c in r.candidates
+        if c.relation_type == "spouse"
+    ] == [("Sterbweiderich Steinmark", "register_spouse")]
+
+
 # ---------------------------------------------------------------------------
 # M036: register_child, the parent->child direction. The negative guard the
 # new emission introduces: a "junior" named for the subject, whose row also
