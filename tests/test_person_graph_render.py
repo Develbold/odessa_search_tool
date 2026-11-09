@@ -37,6 +37,18 @@ a whole-graph relationships() walk count that stays CONSTANT as the
 corpus grows (3 families vs 10 families; every render starts on the
 index's already-paid walk budget).
 
+The dense-row vertical fan-out (M039) is pinned here: families whose
+same-generation rows need more than the _LABEL_SCALE_MAX horizontal
+stretch -- 18 long-named siblings, 20 long-named children -- paint every
+name box disjointly across multiple vertically-staggered sub-rows (never
+past the width cap) and stay byte-deterministic, while a small
+long-named family keeps one painted row per generation (no spurious
+stagger). The fan-out's collision model is pinned too (M039/S02):
+_name_collision_scale skips a pair only when the painted boxes really
+clear the breathing pad on the y axis, so a stagger dropped to a graze
+is measured as the collision it is instead of being waved through as a
+"different row".
+
 Graphs are hand-built through the real PersonGraph API
 (get_or_create_person + add_relationship) against the committed
 synthetic pool only -- the always-on fixture-shape audit enforces it."""
@@ -62,11 +74,13 @@ from odessa_tool.graph_export import (
     _aggregated_edge_labels,
     _edge_label,
     _name_collision_scale,
+    _LABEL_GAP_PX,
     _LABEL_SCALE_MAX,
     _paint_person_sheet,
     _person_family_figure,
     _person_figsize,
     _person_graph_positions,
+    _staggered_sheet_layout,
     _PERSON_NODE_SIZE,
     _PERSON_SVG_HOVER_FILL,
     _PERSON_SVG_HOVER_STROKE,
@@ -553,6 +567,376 @@ def test_name_collision_scale_binds_hard_when_centers_coincide():
         assert _name_collision_scale(fig, [first, second]) == _LABEL_SCALE_MAX
     finally:
         plt.close(fig)
+
+
+# --------------------------------------- vertical fan-out of dense rows
+
+#: Twenty long synthetic-pool given names, each a DISTINCT identity under
+#: the variant table (so a fixture's node count is exactly its member
+#: count) and every one inside SYNTHETIC_POOL_GIVEN. Wide enough that a
+#: dense same-generation row cannot be separated by the documented
+#: horizontal stretch alone -- the shape M039's measured fan-out exists
+#: for.
+_LONG_GIVEN = (
+    "Euphrosina", "Christiana", "Wilhelmine", "Magdalene", "Katharina",
+    "Elisabeth", "Karolina", "ElSterbweidee", "Barbara", "Johanna", "Pauline",
+    "Justine", "Rosina", "Sabine", "Alide", "Marta", "Luise", "Adele",
+    "Lydia", "Magdaline",
+)
+
+
+def _dense_sibling_family() -> tuple[PersonGraph, str]:
+    """Eighteen long-named siblings on the subject's row, plus both
+    parents: at the unit slot grid their painted names collide and the
+    measured clearance factor reaches _LABEL_SCALE_MAX, so the horizontal
+    stretch alone cannot separate them."""
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Achternkamp", VARIANTS, 1)
+    mother = g.get_or_create_person("Wilhelmine", "Quellenfeld", VARIANTS, 1)
+    subject = g.get_or_create_person("Konrad", "Achternkamp", VARIANTS, 0)
+    for parent in (father, mother):
+        _edge(g, "parent-child", parent.id, subject.id)
+    for given in _LONG_GIVEN[:18]:
+        sibling = g.get_or_create_person(given, "Achternkamp", VARIANTS, 1)
+        for parent in (father, mother):
+            _edge(g, "parent-child", parent.id, sibling.id)
+        _edge(g, "sibling", subject.id, sibling.id)
+    return g, subject.id
+
+
+def _dense_children_family() -> tuple[PersonGraph, str]:
+    """Twenty long-named children below the subject and spouse (the
+    spouse heads the children's row): the same measured ceiling, but the
+    collision lives on the bottom generational row."""
+    g = PersonGraph()
+    subject = g.get_or_create_person("Konrad", "Sommerweide", VARIANTS, 0)
+    spouse = g.get_or_create_person("Amalie", "Winteraue", VARIANTS, 1)
+    _edge(g, "spouse", subject.id, spouse.id)
+    for given in _LONG_GIVEN:
+        child = g.get_or_create_person(given, "Sommerweide", VARIANTS, 1)
+        for parent in (subject, spouse):
+            _edge(g, "parent-child", parent.id, child.id)
+    return g, subject.id
+
+
+def _small_long_name_family() -> tuple[PersonGraph, str]:
+    """A deliberately small dense-name family (three siblings, two
+    children): long names stretch the sheet horizontally, but the
+    measured factor stays below the ceiling, so every generational row
+    must keep its single painted row."""
+    g = PersonGraph()
+    father = g.get_or_create_person("Sterbweiderich", "Achternkamp", VARIANTS, 1)
+    mother = g.get_or_create_person("Wilhelmine", "Quellenfeld", VARIANTS, 1)
+    subject = g.get_or_create_person("Konrad", "Achternkamp", VARIANTS, 0)
+    for parent in (father, mother):
+        _edge(g, "parent-child", parent.id, subject.id)
+    for given in ("Euphrosina", "Katharina", "Magdalene"):
+        sibling = g.get_or_create_person(given, "Achternkamp", VARIANTS, 1)
+        for parent in (father, mother):
+            _edge(g, "parent-child", parent.id, sibling.id)
+        _edge(g, "sibling", subject.id, sibling.id)
+    spouse = g.get_or_create_person("Amalie", "Winteraue", VARIANTS, 1)
+    _edge(g, "spouse", subject.id, spouse.id)
+    for given in ("Gottlieb", "Ludwig"):
+        child = g.get_or_create_person(given, "Achternkamp", VARIANTS, 1)
+        for parent in (subject, spouse):
+            _edge(g, "parent-child", parent.id, child.id)
+    return g, subject.id
+
+
+def _unit_grid_measurement(sub: nx.MultiDiGraph, subject_id: str) -> tuple[float, int]:
+    """(measured clearance factor, painted name-box collisions) for one
+    family at the unit slot grid -- the geometry the fan-out must answer,
+    measured on the real painters rather than re-simulated."""
+    figure, name_texts = _paint_person_sheet(sub, subject_id, 1.0, with_links=False)
+    try:
+        scale = _name_collision_scale(figure, name_texts)
+        boxes = _painted_name_boxes(figure)
+        collisions = sum(
+            1
+            for box_i, box_j in itertools.combinations(boxes, 2)
+            if min(box_i.x1, box_j.x1) - max(box_i.x0, box_j.x0) > 0.0
+            and min(box_i.y1, box_j.y1) - max(box_i.y0, box_j.y0) > 0.0
+        )
+    finally:
+        plt.close(figure)
+    return scale, collisions
+
+
+def _assert_no_painted_name_box_overlap(figure, name: str) -> None:
+    """Every pair of painted node-name boxes must be disjoint -- the same
+    measured contract the fixture battery asserts."""
+    for box_i, box_j in itertools.combinations(_painted_name_boxes(figure), 2):
+        _assert_no_box_intersection(name, box_i, box_j)
+
+
+def _painted_circle_collisions(figure, sub: nx.MultiDiGraph) -> int:
+    """How many painted node-circle pairs overlap: the fan-out's second
+    promise -- it must not trade a name collision for a node collision."""
+    centers = _painted_node_centers(figure, sub)
+    diameter = 2.0 * math.sqrt(_PERSON_NODE_SIZE / math.pi) * figure.dpi / 72.0
+    return sum(
+        1
+        for first, second in itertools.combinations(centers, 2)
+        if math.hypot(first[0] - second[0], first[1] - second[1]) < diameter
+    )
+
+
+def _painted_bands_per_row(figure, sub: nx.MultiDiGraph, subject_id: str) -> dict[float, int]:
+    """The number of distinct painted y bands each unit-layout
+    generational row actually occupies; >1 only where the measured
+    fan-out split that row onto sub-rows."""
+    centers = dict(zip(sub.nodes, _painted_node_centers(figure, sub)))
+    pos = _person_graph_positions(sub, subject_id)
+    bands: dict[float, set[float]] = {}
+    for node, (_x, y) in pos.items():
+        bands.setdefault(y, set()).add(round(centers[node][1], 1))
+    return {y: len(ys) for y, ys in bands.items()}
+
+
+def test_dense_sibling_row_fans_vertically_without_name_or_node_overlap():
+    """A same-generation row past the horizontal ceiling is answered
+    vertically: the 18-sibling row collides at the unit grid (the measured
+    factor is the cap), and the final sheet keeps the documented width cap
+    while growing its height, splitting that row onto >= 2 painted y bands
+    with every name box disjoint and no node circles touching."""
+    g, subject_id = _dense_sibling_family()
+    sub = immediate_family(g, subject_id)
+
+    scale, unit_collisions = _unit_grid_measurement(sub, subject_id)
+    assert scale == _LABEL_SCALE_MAX, (
+        f"the fixture must demand the horizontal ceiling (measured {scale:.3f})"
+    )
+    assert unit_collisions > 0, "the fixture must actually collide at unit slots"
+
+    figure = _person_family_figure(sub, subject_id)
+    try:
+        width, height = figure.get_size_inches()
+        unit_width, unit_height = _person_figsize(sub.number_of_nodes())
+        assert width == pytest.approx(unit_width * _LABEL_SCALE_MAX), (
+            f"the fan-out must not widen past the documented horizontal cap "
+            f"({width:.2f} in vs {unit_width * _LABEL_SCALE_MAX:.2f} in)"
+        )
+        assert height > unit_height + 1e-9, (
+            f"a dense sibling row must grow the sheet's height "
+            f"({height:.2f} in vs {unit_height:.2f} in)"
+        )
+        _assert_no_painted_name_box_overlap(figure, "dense sibling family")
+        assert _painted_circle_collisions(figure, sub) == 0
+        middle_y = _person_graph_positions(sub, subject_id)[subject_id][1]
+        assert _painted_bands_per_row(figure, sub, subject_id)[middle_y] >= 2, (
+            "the colliding sibling row must paint on multiple sub-rows"
+        )
+    finally:
+        plt.close(figure)
+
+
+def test_dense_children_row_fans_vertically_without_name_or_node_overlap():
+    """The bottom generational row gets the same measured answer: 20
+    long-named children plus the spouse collide at the unit grid past the
+    horizontal ceiling, and the final sheet stays at the width cap but
+    paints the children's row on >= 2 sub-rows with no name or node
+    overlap."""
+    g, subject_id = _dense_children_family()
+    sub = immediate_family(g, subject_id)
+
+    scale, unit_collisions = _unit_grid_measurement(sub, subject_id)
+    assert scale == _LABEL_SCALE_MAX, (
+        f"the fixture must demand the horizontal ceiling (measured {scale:.3f})"
+    )
+    assert unit_collisions > 0, "the fixture must actually collide at unit slots"
+
+    figure = _person_family_figure(sub, subject_id)
+    try:
+        width, _height = figure.get_size_inches()
+        unit_width = _person_figsize(sub.number_of_nodes())[0]
+        assert width == pytest.approx(unit_width * _LABEL_SCALE_MAX), (
+            f"the fan-out must not widen past the documented horizontal cap "
+            f"({width:.2f} in vs {unit_width * _LABEL_SCALE_MAX:.2f} in)"
+        )
+        _assert_no_painted_name_box_overlap(figure, "dense children family")
+        assert _painted_circle_collisions(figure, sub) == 0
+        pos = _person_graph_positions(sub, subject_id)
+        bottom_y = min(y for _x, y in pos.values())
+        assert _painted_bands_per_row(figure, sub, subject_id)[bottom_y] >= 2, (
+            "the colliding children's row must paint on multiple sub-rows"
+        )
+    finally:
+        plt.close(figure)
+
+
+def test_dense_rows_render_byte_deterministically(tmp_path: Path):
+    """The no-RNG contract through the vertical fan-out itself: the same
+    family renders to identical bytes twice, so sub-row assignment really
+    depends only on the measured geometry (rows top-to-bottom, members
+    left-to-right, greedy first-fit -- never iteration order or a salt)."""
+    for label, maker in (
+        ("siblings", _dense_sibling_family),
+        ("children", _dense_children_family),
+    ):
+        g, subject_id = maker()
+        first = tmp_path / f"dense_{label}_first.svg"
+        second = tmp_path / f"dense_{label}_second.svg"
+        assert render_person_svg(g, subject_id, first, LOGGER) is True, label
+        assert render_person_svg(g, subject_id, second, LOGGER) is True, label
+        assert first.read_bytes() == second.read_bytes(), label
+
+
+def test_small_long_name_family_keeps_one_painted_row_per_generation():
+    """No spurious stagger: a small family whose long names merely stretch
+    the sheet horizontally keeps one painted y band per generational row
+    and the exact unit-slot figure height."""
+    g, subject_id = _small_long_name_family()
+    sub = immediate_family(g, subject_id)
+
+    scale, unit_collisions = _unit_grid_measurement(sub, subject_id)
+    assert unit_collisions > 0, "the fixture must exercise the horizontal stretch"
+    assert scale < _LABEL_SCALE_MAX, (
+        f"a small family must stay below the fan-out ceiling (measured {scale:.3f})"
+    )
+
+    figure = _person_family_figure(sub, subject_id)
+    try:
+        _width, height = figure.get_size_inches()
+        unit_height = _person_figsize(sub.number_of_nodes())[1]
+        assert height == pytest.approx(unit_height), (
+            f"a small family must not grow the sheet vertically "
+            f"({height:.2f} in vs {unit_height:.2f} in)"
+        )
+        _assert_no_painted_name_box_overlap(figure, "small long-name family")
+        assert _painted_circle_collisions(figure, sub) == 0
+        assert set(_painted_bands_per_row(figure, sub, subject_id).values()) == {1}, (
+            "every generational row must keep its single painted row"
+        )
+    finally:
+        plt.close(figure)
+
+
+def _box_gaps(box_i, box_j) -> tuple[float, float]:
+    """(horizontal, vertical) gap between two painted boxes in px:
+    positive when the boxes are disjoint on that axis, negative when they
+    overlap (the depth of the intersection)."""
+    return (
+        max(box_i.x0 - box_j.x1, box_j.x0 - box_i.x1),
+        max(box_i.y0 - box_j.y1, box_j.y0 - box_i.y1),
+    )
+
+
+def _collapsed_sub_row_layout(sub: nx.MultiDiGraph, subject_id: str) -> dict:
+    """The dense sibling family's measured fan-out with every sub-row
+    pulled back toward its base row until neighboring sub-rows are only
+    (text height + 2px) apart: the painted boxes stay disjoint, but the
+    graze is far inside the breathing pad. Built from the real measured
+    stagger (same painters, same renderer, same transform) rather than a
+    re-simulation, so the red test exercises the geometry the paint path
+    can actually produce when a stagger is dropped."""
+    name_map: dict = {}
+    capped, _texts = _paint_person_sheet(
+        sub, subject_id, _LABEL_SCALE_MAX, False, name_map_out=name_map
+    )
+    try:
+        ax = capped.axes[0]
+        origin = ax.transData.transform((0.0, 0.0))
+        unit_y_px = ax.transData.transform((0.0, 1.0))[1] - origin[1]
+        renderer = capped.canvas.get_renderer()
+        text_height_px = next(iter(name_map.values())).get_window_extent(
+            renderer
+        ).height
+        base = {
+            node: (x * _LABEL_SCALE_MAX, y)
+            for node, (x, y) in _person_graph_positions(sub, subject_id).items()
+        }
+        fanned, _height_scale = _staggered_sheet_layout(capped, name_map, base)
+    finally:
+        plt.close(capped)
+
+    graze_rows = (text_height_px + 2.0) / unit_y_px
+    row_members: dict[float, list[str]] = {}
+    for node, (_x, y) in base.items():
+        row_members.setdefault(y, []).append(node)
+    collapse: dict[float, float] = {}
+    for y, nodes in row_members.items():
+        levels = sorted({round(fanned[node][1] - y, 9) for node in nodes})
+        steps = [b - a for a, b in zip(levels, levels[1:]) if b - a > 1e-9]
+        collapse[y] = graze_rows / min(steps) if steps else 0.0
+    return {
+        node: (
+            x,
+            base[node][1]
+            + (fanned[node][1] - base[node][1]) * collapse[base[node][1]],
+        )
+        for node, (x, _y) in fanned.items()
+    }
+
+
+def test_collapsed_sub_row_stagger_still_measures_a_collision():
+    """RED for the S02 collision-model fix (the pre-fix measure returned
+    1.0 on exactly this sheet): the old rule read "different row" off the
+    painted y extents, so any pair whose boxes did not intersect
+    vertically was skipped. Drop the fan-out to a graze -- adjacent
+    sub-rows a couple of pixels apart -- and the names sit horizontally on
+    top of each other while their boxes stay vertically disjoint, so the
+    row shortcut waved a real collision through as clear. The measure must
+    ask how much vertical clearance a pair actually has, not which row it
+    thinks the boxes belong to."""
+    g, subject_id = _dense_sibling_family()
+    sub = immediate_family(g, subject_id)
+    collapsed = _collapsed_sub_row_layout(sub, subject_id)
+
+    sheet, name_texts = _paint_person_sheet(
+        sub, subject_id, _LABEL_SCALE_MAX, False, pos=collapsed
+    )
+    try:
+        boxes = _painted_name_boxes(sheet)
+        grazes = [
+            (box_i, box_j)
+            for box_i, box_j in itertools.combinations(boxes, 2)
+            if 0.0 < _box_gaps(box_i, box_j)[1] < _LABEL_GAP_PX
+            and _box_gaps(box_i, box_j)[0] < 0.0
+        ]
+        assert grazes, (
+            "the collapsed stagger must leave vertically disjoint sub-row "
+            "boxes that still overlap horizontally"
+        )
+        # Every one of those grazes is a real horizontal collision the old
+        # "vertically separated => different row" shortcut skipped.
+        assert _name_collision_scale(sheet, name_texts) > 1.0
+    finally:
+        plt.close(sheet)
+
+
+def test_fan_out_sub_rows_clear_the_pad_and_the_model_agrees():
+    """GREEN for the same fix, over both dense fixtures: on the real
+    fanned sheet the measured scale is 1.0 (nothing left to answer)
+    because every pair of painted name boxes really does clear the
+    breathing pad on at least one axis. The sub-row floor is what supplies
+    the vertical clearance, so the measure's skip is a measured clearance
+    and reports the painted result consistently -- the red test's graze is
+    the only way past it."""
+    for label, maker in (
+        ("siblings", _dense_sibling_family),
+        ("children", _dense_children_family),
+    ):
+        g, subject_id = maker()
+        sub = immediate_family(g, subject_id)
+        figure = _person_family_figure(sub, subject_id)
+        try:
+            figure.canvas.draw()
+            name_texts = [
+                t for t in figure.axes[0].texts if t.get_bbox_patch() is None
+            ]
+            boxes = _painted_name_boxes(figure)
+            assert len(boxes) == sub.number_of_nodes(), label
+            assert _name_collision_scale(figure, name_texts) <= 1.0, label
+            for box_i, box_j in itertools.combinations(boxes, 2):
+                horizontal, vertical = _box_gaps(box_i, box_j)
+                assert max(horizontal, vertical) >= _LABEL_GAP_PX, (
+                    f"{label}: painted name boxes clear only "
+                    f"{max(horizontal, vertical):.1f}px, inside the "
+                    f"{_LABEL_GAP_PX}px breathing pad"
+                )
+        finally:
+            plt.close(figure)
 
 
 # ------------------------------------------------ generational slot layout

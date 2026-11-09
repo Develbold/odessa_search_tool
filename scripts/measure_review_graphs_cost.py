@@ -76,6 +76,43 @@ timings):
     cost ~5 s over the PNG-era 8.99 s, still far under the toggle
     threshold).
 
+    M039 stress-family record (--stress-fixtures, 2026-11-09): the
+    per-person store's normal sheets are 1-15 node families that only
+    widen horizontally, so the ~200-person record above never exercises
+    the M039 vertical fan-out.  This mode measures the SAME synthetic
+    dense fixtures the M039 battery (tests/test_person_graph_render.py)
+    pins -- imported from that module rather than re-created, so the
+    measured sheets are exactly the ones the overlap-free guarantee is
+    asserted over -- through the REAL public renderers (render_person_svg
+    and the matplotlib PNG body of render_person_png; no `dot` binary is
+    present here, so render_person_png lands on matplotlib).  It prints,
+    per fixture: node count, the unit-grid clearance factor/collisions,
+    the final painted overlap counts (name boxes and node circles), the
+    painted sub-row bands, the figure size, and per-path mean/max ms over
+    --stress-repeats renders plus SVG disk bytes and byte-determinism.
+    Measured 2026-11-09 (CPython 3.12.3, matplotlib 3.11.2, Linux, the
+    same worktree machine as the fresh 189-sheet run above; repeats=3,
+    recorded from the run behind gsd_exec fe623abd; a second run landed in
+    the same bands -- siblings 1.27-1.32 s, children 1.05-1.18 s, control
+    0.32-0.36 s -- while the counts and zeros were identical in both):
+
+        fixture           nodes  pairs  name ovl  circle ovl  svg mean/ms  svg max/ms  png mean/ms  svg bytes
+        dense-siblings      21    210         0           0       1320.0      1392.1       1637.9     86,203
+        dense-children      22    231         0           0       1176.2      1236.6       1364.9     67,832
+        small-control        9     36         0           0        362.2       438.6        379.8     27,462
+
+    Every measured sheet ends with 0 painted name-box overlaps and 0 node-
+    circle collisions, and the SVG renders of the same family are byte-
+    identical on every repeat (determinism re-pinned through the fan-out).
+    The two stress sheets cost ~1.2-1.3 s SVG per sheet -- about 11-12x the
+    ~108 ms mean of the fresh 189-sheet store run measured the same day --
+    because they are deliberately pathological (32 in wide, fanned onto
+    sub-rows).  The 9-node control below the ceiling stays at ~0.36 s with
+    one painted band per generational row.  Real families inside the 1-15
+    node sheet contract do not fan out, so the store total above is
+    unaffected; the trigger stays measured (D138), never a fixed member
+    count.
+
 Usage:
   python scripts/measure_review_graphs_cost.py
   python scripts/measure_review_graphs_cost.py --people 20  # quick smoke-check
@@ -84,6 +121,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import itertools
+import logging
 import statistics
 import sys
 import tempfile
@@ -100,6 +139,16 @@ from odessa_tool.review_export import export_review
 
 # Unique URLs per family unit so parent-child edges appear in the index.
 _BASE_URL = "https://example.invalid/synth"
+
+#: Logger handed to the renderers' never-raise bodies; a failed render would
+#: log a warning here and make the measurement raise rather than record a
+#: suspicious number.
+_LOGGER = logging.getLogger("measure_review_graphs_cost")
+
+#: Renders per path in the M039 stress-family record.  The dense sheets are
+#: deliberately expensive (~1.2-1.5 s each), so three warm renders pin the
+#: mean without turning the measurement into a wait.
+_DEFAULT_STRESS_REPEATS = 3
 
 
 def _make_evidence(unit_id: int, kind: str) -> Evidence:
@@ -281,6 +330,195 @@ def _measure_graphs(
     }
 
 
+def _stress_fixture_makers():
+    """The M039 battery's stress fixtures, imported from
+    tests/test_person_graph_render.py rather than re-created here so the
+    measured sheet is EXACTLY the one the overlap-free guarantee is
+    asserted over (the same family shape would drift otherwise).
+
+    Returns (fixtures, reason).  fixtures is None when the tests package
+    is unavailable (e.g. a wheel install without tests); reason then says
+    why, and the caller prints it and skips the record instead of
+    failing the whole measurement -- the store table above never depends
+    on the test tree."""
+    try:
+        from tests.test_person_graph_render import (  # noqa: PLC0415 -- lazy: keep the store measurement independent of the test tree
+            _dense_children_family,
+            _dense_sibling_family,
+            _small_long_name_family,
+        )
+    except Exception as exc:  # noqa: BLE001 -- degrade to a printed skip
+        return None, f"{type(exc).__name__}: {exc}"
+    return (
+        [
+            ("dense-siblings", _dense_sibling_family),
+            ("dense-children", _dense_children_family),
+            ("small-control", _small_long_name_family),
+        ],
+        None,
+    )
+
+
+def _measure_stress_sheet(label: str, maker, repeats: int, base: Path) -> dict:
+    """Measure ONE stress fixture through the real public renderers.
+
+    Geometry (the overlap-free guarantee) is measured on the painted figure
+    the battery itself inspects: every pair of painted node-name boxes must
+    be disjoint and no two node circles may overlap.  Cost is the wall time
+    of `render_person_svg` (the store's production path) and
+    `render_person_png` (the retired-from-store matplotlib path, kept as
+    the "per-PNG" number this record is named for).  Byte determinism is
+    checked across the SVG renders.  Raises if the renderer reports
+    failure -- a missing sheet must never be recorded as a cheap one.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from tests.test_person_graph_render import (  # noqa: PLC0415 -- the battery's own geometry helpers
+        _painted_bands_per_row,
+        _painted_circle_collisions,
+        _painted_name_boxes,
+        _person_family_figure,
+    )
+    from odessa_tool.graph_export import (
+        immediate_family,
+        render_person_png,
+        render_person_svg,
+    )
+
+    graph, subject_id = maker()
+    sub = immediate_family(graph, subject_id)
+
+    figure = _person_family_figure(sub, subject_id)
+    try:
+        boxes = _painted_name_boxes(figure)
+        name_box_pairs = len(boxes) * (len(boxes) - 1) // 2
+        name_overlaps = sum(
+            1
+            for box_i, box_j in itertools.combinations(boxes, 2)
+            if min(box_i.x1, box_j.x1) - max(box_i.x0, box_j.x0) > 0.0
+            and min(box_i.y1, box_j.y1) - max(box_i.y0, box_j.y0) > 0.0
+        )
+        circle_collisions = _painted_circle_collisions(figure, sub)
+        bands = _painted_bands_per_row(figure, sub, subject_id)
+        width_in, height_in = figure.get_size_inches()
+    finally:
+        plt.close(figure)
+
+    svg_times_ms: list[float] = []
+    png_times_ms: list[float] = []
+    svg_bytes: list[bytes] = []
+    for index in range(repeats):
+        svg_path = base / f"stress_{label}_{index}.svg"
+        started = time.monotonic()
+        rendered = render_person_svg(graph, subject_id, svg_path, _LOGGER)
+        svg_times_ms.append((time.monotonic() - started) * 1000.0)
+        if not rendered or not svg_path.exists():
+            raise RuntimeError(f"SVG render failed for stress fixture {label}")
+        svg_bytes.append(svg_path.read_bytes())
+
+        png_path = base / f"stress_{label}_{index}.png"
+        started = time.monotonic()
+        rendered = render_person_png(graph, subject_id, png_path, _LOGGER)
+        png_times_ms.append((time.monotonic() - started) * 1000.0)
+        if not rendered or not png_path.exists():
+            raise RuntimeError(f"PNG render failed for stress fixture {label}")
+
+    return {
+        "label": label,
+        "nodes": sub.number_of_nodes(),
+        "name_boxes": len(boxes),
+        "name_box_pairs": name_box_pairs,
+        "name_overlaps": name_overlaps,
+        "circle_collisions": circle_collisions,
+        "bands": bands,
+        "width_in": width_in,
+        "height_in": height_in,
+        "svg_times_ms": svg_times_ms,
+        "png_times_ms": png_times_ms,
+        "svg_mean_ms": statistics.mean(svg_times_ms),
+        "svg_max_ms": max(svg_times_ms),
+        "png_mean_ms": statistics.mean(png_times_ms),
+        "png_max_ms": max(png_times_ms),
+        "svg_bytes": len(svg_bytes[0]) if svg_bytes else 0,
+        "deterministic": len(set(svg_bytes)) <= 1,
+    }
+
+
+class _StressFixturesUnavailable(RuntimeError):
+    """The M039 battery's fixtures could not be imported.  This is the ONE
+    stress-record failure main degrades to a printed skip; a failed RENDER
+    stays a RuntimeError and propagates, so a broken measurement exits
+    non-zero instead of printing a skip that looks harmless."""
+
+
+def _measure_stress_fixtures(repeats: int = _DEFAULT_STRESS_REPEATS, fixtures=None) -> list[dict]:
+    """Measure every stress fixture into a temp dir; returns the rows.
+
+    `fixtures` defaults to the S01 battery's three dense families (see
+    _stress_fixture_makers); callers may pass a narrower list, which the
+    script's own tests use to keep the measurement path fast.  Raises
+    _StressFixturesUnavailable only when the battery cannot be imported;
+    every other failure (including a renderer returning False) propagates."""
+    if fixtures is None:
+        fixtures, reason = _stress_fixture_makers()
+        if fixtures is None:
+            raise _StressFixturesUnavailable(f"stress fixtures unavailable ({reason})")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base = Path(tmpdir)
+        return [
+            _measure_stress_sheet(label, maker, repeats, base)
+            for label, maker in fixtures
+        ]
+
+
+def _print_stress_record(rows: list[dict]) -> None:
+    """Print the M039 stress-family record: geometry (the overlap-free
+    guarantee) and per-path cost, in a shape that can be pasted into
+    docs/open_tasks.md section 24."""
+    print()
+    print(
+        "M039 stress-family record (the S01/S02 dense battery fixtures, real renderers;"
+        " the fan-out case the 1-15 node store never exercises):"
+    )
+    header = (
+        f"{'fixture':<16}  {'nodes':>5}  {'boxes':>5}  {'pairs':>6}  "
+        f"{'name ovl':>8}  {'circle ovl':>10}  {'size in':>12}  "
+        f"{'svg mean ms':>11}  {'svg max ms':>10}  {'png mean ms':>11}  "
+        f"{'svg bytes':>9}"
+    )
+    print(header)
+    print("-" * len(header))
+    for row in rows:
+        print(
+            f"{row['label']:<16}  {row['nodes']:>5}  {row['name_boxes']:>5}  "
+            f"{row['name_box_pairs']:>6}  {row['name_overlaps']:>8}  "
+            f"{row['circle_collisions']:>10}  "
+            f"{row['width_in']:>5.2f}x{row['height_in']:<6.2f}"
+            f"{row['svg_mean_ms']:>11.1f}  {row['svg_max_ms']:>10.1f}  "
+            f"{row['png_mean_ms']:>11.1f}  {_fmt(row['svg_bytes']):>9}"
+        )
+    for row in rows:
+        bands = ", ".join(
+            f"row {y:g}: {count}" for y, count in sorted(row["bands"].items(), reverse=True)
+        )
+        print(
+            f"  {row['label']}: painted sub-row bands ({bands}); "
+            f"byte-deterministic across renders: {row['deterministic']}"
+        )
+    print(
+        "Overlap-free guarantee: every measured pair of painted name boxes is "
+        "disjoint and every node-circle pair clears (0 / 0 in the table above)."
+    )
+    print(
+        "Trigger (D138): the fan-out fires on MEASURED painted collision at the "
+        "_LABEL_SCALE_MAX ceiling, never on a fixed member count -- the "
+        "small-control row below the ceiling stays on one painted band per row."
+    )
+
+
 def _fmt(n: int) -> str:
     return f"{n:,}"
 
@@ -298,6 +536,18 @@ def main(argv: list[str] | None = None) -> None:
         help="Approximate number of synthetic people (default 200; the "
              "threshold decision in docs/open_tasks.md section 24 is "
              "derived from the --people 200 run)",
+    )
+    parser.add_argument(
+        "--stress-fixtures", action="store_true",
+        help="Also measure the M039 stress-family record (the S01/S02 dense "
+             "battery fixtures, imported from tests/test_person_graph_render.py) "
+             "through the real SVG and PNG renderers; prints painted-overlap "
+             "counts, per-path mean/max ms, and byte determinism.",
+    )
+    parser.add_argument(
+        "--stress-repeats", type=int, default=_DEFAULT_STRESS_REPEATS,
+        help=f"Renders per path in the stress record (default "
+             f"{_DEFAULT_STRESS_REPEATS}; the dense sheets are ~1.2-1.5 s each)",
     )
     args = parser.parse_args(argv)
     n = args.people
@@ -389,6 +639,17 @@ def main(argv: list[str] | None = None) -> None:
         "remains about a --no-review-graphs opt-out, which no longer exists as "
         "a cost argument."
     )
+
+    # M039: the stress-family record (opt-in; the dense battery fixtures are
+    # the fan-out case the normal 1-15 node store never exercises).
+    if args.stress_fixtures:
+        try:
+            stress_rows = _measure_stress_fixtures(repeats=args.stress_repeats)
+        except _StressFixturesUnavailable as exc:
+            print()
+            print(f"Stress-family record skipped: {exc}")
+        else:
+            _print_stress_record(stress_rows)
 
     # Print the owed operator step for docs/open_tasks.md section 24.
     print()

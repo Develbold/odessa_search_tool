@@ -35,13 +35,27 @@ _EDGE_LABEL_PLACEMENT_TRIES = (0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.
 #: The breathing pad, in canvas px, two painted node-name boxes must keep
 #: on top of their measured widths (antialiasing and rounding live in
 #: it); required per colliding pair by the dynamic label-clearance pass
-#: (see _name_collision_scale).
+#: (see _name_collision_scale). It is also the vertical clearance below
+#: which the measure treats a pair as adjacent -- two boxes disjoint on y
+#: by less than this are still measured for horizontal clearance, so a
+#: collapsed sub-row stagger cannot slip through as "different row".
 _LABEL_GAP_PX = 6.0
 
 #: The hard ceiling of the measured x scale (see _name_collision_scale):
 #: bounds a pathological label set the way _small_png_figsize bounds the
 #: node count. Real and pooled family names measure far below it.
 _LABEL_SCALE_MAX = 4.0
+
+#: The vertical distance, in layout-row units, between the sub-rows of a
+#: generational row once the measured fan-out splits it (see
+#: _staggered_sheet_layout). One layout row is one unit; the fan-out grows
+#: the figure's height by the same factor it grows the painted y span, so
+#: this stays a fixed painted gap and can never be squeezed by a crowded
+#: sheet. It is a FLOOR: the fan-out raises it whenever the measured y
+#: transform says half a row would not clear the fixed _PERSON_NODE_SIZE
+#: marker plus the breathing pad, so a sub-row split can never trade a
+#: name collision for a node collision.
+_SUBROW_Y_DELTA = 0.5
 
 
 def _person_node_attrs(person: Person) -> dict:
@@ -442,7 +456,10 @@ def _small_png_figsize(node_count: int) -> tuple[float, float]:
     size (measured in tests/test_person_graph_render.py) -- and the
     sheet painters stretch that grid dynamically whenever the painted
     label geometry says a same-row pair would collide
-    (_person_family_figure_common, measured on the real renderer)."""
+    (_person_family_figure_common, measured on the real renderer),
+    fanning a row onto vertically-gapped sub-rows when the horizontal
+    stretch would have to exceed _LABEL_SCALE_MAX
+    (_staggered_sheet_layout)."""
     width = min(8.0, 3.0 + 0.35 * node_count)
     height = min(6.0, 2.2 + 0.25 * node_count)
     return width, height
@@ -458,7 +475,10 @@ def _person_figsize(node_count: int, x_scale: float = 1.0) -> tuple[float, float
     the physical gap it needs; bbox_inches='tight' crops the saved bytes
     to the painted extent, so the grown width only reaches the output
     when the labels demand it. The node-count cap continues to bound the
-    unit-slot sheet; the scale itself is bounded by _LABEL_SCALE_MAX."""
+    unit-slot sheet; the scale itself is bounded by _LABEL_SCALE_MAX.
+    When the measured requirement reaches that ceiling the width can no
+    longer answer it, so height -- not this width -- carries the fan-out
+    (_staggered_sheet_layout)."""
     width, height = _small_png_figsize(node_count)
     return width * x_scale, height
 
@@ -728,8 +748,11 @@ def _person_graph_positions(flat: nx.MultiDiGraph, subject_id: str) -> dict:
     seeded spring_layout used through M007). Returns node id ->
     (x, y), the shape nx.draw takes. The figure painter may multiply
     these x values by a measured label-clearance factor
-    (_person_sheet_positions); this function itself always answers the
-    unit slot grid.
+    (_person_sheet_positions) and, past that factor's ceiling, fan a row
+    onto vertically-gapped sub-rows (_staggered_sheet_layout); this
+    function itself always answers the unit slot grid -- scale-free, so
+    the fixture pins measure the layout this module promises, not a
+    renderer's current font metrics.
 
     Rows (fixed y, x slots around the subject's column x=0):
     - top row: the subject's parents, person-id order left to right,
@@ -837,9 +860,11 @@ def _person_sheet_positions(
     unit-slot generational layout (_person_graph_positions, which stays
     scale-free and is measured over the fixture battery), with every x
     coordinate multiplied by the measured label-clearance factor. The y
-    rows never stretch -- the generational separation is already far
-    above any text height, and the label-collision contract is a
-    same-row one."""
+    rows never stretch here -- the generational separation is already
+    far above any text height. The vertical fan-out is a separate
+    measured decision taken over the painted sheet
+    (_staggered_sheet_layout), so this function keeps answering the same
+    three-row grid at any x scale."""
     pos = _person_graph_positions(flat, subject_id)
     if x_scale == 1.0:
         return pos
@@ -848,16 +873,25 @@ def _person_sheet_positions(
 
 def _name_collision_scale(figure, name_texts, gap_px: float = _LABEL_GAP_PX) -> float:
     """The measured x-scale factor (>= 1.0) that separates this painted
-    sheet's node-name labels: any two name boxes whose painted extents
-    overlap vertically -- the same generational row, in slot terms --
-    must sit (width_i + width_j)/2 + gap_px apart center to center, and
-    the returned factor is the tightest such pair's required/actual
-    ratio, so the one repaint that follows multiplies every same-row gap
-    by exactly what the widest pair needs (a same-factor scale multiplies
-    every physical gap while painted text never changes width -- the
-    ratio holds by construction). Different-row pairs pass untouched:
-    their rows sit a full unit apart vertically, far more than any text
-    height.
+    sheet's node-name labels: any two name boxes that are NOT already
+    clear of each other on the y axis -- their vertical gap is narrower
+    than the breathing pad gap_px, whether their painted extents overlap
+    (the same generational row) or only graze (two sub-rows of a vertical
+    fan-out) -- must sit (width_i + width_j)/2 + gap_px apart center to
+    center, and the returned factor is the tightest such pair's
+    required/actual ratio, so the one repaint that follows multiplies
+    every such gap by exactly what the widest pair needs (a same-factor
+    scale multiplies every physical gap while painted text never changes
+    width -- the ratio holds by construction).
+
+    The skip is a MEASURED clearance, never a row assumption: a pair is
+    passed untouched only when its painted boxes really do clear the
+    breathing pad on the y axis (a full generational row, or a fan-out
+    sub-row at least _SUBROW_Y_DELTA / the marker floor away). A
+    narrower stagger -- a dropped or half-collapsed fan-out -- leaves two
+    name boxes disjoint by a pixel or two while still grazing, and that
+    pair must still be measured; reading "different row" off the painted
+    y extents instead would wave it through as clear.
 
     Measured on this figure's real renderer, over the NAME artists only:
     the same labels, fixed font sizes and fonts always measure the same
@@ -870,10 +904,12 @@ def _name_collision_scale(figure, name_texts, gap_px: float = _LABEL_GAP_PX) -> 
     boxes = [t.get_window_extent(renderer) for t in name_texts]
     worst = 1.0
     for box_i, box_j in itertools.combinations(boxes, 2):
-        if min(box_i.y0, box_i.y1) >= max(box_j.y0, box_j.y1) or min(
-            box_j.y0, box_j.y1
-        ) >= max(box_i.y0, box_i.y1):
-            continue  # vertically separated: different generational rows
+        vertical_gap = max(
+            min(box_i.y0, box_i.y1) - max(box_j.y0, box_j.y1),
+            min(box_j.y0, box_j.y1) - max(box_i.y0, box_i.y1),
+        )
+        if vertical_gap >= gap_px:
+            continue  # real painted clearance on the y axis: nothing to answer
         required = 0.5 * (box_i.width + box_j.width) + gap_px
         actual = abs((box_i.x0 + box_i.width / 2.0) - (box_j.x0 + box_j.width / 2.0))
         if actual <= 0.0:  # degenerate coincidence: bound hard
@@ -883,7 +919,14 @@ def _name_collision_scale(figure, name_texts, gap_px: float = _LABEL_GAP_PX) -> 
 
 
 def _paint_person_sheet(
-    flat: nx.MultiDiGraph, subject_id: str, x_scale: float, with_links: bool
+    flat: nx.MultiDiGraph,
+    subject_id: str,
+    x_scale: float,
+    with_links: bool,
+    *,
+    pos: dict | None = None,
+    height_scale: float = 1.0,
+    name_map_out: dict | None = None,
 ) -> tuple:
     """One paint pass of the per-person immediate-family sheet: the
     granular calls nx.draw makes internally, in the same order (nodes,
@@ -895,6 +938,14 @@ def _paint_person_sheet(
     per-point urls on the one node PathCollection (the single-node hole
     is defeated there) plus per-artist urls on each name Text.
 
+    `pos` is the explicit layout to paint (default: the measured
+    horizontal grid _person_sheet_positions at `x_scale`);
+    `height_scale` grows the figure's height -- the vertical fan-out's
+    counterpart to `x_scale` (see _staggered_sheet_layout), which leaves
+    the x geometry untouched. `name_map_out`, when given, receives the
+    node-id -> name Text mapping so the caller can measure per-node
+    boxes instead of the anonymous `name_texts` list.
+
     Returns (figure, name_texts); _person_family_figure_common owns the
     figure's lifetime and closes every figure it receives."""
     import matplotlib
@@ -903,10 +954,12 @@ def _paint_person_sheet(
     import matplotlib.pyplot as plt
 
     node_count = max(1, flat.number_of_nodes())
-    pos = _person_sheet_positions(flat, subject_id, x_scale)
+    if pos is None:
+        pos = _person_sheet_positions(flat, subject_id, x_scale)
     labels = {n: d.get("label", n) for n, d in flat.nodes(data=True)}
     font_size = 10 if node_count <= 6 else 8
-    figure = plt.figure(figsize=_person_figsize(node_count, x_scale))
+    width, height = _person_figsize(node_count, x_scale)
+    figure = plt.figure(figsize=(width, height * height_scale))
     try:
         ax = figure.add_subplot(111)
         nodes = nx.draw_networkx_nodes(flat, pos, ax=ax, node_size=_PERSON_NODE_SIZE)
@@ -919,6 +972,8 @@ def _paint_person_sheet(
         names = nx.draw_networkx_labels(
             flat, pos, labels=labels, ax=ax, font_size=font_size
         )
+        if name_map_out is not None:
+            name_map_out.update(names)
         if with_links:
             for node, name in names.items():
                 name.set_url(person_page_href(node))
@@ -929,6 +984,154 @@ def _paint_person_sheet(
         plt.close(figure)
         raise
     return figure, list(names.values())
+
+
+def _staggered_sheet_layout(
+    figure, name_map: dict, pos: dict
+) -> tuple[dict, float]:
+    """The measured vertical fan-out of one painted per-person sheet.
+
+    Called only when the painted names demand a horizontal stretch past
+    _LABEL_SCALE_MAX (see _person_family_figure_common): widening the
+    grid can no longer answer the collision, so this redistributes each
+    generational row's members onto vertically-gapped sub-rows instead.
+
+    Every step is measured on the real renderer geometry it receives --
+    the painted name boxes of `figure` and that figure's live data
+    transform -- and every choice is deterministic: rows are walked
+    top-to-bottom, members left-to-right by their painted x, and each
+    member takes the first sub-row whose previous member it clears, else
+    opens the next sub-row (birth order is already baked into the row's
+    x order by _person_graph_positions, so a sub-row reads oldest-first
+    exactly like the single-row layout). No RNG, no iteration: the same
+    family always draws the same picture.
+
+    Clearance is the same measured rule _name_collision_scale applies --
+    (width_i + width_j)/2 + _LABEL_GAP_PX px between two same-row name
+    centers -- plus the fixed marker diameter, so a sub-row also keeps
+    the _PERSON_NODE_SIZE circles apart. Sub-rows sit at least
+    _SUBROW_Y_DELTA apart (the top row fans upward, later rows
+    downward, every row below pushed by the rows above it); the floor
+    rises to the marker diameter plus the breathing pad measured as a
+    fraction of a layout row, so the fan-out can never trade a name
+    collision for a node collision even on the smallest painted sheet.
+    Because that floor always leaves more than _LABEL_GAP_PX px of
+    painted vertical clearance between neighboring sub-rows, packing
+    each sub-row on the horizontal rule only is sound -- and
+    _name_collision_scale still verifies the painted result against the
+    real boxes, so a stagger narrower than this floor would be measured
+    as the collision it is rather than waved through as "different row".
+    `height_scale` grows the figure by the painted y span's growth, so a
+    fixed gap stays a fixed gap.
+
+    Returns (staggered pos, height_scale); the caller paints that layout
+    with the same x_scale it measured here."""
+    ax = figure.axes[0]
+    renderer = figure.canvas.get_renderer()
+    # px per one layout unit on this painted transform (axes are linear).
+    origin = ax.transData.transform((0.0, 0.0))
+    unit_x_px = ax.transData.transform((1.0, 0.0))[0] - origin[0]
+    unit_y_px = ax.transData.transform((0.0, 1.0))[1] - origin[1]
+    if not math.isfinite(unit_x_px) or unit_x_px <= 0.0:  # degenerate axes
+        unit_x_px = 1.0
+    node_diameter_px = 2.0 * math.sqrt(_PERSON_NODE_SIZE / math.pi) * figure.dpi / 72.0
+    subrow_delta = _SUBROW_Y_DELTA
+    if math.isfinite(unit_y_px) and unit_y_px > 0.0:
+        subrow_delta = max(
+            subrow_delta, (node_diameter_px + _LABEL_GAP_PX) / unit_y_px
+        )
+
+    rows: dict[float, list] = {}
+    for node, (_x, y) in pos.items():
+        rows.setdefault(y, []).append(node)
+
+    # Greedy first-fit packing: a member joins the first sub-row whose
+    # last member it clears, else opens a new one.
+    subrow_index: dict[str, int] = {}
+    for row_nodes in rows.values():
+        open_subrows: list[dict] = []  # [{"last": node, "half_width": px}]
+        for node in sorted(row_nodes, key=lambda n: (pos[n][0], n)):
+            half_width = name_map[node].get_window_extent(renderer).width / 2.0
+            for index, subrow in enumerate(open_subrows):
+                distance = (pos[node][0] - pos[subrow["last"]][0]) * unit_x_px
+                required = max(
+                    half_width + subrow["half_width"] + _LABEL_GAP_PX,
+                    node_diameter_px,
+                )
+                if distance >= required:
+                    subrow["last"] = node
+                    subrow["half_width"] = half_width
+                    subrow_index[node] = index
+                    break
+            else:
+                open_subrows.append({"last": node, "half_width": half_width})
+                subrow_index[node] = len(open_subrows) - 1
+
+    # Vertical assignment: the top row fans upward, every later row fans
+    # downward from a base pushed below the rows already fanned above it.
+    ordered_rows = sorted(rows, reverse=True)
+    offsets: dict[str, float] = {}
+    shift = 0.0
+    for position, y in enumerate(ordered_rows):
+        depth = max(subrow_index[node] for node in rows[y])
+        for node in rows[y]:
+            fan = subrow_index[node] * subrow_delta
+            offsets[node] = fan if position == 0 else fan - shift
+        if position > 0:
+            shift += depth * subrow_delta
+
+    staggered = {
+        node: (x, y + offsets[node]) for node, (x, y) in pos.items()
+    }
+    old_span = max(y for _x, y in pos.values()) - min(y for _x, y in pos.values())
+    new_span = max(y for _x, y in staggered.values()) - min(
+        y for _x, y in staggered.values()
+    )
+    height_scale = max(1.0, new_span / old_span) if old_span > 0.0 else 1.0
+    return staggered, height_scale
+
+
+def _staggered_person_sheet(
+    flat: nx.MultiDiGraph, subject_id: str, with_links: bool
+):
+    """The measured vertical fan-out path of the per-person sheet: paint
+    once at the _LABEL_SCALE_MAX horizontal ceiling -- the widest the
+    documented slot stretch may go -- and, only if that still leaves two
+    painted name boxes colliding, split the colliding rows onto
+    sub-rows (_staggered_sheet_layout) and paint once more.
+
+    A family whose measured requirement merely reaches the ceiling
+    without actually colliding therefore keeps the single-row sheet; the
+    pathological shape pays at most three paints total (unit grid, cap
+    grid, fanned grid), and every measurement happens on this figure's
+    real renderer, so the result stays byte-deterministic. Returns the
+    open figure it decides on; the caller closes anything else."""
+    import matplotlib.pyplot as plt
+
+    name_map: dict = {}
+    capped, capped_texts = _paint_person_sheet(
+        flat,
+        subject_id,
+        _LABEL_SCALE_MAX,
+        with_links,
+        name_map_out=name_map,
+    )
+    if _name_collision_scale(capped, capped_texts) <= 1.0:
+        return capped  # the ceiling alone separated the labels
+    try:
+        pos = _person_sheet_positions(flat, subject_id, _LABEL_SCALE_MAX)
+        staggered, height_scale = _staggered_sheet_layout(capped, name_map, pos)
+        sheet, _texts = _paint_person_sheet(
+            flat,
+            subject_id,
+            _LABEL_SCALE_MAX,
+            with_links,
+            pos=staggered,
+            height_scale=height_scale,
+        )
+        return sheet
+    finally:
+        plt.close(capped)
 
 
 def _person_family_figure_common(
@@ -949,7 +1152,18 @@ def _person_family_figure_common(
     satisfies the tightest pair by design and a second measure pass is
     intentionally not spent. When no pair collides -- the common family
     -- the sheet costs one paint and paints exactly as it did before
-    this pass existed."""
+    this pass existed.
+
+    One exception carries the contract past the documented horizontal
+    ceiling: when the measured factor reaches _LABEL_SCALE_MAX the slot
+    stretch is spent, and a remaining collision is answered vertically
+    instead -- _staggered_person_sheet fans the colliding rows onto
+    sub-rows and grows the figure's height, never its width, so the
+    result stays bounded the way the cap promises. The same vertical
+    answer is the defensive fallback if an in-cap stretch ever paints a
+    residual collision (the measured promise is exact in theory, so this
+    path exists only so the readable-names contract can never be left
+    unenforced by a geometry quirk)."""
     first, name_texts = _paint_person_sheet(flat, subject_id, 1.0, with_links)
     scale = _name_collision_scale(first, name_texts)
     if scale <= 1.0:
@@ -957,8 +1171,17 @@ def _person_family_figure_common(
     import matplotlib.pyplot as plt
 
     try:
-        repainted, _ = _paint_person_sheet(flat, subject_id, scale, with_links)
-        return repainted
+        if scale >= _LABEL_SCALE_MAX:
+            return _staggered_person_sheet(flat, subject_id, with_links)
+        repainted, repainted_texts = _paint_person_sheet(
+            flat, subject_id, scale, with_links
+        )
+        if _name_collision_scale(repainted, repainted_texts) <= 1.0:
+            return repainted
+        try:
+            return _staggered_person_sheet(flat, subject_id, with_links)
+        finally:
+            plt.close(repainted)  # residual: answer the collision vertically
     finally:
         plt.close(first)
 
@@ -976,7 +1199,8 @@ def _person_family_figure(flat: nx.MultiDiGraph, subject_id: str):
     whose artists fix the axes transform, then the collision-aware label
     placement pass on the fixed transform -- plus the shared dynamic
     label-clearance pass (_person_family_figure_common), which may
-    repaint once with the x slots stretched when same-row names collide.
+    repaint once with the x slots stretched when same-row names collide,
+    or fan the rows onto sub-rows when that stretch hits its ceiling.
     Returns the open figure; _draw_person_png_matplotlib saves and
     closes it, and tests capture it to measure the real painted
     geometry."""

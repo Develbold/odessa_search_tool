@@ -18,6 +18,8 @@ import re
 import socket
 from pathlib import Path
 
+import pytest
+
 _SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "measure_review_graphs_cost.py"
 
 
@@ -280,3 +282,120 @@ def test_t05_docstring_records_the_measured_200_run():
     assert "no-toggle decision stands" in docstring, (
         "docstring must restate the honest toggle-decision context"
     )
+
+
+# ---------------------------------------------------------------------------
+# M039/S02 T02: the stress-family record (the vertical-fan-out case the
+# normal 1-15 node store never exercises).
+# ---------------------------------------------------------------------------
+
+
+def _mini_stress_family():
+    """A tiny real family for the measurement-path tests: the stress fixture
+    plumbing must be exercised without paying for a 32-inch dense sheet."""
+    from odessa_tool.graph import PersonGraph
+    from odessa_tool.models import Evidence, Relationship
+    from odessa_tool.normalization import load_variant_table
+
+    variants = load_variant_table()
+    graph = PersonGraph()
+    subject = graph.get_or_create_person("Konrad", "Steinmark", variants, 0)
+    parent = graph.get_or_create_person("Adam", "Steinmark", variants, 1)
+    graph.add_relationship(
+        Relationship(
+            "parent-child",
+            parent.id,
+            subject.id,
+            0.9,
+            Evidence(
+                document_url="https://example.invalid/mini",
+                search_name="",
+                category="",
+                snippet_text="s",
+                pattern_name="p",
+            ),
+        )
+    )
+    return graph, subject.id
+
+
+def test_measure_stress_sheet_records_geometry_cost_and_determinism():
+    """`_measure_stress_sheet` must measure the real painted geometry (name
+    boxes disjoint, node circles clear), time BOTH real renderers, and report
+    byte-determinism -- the overlap-free guarantee and the cost in one row."""
+    mod = _load_script()
+    rows = mod._measure_stress_fixtures(
+        repeats=2, fixtures=[("mini", _mini_stress_family)]
+    )
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["label"] == "mini"
+    assert row["nodes"] >= 2
+    assert row["name_boxes"] == row["nodes"], "one painted name box per node"
+    assert row["name_box_pairs"] == row["name_boxes"] * (row["name_boxes"] - 1) // 2
+    assert row["name_overlaps"] == 0, "the measured guarantee must hold"
+    assert row["circle_collisions"] == 0, "the measured guarantee must hold"
+    assert row["svg_mean_ms"] > 0.0 and row["png_mean_ms"] > 0.0, (
+        "both real renderers must be timed, not assumed"
+    )
+    assert len(row["svg_times_ms"]) == 2 and len(row["png_times_ms"]) == 2
+    assert row["deterministic"] is True, "the same family must render identical SVG bytes"
+    assert row["svg_bytes"] > 0
+
+
+def test_stress_record_is_printed_by_main(capsys):
+    """`main --stress-fixtures` prints the pastable record: the fixture rows,
+    the overlap-free guarantee, the D138 measured trigger, and determinism.
+
+    Runs the real S01 battery fixtures once per path (~10 s): this is the
+    documented way the section-24 number is reproduced, so the printed shape
+    itself is pinned."""
+    mod = _load_script()
+    mod.main(["--people", "14", "--stress-fixtures", "--stress-repeats", "1"])
+    out = capsys.readouterr().out
+    assert "M039 stress-family record" in out, out
+    assert "dense-siblings" in out and "dense-children" in out and "small-control" in out, out
+    assert "name ovl" in out and "circle ovl" in out, out
+    assert "Overlap-free guarantee" in out, out
+    assert "Trigger (D138)" in out, out
+    assert "byte-deterministic across renders: True" in out, out
+    # The stress record must not replace the store record it extends.
+    assert "mean ms" in out and "pass 2 (re-export" in out, out
+
+
+def test_stress_record_skips_cleanly_when_the_battery_is_unavailable(monkeypatch, capsys):
+    """A wheel install without the test tree must not crash the measurement:
+    the store record still prints and the stress section degrades to a
+    one-line skip with the reason (Q5 failure path)."""
+    mod = _load_script()
+    monkeypatch.setattr(mod, "_stress_fixture_makers", lambda: (None, "ImportError: no tests"))
+    mod.main(["--people", "14", "--stress-fixtures"])
+    out = capsys.readouterr().out
+    assert "Stress-family record skipped: stress fixtures unavailable (ImportError: no tests)" in out, out
+    assert "mean ms" in out, out  # the store record still printed
+
+
+def test_measure_stress_sheet_raises_instead_of_recording_a_failed_render(monkeypatch):
+    """A renderer that reports failure must abort the measurement (Q7): a
+    missing sheet can never be recorded as a suspiciously cheap number."""
+    import odessa_tool.graph_export as graph_export
+
+    monkeypatch.setattr(graph_export, "render_person_svg", lambda *_a, **_k: False)
+    mod = _load_script()
+    with pytest.raises(RuntimeError, match="SVG render failed"):
+        mod._measure_stress_fixtures(repeats=1, fixtures=[("mini", _mini_stress_family)])
+
+
+def test_render_failure_is_not_swallowed_as_a_skip(monkeypatch, capsys):
+    """Only the unavailable-battery case degrades to a printed skip; a failed
+    render must surface as a non-zero exit, never as a harmless-looking
+    'skipped' line (Q5 failure path)."""
+    mod = _load_script()
+
+    def _boom(**_kwargs):
+        raise RuntimeError("SVG render failed for stress fixture mini")
+
+    monkeypatch.setattr(mod, "_measure_stress_fixtures", _boom)
+    with pytest.raises(RuntimeError, match="SVG render failed"):
+        mod.main(["--people", "14", "--stress-fixtures"])
+    assert "Stress-family record skipped" not in capsys.readouterr().out

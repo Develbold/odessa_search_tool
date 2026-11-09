@@ -1441,7 +1441,82 @@ watchlist is the check that Siedkamp name them.
   reads wrong.  The same artifact class may exist elsewhere in docs/ or
   docstrings; do not sweep for it in this milestone.
 
-## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract; re-measured again after M009's measured label-clearance repaint; M011/S01 T05 adds the measured warm re-export skip record)
+## 24. Per-person family graph rendering cost at ~200-person scale; skip-toggle decision (M007/S01 T04; re-measured on the M008 SVG contract; re-measured again after M009's measured label-clearance repaint; M011/S01 T05 adds the measured warm re-export skip record; M039/S02 adds the measured stress-family fan-out record)
+
+**M039 update (2026-11-09, M039/S02 T01+T02): the collision model now measures
+staggered sub-rows, and the fan-out path's cost and overlap-free guarantee are
+recorded at the battery's synthetic stress scale.**  M039/S01 taught dense
+same-generation rows to fan out onto measured, deterministic vertical sub-rows
+only when the painted collision reaches the `_LABEL_SCALE_MAX` ceiling (D138 --
+a measured-collision trigger, never a fixed member count).  S02 closed two gaps
+around that path.
+
+*Collision model (T01).*  `_name_collision_scale` no longer reads "different
+row" off disjoint painted y extents (`min(box_i.y1) >= max(box_j.y0) => skip`).
+A fanned sub-row sits half a layout row below its base row, and a collapsed or
+dropped stagger can leave two name boxes disjoint by a pixel or two while their
+centers are still horizontally on top of each other.  A pair is now skipped
+only on a MEASURED vertical clearance >= the same `_LABEL_GAP_PX` (6 px)
+breathing pad the horizontal rule uses; same-row and near-graze sub-row pairs
+are both measured on the existing `(w_i + w_j)/2 + 6 px` horizontal rule.
+Measured on the real painted geometry: on a collapsed 18-sibling stagger the
+battery counts 15 graze pairs (0 < vertical gap < 6 px with overlapping x); the
+old row shortcut scored that sheet 1.0000 (clear) while the measured rule
+scores 1.2806 (collision).  The two red/green tests in
+`tests/test_person_graph_render.py` pin both directions, and the skip remains
+pure geometry over the real rendered extents, so the byte-determinism contract
+is unchanged.
+
+*Stress-scale cost (T02).*  `scripts/measure_review_graphs_cost.py
+--stress-fixtures` measures the SAME synthetic dense fixtures the M039 battery
+pins (imported from `tests/test_person_graph_render.py` rather than re-created)
+through the real public renderers (`render_person_svg` and the matplotlib body
+of `render_person_png`; no `dot` binary is present, so the PNG path is
+matplotlib).  Repeats=3, measured 2026-11-09 on CPython 3.12.3 / matplotlib
+3.11.2 (gsd_exec fe623abd; a second run landed in the same bands -- siblings
+1.27-1.32 s, children 1.05-1.18 s, control 0.32-0.36 s -- while the counts and
+zeros were identical in both):
+
+    fixture           nodes  pairs  name ovl  circle ovl  svg mean/ms  svg max/ms  png mean/ms  svg bytes
+    dense-siblings      21    210         0           0       1320.0      1392.1       1637.9     86,203
+    dense-children      22    231         0           0       1176.2      1236.6       1364.9     67,832
+    small-control        9     36         0           0        362.2       438.6        379.8     27,462
+
+*Overlap-free guarantee.*  Every measured pair of painted name boxes is
+disjoint -- 0 overlaps over 210 / 231 / 36 pairs -- and no two node circles
+touch (0), on both stress shapes.  The SVG renders of the same family are
+byte-identical on every repeat, so determinism holds through the fan-out (also
+pinned by `test_dense_rows_render_byte_deterministically`).  The painted bands
+confirm the fan-out is real: dense-siblings paints its middle row on 2
+sub-rows, dense-children paints the bottom row on 2, and the 9-node control
+below the ceiling stays on one band per generational row.
+
+*Does the stress cost trip the revisit threshold?  Recorded, not silently
+accepted.*  These sheets cost ~1.2-1.3 s SVG and ~1.4-1.6 s PNG per sheet --
+about 11-12x the ~108 ms mean of the fresh 189-sheet store run measured the
+same day -- and they sit well above this section's ~150 ms per-person revisit
+trigger.  That trigger is about a normal sheet: the stress sheets are
+deliberately pathological 32-inch sheets with 21-22 nodes, past the 1-15 node
+sheet contract, and they exist only where the measured collision trigger (D138)
+demands a fan-out.  The 9-node control below the ceiling costs ~0.36 s with one
+painted band per row, and the normal 189-sheet store mean is 107.9 ms (below
+150 ms), so ordinary output does not trip the trigger.  If a real corpus ever
+contains stress-scale families, its cost is now on record here: those sheets
+would pay ~1.2 s each instead of the ~108 ms baseline, and the trigger's honest
+reading is per-fanned-sheet cost, not a switch to a different code path.
+
+*Fresh store baseline the same day (M039 code).*  A `--people 200` run measured
+189 present / 10 absent, mean 107.9 ms/SVG, max 448.8 ms, total 20.43 s,
+1,937,205 disk bytes; the warm re-export pass made 0 render calls with
+unchanged=189 in 0.06 s (gsd_exec de5737b6).  The earlier M011 record on this
+machine was 18.33 s / 96.7 ms / 1,903,216 bytes; the difference is machine/venv
+state (matplotlib 3.11.2 here vs the 3.6.3 recorded then), not M039 -- M039
+touches only sheets that fan out, and none of the 189 normal families do.  At
+20.43 s the no-toggle decision still stands (<= 30 s), with the narrower
+headroom recorded rather than smoothed over.  The 10x extrapolation moves with
+the fresh mean: ~107.9 ms x ~2 000 ~= 216 s, still above the revisit threshold
+exactly as the earlier ~181 s was; the real-corpus replay remains the owed
+operator step stated below.
 
 **M011 update (2026-10-12, M011/S01 T05): the warm re-export skip is measured; the
 no-toggle decision stands for first exports.**  M011/S01 landed the content-hash render
