@@ -41,9 +41,10 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Literal
 
-from .models import RelationCandidate, RelationType
+from .models import DeathContext, RelationCandidate, RelationType
 from .normalization import normalize_name, normalize_place
 from .parsing import split_paragraphs
+from .war_death import parse_war_death
 
 # The identity machinery's own year-extraction comparison (graph.py) -- the
 # record-context value collapse compares stated years through it, so no new
@@ -183,7 +184,13 @@ _FIELD_SPLIT_RE = re.compile(r"\s{2,}")
 # The PersonFact fields that can carry per-field matched-row evidence
 # (R015) and per-field winner provenance (R016). Marriage fields are
 # deliberately absent: MarriageFact carries its own document_url already.
-_FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
+# ``death_context`` participates so a war-death reading carries the same
+# per-field provenance as the dated vital facts (M045/S01); its evidence
+# text is the verbatim remark that parsed, not the whole row (see the
+# special case in ``_PersonRow`` emission below).
+_FACT_EVIDENCE_FIELDS = (
+    "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
+)
 # What a remarks cell opens with: "d." died, "m." married, "b." born,
 # "geb."/"verh." maiden/married name. Used to tell a remarks column that
 # has slid left apart from a genuine birth date/place cell.
@@ -214,18 +221,28 @@ def _split_date_place(field: str) -> tuple[str | None, str | None]:
     return date_text, place_text
 
 
-def _parse_remarks(remarks: str) -> dict[str, str]:
-    """Pull death and marriage date/place out of a row's free-text
-    remarks column, e.g. "m. 27 Jan 1902 in Arzis, d. 13 Jun 1929 in
-    Sterbweideenstal" or "d. 1927" or "d. Jul 1929 in Sterbweideenstal" (no day).
-    A remark like "m. Gottlieb Rehberg" (a child's spouse's name, not
-    a date) is left alone -- only text that looks like a date (starts
-    with a digit, or a month abbreviation) after "m."/"d." is treated
-    as one."""
+def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
+    """Pull death and marriage date/place -- and a war-death reading --
+    out of a row's free-text remarks column, e.g. "m. 27 Jan 1902 in
+    Arzis, d. 13 Jun 1929 in Sterbweideenstal", "d. 1927", "d. Jul 1929 in
+    Sterbweideenstal" (no day), or "d. in WW" / "vermisst im 1. Weltkrieg"
+    (M045).  A remark like "m. Gottlieb Rehberg" (a child's spouse's
+    name, not a date) is left alone -- only text that looks like a date
+    (starts with a digit, or a month abbreviation) after "m."/"d." is
+    treated as one.  War-death remarks are tried per comma-separated
+    part *before* the dated path, because "d. in WW" starts with the
+    same "d." prefix but its tail is not a date; the recognized part is
+    kept verbatim under "death_context_remark" so the emitted
+    PersonFact can cite exactly the text the parser matched."""
     looks_like_date = re.compile(rf"^(?:\d|{_MONTH_RE}\b)", re.IGNORECASE)
-    facts: dict[str, str] = {}
+    facts: dict[str, str | DeathContext] = {}
     for part in re.split(r",\s*", remarks):
         part = part.strip()
+        context = parse_war_death(part)
+        if context is not None:
+            facts["death_context"] = context
+            facts["death_context_remark"] = part
+            continue
         m = re.match(r"(?i)^d\.\s*(.+)$", part)
         if m and looks_like_date.match(m.group(1).strip()):
             dm = _DATE_WITH_PLACE_RE.match(m.group(1).strip())
@@ -269,6 +286,13 @@ class _PersonRow:
     sex: str | None = None
     marriage_year: str | None = None
     marriage_place: str | None = None
+    # A structured war-death reading of this row's remarks (M045): set
+    # only when a remark states the person died/was killed/went missing
+    # in a world war.  ``death_context_remark`` is the verbatim remark
+    # substring the parser matched, carried separately so per-field
+    # evidence cites it rather than the whole row line.
+    death_context: DeathContext | None = None
+    death_context_remark: str | None = None
     # This row's own source line in the document (R015): the matched-row
     # evidence a PersonFact built from it cites. Set by
     # _parse_family_group_sheet_block, which passes the line each row is
@@ -359,18 +383,23 @@ def _row_from_fields(
     death_place: str | None = None
     marriage_year: str | None = None
     marriage_place: str | None = None
+    death_context: DeathContext | None = None
+    death_context_remark: str | None = None
     if remarks:
         facts = _parse_remarks(", ".join(remarks))
-        death_year = facts.get("death_year")
-        death_place = facts.get("death_place")
-        marriage_year = facts.get("marriage_year")
-        marriage_place = facts.get("marriage_place")
+        death_year = facts.get("death_year")  # type: ignore[assignment]
+        death_place = facts.get("death_place")  # type: ignore[assignment]
+        marriage_year = facts.get("marriage_year")  # type: ignore[assignment]
+        marriage_place = facts.get("marriage_place")  # type: ignore[assignment]
+        death_context = facts.get("death_context")  # type: ignore[assignment]
+        death_context_remark = facts.get("death_context_remark")  # type: ignore[assignment]
     return _PersonRow(
         given=given, surname=surname,
         birth_year=birth_year, birth_place=birth_place,
         death_year=death_year, death_place=death_place,
         sex=sex,
         marriage_year=marriage_year, marriage_place=marriage_place,
+        death_context=death_context, death_context_remark=death_context_remark,
         raw=raw,
     )
 
@@ -929,6 +958,12 @@ class PersonFact:
     # partially named.
     context_birth_year: str | None = None
     context_birth_place: str | None = None
+    # A structured war-death reading of this row's remarks (M045). None
+    # for a plain or undated death, so existing output is unchanged. The
+    # matched verbatim remark is cited through ``evidence["death_context"]``
+    # and is never folded into ``death_year``: a missing-in-action remark
+    # is a disappearance, not a dated death.
+    death_context: DeathContext | None = None
 
 
 @dataclass
@@ -1148,6 +1183,12 @@ def _family_sheet_candidates(
                 for field_name in _FACT_EVIDENCE_FIELDS
                 if getattr(row, field_name)
             }
+            # A war-death reading cites the verbatim remark the parser
+            # matched, not the whole row (M045): the remark is a
+            # substring of the row's source line, so it stays a plain
+            # substring citation like every other field's evidence.
+            if row.death_context is not None:
+                row_evidence["death_context"] = row.death_context_remark or row.raw or ""
             # D074 record-context: fed only when this row states no birth
             # data of its own (own data always wins), keyed from the row's
             # own name cells -- its surname cell, or the family surname for
@@ -1166,6 +1207,7 @@ def _family_sheet_candidates(
                         identity_suffix, is_subject,
                         document_url=document_url, evidence=row_evidence,
                         context_birth_year=context_birth_year, context_birth_place=context_birth_place,
+                        death_context=row.death_context,
                     )
                 )
                 return
@@ -1188,6 +1230,7 @@ def _family_sheet_candidates(
                         explicit_parts=(given_part, surname_part),
                         document_url=document_url,
                         evidence=row_evidence,
+                        death_context=row.death_context,
                     )
                 )
 
@@ -2168,6 +2211,7 @@ def extract_relatives(
                 evidence=merged_evidence,
                 context_birth_year=merged_ctx_year,
                 context_birth_place=merged_ctx_place,
+                death_context=existing.death_context or pf.death_context,
             )
     result.person_facts.extend(facts_by_key.values())
     result.person_facts.extend(unmerged_facts)

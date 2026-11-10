@@ -496,7 +496,10 @@ class DerivedIndex:
     - ``person_facts`` / ``person_values``: (identity key, field, value)
       triples and per-(key, field) value sets for PersonFacts, keyed on
       ``split_full_name`` of the fact's raw name (or the explicit parts
-      of a partially-named row) through ``person_identity_key``;
+      of a partially-named row) through ``person_identity_key``.  The
+      scalar vital fields use their raw value; the compound
+      ``death_context`` reading uses its canonical
+      ``DeathContext.display_value()`` string (M045);
     - ``marriage_facts`` / ``marriage_values``: the same shape keyed on
       the sorted identity-key pair of a MarriageFact's spouses;
     - ``parent_child_pairs``: ordered (parent, child) key pairs from
@@ -568,6 +571,19 @@ def replay_derivations(export: ReviewExport) -> DerivedIndex:
                     value = _canonical_fact_value(field_name, value)
                     derived.person_facts.add((fact_key, field_name, value))
                     _add_lookup(derived.person_values, (fact_key, field_name), value)
+            # M045/S03: a war-death reading is a compound object, so it is
+            # derived here rather than through _PERSON_FACT_FIELDS (that
+            # tuple also gates the recall field vocabulary and must not
+            # drift).  The value is DeathContext.display_value(), the
+            # exact string the review index exports, so _classify_fact's
+            # person-fact branch compares byte-for-byte and needs no
+            # change.  A death_context recall stays out of scope.
+            if pf.death_context is not None:
+                context_value = pf.death_context.display_value()
+                derived.person_facts.add((fact_key, "death_context", context_value))
+                _add_lookup(
+                    derived.person_values, (fact_key, "death_context"), context_value,
+                )
         for mf in result.marriages:
             a_given, a_surname = split_full_name(mf.spouse_a)
             b_given, b_surname = split_full_name(mf.spouse_b)

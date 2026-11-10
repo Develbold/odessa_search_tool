@@ -160,22 +160,28 @@ from the same classification as the census log):
   endogamy/pedigree collapse gives several degrees. Rows sort with the
   origin and closest blood kin first (degree, then removal, then surname,
   given, id), so the file opens usefully in a spreadsheet.
-- `<base>_kinship.dot` -- a top-to-bottom Graphviz `digraph kin` for
+- `<base>_kinship.dot` -- a radial Graphviz `digraph kin` for
   drawing the kinship core: the origin plus every blood relative and
-  every spouse of a blood relative. Each node is labelled `<display name>`
-  on one line and the kinship term on the next, and carries a
-  `kinship_type="<term>"` attribute for filtering. Each edge is a distinct
-  recorded relationship whose both endpoints are in that node set,
-  labelled with the relation type only (`parent-child`, `spouse`,
-  `sibling` -- no confidence); a pair/type recorded from several documents
-  is drawn once, because the type-only edges are visually identical and
-  parallel copies make Graphviz's spline router fail. The layout puts ancestors north and descendants south of
-  the search person: `parent-child` edges point parent -> child under
-  `rankdir=TB`, while `spouse` and `sibling` edges stay visually
+  every spouse of a blood relative. The search person sits at the centre
+  and each kinship degree is a concentric circle around them, with that
+  ring's people sorted (term, surname, given, id) and spread evenly around
+  the circle; an affinal spouse sits one ring beyond their closest blood
+  spouse, i.e. at their own shortest-path distance. Each node is labelled
+  `<display name>` on one line and the kinship term on the next, and
+  carries a `kinship_type="<term>"` attribute for filtering. Positions are
+  written as pinned `pos="x,y!"` attributes under `layout=neato`, so
+  `dot -Tpng` and friends render the circles rather than re-ranking the
+  graph; `overlap=voronoi` and `splines=true` keep it legible without
+  moving a pinned node. Each edge is a distinct recorded relationship
+  whose both endpoints are in that node set, labelled with the relation
+  type only (`parent-child`, `spouse`, `sibling` -- no confidence); a
+  pair/type recorded from several documents is drawn once, because the
+  type-only edges are visually identical and parallel copies make
+  Graphviz's spline router fail. `spouse` and `sibling` edges stay visually
   undirected (`dir=none`) and rank-neutral (`constraint=false`). People
-  with no blood or affinal tie are deliberately omitted from the DOT
-  (they are often the majority and would make it unrenderable); they are
-  still in the CSV.
+  with no blood or affinal tie are deliberately omitted from the DOT (they
+  are often the majority and would make it unrenderable); they are still
+  in the CSV.
 
 Both files are **personal-data artefacts**: they carry real names and are
 written into `--output-dir` like the other exports, so treat them with the

@@ -28,6 +28,8 @@ _MONTH_ABBREVS = {
     "jul": "JUL", "aug": "AUG", "sep": "SEP", "sept": "SEP", "oct": "OCT", "nov": "NOV", "dec": "DEC",
 }
 _DATE_FIELD_RE = re.compile(r"^(?:(?P<day>\d{1,2})\s+)?(?:(?P<month>[A-Za-z]+)\.?\s+)?(?P<year>\d{3,4})$")
+_RANGE_DATE_RE = re.compile(r"^(\d{3,4})\s*-\s*(\d{3,4})$")
+_YEAR_ONLY_RE = re.compile(r"^\d{3,4}$")
 
 
 def _escape(text: str) -> str:
@@ -59,6 +61,25 @@ def _format_gedcom_date(raw: str) -> str:
     if month_code:
         return f"{month_code} {year}"
     return year
+
+
+def _format_death_context_date(year_text: str) -> str:
+    """Map a ``DeathContext.year`` string to a GEDCOM approximate/range
+    date.
+
+    A war-death remark states the war rather than a dated ``d.`` event,
+    so a single year is approximate (``ABT 1918``) and a span is a range
+    (``BET 1914 AND 1918``).  ``war_death.py`` already normalizes a range
+    to an ASCII hyphen, so the en/em-dash forms never arrive here; any
+    year text that is neither a bare year nor a range falls back to the
+    generic date normalizer rather than fabricating a qualifier."""
+    year_text = year_text.strip()
+    match = _RANGE_DATE_RE.match(year_text)
+    if match:
+        return f"BET {match.group(1)} AND {match.group(2)}"
+    if _YEAR_ONLY_RE.match(year_text):
+        return f"ABT {year_text}"
+    return _format_gedcom_date(year_text)
 
 
 def _add_text(lines: list[str], level: int, tag: str, text: str) -> None:
@@ -265,13 +286,33 @@ def write_gedcom(
             if person.birth_place:
                 lines.append(f"2 PLAC {_escape(person.birth_place)}")
             _emit_citations(lines, 2, person.fact_provenance, ["birth_year", "birth_place"])
-        if person.death_year or person.death_place:
+        if person.death_year or person.death_place or person.death_context is not None:
             lines.append("1 DEAT")
             if person.death_year:
                 lines.append(f"2 DATE {_format_gedcom_date(person.death_year)}")
+            elif (
+                person.death_context is not None
+                and person.death_context.kind != "missing"
+                and person.death_context.year
+            ):
+                # A missing/disappearance is never a dated death (MEM647),
+                # and a real dated death outranks the approximate
+                # war-period date, so this branch never adds a second DATE
+                # line to the same DEAT.
+                lines.append(f"2 DATE {_format_death_context_date(person.death_context.year)}")
             if person.death_place:
                 lines.append(f"2 PLAC {_escape(person.death_place)}")
-            _emit_citations(lines, 2, person.fact_provenance, ["death_year", "death_place"])
+            if person.death_context is not None:
+                lines.append(f"2 CAUS {_escape(person.death_context.war)}")
+                context_source = person.fact_provenance.get("death_context")
+                if context_source is not None:
+                    # The verbatim remark, not the parsed reading: it is
+                    # what a reviewer re-checks against the document.
+                    _add_text(lines, 2, "NOTE", context_source.evidence_text)
+            _emit_citations(
+                lines, 2, person.fact_provenance,
+                ["death_year", "death_place", "death_context"],
+            )
 
         for fam_id in famc_of_child.get(person.id, []):
             lines.append(f"1 FAMC {fam_xref[fam_id]}")

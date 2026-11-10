@@ -2120,6 +2120,11 @@ class PersonGraph:
             birth_place=original.birth_place if inherit_vitals else None,
             death_year=original.death_year if inherit_vitals else None,
             death_place=original.death_place if inherit_vitals else None,
+            # M045: a war-death reading is vital data too; a split identity
+            # copies it (and its kind) alongside the dated death fields so
+            # the split does not silently drop what the source stated.
+            death_context=original.death_context if inherit_vitals else None,
+            death_kind=original.death_kind if inherit_vitals else None,
             notes=list(original.notes),
             sources=list(original.sources),
             depth_discovered=original.depth_discovered,

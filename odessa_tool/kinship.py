@@ -34,6 +34,7 @@ that bumps no topology.
 from __future__ import annotations
 
 import csv
+import math
 import os
 import tempfile
 import weakref
@@ -428,13 +429,129 @@ def kinship_dot_member_ids(
     return members
 
 
+# Radial DOT layout tuning. Distances are Graphviz inches. A ring is one
+# whole kinship degree (or, for an affinal person, one step beyond the blood
+# spouse that puts them in the graph), the origin sits at the centre, and
+# consecutive rings are at least _DOT_RING_GAP apart. _DOT_SLOT_WIDTH is the
+# circumference each node needs so labels do not collide on a crowded ring.
+_DOT_RING_GAP = 2.0
+_DOT_SLOT_WIDTH = 3.2
+_DOT_START_ANGLE = math.pi / 2.0
+
+
+def _dot_number(value: float) -> str:
+    """Format one Graphviz coordinate without exponent or negative zero."""
+    if abs(value) < 0.00005:
+        value = 0.0
+    return f"{value:.4f}".rstrip("0").rstrip(".")
+
+
+def _dot_pos(x: float, y: float) -> str:
+    """A pinned Graphviz position: ``pos="x,y!"`` (the ``!`` is what
+    neato honours when ``pin=true`` keeps collision resolution from moving
+    the node)."""
+    return f"{_dot_number(x)},{_dot_number(y)}!"
+
+
+def _dot_ring_index(
+    person_id: str,
+    kinship_map: dict[str, Kinship],
+    blood_spouse_degrees: dict[str, tuple[int, ...]],
+) -> int:
+    """The concentric ring a member belongs to.
+
+    A blood relative's ring is their consanguinity degree; on the recorded
+    parent-child graph that is also their shortest-path distance from the
+    origin. An affinal person has no degree of their own, so their ring is
+    one step beyond their closest blood spouse -- again their shortest-path
+    distance, with the spouse edge as the final step. Affinal people with no
+    blood spouse cannot occur under the membership rule, but ring 1 keeps
+    the function total if the map is used on a hand-built input.
+    """
+    degree = kinship_map[person_id].degree
+    if degree is not None:
+        return degree
+    spouses = blood_spouse_degrees.get(person_id, ())
+    return min(spouses) + 1 if spouses else 1
+
+
+def kinship_dot_positions(
+    graph: "PersonGraph",
+    kinship_map: dict[str, Kinship],
+    root_id: str,
+) -> dict[str, tuple[float, float]]:
+    """Deterministic radial positions for the kinship DOT node set.
+
+    The origin is fixed at ``(0, 0)``. Every other member is placed on the
+    concentric ring for their distance from the origin (their kinship
+    degree, or one step beyond their closest blood spouse for an affinal
+    person), and the members of each ring are sorted and spread evenly
+    around it starting at 12 o'clock. Rings are processed closest-first so
+    a crowded inner ring can widen without ever overtaking the next one.
+
+    The order inside a ring is ``(kinship term, surname, given, person id)``
+    -- the same deterministic, name-based tie-break the CSV uses -- so the
+    same graph always produces the same positions. Positions are returned
+    in Graphviz inches; :func:`write_kinship_dot` pins them with
+    ``pos="x,y!"`` and ``pin=true``.
+    """
+    people = {person.id: person for person in graph.people()}
+    members = kinship_dot_member_ids(kinship_map, root_id)
+    spouse_adjacency = _spouse_adjacency(graph)
+
+    blood_spouse_degrees: dict[str, tuple[int, ...]] = {}
+    for person_id in members:
+        if kinship_map[person_id].degree is not None:
+            continue
+        blood_spouse_degrees[person_id] = tuple(
+            kinship_map[spouse_id].degree
+            for spouse_id in spouse_adjacency.get(person_id, ())
+            if spouse_id in kinship_map
+            and kinship_map[spouse_id].degree is not None
+        )
+
+    rings: dict[int, list[str]] = {}
+    for person_id in members:
+        if person_id == root_id:
+            continue
+        ring = _dot_ring_index(person_id, kinship_map, blood_spouse_degrees)
+        rings.setdefault(ring, []).append(person_id)
+
+    def sort_key(person_id: str) -> tuple:
+        person = people.get(person_id)
+        kinship = kinship_map[person_id]
+        return (
+            kinship.term,
+            person.primary_surname if person is not None else "",
+            person.primary_given if person is not None else "",
+            person_id,
+        )
+
+    positions: dict[str, tuple[float, float]] = {root_id: (0.0, 0.0)}
+    radius = 0.0
+    for ring in sorted(rings):
+        ring_ids = sorted(rings[ring], key=sort_key)
+        count = len(ring_ids)
+        radius = max(
+            radius + _DOT_RING_GAP,
+            count * _DOT_SLOT_WIDTH / (2.0 * math.pi),
+        )
+        for index, person_id in enumerate(ring_ids):
+            angle = _DOT_START_ANGLE - (2.0 * math.pi * index / count)
+            positions[person_id] = (
+                radius * math.cos(angle),
+                radius * math.sin(angle),
+            )
+    return positions
+
+
 def write_kinship_dot(
     graph: "PersonGraph",
     kinship_map: dict[str, Kinship],
     path: Path | str,
     root_id: str,
 ) -> None:
-    """Write the kinship graph as a top-to-bottom Graphviz ``digraph kin``.
+    """Write the kinship graph as a radial Graphviz ``digraph kin``.
 
     Membership rule: the origin plus every person whose class is blood
     (``degree is not None``) or affinal (spouse of a blood relative).
@@ -445,39 +562,50 @@ def write_kinship_dot(
     Every omitted person is still in ``*_kinship.csv``.
 
     Nodes are ``<person id> [label="<display name>\\n<kinship type>",
-    kinship_type="<term>"]``; names are quote-escaped with the same
-    convention ``graph_export._write_dot_manual`` uses. Edges are every
-    distinct recorded relationship with BOTH endpoints in the node set,
-    labelled with the relation type only
-    (``parent-child``/``spouse``/``sibling``, no confidence): when the same
-    pair/type was recorded from several documents, it is drawn once --
-    identical parallel edges add no visual information and make Graphviz's
-    spline router fail on a dense graph. Node order is by person id and
-    edge order is deterministic (parent-child keeps its parent-first
-    direction; spouse and sibling use sorted endpoints, then type), and the
-    file is written atomically.
-    Layout: ``rankdir=TB`` and the parent-child edges are oriented parent
-    -> child, so Graphviz places ancestors north of the origin and
-    descendants south of it -- parents and grandparents render above the
-    search person, children and grandchildren below. Spouse and sibling
-    edges stay visually undirected (``dir=none``) and carry
-    ``constraint=false`` so they impose no rank and cannot drag a spouse
-    or sibling north or south of its own generation.
+    kinship_type="<term>", pos="<x>,<y>!", pin=true]``; names are
+    quote-escaped with the same convention
+    ``graph_export._write_dot_manual`` uses. Edges are every distinct
+    recorded relationship with BOTH endpoints in the node set, labelled
+    with the relation type only (``parent-child``/``spouse``/``sibling``,
+    no confidence): when the same pair/type was recorded from several
+    documents, it is drawn once -- identical parallel edges add no visual
+    information and make Graphviz's spline router fail on a dense graph.
+    Node order is by person id and edge order is deterministic
+    (parent-child keeps its parent-first direction; spouse and sibling use
+    sorted endpoints, then type), and the file is written atomically.
+
+    Layout: the origin sits at the centre and every kinship ring is a
+    concentric circle around it (see :func:`kinship_dot_positions`). The
+    file carries ``layout=neato`` so ``dot -T...`` renders the pinned
+    positions rather than falling back to the directed top-to-bottom rank
+    layout; ``overlap=voronoi`` and ``splines=true`` keep the circles
+    legible without moving a pinned node. Spouse and sibling edges stay
+    visually undirected (``dir=none``) and rank-neutral
+    (``constraint=false``); with pinned positions they can no longer drag a
+    person to another ring anyway.
     """
     path = Path(path)
     people = {person.id: person for person in graph.people()}
     members = kinship_dot_member_ids(kinship_map, root_id)
+    positions = kinship_dot_positions(graph, kinship_map, root_id)
 
-    lines = ["digraph kin {", "  rankdir=TB;"]
+    lines = [
+        "digraph kin {",
+        "  layout=neato;",
+        "  overlap=voronoi;",
+        "  splines=true;",
+    ]
     for person_id in sorted(members):
         person = people.get(person_id)
         name = person.display_name() if person is not None else person_id
         kinship = kinship_map.get(person_id)
         term = kinship.term if kinship is not None else "unrelated"
         label = _dot_escape(f"{name}\\n{term}")
+        x, y = positions.get(person_id, (0.0, 0.0))
         lines.append(
             f'  "{person_id}" [label="{label}", '
-            f'kinship_type="{_dot_escape(term)}"];'
+            f'kinship_type="{_dot_escape(term)}", '
+            f'pos="{_dot_pos(x, y)}", pin=true];'
         )
 
     # A set, not a list: the graph deliberately keeps one Relationship per

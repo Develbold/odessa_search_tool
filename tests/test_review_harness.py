@@ -43,6 +43,13 @@ the ordered parent/child and unordered sibling/spouse direction
 semantics, the truncation gate, partial-name / unknown-person /
 malformed honesty, cleared tombstones, the MEM131 counts pin, the
 recall-only cost-discipline invariant, and the no-replay refusal.
+
+The death-context battery (M045/S03 T02) pins the compound
+``death_context`` fact in the derivation index: still-derived at
+baseline (including a stated year contradicting the named war, per
+D153/MEM651), fixed with the canonical ``derived_now`` string after a
+refinement, no-longer-derived for a correct verdict the engine dropped,
+and the two honest unreplayable citations (absent and truncated).
 """
 
 from __future__ import annotations
@@ -57,7 +64,7 @@ import pytest
 from odessa_tool import cli, crawl, extraction, registers, review_replay, review_harness as rh
 from odessa_tool import review_verdicts
 from odessa_tool import sanity
-from odessa_tool.models import SearchHit
+from odessa_tool.models import DeathContext, SearchHit
 from odessa_tool.review_export import _document_filename
 from odessa_tool.review_verdicts import VerdictStore
 
@@ -2964,3 +2971,220 @@ def test_run_harness_with_recall_verdicts_writes_nothing(exported):
     report = rh.run_harness(exported.index_path)
     assert report.counts["missing"] == 1
     assert _snapshot(exported.export_root) == before
+
+
+# ----------------------------------------------------------------------
+# The death-context battery (M045/S03 T02)
+# ----------------------------------------------------------------------
+
+# A family-group sheet holding a war-death reading on the husband's row,
+# plus a second sheet whose stated year (1942) contradicts the named war
+# (World War I).  D153/MEM651: the war is whatever the parser resolved,
+# the stated year is carried verbatim, and nothing is "reconciled".
+_WAR_FGS_URL = "https://example.invalid/war_fgs_doc.txt"
+_TRUNC_WAR_URL = "https://example.invalid/war_trunc_doc.txt"
+_WAR_FGS_TEXT = (
+    "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim   gefallen im 1. Weltkrieg\n"
+    "wife:      Brauer          Anna             3 Mar 1901 Tarutino\n"
+    "children:                  Heinrich         12 Jul 1923 Waldheim\n"
+    "\n"
+    "husband:   Keller          Emil             2 Feb 1890 Tarutino     "
+    "gefallen im 1. Weltkrieg 1942\n"
+    "wife:      Brenner         Marta            9 Sep 1892 Tarutino\n"
+)
+
+
+def _war_death_index(tmp_path: Path) -> types.SimpleNamespace:
+    """A hand-built export whose stored text derives ``death_context``
+    facts for two war-dead people, plus two citations the harness cannot
+    replay (kind=absent and a truncated store).  Every fact id is
+    name-free (P<n>/death_context) and no entry carries a given/surname
+    beyond the person row the export itself already holds."""
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / _sha1_name(_WAR_FGS_URL)).write_text(
+        json.dumps({
+            "url": _WAR_FGS_URL, "kind": "document", "text": _WAR_FGS_TEXT,
+            "truncated": False, "stored_chars": len(_WAR_FGS_TEXT),
+            "full_chars": len(_WAR_FGS_TEXT),
+        }, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (docs_dir / _sha1_name(_TRUNC_WAR_URL)).write_text(
+        json.dumps({
+            "url": _TRUNC_WAR_URL, "kind": "document",
+            "text": _WAR_FGS_TEXT[:_MAX_CHARS], "truncated": True,
+            "stored_chars": _MAX_CHARS, "full_chars": len(_WAR_FGS_TEXT),
+        }, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    index = {
+        "schema_version": 1,
+        "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": [
+            {
+                "id": "P1", "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+                "facts": [
+                    {"field": "death_context", "fact_id": "P1/death_context",
+                     "value": "World War I|killed|", "document_url": _WAR_FGS_URL},
+                ],
+            },
+            {
+                "id": "P2", "primary_given": "Emil", "primary_surname": "Keller",
+                "facts": [
+                    {"field": "death_context", "fact_id": "P2/death_context",
+                     "value": "World War I|killed|1942", "document_url": _WAR_FGS_URL},
+                ],
+            },
+            {
+                "id": "P5", "primary_given": "Theodor", "primary_surname": "Nachtigall",
+                "facts": [
+                    {"field": "death_context", "fact_id": "P5/death_context",
+                     "value": "World War II|missing|", "document_url": _ABSENT_URL},
+                ],
+            },
+            {
+                "id": "P6", "primary_given": "Otto", "primary_surname": "Nebel",
+                "facts": [
+                    {"field": "death_context", "fact_id": "P6/death_context",
+                     "value": "World War II|killed|1944", "document_url": _TRUNC_WAR_URL},
+                ],
+            },
+        ],
+        "relationships": [],
+        "marriages": [],
+        "documents": [
+            {"url": _WAR_FGS_URL, "kind": "document", "document": _sha1_name(_WAR_FGS_URL),
+             "truncated": False, "stored_chars": len(_WAR_FGS_TEXT),
+             "full_chars": len(_WAR_FGS_TEXT)},
+            {"url": _TRUNC_WAR_URL, "kind": "document", "document": _sha1_name(_TRUNC_WAR_URL),
+             "truncated": True, "stored_chars": _MAX_CHARS,
+             "full_chars": len(_WAR_FGS_TEXT)},
+            {"url": _ABSENT_URL, "kind": "absent", "document": None, "truncated": None,
+             "stored_chars": None, "full_chars": None},
+        ],
+    }
+    index_path = tmp_path / "war_death_review.json"
+    index_path.write_text(
+        json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return types.SimpleNamespace(index_path=index_path, index=index)
+
+
+def _file_war_death_verdicts(index_path: Path) -> None:
+    store = VerdictStore.for_index(index_path)
+    store.record(
+        fact_id="P1/death_context", verdict="incorrect",
+        comment="he was missing, not killed", person_id="P1", fact_kind="person",
+    )
+    store.record(
+        fact_id="P2/death_context", verdict="incorrect",
+        comment="war named right, year wrong?", person_id="P2", fact_kind="person",
+    )
+    store.record(
+        fact_id="P5/death_context", verdict="incorrect",
+        comment="not missing", person_id="P5", fact_kind="person",
+    )
+    store.record(
+        fact_id="P6/death_context", verdict="incorrect",
+        comment="not killed", person_id="P6", fact_kind="person",
+    )
+
+
+def test_war_death_facts_are_derived_and_classified_like_scalar_facts(tmp_path):
+    """``PersonFact.death_context`` now reaches the derivation index under
+    the compound field name ``death_context``, carrying the canonical
+    ``DeathContext.display_value()`` string -- so a recorded verdict on a
+    war-death fact classifies exactly like a scalar person fact: still
+    derived when the stored text reproduces it, unreplayable when the
+    citation cannot be replayed."""
+    war = _war_death_index(tmp_path)
+    _file_war_death_verdicts(war.index_path)
+    report = rh.run_harness(war.index_path)
+
+    p1 = _case_by_fact_id(report, "P1/death_context")
+    assert p1.status == rh.STATUS_STILL_DERIVED
+    assert p1.field == "death_context"
+    assert p1.value == "World War I|killed|"
+    assert p1.derived_now is None
+
+    # D153/MEM651: the named war is what the parser resolved (World War
+    # I) and the stated 1942 is kept verbatim -- the harness never
+    # "reconciles" a year that contradicts the war, so the fact is still
+    # derived exactly as exported.
+    p2 = _case_by_fact_id(report, "P2/death_context")
+    assert p2.status == rh.STATUS_STILL_DERIVED
+    assert p2.value == "World War I|killed|1942"
+
+    # Absent and truncated citations are honest unreplayable gaps.
+    p5 = _case_by_fact_id(report, "P5/death_context")
+    assert p5.status == rh.STATUS_UNREPLAYABLE
+    assert p5.reason == rh.REASON_ABSENT_TEXT
+    p6 = _case_by_fact_id(report, "P6/death_context")
+    assert p6.status == rh.STATUS_UNREPLAYABLE
+    assert p6.reason == rh.REASON_TRUNCATED
+
+    assert report.counts["incorrect"] == 4
+    assert report.counts["still_wrong"] == 2
+    assert report.counts["unreplayable"] == 2
+    assert report.counts["fixed"] == 0
+
+
+def test_war_death_fact_fixed_reports_the_canonical_derived_now(tmp_path, monkeypatch):
+    """A refinement that changes the war-death reading flips an incorrect
+    verdict to fixed and reports the new canonical string via
+    ``derived_now`` -- the same ``<war>|<kind>|<year>`` serialization the
+    review index exports."""
+    war = _war_death_index(tmp_path)
+    _file_war_death_verdicts(war.index_path)
+    original = extraction.extract_relatives
+
+    def wrapper(document_text, subject_given, subject_surname, document_url):
+        result = original(document_text, subject_given, subject_surname, document_url)
+        for pf in result.person_facts:
+            if pf.raw_name == "Wilhelm Gruneberg" and pf.death_context is not None:
+                pf.death_context = DeathContext("World War I", "missing", None)
+        return result
+
+    monkeypatch.setattr(extraction, "extract_relatives", wrapper)
+    report = rh.run_harness(war.index_path)
+
+    case = _case_by_fact_id(report, "P1/death_context")
+    assert case.status == rh.STATUS_FIXED
+    assert case.field == "death_context"
+    assert case.value == "World War I|killed|"
+    assert case.derived_now == "World War I|missing|"
+    assert report.counts["fixed"] == 1
+    assert report.counts["still_wrong"] == 1
+
+
+def test_war_death_fact_no_longer_derived_for_a_correct_verdict(tmp_path, monkeypatch):
+    """The engine dropping a war-death reading entirely makes a correct
+    verdict a regression (no-longer-derived), never a silent pass -- and
+    no derived_now is fabricated when nothing is derived."""
+    war = _war_death_index(tmp_path)
+    store = VerdictStore.for_index(war.index_path)
+    store.record(
+        fact_id="P1/death_context", verdict="correct",
+        comment="", person_id="P1", fact_kind="person",
+    )
+    original = extraction.extract_relatives
+
+    def wrapper(document_text, subject_given, subject_surname, document_url):
+        result = original(document_text, subject_given, subject_surname, document_url)
+        for pf in result.person_facts:
+            if pf.raw_name == "Wilhelm Gruneberg":
+                pf.death_context = None
+        return result
+
+    monkeypatch.setattr(extraction, "extract_relatives", wrapper)
+    report = rh.run_harness(war.index_path)
+
+    case = _case_by_fact_id(report, "P1/death_context")
+    assert case.status == rh.STATUS_NO_LONGER_DERIVED
+    assert case.field == "death_context"
+    assert case.derived_now is None
+    assert report.counts["correct"] == 1
+    assert report.counts["regressions"] == 1

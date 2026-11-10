@@ -4355,11 +4355,12 @@ from the same memoized classification as the census block:
   above that is **3,147 rows** (the four census classes partition the
   graph), including the 1,587 connected-only-through-marriage and 1,060
   not-connected people.
-- **`<base>_kinship.dot`** -- a top-to-bottom Graphviz `digraph kin` of
-  the origin plus blood and affinal relatives only, laid out with
-  ancestors north and descendants south of the search person
-  (`parent-child` edges point parent -> child under `rankdir=TB`; `spouse`
-  and `sibling` edges are `dir=none` and rank-neutral `constraint=false`).
+- **`<base>_kinship.dot`** -- a radial Graphviz `digraph kin` of
+  the origin plus blood and affinal relatives only, laid out with the
+  search person at the centre and each kinship degree on its own
+  concentric circle (sorted within the ring and spread evenly; `pos`
+  pinned under `layout=neato`, `spouse` and `sibling` edges are `dir=none`
+  and rank-neutral `constraint=false`).
   On the same baseline that is **500 nodes** (419 blood relatives including
   the origin + 81 spouses of blood relatives) and the distinct recorded
   relationships among those 500, each labelled

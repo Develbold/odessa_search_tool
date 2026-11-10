@@ -23,6 +23,17 @@ def snapshot_extraction(
     document_text: str, subject_given: str, subject_surname: str, document_url: str
 ) -> str:
     """Run extraction and return a deterministic, byte-comparable
-    serialization of the result."""
+    serialization of the result.
+
+    ``PersonFact.death_context`` (M045/S01) is an additive optional field:
+    omitted from the serialized form while it is None, so every pre-M045
+    golden entry keeps its exact bytes (the field carries no behaviour
+    until a document states a war death) and the key appears only when a
+    remark was actually recognized.
+    """
     result = extract_relatives(document_text, subject_given, subject_surname, document_url)
-    return json.dumps(asdict(result), sort_keys=True, ensure_ascii=False)
+    payload = asdict(result)
+    for fact in payload.get("person_facts", []):
+        if fact.get("death_context") is None:
+            fact.pop("death_context", None)
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)

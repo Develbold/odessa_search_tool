@@ -24,6 +24,44 @@ class SearchHit:
     retrieved_at: str = ""
 
 
+@dataclass(frozen=True)
+class DeathContext:
+    """A war-death context parsed out of a remark (M045/S01).
+
+    A remark such as ``d. in WW`` or ``vermisst im 1. Weltkrieg`` states
+    more than a date: it says the person died, was killed, or went
+    missing in a particular war, sometimes with a year or range.  This
+    value object carries that reading without pretending it is a dated
+    death -- ``year`` is the stated year/range string (``None`` when the
+    remark states none) and is deliberately never merged into
+    ``Person.death_year``: a ``missing`` remark is a disappearance, not
+    a dated death.
+
+    ``war`` is ``"World War I"`` or ``"World War II"``; ``kind`` is
+    ``"died"``, ``"killed"``, ``"missing"`` or ``"captivity"``.
+    Frozen so a parsed context can be shared verbatim between documents
+    and merge attempts without one subject's reading leaking into
+    another's.
+    """
+
+    war: str
+    kind: str
+    year: Optional[str] = None
+
+    def display_value(self) -> str:
+        """The canonical, name-free serialization of this context.
+
+        ``"<war>|<kind>|<year or empty>"`` -- e.g.
+        ``"World War I|killed|1918"`` or ``"World War I|missing|"``.
+        The review index exports exactly this string as the
+        ``death_context`` fact's value, and the harness derives the same
+        string when replaying, so a recorded verdict's value compares
+        byte-for-byte against the replayed derivation.  Carries no
+        given/surname and no verbatim remark (INV-05 review discipline).
+        """
+        return f"{self.war}|{self.kind}|{self.year or ''}"
+
+
 @dataclass
 class Person:
     """A person node in the family graph.
@@ -43,6 +81,13 @@ class Person:
     birth_place: Optional[str] = None
     death_year: Optional[str] = None
     death_place: Optional[str] = None
+    # Structured war-death reading of a remark, when one was recognized
+    # (M045).  ``death_kind`` duplicates ``death_context.kind`` for the
+    # common case where a consumer wants the bare kind; both stay None
+    # for a plain death, so existing output is unchanged.  First-wins
+    # merge provenance lives in ``fact_provenance`` via crawl.py.
+    death_context: Optional[DeathContext] = None
+    death_kind: Optional[str] = None
     notes: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
     depth_discovered: int = 0

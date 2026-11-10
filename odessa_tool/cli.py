@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import cache_cli
+from . import review_death_context
 from . import review_explorer
 from . import review_harness
 from .config import CrawlConfig
@@ -134,6 +135,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     cache_cli.register(subparsers)
     review_explorer.register(subparsers)
     review_harness.register(subparsers)
+    review_death_context.register(subparsers)
     return parser
 
 
@@ -170,6 +172,13 @@ def main(argv: list[str] | None = None) -> int:
     # never prompts about robots.txt, and never fetches.
     if getattr(args, "command", None) == "review-harness":
         return review_harness.run(args)
+
+    # The measured war-death record (M045/S03 T03) dispatches on the same
+    # pre-crawl terms: it counts an existing export's death_context facts,
+    # so it never needs --given/--surname/--contact, never creates an
+    # odessa_results dir, never prompts about robots.txt, and never fetches.
+    if getattr(args, "command", None) == "review-death-context":
+        return review_death_context.run(args)
 
     missing = _missing_crawl_args(args)
     if missing:

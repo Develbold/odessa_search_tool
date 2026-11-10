@@ -389,6 +389,23 @@ def _person_entry(
             "value": value,
             **_provenance_fields(person.fact_provenance.get(field_name), filename_by_url),
         })
+    # M045/S03: a war-death reading is a compound object (war, kind, year),
+    # not a scalar vital field, so it is emitted here rather than through
+    # _VITAL_FIELDS -- that tuple mirrors the recall/vital vocabulary
+    # (review_verdicts.RECALL_FACT_FIELDS, review_explorer._RECALL_FACT_FIELDS
+    # and the shell's RECALL_FIELDS) and must not drift.  The value is the
+    # canonical DeathContext.display_value() string: name-free, and the
+    # exact string the review harness derives when replaying.
+    if person.death_context is not None:
+        facts.append({
+            "field": "death_context",
+            "value": person.death_context.display_value(),
+            "fact_id": f"{person.id}/death_context",
+            "stable_fact_id": f"{stable_id}/death_context",
+            **_provenance_fields(
+                person.fact_provenance.get("death_context"), filename_by_url
+            ),
+        })
     return {
         "id": person.id,
         "stable_id": stable_id,

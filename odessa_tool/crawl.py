@@ -33,7 +33,11 @@ from .tui import CrawlState, Phase
 
 # The PersonFact fields that can carry provenance (R016) -- the same
 # vocabulary extraction.py's per-field evidence dict is keyed by.
-_FACT_EVIDENCE_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
+# ``death_context`` joins them (M045/S01) so a war-death reading cites the
+# verbatim remark in the same per-field provenance as the dated facts.
+_FACT_EVIDENCE_FIELDS = (
+    "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
+)
 
 
 def _resolve_named_person(
@@ -610,8 +614,26 @@ def process_search_hit(
             death_year=pf.death_year,
             death_place=pf.death_place,
             sex=pf.sex,
+            # M045/S01: a war-death remark states how the person died
+            # without stating a dated death. ``death_context`` carries the
+            # structured reading and ``death_kind`` the bare kind; both
+            # stay None for a plain death. ``DeathContext.year`` is
+            # deliberately NOT merged into ``death_year`` -- a missing
+            # remark is a disappearance, not a dated death. First-wins
+            # comes from merge_person_attrs' existing non-date scalar
+            # path (a later differing context is silently ignored), with
+            # provenance recorded through fact_sources.
+            death_context=pf.death_context,
+            death_kind=(pf.death_context.kind if pf.death_context else None),
             fact_sources=fact_sources or None,
         )
+        if pf.death_context is not None:
+            logger.info(
+                "[depth %d] War-death remark recognized on %s from %s: %s in %s%s.",
+                depth, fact_person.display_name(), pf.document_url,
+                pf.death_context.kind, pf.death_context.war,
+                f" ({pf.death_context.year})" if pf.death_context.year else "",
+            )
         violation = sanity.check_lifespan(fact_person)
         if violation:
             logger.warning("[depth %d] %s: %s", depth, fact_person.display_name(), violation.reason)

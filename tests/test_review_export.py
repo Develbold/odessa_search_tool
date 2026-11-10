@@ -28,7 +28,7 @@ import networkx as nx
 
 from odessa_tool.graph import PersonGraph
 from odessa_tool.graph_export import _ImmediateFamilyIndex, _family_content_hash
-from odessa_tool.models import Evidence, FactSource, Relationship
+from odessa_tool.models import DeathContext, Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
 from odessa_tool.review_export import PERSON_GRAPH_FILENAME_RE, export_review
 
@@ -1259,3 +1259,87 @@ def test_t03_subject_and_node_ids_enter_the_family_content_hash():
     first_edge = next(iter(flat.edges(keys=True)))
     flat.edges[first_edge[0], first_edge[1], first_edge[2]]["confidence"] = 0.1
     assert _family_content_hash(flat, "P1") != base
+
+
+# ---------------------------------------------------------------------------
+# M045/S03: a war-death reading reaches the review index as its own fact
+# ---------------------------------------------------------------------------
+
+
+def test_war_dead_person_exports_a_name_free_death_context_fact(tmp_path: Path):
+    """``Person.death_context`` (war, kind, year) becomes a reviewable
+    fact whose value is the canonical DeathContext.display_value()
+    string: name-free, provenance-carrying, and byte-identical to what
+    the review harness derives when replaying."""
+    graph = PersonGraph()
+    killed = DeathContext("World War I", "killed", "1918")
+    soldier = graph.get_or_create_person("Sterbweiderich", "Keller", VARIANTS, 0)
+    graph.merge_person_attrs(
+        soldier.id,
+        death_context=killed,
+        fact_sources={
+            "death_context": FactSource(URL_REGISTER, "gefallen im 1. Weltkrieg")
+        },
+    )
+    missing = graph.get_or_create_person("Lorenz", "Sterbstift", VARIANTS, 1)
+    graph.merge_person_attrs(
+        missing.id,
+        death_context=DeathContext("World War I", "missing", None),
+        fact_sources={
+            "death_context": FactSource(URL_ABSENT, "vermisst im 1. Weltkrieg")
+        },
+    )
+    plain = graph.get_or_create_person("Jakob", "Brauer", VARIANTS, 1)
+    graph.merge_person_attrs(plain.id, death_year="1972")
+    graph.set_generation_root(soldier.id)
+
+    _summary, index_path, _documents_dir = _export(
+        graph, tmp_path, document_texts={URL_REGISTER: REGISTER_TEXT}
+    )
+    index = _read_index(index_path)
+
+    entry = _person(index, soldier.id)
+    fact = _fact(entry, "death_context")
+    assert killed.display_value() == "World War I|killed|1918"
+    assert fact["value"] == killed.display_value()
+    assert fact["fact_id"] == f"{soldier.id}/death_context"
+    assert fact["stable_fact_id"] == f"{entry['stable_id']}/death_context"
+    assert fact["document_url"] == URL_REGISTER
+    assert fact["evidence_text"] == "gefallen im 1. Weltkrieg"
+    assert fact["document"] == f"{hashlib.sha1(URL_REGISTER.encode()).hexdigest()}.json"
+    # The fact itself is name-free: only war, kind, year, and the cited
+    # document metadata -- never the person's given name or surname.
+    serialized = json.dumps(fact)
+    assert "Sterbweiderich" not in serialized and "Keller" not in serialized
+
+    # A missing remark states no year: the canonical string keeps the
+    # separator with an empty year rather than inventing one.
+    absent_year = _fact(_person(index, missing.id), "death_context")
+    assert absent_year["value"] == "World War I|missing|"
+    assert absent_year["document_url"] == URL_ABSENT
+    assert absent_year["document"] is None  # absent kind: named URL, no file
+
+    # A person with an ordinary dated death carries no death_context fact.
+    plain_entry = _person(index, plain.id)
+    assert [f["field"] for f in plain_entry["facts"]] == ["death_year"]
+
+
+def test_plain_people_facts_are_unchanged_by_the_death_context_addition(
+    tmp_path: Path,
+):
+    """The death_context fact is additive: the pre-M045 graph in
+    ``_build_graph`` has no DeathContext, so every person's fact list is
+    exactly the scalar vital facts it had before."""
+    _summary, index_path, _documents_dir = _export(
+        _build_graph(),
+        tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    index = _read_index(index_path)
+    assert [f["field"] for f in _person(index, "P1")["facts"]] == [
+        "birth_year",
+        "birth_place",
+    ]
+    assert [f["field"] for f in _person(index, "P3")["facts"]] == ["death_year"]
+    assert [f["field"] for f in _person(index, "P2")["facts"]] == ["sex"]

@@ -33,7 +33,7 @@ import pytest
 
 from odessa_tool import review_explorer, review_verdicts
 from odessa_tool.graph import PersonGraph
-from odessa_tool.models import Evidence, FactSource, Relationship
+from odessa_tool.models import DeathContext, Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
 from odessa_tool.review_explorer import ReviewSession, build_server
 from odessa_tool.review_export import export_review
@@ -4542,3 +4542,55 @@ def test_shell_discovery_reads_reviewed_field():
     body = _shell_function_body(review_explorer._SHELL_HTML, "buildTimelineFact")
     assert "fact.reviewed" in body
     assert "reviewedBadge(fact.reviewed)" in body
+
+
+# ---------------------------------------------------------------------------
+# M045/S03: the war-death fact reaches the person payload unchanged
+# ---------------------------------------------------------------------------
+
+
+def test_person_payload_surfaces_the_death_context_fact(tmp_path: Path):
+    """A war-dead person's ``death_context`` fact rides the index's own
+    person entry through ``person_payload`` -- the explorer needs no
+    shell change to show or verdict it (``fact.field``/``fact.value`` are
+    rendered generically)."""
+    context = DeathContext("World War I", "killed", "1918")
+    graph = PersonGraph()
+    soldier = graph.get_or_create_person("Sterbweiderich", "Keller", VARIANTS, 0)
+    graph.merge_person_attrs(
+        soldier.id,
+        death_context=context,
+        fact_sources={
+            "death_context": FactSource(URL_REGISTER, "gefallen im 1. Weltkrieg")
+        },
+    )
+    graph.set_generation_root(soldier.id)
+
+    index_path = tmp_path / "keller_review.json"
+    documents_dir = tmp_path / "keller_review_documents"
+    export_review(
+        graph,
+        {URL_REGISTER: REGISTER_TEXT},
+        {},
+        index_path,
+        documents_dir,
+        subject_given="Sterbweiderich",
+        subject_surname="Keller",
+        review_graphs_dir=None,
+        linked_ids=None,
+    )
+
+    session = ReviewSession(
+        json.loads(index_path.read_text(encoding="utf-8")), index_path, documents_dir
+    )
+    payload = session.person_payload(soldier.id)
+
+    fact = next(f for f in payload["facts"] if f["field"] == "death_context")
+    assert fact["fact_id"] == f"{soldier.id}/death_context"
+    assert fact["value"] == context.display_value() == "World War I|killed|1918"
+    assert fact["document_url"] == URL_REGISTER
+    assert fact["evidence_text"] == "gefallen im 1. Weltkrieg"
+    assert "Sterbweiderich" not in json.dumps(fact) and "Keller" not in json.dumps(fact)
+    # The payload is the index entry deep-copied: the same fact object
+    # shape the API serves, no explorer-side projection that could drop it.
+    assert payload["facts"] == session.people_by_id[soldier.id]["facts"]

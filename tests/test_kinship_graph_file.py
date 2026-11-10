@@ -15,7 +15,10 @@ from __future__ import annotations
 import csv
 import hashlib
 import logging
+import math
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,6 +28,7 @@ from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
 from odessa_tool.kinship import (
     kinship_dot_member_ids,
+    kinship_dot_positions,
     kinship_of,
     write_kinship_csv,
     write_kinship_dot,
@@ -41,8 +45,10 @@ CSV_HEADER = [
 
 _NODE_RE = re.compile(
     r'^  "(?P<id>[^"]+)" \[label="(?P<label>.*)", '
-    r'kinship_type="(?P<type>[^"]*)"\];$'
+    r'kinship_type="(?P<type>[^"]*)", '
+    r'pos="(?P<x>-?[0-9.]+),(?P<y>-?[0-9.]+)!", pin=true\];$'
 )
+_GRAPH_ATTR_RE = re.compile(r"^  [a-z]+=.+;$")
 _EDGE_RE = re.compile(
     r'^  "(?P<a>[^"]+)" -> "(?P<b>[^"]+)" \[label="(?P<type>[^"]+)"(?:, dir=none, constraint=false)?\];$'
 )
@@ -198,18 +204,30 @@ def test_csv_path_count_reflects_two_distinct_degrees(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str, str]]]:
+def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str, tuple[float, float]]], list[tuple[str, str, str]]]:
     text = path.read_text(encoding="utf-8")
-    assert text.splitlines()[0] == "digraph kin {"
-    assert text.splitlines()[1] == "  rankdir=TB;"
-    assert text.splitlines()[-1] == "}"
-    nodes: dict[str, tuple[str, str]] = {}
+    lines = text.splitlines()
+    assert lines[0] == "digraph kin {"
+    assert lines[1:-1] and lines[-1] == "}"
+
+    graph_attrs = [line for line in lines[1:-1] if _GRAPH_ATTR_RE.match(line)]
+    assert graph_attrs == [
+        "  layout=neato;",
+        "  overlap=voronoi;",
+        "  splines=true;",
+    ]
+
+    nodes: dict[str, tuple[str, str, tuple[float, float]]] = {}
     edges: list[tuple[str, str, str]] = []
-    for line in text.splitlines()[2:-1]:
+    for line in lines[1:-1]:
+        if _GRAPH_ATTR_RE.match(line):
+            continue
         node_match = _NODE_RE.match(line)
         if node_match:
             nodes[node_match.group("id")] = (
-                node_match.group("label"), node_match.group("type"),
+                node_match.group("label"),
+                node_match.group("type"),
+                (float(node_match.group("x")), float(node_match.group("y"))),
             )
             continue
         edge_match = _EDGE_RE.match(line)
@@ -236,7 +254,7 @@ def test_dot_parses_and_membership_is_origin_blood_plus_affinal(tmp_path):
     assert people["isolated"].id not in nodes
 
     # Every node label ends with "\n" plus its kinship_type attribute.
-    for person_id, (label, kinship_type) in nodes.items():
+    for person_id, (label, kinship_type, _pos) in nodes.items():
         assert label.endswith("\\n" + kinship_type), (person_id, label)
         assert label.count("\\n") == 1
         assert label.split("\\n", 1)[0] == graph.get_person(person_id).display_name()
@@ -297,10 +315,12 @@ def test_dot_orients_parent_child_and_escapes_quotes(tmp_path):
     write_kinship_dot(graph, kinship, dot_path, root.id)
 
     text = dot_path.read_text(encoding="utf-8")
-    assert text.startswith("digraph kin {\n  rankdir=TB;\n")
+    assert text.startswith(
+        "digraph kin {\n  layout=neato;\n  overlap=voronoi;\n  splines=true;\n"
+    )
     # No undirected edge operator remains anywhere in the file.
     assert " -- " not in text
-    # The parent-child edge points parent -> child (north -> south).
+    # The parent-child edge points parent -> child.
     assert f'"{parent.id}" -> "{root.id}" [label="parent-child"];' in text
     assert 'Stein\\"mark' in text
     # The quote escaping does not break the structural parser.
@@ -323,12 +343,148 @@ def test_dot_spouse_and_sibling_edges_are_rank_neutral(tmp_path):
     write_kinship_dot(graph, kinship, dot_path, root.id)
 
     text = dot_path.read_text(encoding="utf-8")
-    # Spouse/sibling render without an arrowhead and do not impose a rank,
-    # so they cannot drag a same-generation person north or south.
+    # Spouse/sibling render without an arrowhead and do not impose a rank.
     a, b = sorted((root.id, spouse.id))
     assert f'"{a}" -> "{b}" [label="spouse", dir=none, constraint=false];' in text
     a, b = sorted((root.id, sibling.id))
     assert f'"{a}" -> "{b}" [label="sibling", dir=none, constraint=false];' in text
+
+
+def _ring_of(person_id, graph, kinship, root_id):
+    """The radial ring the writer assigns: degree, or one step past the
+    closest blood spouse for an affinal person."""
+    if person_id == root_id:
+        return 0
+    degree = kinship[person_id].degree
+    if degree is not None:
+        return degree
+    spouse_degrees = []
+    for rel in graph.relationships():
+        if rel.type != "spouse" or person_id not in (rel.person_a, rel.person_b):
+            continue
+        spouse_id = rel.person_b if rel.person_a == person_id else rel.person_a
+        spouse_degree = kinship[spouse_id].degree
+        if spouse_degree is not None:
+            spouse_degrees.append(spouse_degree)
+    return min(spouse_degrees) + 1 if spouse_degrees else 1
+
+
+def test_dot_layout_is_radial_rings_centred_on_the_origin(tmp_path):
+    graph, people = _graph()
+    kinship, _, dot_path = _write(graph, people["root"].id, tmp_path)
+    nodes, _ = _parse_dot(dot_path)
+
+    assert nodes[people["root"].id][2] == (0.0, 0.0)
+
+    rings: dict[int, list[tuple[str, float, float]]] = {}
+    for person_id, (_label, _term, (x, y)) in nodes.items():
+        if person_id == people["root"].id:
+            continue
+        ring = _ring_of(person_id, graph, kinship, people["root"].id)
+        rings.setdefault(ring, []).append((person_id, x, y))
+
+    # The fixture covers rings 1 (parents + the root's spouse), 2 (sibling
+    # and grandparent) and 3 (an aunt/uncle), so the test exercises a
+    # crowded inner ring, a mixed-term ring, and a single-node outer ring.
+    assert sorted(rings) == [1, 2, 3]
+    radii = []
+    for ring in sorted(rings):
+        entries = rings[ring]
+        distances = [math.hypot(x, y) for _pid, x, y in entries]
+        assert max(distances) - min(distances) < 1e-3, (ring, distances)
+        radii.append(distances[0])
+
+        angles = sorted(math.atan2(y, x) % (2.0 * math.pi) for _pid, x, y in entries)
+        gaps = [
+            (b - a) for a, b in zip(angles, angles[1:] + [angles[0] + 2.0 * math.pi])
+        ]
+        # Evenly spread around the circle (a one-node ring is a single full
+        # turn, so the gap is 2*pi).
+        assert max(gaps) - min(gaps) < 1e-3, (ring, gaps)
+
+    assert radii[0] > 0
+    assert radii == sorted(radii)
+    assert len(set(radii)) == len(radii)
+
+
+def test_dot_affinal_person_sits_one_ring_beyond_their_blood_spouse(tmp_path):
+    graph = PersonGraph()
+    root = _p(graph, "Lydia", "Steinmark")
+    parent = _p(graph, "Jakob", "Steinmark")
+    grandparent = _p(graph, "Adam", "Kienholz")
+    step_parent = _p(graph, "Rosina", "Tannberg")
+    _pc(graph, grandparent, parent)
+    _pc(graph, parent, root)
+    graph.add_relationship(_rel("spouse", parent, step_parent))
+    kinship = kinship_of(graph, root.id)
+    dot_path = tmp_path / "affinal_ring.dot"
+    write_kinship_dot(graph, kinship, dot_path, root.id)
+
+    nodes, _ = _parse_dot(dot_path)
+    parent_radius = math.hypot(*nodes[parent.id][2])
+    grandparent_radius = math.hypot(*nodes[grandparent.id][2])
+    step_parent_radius = math.hypot(*nodes[step_parent.id][2])
+
+    # Rosina is affinal (spouse of the degree-1 parent), so she joins the
+    # degree-2 ring with Adam instead of sharing the parent's inner ring.
+    assert step_parent_radius == pytest.approx(grandparent_radius, abs=1e-3)
+    assert step_parent_radius > parent_radius
+
+
+def test_dot_single_person_is_the_centred_origin(tmp_path):
+    graph = PersonGraph()
+    root = _p(graph, "Maria", "Mueller")
+    kinship = kinship_of(graph, root.id)
+    dot_path = tmp_path / "single_kinship.dot"
+    write_kinship_dot(graph, kinship, dot_path, root.id)
+
+    nodes, edges = _parse_dot(dot_path)
+    assert list(nodes) == [root.id]
+    assert nodes[root.id][2] == (0.0, 0.0)
+    assert edges == []
+
+
+def test_dot_positions_helper_matches_the_written_file(tmp_path):
+    graph, people = _graph()
+    kinship, _, dot_path = _write(graph, people["root"].id, tmp_path)
+    nodes, _ = _parse_dot(dot_path)
+
+    expected = kinship_dot_positions(graph, kinship, people["root"].id)
+    assert set(expected) == set(nodes)
+    for person_id, (_label, _term, (x, y)) in nodes.items():
+        assert expected[person_id][0] == pytest.approx(x, abs=1e-4)
+        assert expected[person_id][1] == pytest.approx(y, abs=1e-4)
+
+
+def test_dot_positions_are_pinned_across_a_graphviz_render(tmp_path):
+    dot_binary = shutil.which("dot")
+    if dot_binary is None:
+        pytest.skip("Graphviz is not installed")
+
+    graph, people = _graph()
+    _, _, dot_path = _write(graph, people["root"].id, tmp_path)
+    nodes, _ = _parse_dot(dot_path)
+
+    rendered = subprocess.run(
+        [dot_binary, "-Tplain", str(dot_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    coords = {}
+    for line in rendered.splitlines():
+        fields = line.split()
+        if fields and fields[0] == "node":
+            coords[fields[1]] = (float(fields[2]), float(fields[3]))
+
+    # The canvas is translated by Graphviz's margin, but pin=true keeps
+    # every node exactly where pos put it, so distances from the origin are
+    # preserved (and the layout really is circular, not just in the markup).
+    root_x, root_y = coords[people["root"].id]
+    for person_id, (_label, _term, (x, y)) in nodes.items():
+        expected = math.hypot(x, y)
+        actual = math.hypot(coords[person_id][0] - root_x, coords[person_id][1] - root_y)
+        assert actual == pytest.approx(expected, abs=0.01), person_id
 
 
 def test_dot_parses_with_pydot_when_available(tmp_path):
