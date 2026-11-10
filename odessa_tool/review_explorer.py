@@ -1150,11 +1150,11 @@ class ReviewSession:
     def verdict_summary_payload(self) -> dict:
         """Roll review progress up over the full verdict sidecar.
 
-        Returns ``{"kinds": {...}, "warning": {...}}`` where ``kinds``
-        has one row per fact-kind (``person``, ``relationship``,
-        ``marriage``) and ``warning`` is the separate warning bucket
-        (MEM126: warning-kind verdicts never fold into incorrect).  Each
-        kind row carries five numbers:
+        Returns ``{"kinds": {...}, "warning": {...}, "judged": [...]}``
+        where ``kinds`` has one row per fact-kind (``person``,
+        ``relationship``, ``marriage``) and ``warning`` is the separate
+        warning bucket (MEM126: warning-kind verdicts never fold into
+        incorrect).  Each kind row carries five numbers:
 
         - ``correct`` / ``incorrect`` -- live polarity verdicts bucketed
           by the fact's index kind (the index is authoritative, so a
@@ -1173,6 +1173,15 @@ class ReviewSession:
         The warning bucket carries ``correct`` / ``incorrect`` (warning
         facts the reviewer adjudicated) and ``still_open`` (un-adjudicated
         warning facts).
+
+        ``judged`` is the read-only list of the actual adjudicated facts
+        behind those correct/incorrect counts (M049 S03): one entry per
+        live polarity verdict, carrying its kind, polarity, ``fact_id``,
+        and person identity (plus the second person for relationship and
+        marriage facts, and ``field``/``value`` for person and marriage
+        facts).  It exists because the Facts tab's ``judged`` state holds
+        only folded recalls (MEM373) -- a deep link there is an empty
+        bucket, so the summary lists the judged facts itself instead.
 
         Computed read-only from the index's fact map plus the full sidecar
         (``VerdictStore.load()`` for the cleared-recall tombstones,
@@ -1220,6 +1229,40 @@ class ReviewSession:
             if verdict in ("correct", "incorrect"):
                 target[verdict] += 1
 
+        # The read-only judged-facts list behind those correct/incorrect
+        # counts.  Same kind resolution as the count loop (the index kind
+        # is authoritative; a junk kind is dropped, never misattributed).
+        judged: list[dict] = []
+        for fact_id, rec in resolved.items():
+            verdict = rec.get("verdict", "")
+            if verdict not in ("correct", "incorrect"):
+                continue
+            info = fact_map.get(fact_id)
+            kind = (info or {}).get("kind") or rec.get("fact_kind", "")
+            if kind not in ("person", "relationship", "marriage", "warning"):
+                continue
+            person_id = (info or {}).get("person_id") or rec.get("person_id", "")
+            person_name = (info or {}).get("person_name")
+            if person_name is None:
+                person = self.people_by_id.get(person_id)
+                person_name = (
+                    self._person_name(person) if person is not None else person_id
+                )
+            entry = (info or {}).get("entry") or {}
+            row = {
+                "kind": kind,
+                "verdict": verdict,
+                "fact_id": fact_id,
+                "person_id": person_id,
+                "person_name": person_name,
+                "field": entry.get("field"),
+                "value": entry.get("value"),
+            }
+            if info is not None and kind in ("relationship", "marriage"):
+                row["person_b_id"] = info.get("person_b_id")
+                row["person_b_name"] = info.get("person_b_name")
+            judged.append(row)
+
         # Recall reports are person-domain (missing person / missing vital
         # fact), so the whole live-recall set lands under ``person``.
         kinds["person"]["recall"] = len(recalls)
@@ -1244,7 +1287,7 @@ class ReviewSession:
             elif kind in kinds:
                 kinds[kind]["still_open"] += 1
 
-        return {"kinds": kinds, "warning": warning}
+        return {"kinds": kinds, "warning": warning, "judged": judged}
 
     # -- timeline payload (M020 S01 T01) ------------------------------
 
@@ -2500,7 +2543,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div id="route-note" class="note" hidden></div>
 <div id="tab-bar">
 <a href="?tab=people" id="tab-people" class="tab-btn active">People</a>
-<a href="?tab=open" id="tab-open" class="tab-btn">Open facts</a>
+<a href="?tab=open" id="tab-open" class="tab-btn">Facts</a>
 <a href="?tab=documents" id="tab-documents" class="tab-btn">Documents</a>
 <a href="?tab=relationships" id="tab-relationships" class="tab-btn">Relationships</a>
 <a href="?tab=summary" id="tab-summary" class="tab-btn">Verdict summary</a>
@@ -2519,7 +2562,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 </main>
 </div>
 <div id="open-facts-pane">
-<div class="open-header"><strong id="open-count">0 open facts</strong><span class="hint"> — unadjudicated verdict rows and live recall reports</span><span id="open-shown"></span></div>
+<div class="open-header"><strong id="open-count">0 facts</strong><span class="hint"> — unadjudicated verdict rows and live recall reports</span><span id="open-shown"></span></div>
 <div class="open-filter-row">
 <label for="open-search">filter by person name</label>
 <input id="open-search" type="search" placeholder="case-insensitive part of the person name or id" autocomplete="off">
@@ -2528,7 +2571,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div id="open-chips" class="open-chip-row"></div>
 <div id="open-notes"></div>
 <div id="open-rows"></div>
-<p id="open-empty" class="open-hint" hidden>no open facts</p>
+<p id="open-empty" class="open-hint" hidden>no facts</p>
 </div>
 <div id="documents-pane">
 <div class="open-header"><strong id="documents-count">0 documents</strong><span class="hint"> — every stored document with its size and citation counts; click a row to open the raw text and who cites it</span></div>
@@ -2540,8 +2583,9 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div id="relationships-list"></div>
 </div>
 <div id="summary-pane">
-<div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; click any number to open its rows in the Open facts tab, filtered to that kind and state</span></div>
+<div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; correct and incorrect counts list the judged facts behind them below the table, while recall, still open and cleared open the matching rows in the Facts tab</span></div>
 <div id="summary-list"></div>
+<div id="summary-drilldown"></div>
 </div>
 <div id="discovery-pane">
 <div class="open-header"><strong>discovery timeline</strong><span class="hint"> — the whole corpus in the search's discovery order; edges join related people, each node carries its depth and its facts' verdicts, and clicking a node expands its facts inline</span><span id="discovery-shown"></span></div>
@@ -3418,7 +3462,17 @@ function renderSessionError(payload) {
    filter is a case-insensitive substring over exactly the label
    buildOpenRow renders, so it never matches text the user cannot see. */
 var OPEN_ROW_STATES = ["open", "recall", "judged", "stale", "cleared"];
-var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", judged: "fact judged", stale: "stale", cleared: "cleared" };
+var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", judged: "recall on judged fact", stale: "stale", cleared: "cleared" };
+/* M049 S01: one-sentence meaning for each state chip, surfaced as the
+   chip's hover title.  Display-only -- the five literals, openRowState and
+   the /api/open payload are unchanged. */
+var OPEN_CHIP_EXPLANATIONS = {
+  open: "an export fact with no verdict yet",
+  recall: "a still-missing person or vital fact a reviewer reported missing",
+  judged: "a still-missing recall whose fact has since been judged correct or incorrect",
+  stale: "a verdict on a fact the export no longer lists",
+  cleared: "a fact or recall a reviewer cleared"
+};
 var openRowsCache = null;
 var openNameQuery = "";
 var openStateSelection = {};
@@ -3538,17 +3592,17 @@ function renderOpenFacts() {
   shownEl.textContent = "";
   getJSON("/api/open").then(function (result) {
     if (result.status !== 200) {
-      rowsEl.appendChild(el("p", "missing", "could not load open facts"));
+      rowsEl.appendChild(el("p", "missing", "could not load facts"));
       return;
     }
     var payload = result.payload || {};
     var rows = payload.rows || [];
     var count = rows.reduce(function (sum, row) { return sum + (row.counted ? 1 : 0); }, 0);
-    countEl.textContent = count + " open fact" + (count === 1 ? "" : "s");
+    countEl.textContent = count + " fact" + (count === 1 ? "" : "s");
     openRowsCache = { rows: rows, notes: payload.notes || [] };
     renderOpenFactsList();
   }).catch(function () {
-    rowsEl.appendChild(el("p", "missing", "could not load open facts"));
+    rowsEl.appendChild(el("p", "missing", "could not load facts"));
   });
 }
 
@@ -3610,6 +3664,7 @@ function renderOpenFactsList() {
       toggleOpenState(state);
     }, "open-chip" + (openStateSelection[state] ? " active" : ""));
     chip.setAttribute("aria-pressed", openStateSelection[state] ? "true" : "false");
+    chip.title = OPEN_CHIP_EXPLANATIONS[state];
     chipsEl.appendChild(chip);
   });
   var driftedCount = kindMatches.filter(function (row) {
@@ -3635,7 +3690,7 @@ function renderOpenFactsList() {
     shownEl.textContent = "showing " + shown.length + " of " + rows.length;
   }
   if (!rows.length) {
-    emptyEl.textContent = "no open facts";
+    emptyEl.textContent = "no facts";
     emptyEl.hidden = false;
     return;
   }
@@ -4341,7 +4396,10 @@ var SUMMARY_KINDS = ["person", "relationship", "marriage"];
    without polarity, so a finer drill-down is not expressible without
    forking M016's filter; the exact correct/incorrect totals live in this
    summary itself.  still_open -> "open", recall -> "recall", cleared ->
-   "cleared". */
+   "cleared".  Since S03 the summary's own correct/incorrect columns no
+   longer follow this map: they list the judged facts in place via
+   renderSummaryDrilldown, because "judged" holds only folded recalls.
+   The map keeps the full vocabulary for every other caller. */
 var SUMMARY_STATE_MAP = {
   correct: "judged",
   incorrect: "judged",
@@ -4350,9 +4408,16 @@ var SUMMARY_STATE_MAP = {
   cleared: "cleared"
 };
 
+/* The last /api/verdict-summary payload's read-only judged list (polarity
+   plus person identity for every resolved correct/incorrect fact), cached
+   so the drill-down renders in place without a second fetch. */
+var summaryJudgedFacts = [];
+
 function renderVerdictSummary() {
   var listEl = document.getElementById("summary-list");
   listEl.textContent = "";
+  var drillEl = document.getElementById("summary-drilldown");
+  if (drillEl) { drillEl.textContent = ""; }
   getJSON("/api/verdict-summary").then(function (result) {
     if (result.status !== 200) {
       listEl.appendChild(el("p", "missing", "could not load the verdict summary"));
@@ -4365,6 +4430,7 @@ function renderVerdictSummary() {
 }
 
 function buildSummaryTable(payload) {
+  summaryJudgedFacts = payload.judged || [];
   var table = document.createElement("table");
   table.className = "summary-table";
   var head = document.createElement("tr");
@@ -4401,7 +4467,13 @@ function summaryCell(kind, state, value) {
   var td = el("td");
   var num = (value === undefined || value === null) ? "0" : String(value);
   td.appendChild(actionButton(num, function () {
-    openFactKindState(kind, SUMMARY_STATE_MAP[state]);
+    if (state === "correct" || state === "incorrect") {
+      /* The adjudicated facts behind this count, listed in place -- the
+         Open tab's "judged" state holds only folded recalls (MEM373). */
+      renderSummaryDrilldown(kind, state);
+    } else {
+      openFactKindState(kind, SUMMARY_STATE_MAP[state]);
+    }
   }, "summary-link"));
   return td;
 }
@@ -4422,6 +4494,54 @@ function openFactKindState(kind, state) {
      in-place filter tweak), so it pushes a history entry whose snapshot
      carries the just-set kind + state; back returns to the summary. */
   navigateTab("open", "push");
+}
+
+/* The verdict-summary drill-down: a correct/incorrect count lists exactly
+   the facts it counts directly below the summary, each with its person
+   link, verdict badge and (where the fact carries one) field = value.
+   Data-derived strings go through el()/textContent only -- never markup. */
+function renderSummaryDrilldown(kind, verdict) {
+  var zone = document.getElementById("summary-drilldown");
+  if (!zone) { return; }
+  zone.textContent = "";
+  var matches = [];
+  for (var i = 0; i < summaryJudgedFacts.length; i += 1) {
+    var candidate = summaryJudgedFacts[i];
+    if (candidate && candidate.kind === kind && candidate.verdict === verdict) {
+      matches.push(candidate);
+    }
+  }
+  var heading = el("div", "open-header");
+  heading.appendChild(el("strong", null, matches.length + " " + verdict + " " + kind + (matches.length === 1 ? " fact" : " facts")));
+  zone.appendChild(heading);
+  if (!matches.length) {
+    zone.appendChild(el("p", "missing", "no judged " + kind + " facts with a " + verdict + " verdict"));
+    return;
+  }
+  for (var j = 0; j < matches.length; j += 1) {
+    var fact = matches[j];
+    var box = el("div", "open-row");
+    var header = el("div", "open-row-header");
+    header.appendChild(personLink(fact.person_id, fact.person_name || fact.person_id, "person-link"));
+    if (fact.person_b_id) {
+      header.appendChild(el("span", "open-kind", "\u2194"));
+      header.appendChild(personLink(fact.person_b_id, fact.person_b_name || fact.person_b_id, "person-link"));
+    }
+    header.appendChild(el("span", "open-kind", fact.kind || ""));
+    header.appendChild(el("span", "badge badge-" + fact.verdict, fact.verdict));
+    if (fact.fact_id) { header.appendChild(el("span", "open-fact-id", fact.fact_id)); }
+    box.appendChild(header);
+    if (fact.field) {
+      var line = el("div", "open-fact-id", "");
+      line.appendChild(document.createTextNode(fact.field));
+      if (fact.value !== undefined && fact.value !== null) {
+        line.appendChild(document.createTextNode(" = "));
+        line.appendChild(document.createTextNode(String(fact.value)));
+      }
+      box.appendChild(line);
+    }
+    zone.appendChild(box);
+  }
 }
 
 /* Discovery timeline graph (M020 S01 T02): the whole corpus drawn in the

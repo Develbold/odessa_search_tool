@@ -50,7 +50,7 @@ _NODE_RE = re.compile(
 )
 _GRAPH_ATTR_RE = re.compile(r"^  [a-z]+=.+;$")
 _EDGE_RE = re.compile(
-    r'^  "(?P<a>[^"]+)" -> "(?P<b>[^"]+)" \[label="(?P<type>[^"]+)"(?:, dir=none, constraint=false)?\];$'
+    r'^  "(?P<a>[^"]+)" -> "(?P<b>[^"]+)" \[dir=none, constraint=false\];$'
 )
 
 
@@ -204,7 +204,7 @@ def test_csv_path_count_reflects_two_distinct_degrees(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str, tuple[float, float]]], list[tuple[str, str, str]]]:
+def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str, tuple[float, float]]], list[tuple[str, str]]]:
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     assert lines[0] == "digraph kin {"
@@ -218,7 +218,7 @@ def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str, tuple[float, float
     ]
 
     nodes: dict[str, tuple[str, str, tuple[float, float]]] = {}
-    edges: list[tuple[str, str, str]] = []
+    edges: list[tuple[str, str]] = []
     for line in lines[1:-1]:
         if _GRAPH_ATTR_RE.match(line):
             continue
@@ -232,9 +232,7 @@ def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str, tuple[float, float
             continue
         edge_match = _EDGE_RE.match(line)
         assert edge_match, f"unparsed DOT line: {line!r}"
-        edges.append(
-            (edge_match.group("a"), edge_match.group("b"), edge_match.group("type"))
-        )
+        edges.append((edge_match.group("a"), edge_match.group("b")))
     return nodes, edges
 
 
@@ -259,33 +257,31 @@ def test_dot_parses_and_membership_is_origin_blood_plus_affinal(tmp_path):
         assert label.count("\\n") == 1
         assert label.split("\\n", 1)[0] == graph.get_person(person_id).display_name()
 
-    # Every distinct recorded relationship with both endpoints in the node
-    # set is an edge, labelled with the relation type only. The graph keeps
-    # one Relationship per evidence record, so the same pair/type can repeat;
-    # the DOT renders that pair/type once.
-    def _expected_edge(rel):
-        if rel.type == "parent-child":
-            return (rel.person_a, rel.person_b, rel.type)
-        return (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b), rel.type)
+    # The chart is a spokes-only star: exactly one edge from the subject to
+    # each relative, no self-loop on the subject, and no edge at all between
+    # two non-subject nodes. The spoke list is emitted in sorted member-id
+    # order, so the sequence itself is the deterministic contract.
+    root_id = people["root"].id
+    non_origin = set(nodes) - {root_id}
+    assert edges == [(root_id, person_id) for person_id in sorted(non_origin)]
+    assert (root_id, root_id) not in edges
+    for person_a, person_b in edges:
+        assert person_a == root_id
+        assert person_b in non_origin
 
-    expected_edges = sorted({
-        _expected_edge(rel)
-        for rel in graph.relationships()
-        if rel.person_a in nodes and rel.person_b in nodes
-    })
-    assert edges == expected_edges
-    assert {rel_type for _, _, rel_type in edges} <= {"parent-child", "spouse", "sibling"}
+    # Determinism: the same graph written again yields the same spoke set.
+    _, _, dot_again = _write(graph, root_id, tmp_path / "again")
+    assert _parse_dot(dot_again)[1] == edges
 
 
-def test_dot_collapses_parallel_relationship_edges(tmp_path):
-    """A pair recorded from two different documents is drawn once.
+def test_dot_draws_one_spoke_per_member_despite_parallel_evidence(tmp_path):
+    """A pair recorded from two different documents still yields one spoke.
 
-    ``PersonGraph`` deliberately keeps one Relationship per evidence record
-    (the same pair/type from a second document is a separate record). The
-    DOT edge is labelled with the type only, so those records are visually
-    identical; emitting them as parallel edges made Graphviz 2.43's
-    routesplines abort with "illegal values of prev 1 and next 1" on the
-    real kinship graph.
+    ``PersonGraph`` deliberately keeps one Relationship per evidence record.
+    The DOT edge set is derived from membership, not from relationships, so
+    duplicate evidence can never mint a parallel edge -- the shape that made
+    Graphviz 2.43's routesplines abort with "illegal values of prev 1 and
+    next 1" on the real kinship graph.
     """
     graph = PersonGraph()
     root = _p(graph, "Lydia", "Steinmark")
@@ -302,10 +298,10 @@ def test_dot_collapses_parallel_relationship_edges(tmp_path):
     write_kinship_dot(graph, kinship, dot_path, root.id)
 
     _, edges = _parse_dot(dot_path)
-    assert edges == [(min(root.id, spouse.id), max(root.id, spouse.id), "spouse")]
+    assert edges == [(root.id, spouse.id)]
 
 
-def test_dot_orients_parent_child_and_escapes_quotes(tmp_path):
+def test_dot_escapes_quotes_and_draws_the_spoke_toward_the_parent(tmp_path):
     graph = PersonGraph()
     root = _p(graph, "Lydia", 'Stein"mark')
     parent = _p(graph, "Jakob", "Steinmark")
@@ -320,22 +316,25 @@ def test_dot_orients_parent_child_and_escapes_quotes(tmp_path):
     )
     # No undirected edge operator remains anywhere in the file.
     assert " -- " not in text
-    # The parent-child edge points parent -> child.
-    assert f'"{parent.id}" -> "{root.id}" [label="parent-child"];' in text
+    # The parent is a spoke from the subject, not a parent -> child edge.
+    assert f'"{root.id}" -> "{parent.id}" [dir=none, constraint=false];' in text
+    assert f'"{parent.id}" -> "{root.id}"' not in text
     assert 'Stein\\"mark' in text
     # The quote escaping does not break the structural parser.
-    nodes, _ = _parse_dot(dot_path)
+    nodes, edges = _parse_dot(dot_path)
     assert root.id in nodes
     assert parent.id in nodes
+    assert edges == [(root.id, parent.id)]
 
 
-def test_dot_spouse_and_sibling_edges_are_rank_neutral(tmp_path):
+def test_dot_spokes_are_unlabelled_and_rank_neutral(tmp_path):
     graph = PersonGraph()
     root = _p(graph, "Lydia", "Steinmark")
     spouse = _p(graph, "Adele", "Tannberg")
     sibling = _p(graph, "Otto", "Steinmark")
-    _pc(graph, _p(graph, "Jakob", "Steinmark"), root)
-    _pc(graph, _p(graph, "Jakob", "Steinmark"), sibling)
+    parent = _p(graph, "Jakob", "Steinmark")
+    _pc(graph, parent, root)
+    _pc(graph, parent, sibling)
     graph.add_relationship(_rel("spouse", root, spouse))
     graph.add_relationship(_rel("sibling", root, sibling))
     kinship = kinship_of(graph, root.id)
@@ -343,11 +342,21 @@ def test_dot_spouse_and_sibling_edges_are_rank_neutral(tmp_path):
     write_kinship_dot(graph, kinship, dot_path, root.id)
 
     text = dot_path.read_text(encoding="utf-8")
-    # Spouse/sibling render without an arrowhead and do not impose a rank.
-    a, b = sorted((root.id, spouse.id))
-    assert f'"{a}" -> "{b}" [label="spouse", dir=none, constraint=false];' in text
-    a, b = sorted((root.id, sibling.id))
-    assert f'"{a}" -> "{b}" [label="sibling", dir=none, constraint=false];' in text
+    edge_lines = [line for line in text.splitlines() if " -> " in line]
+    assert edge_lines
+    for line in edge_lines:
+        assert line.startswith(f'  "{root.id}" -> "')
+        assert "label=" not in line
+        # Spokes render without an arrowhead and do not impose a rank.
+        assert line.endswith(" [dir=none, constraint=false];")
+    # The parents, sibling and spouse are leaves of the star, never joined
+    # to each other (or to anyone but the subject).
+    _nodes, edges = _parse_dot(dot_path)
+    assert set(edges) == {
+        (root.id, parent.id),
+        (root.id, sibling.id),
+        (root.id, spouse.id),
+    }
 
 
 def _ring_of(person_id, graph, kinship, root_id):
@@ -589,11 +598,12 @@ def test_crawl_writes_both_files_and_logs_membership_counts(tmp_path, monkeypatc
     assert dot_path.is_file()
 
     # 5 people total; DOT keeps origin + blood (Otto, Karl, Michael) +
-    # affinal (Anna, Lydia) = 5 nodes, and its edges among them.
+    # affinal (Anna, Lydia) = 5 nodes, and 4 subject->member spokes.
     rows = _rows(csv_path)
     assert len(rows) == 5 == len(list(graph.people()))
-    nodes, _ = _parse_dot(dot_path)
+    nodes, edges = _parse_dot(dot_path)
     assert len(nodes) == 5
+    assert len(edges) == 4
 
     messages = [
         record.getMessage()
@@ -606,6 +616,7 @@ def test_crawl_writes_both_files_and_logs_membership_counts(tmp_path, monkeypatc
         and "5 people" in message
         and str(dot_path) in message
         and "5 nodes" in message
+        and "4 edges" in message
         for message in messages
     ), messages
 

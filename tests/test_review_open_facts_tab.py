@@ -308,6 +308,44 @@ def test_open_filter_state_partition_keys_payload_fields_only():
     )
 
 
+def test_open_chip_labels_rename_judged_and_keep_the_other_four():
+    """M049 S01: the `judged` chip reads 'recall on judged fact' (a judged row
+    is a folded still-missing recall, not an adjudication record); the other
+    four chip labels are unchanged.  The row badge's separate 'fact judged'
+    text is not affected by this pin."""
+    assert 'judged: "recall on judged fact"' in SHELL
+    assert 'judged: "fact judged"' not in SHELL, (
+        "the chip label map must no longer read 'fact judged'"
+    )
+    for label in (
+        'open: "open"',
+        'recall: "still-missing recall"',
+        'stale: "stale"',
+        'cleared: "cleared"',
+    ):
+        assert label in SHELL, f"the {label} chip label must stay unchanged"
+    # The row badge is a separate render surface and keeps its own wording.
+    assert 'el("span", "badge badge-judged", "fact judged")' in SHELL
+
+
+def test_open_chip_explanations_cover_every_state_and_drive_the_title():
+    """M049 S01: every state in OPEN_ROW_STATES has a one-sentence
+    explanation, and renderOpenFactsList sets each state chip's title from
+    that map (mirroring driftedChip.title)."""
+    assert "var OPEN_CHIP_EXPLANATIONS = {" in SHELL
+    start = SHELL.index("var OPEN_CHIP_EXPLANATIONS = {")
+    end = SHELL.index("};", start)
+    zone = SHELL[start:end]
+    for state in OPEN_ROW_STATES:
+        assert state + ":" in zone, (
+            f"state {state!r} must have a chip explanation"
+        )
+    listing = _shell_function("renderOpenFactsList")
+    assert "chip.title = OPEN_CHIP_EXPLANATIONS[state]" in listing, (
+        "each state chip must expose its explanation on hover"
+    )
+
+
 def test_open_name_filter_is_case_insensitive_substring():
     """The name filter matches the exact label the row renders
     (person_name || person_id || 'unanchored'), case-folded on both sides,
@@ -373,9 +411,51 @@ def test_open_filter_shown_hint_and_honest_empty_message():
     assert '"no rows match the current filters"' in zone, (
         "a non-empty payload with an empty filtered set must say so"
     )
-    assert '"no open facts"' in zone, (
-        "an empty payload must keep today's empty message"
+    assert '"no facts"' in zone, (
+        "an empty payload must keep an honest empty message"
     )
+
+
+def test_open_facts_tab_visible_label_is_facts_route_unchanged():
+    """S04: the visible tab is named 'Facts' while the route and every
+    internal name stay byte-identical.  The pane lists cleared/closed and
+    stale rows too, so 'Open facts' misled readers; the rename is
+    presentation-only."""
+    # Renamed user-visible strings.
+    assert '>Facts</a>' in SHELL, "the tab bar must read Facts"
+    assert '>Open facts<' not in SHELL, "the old tab label must be gone"
+    assert 'id="open-count">0 facts</strong>' in SHELL, (
+        "the static header count must read '0 facts'"
+    )
+    assert "0 open facts" not in SHELL
+    assert 'count + " fact" +' in SHELL, (
+        "the dynamic count template must render 'N facts' / '1 fact'"
+    )
+    assert 'count + " open fact"' not in SHELL
+    # Empty state: markup and JS agree on the same honest message.
+    assert '<p id="open-empty" class="open-hint" hidden>no facts</p>' in SHELL
+    assert 'emptyEl.textContent = "no facts";' in SHELL
+    assert "no open facts" not in SHELL
+    # The two fetch-error strings and the summary cross-reference.
+    assert SHELL.count('"could not load facts"') == 2
+    assert "could not load open facts" not in SHELL
+    assert "the Facts tab</span>" in SHELL, (
+        "the summary pane hint must point at the renamed tab"
+    )
+    assert "the Open facts tab</span>" not in SHELL
+    # Unchanged: route, DOM ids and internal vocabulary.
+    assert 'href="?tab=open"' in SHELL
+    assert 'id="tab-open"' in SHELL
+    assert 'id="open-count"' in SHELL
+    assert 'id="open-empty"' in SHELL
+    assert 'id="open-facts-pane"' in SHELL
+    assert 'id="open-rows"' in SHELL
+    assert 'id="open-notes"' in SHELL
+    assert 'var KNOWN_TABS = ["people", "open", ' \
+        '"documents", "relationships", "summary", "discovery"];' in SHELL
+    assert "var OPEN_ROW_STATES" in SHELL
+    assert "function openRowState(row)" in SHELL
+    assert 'el("span", "badge badge-judged", "fact judged")' in SHELL
 
 
 def test_open_filter_dom_has_expected_container_ids():

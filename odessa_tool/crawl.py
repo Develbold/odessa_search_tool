@@ -2426,10 +2426,10 @@ def run_crawl(
             write_kinship_csv(graph, census, kinship_csv_path, root_person.id)
             write_kinship_dot(graph, census, kinship_dot_path, root_person.id)
             dot_nodes = kinship_dot_member_ids(census, root_person.id)
-            dot_edges = sum(
-                1 for rel in graph.relationships()
-                if rel.person_a in dot_nodes and rel.person_b in dot_nodes
-            )
+            # The DOT is a spokes-only star centred on the origin, so its
+            # edge count is one per non-origin node -- not a relationship
+            # count over the graph.
+            dot_edges = max(len(dot_nodes) - 1, 0)
             logger.info(
                 "Wrote kinship graph: %s (%d people), %s (%d nodes, %d edges)",
                 kinship_csv_path, len(list(graph.people())),

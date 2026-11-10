@@ -4409,3 +4409,69 @@ exception type and the crawl returns its graph unchanged. The two files
 are personal-data artefacts (they carry names) and are written next to the
 other exports, so they are covered by the same INV-05 handling as the rest
 of `--output-dir`.
+
+## 45. M049 review-explorer vocabulary and subject-perspective kinship DOT: the measured baselines (M049/S01-S05, 2026-11-10)
+
+M049 renamed the review explorer's misnamed surfaces and rebuilt the kinship
+DOT from the search person's perspective. The observable vocabulary and the
+measured shape are recorded here, name-free; section 44 above stays the
+historical record of the M043 census and its relationship-edge DOT.
+
+### The five-state Facts-tab vocabulary (M049/S01)
+
+The pane's state filter is five chips, in rendered order, each carrying a
+one-sentence hover meaning (`OPEN_CHIP_LABELS` and `OPEN_CHIP_EXPLANATIONS`
+in `odessa_tool/review_explorer.py`):
+
+| chip label | one-sentence meaning |
+|---|---|
+| `open` | an export fact with no verdict yet |
+| `still-missing recall` | a still-missing person or vital fact a reviewer reported missing |
+| `recall on judged fact` | a still-missing recall whose fact has since been judged correct or incorrect |
+| `stale` | a verdict on a fact the export no longer lists |
+| `cleared` | a fact or recall a reviewer cleared |
+
+The folded-recall rule: a `recall on judged fact` row is a folded
+still-missing recall whose export fact has since been adjudicated. It is one
+fact, one row -- the adjudicated facts themselves are not in that bucket;
+they are what the Verdict summary lists (below). The five state literals
+(`open`, `recall`, `judged`, `stale`, `cleared`), `openRowState()` and every
+filter path are unchanged by the rename; only the rendered label and the
+hover sentences changed.
+
+### The Facts rename (M049/S04)
+
+The visible tab reads `Facts` (the pane also lists cleared/closed and stale
+rows), while the route, DOM ids and internal names are unchanged:
+`?tab=open`, `id="tab-open"`, the `OPEN_*` constants and `KNOWN_TABS`'s
+`"open"` entry still work exactly as before, so an existing deep link keeps
+opening the renamed pane. The pane header now reads `N facts` (`1 fact`), the
+empty state `no facts`, and both fetch errors `could not load facts`.
+
+### The Verdict summary drill-down (M049/S03)
+
+The Verdict summary still rolls review progress up per fact kind (person,
+relationship, marriage, plus a separate warning bucket). Correct and
+incorrect counts no longer deep-link into the `judged` state (which holds only
+folded recalls, i.e. an empty bucket): they list the adjudicated facts behind
+the count in place below the table, each with its polarity, fact id and person
+link (the second person too for relationship and marriage facts, and
+`field = value` where the fact carries one). The data is the read-only
+`judged` payload key of `/api/verdict-summary`, so the counts, the stores and
+the export directory are unchanged. Recall, still-open and cleared counts
+keep the Facts-tab deep link, filtered to exactly one kind and one state.
+
+### The kinship DOT subject-perspective shape (M049/S05)
+
+The DOT is now a spokes-only star: exactly one unlabelled spoke from the
+search person to each non-origin member, and no edge joins two relatives.
+Membership is unchanged -- the origin plus every blood relative and every
+spouse of a blood relative, each on its kinship ring; the kinship CSV, the
+census and the ring positions are byte-unchanged. The measured export draws
+407 nodes and 406 spokes -- `nodes - 1` -- with zero edges between relatives,
+and the crawl-end log reports the same `N nodes, N-1 edges` from the member
+set that wrote the file. Section 44 records the M043 relationship-edge DOT
+(500 nodes, labelled `parent-child`/`spouse`/`sibling` edges) as the
+historical baseline for that milestone's full-crawl export; M049/S05 changed
+only the DOT edge style, so a given export's membership, ring positions,
+kinship CSV and census are unchanged.

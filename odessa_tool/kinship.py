@@ -564,25 +564,26 @@ def write_kinship_dot(
     Nodes are ``<person id> [label="<display name>\\n<kinship type>",
     kinship_type="<term>", pos="<x>,<y>!", pin=true]``; names are
     quote-escaped with the same convention
-    ``graph_export._write_dot_manual`` uses. Edges are every distinct
-    recorded relationship with BOTH endpoints in the node set, labelled
-    with the relation type only (``parent-child``/``spouse``/``sibling``,
-    no confidence): when the same pair/type was recorded from several
-    documents, it is drawn once -- identical parallel edges add no visual
-    information and make Graphviz's spline router fail on a dense graph.
-    Node order is by person id and edge order is deterministic
-    (parent-child keeps its parent-first direction; spouse and sibling use
-    sorted endpoints, then type), and the file is written atomically.
+    ``graph_export._write_dot_manual`` uses. The chart is a spokes-only
+    star: exactly one edge from the origin to each other member, in sorted
+    member-id order, with no label (the node's ``kinship_type`` already
+    carries the term). Recorded relationships between relatives are
+    deliberately not drawn -- the ring a node sits on already encodes its
+    kinship degree, and relationship edges turn the star into a
+    family-tree web. Because the spoke set is derived from membership, not
+    from evidence records, parallel document evidence can never produce
+    parallel edges. Node order is by person id and the file is written
+    atomically.
 
     Layout: the origin sits at the centre and every kinship ring is a
     concentric circle around it (see :func:`kinship_dot_positions`). The
     file carries ``layout=neato`` so ``dot -T...`` renders the pinned
     positions rather than falling back to the directed top-to-bottom rank
     layout; ``overlap=voronoi`` and ``splines=true`` keep the circles
-    legible without moving a pinned node. Spouse and sibling edges stay
-    visually undirected (``dir=none``) and rank-neutral
-    (``constraint=false``); with pinned positions they can no longer drag a
-    person to another ring anyway.
+    legible without moving a pinned node. Every spoke is visually
+    undirected (``dir=none``) and rank-neutral (``constraint=false``);
+    with pinned positions it could not drag a person to another ring
+    anyway.
     """
     path = Path(path)
     people = {person.id: person for person in graph.people()}
@@ -608,32 +609,16 @@ def write_kinship_dot(
             f'pos="{_dot_pos(x, y)}", pin=true];'
         )
 
-    # A set, not a list: the graph deliberately keeps one Relationship per
-    # distinct piece of evidence, so the same pair/type can appear many
-    # times. The DOT edge carries only the relation type, so those records
-    # are visually identical; collapsing them keeps the render valid (and
-    # Graphviz's spline router no longer aborts on the parallel edges).
-    edges: set[tuple[str, str, str]] = set()
-    for rel in graph.relationships():
-        if rel.person_a not in members or rel.person_b not in members:
-            continue
-        if rel.type == "parent-child":
-            # Directional: person_a is the parent, person_b the child, so
-            # the edge points north-to-south in the layout.
-            edges.add((rel.person_a, rel.person_b, rel.type))
-        else:
-            # Spouse/sibling are symmetric; normalize for deterministic
-            # order (their visual arrow is suppressed anyway).
-            a, b = sorted((rel.person_a, rel.person_b))
-            edges.add((a, b, rel.type))
-    for person_a, person_b, rel_type in sorted(edges):
-        if rel_type == "parent-child":
-            lines.append(f'  "{person_a}" -> "{person_b}" [label="{rel_type}"];')
-        else:
-            lines.append(
-                f'  "{person_a}" -> "{person_b}" '
-                f'[label="{rel_type}", dir=none, constraint=false];'
-            )
+    # Spokes-only: one radial edge from the origin to every other member,
+    # in sorted member-id order. No relationship edges between relatives --
+    # the ring a node sits on already encodes its kinship degree and the
+    # node's kinship_type carries the term. Deriving the edges from the
+    # member set (rather than from evidence records) also makes parallel
+    # edges structurally impossible.
+    for person_id in sorted(members - {root_id}):
+        lines.append(
+            f'  "{root_id}" -> "{person_id}" [dir=none, constraint=false];'
+        )
     lines.append("}")
 
     def write(handle) -> None:

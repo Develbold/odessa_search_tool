@@ -3110,6 +3110,87 @@ def test_verdict_summary_counts_match_sidecar_exactly(tmp_path):
     assert payload["warning"] == {"correct": 1, "incorrect": 0, "still_open": 0}
 
 
+def test_verdict_summary_judged_list_has_polarity_and_person_links(tmp_path):
+    """The payload's ``judged`` list is the read-only record behind the
+    correct/incorrect counts: one entry per live polarity verdict across
+    the three kinds and the warning bucket, each carrying its polarity and
+    person identity (plus the second person for relationship/marriage
+    facts), so the summary can list the actual adjudicated facts instead
+    of deep-linking into the Facts tab's recall-only ``judged`` state."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+
+    store.record(fact_id="P1/birth_year", verdict="correct", comment="",
+                 person_id="P1", fact_kind="person")
+    store.record(fact_id="P2/birth_year", verdict="incorrect", comment="",
+                 person_id="P2", fact_kind="person")
+    store.record(fact_id="P1/warn1", verdict="correct", comment="",
+                 person_id="P1", fact_kind="warning")
+    store.record(fact_id="rel/P1-P2", verdict="correct", comment="",
+                 person_id="P1", fact_kind="relationship")
+    store.record(fact_id="mar/P1-P2/year", verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="marriage")
+    # A live recall is not a polarity verdict and must not appear.
+    recall = store.record_recall_person(given="eva", surname="")
+
+    payload = session.verdict_summary_payload()
+    judged = payload["judged"]
+
+    assert len(judged) == 5
+    expected_total = (
+        sum(row["correct"] + row["incorrect"] for row in payload["kinds"].values())
+        + payload["warning"]["correct"]
+        + payload["warning"]["incorrect"]
+    )
+    assert len(judged) == expected_total == 5
+
+    by_fact = {row["fact_id"]: row for row in judged}
+    assert set(by_fact) == {
+        "P1/birth_year", "P2/birth_year", "P1/warn1",
+        "rel/P1-P2", "mar/P1-P2/year",
+    }
+    assert recall["fact_id"] not in by_fact
+    for row in judged:
+        assert {
+            "kind", "verdict", "fact_id", "person_id", "person_name",
+            "field", "value",
+        } <= set(row)
+        assert row["verdict"] in ("correct", "incorrect")
+        assert row["person_name"], row
+
+    person_correct = by_fact["P1/birth_year"]
+    assert person_correct["kind"] == "person"
+    assert person_correct["verdict"] == "correct"
+    assert person_correct["person_id"] == "P1"
+    assert person_correct["person_name"] == "Ann Bee"
+    assert person_correct["field"] == "birth_year"
+    assert by_fact["P2/birth_year"]["verdict"] == "incorrect"
+    assert by_fact["P1/warn1"]["kind"] == "warning"
+
+    rel = by_fact["rel/P1-P2"]
+    assert rel["kind"] == "relationship"
+    assert rel["person_id"] == "P1"
+    assert rel["person_name"] == "Ann Bee"
+    assert rel["person_b_id"] == "P2"
+    assert rel["person_b_name"] == "Bob Cee"
+    assert rel["field"] is None and rel["value"] is None
+
+    marriage = by_fact["mar/P1-P2/year"]
+    assert marriage["kind"] == "marriage"
+    assert marriage["verdict"] == "incorrect"
+    assert marriage["person_b_id"] == "P2"
+    assert marriage["person_b_name"] == "Bob Cee"
+    assert marriage["field"] == "marriage_year"
+    assert marriage["value"] == "1920"
+
+    # A retracted (cleared) verdict drops out of the judged list: only
+    # live polarity verdicts are listed, never a tombstone.
+    store.clear(fact_id="P1/warn1", person_id="P1", fact_kind="warning")
+    after_clear = session.verdict_summary_payload()["judged"]
+    assert "P1/warn1" not in {row["fact_id"] for row in after_clear}
+    assert len(after_clear) == 4
+
+
 def test_verdict_summary_warning_bucket_never_folds_into_incorrect(tmp_path):
     """A warning-kind fact adjudicated incorrect lands in the warning
     bucket only -- it is never folded into any kind's incorrect total
@@ -3166,7 +3247,7 @@ def test_verdict_summary_route_read_only_and_sidecar_unchanged(server, tmp_path)
     and export dir are byte-unchanged by summary requests."""
     status, _, payload = _json(server.base + "/api/verdict-summary")
     assert status == 200
-    assert set(payload) == {"kinds", "warning"}
+    assert set(payload) == {"kinds", "warning", "judged"}
     assert set(payload["kinds"]) == {"person", "relationship", "marriage"}
 
     # Read-only: no write verb is served on this path (the explorer has no
@@ -3228,6 +3309,9 @@ def test_verdict_summary_unknown_fact_kind_never_misattributed(tmp_path):
     assert payload["kinds"]["relationship"]["incorrect"] == 0
     assert payload["kinds"]["marriage"]["incorrect"] == 0
     assert payload["warning"]["incorrect"] == 0
+    # The junk-kind verdict is also dropped from the judged list (it is
+    # not a person/relationship/marriage/warning fact).
+    assert payload["judged"] == []
 
 
 def test_verdict_summary_folded_recall_not_double_counted_as_still_open(tmp_path):
@@ -3339,23 +3423,28 @@ def test_verdict_summary_shell_deep_link_clears_name_and_single_selects():
 
 
 def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
-    """Offline battery (deep-link resolution): every summary number's
-    click handler passes the *mapped* state (not the raw column name) to
-    openFactKindState, and the state map lands only on states the Open
-    facts tab's five-state filter (OPEN_ROW_STATES) actually partitions
-    over, while every summary kind lands on a kind the kind filter
-    (OPEN_KIND_FILTERS) actually selects.  So each number resolves to
-    Open facts filtered to the matching kind + state, never a dead or
-    off-vocabulary filter target."""
+    """Offline battery (deep-link resolution): the summary splits its
+    click targets -- correct/incorrect counts render their judged facts in
+    place below the table, while recall/still_open/cleared pass the
+    *mapped* state (not the raw column name) to openFactKindState, so each
+    number resolves to the matching rows, never a dead or off-vocabulary
+    filter target."""
     shell = review_explorer._SHELL_HTML
 
-    # summaryCell wires the button to openFactKindState with the mapped
-    # state, so correct/incorrect share "judged" (the summary's own
-    # polarity is not expressible in /api/open).
+    # summaryCell branches: correct/incorrect render the judged drill-down
+    # inline; every other state still deep-links into the Open facts tab.
     cell_start = shell.index("function summaryCell")
     cell_end = shell.index("function openFactKindState", cell_start)
     cell_zone = shell[cell_start:cell_end]
+    assert 'state === "correct" || state === "incorrect"' in cell_zone
+    assert "renderSummaryDrilldown(kind, state)" in cell_zone
     assert "openFactKindState(kind, SUMMARY_STATE_MAP[state])" in cell_zone
+    assert cell_zone.count("openFactKindState(") == 1
+    # The drill-down call is guarded to the two polarity columns, so only
+    # recall/still_open/cleared reach the Facts-tab deep link.
+    branch = cell_zone.index("renderSummaryDrilldown(kind, state)")
+    guard = cell_zone.index('state === "correct" || state === "incorrect"')
+    assert guard < branch < cell_zone.index("openFactKindState(kind")
 
     # The state map: correct/incorrect -> judged, recall -> recall,
     # still_open -> open, cleared -> cleared.
@@ -3401,6 +3490,44 @@ def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
     assert 'summaryCell("warning", "still_open", warning.still_open)' in shell
 
 
+def test_verdict_summary_shell_drilldown_zone_and_render():
+    """The correct/incorrect counts list the judged facts they count in a
+    display-only zone below the summary table: a #summary-drilldown div, a
+    summaryJudgedFacts cache populated from the payload's additive judged
+    list, and a renderer that builds each row through el()/textContent with
+    a person link and a verdict badge (no new logs, routes or state)."""
+    shell = review_explorer._SHELL_HTML
+    assert 'id="summary-drilldown"' in shell
+    # The zone sits inside the summary pane, after the table container.
+    pane_start = shell.index('<div id="summary-pane">')
+    pane_end = shell.index('<div id="discovery-pane">', pane_start)
+    pane = shell[pane_start:pane_end]
+    assert pane.index('id="summary-list"') < pane.index('id="summary-drilldown"')
+    # The cache is module state, populated by every payload render.
+    assert "var summaryJudgedFacts = [];" in shell
+    assert "summaryJudgedFacts = payload.judged || [];" in shell
+    table_start = shell.index("function buildSummaryTable")
+    table_end = shell.index("function summaryCell", table_start)
+    assert "summaryJudgedFacts = payload.judged || [];" in shell[table_start:table_end]
+    # The renderer exists, is called from summaryCell, and builds rows with
+    # a person link + verdict badge from data via textContent only.
+    render_start = shell.index("function renderSummaryDrilldown")
+    render_end = shell.index("/* Discovery timeline graph", render_start)
+    render_zone = shell[render_start:render_end]
+    assert 'getElementById("summary-drilldown")' in render_zone
+    assert "candidate.kind === kind && candidate.verdict === verdict" in render_zone
+    assert "personLink(fact.person_id" in render_zone
+    assert 'el("span", "badge badge-" + fact.verdict, fact.verdict)' in render_zone
+    # Relationship/marriage rows also link the second person, and a
+    # field-bearing fact renders "field = value" through textContent.
+    assert "fact.person_b_id" in render_zone
+    assert "personLink(fact.person_b_id" in render_zone
+    assert "document.createTextNode(String(fact.value))" in render_zone
+    assert "el(\"p\", \"missing\"" in render_zone
+    # MEM338: no embedded function declaration inside the renderer body.
+    assert "\nfunction " not in render_zone[1:]
+
+
 def test_verdict_summary_tab_reachable_over_live_server(server):
     """Source-pinned shell smoke: GET / serves the embedded shell whose
     Verdict summary tab (button + pane + switchTab dispatch) is wired, and
@@ -3417,7 +3544,7 @@ def test_verdict_summary_tab_reachable_over_live_server(server):
     status, headers, payload = _json(server.base + "/api/verdict-summary")
     assert status == 200
     assert headers["Content-Type"] == "application/json; charset=utf-8"
-    assert set(payload) == {"kinds", "warning"}
+    assert set(payload) == {"kinds", "warning", "judged"}
     assert set(payload["kinds"]) == {"person", "relationship", "marriage"}
 
 

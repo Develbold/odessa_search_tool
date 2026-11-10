@@ -172,16 +172,17 @@ from the same classification as the census log):
   written as pinned `pos="x,y!"` attributes under `layout=neato`, so
   `dot -Tpng` and friends render the circles rather than re-ranking the
   graph; `overlap=voronoi` and `splines=true` keep it legible without
-  moving a pinned node. Each edge is a distinct recorded relationship
-  whose both endpoints are in that node set, labelled with the relation
-  type only (`parent-child`, `spouse`, `sibling` -- no confidence); a
-  pair/type recorded from several documents is drawn once, because the
-  type-only edges are visually identical and parallel copies make
-  Graphviz's spline router fail. `spouse` and `sibling` edges stay visually
-  undirected (`dir=none`) and rank-neutral (`constraint=false`). People
-  with no blood or affinal tie are deliberately omitted from the DOT (they
-  are often the majority and would make it unrenderable); they are still
-  in the CSV.
+  moving a pinned node. The chart is a spokes-only star: exactly one
+  unlabelled edge runs from the search person to each relative, and no
+  edge joins two relatives. The ring a node sits on already encodes its
+  kinship degree and each node's `kinship_type` carries the term, so
+  relationship edges would only turn the star into a family-tree web. The
+  crawl log's `N edges` therefore reports `nodes - 1` spokes. The measured
+  Musterberg export draws 407 nodes and 406 spokes -- one spoke per blood or
+  affinal relative beyond the search person, i.e. `nodes - 1` -- with zero
+  edges between relatives. People with no blood or affinal tie are
+  deliberately omitted from the DOT (they are often the majority and would
+  make it unrenderable); they are still in the CSV.
 
 Both files are **personal-data artefacts**: they carry real names and are
 written into `--output-dir` like the other exports, so treat them with the
@@ -327,6 +328,22 @@ the export:
   same verdict sidecar, and the harness measures them (below).  The
   tool never suggests a missing person itself: the reviewer names the
   gap, the engine never guesses one.
+- **Review every fact and recall in one place.** A **Facts tab** (the
+  route `?tab=open`) lists every reviewable fact and filed recall in five
+  state chips -- `open`, `still-missing recall`, `recall on judged fact`,
+  `stale`, `cleared` -- each with a one-sentence hover meaning. The
+  `recall on judged fact` chip is a folded still-missing recall whose
+  export fact has since been judged correct or incorrect; the adjudicated
+  facts themselves are not in that bucket, and the other four states are
+  `open` (no verdict yet), `still-missing recall` (a reviewer-reported
+  gap), `stale` (a verdict on a fact the export no longer lists) and
+  `cleared` (a fact or recall a reviewer cleared).
+- **Read review progress per fact kind.** The **Verdict summary** tab
+  rolls up review progress per fact kind (person, relationship, marriage,
+  plus a warning bucket). Clicking a correct or incorrect count opens a
+  drill-down below the table that Siedkamp list the adjudicated facts behind
+  the count, each with its polarity, fact id and person link; recall,
+  still-open and cleared counts keep the Facts-tab deep link.
 - **Open a stored document** to read the response text itself, with the
   fact's evidence snippet highlighted where it really appears -- matched
   verbatim first, then whitespace-normalized when only spacing differs.

@@ -151,8 +151,8 @@ class CrawlConfig:
 
     # Kinship graph files. Every crawl writes ``<base>_kinship.csv`` (one
     # row per person with the MRCA degree/removal/term) and
-    # ``<base>_kinship.dot`` (an undirected Graphviz graph of the origin plus
-    # blood and affinal relatives) next to the other exports. Both are
+    # ``<base>_kinship.dot`` (a spokes-only Graphviz star from the origin to
+    # each blood and affinal relative) next to the other exports. Both are
     # personal-data artefacts -- they carry names -- so the flag exists to
     # suppress them for a run whose output leaves the machine. Suppression
     # changes no crawl behaviour, exactly like ``kinship_detail``.
