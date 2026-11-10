@@ -23,6 +23,7 @@ from .models import Evidence, FactSource, FamilyGroup, Person, RelationCandidate
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
 from .normalization import (
     VariantTable,
+    canonical_place,
     normalize_display_casing,
     normalize_name,
     normalize_place,
@@ -277,27 +278,38 @@ def _describe_date_disagreement(field_name: str, existing: str, new: str) -> str
     )
 
 
-def _describe_place_merge(field_name: str, existing: str, new: str) -> str | None:
-    """Two spellings the curated place groups say are one village.
+def _place_merge_note(field_name: str, value: str) -> str | None:
+    """The note for a place spelling the curated groups canonicalize.
 
-    Only the first spelling survives into the export, and the judgement
-    that the two are the same place came from a hand-maintained list
-    rather than from the sources -- so the discarded spelling has to stay
-    visible to the human reviewer, who is the only one able to tell that
-    a group was wrong. A difference that plain normalization already
-    absorbs (case, punctuation, whitespace) is not a merge worth
-    reporting: those notes would bury the ones that mean something."""
+    A place is STORED and exported under the first-listed spelling of its
+    group (``canonical_place``), so a spelling that is NOT that canonical
+    one was decided away from the source's wording -- the discarded
+    spelling has to stay visible to the reviewer, the only one able to tell
+    a group was wrong. A value that already IS the canonical spelling (or is
+    not in any group) needs no note: reporting it would bury the merges
+    that mean something.
+    """
     label = _CONFLICT_FIELD_LABELS.get(field_name)
     if label is None:
         return None
-    if normalize_name(existing) == normalize_name(new):
-        return None
-    if normalize_place(existing) != normalize_place(new):
+    canonical = canonical_place(value)
+    if normalize_name(value) == normalize_name(canonical):
         return None
     return (
-        f"Place spellings merged: {label} {existing!r} and {new!r} are one place per the "
-        "curated place groups -- keeping the first."
+        f"Place spellings merged: {label} {value!r} and {canonical!r} are one place per "
+        "the curated place groups -- keeping the first."
     )
+
+
+def _describe_place_merge(field_name: str, existing: str, new: str) -> str | None:
+    """Two spellings the curated place groups say are one village.
+
+    Only the first-listed spelling survives into the export; the discarded
+    spelling stays visible to the reviewer (see :func:`_place_merge_note`).
+    """
+    if normalize_place(existing) != normalize_place(new):
+        return None
+    return _place_merge_note(field_name, new)
 
 
 # Roles where the *captured* name is the parent and the subject is the child.
@@ -1255,7 +1267,19 @@ class PersonGraph:
             new_source = fact_sources.get(field_name) if fact_sources else None
             existing = getattr(person, field_name, None)
             if not existing:
-                setattr(person, field_name, value)
+                # Places are stored under their canonical naming (the
+                # first-listed spelling from the curated place groups), so
+                # the export names a village the way the reviewed list
+                # declares it. Person names are NOT canonicalized here --
+                # they keep their source spelling.
+                if field_name in _PLACE_FIELDS:
+                    stored = canonical_place(value)
+                    note = _place_merge_note(field_name, value)
+                    if note and note not in person.notes:
+                        person.notes.append(note)
+                else:
+                    stored = value
+                setattr(person, field_name, stored)
                 if new_source is not None:
                     person.fact_provenance[field_name] = new_source
                     if field_name in _DATE_FIELDS:
@@ -1350,7 +1374,8 @@ class PersonGraph:
             return
         key = frozenset({person_a_id, person_b_id})
         existing_year, existing_place = self._marriages.get(key, (None, None))
-        self._marriages[key] = (existing_year or year, existing_place or place)
+        canonical = canonical_place(place) if place else None
+        self._marriages[key] = (existing_year or year, existing_place or canonical)
         # Provenance (R016), mirroring merge_person_attrs' winner-record
         # rule: recorded exactly when this call's value wins the merge --
         # here that means the slot was empty, since marriage merging is

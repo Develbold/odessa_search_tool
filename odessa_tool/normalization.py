@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
 from pathlib import Path
@@ -90,11 +90,31 @@ def _flatten_groups(groups: list[list[str]]) -> dict[str, str]:
     return flat
 
 
+def _flatten_place_display(groups: list[list[str]]) -> dict[str, str]:
+    """normalized spelling -> the FIRST-listed (canonical) spelling verbatim.
+
+    Distinct from :func:`_flatten_groups` (which stores the normalized
+    canonical for comparison): this keeps ``group[0]`` byte-for-byte as the
+    naming form, so a place is stored and exported under the first spelling
+    the curated list declares canonical. Only places get this treatment;
+    person names never do.
+    """
+    flat: dict[str, str] = {}
+    for group in groups:
+        if not group:
+            continue
+        canonical = group[0]
+        for spelling in group:
+            flat[normalize_name(spelling)] = canonical
+    return flat
+
+
 @dataclass
 class VariantTable:
     surname_map: dict[str, str]
     given_name_map: dict[str, str]
     place_map: dict[str, str]
+    place_display_map: dict[str, str] = field(default_factory=dict)
 
     def resolve_surname(self, normalized: str) -> str:
         return self.surname_map.get(normalized, normalized)
@@ -114,6 +134,7 @@ def load_variant_table(path: Path | None = None) -> VariantTable:
         surname_map=_flatten_groups(data.get("surname_groups", [])),
         given_name_map=_flatten_groups(data.get("given_name_groups", [])),
         place_map=_flatten_groups(data.get("place_groups", [])),
+        place_display_map=_flatten_place_display(data.get("place_groups", [])),
     )
 
 
@@ -135,6 +156,20 @@ def normalize_place(raw: str) -> str:
     because Alt Arcis and Neu Arcis are two villages one character
     apart."""
     return _default_variant_table().resolve_place(normalize_name(raw))
+
+
+def canonical_place(raw: str) -> str:
+    """The place's canonical NAMING: the first-listed spelling from the
+    curated place groups, verbatim; a place no group lists is returned
+    exactly as given (casing and punctuation preserved).
+
+    This is the form a place is STORED and exported under -- for locations
+    only, never for person names. Person names keep their source spelling
+    and are normalized only for identity comparison (INV-02)."""
+    if not raw:
+        return raw
+    normalized = normalize_name(raw)
+    return _default_variant_table().place_display_map.get(normalized, raw)
 
 
 @dataclass(frozen=True)

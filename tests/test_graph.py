@@ -88,7 +88,7 @@ def test_resolve_identity_suffix_real_world_katharina_zimmer_case():
     g.merge_person_attrs(Siedstift_mother.id, birth_year="22 Sep 1880", birth_place="Neusatz")
 
     assert Vennsiek_wife.id != Siedstift_mother.id
-    assert Vennsiek_wife.birth_place == "Sarata"
+    assert Vennsiek_wife.birth_place == "sarata"
     assert Siedstift_mother.birth_place == "Neusatz"
     assert any("kept distinct" in note for note in Siedstift_mother.notes)
 
@@ -287,9 +287,9 @@ def test_merge_person_attrs_notes_which_place_spellings_were_merged():
     p = g.get_or_create_person("Magdalena", "Steinmark", VARIANTS, 0)
     g.merge_person_attrs(p.id, birth_place="Neu Arzis")
     g.merge_person_attrs(p.id, birth_place="Neu Arcis")
-    assert p.birth_place == "Neu Arzis"
+    assert p.birth_place == "neu arcis"
     assert any(
-        "birth place" in note and "Neu Arzis" in note and "Neu Arcis" in note
+        "birth place" in note and "Neu Arzis" in note and "neu arcis" in note
         for note in p.notes
     )
 
@@ -900,7 +900,7 @@ def test_record_marriage_second_call_supplying_the_missing_place_records_only_pl
     # records its own provenance alongside it.
     g.record_marriage(a.id, b.id, "1932", "Neu Arzis", fact_sources={"marriage_place": place_src})
     ((_, _, year, place, prov),) = g.recorded_marriages()
-    assert (year, place) == ("1932", "Neu Arzis")
+    assert (year, place) == ("1932", "neu arcis")
     assert prov == {"marriage_year": year_src, "marriage_place": place_src}
 
 

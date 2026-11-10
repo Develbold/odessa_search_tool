@@ -82,7 +82,7 @@ def test_run_crawl_keeps_unrelated_same_named_people_from_different_documents_di
     assert len(annas) == 2, "the two unrelated Anna Webers must be kept distinct"
 
     grandmother = next(p for p in annas if p.birth_place == "Neusatz")
-    fischer_wife = next(p for p in annas if p.birth_place == "Sarata")
+    fischer_wife = next(p for p in annas if p.birth_place == "sarata")
     assert grandmother.birth_year == "1 Jan 1878"
     assert fischer_wife.birth_year == "1 Jan 1866"
     assert any("kept distinct" in note for note in fischer_wife.notes)
@@ -274,7 +274,7 @@ def test_run_crawl_rejoins_repeat_mention_of_split_same_named_identity(caplog, m
     # own family are untouched by the two 1899 documents.
     marta = _person(graph, "Marta", "Moosbeck")
     otto = _person(graph, "Otto", "Quellenfeld")
-    assert born_1871.birth_place == "Arzis"
+    assert born_1871.birth_place == "arzis"
     assert born_1871.fact_provenance["birth_year"].document_url == _DOC_1871_URL
     assert any(
         rel.type == "spouse" and {rel.person_a, rel.person_b} == {born_1871.id, marta.id}
@@ -328,7 +328,7 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
     born_1871 = next(p for p in augusts if p.birth_year == "1 Jan 1871")
     born_1899 = next(p for p in augusts if p.birth_year == "22 Sep 1899")
     born_1930 = next(p for p in augusts if p.birth_year == "1 Jan 1930")
-    assert born_1930.birth_place == "Sarata"
+    assert born_1930.birth_place == "sarata"
     assert any("Identity kept distinct" in note for note in born_1930.notes)
 
     # The 1930 person keeps his own family, attached to his own node.
@@ -342,7 +342,7 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
     # The extra document changes nothing about the validated split or the
     # rejoin: the 1871 person's birth data is untouched, and the two 1899
     # documents' facts and families still sit on ONE node.
-    assert born_1871.birth_place == "Arzis"
+    assert born_1871.birth_place == "arzis"
     assert born_1899.birth_place == "Tarutino"
     assert any(
         n.startswith("Sources disagree on birth year") and
@@ -532,7 +532,7 @@ def test_emission_gate_routes_the_whole_conflicting_sheet_to_the_split_identity(
     )
     born_1871 = next(p for p in augusts if p.birth_year == "1 Jan 1871")
     born_1896 = next(p for p in augusts if p.birth_year == "23 May 1896")
-    assert born_1871.birth_place == "Arzis"
+    assert born_1871.birth_place == "arzis"
     assert born_1896.birth_place == "Koblenz"
     assert any("Identity kept distinct" in note for note in born_1896.notes)
 
@@ -581,7 +581,7 @@ def test_emission_gate_routes_the_later_contradicting_sheet_off_the_captured_def
     default_1896 = next(p for p in augusts if p.birth_year == "23 May 1896")
     split_1871 = next(p for p in augusts if p.birth_year == "1 Jan 1871")
     assert default_1896.birth_place == "Koblenz"
-    assert split_1871.birth_place == "Arzis"
+    assert split_1871.birth_place == "arzis"
     assert any("Identity kept distinct" in note for note in split_1871.notes)
 
     # The wrong sheet captured the default identity when nothing was
@@ -655,8 +655,8 @@ def test_emission_gate_splits_on_a_birth_place_conflict_alone(monkeypatch):
         "a conflicting birth place must split the identity exactly like a "
         "far-apart birth year does (D050b)"
     )
-    born_arzis = next(p for p in augusts if p.birth_place == "Arzis")
-    born_sarata = next(p for p in augusts if p.birth_place == "Sarata")
+    born_arzis = next(p for p in augusts if p.birth_place == "arzis")
+    born_sarata = next(p for p in augusts if p.birth_place == "sarata")
     assert born_arzis.birth_year == "1 Jan 1871"
     assert born_sarata.birth_year == "1 Jan 1871"
     assert any("Identity kept distinct" in note for note in born_sarata.notes)

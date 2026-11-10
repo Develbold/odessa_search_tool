@@ -210,7 +210,7 @@ def test_immediate_family_mirrors_flatten_graph_node_attrs():
     assert data["surnames"] == "Steinmark"
     assert data["sex"] == "M"
     assert data["birth_year"] == "1905"
-    assert data["birth_place"] == "Sarata"
+    assert data["birth_place"] == "sarata"
     assert data["death_year"] == ""
     assert data["depth_discovered"] == konrad.depth_discovered
 

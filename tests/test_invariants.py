@@ -791,8 +791,8 @@ def test_inv_02_two_same_named_people_with_different_birth_data_stay_distinct(mo
         f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
     )
 
-    grandmother = next(p for p in reichs if p.birth_place == "Sarata")
-    kessler_wife = next(p for p in reichs if p.birth_place == "Glueckstal")
+    grandmother = next(p for p in reichs if p.birth_place == "sarata")
+    kessler_wife = next(p for p in reichs if p.birth_place == "glueckstal")
     assert grandmother.birth_year == "1 Jan 1882"
     assert kessler_wife.birth_year == "1 Jan 1862"
 
@@ -912,8 +912,8 @@ def test_inv_02_a_differently_stated_repeat_mention_rejoins_the_split_identity(m
         "instead of minting a third Amalie Braun fragment node. "
         f"{invariants.INV_02.statement} {invariants.INV_02.consequence}"
     )
-    grandmother = next(p for p in brauns if p.birth_place == "Sarata")
-    fischer_wife = next(p for p in brauns if p.birth_place == "Glueckstal")
+    grandmother = next(p for p in brauns if p.birth_place == "sarata")
+    fischer_wife = next(p for p in brauns if p.birth_place == "glueckstal")
 
     # The rejoined node holds the split document's full date (first-seen
     # wins; the repeat's bare year adds no precision) and its provenance

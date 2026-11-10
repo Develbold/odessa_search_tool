@@ -5,6 +5,7 @@ from pathlib import Path
 from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import (
     PersonKey,
+    canonical_place,
     load_variant_table,
     normalize_display_casing,
     normalize_name,
@@ -170,6 +171,25 @@ def test_normalize_place_keeps_different_villages_apart():
 
 def test_normalize_place_falls_back_to_plain_normalization():
     assert normalize_place("  Sarata ") == normalize_name("Sarata")
+
+
+def test_canonical_place_returns_the_first_listed_spelling():
+    # The NAMING form a place is stored/exported under: the first spelling
+    # its curated group declares canonical, verbatim (the lists are already
+    # lowercase). Identity comparison uses normalize_place; naming uses this.
+    assert canonical_place("Neu Arzis") == "neu arcis"
+    assert canonical_place("Neu Arcis") == "neu arcis"
+    assert canonical_place("Arcis") == "arzis"
+    assert canonical_place("Sterbweideenstal") == "Sterbweideenstal"
+    assert canonical_place("Sarata") == "sarata"
+    assert canonical_place("Glueckstal") == "glueckstal"
+
+
+def test_canonical_place_preserves_an_ungrouped_place():
+    # A place no group lists is returned exactly as given -- casing and
+    # punctuation preserved, never lowercased.
+    assert canonical_place("Neusatz") == "Neusatz"
+    assert canonical_place("Tarutino") == "Tarutino"
 
 
 def test_normalize_display_casing_fixes_all_caps_word():

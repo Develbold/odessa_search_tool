@@ -1206,7 +1206,7 @@ def test_marr_marriage_emits_with_row_provenance_through_the_orchestrator(monkey
     recorded = graph.recorded_marriages()
     assert len(recorded) == 1
     a_id, b_id, year, place, prov = recorded[0]
-    assert (year, place) == ("31 May 1940", "Alt Arcis")
+    assert (year, place) == ("31 May 1940", "alt arcis")
     names = {graph.get_person(pid).display_name() for pid in (a_id, b_id)}
     assert names == {"Otto Weber", "Anna Mueller"}
     # R036/R031: both marriage fields cite the MARR document and the matched

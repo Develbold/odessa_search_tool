@@ -153,7 +153,7 @@ from . import extraction
 from . import review_replay
 from . import review_verdicts
 from .extraction import split_full_name
-from .normalization import load_variant_table, person_identity_key
+from .normalization import canonical_place, load_variant_table, person_identity_key
 
 REPORT_SCHEMA_VERSION = 4
 
@@ -203,6 +203,20 @@ _CLASSIFIABLE_VERDICTS = frozenset({"correct", "incorrect", "missing"})
 # The person vital fields one index fact object is exported per, and the
 # marriage fields -- identical to review_export.py's own lists.
 _PERSON_FACT_FIELDS = ("birth_year", "birth_place", "death_year", "death_place", "sex")
+
+#: Field names whose value is a place: the graph stores these under their
+#: canonical (first-listed) spelling, so a replayed extraction value must be
+#: canonicalized the same way before it can match a stored fact.
+_PLACE_FACT_FIELDS = frozenset({"birth_place", "death_place", "marriage_place"})
+
+
+def _canonical_fact_value(field_name: str, value: str) -> str:
+    """The value a fact/replay comparison should use: places are canonicalized
+    to their first-listed spelling (the form the graph stores), everything
+    else is compared verbatim."""
+    if field_name in _PLACE_FACT_FIELDS:
+        return canonical_place(value)
+    return value
 _MARRIAGE_FACT_FIELDS = ("marriage_year", "marriage_place")
 
 # Mirror of graph.build_relationship's role buckets (graph.py): which
@@ -551,6 +565,7 @@ def replay_derivations(export: ReviewExport) -> DerivedIndex:
             for field_name in _PERSON_FACT_FIELDS:
                 value = getattr(pf, field_name)
                 if value:
+                    value = _canonical_fact_value(field_name, value)
                     derived.person_facts.add((fact_key, field_name, value))
                     _add_lookup(derived.person_values, (fact_key, field_name), value)
         for mf in result.marriages:
@@ -563,6 +578,7 @@ def replay_derivations(export: ReviewExport) -> DerivedIndex:
             for field_name in _MARRIAGE_FACT_FIELDS:
                 value = getattr(mf, field_name)
                 if value:
+                    value = _canonical_fact_value(field_name, value)
                     derived.marriage_facts.add((pair, field_name, value))
                     _add_lookup(derived.marriage_values, (pair, field_name), value)
         for pcf in result.parent_child_facts:
@@ -853,14 +869,15 @@ def _classify_recall_fact(export: ReviewExport, replay, rec: dict,
         return _recall_case(
             fact_id, STATUS_UNREPLAYABLE, REASON_PARTIAL_NAME, comment, field_name, value,
         )
+    cmp_value = _canonical_fact_value(field_name, value)
     if any(
-        fact.get("field") == field_name and fact.get("value") == value
+        fact.get("field") == field_name and fact.get("value") == cmp_value
         for fact in (person.get("facts") or [])
     ):
         return _recall_case(
             fact_id, STATUS_UNREPLAYABLE, REASON_ALREADY_PRESENT, comment, field_name, value,
         )
-    if any(getattr(p, field_name) == value for p in persons_by_key.get(key, ())):
+    if any(getattr(p, field_name) == cmp_value for p in persons_by_key.get(key, ())):
         if replay.corpus_readability:
             return _recall_case(
                 fact_id, STATUS_UNREPLAYABLE, REASON_TRUNCATED, comment, field_name, value,
@@ -1085,7 +1102,7 @@ def _classify_fact(export: ReviewExport, derived: DerivedIndex, fact: FactEntry,
                 fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, field_name, value,
                 REASON_PARTIAL_NAME, document_url, None, comment,
             )
-        still = (key, field_name, value) in derived.person_facts
+        still = (key, field_name, _canonical_fact_value(field_name, value)) in derived.person_facts
         if still:
             return HarnessCase(
                 fact.fact_id, verdict, STATUS_STILL_DERIVED, fact.kind, field_name, value,
@@ -1124,7 +1141,7 @@ def _classify_fact(export: ReviewExport, derived: DerivedIndex, fact: FactEntry,
                 REASON_PARTIAL_NAME, document_url, None, comment,
             )
         pair = _sorted_key_pair(key_a, key_b)
-        still = (pair, field_name, value) in derived.marriage_facts
+        still = (pair, field_name, _canonical_fact_value(field_name, value)) in derived.marriage_facts
         if still:
             return HarnessCase(
                 fact.fact_id, verdict, STATUS_STILL_DERIVED, fact.kind, field_name, value,

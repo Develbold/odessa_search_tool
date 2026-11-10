@@ -254,7 +254,7 @@ def test_reviewed_marker_survives_shifted_ids(tmp_path: Path) -> None:
 
     # 2. The person fact whose VALUE changed does NOT show "reviewed".
     birth_place_row = _person_row("birth_place")
-    assert birth_place_row["value"] == "Arcis"
+    assert birth_place_row["value"] == "arzis"
     assert birth_place_row["reviewed"] is None
     # sanity: the unchanged-value key would have matched; the changed value
     # is what breaks the match (the stored key named "Sarata").
