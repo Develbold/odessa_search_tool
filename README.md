@@ -160,16 +160,20 @@ from the same classification as the census log):
   endogamy/pedigree collapse gives several degrees. Rows sort with the
   origin and closest blood kin first (degree, then removal, then surname,
   given, id), so the file opens usefully in a spreadsheet.
-- `<base>_kinship.dot` -- an undirected Graphviz `graph kin` for drawing
-  the kinship core: the origin plus every blood relative and every spouse
-  of a blood relative. Each node is labelled `<display name>` on one line
-  and the kinship term on the next, and carries a `kinship_type="<term>"`
-  attribute for filtering. Each edge is a recorded relationship whose
-  both endpoints are in that node set, labelled with the relation type
-  only (`parent-child`, `spouse`, `sibling` -- no confidence). People with
-  no blood or affinal tie are deliberately omitted from the DOT (they are
-  often the majority and would make it unrenderable); they are still in
-  the CSV.
+- `<base>_kinship.dot` -- a top-to-bottom Graphviz `digraph kin` for
+  drawing the kinship core: the origin plus every blood relative and
+  every spouse of a blood relative. Each node is labelled `<display name>`
+  on one line and the kinship term on the next, and carries a
+  `kinship_type="<term>"` attribute for filtering. Each edge is a recorded
+  relationship whose both endpoints are in that node set, labelled with
+  the relation type only (`parent-child`, `spouse`, `sibling` -- no
+  confidence). The layout puts ancestors north and descendants south of
+  the search person: `parent-child` edges point parent -> child under
+  `rankdir=TB`, while `spouse` and `sibling` edges stay visually
+  undirected (`dir=none`) and rank-neutral (`constraint=false`). People
+  with no blood or affinal tie are deliberately omitted from the DOT
+  (they are often the majority and would make it unrenderable); they are
+  still in the CSV.
 
 Both files are **personal-data artefacts**: they carry real names and are
 written into `--output-dir` like the other exports, so treat them with the

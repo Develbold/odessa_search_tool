@@ -434,7 +434,7 @@ def write_kinship_dot(
     path: Path | str,
     root_id: str,
 ) -> None:
-    """Write the kinship graph as an undirected Graphviz ``graph kin``.
+    """Write the kinship graph as a top-to-bottom Graphviz ``digraph kin``.
 
     Membership rule: the origin plus every person whose class is blood
     (``degree is not None``) or affinal (spouse of a blood relative).
@@ -449,16 +449,23 @@ def write_kinship_dot(
     convention ``graph_export._write_dot_manual`` uses. Edges are every
     recorded relationship with BOTH endpoints in the node set, labelled
     with the relation type only (``parent-child``/``spouse``/``sibling``,
-    no confidence). Node and edge order is deterministic (person id, then
-    sorted endpoints, then type), and the file is written atomically.
-    Relationship direction is not what this file is for, hence the
-    undirected graph.
+    no confidence). Node order is by person id and edge order is
+    deterministic (parent-child keeps its parent-first direction; spouse and
+    sibling use sorted endpoints, then type), and the file is written
+    atomically.
+    Layout: ``rankdir=TB`` and the parent-child edges are oriented parent
+    -> child, so Graphviz places ancestors north of the origin and
+    descendants south of it -- parents and grandparents render above the
+    search person, children and grandchildren below. Spouse and sibling
+    edges stay visually undirected (``dir=none``) and carry
+    ``constraint=false`` so they impose no rank and cannot drag a spouse
+    or sibling north or south of its own generation.
     """
     path = Path(path)
     people = {person.id: person for person in graph.people()}
     members = kinship_dot_member_ids(kinship_map, root_id)
 
-    lines = ["graph kin {"]
+    lines = ["digraph kin {", "  rankdir=TB;"]
     for person_id in sorted(members):
         person = people.get(person_id)
         name = person.display_name() if person is not None else person_id
@@ -470,13 +477,28 @@ def write_kinship_dot(
             f'kinship_type="{_dot_escape(term)}"];'
         )
 
-    edges = sorted(
-        (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b), rel.type)
-        for rel in graph.relationships()
-        if rel.person_a in members and rel.person_b in members
-    )
+    edges: list[tuple[str, str, str]] = []
+    for rel in graph.relationships():
+        if rel.person_a not in members or rel.person_b not in members:
+            continue
+        if rel.type == "parent-child":
+            # Directional: person_a is the parent, person_b the child, so
+            # the edge points north-to-south in the layout.
+            edges.append((rel.person_a, rel.person_b, rel.type))
+        else:
+            # Spouse/sibling are symmetric; normalize for deterministic
+            # order (their visual arrow is suppressed anyway).
+            a, b = sorted((rel.person_a, rel.person_b))
+            edges.append((a, b, rel.type))
+    edges.sort()
     for person_a, person_b, rel_type in edges:
-        lines.append(f'  "{person_a}" -- "{person_b}" [label="{rel_type}"];')
+        if rel_type == "parent-child":
+            lines.append(f'  "{person_a}" -> "{person_b}" [label="{rel_type}"];')
+        else:
+            lines.append(
+                f'  "{person_a}" -> "{person_b}" '
+                f'[label="{rel_type}", dir=none, constraint=false];'
+            )
     lines.append("}")
 
     def write(handle) -> None:

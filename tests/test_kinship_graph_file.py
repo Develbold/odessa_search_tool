@@ -44,7 +44,7 @@ _NODE_RE = re.compile(
     r'kinship_type="(?P<type>[^"]*)"\];$'
 )
 _EDGE_RE = re.compile(
-    r'^  "(?P<a>[^"]+)" -- "(?P<b>[^"]+)" \[label="(?P<type>[^"]+)"\];$'
+    r'^  "(?P<a>[^"]+)" -> "(?P<b>[^"]+)" \[label="(?P<type>[^"]+)"(?:, dir=none, constraint=false)?\];$'
 )
 
 
@@ -200,11 +200,12 @@ def test_csv_path_count_reflects_two_distinct_degrees(tmp_path):
 
 def _parse_dot(path: Path) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str, str]]]:
     text = path.read_text(encoding="utf-8")
-    assert text.splitlines()[0] == "graph kin {"
+    assert text.splitlines()[0] == "digraph kin {"
+    assert text.splitlines()[1] == "  rankdir=TB;"
     assert text.splitlines()[-1] == "}"
     nodes: dict[str, tuple[str, str]] = {}
     edges: list[tuple[str, str, str]] = []
-    for line in text.splitlines()[1:-1]:
+    for line in text.splitlines()[2:-1]:
         node_match = _NODE_RE.match(line)
         if node_match:
             nodes[node_match.group("id")] = (
@@ -242,8 +243,13 @@ def test_dot_parses_and_membership_is_origin_blood_plus_affinal(tmp_path):
 
     # Every recorded relationship with both endpoints in the node set is an
     # edge, labelled with the relation type only.
+    def _expected_edge(rel):
+        if rel.type == "parent-child":
+            return (rel.person_a, rel.person_b, rel.type)
+        return (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b), rel.type)
+
     expected_edges = sorted(
-        (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b), rel.type)
+        _expected_edge(rel)
         for rel in graph.relationships()
         if rel.person_a in nodes and rel.person_b in nodes
     )
@@ -251,7 +257,7 @@ def test_dot_parses_and_membership_is_origin_blood_plus_affinal(tmp_path):
     assert {rel_type for _, _, rel_type in edges} <= {"parent-child", "spouse", "sibling"}
 
 
-def test_dot_uses_an_undirected_graph_and_escapes_quotes(tmp_path):
+def test_dot_orients_parent_child_and_escapes_quotes(tmp_path):
     graph = PersonGraph()
     root = _p(graph, "Lydia", 'Stein"mark')
     parent = _p(graph, "Jakob", "Steinmark")
@@ -261,13 +267,38 @@ def test_dot_uses_an_undirected_graph_and_escapes_quotes(tmp_path):
     write_kinship_dot(graph, kinship, dot_path, root.id)
 
     text = dot_path.read_text(encoding="utf-8")
-    assert text.startswith("graph kin {\n")
-    assert " -- " in text
-    assert " -> " not in text
+    assert text.startswith("digraph kin {\n  rankdir=TB;\n")
+    # No undirected edge operator remains anywhere in the file.
+    assert " -- " not in text
+    # The parent-child edge points parent -> child (north -> south).
+    assert f'"{parent.id}" -> "{root.id}" [label="parent-child"];' in text
     assert 'Stein\\"mark' in text
     # The quote escaping does not break the structural parser.
     nodes, _ = _parse_dot(dot_path)
     assert root.id in nodes
+    assert parent.id in nodes
+
+
+def test_dot_spouse_and_sibling_edges_are_rank_neutral(tmp_path):
+    graph = PersonGraph()
+    root = _p(graph, "Lydia", "Steinmark")
+    spouse = _p(graph, "Adele", "Tannberg")
+    sibling = _p(graph, "Otto", "Steinmark")
+    _pc(graph, _p(graph, "Jakob", "Steinmark"), root)
+    _pc(graph, _p(graph, "Jakob", "Steinmark"), sibling)
+    graph.add_relationship(_rel("spouse", root, spouse))
+    graph.add_relationship(_rel("sibling", root, sibling))
+    kinship = kinship_of(graph, root.id)
+    dot_path = tmp_path / "rank_neutral_kinship.dot"
+    write_kinship_dot(graph, kinship, dot_path, root.id)
+
+    text = dot_path.read_text(encoding="utf-8")
+    # Spouse/sibling render without an arrowhead and do not impose a rank,
+    # so they cannot drag a same-generation person north or south.
+    a, b = sorted((root.id, spouse.id))
+    assert f'"{a}" -> "{b}" [label="spouse", dir=none, constraint=false];' in text
+    a, b = sorted((root.id, sibling.id))
+    assert f'"{a}" -> "{b}" [label="sibling", dir=none, constraint=false];' in text
 
 
 def test_dot_parses_with_pydot_when_available(tmp_path):
@@ -277,7 +308,7 @@ def test_dot_parses_with_pydot_when_available(tmp_path):
 
     parsed = pydot.graph_from_dot_file(str(dot_path))
     assert parsed, "pydot must be able to parse the written file"
-    assert parsed[0].get_type() == "graph"
+    assert parsed[0].get_type() == "digraph"
 
 
 def test_two_writes_are_byte_identical(tmp_path):
