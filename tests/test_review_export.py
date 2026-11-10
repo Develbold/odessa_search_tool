@@ -197,7 +197,7 @@ def test_index_carries_every_fact_with_provenance_and_fact_id(tmp_path: Path):
     assert birth["evidence_text"] == "b. 1891"
     assert birth["document"] == f"{hashlib.sha1(URL_FAMILY.encode()).hexdigest()}.json"
     place = _fact(wilhelm, "birth_place")
-    assert place["fact_id"] == "P1/birth_place" and place["value"] == "sarata"
+    assert place["fact_id"] == "P1/birth_place" and place["value"] == "Sarata"
 
     # Jakob: a fact merged WITHOUT provenance exports all-null provenance
     # fields -- honest absence, never a fabricated citation.

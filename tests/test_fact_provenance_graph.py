@@ -93,7 +93,7 @@ def test_place_merge_keeps_the_incumbents_provenance():
     # the merge is only reported, so the surviving spelling's document
     # stays the citation.
     g.merge_person_attrs(p.id, birth_place="Neu Arcis", fact_sources={"birth_place": FactSource(_URL_B, "row B")})
-    assert p.birth_place == "neu arcis"
+    assert p.birth_place == "Neu Arcis"
     assert p.fact_provenance["birth_place"] == FactSource(_URL_A, "row A")
     assert any("Place spellings merged" in note for note in p.notes)
 

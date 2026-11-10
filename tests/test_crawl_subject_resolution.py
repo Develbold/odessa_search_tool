@@ -83,7 +83,7 @@ def test_run_crawl_does_not_attach_spouse_edge_from_a_different_same_named_subje
     annas = [p for p in graph.people() if p.primary_given == "Anna" and p.primary_surname == "Weber"]
     assert len(annas) == 2, "the two unrelated Anna Webers must still be kept distinct"
     grandmother = next(p for p in annas if p.birth_place == "Neusatz")
-    fischer_wife = next(p for p in annas if p.birth_place == "sarata")
+    fischer_wife = next(p for p in annas if p.birth_place == "Sarata")
 
     Sterbweiderich = next(p for p in graph.people() if p.primary_given == "Sterbweiderich" and p.primary_surname == "Fischer")
 

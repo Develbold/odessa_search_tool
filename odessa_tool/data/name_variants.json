@@ -128,47 +128,47 @@
       "Magdalene"
     ]
   ],
-  "_place_comment": "place_groups works the same way, for place names: birth place is an identity discriminator, and the Koblenz family sheets and the vital registers spell the same Bessarabian village differently (Arzis vs Arcis), which used to split one person into two. Reviewed by hand from docs/place_groups_review.txt -- a differing Alt/Neu/Woltstift/Klein/Ober/Unter qualifier means a different village however similar the spelling, so this list cannot be generated from a similarity threshold.",
+  "_place_comment": "place_groups works the same way, for place names: birth place is an identity discriminator, and the Koblenz family sheets and the vital registers spell the same Bessarabian village differently (Arzis vs Arcis), which used to split one person into two. Reviewed by hand from docs/place_groups_review.txt; spellings are in their reviewed display casing (Title Case, Roman-numeral suffixes upper) and the first spelling is the stored/exported naming, while identity matching normalises case and punctuation first. A differing Alt/Neu/Woltstift/Klein/Ober/Unter qualifier means a different village however similar the spelling, so this list cannot be generated from a similarity threshold.",
   "place_groups": [
     [
-      "neu arcis",
-      "neu arzis",
-      "neuarzis",
-      "neuarcis"
+      "Neu Arcis",
+      "Neu Arzis",
+      "Neuarzis",
+      "Neuarcis"
     ],
     [
-      "gnadental",
-      "gnadenthal",
-      "gnadonthal",
-      "gnadentahl"
+      "Gnadental",
+      "Gnadenthal",
+      "Gnadonthal",
+      "Gnadentahl"
     ],
     [
-      "alt arcis",
-      "alt arzis",
-      "altarcis",
-      "altarzis"
+      "Alt Arcis",
+      "Alt Arzis",
+      "Altarcis",
+      "Altarzis"
     ],
     [
-      "kloestitz",
-      "klostitz"
+      "Kloestitz",
+      "Klostitz"
     ],
     [
-      "lichtental",
-      "lichtenthal",
-      "lichtentahl"
+      "Lichtental",
+      "Lichtenthal",
+      "Lichtentahl"
     ],
     [
-      "alt posttal",
-      "alt postal",
-      "alt posstal",
-      "alt posttahl",
-      "alt postahl",
-      "alt posstahl"
+      "Alt Posttal",
+      "Alt Postal",
+      "Alt Posstal",
+      "Alt Posttahl",
+      "Alt Postahl",
+      "Alt Posstahl"
     ],
     [
-      "hoffnungstal",
-      "hoffnungsthal",
-      "hoffnungstahl"
+      "Hoffnungstal",
+      "Hoffnungsthal",
+      "Hoffnungstahl"
     ],
     [
       "Sterbweideenstal",
@@ -177,1081 +177,1081 @@
       "Sterbweideenstahl"
     ],
     [
-      "teplitz",
-      "toeplitz"
+      "Teplitz",
+      "Toeplitz"
     ],
     [
-      "josefsdorf",
-      "josephsdorf"
+      "Josefsdorf",
+      "Josephsdorf"
     ],
     [
-      "schaba",
-      "schabo",
-      "schabbo"
+      "Schaba",
+      "Schabo",
+      "Schabbo"
     ],
     [
-      "sofiental",
-      "sophiental",
-      "sophienthal",
-      "sofientahl",
-      "sophientahl"
+      "Sofiental",
+      "Sophiental",
+      "Sophienthal",
+      "Sofientahl",
+      "Sophientahl"
     ],
     [
-      "heimthal",
-      "heimtal",
-      "heimtahl"
+      "Heimthal",
+      "Heimtal",
+      "Heimtahl"
     ],
     [
-      "blumental",
-      "blumenthal",
-      "blumanthal",
-      "blumentahl"
+      "Blumental",
+      "Blumenthal",
+      "Blumanthal",
+      "Blumentahl"
     ],
     [
-      "glueckstal",
-      "glucksthal",
-      "gluckstal",
-      "gleucksthal",
-      "gluecksthal",
-      "glueckstahl",
-      "gluckstahl"
+      "Glueckstal",
+      "Glucksthal",
+      "Gluckstal",
+      "Gleucksthal",
+      "Gluecksthal",
+      "Glueckstahl",
+      "Gluckstahl"
     ],
     [
-      "schabolat",
-      "schabalatt",
-      "schabolatt",
-      "schabalat",
-      "schobalatt"
+      "Schabolat",
+      "Schabalatt",
+      "Schabolatt",
+      "Schabalat",
+      "Schobalatt"
     ],
     [
-      "seimental",
-      "seimenthal",
-      "seimentahl"
+      "Seimental",
+      "Seimenthal",
+      "Seimentahl"
     ],
     [
-      "wittenberg",
-      "wittenburg",
-      "wittenbergi"
+      "Wittenberg",
+      "Wittenburg",
+      "Wittenbergi"
     ],
     [
-      "antonowka",
-      "antonuwka",
-      "antoniewka",
-      "antoniuwka",
-      "antoniowka"
+      "Antonowka",
+      "Antonuwka",
+      "Antoniewka",
+      "Antoniuwka",
+      "Antoniowka"
     ],
     [
-      "scholtoia",
-      "scholtoi",
-      "scholtoe"
+      "Scholtoia",
+      "Scholtoi",
+      "Scholtoe"
     ],
     [
-      "jakobstal",
-      "jakobsthal",
-      "jacobstal",
-      "jacobsthal",
-      "jakobstahl",
-      "jacobstahl"
+      "Jakobstal",
+      "Jakobsthal",
+      "Jacobstal",
+      "Jacobsthal",
+      "Jakobstahl",
+      "Jacobstahl"
     ],
     [
-      "posttal",
-      "postthal",
-      "postal",
-      "posttahl",
-      "postahl"
+      "Posttal",
+      "Postthal",
+      "Postal",
+      "Posttahl",
+      "Postahl"
     ],
     [
-      "wolwachowka",
-      "walwachowka",
-      "wolwochowka",
-      "wolwachuwka",
-      "walwachowko",
-      "wolwochuwka"
+      "Wolwachowka",
+      "Walwachowka",
+      "Wolwochowka",
+      "Wolwachuwka",
+      "Walwachowko",
+      "Wolwochuwka"
     ],
     [
-      "josephine",
-      "josephiene",
-      "josefine",
-      "josephin",
-      "josephienne",
-      "josefin"
+      "Josephine",
+      "Josephiene",
+      "Josefine",
+      "Josephin",
+      "Josephienne",
+      "Josefin"
     ],
     [
-      "fuerstenfeld",
-      "fuerstenfeld i",
-      "fuerstenfeld ii"
+      "Fuerstenfeld",
+      "Fuerstenfeld I",
+      "Fuerstenfeld II"
     ],
     [
-      "cataloi",
-      "catalui",
-      "kataloi",
-      "katalui"
+      "Cataloi",
+      "Catalui",
+      "Kataloi",
+      "Katalui"
     ],
     [
-      "demitrowka",
-      "dimitrowka",
-      "dmitrowka",
-      "demitruwka",
-      "demetrowka",
-      "dimetrowka",
-      "dmetrowka"
+      "Demitrowka",
+      "Dimitrowka",
+      "Dmitrowka",
+      "Demitruwka",
+      "Demetrowka",
+      "Dimetrowka",
+      "Dmetrowka"
     ],
     [
-      "kassel",
-      "cassel"
+      "Kassel",
+      "Cassel"
     ],
     [
-      "alexandria",
-      "alexandrie",
-      "alexandri",
-      "alexandre"
+      "Alexandria",
+      "Alexandrie",
+      "Alexandri",
+      "Alexandre"
     ],
     [
-      "plotzk",
-      "plotz",
-      "plotzke"
+      "Plotzk",
+      "Plotz",
+      "Plotzke"
     ],
     [
-      "kischinew",
-      "kischenew",
-      "kischinow"
+      "Kischinew",
+      "Kischenew",
+      "Kischinow"
     ],
     [
-      "murawa",
-      "murawi",
-      "muerawa",
-      "mirawa",
-      "morawa",
-      "marawi"
+      "Murawa",
+      "Murawi",
+      "Muerawa",
+      "Mirawa",
+      "Morawa",
+      "Marawi"
     ],
     [
-      "arzis",
-      "arcis"
+      "Arzis",
+      "Arcis"
     ],
     [
-      "rischkanowka",
-      "reschkanowka",
-      "raeschkanowka"
+      "Rischkanowka",
+      "Reschkanowka",
+      "Raeschkanowka"
     ],
     [
-      "neu posttal",
-      "neu postal",
-      "neu posttahl",
-      "neu postahl"
+      "Neu Posttal",
+      "Neu Postal",
+      "Neu Posttahl",
+      "Neu Postahl"
     ],
     [
-      "gruntal",
-      "grunthal",
-      "gruenthal",
-      "gruntahl"
+      "Gruntal",
+      "Grunthal",
+      "Gruenthal",
+      "Gruntahl"
     ],
     [
-      "dubrowka",
-      "dabrowka",
-      "dubruwka",
-      "dabruwka",
-      "dobruwka"
+      "Dubrowka",
+      "Dabrowka",
+      "Dubruwka",
+      "Dabruwka",
+      "Dobruwka"
     ],
     [
-      "wysoki",
-      "wysoka",
-      "wysokie",
-      "wysocki",
-      "wysockie"
+      "Wysoki",
+      "Wysoka",
+      "Wysokie",
+      "Wysocki",
+      "Wysockie"
     ],
     [
-      "malojaroslawetz ii",
-      "malojaroslawetz i",
-      "malojaroslawetz"
+      "Malojaroslawetz II",
+      "Malojaroslawetz I",
+      "Malojaroslawetz"
     ],
     [
-      "helenowka",
-      "helenuwka"
+      "Helenowka",
+      "Helenuwka"
     ],
     [
-      "fedorowka",
-      "federowka",
-      "federuwka",
-      "feoderowka",
-      "feodorawka",
-      "feodorowka"
+      "Fedorowka",
+      "Federowka",
+      "Federuwka",
+      "Feoderowka",
+      "Feodorawka",
+      "Feodorowka"
     ],
     [
-      "korntal",
-      "korntal i",
-      "korntal ii",
-      "korntahl",
-      "korntahl i",
-      "korntahl ii"
+      "Korntal",
+      "Korntal I",
+      "Korntal II",
+      "Korntahl",
+      "Korntahl I",
+      "Korntahl II"
     ],
     [
-      "sofiewka",
-      "sophiewka",
-      "saphiuwka",
-      "sophiuwka"
+      "Sofiewka",
+      "Sophiewka",
+      "Saphiuwka",
+      "Sophiuwka"
     ],
     [
-      "dombrow",
-      "dombrowa",
-      "dombrowo",
-      "dembrowo",
-      "dambrow"
+      "Dombrow",
+      "Dombrowa",
+      "Dombrowo",
+      "Dembrowo",
+      "Dambrow"
     ],
     [
-      "elisabethpol",
-      "elisabetpol"
+      "Elisabethpol",
+      "Elisabetpol"
     ],
     [
-      "sernik",
-      "serniki",
-      "sarnik",
-      "sernick"
+      "Sernik",
+      "Serniki",
+      "Sarnik",
+      "Sernick"
     ],
     [
-      "wolka",
-      "wulka",
-      "welka"
+      "Wolka",
+      "Wulka",
+      "Welka"
     ],
     [
-      "johannesdorf",
-      "johannisdorf",
-      "johannsdorf"
+      "Johannesdorf",
+      "Johannisdorf",
+      "Johannsdorf"
     ],
     [
-      "ludmilpol",
-      "ludomilpol",
-      "ludmilpole",
-      "ludemilpol"
+      "Ludmilpol",
+      "Ludomilpol",
+      "Ludmilpole",
+      "Ludemilpol"
     ],
     [
-      "cogealia",
-      "cogeali",
-      "cogealie",
-      "cogelia"
+      "Cogealia",
+      "Cogeali",
+      "Cogealie",
+      "Cogelia"
     ],
     [
-      "nataliendorf",
-      "nathaliandorf",
-      "nathaliendorf"
+      "Nataliendorf",
+      "Nathaliandorf",
+      "Nathaliendorf"
     ],
     [
-      "protowka",
-      "protuwka"
+      "Protowka",
+      "Protuwka"
     ],
     [
-      "dombrowka",
-      "dombruwka",
-      "dombrowko"
+      "Dombrowka",
+      "Dombruwka",
+      "Dombrowko"
     ],
     [
-      "mannsburg",
-      "mannsberg",
-      "mansburg"
+      "Mannsburg",
+      "Mannsberg",
+      "Mansburg"
     ],
     [
-      "nikolajewka",
-      "nicolajewka",
-      "nicolajowka",
-      "nikolaijewka",
-      "nikolaijowka",
-      "nicolaijewka"
+      "Nikolajewka",
+      "Nicolajewka",
+      "Nicolajowka",
+      "Nikolaijewka",
+      "Nikolaijowka",
+      "Nicolaijewka"
     ],
     [
-      "tarnowole",
-      "tarnowola",
-      "tarnewole",
-      "tarnwole"
+      "Tarnowole",
+      "Tarnowola",
+      "Tarnewole",
+      "Tarnwole"
     ],
     [
-      "heimtal parish",
-      "heimthal parish",
-      "heimtahl parish"
+      "Heimtal Parish",
+      "Heimthal Parish",
+      "Heimtahl Parish"
     ],
     [
-      "krasnaja retschka",
-      "krassnaja retschka",
-      "krasnaja ritschka"
+      "Krasnaja Retschka",
+      "Krassnaja Retschka",
+      "Krasnaja Ritschka"
     ],
     [
-      "tomaschew",
-      "tomaschuw",
-      "tomaschewo",
-      "tomaschow"
+      "Tomaschew",
+      "Tomaschuw",
+      "Tomaschewo",
+      "Tomaschow"
     ],
     [
-      "slabotka",
-      "slobotka"
+      "Slabotka",
+      "Slobotka"
     ],
     [
-      "mariendorf",
-      "mariandorf"
+      "Mariendorf",
+      "Mariandorf"
     ],
     [
-      "furstendorf",
-      "fuerstendorf",
-      "furstindorf"
+      "Furstendorf",
+      "Fuerstendorf",
+      "Furstindorf"
     ],
     [
-      "fachrie",
-      "fachria"
+      "Fachrie",
+      "Fachria"
     ],
     [
-      "marianka",
-      "marianuka",
-      "marianuke",
-      "marianke"
+      "Marianka",
+      "Marianuka",
+      "Marianuke",
+      "Marianke"
     ],
     [
-      "caratai",
-      "karatai",
-      "caratoi"
+      "Caratai",
+      "Karatai",
+      "Caratoi"
     ],
     [
-      "faustindorf",
-      "faustendorf"
+      "Faustindorf",
+      "Faustendorf"
     ],
     [
-      "jerusalimka",
-      "jerusalemka"
+      "Jerusalimka",
+      "Jerusalemka"
     ],
     [
-      "pallas",
-      "palas"
+      "Pallas",
+      "Palas"
     ],
     [
-      "viktorowka",
-      "victorowka",
-      "victorawka",
-      "victorewka"
+      "Viktorowka",
+      "Victorowka",
+      "Victorawka",
+      "Victorewka"
     ],
     [
-      "glinisch",
-      "glinsche",
-      "glinische"
+      "Glinisch",
+      "Glinsche",
+      "Glinische"
     ],
     [
-      "johannesthal",
-      "johannestal",
-      "johannisthal",
-      "johannestahl"
+      "Johannesthal",
+      "Johannestal",
+      "Johannisthal",
+      "Johannestahl"
     ],
     [
-      "fere champenoise ii",
-      "fere champenoise i",
-      "fere champenois ii"
+      "Fere Champenoise II",
+      "Fere Champenoise I",
+      "Fere Champenois II"
     ],
     [
-      "marianowka",
-      "marianuwka",
-      "marienowka"
+      "Marianowka",
+      "Marianuwka",
+      "Marienowka"
     ],
     [
-      "nedbajewka",
-      "nedbajuwka",
-      "nedbujuwka"
+      "Nedbajewka",
+      "Nedbajuwka",
+      "Nedbujuwka"
     ],
     [
-      "kobadin",
-      "cobadin"
+      "Kobadin",
+      "Cobadin"
     ],
     [
-      "kischinev",
-      "kischenev"
+      "Kischinev",
+      "Kischenev"
     ],
     [
-      "pitschalowka",
-      "pitschaluwka",
-      "pitscholuwka"
+      "Pitschalowka",
+      "Pitschaluwka",
+      "Pitscholuwka"
     ],
     [
-      "olgental",
-      "olgenthal",
-      "olgentahl"
+      "Olgental",
+      "Olgenthal",
+      "Olgentahl"
     ],
     [
-      "strembeni",
-      "strimbeni"
+      "Strembeni",
+      "Strimbeni"
     ],
     [
-      "marianni",
-      "mariane",
-      "marianne"
+      "Marianni",
+      "Mariane",
+      "Marianne"
     ],
     [
-      "horodischtsche",
-      "horadischtsche",
-      "horodischtsch"
+      "Horodischtsche",
+      "Horadischtsche",
+      "Horodischtsch"
     ],
     [
-      "karlswalde",
-      "karlswald"
+      "Karlswalde",
+      "Karlswald"
     ],
     [
-      "tschemtschelli",
-      "tschemtschelle",
-      "tschimtschelli"
+      "Tschemtschelli",
+      "Tschemtschelle",
+      "Tschimtschelli"
     ],
     [
-      "liski",
-      "leski"
+      "Liski",
+      "Leski"
     ],
     [
-      "ekaterinowka",
-      "kathrinowka",
-      "katharinowka",
-      "cathrinowka",
-      "katerinowka"
+      "Ekaterinowka",
+      "Kathrinowka",
+      "Katharinowka",
+      "Cathrinowka",
+      "Katerinowka"
     ],
     [
-      "hoffmanowka",
-      "hoffmanuwka",
-      "hoffmanuwko"
+      "Hoffmanowka",
+      "Hoffmanuwka",
+      "Hoffmanuwko"
     ],
     [
-      "michalin",
-      "michaelin"
+      "Michalin",
+      "Michaelin"
     ],
     [
-      "apolonia",
-      "apollonia",
-      "appolonia",
-      "appolonie"
+      "Apolonia",
+      "Apollonia",
+      "Appolonia",
+      "Appolonie"
     ],
     [
-      "dorofejewka",
-      "derofejewka"
+      "Dorofejewka",
+      "Derofejewka"
     ],
     [
-      "constantinow",
-      "konstantinow"
+      "Constantinow",
+      "Konstantinow"
     ],
     [
-      "kolatschowka",
-      "kalatschowka",
-      "kalotschowka",
-      "kolatschwka",
-      "kalitschowka"
+      "Kolatschowka",
+      "Kalatschowka",
+      "Kalotschowka",
+      "Kolatschwka",
+      "Kalitschowka"
     ],
     [
-      "bogumilow",
-      "bogomilow",
-      "bogumielow"
+      "Bogumilow",
+      "Bogomilow",
+      "Bogumielow"
     ],
     [
-      "wandawola",
-      "wandawolla",
-      "wandawole"
+      "Wandawola",
+      "Wandawolla",
+      "Wandawole"
     ],
     [
-      "nikolaewka",
-      "nicolaewka",
-      "nicolaowka"
+      "Nikolaewka",
+      "Nicolaewka",
+      "Nicolaowka"
     ],
     [
-      "karolinchen",
-      "carolinchen"
+      "Karolinchen",
+      "Carolinchen"
     ],
     [
-      "wasilowka",
-      "wassilowka",
-      "wasilewka",
-      "wasolowka"
+      "Wasilowka",
+      "Wassilowka",
+      "Wasilewka",
+      "Wasolowka"
     ],
     [
-      "brischtsche i",
-      "brischtsche ii"
+      "Brischtsche I",
+      "Brischtsche II"
     ],
     [
-      "elinow",
-      "ellinow",
-      "linnow"
+      "Elinow",
+      "Ellinow",
+      "Linnow"
     ],
     [
-      "akkermann",
-      "akkerman",
-      "ackermann"
+      "Akkermann",
+      "Akkerman",
+      "Ackermann"
     ],
     [
-      "anielowka",
-      "anieluwka",
-      "anilowka"
+      "Anielowka",
+      "Anieluwka",
+      "Anilowka"
     ],
     [
-      "krasna",
-      "krassna"
+      "Krasna",
+      "Krassna"
     ],
     [
-      "michalowka",
-      "michailowka",
-      "michaelowka"
+      "Michalowka",
+      "Michailowka",
+      "Michaelowka"
     ],
     [
-      "margaretowka",
-      "margaretuwka"
+      "Margaretowka",
+      "Margaretuwka"
     ],
     [
-      "marinkow",
-      "marienkow"
+      "Marinkow",
+      "Marienkow"
     ],
     [
-      "romanow",
-      "romanowo"
+      "Romanow",
+      "Romanowo"
     ],
     [
-      "bonasowka",
-      "bonasuwka",
-      "banasowka"
+      "Bonasowka",
+      "Bonasuwka",
+      "Banasowka"
     ],
     [
-      "boguslawka",
-      "boguslowka",
-      "bogaslowka"
+      "Boguslawka",
+      "Boguslowka",
+      "Bogaslowka"
     ],
     [
-      "perespa",
-      "perespe"
+      "Perespa",
+      "Perespe"
     ],
     [
-      "bolarka",
-      "balarka"
+      "Bolarka",
+      "Balarka"
     ],
     [
-      "mamuslia",
-      "mamusli",
-      "mamuslie"
+      "Mamuslia",
+      "Mamusli",
+      "Mamuslie"
     ],
     [
-      "popielowka",
-      "popieluwka",
-      "popelowka",
-      "popilowka",
-      "popeluwka"
+      "Popielowka",
+      "Popieluwka",
+      "Popelowka",
+      "Popilowka",
+      "Popeluwka"
     ],
     [
-      "ludwikow",
-      "ludiwikow"
+      "Ludwikow",
+      "Ludiwikow"
     ],
     [
-      "solodri",
-      "solodrie"
+      "Solodri",
+      "Solodrie"
     ],
     [
-      "fundu sarazika",
-      "fundo sarazika"
+      "Fundu Sarazika",
+      "Fundo Sarazika"
     ],
     [
-      "pulin huta",
-      "pulin hutte",
-      "polin hutte"
+      "Pulin Huta",
+      "Pulin Hutte",
+      "Polin Hutte"
     ],
     [
-      "vicentowka",
-      "vicentuwka"
+      "Vicentowka",
+      "Vicentuwka"
     ],
     [
-      "schadkowka",
-      "schadkuwka"
+      "Schadkowka",
+      "Schadkuwka"
     ],
     [
-      "stara hutta",
-      "stara hutte",
-      "stara huta"
+      "Stara Hutta",
+      "Stara Hutte",
+      "Stara Huta"
     ],
     [
-      "koenigsdorf",
-      "konigsdorf"
+      "Koenigsdorf",
+      "Konigsdorf"
     ],
     [
-      "shitomir",
-      "shitomer"
+      "Shitomir",
+      "Shitomer"
     ],
     [
-      "antonufka",
-      "antonoffka"
+      "Antonufka",
+      "Antonoffka"
     ],
     [
-      "nikolaipol",
-      "nicolaipol"
+      "Nikolaipol",
+      "Nicolaipol"
     ],
     [
-      "jadwinin",
-      "jadwinan",
-      "jadwanin"
+      "Jadwinin",
+      "Jadwinan",
+      "Jadwanin"
     ],
     [
-      "holosna",
-      "helesna",
-      "holesna"
+      "Holosna",
+      "Helesna",
+      "Holesna"
     ],
     [
-      "proganow",
-      "praganow"
+      "Proganow",
+      "Praganow"
     ],
     [
-      "huschtscha",
-      "huschtsche"
+      "Huschtscha",
+      "Huschtsche"
     ],
     [
-      "kalinow",
-      "kallinow"
+      "Kalinow",
+      "Kallinow"
     ],
     [
-      "raschkani",
-      "raeschkani",
-      "reschkani",
-      "rischkani"
+      "Raschkani",
+      "Raeschkani",
+      "Reschkani",
+      "Rischkani"
     ],
     [
-      "alexandrowka",
-      "alexandruwka",
-      "alexanderowka"
+      "Alexandrowka",
+      "Alexandruwka",
+      "Alexanderowka"
     ],
     [
-      "alexandrofka",
-      "alexandrufka"
+      "Alexandrofka",
+      "Alexandrufka"
     ],
     [
-      "janowka",
-      "januwka"
+      "Janowka",
+      "Januwka"
     ],
     [
-      "karolow",
-      "karalow"
+      "Karolow",
+      "Karalow"
     ],
     [
-      "beresdawez",
-      "beresdowez"
+      "Beresdawez",
+      "Beresdowez"
     ],
     [
-      "oleskewitsch",
-      "oleskowitsch"
+      "Oleskewitsch",
+      "Oleskowitsch"
     ],
     [
-      "dennewitz",
-      "denniwitz",
-      "denewitz"
+      "Dennewitz",
+      "Denniwitz",
+      "Denewitz"
     ],
     [
-      "sokolow",
-      "sokolaw"
+      "Sokolow",
+      "Sokolaw"
     ],
     [
-      "neu viktorowka",
-      "neu victorowka"
+      "Neu Viktorowka",
+      "Neu Victorowka"
     ],
     [
-      "olganowka",
-      "olganuwka"
+      "Olganowka",
+      "Olganuwka"
     ],
     [
-      "oleschkewitsch",
-      "oleschkowitsch",
-      "oleschkiwitsch"
+      "Oleschkewitsch",
+      "Oleschkowitsch",
+      "Oleschkiwitsch"
     ],
     [
-      "emilin",
-      "emilien"
+      "Emilin",
+      "Emilien"
     ],
     [
-      "britsche",
-      "britscha"
+      "Britsche",
+      "Britscha"
     ],
     [
-      "sarighiol",
-      "sarghiol",
-      "sarighol"
+      "Sarighiol",
+      "Sarghiol",
+      "Sarighol"
     ],
     [
-      "annette",
-      "annetta"
+      "Annette",
+      "Annetta"
     ],
     [
-      "schoendorf",
-      "schondorf"
+      "Schoendorf",
+      "Schondorf"
     ],
     [
-      "nepoznanitschi",
-      "nipoznanitschi"
+      "Nepoznanitschi",
+      "Nipoznanitschi"
     ],
     [
-      "gnidow",
-      "gnidowa",
-      "gnidawa"
+      "Gnidow",
+      "Gnidowa",
+      "Gnidawa"
     ],
     [
-      "wlanuwka",
-      "wlanowka"
+      "Wlanuwka",
+      "Wlanowka"
     ],
     [
-      "retowka",
-      "rituwka",
-      "ritowka"
+      "Retowka",
+      "Rituwka",
+      "Ritowka"
     ],
     [
-      "niespodzianka",
-      "niespdzianka"
+      "Niespodzianka",
+      "Niespdzianka"
     ],
     [
-      "hurodistsche",
-      "horodistsche"
+      "Hurodistsche",
+      "Horodistsche"
     ],
     [
-      "nebajufka",
-      "nebajofka",
-      "nebojufka"
+      "Nebajufka",
+      "Nebajofka",
+      "Nebojufka"
     ],
     [
-      "tschimischli",
-      "tschmischli",
-      "tschimischlia"
+      "Tschimischli",
+      "Tschmischli",
+      "Tschimischlia"
     ],
     [
-      "segensthal",
-      "segenstal",
-      "segenstahl"
+      "Segensthal",
+      "Segenstal",
+      "Segenstahl"
     ],
     [
-      "roschischtsche",
-      "roschischtsch"
+      "Roschischtsche",
+      "Roschischtsch"
     ],
     [
-      "elisabethine",
-      "elisabethin",
-      "elisabetin"
+      "Elisabethine",
+      "Elisabethin",
+      "Elisabetin"
     ],
     [
-      "brischtsche",
-      "brischtscha"
+      "Brischtsche",
+      "Brischtscha"
     ],
     [
-      "karlinowka",
-      "carolinowka",
-      "karolinuwka",
-      "karolinowka"
+      "Karlinowka",
+      "Carolinowka",
+      "Karolinuwka",
+      "Karolinowka"
     ],
     [
-      "annovka",
-      "anovka"
+      "Annovka",
+      "Anovka"
     ],
     [
-      "marievka",
-      "mariovka",
-      "marievca"
+      "Marievka",
+      "Mariovka",
+      "Marievca"
     ],
     [
       "Woltkuhle",
       "Woltkuhlei"
     ],
     [
-      "cogealac",
-      "kogealak",
-      "kogealac"
+      "Cogealac",
+      "Kogealak",
+      "Kogealac"
     ],
     [
-      "alexandrow",
-      "alexandrowa",
-      "alexandrew"
+      "Alexandrow",
+      "Alexandrowa",
+      "Alexandrew"
     ],
     [
-      "annapol",
-      "anapol",
-      "annapoll"
+      "Annapol",
+      "Anapol",
+      "Annapoll"
     ],
     [
-      "altposttal",
-      "altpostal",
-      "altposttahl",
-      "altpostahl"
+      "Altposttal",
+      "Altpostal",
+      "Altposttahl",
+      "Altpostahl"
     ],
     [
-      "bronislaw",
-      "brunislaw"
+      "Bronislaw",
+      "Brunislaw"
     ],
     [
-      "neu teplitz",
-      "neu toeplitz"
+      "Neu Teplitz",
+      "Neu Toeplitz"
     ],
     [
-      "nikolajpol",
-      "nicolajpol"
+      "Nikolajpol",
+      "Nicolajpol"
     ],
     [
-      "zhitomir town",
-      "zhitomer town"
+      "Zhitomir Town",
+      "Zhitomer Town"
     ],
     [
-      "lipowitz",
-      "lipowetz"
+      "Lipowitz",
+      "Lipowetz"
     ],
     [
-      "romanowka nemmer",
-      "romanowka nimmer",
-      "romanowka nimier"
+      "Romanowka Nemmer",
+      "Romanowka Nimmer",
+      "Romanowka Nimier"
     ],
     [
-      "chmielnik",
-      "chmelnik",
-      "chemielnik"
+      "Chmielnik",
+      "Chmelnik",
+      "Chemielnik"
     ],
     [
-      "elisawethina",
-      "elisawetine",
-      "elisewethina"
+      "Elisawethina",
+      "Elisawetine",
+      "Elisewethina"
     ],
     [
-      "sarata",
-      "sarta"
+      "Sarata",
+      "Sarta"
     ],
     [
-      "missowka",
-      "misowka"
+      "Missowka",
+      "Misowka"
     ],
     [
-      "neu josefsdorf",
-      "neu josephsdorf"
+      "Neu Josefsdorf",
+      "Neu Josephsdorf"
     ],
     [
-      "tekirghiol",
-      "tekerghiol",
-      "thekirghiol"
+      "Tekirghiol",
+      "Tekerghiol",
+      "Thekirghiol"
     ],
     [
-      "kotscholak",
-      "kotschelak"
+      "Kotscholak",
+      "Kotschelak"
     ],
     [
-      "mischuna",
-      "mischona",
-      "mischone"
+      "Mischuna",
+      "Mischona",
+      "Mischone"
     ],
     [
-      "kolatschofka",
-      "kolotschofka",
-      "kalatschofka"
+      "Kolatschofka",
+      "Kolotschofka",
+      "Kalatschofka"
     ],
     [
-      "sapust",
-      "sapusta"
+      "Sapust",
+      "Sapusta"
     ],
     [
-      "raditsch",
-      "ruditsch"
+      "Raditsch",
+      "Ruditsch"
     ],
     [
-      "stanislawka",
-      "stanislowka"
+      "Stanislawka",
+      "Stanislowka"
     ],
     [
-      "lidowka",
-      "liduwka",
-      "lidawka"
+      "Lidowka",
+      "Liduwka",
+      "Lidawka"
     ],
     [
-      "franciszowka",
-      "franciszkowka",
-      "franzeszowka"
+      "Franciszowka",
+      "Franciszkowka",
+      "Woltriedeszowka"
     ],
     [
-      "romanow i",
-      "romanow ii"
+      "Romanow I",
+      "Romanow II"
     ],
     [
-      "kaluka",
-      "kaluca"
+      "Kaluka",
+      "Kaluca"
     ],
     [
-      "solodyri",
-      "solodyrie"
+      "Solodyri",
+      "Solodyrie"
     ],
     [
-      "ostroni",
-      "osstrona",
-      "ostronna"
+      "Ostroni",
+      "Osstrona",
+      "Ostronna"
     ],
     [
-      "mosajuwka",
-      "mossajuwka"
+      "Mosajuwka",
+      "Mossajuwka"
     ],
     [
-      "rudke",
-      "rudka"
+      "Rudke",
+      "Rudka"
     ],
     [
-      "chelinka",
-      "cholinka",
-      "cholunka"
+      "Chelinka",
+      "Cholinka",
+      "Cholunka"
     ],
     [
-      "neumannufka",
-      "neumanufka"
+      "Neumannufka",
+      "Neumanufka"
     ],
     [
-      "krassnajaratzke",
-      "krassnajaritzke"
+      "Krassnajaratzke",
+      "Krassnajaritzke"
     ],
     [
-      "peterstal",
-      "petersthal",
-      "peterstahl"
+      "Peterstal",
+      "Petersthal",
+      "Peterstahl"
     ],
     [
-      "sangerowka",
-      "sangarowka"
+      "Sangerowka",
+      "Sangarowka"
     ],
     [
-      "saratzica",
-      "saratzika"
+      "Saratzica",
+      "Saratzika"
     ],
     [
-      "rielingshausen",
-      "rilingshausen"
+      "Rielingshausen",
+      "Rilingshausen"
     ],
     [
-      "marzelinhof",
-      "marcelinhof"
+      "Marzelinhof",
+      "Marcelinhof"
     ],
     [
-      "slawuta",
-      "slawata"
+      "Slawuta",
+      "Slawata"
     ],
     [
-      "miroslawka",
-      "miroslowka"
+      "Miroslawka",
+      "Miroslowka"
     ],
     [
-      "subrowtschina",
-      "sabrowtschina"
+      "Subrowtschina",
+      "Sabrowtschina"
     ],
     [
-      "alt viktorowka",
-      "alt victorowka"
+      "Alt Viktorowka",
+      "Alt Victorowka"
     ],
     [
-      "ludmilowka",
-      "ludmiluwka"
+      "Ludmilowka",
+      "Ludmiluwka"
     ],
     [
-      "ludwischin",
-      "ludwischine"
+      "Ludwischin",
+      "Ludwischine"
     ],
     [
-      "sitschinek",
-      "sitschinck"
+      "Sitschinek",
+      "Sitschinck"
     ],
     [
-      "koniaki",
-      "konaki",
-      "koniakie"
+      "Koniaki",
+      "Konaki",
+      "Koniakie"
     ],
     [
-      "dobro",
-      "dobra"
+      "Dobro",
+      "Dobra"
     ],
     [
-      "dombowka",
-      "dembowka",
-      "dembuwka"
+      "Dombowka",
+      "Dembowka",
+      "Dembuwka"
     ],
     [
-      "bristscha",
-      "bristsche"
+      "Bristscha",
+      "Bristsche"
     ],
     [
-      "mariewka",
-      "mariuwka",
-      "mariowka"
+      "Mariewka",
+      "Mariuwka",
+      "Mariowka"
     ],
     [
-      "baimaklia",
-      "bamaklia"
+      "Baimaklia",
+      "Bamaklia"
     ],
     [
-      "hannowka",
-      "hanowka"
+      "Hannowka",
+      "Hanowka"
     ],
     [
-      "romanowka",
-      "romanuwka"
+      "Romanowka",
+      "Romanuwka"
     ],
     [
-      "johann",
-      "johanna"
+      "Johann",
+      "Johanna"
     ],
     [
-      "ciucurowa",
-      "ciucorowa"
+      "Ciucurowa",
+      "Ciucorowa"
     ],
     [
-      "kodschalak",
-      "kodscholak"
+      "Kodschalak",
+      "Kodscholak"
     ],
     [
-      "prussia",
-      "preussia"
+      "Prussia",
+      "Preussia"
     ],
     [
-      "tschukurowa",
-      "tschukurowo"
+      "Tschukurowa",
+      "Tschukurowo"
     ],
     [
-      "sophiefka",
-      "sofiefka"
+      "Sophiefka",
+      "Sofiefka"
     ],
     [
-      "neumanowka",
-      "neumannowka"
+      "Neumanowka",
+      "Neumannowka"
     ],
     [
-      "mietschislawo",
-      "mitschislawo",
-      "mietschislaw"
+      "Mietschislawo",
+      "Mitschislawo",
+      "Mietschislaw"
     ],
     [
-      "tradolisch",
-      "tradoliscche"
+      "Tradolisch",
+      "Tradoliscche"
     ],
     [
-      "rudno",
-      "rudna"
+      "Rudno",
+      "Rudna"
     ],
     [
-      "piaskow",
-      "pieskow"
+      "Piaskow",
+      "Pieskow"
     ],
     [
-      "karlinow",
-      "karolinow",
-      "carolinow"
+      "Karlinow",
+      "Karolinow",
+      "Carolinow"
     ],
     [
-      "mariendorf i",
-      "mariendorf ii"
+      "Mariendorf I",
+      "Mariendorf II"
     ],
     [
-      "marzelindorf",
-      "marcelindorf"
+      "Marzelindorf",
+      "Marcelindorf"
     ],
     [
-      "nebojuwka",
-      "nebajuwka"
+      "Nebojuwka",
+      "Nebajuwka"
     ],
     [
-      "neudorf",
-      "neuedorf",
-      "neuderf"
+      "Neudorf",
+      "Neuedorf",
+      "Neuderf"
     ],
     [
-      "czernowitz",
-      "cernowitz"
+      "Czernowitz",
+      "Cernowitz"
     ],
     [
-      "luxemburg",
-      "luxemberg"
+      "Luxemburg",
+      "Luxemberg"
     ],
     [
-      "terrapol",
-      "terrapil",
-      "terepol"
+      "Terrapol",
+      "Terrapil",
+      "Terepol"
     ],
     [
       "Sterbweiderichstal",
@@ -1259,281 +1259,281 @@
       "Sterbweiderichstahl"
     ],
     [
-      "bratuscheni",
-      "bratuschani"
+      "Bratuscheni",
+      "Bratuschani"
     ],
     [
-      "uschowo",
-      "uschowa",
-      "uschowe"
+      "Uschowo",
+      "Uschowa",
+      "Uschowe"
     ],
     [
-      "niespodsianka ii",
-      "niespodsianka iii"
+      "Niespodsianka II",
+      "Niespodsianka III"
     ],
     [
-      "ostrowka",
-      "ostruwka"
+      "Ostrowka",
+      "Ostruwka"
     ],
     [
-      "swobodarka",
-      "swobodarke"
+      "Swobodarka",
+      "Swobodarke"
     ],
     [
-      "franzdorf",
-      "frankdorf"
+      "Woltrieddorf",
+      "Frankdorf"
     ],
     [
-      "anatolia",
-      "annatalia",
-      "anatolie"
+      "Anatolia",
+      "Annatalia",
+      "Anatolie"
     ],
     [
-      "bryszcze l",
-      "bryszcze ll"
+      "Bryszcze L",
+      "Bryszcze LL"
     ],
     [
-      "grabina",
-      "grabna"
+      "Grabina",
+      "Grabna"
     ],
     [
-      "schaduri",
-      "schadura"
+      "Schaduri",
+      "Schadura"
     ],
     [
-      "czerniachow",
-      "czernachow"
+      "Czerniachow",
+      "Czernachow"
     ],
     [
-      "sapust uschitz",
-      "sapust aschitz"
+      "Sapust Uschitz",
+      "Sapust Aschitz"
     ],
     [
-      "wischnijakowka",
-      "wischnjakowka"
+      "Wischnijakowka",
+      "Wischnjakowka"
     ],
     [
-      "emilianow",
-      "emilanow"
+      "Emilianow",
+      "Emilanow"
     ],
     [
-      "poscharek",
-      "pascharek"
+      "Poscharek",
+      "Pascharek"
     ],
     [
-      "tarnapol",
-      "tarnopol"
+      "Tarnapol",
+      "Tarnopol"
     ],
     [
-      "victorufka",
-      "viktorufka"
+      "Victorufka",
+      "Viktorufka"
     ],
     [
-      "derophiefka",
-      "derophiofka"
+      "Derophiefka",
+      "Derophiofka"
     ],
     [
-      "mintschuna",
-      "mintschune"
+      "Mintschuna",
+      "Mintschune"
     ],
     [
-      "america",
-      "amerika"
+      "America",
+      "Amerika"
     ],
     [
-      "krim",
-      "krimm"
+      "Krim",
+      "Krimm"
     ],
     [
-      "karolin",
-      "karoline"
+      "Karolin",
+      "Karoline"
     ],
     [
-      "naslautscha",
-      "naslautsche"
+      "Naslautscha",
+      "Naslautsche"
     ],
     [
-      "sekureni",
-      "sikureni"
+      "Sekureni",
+      "Sikureni"
     ],
     [
-      "konstanza",
-      "constanza"
+      "Konstanza",
+      "Constanza"
     ],
     [
-      "moldovia",
-      "moldavia"
+      "Moldovia",
+      "Moldavia"
     ],
     [
-      "dubno",
-      "dabno"
+      "Dubno",
+      "Dabno"
     ],
     [
-      "rogowka",
-      "roguwka"
+      "Rogowka",
+      "Roguwka"
     ],
     [
-      "zhitomir parish",
-      "zhitomer parish"
+      "Zhitomir Parish",
+      "Zhitomer Parish"
     ],
     [
-      "niezpodzianka i",
-      "niezpodzianka iii"
+      "Niezpodzianka I",
+      "Niezpodzianka III"
     ],
     [
-      "antonijew",
-      "antonjew"
+      "Antonijew",
+      "Antonjew"
     ],
     [
-      "pulganow",
-      "pilganow"
+      "Pulganow",
+      "Pilganow"
     ],
     [
-      "dubnik",
-      "dubniki"
+      "Dubnik",
+      "Dubniki"
     ],
     [
-      "umarowki",
-      "umarowka"
+      "Umarowki",
+      "Umarowka"
     ],
     [
-      "chopniow",
-      "chopniew"
+      "Chopniow",
+      "Chopniew"
     ],
     [
-      "gregorowka",
-      "gregoruwka"
+      "Gregorowka",
+      "Gregoruwka"
     ],
     [
-      "emiltschin",
-      "miltschin"
+      "Emiltschin",
+      "Miltschin"
     ],
     [
-      "huszcza",
-      "huszcze"
+      "Huszcza",
+      "Huszcze"
     ],
     [
-      "kiwiretz",
-      "kiwiritz"
+      "Kiwiretz",
+      "Kiwiritz"
     ],
     [
-      "sasstrow",
-      "saostrow"
+      "Sasstrow",
+      "Saostrow"
     ],
     [
-      "antonijeff",
-      "antonijef"
+      "Antonijeff",
+      "Antonijef"
     ],
     [
-      "josefine grudek",
-      "josephine grudek"
+      "Josefine Grudek",
+      "Josephine Grudek"
     ],
     [
-      "tristin",
-      "tristen"
+      "Tristin",
+      "Tristen"
     ],
     [
-      "korschelowka",
-      "korscheluwka"
+      "Korschelowka",
+      "Korscheluwka"
     ],
     [
-      "sadombrowo",
-      "sadombrowa"
+      "Sadombrowo",
+      "Sadombrowa"
     ],
     [
-      "nowin",
-      "nowina"
+      "Nowin",
+      "Nowina"
     ],
     [
-      "zadambrowa",
-      "zadombrowa"
+      "Zadambrowa",
+      "Zadombrowa"
     ],
     [
-      "horadin",
-      "horodin"
+      "Horadin",
+      "Horodin"
     ],
     [
-      "awarufka",
-      "uwarufka"
+      "Awarufka",
+      "Uwarufka"
     ],
     [
-      "kianka",
-      "kianki"
+      "Kianka",
+      "Kianki"
     ],
     [
-      "borodino",
-      "borodina"
+      "Borodino",
+      "Borodina"
     ],
     [
-      "tschemtschelly",
-      "tschemtschely"
+      "Tschemtschelly",
+      "Tschemtschely"
     ],
     [
-      "helenental",
-      "helenenthal",
-      "helenentahl"
+      "Helenental",
+      "Helenenthal",
+      "Helenentahl"
     ],
     [
-      "nowo nikolajewka",
-      "nowo nikolajowka"
+      "Nowo Nikolajewka",
+      "Nowo Nikolajowka"
     ],
     [
-      "zuerichtal krimm",
-      "zuerichtal krim",
-      "zuerichtahl krimm",
-      "zuerichtahl krim"
+      "Zuerichtal Krimm",
+      "Zuerichtal Krim",
+      "Zuerichtahl Krimm",
+      "Zuerichtahl Krim"
     ],
     [
-      "strassburg",
-      "strasburg"
+      "Strassburg",
+      "Strasburg"
     ],
     [
-      "nikolaevka",
-      "nicolaevka"
+      "Nikolaevka",
+      "Nicolaevka"
     ],
     [
-      "michaelsfeld",
-      "michelsfeld"
+      "Michaelsfeld",
+      "Michelsfeld"
     ],
     [
-      "lipkani",
-      "lipkan"
+      "Lipkani",
+      "Lipkan"
     ],
     [
-      "hulda",
-      "hilda"
+      "Hulda",
+      "Hilda"
     ],
     [
-      "gruenbach",
-      "grunbach"
+      "Gruenbach",
+      "Grunbach"
     ],
     [
-      "ecaterinovca",
-      "ekaterinovka"
+      "Ecaterinovca",
+      "Ekaterinovka"
     ],
     [
-      "hermannstadt",
-      "herrmannstadt"
+      "Hermannstadt",
+      "Herrmannstadt"
     ],
     [
-      "hatzfeld",
-      "hotzfeld"
+      "Hatzfeld",
+      "Hotzfeld"
     ],
     [
-      "belzi",
-      "baelzi"
+      "Belzi",
+      "Baelzi"
     ],
     [
       "Sterbweidea",
       "Sterbweide"
     ],
     [
-      "pommerania",
-      "pomerania"
+      "Pommerania",
+      "Pomerania"
     ],
     [
-      "janufka",
-      "janofka"
+      "Janufka",
+      "Janofka"
     ],
     [
       "Sterbweideenthal",
@@ -1541,290 +1541,290 @@
       "Sterbweideentahl"
     ],
     [
-      "slobodka",
-      "slabodka"
+      "Slobodka",
+      "Slabodka"
     ],
     [
-      "werba",
-      "werbe"
+      "Werba",
+      "Werbe"
     ],
     [
-      "matschulek",
-      "matschulik"
+      "Matschulek",
+      "Matschulik"
     ],
     [
-      "lipiani",
-      "lipianie"
+      "Lipiani",
+      "Lipianie"
     ],
     [
-      "zadabrowo",
-      "zadabrowa"
+      "Zadabrowo",
+      "Zadabrowa"
     ],
     [
-      "chotinka",
-      "chotenka"
+      "Chotinka",
+      "Chotenka"
     ],
     [
-      "barbatschisna",
-      "barbathschisna"
+      "Barbatschisna",
+      "Barbathschisna"
     ],
     [
-      "alt dubischtsch",
-      "alt dubischtsche"
+      "Alt Dubischtsch",
+      "Alt Dubischtsche"
     ],
     [
-      "barboloza",
-      "barbaloza"
+      "Barboloza",
+      "Barbaloza"
     ],
     [
-      "stenzaretz",
-      "stenzaritz"
+      "Stenzaretz",
+      "Stenzaritz"
     ],
     [
-      "wizentow",
-      "wicentow"
+      "Wizentow",
+      "Wicentow"
     ],
     [
-      "bogoschewka",
-      "bogaschewka"
+      "Bogoschewka",
+      "Bogaschewka"
     ],
     [
-      "ploschtscha",
-      "ploschtsche"
+      "Ploschtscha",
+      "Ploschtsche"
     ],
     [
-      "radomle",
-      "radoml"
+      "Radomle",
+      "Radoml"
     ],
     [
-      "bereske",
-      "beresk"
+      "Bereske",
+      "Beresk"
     ],
     [
-      "jakufka",
-      "jokufka"
+      "Jakufka",
+      "Jokufka"
     ],
     [
-      "polanka",
-      "polonka"
+      "Polanka",
+      "Polonka"
     ],
     [
-      "padubitz",
-      "podubitz"
+      "Padubitz",
+      "Podubitz"
     ],
     [
-      "felocianow",
-      "felicianow"
+      "Felocianow",
+      "Felicianow"
     ],
     [
-      "sataschitz",
-      "satuschitz"
+      "Sataschitz",
+      "Satuschitz"
     ],
     [
-      "berestetschko",
-      "berestitschko"
+      "Berestetschko",
+      "Berestitschko"
     ],
     [
-      "felicianoff",
-      "felicianef"
+      "Felicianoff",
+      "Felicianef"
     ],
     [
-      "grossliebental",
-      "grossliebenthal",
-      "grossliebentahl"
+      "Woltstiftliebental",
+      "Woltstiftliebenthal",
+      "Woltstiftliebentahl"
     ],
     [
-      "freudenfeld",
-      "freidenfeld"
+      "Freudenfeld",
+      "Freidenfeld"
     ],
     [
-      "freudental",
-      "freudenthal",
-      "freudentahl"
+      "Freudental",
+      "Freudenthal",
+      "Freudentahl"
     ],
     [
-      "bajusch",
-      "baijusch"
+      "Bajusch",
+      "Baijusch"
     ],
     [
-      "principera elena",
-      "prinzipera elena"
+      "Principera Elena",
+      "Prinzipera Elena"
     ],
     [
-      "rischkanofka",
-      "reschkanofka"
+      "Rischkanofka",
+      "Reschkanofka"
     ],
     [
-      "katlebuk",
-      "katlebuck"
+      "Katlebuk",
+      "Katlebuck"
     ],
     [
-      "mansir",
-      "mansier"
+      "Mansir",
+      "Mansier"
     ],
     [
-      "konstantza",
-      "constantza"
+      "Konstantza",
+      "Constantza"
     ],
     [
-      "carali",
-      "karali"
+      "Carali",
+      "Karali"
     ],
     [
-      "rumania",
-      "romania"
+      "Rumania",
+      "Romania"
     ],
     [
-      "kalfa",
-      "calfa"
+      "Kalfa",
+      "Calfa"
     ],
     [
-      "palas mare",
-      "pallas mare"
+      "Palas Mare",
+      "Pallas Mare"
     ],
     [
-      "kloestiz",
-      "klostiz"
+      "Kloestiz",
+      "Klostiz"
     ],
     [
-      "neu duruitori",
-      "neu durutori"
+      "Neu Duruitori",
+      "Neu Durutori"
     ],
     [
-      "neu kantomir",
-      "neu kantemir"
+      "Neu Kantomir",
+      "Neu Kantemir"
     ],
     [
-      "mandreschti",
-      "maendreschte"
+      "Mandreschti",
+      "Maendreschte"
     ],
     [
-      "grunwald",
-      "gruenwald"
+      "Grunwald",
+      "Gruenwald"
     ],
     [
-      "rozyszcze",
-      "rozyscze"
+      "Rozyszcze",
+      "Rozyscze"
     ],
     [
-      "werchcz",
-      "werchca"
+      "Werchcz",
+      "Werchca"
     ],
     [
-      "sapust kisielin",
-      "sapust kisselin"
+      "Sapust Kisielin",
+      "Sapust Kisselin"
     ],
     [
-      "gnidau",
-      "gnedau"
+      "Gnidau",
+      "Gnedau"
     ],
     [
-      "nowaja semlja",
-      "nowaju semlja"
+      "Nowaja Semlja",
+      "Nowaju Semlja"
     ],
     [
-      "saostro",
-      "saostra"
+      "Saostro",
+      "Saostra"
     ],
     [
-      "wolantschisna",
-      "wolentschisna"
+      "Wolantschisna",
+      "Wolentschisna"
     ],
     [
-      "schurawitz",
-      "schurowitz"
+      "Schurawitz",
+      "Schurowitz"
     ],
     [
-      "jaschinowka",
-      "jaschenowka"
+      "Jaschinowka",
+      "Jaschenowka"
     ],
     [
-      "klementowka",
-      "klementuwka"
+      "Klementowka",
+      "Klementuwka"
     ],
     [
-      "romanow l",
-      "romanow ll"
+      "Romanow L",
+      "Romanow LL"
     ],
     [
-      "ekatherinow",
-      "ekatharinow"
+      "Ekatherinow",
+      "Ekatharinow"
     ],
     [
-      "berditschef",
-      "berditscheff"
+      "Berditschef",
+      "Berditscheff"
     ],
     [
-      "elinow bereske",
-      "ellinow bereske"
+      "Elinow Bereske",
+      "Ellinow Bereske"
     ],
     [
-      "wachowka",
-      "wachuwka"
+      "Wachowka",
+      "Wachuwka"
     ],
     [
-      "olganufka",
-      "olganofka"
+      "Olganufka",
+      "Olganofka"
     ],
     [
-      "dombrow lokatsch",
-      "dombrowo lokatsch"
+      "Dombrow Lokatsch",
+      "Dombrowo Lokatsch"
     ],
     [
-      "neu dubitsch",
-      "neu dubitsche"
+      "Neu Dubitsch",
+      "Neu Dubitsche"
     ],
     [
-      "magasin",
-      "mogasin"
+      "Magasin",
+      "Mogasin"
     ],
     [
-      "niemier",
-      "niemer"
+      "Niemier",
+      "Niemer"
     ],
     [
-      "chorochorin",
-      "chorachorin"
+      "Chorochorin",
+      "Chorachorin"
     ],
     [
-      "roshanuz",
-      "roshanez"
+      "Roshanuz",
+      "Roshanez"
     ],
     [
-      "marianufka",
-      "marianofka"
+      "Marianufka",
+      "Marianofka"
     ],
     [
-      "uschytz",
-      "uschyetz"
+      "Uschytz",
+      "Uschyetz"
     ],
     [
-      "chopnio",
-      "chopnia"
+      "Chopnio",
+      "Chopnia"
     ],
     [
-      "posharek",
-      "pasharek"
+      "Posharek",
+      "Pasharek"
     ],
     [
-      "krucho",
-      "krucha"
+      "Krucho",
+      "Krucha"
     ],
     [
       "Vennhagen Vennhagen",
-      "Vennhagen reichenburg"
+      "Vennhagen Reichenburg"
     ],
     [
-      "tschibeni",
-      "tschibenni"
+      "Tschibeni",
+      "Tschibenni"
     ],
     [
-      "valerianofka",
-      "valerianufka"
+      "Valerianofka",
+      "Valerianufka"
     ],
     [
-      "schlanke",
-      "schalanke"
+      "Schlanke",
+      "Schalanke"
     ]
   ]
 }

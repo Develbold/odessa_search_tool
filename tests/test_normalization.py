@@ -175,14 +175,15 @@ def test_normalize_place_falls_back_to_plain_normalization():
 
 def test_canonical_place_returns_the_first_listed_spelling():
     # The NAMING form a place is stored/exported under: the first spelling
-    # its curated group declares canonical, verbatim (the lists are already
-    # lowercase). Identity comparison uses normalize_place; naming uses this.
-    assert canonical_place("Neu Arzis") == "neu arcis"
-    assert canonical_place("Neu Arcis") == "neu arcis"
-    assert canonical_place("Arcis") == "arzis"
+    # its curated group declares canonical, verbatim in the reviewed display
+    # casing (house style: title case, Roman-numeral suffixes upper).
+    # Identity comparison uses normalize_place; naming uses this.
+    assert canonical_place("Neu Arzis") == "Neu Arcis"
+    assert canonical_place("Neu Arcis") == "Neu Arcis"
+    assert canonical_place("Arcis") == "Arzis"
     assert canonical_place("Sterbweideenstal") == "Sterbweideenstal"
-    assert canonical_place("Sarata") == "sarata"
-    assert canonical_place("Glueckstal") == "glueckstal"
+    assert canonical_place("Sarata") == "Sarata"
+    assert canonical_place("Glueckstal") == "Glueckstal"
 
 
 def test_canonical_place_preserves_an_ungrouped_place():
@@ -246,7 +247,11 @@ def test_every_place_group_is_usable():
     for group in _reviewed_place_groups():
         assert len(group) > 1, f"a one-name group merges nothing: {group}"
         normalized = [normalize_name(n) for n in group]
-        assert normalized == group, f"spellings must already be normalized: {group}"
+        # The reviewed list carries display casing (Title Case, Roman-numeral
+        # suffixes upper); only case may differ from the normalized form.
+        assert normalized == [n.lower() for n in group], (
+            f"spellings must be normalized apart from case: {group}"
+        )
         assert len(set(normalized)) == len(normalized), f"repeated spelling: {group}"
 
 
@@ -254,8 +259,9 @@ def test_no_place_belongs_to_two_groups():
     seen = {}
     for group in _reviewed_place_groups():
         for name in group:
-            assert name not in seen, f"{name!r} is in both {seen[name]} and {group}"
-            seen[name] = group
+            key = normalize_name(name)
+            assert key not in seen, f"{name!r} is in both {seen[key]} and {group}"
+            seen[key] = group
 
 
 def test_every_tal_place_has_tahl_variant():
@@ -393,10 +399,10 @@ def test_every_surname_group_is_usable():
     for group in _shipped_surname_groups():
         assert len(group) > 1, f"a one-name group merges nothing: {group}"
         normalized = [normalize_name(n) for n in group]
-        # Unlike the place groups (shipped lowercase), the surname file is
-        # Title-case by house style, so "already normalized" is checked
-        # apart from case: no spelling may carry diacritics, punctuation or
-        # whitespace that normalization would have to strip.
+        # The surname file is Title-case by house style (like the place
+        # groups), so "already normalized" is checked apart from case: no
+        # spelling may carry diacritics, punctuation or whitespace that
+        # normalization would have to strip.
         assert normalized == [n.lower() for n in group], (
             f"spellings must already be normalized apart from case: {group}"
         )

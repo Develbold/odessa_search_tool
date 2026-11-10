@@ -495,7 +495,7 @@ def test_death_register_infant_reproduction_leaves_the_adult_unpoisoned(monkeypa
     # birth data; the adult carries neither.
     assert suffix == _canonical_identity_suffix(f"distinct-from-{adult.id}")
     assert infant.birth_year is None and infant.birth_place is None
-    assert infant.death_year == "29 Sep 1853" and infant.death_place == "arzis"
+    assert infant.death_year == "29 Sep 1853" and infant.death_place == "Arzis"
     assert adult.birth_year == "1 Jan 1852" and adult.death_year is None \
         and adult.death_place is None
 

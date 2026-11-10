@@ -948,7 +948,7 @@ def test_relationships_payload_lists_edges_and_marriages(server):
     assert year["verdict"] is None
     assert place["field"] == "marriage_place"
     assert place["fact_id"] == "marriage/P1/P2/marriage_place"
-    assert place["value"] == "sarata"
+    assert place["value"] == "Sarata"
     assert place["verdict"] is None
 
     p2p3 = by_pair["anna gruneberg / jakob brauer"]
@@ -3579,7 +3579,7 @@ def test_timeline_payload_carries_family_buckets_and_spouse_marriage_facts(serve
     assert year["evidence_text"] == "married 1920"
     place = next(f for f in marriage_facts if f["field"] == "marriage_place")
     assert place["fact_id"] == "marriage/P1/P2/marriage_place"
-    assert place["value"] == "sarata"
+    assert place["value"] == "Sarata"
 
     # The other spouse sees the same marriage facts mirrored.
     p2_spouse = people["P2"]["family"]["spouses"][0]

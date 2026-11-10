@@ -248,7 +248,7 @@ def test_repeat_disagreeing_with_every_variant_mints_a_new_identity():
     assert repeat.id not in {default.id, split_off.id}
     assert len(_same_named(graph)) == 3
     assert repeat.birth_year == "1950"
-    assert repeat.birth_place == "sarata"
+    assert repeat.birth_place == "Sarata"
 
 
 def test_rejoin_never_re_merges_the_validated_split():
@@ -263,7 +263,7 @@ def test_rejoin_never_re_merges_the_validated_split():
 
     assert split_off.id != default.id
     assert default.birth_year == "1 Jan 1871"
-    assert default.birth_place == "arzis"
+    assert default.birth_place == "Arzis"
     assert split_off.birth_year == "22 Sep 1899"
     assert split_off.birth_place == "Tarutino"
     assert any("kept distinct" in note for note in split_off.notes)

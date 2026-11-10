@@ -76,13 +76,13 @@ def test_marriage_attaches_to_the_spouse_the_document_is_about(monkeypatch):
     annas = [p for p in graph.people() if p.primary_given == "Anna" and p.primary_surname == "Weber"]
     assert len(annas) == 2, "the two unrelated Anna Webers must be kept distinct"
     grandmother = next(p for p in annas if p.birth_place == "Neusatz")
-    fischer_wife = next(p for p in annas if p.birth_place == "sarata")
+    fischer_wife = next(p for p in annas if p.birth_place == "Sarata")
     Sterbweiderich = next(p for p in graph.people() if p.primary_given == "Sterbweiderich")
 
     fischer_family = next(fam for fam in graph.families() if fam.husb_id == Sterbweiderich.id)
     assert fischer_family.wife_id == fischer_wife.id
     assert fischer_family.marriage_year == "5 May 1885"
-    assert fischer_family.marriage_place == "arzis"
+    assert fischer_family.marriage_place == "Arzis"
 
     # The grandmother has no connection to this marriage at all, so it
     # must neither be checked against her dates nor noted on her.
@@ -126,11 +126,11 @@ def test_spouse_candidate_uses_its_own_couples_marriage_year(monkeypatch):
 
     young_anna = next(
         p for p in graph.people()
-        if p.primary_given == "Anna" and p.primary_surname == "Weber" and p.birth_place == "teplitz"
+        if p.primary_given == "Anna" and p.primary_surname == "Weber" and p.birth_place == "Teplitz"
     )
     young_Sterbweiderich = next(
         p for p in graph.people()
-        if p.primary_given == "Sterbweiderich" and p.birth_place == "teplitz"
+        if p.primary_given == "Sterbweiderich" and p.birth_place == "Teplitz"
     )
 
     assert not any("Not linked as spouse" in note for note in young_anna.notes)

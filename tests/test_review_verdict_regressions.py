@@ -534,16 +534,16 @@ def test_c1_two_same_named_women_keep_their_own_birth_place():
     )
 
     arzis = _by_birth_year(graph, "Anna", "Weber", "1 Jan 1865")
-    assert arzis is not None and arzis.birth_place == "arzis"
+    assert arzis is not None and arzis.birth_place == "Arzis"
     places = {p.birth_place for p in _named(graph, "Anna", "Weber")}
-    assert {"arzis", "sarata"} <= places, (
+    assert {"Arzis", "Sarata"} <= places, (
         "the birth-place split must keep BOTH identities, each with its own place"
     )
     # The split identity's own place wins; the other document's place does
     # not overwrite it (each identity states one of the two source places,
     # selected by the stated value rather than by node count).
     assert all(
-        anna.birth_place in ("arzis", "sarata")
+        anna.birth_place in ("Arzis", "Sarata")
         for anna in _named(graph, "Anna", "Weber")
     )
 
@@ -566,7 +566,7 @@ def test_c1_split_identity_records_the_losing_place_as_a_note():
         fact_sources={"birth_place": FactSource("https://example.invalid/c1_f.txt", "row")},
     )
 
-    assert split.birth_place == "arzis", "the split identity's own place wins"
+    assert split.birth_place == "Arzis", "the split identity's own place wins"
     assert any(
         "Split identity keeps its own birth place" in note
         and "Sarata" in note
@@ -589,7 +589,7 @@ def test_c1_control_unsplit_conflict_keeps_the_first_place_with_a_note():
         person.id, birth_place="Sarata",
         fact_sources={"birth_place": FactSource("https://example.invalid/c1_d.txt", "row")},
     )
-    assert person.birth_place == "arzis"
+    assert person.birth_place == "Arzis"
     assert any(
         "conflicting birth place" in note and "Sarata" in note
         for note in person.notes
