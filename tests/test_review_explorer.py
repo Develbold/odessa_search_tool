@@ -4274,12 +4274,27 @@ def test_shell_routing_param_constants_are_pinned():
     assert 'var OF_QUERY_PARAM = "ofq"' in shell
     assert 'var OF_STATE_PARAM = "ofs"' in shell
     assert 'var OF_KIND_PARAM = "ofk"' in shell
+    assert 'var OF_DRIFTED_PARAM = "ofd"' in shell
     assert 'var DISCOVERY_ZOOM_PARAM = "z"' in shell
     assert 'var DISCOVERY_SCROLL_X_PARAM = "sx"' in shell
     assert 'var DISCOVERY_SCROLL_Y_PARAM = "sy"' in shell
     assert 'var EXPANDED_PARAM = "ex"' in shell
     # The known-tab set is the single source of truth the validation reads.
     assert 'var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"]' in shell
+
+
+def test_shell_drifted_filter_chip_is_wired():
+    """The Open-facts tab gains a boolean drifted chip next to the five
+    MECE state chips; it filters on the payload's per-row ``drifted`` flag,
+    is routed as ?ofd=1, and resets when the param is absent."""
+    shell = review_explorer._SHELL_HTML
+    assert "var openDriftedOnly = false;" in shell
+    assert "function toggleOpenDrifted()" in shell
+    assert '"drifted (" + driftedCount + ")"' in shell
+    assert "row.drifted === true" in shell
+    assert 'params.set(OF_DRIFTED_PARAM, "1")' in shell
+    assert "openDriftedOnly = state.drifted === true;" in shell
+    assert "var OF_DRIFTED_PARAM = \"ofd\";" in shell
 
 
 def test_shell_bad_tab_route_falls_back_to_people_with_note():
@@ -4313,6 +4328,7 @@ def test_shell_apply_state_resets_absent_params_to_defaults():
     # Absent filters -> empty selections and an empty name query.
     assert "openStateSelection = {};" in shell
     assert "openKindSelection = {};" in shell
+    assert "openDriftedOnly = state.drifted === true;" in shell
     assert "openNameQuery = (state.ofq || \"\").toLowerCase();" in shell
 
 
@@ -4362,7 +4378,7 @@ def test_shell_static_anchor_hrefs_are_minimal_full_state_is_serialized():
     shell = review_explorer._SHELL_HTML
     bar = _tab_bar_zone()
     # The tab links carry only ?tab=<name> -- no sub-state params leak in.
-    for param in ("ofq=", "ofs=", "ofk=", "z=", "sx=", "sy=", "ex="):
+    for param in ("ofq=", "ofs=", "ofk=", "ofd=", "z=", "sx=", "sy=", "ex="):
         assert param not in bar, f"tab-bar href must not carry {param}"
     # The person link carries only ?tab=people&person= (the id is the suffix).
     person_zone = shell[shell.index("function personLink"):shell.index("function evidenceCell")]

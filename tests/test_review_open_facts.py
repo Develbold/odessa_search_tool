@@ -1382,6 +1382,48 @@ def test_reviewed_marker_case_and_whitespace_insensitive(tmp_path: Path) -> None
     }
 
 
+def test_drifted_flag_marks_the_matched_fact_not_the_recycled_id(
+    tmp_path: Path,
+) -> None:
+    """The chip's flag marks the fact the refused verdict was about.
+
+    A drifted record is one whose ``fact_id`` now names different content.
+    Marking that occupied id would invite the reviewer to re-record the
+    wrong fact; the stored cross-cycle key identifies the real target, so
+    the target row (and only it) carries ``drifted``.
+    """
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    store.record(
+        fact_id="P1/birth_year",
+        verdict="correct",
+        comment="actually about the place",
+        person_id="P1",
+        fact_kind="person",
+        stable_key=review_verdicts.stable_fact_key(
+            "Wilhelm Gruneberg", "birth_place", "Sarata"
+        ),
+    )
+    payload = session.open_facts_payload()
+    recycled = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    target = _row_by_fact_id(payload["rows"], "P1/birth_place")
+    assert recycled is not None
+    assert target is not None
+    assert recycled["drifted"] is False
+    assert target["drifted"] is True
+    assert target["reviewed"]["verdict"] == "correct"
+    assert [n["code"] for n in payload["notes"]].count(
+        "drifted_verdict_records"
+    ) == 1
+
+
+def test_drifted_flag_is_false_without_a_drifted_record(tmp_path: Path) -> None:
+    session = _make_session(tmp_path)
+    payload = session.open_facts_payload()
+    assert payload["rows"]
+    assert all(row["drifted"] is False for row in payload["rows"])
+
+
 def test_record_without_stable_key_never_matches(tmp_path: Path) -> None:
     session = _make_session(tmp_path)
     store = _store_for(session)

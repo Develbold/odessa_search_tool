@@ -1102,11 +1102,20 @@ class ReviewSession:
 
         fact_map = self.fact_map()
         reviewed_by = self._reviewed_by_key()
+        # The facts a refused (drifted) verdict was about, identified by the
+        # record's stored cross-cycle key.  The chip filters on this flag;
+        # a key that matches no current fact (gone) has no row to mark.
+        drifted_keys = {
+            rec["stable_key"]
+            for rec in self.drifted_verdicts().values()
+            if rec.get("stable_key")
+        }
         folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
-            self, recalls, fact_map, resolved, reviewed_by
+            self, recalls, fact_map, resolved, reviewed_by, drifted_keys
         )
         open_rows = _open_verdict_rows(
-            self, fact_map, resolved, latest, folded_export_ids, reviewed_by
+            self, fact_map, resolved, latest, folded_export_ids, reviewed_by,
+            drifted_keys,
         )
         standalone_rows = _standalone_recall_rows(
             self, recalls, folded_recall_ids, reviewed_by
@@ -1129,8 +1138,9 @@ class ReviewSession:
                 "message": (
                     f"{drifted} verdict records name a fact_id that now denotes "
                     "different content (the id was recycled by a later crawl); "
-                    "they are not applied to any fact. Re-record the facts or "
-                    "migrate the sidecar."
+                    "they are not applied to any fact. Use the drifted chip to "
+                    "find the facts that can still be matched, then re-record "
+                    "them, or migrate the sidecar."
                 ),
             })
         return {"rows": rows, "notes": notes}
@@ -1181,7 +1191,7 @@ class ReviewSession:
 
         fact_map = self.fact_map()
         folded_export_ids, _, _ = _folded_recall_rows(
-            self, recalls, fact_map, resolved, {}
+            self, recalls, fact_map, resolved, {}, set()
         )
 
         kinds: dict[str, dict[str, int]] = {
@@ -1491,6 +1501,7 @@ def _open_verdict_rows(
     latest: dict[str, dict],
     folded_export_ids: set[str],
     reviewed_by: dict[str, dict],
+    drifted_keys: set[str],
 ) -> list[dict]:
     """Plain open-verdict rows: one per index fact not in resolved() and
     not represented by a folded recall row."""
@@ -1499,6 +1510,7 @@ def _open_verdict_rows(
         if fid in resolved or fid in folded_export_ids:
             continue
         entry = info["entry"]
+        key = _fact_stable_key(info)
         row = dict(entry)
         row.update({
             "kind": info["kind"],
@@ -1511,7 +1523,8 @@ def _open_verdict_rows(
             "stale": False,
             "counted": True,
             "judged": False,
-            "reviewed": _reviewed_dict(reviewed_by.get(_fact_stable_key(info))),
+            "reviewed": _reviewed_dict(reviewed_by.get(key)),
+            "drifted": key in drifted_keys,
         })
         if info["kind"] == "relationship":
             row.setdefault("person_a", info["person_id"])
@@ -1540,6 +1553,7 @@ def _folded_recall_rows(
     fact_map: dict[str, dict],
     resolved: dict[str, dict],
     reviewed_by: dict[str, dict],
+    drifted_keys: set[str],
 ) -> tuple[set[str], set[str], list[dict]]:
     """Fold live fact-kind recalls onto export facts they name.
 
@@ -1587,6 +1601,9 @@ def _folded_recall_rows(
                     )
                 )
             ),
+            # A drifted record is matched to the export fact's own identity
+            # (the fold's recall value may deliberately differ from it).
+            "drifted": _fact_stable_key(fact_map[export_fid]) in drifted_keys,
         })
         rows.append(row)
     return folded_export_ids, folded_recall_ids, rows
@@ -1643,6 +1660,7 @@ def _standalone_recall_rows(
             "stale": stale,
             "counted": True,
             "reviewed": _reviewed_dict(reviewed_by.get(key)),
+            "drifted": False,
         })
         rows.append(row)
     return rows
@@ -1677,6 +1695,7 @@ def _stale_verdict_rows(
             "counted": False,
             "judged": False,
             "reviewed": _reviewed_dict(rec),
+            "drifted": False,
         })
     return rows
 
@@ -3403,6 +3422,10 @@ var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", judged: "
 var openRowsCache = null;
 var openNameQuery = "";
 var openStateSelection = {};
+/* M048 follow-up: the drifted-only boolean filter.  It is not a sixth
+   state (a row can be both open and drifted); it is an additional AND
+   over the cached rows, keyed on the payload's ``drifted`` flag. */
+var openDriftedOnly = false;
 /* M019 S01: the open-facts pane's kind filter, added for the verdict
    summary's drill-down.  A single kind may be selected at a time (radio,
    not multi-toggle): the summary's deep links set exactly one kind.  The
@@ -3589,15 +3612,25 @@ function renderOpenFactsList() {
     chip.setAttribute("aria-pressed", openStateSelection[state] ? "true" : "false");
     chipsEl.appendChild(chip);
   });
+  var driftedCount = kindMatches.filter(function (row) {
+    return row.drifted === true;
+  }).length;
+  var driftedChip = actionButton("drifted (" + driftedCount + ")", function () {
+    toggleOpenDrifted();
+  }, "open-chip open-chip-drifted" + (openDriftedOnly ? " active" : ""));
+  driftedChip.setAttribute("aria-pressed", openDriftedOnly ? "true" : "false");
+  driftedChip.title = "facts whose current identity matches a verdict record refused as drifted";
+  chipsEl.appendChild(driftedChip);
   var anySelected = false;
   var selectedStates = {};
   OPEN_ROW_STATES.forEach(function (state) {
     if (openStateSelection[state]) { anySelected = true; selectedStates[state] = true; }
   });
   var shown = kindMatches.filter(function (row) {
-    return !anySelected || selectedStates[openRowState(row)];
+    if (anySelected && !selectedStates[openRowState(row)]) { return false; }
+    return !openDriftedOnly || row.drifted === true;
   });
-  var filterActive = openNameQuery !== "" || anyKind || anySelected;
+  var filterActive = openNameQuery !== "" || anyKind || anySelected || openDriftedOnly;
   if (filterActive) {
     shownEl.textContent = "showing " + shown.length + " of " + rows.length;
   }
@@ -3853,6 +3886,12 @@ function toggleOpenState(state) {
   routeOpenFacts();
 }
 
+function toggleOpenDrifted() {
+  openDriftedOnly = !openDriftedOnly;
+  renderOpenFactsList();
+  routeOpenFacts();
+}
+
 /* M019 S01: the kind filter is single-select (radio): clicking a kind
    makes it the one active kind; clicking the active kind clears it.  The
    summary's deep links set exactly one kind via openFactKindState, so
@@ -3892,6 +3931,7 @@ var TAB_URL_PARAM = "tab";           // active top-level tab
 var OF_QUERY_PARAM = "ofq";          // Open-facts name filter (percent-encoded text)
 var OF_STATE_PARAM = "ofs";          // Open-facts state filter, comma-separated subset
 var OF_KIND_PARAM = "ofk";           // Open-facts kind filter, comma-separated subset
+var OF_DRIFTED_PARAM = "ofd";        // Open-facts drifted-only filter ("1")
 var DISCOVERY_ZOOM_PARAM = "z";      // Discovery zoom (0.25x-3x, 2 decimals)
 var DISCOVERY_SCROLL_X_PARAM = "sx"; // Discovery horizontal scroll (2 decimals)
 var DISCOVERY_SCROLL_Y_PARAM = "sy"; // Discovery vertical scroll (2 decimals)
@@ -3913,6 +3953,7 @@ function serializeState() {
   if (states.length) { params.set(OF_STATE_PARAM, states.join(",")); }
   var kinds = OPEN_KIND_FILTERS.filter(function (k) { return openKindSelection[k]; });
   if (kinds.length) { params.set(OF_KIND_PARAM, kinds.join(",")); }
+  if (openDriftedOnly) { params.set(OF_DRIFTED_PARAM, "1"); }
   if (discoveryView.zoom !== null) {
     params.set(DISCOVERY_ZOOM_PARAM, Number(discoveryView.zoom.toFixed(2)));
     params.set(DISCOVERY_SCROLL_X_PARAM, Number(discoveryView.scrollLeft.toFixed(2)));
@@ -3939,6 +3980,8 @@ function parseState() {
   if (ofs !== null) { state.ofs = ofs.split(","); }
   var ofk = q.get(OF_KIND_PARAM);
   if (ofk !== null) { state.ofk = ofk.split(","); }
+  var ofd = q.get(OF_DRIFTED_PARAM);
+  if (ofd !== null) { state.drifted = ofd === "1"; }
   var z = q.get(DISCOVERY_ZOOM_PARAM);
   if (z !== null) {
     state.zoom = Number(z);
@@ -3986,6 +4029,7 @@ function applyState(state) {
   (state.ofk || []).forEach(function (k) {
     if (OPEN_KIND_FILTERS.indexOf(k) !== -1) { openKindSelection[k] = true; }
   });
+  openDriftedOnly = state.drifted === true;
 
   var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
   switchTab(tab);
