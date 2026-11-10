@@ -83,6 +83,7 @@ from .normalization import PersonKey, VariantTable, person_identity_key
 __all__ = [
     "KIND_IDENTITY_NOTE",
     "KIND_LIFESPAN_FLAG",
+    "KIND_MARRIAGE_KEPT_CONFLICT",
     "KIND_MARRIAGE_REFUSAL",
     "KIND_PARENT_CHILD_REJECTION",
     "KIND_RELATIVE_REJECTION",
@@ -110,6 +111,7 @@ _logger.propagate = False
 KIND_PARENT_CHILD_REJECTION = "parent_child_rejection"
 KIND_RELATIVE_REJECTION = "relative_rejection"
 KIND_MARRIAGE_REFUSAL = "marriage_refusal"
+KIND_MARRIAGE_KEPT_CONFLICT = "marriage_kept_conflict"
 KIND_VISIT_CONFLICT = "visit_conflict"
 KIND_LIFESPAN_FLAG = "lifespan_flag"
 KIND_IDENTITY_NOTE = "identity_note"
@@ -158,6 +160,15 @@ _NOT_LINKED_RE = re.compile(
 #   "Marriage to {spouse display name} not recorded: {reason}"
 _MARRIAGE_REFUSAL_RE = re.compile(
     r"^Marriage to (?P<spouse>.+?) not recorded: (?P<reason>.+)$"
+)
+
+# marriage kept with a death/marriage conflict (M047/S01, D047; attached
+# to BOTH spouses, each naming the other):
+#   "Marriage to {spouse display name} kept with death/marriage conflict: {reason}"
+# No overlap with the refusal regex above -- that one keys on
+# "not recorded:", this one on "kept with death/marriage conflict:".
+_MARRIAGE_KEPT_CONFLICT_RE = re.compile(
+    r"^Marriage to (?P<spouse>.+?) kept with death/marriage conflict: (?P<reason>.+)$"
 )
 
 # visit conflict (owner=subject; the url is parsed from the text --
@@ -242,6 +253,16 @@ def parse_warning_note(text: str, variant_table: VariantTable) -> ParsedWarning 
             endpoints=(_name_key(match.group("name"), variant_table),),
             url=match.group("url"),
             pattern=pattern,
+        )
+    match = _MARRIAGE_KEPT_CONFLICT_RE.match(text)
+    if match:
+        return ParsedWarning(
+            kind=KIND_MARRIAGE_KEPT_CONFLICT,
+            rel_type=None,
+            reason=match.group("reason"),
+            endpoints=(_name_key(match.group("spouse"), variant_table),),
+            url=None,
+            pattern=None,
         )
     match = _MARRIAGE_REFUSAL_RE.match(text)
     if match:
@@ -381,6 +402,11 @@ class GraphReplay:
       relatives-loop rejections; unordered key pairs for refused
       marriages; owner keys for lifespan flags; (owner key, url) for
       visit conflicts.
+    - ``marriage_conflicts``: unordered key pairs carrying a
+      "kept with death/marriage conflict" note (M047/S01). The
+      marriage IS recorded -- the note marks a provenance conflict the
+      reviewer resolves, so a lift claim must first see the conflict
+      gone from the replayed graph.
     - ``corpus_readability``: every stored url that is truncated or
       whose store file is unreadable. Empty means the whole store is
       readable and whole; non-empty is the honesty gate's signal that
@@ -398,6 +424,7 @@ class GraphReplay:
     sheet_rejections: frozenset
     relative_rejections: frozenset
     marriage_refusals: frozenset
+    marriage_conflicts: frozenset
     lifespan_flags: frozenset
     visit_conflicts: frozenset
     corpus_readability: frozenset
@@ -486,6 +513,11 @@ def replay_graph(export) -> GraphReplay:
         for j in judgments
         if j.kind == KIND_MARRIAGE_REFUSAL and j.endpoints
     )
+    marriage_conflicts = frozenset(
+        frozenset((j.owner, *j.endpoints))
+        for j in judgments
+        if j.kind == KIND_MARRIAGE_KEPT_CONFLICT and j.endpoints
+    )
     lifespan_flags = frozenset(j.owner for j in judgments if j.kind == KIND_LIFESPAN_FLAG)
     visit_conflicts = frozenset(
         (j.owner, j.url) for j in judgments if j.kind == KIND_VISIT_CONFLICT
@@ -516,6 +548,7 @@ def replay_graph(export) -> GraphReplay:
         sheet_rejections=sheet_rejections,
         relative_rejections=relative_rejections,
         marriage_refusals=marriage_refusals,
+        marriage_conflicts=marriage_conflicts,
         lifespan_flags=lifespan_flags,
         visit_conflicts=visit_conflicts,
         corpus_readability=corpus_readability,

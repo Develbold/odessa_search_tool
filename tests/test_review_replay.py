@@ -18,8 +18,8 @@ designed so one CLI run produces every INV-03 judgment kind:
 - a same-named second sheet (born 1870) -> an identity split
   ("Identity kept distinct") plus a visit-conflict note on the default
   node;
-- a bare death-year repeat -> a "Possible distinct person merged"
-  merge-conflict note.
+- a bare death-year repeat -> a "Sources disagree on death year" note
+  (M047/S03: a death-only discrepancy never reads as a merged identity).
 
 The export is then replayed with ``review_replay.replay_graph`` and
 asserted: every judgment kind reproduces (both sides parsed with the
@@ -100,13 +100,14 @@ _PROSE_TEXT = "Heinrich Gruneberg married Lydia Steinmark in 1926.\n"
 # A bare death-year repeat for Heinrich (no birth stated):
 # resolve_identity_suffix has no birth data to split on, so the value
 # merges into his default node and the conflicting death year (1900
-# from _URL_B vs 1942 here) leaves the merge-conflict note. Deliberately
-# on Heinrich and not on the root subject: a conflicting death year on
-# Wilhelm's node would also refuse the main sheet's marriage and
-# reject its parent-child edge whenever this document is processed
-# first -- a cross-order coupling that differs between the crawl's hit
-# order and the replay's sorted cross-product, which would make the
-# corpus's judgment identities order-dependent.
+# from _URL_B vs 1942 here) leaves the death-data disagreement note
+# (M047/S03) -- never a "Possible distinct person merged" note.
+# Deliberately on Heinrich and not on the root subject: a conflicting
+# death year on Wilhelm's node would also refuse the main sheet's
+# marriage and reject its parent-child edge whenever this document is
+# processed first -- a cross-order coupling that differs between the
+# crawl's hit order and the replay's sorted cross-product, which would
+# make the corpus's judgment identities order-dependent.
 _MERGE_TEXT = (
     "husband:   Gruneberg       Heinrich         d. 1942\n"
 )
@@ -118,6 +119,28 @@ _WILHELM2_TEXT = (
     "husband:   Gruneberg       Wilhelm          1870 Waldheim\n"
     "children:                  Magdalene         1899 Waldheim\n"
 )
+
+
+# The M047/S01 kept-with-conflict corpus: two documents whose marriage
+# and death statements come from DIFFERENT files. Doc A records the
+# wife's death (1890); doc B records the couple's marriage (1900). The
+# death year is therefore external to the marriage document, so the
+# crawl keeps the marriage and leaves a "kept with death/marriage
+# conflict" note on both spouses (D047). URLs sort A before B, which is
+# also the replay cross-product's processing order.
+_CONFLICT_DEATH_URL = "https://example.invalid/replay_conflict_a_death.txt"
+_CONFLICT_MARRIAGE_URL = "https://example.invalid/replay_conflict_b_marriage.txt"
+_CONFLICT_DEATH_TEXT = (
+    "husband:   Tannenfeld      Gottlieb          2 Feb 1862 Wittenberg\n"
+    "wife:      Dornbrunn       Anna Maria        5 Apr 1870 Wittenberg   d. 1890 in Wittenberg\n"
+    "children:                  Emil              1 Jan 1892 Wittenberg\n"
+)
+_CONFLICT_MARRIAGE_TEXT = (
+    "husband:   Tannenfeld      Gottlieb          2 Feb 1862 Wittenberg   m. 12 Jun 1900 in Wittenberg\n"
+    "wife:      Dornbrunn       Anna Maria        5 Apr 1870 Wittenberg\n"
+    "children:                  Emil              1 Jan 1892 Wittenberg\n"
+)
+_CONFLICT_INDEX_NAME = "Tannenfeld_Gottlieb_review.json"
 
 
 def _reg_row(last_first: str, date: str, place: str, father: str, mother: str,
@@ -207,6 +230,51 @@ def exported(monkeypatch, tmp_path: Path) -> types.SimpleNamespace:
     ]) == 0
     _detach_odessa_handlers()
     index_path = tmp_path / _INDEX_NAME
+    assert index_path.is_file(), "the CLI run must produce the review index"
+    return types.SimpleNamespace(
+        index_path=index_path,
+        index=json.loads(index_path.read_text(encoding="utf-8")),
+        export_root=tmp_path,
+    )
+
+
+def _stub_conflict_transport(monkeypatch) -> None:
+    """Transport stub for the two-document kept-conflict corpus."""
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, g, s, logger, village_filter, max_hits, state=None):
+        if (g, s) == ("Gottlieb", "Tannenfeld"):
+            return [
+                SearchHit(document_url=_CONFLICT_DEATH_URL, snippet=_CONFLICT_DEATH_TEXT),
+                SearchHit(document_url=_CONFLICT_MARRIAGE_URL, snippet=_CONFLICT_MARRIAGE_TEXT),
+            ]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {
+            _CONFLICT_DEATH_URL: _CONFLICT_DEATH_TEXT,
+            _CONFLICT_MARRIAGE_URL: _CONFLICT_MARRIAGE_TEXT,
+        }.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+
+@pytest.fixture()
+def conflict_exported(monkeypatch, tmp_path: Path) -> types.SimpleNamespace:
+    """A real review export whose corpus produces a kept-with-conflict
+    marriage note on both spouses (the M047/S01 shape)."""
+    _stub_conflict_transport(monkeypatch)
+    assert cli.main([
+        "--given", "Gottlieb", "--surname", "Tannenfeld",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path), "--yes",
+    ]) == 0
+    _detach_odessa_handlers()
+    index_path = tmp_path / _CONFLICT_INDEX_NAME
     assert index_path.is_file(), "the CLI run must produce the review index"
     return types.SimpleNamespace(
         index_path=index_path,
@@ -388,11 +456,13 @@ def test_identity_notes_are_recognized_but_not_replayed(exported):
     }
     for judgment in identity_notes:
         assert judgment.endpoints == () and judgment.url is None and judgment.pattern is None
-    # Both identity-note producers this corpus provokes are represented.
+    # Both identity-note producers this corpus provokes are represented
+    # (the second is the M047/S03 death-only disagreement note -- a death
+    # conflict never produces "Possible distinct person merged" any more).
     prefixes_seen = {
         "Identity kept distinct": any(j.note.startswith("Identity kept distinct") for j in identity_notes),
-        "Possible distinct person merged:": any(
-            j.note.startswith("Possible distinct person merged:") for j in identity_notes),
+        "Sources disagree on death year": any(
+            j.note.startswith("Sources disagree on death year") for j in identity_notes),
     }
     assert all(prefixes_seen.values()), prefixes_seen
 
@@ -416,7 +486,8 @@ def test_replay_is_deterministic_across_calls(exported):
     for field_name in (
         "parent_child_pairs", "edge_records", "edge_types_by_pair",
         "recorded_marriages", "sheet_rejections", "relative_rejections",
-        "marriage_refusals", "lifespan_flags", "visit_conflicts",
+        "marriage_refusals", "marriage_conflicts", "lifespan_flags",
+        "visit_conflicts",
         "corpus_readability",
     ):
         assert getattr(first, field_name) == getattr(second, field_name), field_name
@@ -905,3 +976,128 @@ def test_the_guard_reason_phrase_is_distinct_from_the_families_same_sex_note():
     assert parsed.reason.startswith("both spouses carry the same recorded sex")
     # graph.families()' note leads with a different phrase entirely.
     assert not parsed.reason.startswith("Both recorded parents have the same recorded sex")
+
+
+# ----------------------------------------------------------------------
+# M047/S01: the kept-with-conflict marriage note (D047)
+# ----------------------------------------------------------------------
+
+
+def test_kept_conflict_note_parses_to_its_own_kind():
+    """The provenance-aware keep's note (crawl.py) parses as its own
+    judgment kind, never as a marriage refusal: the refusal regex keys on
+    "not recorded", this one on "kept with death/marriage conflict"."""
+    parsed = rr.parse_warning_note(
+        "Marriage to Anna Maria Dornbrunn kept with death/marriage conflict: "
+        "marriage year 1900 is after Anna Maria Dornbrunn's death year 1890",
+        _table(),
+    )
+    assert parsed is not None
+    assert parsed.kind == rr.KIND_MARRIAGE_KEPT_CONFLICT
+    assert parsed.rel_type is None
+    assert parsed.endpoints == (
+        person_identity_key("Anna Maria", "Dornbrunn", _table()),
+    )
+    assert parsed.url is None and parsed.pattern is None
+    assert "marriage year 1900" in parsed.reason
+    assert "death year 1890" in parsed.reason
+    # The refusal format is a distinct judgment: same shape, other verb.
+    refused = rr.parse_warning_note(
+        "Marriage to Anna Maria Dornbrunn not recorded: some reason", _table(),
+    )
+    assert refused.kind == rr.KIND_MARRIAGE_REFUSAL
+
+
+def test_replay_indexes_the_kept_conflict_note(conflict_exported):
+    """The replayed corpus reproduces the kept-with-conflict note, so the
+    per-kind index carries the unordered spouse pair; the marriage is
+    recorded and the note is NOT a refusal."""
+    export = _load(conflict_exported)
+    replay = rr.replay_graph(export)
+
+    gottlieb = _key(export, "Gottlieb", "Tannenfeld")
+    anna = _key(export, "Anna Maria", "Dornbrunn")
+    pair = frozenset((gottlieb, anna))
+
+    conflict_judgments = [
+        j for j in replay.rejections if j.kind == rr.KIND_MARRIAGE_KEPT_CONFLICT
+    ]
+    assert conflict_judgments, "the replay must reproduce the kept-conflict note"
+    assert {j.owner for j in conflict_judgments} == {gottlieb, anna}
+    assert pair in replay.marriage_conflicts
+    assert pair not in replay.marriage_refusals
+    assert _sorted_marriage_pair(gottlieb, anna) in replay.recorded_marriages
+
+
+def _kept_conflict_fact(export):
+    entries = [
+        entry for entry in export.facts_by_id.values()
+        if entry.kind == "warning"
+        and "kept with death/marriage conflict" in (entry.entry.get("text") or "")
+    ]
+    assert entries, "the export must carry the kept-conflict warning"
+    return next(
+        entry for entry in entries
+        if entry.owner.get("primary_given") == "Gottlieb"
+    )
+
+
+def test_kept_conflict_classifies_as_still_rejected_on_the_baseline(conflict_exported):
+    """The conflict still arises on the replayed corpus: the reviewer's
+    note is not a passive NOTE -- it is answered as still_rejected."""
+    export = _load(conflict_exported)
+    replay = rr.replay_graph(export)
+    fact = _kept_conflict_fact(export)
+
+    case = rh._classify_warning(
+        export, replay, fact, {"verdict": "incorrect", "comment": ""}, {},
+    )
+    assert case.status == rh.STATUS_STILL_REJECTED
+    assert case.reason is None
+
+
+def test_kept_conflict_lifts_when_the_rule_change_records_it_cleanly(
+    conflict_exported, monkeypatch,
+):
+    """A sanity rule change that no longer raises the chronology violation
+    makes the replay record the marriage with no conflict note, so the
+    reviewer's incorrect verdict moves to rejection_lifted."""
+    from odessa_tool import sanity as _sanity
+
+    export = _load(conflict_exported)
+    fact = _kept_conflict_fact(export)
+
+    monkeypatch.setattr(_sanity, "check_marriage", lambda *args, **kwargs: None)
+    replay = rr.replay_graph(export)
+    gottlieb = _key(export, "Gottlieb", "Tannenfeld")
+    anna = _key(export, "Anna Maria", "Dornbrunn")
+    assert frozenset((gottlieb, anna)) not in replay.marriage_conflicts
+
+    case = rh._classify_warning(
+        export, replay, fact, {"verdict": "incorrect", "comment": ""}, {},
+    )
+    assert case.status == rh.STATUS_REJECTION_LIFTED
+
+
+def test_kept_conflict_classifies_not_derived_when_the_marriage_is_dropped(
+    conflict_exported, monkeypatch,
+):
+    """When the conflict disappears because the marriage is no longer
+    recorded at all (the provenance gate rejects it), the note is not a
+    lift: no matching judgment and no withheld structure is not-derived."""
+    export = _load(conflict_exported)
+    fact = _kept_conflict_fact(export)
+
+    monkeypatch.setattr(
+        crawl, "_external_death_conflict_spouse", lambda *args, **kwargs: None,
+    )
+    replay = rr.replay_graph(export)
+    gottlieb = _key(export, "Gottlieb", "Tannenfeld")
+    anna = _key(export, "Anna Maria", "Dornbrunn")
+    assert frozenset((gottlieb, anna)) not in replay.marriage_conflicts
+    assert _sorted_marriage_pair(gottlieb, anna) not in replay.recorded_marriages
+
+    case = rh._classify_warning(
+        export, replay, fact, {"verdict": "incorrect", "comment": ""}, {},
+    )
+    assert case.status == rh.STATUS_NOT_DERIVED

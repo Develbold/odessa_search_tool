@@ -90,6 +90,16 @@ def parse_date(raw: str | None) -> PartialDate | None:
 @dataclass
 class SanityViolation:
     reason: str
+    # Optional machine-readable tag for callers that need to tell two
+    # violations of the same check apart (M047/S01). ``None`` -- the
+    # default -- keeps every existing positional ``SanityViolation("reason")``
+    # construction working and means "no distinguished kind"; only
+    # ``check_marriage`` tags its two returns.
+    kind: str | None = None
+
+
+MARRIAGE_TOO_YOUNG = "marriage_too_young"
+MARRIAGE_AFTER_DEATH = "marriage_after_death"
 
 
 def check_lifespan(person: Person) -> SanityViolation | None:
@@ -270,11 +280,13 @@ def check_marriage(spouse_a: Person, spouse_b: Person, marriage_year: str | None
         if birth and marriage.year - birth.year < MIN_MARRIAGE_AGE_YEARS:
             return SanityViolation(
                 f"{spouse.display_name()} would have been {marriage.year - birth.year} years old at "
-                f"marriage (min plausible: {MIN_MARRIAGE_AGE_YEARS})"
+                f"marriage (min plausible: {MIN_MARRIAGE_AGE_YEARS})",
+                kind=MARRIAGE_TOO_YOUNG,
             )
         death = parse_date(spouse.death_year)
         if death and marriage.year > death.year:
             return SanityViolation(
-                f"marriage year {marriage.year} is after {spouse.display_name()}'s death year {death.year}"
+                f"marriage year {marriage.year} is after {spouse.display_name()}'s death year {death.year}",
+                kind=MARRIAGE_AFTER_DEATH,
             )
     return None

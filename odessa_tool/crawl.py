@@ -92,6 +92,43 @@ def _recorded_marriage_context(
     return marriage_year, tuple(other_years)
 
 
+def _external_death_conflict_spouse(
+    person_a: Person, person_b: Person, marriage: MarriageFact,
+) -> Person | None:
+    """The spouse whose recorded death year contradicts this marriage while
+    itself coming from a DIFFERENT document (M047/S01, D047).
+
+    ``sanity.check_marriage`` fires on the first spouse whose recorded death
+    precedes the marriage year, walking ``(spouse_a, spouse_b)`` in that
+    order; re-walking the same pair the same way identifies the spouse that
+    actually raised the ``marriage_after_death`` violation, so the provenance
+    consulted is that spouse's, not the other one's.
+
+    The death year is external only when BOTH the death year's provenance and
+    the marriage fact name a document, and those documents differ. Everything
+    else -- no provenance at all, an empty URL on either side, or the same
+    document -- returns None and keeps the pre-M047 rejection, because a
+    death stated by the very sheet that states the marriage is the sheet's own
+    contradiction, not another document's stronger datapoint."""
+    marriage_date = sanity.parse_date(marriage.marriage_year)
+    if marriage_date is None:
+        return None
+    marriage_url = marriage.document_url
+    if not marriage_url:
+        return None
+    for spouse in (person_a, person_b):
+        death = sanity.parse_date(spouse.death_year)
+        if death is None or marriage_date.year <= death.year:
+            continue
+        source = spouse.fact_provenance.get("death_year")
+        if source is None or not source.document_url:
+            return None
+        if source.document_url == marriage_url:
+            return None
+        return spouse
+    return None
+
+
 def _rekey_marriage_pair(
     marriage_by_pair: dict[frozenset[str], MarriageFact],
     old_key: frozenset[str],
@@ -1133,14 +1170,43 @@ def process_search_hit(
 
         violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
         if violation is not None:
-            logger.warning(
-                "[depth %d] Not recording marriage %s x %s: %s",
-                depth, person_a.display_name(), person_b.display_name(), violation.reason,
+            # M047/S01 (D047): a marriage rejected because it falls after a
+            # spouse's recorded death is only a sheet-level contradiction
+            # when that death year came from THIS document. When the death
+            # was read from another document, the marriage year on this
+            # sheet is the stronger datapoint -- keep the marriage (a real
+            # wife is not dropped for a bare external death remark) and make
+            # the conflict reviewable on both spouses. Every other violation
+            # -- too young, same-document death, or a death with no usable
+            # provenance -- keeps the pre-M047 skip below, wording unchanged.
+            conflict_spouse = (
+                _external_death_conflict_spouse(person_a, person_b, mf)
+                if violation.kind == sanity.MARRIAGE_AFTER_DEATH
+                else None
             )
-            note = f"Marriage to {{}} not recorded: {violation.reason}"
-            graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
-            graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
-            continue
+            if conflict_spouse is not None:
+                logger.warning(
+                    "[depth %d] Keeping marriage %s x %s with a conflict note: %s "
+                    "(that death year came from %s, the marriage from %s).",
+                    depth, person_a.display_name(), person_b.display_name(), violation.reason,
+                    conflict_spouse.fact_provenance["death_year"].document_url, mf.document_url,
+                )
+                kept_note = f"Marriage to {{}} kept with death/marriage conflict: {violation.reason}"
+                graph.merge_person_attrs(
+                    person_a.id, notes=[kept_note.format(person_b.display_name())],
+                )
+                graph.merge_person_attrs(
+                    person_b.id, notes=[kept_note.format(person_a.display_name())],
+                )
+            else:
+                logger.warning(
+                    "[depth %d] Not recording marriage %s x %s: %s",
+                    depth, person_a.display_name(), person_b.display_name(), violation.reason,
+                )
+                note = f"Marriage to {{}} not recorded: {violation.reason}"
+                graph.merge_person_attrs(person_a.id, notes=[note.format(person_b.display_name())])
+                graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
+                continue
         graph.record_marriage(
             person_a.id, person_b.id, mf.marriage_year, mf.marriage_place,
             # Provenance (R016/R031): the marriage year/place cite

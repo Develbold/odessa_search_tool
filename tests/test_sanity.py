@@ -1,5 +1,7 @@
 from odessa_tool.models import Person
 from odessa_tool.sanity import (
+    MARRIAGE_AFTER_DEATH,
+    MARRIAGE_TOO_YOUNG,
     MAX_FATHER_CHILD_GAP_YEARS,
     MAX_MOTHER_CHILD_GAP_YEARS,
     check_lifespan,
@@ -169,6 +171,7 @@ def test_check_marriage_flags_too_young():
     violation = check_marriage(spouse_a, spouse_b, "1905")  # spouse_a would be 5
     assert violation is not None
     assert "5" in violation.reason
+    assert violation.kind == MARRIAGE_TOO_YOUNG
 
 
 def test_check_marriage_flags_after_death():
@@ -177,6 +180,18 @@ def test_check_marriage_flags_after_death():
     violation = check_marriage(spouse_a, spouse_b, "1910")
     assert violation is not None
     assert "death" in violation.reason
+    assert violation.kind == MARRIAGE_AFTER_DEATH
+
+
+def test_check_marriage_kinds_are_distinct():
+    # The provenance-aware keep (M047/S01) keys on the after-death kind
+    # alone: a too-young rejection must never be mistaken for it.
+    too_young = check_marriage(_person(birth_year="1900"), _person(birth_year="1880"), "1905")
+    after_death = check_marriage(
+        _person(birth_year="1880", death_year="1900"), _person(birth_year="1880"), "1910",
+    )
+    assert too_young is not None and after_death is not None
+    assert too_young.kind != after_death.kind
 
 
 def test_check_marriage_accepts_plausible_marriage():
@@ -189,6 +204,16 @@ def test_check_marriage_skips_when_year_unparseable():
     spouse_a = _person(birth_year="1900")
     spouse_b = _person(birth_year="1880")
     assert check_marriage(spouse_a, spouse_b, None) is None
+
+
+def test_untagged_checks_leave_kind_none():
+    # Only check_marriage tags its returns; every other check stays
+    # kind=None so existing callers and note text are unchanged.
+    assert check_lifespan(_person(birth_year="1900", death_year="1890")).kind is None
+    assert check_parent_child(
+        _person(birth_year="1900"), _person(birth_year="1905"),
+    ).kind is None
+    assert check_spouse_sex(_person(sex="M"), _person(sex="M")).kind is None
 
 
 # ----------------------------------------------------------------------

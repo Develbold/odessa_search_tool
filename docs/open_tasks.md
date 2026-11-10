@@ -3769,6 +3769,41 @@ open deliberately: decide whether death-before-birth should override
 place-agreement (aligning `resolve_identity_suffix` with the extraction
 merge), or keep the asymmetry and record it as intended.
 
+### M047/S03 record — a death-only discrepancy no longer splits an otherwise-identical identity
+
+A person's identity is now **death-only-provenance-aware**: when two
+documents already agree on name + birth date + birth place and differ
+only on a death datapoint (a death year beyond the conflicting-year gap
+threshold, or a `normalize_place`-unequal death place), the two facts stay
+on **one** node. The death conflict is recorded as a reviewable
+"Sources disagree on death year: …" / "Sources disagree on death place:
+…" note (both values, "Verify against the source documents") instead of
+the old "Possible distinct person merged: conflicting death year … --
+likely two different same-named people" note, which misread one person
+with a death-datapoint source error as two people. No death field (or
+death-derived suffix) can mint a split when the birth data agrees; a name
+or birth conflict still splits exactly as before, and the M032
+death-before-birth split is untouched (the residual above stays open).
+
+Offline disposition census over a deterministic synthetic corpus
+(`scripts/measure_death_only_identity_split.py`, the S01 measure-script
+pattern; no names, no network, no cache): **8 cases -> 5
+`merged_one_node_with_note`** (3 death year, 2 death place) and **3
+`split`** (2 birth year, 1 birth place), every observed disposition
+matching its designed category. Graph-level matrix and the end-to-end
+family-sheet shape are pinned by `tests/test_identity_death_only_split.py`
+and `tests/test_crawl_gottlieb_shape.py`.
+
+Expected observable effect on the existing identity-defect census: a
+**drop in `scripts/report_identity_defects.py`'s `name_birth_collisions`**
+count, because the hollow-duplicate shape (the same-named duplicate that
+existed only on a conflicting death year) is gone; the M032
+death-before-birth split is unchanged, so counts fed by genuine
+birth conflict do not move. The real-corpus re-measure against a fresh
+operator export is an **owed operator step** (the M032/M042 pattern): the
+baseline table in section 41 is the value to compare against, and no
+number here is a real-corpus measurement.
+
 ## 39. Register parent→child edge derivation (R083 follow-up): the child named only in a parent's register row is now minted and enqueued (M036/S01+S02)
 
 Section 36 closed two of R083's three missing-relationship directions:

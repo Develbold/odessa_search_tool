@@ -42,7 +42,12 @@ from functools import lru_cache
 from typing import Literal
 
 from .models import DeathContext, RelationCandidate, RelationType
-from .normalization import normalize_name, normalize_place
+from .normalization import (
+    _default_variant_table,
+    normalize_name,
+    normalize_place,
+    person_identity_key,
+)
 from .parsing import split_paragraphs
 from .war_death import parse_war_death
 
@@ -261,6 +266,56 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
     return facts
 
 
+def _split_couple_summary_death(
+    remarks: str,
+) -> tuple[str | None, str | None, str | None] | None:
+    """Detect a *couple-summary* death remark: ``m. <spouse name>, d. <date>``.
+
+    A family-group-sheet child row sometimes summarizes the child's
+    marriage and the *spouse's* death in one remarks cell, e.g.
+    ``m. Johann Morgenbach, d. Dec 1929``: the child married Johann
+    Morgenbach and Johann Morgenbach is the person who died in Dec 1929.
+    Read literally, the trailing ``d.`` clause looks like the child's own
+    death (M047/S02 root cause), so this helper carves the couple-summary
+    shape out before any field lands on the child's row.
+
+    Returns ``(spouse_name, death_year, death_place)`` only when a
+    non-date ``m.`` clause is *immediately* followed by a dated ``d.``
+    clause; otherwise ``None``. The date/name distinction is the same one
+    ``_parse_remarks`` makes: the ``m.`` tail is a spouse name only when
+    it does not look like a date (a ``m. 1 May 1925`` marriage-date
+    remark must never be read as a spouse name, and a bare ``d. <date>``
+    with no preceding ``m. <name>`` is the child's own death, untouched).
+    """
+    looks_like_date = re.compile(rf"^(?:\d|{_MONTH_RE}\b)", re.IGNORECASE)
+    parts = [part.strip() for part in re.split(r",\s*", remarks)]
+    for index, part in enumerate(parts):
+        marriage = re.match(r"(?i)^m\.\s*(.+)$", part)
+        if not marriage:
+            continue
+        spouse_name = marriage.group(1).strip()
+        if not spouse_name or looks_like_date.match(spouse_name):
+            continue
+        if index + 1 >= len(parts):
+            continue
+        death = re.match(r"(?i)^d\.\s*(.+)$", parts[index + 1])
+        if not death:
+            continue
+        death_tail = death.group(1).strip()
+        if not looks_like_date.match(death_tail):
+            continue
+        parsed = _DATE_WITH_PLACE_RE.match(death_tail)
+        if not parsed:
+            continue
+        place = parsed.group("place")
+        return (
+            spouse_name,
+            parsed.group("date").strip(),
+            place.strip() if place else None,
+        )
+    return None
+
+
 @dataclass(frozen=True)
 class _PersonRow:
     """One parsed row of a family-group sheet.
@@ -299,6 +354,15 @@ class _PersonRow:
     # parsed from; every labeled row and children-continuation line is
     # one source line in this format.
     raw: str | None = None
+    # A couple-summary remark on a CHILD row (M047/S02): the row says
+    # "m. <spouse name>, d. <date>", i.e. the child married this person
+    # and *that person* died on the stated date. The death is carried
+    # here instead of on the child's own death fields (which
+    # ``_row_from_fields`` leaves empty); emission resolves the name
+    # against the sheet's spouse rows before attributing it (T02).
+    spouse_remark_name: str | None = None
+    spouse_death_year: str | None = None
+    spouse_death_place: str | None = None
 
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
@@ -385,14 +449,30 @@ def _row_from_fields(
     marriage_place: str | None = None
     death_context: DeathContext | None = None
     death_context_remark: str | None = None
+    spouse_remark_name: str | None = None
+    spouse_death_year: str | None = None
+    spouse_death_place: str | None = None
     if remarks:
-        facts = _parse_remarks(", ".join(remarks))
+        joined_remarks = ", ".join(remarks)
+        facts = _parse_remarks(joined_remarks)
         death_year = facts.get("death_year")  # type: ignore[assignment]
         death_place = facts.get("death_place")  # type: ignore[assignment]
         marriage_year = facts.get("marriage_year")  # type: ignore[assignment]
         marriage_place = facts.get("marriage_place")  # type: ignore[assignment]
         death_context = facts.get("death_context")  # type: ignore[assignment]
         death_context_remark = facts.get("death_context_remark")  # type: ignore[assignment]
+        # A children row (no surname column) that summarizes the child's
+        # marriage and the spouse's death: "m. <name>, d. <date>" states
+        # the SPOUSE's death, so it must not land on the child's own death
+        # fields. The couple-summary death is carried on the row instead
+        # for the emission step to attribute to the resolved spouse
+        # (M047/S02). Husband/wife rows keep today's parsing untouched.
+        if not has_surname_column:
+            couple_death = _split_couple_summary_death(joined_remarks)
+            if couple_death is not None:
+                spouse_remark_name, spouse_death_year, spouse_death_place = couple_death
+                death_year = None
+                death_place = None
     return _PersonRow(
         given=given, surname=surname,
         birth_year=birth_year, birth_place=birth_place,
@@ -401,6 +481,9 @@ def _row_from_fields(
         marriage_year=marriage_year, marriage_place=marriage_place,
         death_context=death_context, death_context_remark=death_context_remark,
         raw=raw,
+        spouse_remark_name=spouse_remark_name,
+        spouse_death_year=spouse_death_year,
+        spouse_death_place=spouse_death_place,
     )
 
 
@@ -1109,6 +1192,78 @@ class SiblingFact:
     sibling_b_context_birth_place: str | None = None
 
 
+def _resolve_spouse_death_overrides(
+    sheet: _FamilySheet,
+) -> dict[_PersonRow, tuple[str | None, str | None, _PersonRow]]:
+    """Resolve child-row couple-summary remarks to the spouse rows they name.
+
+    M047/S02: a child row's ``m. <spouse name>, d. <date>`` remark names the
+    *spouse's* death (T01 carries it on the row as
+    ``spouse_remark_name``/``spouse_death_year``/``spouse_death_place``).
+    This resolves that name -- variant-aware and deterministic (INV-02: the
+    curated variant table, never edit distance) -- against the sheet's own
+    husband/wife rows, so the emission step can attribute the death to the
+    right Person instead of leaving it unattributed or putting it back on
+    the child.
+
+    Returns a map ``spouse_row -> (death_year, death_place, child_row)``.
+    Only an *unambiguous* resolution is recorded: exactly one husband/wife
+    row on this sheet must share the remark name's identity key. Zero
+    matches (a spouse named nowhere on the sheet) or two-plus (two rows
+    that cannot be told apart on name alone) withhold the death entirely
+    (INV-03: the check rejects the edge/value, never the person). Two child
+    rows naming the same spouse with *conflicting* deaths are equally
+    ambiguous and withhold it.
+
+    ``sheet.husbands`` already contains every ordinal-2+ husband (the
+    ``extra_husbands`` entries are appended to it during the parse); the
+    couple lists are merged in anyway, identity-deduped, so the candidate
+    set can never depend on which list a future parser variant fills.
+    """
+    candidate_rows: list[_PersonRow] = []
+    seen_row_ids: set[int] = set()
+    for row in (
+        *sheet.husbands,
+        *(h for couple in sheet.couples for h in couple.extra_husbands),
+        *sheet.wives,
+    ):
+        if id(row) in seen_row_ids:
+            continue
+        seen_row_ids.add(id(row))
+        # A row usable as a name-matching target needs both a usable given
+        # name and surname (full_name() applies the placeholder rules).
+        if row.full_name() is None:
+            continue
+        candidate_rows.append(row)
+
+    variant_table = _default_variant_table()
+    overrides: dict[_PersonRow, tuple[str | None, str | None, _PersonRow]] = {}
+    for child in sheet.children:
+        if not child.spouse_remark_name:
+            continue
+        given, surname = split_full_name(child.spouse_remark_name)
+        if not given or not surname:
+            continue
+        remark_key = person_identity_key(given, surname, variant_table)
+        matches = [
+            row
+            for row in candidate_rows
+            if person_identity_key(row.given or "", row.surname or "", variant_table) == remark_key
+        ]
+        if len(matches) != 1:
+            continue
+        target = matches[0]
+        death = (child.spouse_death_year, child.spouse_death_place, child)
+        existing = overrides.get(target)
+        if existing is None:
+            overrides[target] = death
+        elif existing[:2] != death[:2]:
+            # Two child rows name the same spouse with different deaths --
+            # no deterministic winner, so withhold (INV-03).
+            del overrides[target]
+    return overrides
+
+
 def _family_sheet_candidates(
     document_text: str, subject_given: str, subject_surname: str, document_url: str
 ) -> FamilySheetResult:
@@ -1170,6 +1325,17 @@ def _family_sheet_candidates(
                     return row.birth_year
             return None
 
+        # M047/S02: a child row's ``m. <spouse>, d. <date>`` remark names
+        # the SPOUSE's death, not the child's. This map resolves such a
+        # remark to the one husband/wife row it names and is populated
+        # below (once the subject's couple rows are selected). ``fact``
+        # reads it, and ``fact`` is the single emission point for every
+        # row in all four branches, so the override cannot drift between
+        # them. Keyed on the frozen row object itself.
+        spouse_death_overrides: dict[
+            _PersonRow, tuple[str | None, str | None, _PersonRow]
+        ] = {}
+
         def fact(
             row: _PersonRow, fallback_surname: str | None = None, identity_suffix: str | None = None,
             is_subject: bool = False,
@@ -1189,6 +1355,22 @@ def _family_sheet_candidates(
             # substring citation like every other field's evidence.
             if row.death_context is not None:
                 row_evidence["death_context"] = row.death_context_remark or row.raw or ""
+            # M047/S02: a spouse row named by a child row's couple-summary
+            # remark takes that death when it states none of its own; a
+            # row that states its own death keeps it (per field). The
+            # citation is the CHILD's row -- the line that actually states
+            # the death -- not the spouse row that merely receives it.
+            death_year = row.death_year
+            death_place = row.death_place
+            spouse_death = spouse_death_overrides.get(row)
+            if spouse_death is not None:
+                override_year, override_place, override_row = spouse_death
+                if death_year is None and override_year is not None:
+                    death_year = override_year
+                    row_evidence["death_year"] = override_row.raw or ""
+                if death_place is None and override_place is not None:
+                    death_place = override_place
+                    row_evidence["death_place"] = override_row.raw or ""
             # D074 record-context: fed only when this row states no birth
             # data of its own (own data always wins), keyed from the row's
             # own name cells -- its surname cell, or the family surname for
@@ -1203,7 +1385,7 @@ def _family_sheet_candidates(
                     )
                 result.person_facts.append(
                     PersonFact(
-                        name, row.birth_year, row.birth_place, row.death_year, row.death_place, row.sex,
+                        name, row.birth_year, row.birth_place, death_year, death_place, row.sex,
                         identity_suffix, is_subject,
                         document_url=document_url, evidence=row_evidence,
                         context_birth_year=context_birth_year, context_birth_place=context_birth_place,
@@ -1222,8 +1404,8 @@ def _family_sheet_candidates(
                         raw_name=raw,
                         birth_year=row.birth_year,
                         birth_place=row.birth_place,
-                        death_year=row.death_year,
-                        death_place=row.death_place,
+                        death_year=death_year,
+                        death_place=death_place,
                         sex=row.sex,
                         identity_suffix=identity_suffix,
                         is_subject=is_subject,
@@ -1342,6 +1524,13 @@ def _family_sheet_candidates(
             _sc_wf: _PersonRow | None = subject_couple.wife_father if subject_couple else sheet.wife_father
             _sc_wm: _PersonRow | None = subject_couple.wife_mother if subject_couple else sheet.wife_mother
             _sc_wife: _PersonRow | None = _sc_wives[0] if _sc_wives else None
+
+            # M047/S02: resolve every child row's couple-summary death
+            # remark on this sheet against its husband/wife rows before
+            # any emission below -- exactly one match attributes the death
+            # to that row, zero or two-plus withholds it (INV-03: never
+            # fabricate a target off an ambiguous name).
+            spouse_death_overrides.update(_resolve_spouse_death_overrides(sheet))
 
             # R008, INV-03: detect ambiguous remarriage sides.
             # _multi_w: couple has multiple wives (husband remarried).

@@ -215,6 +215,15 @@ _DATE_FIELDS = frozenset({"birth_year", "death_year"})
 # two house styles ("Neu Arzis" vs "Neu Arcis") rather than two villages.
 _PLACE_FIELDS = frozenset({"birth_place", "death_place"})
 
+# Fields holding death data. Deliberately never identity-split signals on
+# their own (M047/S03): one person's death year/place is a single datapoint
+# that sources disagree on constantly, so a death-only discrepancy on an
+# identity whose name + birth data already agree is recorded as a
+# disagreement for a human to verify, never as "likely two different
+# same-named people". The one death split that remains is the
+# death-before-birth impossibility in resolve_identity_suffix.
+_DEATH_FIELDS = frozenset({"death_year", "death_place"})
+
 
 def _date_components_agree(a, b, components) -> bool:
     """Do two parsed dates agree everywhere they overlap? A component
@@ -246,7 +255,9 @@ def _date_refines(existing: str, new: str) -> bool:
     return _date_components_agree(a, b, ("year", "month", "day"))
 
 
-def _describe_date_disagreement(field_name: str, existing: str, new: str) -> str | None:
+def _describe_date_disagreement(
+    field_name: str, existing: str, new: str, *, year_disagreement: bool = False,
+) -> str | None:
     """Two sources giving genuinely different dates for one person --
     differing on the day or the month, not merely on how much detail
     they state.
@@ -260,22 +271,57 @@ def _describe_date_disagreement(field_name: str, existing: str, new: str) -> str
     answers the far weaker question "should a human be told these
     disagree?", and only ever produces a note.
 
-    The year alone deliberately does not fire this: two close-but-
-    different years are ordinary source noise (see
+    The year alone deliberately does not fire this for birth data: two
+    close-but-different years are ordinary source noise (see
     CONFLICTING_YEAR_GAP_THRESHOLD), and years far enough apart to mean
-    something are already caught by _describe_conflict."""
+    something are already caught by _describe_conflict. ``year_disagreement``
+    is the death-data callers' mode (M047/S03): there the caller has
+    already established that a death-year conflict is beyond that
+    noise margin, and the death-year disagreement deserves the same
+    note-level treatment as a day/month difference rather than an
+    identity split."""
     label = _CONFLICT_FIELD_LABELS.get(field_name)
     if label is None:
         return None
     a, b = parse_date(existing), parse_date(new)
     if a is None or b is None:
         return None
-    if _date_components_agree(a, b, ("month", "day")):
+    if year_disagreement:
+        if a.year == b.year:
+            return None
+    elif _date_components_agree(a, b, ("month", "day")):
         return None
     return (
         f"Sources disagree on {label}: {existing!r} vs {new!r} -- keeping the first. "
         "Verify against the source documents."
     )
+
+
+def _describe_death_disagreement(field_name: str, existing: str, new: str) -> str | None:
+    """The note for a death-only discrepancy (M047/S03).
+
+    Called only after _describe_conflict already judged this pair a
+    conflict, i.e. a death year more than CONFLICTING_YEAR_GAP_THRESHOLD
+    apart or a death place that differs after normalize_place. Neither is
+    identity evidence: name and birth data are the identity anchors, and a
+    death datapoint is exactly what a compiler is most likely to get wrong
+    or attribute to the wrong person. The note therefore states the
+    disagreement and asks for source verification instead of claiming two
+    people were merged -- while resolve_identity_suffix keeps the
+    death-before-birth impossibility as the one death-data split."""
+    if field_name == "death_year":
+        return _describe_date_disagreement(
+            field_name, existing, new, year_disagreement=True,
+        )
+    if field_name == "death_place":
+        label = _CONFLICT_FIELD_LABELS.get(field_name)
+        if label is None or normalize_place(existing) == normalize_place(new):
+            return None
+        return (
+            f"Sources disagree on {label}: {existing!r} vs {new!r} -- keeping the first. "
+            "Verify against the source documents."
+        )
+    return None
 
 
 def _place_merge_note(field_name: str, value: str) -> str | None:
@@ -650,14 +696,14 @@ class PersonGraph:
         # inside CONFLICTING_YEAR_GAP_THRESHOLD of the adult's. A death year
         # that merely conflicts with the default's recorded death year (two
         # far-apart death years, no birth relation) is NOT a split here: it
-        # stays the ordinary merge-conflict note (merge_person_attrs's
-        # _describe_conflict), because two conflicting death dates are as
-        # likely one person with a source error as two people (see
-        # tests/test_review_replay.py's Heinrich born 1923 / d.1900-vs-1942
-        # lifespan fixture). And the signal never fires when the fact's own
-        # birth data positively agrees with the default's -- that is the same
-        # person, whose impossible death is a lifespan data error (check_lifespan),
-        # not a second identity.
+        # gets merge_person_attrs's death-data disagreement note (M047/S03),
+        # because two conflicting death dates are as likely one person with a
+        # source error as two people (see tests/test_review_replay.py's
+        # Heinrich born 1923 / d.1900-vs-1942 lifespan fixture and
+        # tests/test_identity_death_only_split.py). And the signal never fires
+        # when the fact's own birth data positively agrees with the default's
+        # -- that is the same person, whose impossible death is a lifespan
+        # data error (check_lifespan), not a second identity.
         birth_agrees_with_default = _fact_positively_agrees_with_variant(
             existing, birth_year, birth_place,
         )
@@ -1351,6 +1397,15 @@ class PersonGraph:
             # and replace the per-field note with the updated tally summary.
             # Place-field disagreements leave a merge note unchanged.
             conflict_note = _describe_conflict(field_name, existing, value)
+            if conflict_note is not None and field_name in _DEATH_FIELDS:
+                # M047/S03: a death-only discrepancy is a source disagreement,
+                # never a merged-identity signal. Name + birth data (kept
+                # above) are the identity anchors; the M032 death-before-birth
+                # split already happened in resolve_identity_suffix before
+                # this merge. When the death-year note cannot be stated in
+                # date form the plurality path below still records a
+                # disagreement (and never the merged-identity note).
+                conflict_note = _describe_death_disagreement(field_name, existing, value)
             if conflict_note is None and field_name in _DATE_FIELDS:
                 plurality_note = self._apply_date_plurality(
                     person, person_id, field_name, existing, value, new_source

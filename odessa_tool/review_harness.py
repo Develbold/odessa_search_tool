@@ -15,8 +15,9 @@ from the review export's stored documents only:
   derived", never "still linked" -- the linking question is the warning
   question below.
 - *Warning* verdicts (the INV-03 notes: parent-child/relative edge
-  rejections, marriage refusals, visit-conflict withholdings, lifespan
-  flags): does the engine, replaying the WHOLE stored corpus, still
+  rejections, marriage refusals, kept-with-conflict marriage notes,
+  visit-conflict withholdings, lifespan flags): does the engine,
+  replaying the WHOLE stored corpus, still
   make this judgment?  Answered by the whole-graph replay
   (``review_replay.replay_graph``, which rebuilds the PersonGraph
   through the real engine seam ``crawl.process_search_hit``):
@@ -1052,6 +1053,21 @@ def _classify_warning(export: ReviewExport, replay, fact: FactEntry,
             in replay.recorded_marriages
         )
         blocker = None  # a refusal cites no url: no per-judgment gate
+    elif parsed.kind == review_replay.KIND_MARRIAGE_KEPT_CONFLICT:
+        # M047/S01: the marriage WAS recorded and the note marks a
+        # death/marriage provenance conflict for the reviewer to
+        # resolve. The question is whether the conflict still arises on
+        # the replayed corpus: the replayed graph carries the note
+        # (still_rejected) or recorded the marriage without it
+        # (rejection_lifted). The note is attached to both spouses and
+        # cites no url, so there is no per-judgment blocker.
+        pair = frozenset((owner, parsed.endpoints[0]))
+        still = pair in replay.marriage_conflicts
+        structure = (
+            _sorted_person_key_pair(owner, parsed.endpoints[0])
+            in replay.recorded_marriages
+        ) and (pair not in replay.marriage_conflicts)
+        blocker = None
     elif parsed.kind == review_replay.KIND_LIFESPAN_FLAG:
         # The flag is the person's own "Sanity check:" note (any such
         # note on the owner key is the same judgment: the reason is an
