@@ -294,6 +294,36 @@ def test_migrated_verdict_with_unknown_stable_key_falls_back_to_fact_id():
     assert result.floor_green is False
 
 
+def test_recycled_fact_id_with_mismatched_stable_key_is_unknown_fact():
+    """A later crawl can recycle an id: ``f1`` still exists but now names
+    different content, while the sidecar's record still judges the old
+    content.  The stable_key proves the mismatch, so the fact-id fallback
+    must refuse it -- counted as an unknown fact, never applied to (or
+    scored against) the fact the id now names (INV-03 shape: the verdict
+    is refused, the fact and person are untouched)."""
+    orig = _orig_export()
+    fresh = _fresh_export()
+    # Names content that neither export carries: the fresh lookup misses,
+    # and f1's own key does not match it either.
+    recycled_key = stable_key_for_fact(
+        FactEntry(
+            "old_f1", "person",
+            {"field": "birth_year", "value": "1899"},
+            {"id": "p9", "primary_given": "Anna", "primary_surname": "Mustermann"},
+        )
+    )
+    assert recycled_key != stable_key_for_fact(orig.facts_by_id["f1"])
+    resolved = {"f1": {"verdict": "correct", "stable_key": recycled_key}}
+
+    result = gate.evaluate_gate(orig, fresh, resolved, {})
+
+    assert result.unknown_facts == 1
+    assert result.correct_total == 0
+    assert result.incorrect_reported == 0
+    assert result.losses == []
+    assert result.floor_green is True
+
+
 def test_unmigrated_verdict_still_resolves_by_fact_id():
     """An un-migrated verdict (no stable_key field) still resolves by its
     original fact_id against the original export -- the pre-change path is

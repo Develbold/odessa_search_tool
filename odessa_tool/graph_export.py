@@ -58,13 +58,17 @@ _LABEL_SCALE_MAX = 4.0
 _SUBROW_Y_DELTA = 0.5
 
 
-def _person_node_attrs(person: Person) -> dict:
+def _person_node_attrs(person: Person, stable_id: str) -> dict:
     """The primitive node attributes every graph export carries. Shared
     by the whole-tree export and the per-person immediate-family
     subgraph, so the two can never drift apart -- a field added here
-    surfaces in both."""
+    surfaces in both. ``stable_id`` is the path-independent content id
+    (``PersonGraph.person_stable_id``, D150), additive beside the in-run
+    node id so a cross-crawl reader can bind a node without relying on
+    the renumbered ``P<n>`` handle."""
     return dict(
         label=person.display_name(),
+        stable_id=stable_id,
         given_names=", ".join(sorted(person.given_names)),
         surnames=", ".join(sorted(person.surnames)),
         sex=person.sex or "",
@@ -96,7 +100,7 @@ def _flatten_graph(graph: PersonGraph) -> nx.MultiDiGraph:
     GraphML/DOT can't serialize dataclasses or sets directly."""
     flat = nx.MultiDiGraph()
     for person in graph.people():
-        flat.add_node(person.id, **_person_node_attrs(person))
+        flat.add_node(person.id, **_person_node_attrs(person, graph.person_stable_id(person)))
     for rel in graph.relationships():
         flat.add_edge(rel.person_a, rel.person_b, **_relationship_edge_attrs(rel))
     return flat
@@ -135,7 +139,8 @@ def immediate_family(graph: PersonGraph, person_id: str) -> nx.MultiDiGraph:
     flat = nx.MultiDiGraph()
     for pid in sorted(family_ids):
         try:
-            flat.add_node(pid, **_person_node_attrs(graph.get_person(pid)))
+            person = graph.get_person(pid)
+            flat.add_node(pid, **_person_node_attrs(person, graph.person_stable_id(person)))
         except KeyError:
             flat.add_node(pid)  # bare node, as _flatten_graph's auto-created nodes are
     for rel in graph.relationships():
@@ -227,7 +232,8 @@ class _ImmediateFamilyIndex:
         flat = nx.MultiDiGraph()
         for pid in sorted(family_ids):
             try:
-                flat.add_node(pid, **_person_node_attrs(self._graph.get_person(pid)))
+                person = self._graph.get_person(pid)
+                flat.add_node(pid, **_person_node_attrs(person, self._graph.person_stable_id(person)))
             except KeyError:
                 flat.add_node(pid)  # bare node, as _flatten_graph's auto-created nodes are
         for seq in sorted(family_seqs):

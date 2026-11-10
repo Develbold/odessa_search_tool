@@ -1206,7 +1206,12 @@ def classify(export: ReviewExport, derived, verdicts: dict[str, dict],
     free-form ``fact_kind`` (S03 known limitation 2).  A verdict for a
     fact id the export lacks is real sidecar drift (the store's
     ``record`` does not validate against the index) and is reported
-    ``unknown-fact``.  A recall report (verdict ``missing``) routes to
+    ``unknown-fact``.  The same status is reported when the id exists
+    but the record's stored ``stable_key`` disagrees with the key that
+    id computes now: a later crawl recycled the id, so the record
+    judges a different fact (fail-closed -- the verdict is refused,
+    the fact and the person are untouched, INV-03 shape).  A recall
+    report (verdict ``missing``) routes to
     the recall classification BEFORE the export.facts_by_id lookup: a
     recall id is a content digest the export's fact ids can never equal,
     so the unknown-fact branch must never swallow it.
@@ -1248,6 +1253,21 @@ def classify(export: ReviewExport, derived, verdicts: dict[str, dict],
             continue
         fact = export.facts_by_id.get(fact_id)
         if fact is None:
+            cases.append(HarnessCase(fact_id, verdict or "", STATUS_UNKNOWN_FACT))
+            continue
+        # Fail-closed identity check (INV-03 shape: a failed check
+        # rejects the verdict, never the fact or the person).  A later
+        # crawl recycles fact ids, so the id alone does not prove the
+        # record and this fact are the same thing: when the record
+        # carries a non-empty stable_key and the id now computes a
+        # different key, classifying it against this fact would attach
+        # an old judgment to a different person.  Report it as
+        # unknown-fact (the export does not contain the fact the record
+        # judged) and keep the status/schema unchanged so the gate's
+        # unknown_facts accounting still sees it.  Keyless records (the
+        # pre-stable_key legacy path) keep today's behaviour.
+        stored_key = rec.get("stable_key")
+        if stored_key and stored_key != review_verdicts.stable_key_for_fact(fact):
             cases.append(HarnessCase(fact_id, verdict or "", STATUS_UNKNOWN_FACT))
             continue
         if fact.kind == "warning":
@@ -1393,7 +1413,11 @@ def run_harness(index_path: Path | str) -> HarnessReport:
 
 def _case_line(case: HarnessCase) -> str:
     if case.status == STATUS_UNKNOWN_FACT:
-        return f"{case.fact_id} -> unknown-fact (verdict for a fact this export lacks)"
+        return (
+            f"{case.fact_id} -> unknown-fact (this export either lacks the fact "
+            "or its fact_id now names a different fact -- the id was recycled "
+            "by a later crawl)"
+        )
     parts = [case.fact_id, f"[{case.kind}]"]
     if case.field is not None or case.value is not None:
         # A warning verdict carries no field/value (its status and

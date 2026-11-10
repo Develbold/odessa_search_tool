@@ -4106,3 +4106,192 @@ baseline table, then re-run a bounded crawl against the reviewed root and
 compare people / relationships / requests / searched-depth distribution
 with and without `--search-discovered-parents 1`.  The offline proof is
 complete and green; this is the real-corpus confirmation only.
+
+## 42. Verdict carry-forward migration: offline battery green, the real-corpus dry-run baseline still owed (M048/S02, 2026-11-10)
+
+**What shipped (M048/S02).** `scripts/migrate_verdicts_carry_forward.py`
+re-binds live verdict records from a previous cycle's `fact_id`s to the
+current export's ids by looking up the record's own stored `stable_key`.
+It is offline, dry-run by default, append-only, and idempotent: a record
+is carried only when the key resolves to exactly one current fact
+(`gone` / `ambiguous` are reported and never guessed, and a record with
+no stored key is `unverifiable` rather than back-filled from the shifted
+index).  `--apply` writes a byte-for-byte `<sidecar>.pre-carry-forward-<UTC>`
+backup before appending, preserves each record's original `recorded_at`
+so provenance and newest-wins ordering survive, and re-runs as a no-op.
+The report is name-free (INV-05); `--fact-ids-file` writes id pairs only.
+See the README's "Carrying verdicts across a re-crawl" subsection for the
+operator procedure.
+
+**Re-run convergence (M048/S02/T04-T05).** The planner guards every
+carry against the target's own live last-wins record: a record is carried
+only when that live record is **older** than the record being carried.
+An equal-timestamp content tie keeps the live record, as does a strictly
+newer live record, so a superseded duplicate can never resurrect as the
+newest line and an operator's fresher manual re-review is never
+clobbered.  Consequence: once the first `--apply` has run, a second or
+third `--apply` exits 0 with `appended=0` and writes no backup; the
+target's live content never changes after the first apply.  The
+operational smoke in `tests/test_migrate_verdicts_carry_forward.py`
+exercises a two-person corpus combining a superseded duplicate, unique
+stranded carries, `gone`, `cleared`, a recall report and an
+`unverifiable` record; it also pins the `--apply --dry-run` conflict
+(exit 2) and the stale-sidecar abort (exit 3, no write).
+
+**Residual: the real dry-run baseline.** The isolated milestone worktree
+has no `odessa_results/` and no `.odessa_cache/` (both gitignored, and the
+project tree contains no `*_review_verdicts.jsonl`), so the T03 step that
+runs the tool against
+`odessa_results/MusterWoltdamm_Lydia_review_verdicts.jsonl` +
+`odessa_results/MusterWoltdamm_Lydia_review.json` could not be completed here.
+The milestone's measured starting point (48-ROADMAP.md) remains the
+reference: 6,134 people, 467 resolved verdicts, 93 applied to the wrong
+fact/person via a recycled id, 223 stranded although their stable key
+still matches (`175 relationship`, `25 marriage`, `21 person`,
+`2 warning`), and 31 genuinely gone.  Note `3,704` keys map to more than
+one current fact (max 24), so a non-trivial `ambiguous` count is expected
+by design and those records need manual review.
+
+**Owed operator step.** From the project root with a real export present,
+run the dry run, record the name-free `carried` / `ambiguous` / `gone` /
+`drifted` / `already_bound` / `superseded` counts beside the baseline
+above (optionally with `--fact-ids-file`), inspect them, then `--apply`
+only if they look right and re-run twice to confirm `appended=0` and no
+new backup.  The expected final dry-run/apply counts for a synthetic
+corpus are recorded in the M048/S02/T05 task summary; the real-corpus
+numbers are the still-owed baseline.  Do not apply against a sidecar
+whose verdicts have not been inspected.
+
+## 43. Path-independent person identity: wired end-to-end, the real-corpus re-measure still owed (M048/S03-S04, 2026-11-10)
+
+**The contract (D150, recorded in `odessa_tool/person_identity.py`).**
+The cross-crawl identity is the person's **content**, not their
+discovery-order handle.  It is built from two parts:
+
+- the INV-02 name key -- `normalization.person_identity_key(given,
+  surname, variant_table)`, i.e. normalization plus the curated variant
+  table, exact match only, **never** edit distance; and
+- the stated birth/death data, canonicalized the way
+  `graph._canonical_identity_suffix` canonicalizes an identity suffix (a
+  3-4 digit year run out of any date text, otherwise the normalized
+  place), kept positionally distinct for birth/death year/place.
+
+`stable_person_id(...)` is the sha1 content digest of those canonical
+parts.  Two calls with identical content return the identical id; a
+different birth year, place, name, or death datum returns a different
+id.  The derivation is a pure function -- no crawl state, no order, no
+`P<n>`.  **S03 shipped the contract unwired; S04 adopted it additively**
+(see "S04 wiring" below), and `P<n>` remains the in-run handle.
+
+**S04 wiring (D150/D151).** `PersonGraph.person_stable_id(person)`
+computes the contract digest on demand from the person's final fields
+(never cached at `_new_id` time, because birth/death data arrives later
+through `merge_person_attrs`).  It is exposed additively everywhere a
+reviewer or downstream tool reads a person: a `stable_id` column beside
+`id` in the people CSV, a `1 _STID` line in every GEDCOM INDI record, a
+`stable_id` node attribute in the graph exports, and `stable_id` on each
+review-index person entry.  Each review-index fact also carries a
+`stable_fact_id` derived from stable person ids (person `stable/field`,
+relationship and marriage from the two endpoint stable ids, warning
+re-keyed on the stable id), and `review_verdicts.stable_fact_id_for_fact`
+mirrors `stable_key_for_fact` for resolvers.  New verdict and recall
+records persist `stable_fact_id`; `scripts/reanchor_verdicts_by_stable_id.py`
+re-anchors live verdicts by it (dry-run default, append-only, byte-for-byte
+backup, idempotent), using the legacy `stable_key` only for records that
+predate the field and never back-filling an id from the current index.
+`P<n>`, the existing fact ids, the export schema versions, and the review
+render parity contract are unchanged.  The end-to-end invariance proof is
+`tests/test_cross_strategy_stable_ids.py` (real orchestrator, stubbed
+transport, two strategies: the same content keeps the same stable id while
+`P<n>` handles renumber).
+
+**The measuring instrument.** `scripts/measure_person_identity.py` reads
+an exported `<base>_people.csv` (the `id`, `given_name`, `surname`,
+`birth_year`, `birth_place`, `death_year`, `death_place` columns) and
+prints a name-free, deterministic report:
+
+- `people` -- rows read; `unmatchable_people` -- rows missing a given
+  name or surname after normalization (D-08: excluded from every
+  grouping, since a partial name must never match);
+- `distinct_name_keys` / `name_collisions` -- INV-02 `(given, surname)`
+  keys, and how many are shared by more than one person;
+- `distinct_identity_keys` / `identity_collisions` -- full identity
+  keys, and how many are shared by more than one person.  This is the
+  **residual collision**: same name *and* same stated (or absent)
+  birth/death data.  It is not a bug to fix; INV-02 deliberately leaves
+  those duplicates for a human to merge rather than guessing a split.
+- `merged_person_ids` -- distinct person ids that share their stable id
+  with at least one other person (a *k*-person group contributes *k*,
+  not *k-1*).  Note the unit difference: `identity_collisions` counts
+  **groups**, `merged_person_ids` counts **people involved**.
+- Every count is paired with an exact `x/y` rate.  No timestamp, name,
+  place, person id, or input path is printed; two runs over the same CSV
+  are byte-identical and row order does not change a count.
+
+**Measured synthetic prototype (pinned by
+`tests/test_measure_person_identity.py`).** A nine-row INV-05 synthetic
+corpus -- two mentions of one person with identical 1896/Sterbweideenstal
+content stated two ways, a same-named b.1899 split, two same-named rows
+with no birth data, a variant-spelled surname pair, one unmatchable
+row, and one unique undated row -- measures:
+
+| Counter | Value | Rate |
+| --- | --- | --- |
+| people / unmatchable | 9 / 1 | -- |
+| distinct name keys / name collisions | 3 / 2 | 2/3 |
+| distinct identity keys / identity collisions | 5 / 3 | 3/5 |
+| merged person ids | 6 | 6/8 |
+
+The three residual collisions are exactly the shapes the contract must
+state honestly: the two identical-content duplicates, the two undated
+same-named rows, and the variant-spelled pair.  The b.1899 row splits
+cleanly onto its own id.
+
+**Recorded real-corpus baseline (restated, not re-measured here).** The
+isolated M048 worktree has no `odessa_results/` and no `.odessa_cache/`
+(both gitignored), so the census has **not** been run against the real
+export yet.  The milestone's measured starting point (`48-ROADMAP.md`,
+`48-CONTEXT.md`; 2026-11-09 MusterWoltdamm_Lydia export) remains the reference:
+
+- **6,134 people** in the export;
+- **3,704 stable (fact) keys map to more than one current fact** (9,512
+  facts, maximum multiplicity **24**);
+- the three-node shape from the milestone context: two same-named people
+  with identical 1896/Sterbweideenstal birth data plus one with birth year
+  1899 -- i.e. one name key containing one residual-collision group of
+  two and one correctly split person.
+
+**Unit caveat, stated explicitly.** The 3,704 figure counts **verdict
+stable keys** across all fact fields/types (person, relationship,
+marriage, warning), not people; the census counts **people** per
+name/identity key.  The two
+numbers therefore bound each other only loosely -- 3,704 is not "3,704
+people who Siedkamp merge", and its `max 24` multiplicity is a property of
+fact keys, not of a person-identity collision group.  Only the operator
+re-measure below turns the baseline into the census's own unit.
+
+**Interpretation.** The contract resolves most name collisions: rows
+sharing a name but differing in a stated year/place become distinct
+identity keys (the b.1899 split).  What it cannot distinguish -- same
+name *and* identical or wholly absent birth/death data -- is reported as
+`identity_collisions` and `merged_person_ids`, the duplicates a human
+merges in Gramps.  The census makes that residual a measured number on
+a given export instead of an assertion, and the `x/y` rates show whether
+the residual is a long tail or a systematic gap.
+
+**Owed operator step.** The S04 wiring is in place but the isolated M048
+worktree still has no real export, so the real-corpus census remains the
+recorded baseline above rather than a re-fabricated number.  From the
+project root with a real export present:
+
+```
+python scripts/measure_person_identity.py odessa_results/MusterWoltdamm_Lydia_people.csv
+```
+
+Record the name-free counters beside the baseline above (the report
+contains no personal data, so the counts themselves are safe to commit;
+the CSV is not -- `odessa_results/` stays gitignored).  This is still the
+before/after check that S04's adoption did not change the measured
+collision rate: the stable id is additive, so the census over the new CSV
+(which now also carries the `stable_id` column) should reproduce the same
+people/identity-key counts as its pre-wiring baseline.

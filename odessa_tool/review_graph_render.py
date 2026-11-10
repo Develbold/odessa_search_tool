@@ -31,6 +31,7 @@ from __future__ import annotations
 import networkx as nx
 
 from .graph_export import _render_person_svg_bytes_from_flat
+from .person_identity import stable_person_id
 
 #: The node attributes graph_export._person_node_attrs writes, keyed by the
 #: review-index fact field that carries each vital value.
@@ -70,8 +71,23 @@ def _fact_value(person: dict, field: str) -> str:
 def _person_node_attrs(person: dict) -> dict:
     """The index-side mirror of graph_export._person_node_attrs: the same
     primitive keys and the same stringification rules, so a sheet rendered
-    from the index labels nodes exactly like the exporter's sheet."""
+    from the index labels nodes exactly like the exporter's sheet.
+
+    ``stable_id`` is the D150 cross-crawl content id. The exporter gets it
+    from ``PersonGraph.person_stable_id``; this mirror prefers an explicit
+    ``stable_id`` on the index person entry when a newer index carries one
+    and otherwise derives the identical value from the indexed name and
+    vital facts, so a lazily rendered sheet keeps byte-parity with the
+    export-time sheet either way."""
     attrs = {
+        "stable_id": person.get("stable_id") or stable_person_id(
+            person.get("primary_given") or "",
+            person.get("primary_surname") or "",
+            birth_year=_fact_value(person, "birth_year"),
+            birth_place=_fact_value(person, "birth_place"),
+            death_year=_fact_value(person, "death_year"),
+            death_place=_fact_value(person, "death_place"),
+        ),
         "label": (
             f"{person.get('primary_given') or ''} {person.get('primary_surname') or ''}"
         ).strip(),

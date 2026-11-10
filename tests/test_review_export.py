@@ -189,6 +189,9 @@ def test_index_carries_every_fact_with_provenance_and_fact_id(tmp_path: Path):
     assert wilhelm["generation"] == 0
     birth = _fact(wilhelm, "birth_year")
     assert birth["fact_id"] == "P1/birth_year"
+    # M048/S04 (D151): the additive cross-crawl id beside the in-run one.
+    assert birth["stable_fact_id"] == f"{wilhelm['stable_id']}/birth_year"
+    assert len(wilhelm["stable_id"]) == 40
     assert birth["value"] == "1891"
     assert birth["document_url"] == URL_FAMILY
     assert birth["evidence_text"] == "b. 1891"
@@ -242,6 +245,16 @@ def test_relationship_entry_carries_full_evidence(tmp_path: Path):
     rel = next(r for r in index["relationships"] if r["type"] == "parent-child")
     digest = hashlib.sha1(f"{URL_REGISTER}|father_row".encode()).hexdigest()[:12]
     assert rel["fact_id"] == f"rel/parent-child/P1/P3/{digest}"
+    # M048/S04: same evidence digest, stable endpoint slots.
+    wilhelm_stable = next(
+        p["stable_id"] for p in index["people"] if p["id"] == "P1"
+    )
+    jakob_stable = next(
+        p["stable_id"] for p in index["people"] if p["id"] == "P3"
+    )
+    assert rel["stable_fact_id"] == (
+        f"rel/parent-child/{wilhelm_stable}/{jakob_stable}/{digest}"
+    )
     assert rel["person_a"] == "P1" and rel["person_a_name"] == "Wilhelm Gruneberg"
     assert rel["person_b"] == "P3" and rel["person_b_name"] == "Jakob Brauer"
     assert rel["confidence"] == 0.9
@@ -273,6 +286,14 @@ def test_marriage_facts_carry_per_field_provenance(tmp_path: Path):
     marriage = next(m for m in index["marriages"] if m["person_a"] == "P1" and m["person_b"] == "P2")
     year = next(f for f in marriage["facts"] if f["field"] == "marriage_year")
     assert year["fact_id"] == "marriage/P1/P2/marriage_year"
+    # M048/S04: stable endpoint slots, sorted independently of P<n>.
+    stable_by_pid = {p["id"]: p["stable_id"] for p in index["people"]}
+    stable_a, stable_b = sorted(
+        (stable_by_pid[marriage["person_a"]], stable_by_pid[marriage["person_b"]])
+    )
+    assert year["stable_fact_id"] == (
+        f"marriage/{stable_a}/{stable_b}/marriage_year"
+    )
     assert year["value"] == "1920"
     assert year["document_url"] == URL_FAMILY
     assert year["evidence_text"] == "married 1920"
@@ -566,6 +587,14 @@ def test_person_notes_export_as_reviewable_warnings_with_stable_ids(tmp_path: Pa
     assert cited["document_url"] == URL_FAMILY
     assert cited["document"] is not None
     assert cited["fact_id"].startswith(f"warn/{wilhelm.id}/")
+    # M048/S04: the stable id repeats the shape, re-keyed on stable_id.
+    expected_stable_digest = hashlib.sha1(
+        f"{person['stable_id']}\x00{cited['text']}".encode("utf-8")
+    ).hexdigest()[:12]
+    assert cited["stable_fact_id"] == (
+        f"warn/{person['stable_id']}/{expected_stable_digest}"
+    )
+    assert cited["stable_fact_id"] != cited["fact_id"]
     plain = next(w for w in warnings if w["text"].startswith("inferred family grouping"))
     assert plain["document_url"] is None
     assert plain["document"] is None

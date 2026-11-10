@@ -251,6 +251,10 @@ def write_gedcom(
         else:
             name_val = f"{g_esc} //"
         _add_text(lines, 1, "NAME", name_val)
+        # Additive custom tag (D150): GEDCOM importers ignore unknown
+        # _-prefixed attributes, while a cross-crawl tool can bind this
+        # INDI back to the same person even after P<n> is renumbered.
+        lines.append(f"1 _STID {graph.person_stable_id(person)}")
         if person.sex in ("M", "F"):
             lines.append(f"1 SEX {person.sex}")
             _emit_citations(lines, 2, person.fact_provenance, ["sex"])

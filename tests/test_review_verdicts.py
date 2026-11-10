@@ -734,6 +734,101 @@ def test_record_recall_fact_omits_stable_key_when_absent(tmp_path: Path) -> None
     assert "stable_key" not in entry
 
 
+def test_record_stores_stable_fact_id_when_provided(tmp_path: Path) -> None:
+    """M048/S04 D151: the cross-crawl content id is additive."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_fact_id="a" * 40 + "/birth_year",
+    )
+    assert entry["stable_fact_id"] == "a" * 40 + "/birth_year"
+    assert store.load()[_FACT_ID]["stable_fact_id"] == "a" * 40 + "/birth_year"
+
+
+def test_record_omits_stable_fact_id_when_absent(tmp_path: Path) -> None:
+    """A pre-change record stays byte-identical: the field is omitted."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+    )
+    assert "stable_fact_id" not in entry
+    assert "stable_fact_id" not in store.load()[_FACT_ID]
+
+
+def test_record_omits_stable_fact_id_when_empty_string(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_fact_id="",
+    )
+    assert "stable_fact_id" not in entry
+
+
+def test_record_recall_fact_stores_stable_fact_id(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID,
+        field="birth_year",
+        value="1895",
+        stable_fact_id="a" * 40 + "/birth_year",
+    )
+    assert entry["stable_fact_id"] == "a" * 40 + "/birth_year"
+    assert store.load()[entry["fact_id"]]["stable_fact_id"] == "a" * 40 + "/birth_year"
+
+
+def test_record_recall_fact_omits_stable_fact_id_when_absent(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record_recall_fact(
+        person_id=_PERSON_ID, field="birth_year", value="1895"
+    )
+    assert "stable_fact_id" not in entry
+
+
+def test_clear_carries_stable_fact_id_from_prior_record(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_fact_id="a" * 40 + "/birth_year",
+    )
+    tombstone = store.clear(
+        fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+    )
+    assert tombstone["verdict"] == "cleared"
+    assert tombstone["stable_fact_id"] == "a" * 40 + "/birth_year"
+    assert store.load()[_FACT_ID]["stable_fact_id"] == "a" * 40 + "/birth_year"
+
+
+def test_clear_without_prior_stable_fact_id_omits_it(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID,
+        verdict="correct",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+    )
+    tombstone = store.clear(
+        fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+    )
+    assert "stable_fact_id" not in tombstone
+
+
 def test_clear_carries_stable_key_from_prior_record(tmp_path: Path) -> None:
     store = VerdictStore(tmp_path / "v.jsonl")
     store.record(

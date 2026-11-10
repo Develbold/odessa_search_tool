@@ -371,7 +371,10 @@ def evaluate_gate(
     un-migrated record (no ``stable_key``) falls back to the original
     fact_id lookup against ``orig_export``; either way the fact is resolved
     against the export it actually came from, so ``_fact_is_found`` reads
-    the right ``person_keys`` map."""
+    the right ``person_keys`` map.  The fact_id fallback is refused when
+    the record's non-empty ``stable_key`` disagrees with the key that id
+    computes now (a later crawl recycled the id): the record is counted
+    as an unknown fact instead of judging a different fact."""
     fresh_facts = build_export_facts(fresh_export)
     # stable_key -> FactEntry over the fresh export, so a verdict recorded
     # against a shifted fact_id still resolves to the same content.
@@ -404,7 +407,20 @@ def evaluate_gate(
             if fact is not None:
                 fact_export = fresh_export
         if fact is None:
-            fact = orig_export.facts_by_id.get(fact_id)
+            # Fact-id fallback.  When the record carries a stable_key and
+            # the id still names a fact whose content computes a
+            # different key, a later crawl recycled the id: the record
+            # judges different content, so applying it here would attach
+            # an old judgment to a different person.  Refuse it as an
+            # unknown fact (INV-03 shape: the verdict is refused, the
+            # fact and the person are untouched).  A keyless record or an
+            # unknown-kind fact (empty computed key) keeps the fallback.
+            fallback = orig_export.facts_by_id.get(fact_id)
+            if fallback is not None and stable_key:
+                computed = stable_key_for_fact(fallback)
+                if computed and computed != stable_key:
+                    fallback = None
+            fact = fallback
             fact_export = orig_export
         if fact is None:
             result.unknown_facts += 1

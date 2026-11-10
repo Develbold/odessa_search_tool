@@ -298,3 +298,38 @@ def test_gedcom_name_line_surname_only_round_trips(tmp_path: Path):
         c for c in indis[0].get_child_elements() if c.get_tag() == "NAME"
     )
     assert "Waldmann" in name_elem.get_value()
+
+
+# ---------------------------------------------------------------------------
+# D150: the additive cross-crawl identity tag
+# ---------------------------------------------------------------------------
+
+def test_gedcom_each_indi_carries_the_stable_id_custom_tag(tmp_path: Path):
+    """Every INDI record emits ``1 _STID <stable_id>`` beside its NAME:
+    additive, unknown-tag-ignoring, and content-derived rather than the
+    renumbered P<n> xref."""
+    import re
+
+    graph = _sample_graph()
+    graph.merge_person_attrs(
+        next(p for p in graph.people() if p.primary_given == "Karl").id,
+        birth_year="1896",
+        birth_place="Alexanderhilf",
+    )
+    out_path = tmp_path / "stable.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
+
+    text = out_path.read_text(encoding="utf-8")
+    stids = re.findall(r"^1 _STID ([0-9a-f]{40})$", text, flags=re.M)
+    assert len(stids) == len(graph.people())
+    assert set(stids) == {graph.person_stable_id(p) for p in graph.people()}
+
+    # Still a structurally valid GEDCOM: the custom tag does not disturb
+    # the INDI records or their pointers.
+    parser = Parser()
+    parser.parse_file(str(out_path), strict=False)
+    root = parser.get_root_child_elements()
+    indis = [e for e in root if e.get_tag() == "INDI"]
+    assert len(indis) == len(graph.people())
+    for indi in indis:
+        assert any(c.get_tag() == "_STID" for c in indi.get_child_elements())

@@ -41,7 +41,7 @@ def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structu
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow([
-            "id", "given_name", "surname", "other_given_names", "other_surnames",
+            "id", "stable_id", "given_name", "surname", "other_given_names", "other_surnames",
             "father", "mother", "spouses",
             "sex", "birth_year", "birth_place", "death_year", "death_place",
             "depth_discovered", "notes", "sources",
@@ -49,6 +49,10 @@ def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structu
         for person in sorted(graph.people(), key=lambda p: p.id):
             writer.writerow([
                 person.id,
+                # The path-independent content id (D150), additive beside
+                # the in-run P<n> handle: a re-crawl renumbers P<n> but
+                # resolves the same person through this column.
+                graph.person_stable_id(person),
                 person.primary_given,
                 person.primary_surname,
                 "; ".join(sorted(person.given_names - {person.primary_given})),

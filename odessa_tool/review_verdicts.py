@@ -19,6 +19,12 @@ Contract:
 - Reading side: ``resolved()`` returns live (non-cleared) polarity
   verdicts only, ``recalls()`` returns live recall records only, and
   ``load()`` returns every record keyed by fact_id (last line wins).
+- Stable fact identity (M048/S04): ``stable_fact_id_for_fact`` reads the
+  cross-crawl ``stable_fact_id`` the review index now exports beside each
+  fact (D151).  ``record`` and ``record_recall_fact`` persist it
+  additively when the caller supplies one (the explorer does, from the
+  index entry); a record that carries none keeps the on-disk shape of a
+  pre-change record and the legacy ``stable_key`` remains the fallback.
 - Annotation-only: this module never mutates the PersonGraph, any export
   file, or any other artefact — it only writes to the sidecar JSONL store
   (MEM046).
@@ -200,6 +206,59 @@ def stable_key_for_fact(info) -> str:
     return ""
 
 
+def stable_fact_id_for_fact(info) -> str:
+    """The cross-crawl fact identity for one verdict-able fact (M048/S04,
+    D151).
+
+    Duck-typed exactly like :func:`stable_key_for_fact`, over a
+    ``FactEntry`` (review_harness) or the equivalent
+    ``_index_fact_map`` value (review_explorer).  A current index exports
+    an explicit ``stable_fact_id`` beside every fact, so it is returned
+    verbatim; the person/warning entries also carry a ``stable_id`` on
+    their owner (or entry), so the id can be re-derived when only that
+    field is present.
+
+    A kind/entry that carries neither field answers ``""`` -- a value
+    that never matches a stored record -- so an old index, an unknown
+    kind, or a malformed entry degrades to "unresolvable" instead of
+    fabricating a binding (the same fail-closed shape as
+    :func:`stable_key_for_fact`).  Relationship and marriage entries
+    need two endpoint stable ids that this duck-typed shape does not
+    carry; they must supply their exported ``stable_fact_id``.
+    """
+    kind = _attr_or_key(info, "kind")
+    entry = _attr_or_key(info, "entry") or {}
+    owner = _attr_or_key(info, "owner") or {}
+    stored = (
+        _attr_or_key(entry, "stable_fact_id")
+        or _attr_or_key(info, "stable_fact_id")
+        or ""
+    )
+    if isinstance(stored, str) and stored:
+        return stored
+
+    stable_id = (
+        _attr_or_key(owner, "stable_id")
+        or _attr_or_key(entry, "stable_id")
+        or _attr_or_key(info, "stable_id")
+        or ""
+    )
+    if not isinstance(stable_id, str) or not stable_id:
+        return ""
+    if kind == "person":
+        field = entry.get("field")
+        return f"{stable_id}/{field}" if field else ""
+    if kind == "warning":
+        text = entry.get("text")
+        if text is None:
+            return ""
+        digest = hashlib.sha1(
+            f"{stable_id}\x00{text}".encode("utf-8")
+        ).hexdigest()[:12]
+        return f"warn/{stable_id}/{digest}"
+    return ""
+
+
 def _recall_person_id(
     given: str, surname: str, relation: str | None, anchor_person_id: str | None
 ) -> str:
@@ -341,6 +400,7 @@ class VerdictStore:
         person_id: str,
         fact_kind: str,
         stable_key: str = "",
+        stable_fact_id: str = "",
     ) -> dict:
         """Validate and append a verdict record; return the persisted dict.
 
@@ -352,6 +412,12 @@ class VerdictStore:
         record so a later cycle can match the fact back to a prior verdict;
         when empty the field is omitted entirely so a pre-change record
         "carries no key" (additive field only).
+
+        *stable_fact_id* (M048/S04, D151), when non-empty, is stored as
+        ``"stable_fact_id"`` -- the cross-crawl content identity the index
+        exports beside the fact, which names it unambiguously where the
+        legacy ``stable_key`` cannot.  Omitted when empty, exactly like
+        ``stable_key``, so a legacy record stays byte-identical.
         """
         if verdict not in ALLOWED_VERDICTS:
             raise ValueError(
@@ -371,6 +437,8 @@ class VerdictStore:
         }
         if stable_key:
             entry["stable_key"] = stable_key
+        if stable_fact_id:
+            entry["stable_fact_id"] = stable_fact_id
         self._append(entry)
         return entry
 
@@ -381,8 +449,9 @@ class VerdictStore:
         fact_id/person_id/fact_kind appends ``verdict == "cleared"`` on
         that id, which ``recalls()`` then drops.
 
-        Inherits the latest record's ``stable_key`` (default "") so a
-        cleared tombstone keeps the fact "reviewed" across cycles.
+        Inherits the latest record's ``stable_key`` and ``stable_fact_id``
+        (default "") so a cleared tombstone keeps the fact "reviewed"
+        across cycles under either identity.
         """
         prior = self.load().get(fact_id, {})
         return self.record(
@@ -392,6 +461,7 @@ class VerdictStore:
             person_id=person_id,
             fact_kind=fact_kind,
             stable_key=prior.get("stable_key", ""),
+            stable_fact_id=prior.get("stable_fact_id", ""),
         )
 
     # ------------------------------------------------------------------
@@ -460,6 +530,7 @@ class VerdictStore:
         value: str,
         comment: str = "",
         stable_key: str = "",
+        stable_fact_id: str = "",
     ) -> dict:
         """Validate and append a missing-fact recall; return the record.
 
@@ -469,9 +540,9 @@ class VerdictStore:
         id is a content digest that excludes the comment; validation
         happens before any append.
 
-        *stable_key* is stored the same way as :meth:`record` (omitted
-        when empty) so a recall_fact folded row can carry the cross-cycle
-        "reviewed" marker.
+        *stable_key* and *stable_fact_id* are stored the same way as
+        :meth:`record` (omitted when empty) so a recall_fact folded row can
+        carry the cross-cycle "reviewed" marker under either identity.
 
         Raises ValueError for an empty person_id, a field outside the
         vital vocabulary, or an empty value.
@@ -499,6 +570,8 @@ class VerdictStore:
         }
         if stable_key:
             entry["stable_key"] = stable_key
+        if stable_fact_id:
+            entry["stable_fact_id"] = stable_fact_id
         self._append(entry)
         return entry
 

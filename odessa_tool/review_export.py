@@ -114,6 +114,13 @@ replay matching is S04's concern):
                   or flagged judgment), labelable correct/incorrect in
                   the explorer like any derived fact
 
+M048/S04 (D151) adds an additive ``stable_fact_id`` beside every one of
+those facts, identical in shape but with every embedded person id
+replaced by the path-independent ``stable_id`` and (for warnings) the
+digest re-keyed on that stable id.  ``fact_id`` keeps embedding P<n> and
+stays the in-run handle (D150); consumers that need a cross-crawl
+identity read ``stable_fact_id`` and treat ``fact_id`` as before.
+
 Documents store assembly: every URL in document_texts (kind="document",
 whether or not any fact cites it) UNION every cited URL found in
 snippet_texts (kind="snippet" -- the text the engine actually processed
@@ -326,7 +333,9 @@ def _provenance_fields(
     }
 
 
-def _warning_entries(person, filename_by_url: dict[str, str]) -> list[dict]:
+def _warning_entries(
+    person, filename_by_url: dict[str, str], stable_id: str
+) -> list[dict]:
     """The person's INV-03 notes as reviewable warning items.
 
     Every sanity/identity note the crawler recorded for a person (a
@@ -335,7 +344,13 @@ def _warning_entries(person, filename_by_url: dict[str, str]) -> list[dict]:
     note text, with the cited source document parsed out of the note's
     own "... (pattern ..., source <url>)" tail when it carries one. The
     text is never rewritten, so the reviewer reads exactly what the
-    crawler logged."""
+    crawler logged.
+
+    ``stable_fact_id`` (M048/S04, D151) repeats the shape with the
+    cross-crawl ``stable_id`` in both the person-id slot and the digest
+    input, so the id survives a re-crawl that renumbers P<n>; the legacy
+    ``fact_id`` digest deliberately keeps hashing ``person.id`` unchanged
+    (the in-run handle, D150)."""
     warnings: list[dict] = []
     for note in (person.notes or []):
         if not note:
@@ -343,10 +358,14 @@ def _warning_entries(person, filename_by_url: dict[str, str]) -> list[dict]:
         digest = hashlib.sha1(
             f"{person.id}\x00{note}".encode("utf-8")
         ).hexdigest()[:12]
+        stable_digest = hashlib.sha1(
+            f"{stable_id}\x00{note}".encode("utf-8")
+        ).hexdigest()[:12]
         match = re.search(r"source (\S+)\)", note)
         document_url = match.group(1) if match else None
         warnings.append({
             "fact_id": f"warn/{person.id}/{digest}",
+            "stable_fact_id": f"warn/{stable_id}/{stable_digest}",
             "text": note,
             "document_url": document_url,
             "document": _document_ref(document_url, filename_by_url),
@@ -357,6 +376,7 @@ def _warning_entries(person, filename_by_url: dict[str, str]) -> list[dict]:
 def _person_entry(
     graph: PersonGraph, person, filename_by_url: dict[str, str]
 ) -> dict:
+    stable_id = graph.person_stable_id(person)
     facts = []
     for field_name in _VITAL_FIELDS:
         value = getattr(person, field_name)
@@ -365,11 +385,13 @@ def _person_entry(
         facts.append({
             "field": field_name,
             "fact_id": f"{person.id}/{field_name}",
+            "stable_fact_id": f"{stable_id}/{field_name}",
             "value": value,
             **_provenance_fields(person.fact_provenance.get(field_name), filename_by_url),
         })
     return {
         "id": person.id,
+        "stable_id": stable_id,
         "primary_given": person.primary_given,
         "primary_surname": person.primary_surname,
         "given_names": sorted(person.given_names),
@@ -377,7 +399,7 @@ def _person_entry(
         "depth_discovered": person.depth_discovered,
         "generation": graph.generation(person.id),
         "notes": list(person.notes),
-        "warnings": _warning_entries(person, filename_by_url),
+        "warnings": _warning_entries(person, filename_by_url, stable_id),
         "sources": list(person.sources),
         "facts": facts,
     }
@@ -395,8 +417,19 @@ def _relationship_entry(
 ) -> dict:
     person_a = graph.get_person(rel.person_a)
     person_b = graph.get_person(rel.person_b)
+    # The evidence digest is endpoint-independent, so the stable fact id
+    # reuses it verbatim; only the two endpoint slots become stable ids
+    # (M048/S04, D151).  The legacy fact_id keeps the P<n> endpoints.
+    digest = hashlib.sha1(
+        f"{rel.evidence.document_url}|{rel.evidence.pattern_name}".encode("utf-8")
+    ).hexdigest()[:12]
     return {
         "fact_id": _relationship_fact_id(rel),
+        "stable_fact_id": (
+            f"rel/{rel.type}/"
+            f"{graph.person_stable_id(person_a)}/"
+            f"{graph.person_stable_id(person_b)}/{digest}"
+        ),
         "type": rel.type,
         "person_a": rel.person_a,
         "person_a_name": person_a.display_name(),
@@ -421,6 +454,14 @@ def _marriage_entries(graph: PersonGraph, filename_by_url: dict[str, str]) -> li
     # sorted within themselves and the list is sorted, whatever order
     # record_marriage was called in.
     for person_a, person_b, year, place, sources in graph.recorded_marriages():
+        # Symmetric-endpoint ordering on the STABLE ids (D150/D151): the
+        # recorded pair is sorted by P<n>, which a re-crawl renumbers, so
+        # sorting the stable ids independently keeps one marriage one
+        # cross-crawl id whichever in-run handle either endpoint gets.
+        stable_a, stable_b = sorted((
+            graph.person_stable_id(graph.get_person(person_a)),
+            graph.person_stable_id(graph.get_person(person_b)),
+        ))
         facts = []
         for field_name, value in (
             ("marriage_year", year),
@@ -431,6 +472,7 @@ def _marriage_entries(graph: PersonGraph, filename_by_url: dict[str, str]) -> li
             facts.append({
                 "field": field_name,
                 "fact_id": f"marriage/{person_a}/{person_b}/{field_name}",
+                "stable_fact_id": f"marriage/{stable_a}/{stable_b}/{field_name}",
                 "value": value,
                 **_provenance_fields(sources.get(field_name), filename_by_url),
             })

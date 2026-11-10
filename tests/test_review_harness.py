@@ -55,6 +55,7 @@ from pathlib import Path
 import pytest
 
 from odessa_tool import cli, crawl, extraction, registers, review_replay, review_harness as rh
+from odessa_tool import review_verdicts
 from odessa_tool import sanity
 from odessa_tool.models import SearchHit
 from odessa_tool.review_export import _document_filename
@@ -651,6 +652,74 @@ def test_unsupported_verdict_value_is_skipped_loudly(tmp_path, capsys):
     assert "PX/unknown" in captured.err
     assert all(case.fact_id != "PX/unknown" for case in report.cases)
     assert report.counts["unknown"] == 1, "the drifted id is not miscounted as unknown"
+
+
+def test_recycled_fact_id_with_mismatched_stable_key_is_unknown_fact(tmp_path):
+    """A re-crawl recycles fact ids: the id still exists in the export but
+    now names a different fact.  The stored stable_key is the evidence,
+    so the harness refuses the record as unknown-fact instead of
+    classifying an old judgment against a stranger's fact (fail-closed,
+    INV-03 shape: the verdict is refused, the fact keeps its node)."""
+    hand = _hand_built_index(tmp_path)
+    store = VerdictStore.for_index(hand.index_path)
+    # P1/birth_year exists, but this key names different content --
+    # exactly what a recycled id looks like after a later crawl.
+    store.record(
+        fact_id="P1/birth_year", verdict="incorrect", comment="off by a decade",
+        person_id="P1", fact_kind="person",
+        stable_key=review_verdicts.stable_fact_key("Someone Else", "birth_year", "1800"),
+    )
+
+    report = rh.run_harness(hand.index_path)
+
+    case = _case_by_fact_id(report, "P1/birth_year")
+    assert case.status == rh.STATUS_UNKNOWN_FACT
+    assert report.counts["unknown"] == 1
+    assert report.counts["incorrect"] == 0
+    # The fact itself is untouched: the export still carries it.
+    export = rh.load_review_export(hand.index_path)
+    assert "P1/birth_year" in export.facts_by_id
+    assert export.facts_by_id["P1/birth_year"].entry["value"] == "15 Dec 1895"
+    # The report line names the recycling, not just a missing fact.
+    assert "recycled" in rh._case_line(case)
+
+
+def test_matching_stable_key_is_classified_normally(tmp_path):
+    """The same id with the key the id computes now is the same fact, so
+    the record is classified exactly as before (no regression from the
+    identity guard)."""
+    hand = _hand_built_index(tmp_path)
+    export = rh.load_review_export(hand.index_path)
+    fact = export.facts_by_id["P1/birth_year"]
+    VerdictStore.for_index(hand.index_path).record(
+        fact_id="P1/birth_year", verdict="incorrect", comment="off by a decade",
+        person_id="P1", fact_kind="person",
+        stable_key=review_verdicts.stable_key_for_fact(fact),
+    )
+
+    report = rh.run_harness(hand.index_path)
+
+    case = _case_by_fact_id(report, "P1/birth_year")
+    assert case.status == rh.STATUS_STILL_DERIVED
+    assert report.counts["unknown"] == 0
+
+
+def test_keyless_record_is_classified_normally(tmp_path):
+    """A legacy record written before stable_key existed carries no
+    evidence against the id, so it keeps today's behaviour (the plan's
+    explicit backward-compatibility boundary)."""
+    hand = _hand_built_index(tmp_path)
+    VerdictStore.for_index(hand.index_path).record(
+        fact_id="P1/birth_place", verdict="incorrect", comment="never lived there",
+        person_id="P1", fact_kind="person",
+    )
+
+    report = rh.run_harness(hand.index_path)
+
+    case = _case_by_fact_id(report, "P1/birth_place")
+    assert case.status == rh.STATUS_UNREPLAYABLE
+    assert case.reason == rh.REASON_NO_SOURCE
+    assert report.counts["unknown"] == 0
 
 
 # ----------------------------------------------------------------------

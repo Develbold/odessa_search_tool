@@ -356,6 +356,71 @@ comment updates the same report instead of duplicating it.  What the
 harness then answers about a report -- still-missing or now-found --
 is documented under "The review harness".
 
+#### Carrying verdicts across a re-crawl
+
+A re-crawl can renumber `fact_id`s even when the underlying people and
+facts are unchanged, which strands earlier verdicts: the sidecar still
+names the old id.  Records written since M022/S08 also carry a
+cross-cycle `stable_key` (`"<name>|<field>|<value>"`) so the fact can be
+found again by content.
+
+`scripts/migrate_verdicts_carry_forward.py` carries those live records
+forward by appending new records under the current export's fact ids.
+It is offline, and its default mode is a name-free dry run:
+
+```
+python scripts/migrate_verdicts_carry_forward.py \
+  --sidecar odessa_results/<base>_review_verdicts.jsonl \
+  --index   odessa_results/<base>_review.json \
+  [--fact-ids-file ids.jsonl]
+```
+
+The summary line reports `carried`, `ambiguous`, `gone`, `drifted`,
+`already_bound`, `superseded`, `unverifiable`, `cleared` and `recalls`.
+Only a record whose stored `stable_key` resolves to exactly one current
+fact is carried -- to that fact's id, with the index's owner and kind.
+A key matching zero facts is `gone`; one matching several is
+`ambiguous`; neither is guessed.  A record with no stored key is
+`unverifiable` and is never back-filled from the shifted index.  When
+two old records point at one target the newest `recorded_at` wins; the
+losers are counted `superseded`.
+
+A carry is also guarded by the target's own live record: the record is
+carried only when the current export's live record for the target fact
+is **older** than the record being carried.  An equal-timestamp content
+tie goes to the live record (and so does a strictly newer live record),
+which means a repeat `--apply` can never resurrect a superseded
+duplicate as the newest line and never clobbers an operator's fresher
+manual re-review.  This is what makes re-runs converge: after the first
+apply, both the carried record and the duplicate classify
+`already_bound`, `carried=0` and nothing is appended.
+
+Operator procedure:
+
+1. **Dry run first** (the default) and inspect the counts and, if
+   wanted, the id pairs written by `--fact-ids-file`.  Nothing on disk
+   changes.
+2. **Apply** with `--apply`.  Before appending anything the tool writes
+   a byte-for-byte backup
+   `<base>_review_verdicts.jsonl.pre-carry-forward-<UTC>` and then
+   appends one line per carry.  Existing lines are never rewritten.
+   A carried record keeps its **original** `recorded_at`, so
+   provenance and newest-wins ordering stay auditable.
+3. **Re-run to confirm zero.**  A second `--apply` appends nothing:
+   targets whose live record already carries the same verdict, comment
+   and `recorded_at` are `already_bound`, and the timestamp guard above
+   drops any older duplicate source.  Repeated runs stay at
+   `appended=0` with no new backup.
+
+The migration only carries content it can identify uniquely; it never
+infers a key for a record that lacks one, never deletes or edits a line,
+and never touches the review index.  It exits 2 on a load or IO error,
+3 when the sidecar changed between planning and writing, and 4 when the
+post-apply reload does not see every carried record (the backup remains
+in place).  If a re-crawl also changed the judged fact's own content,
+its `stable_key` no longer matches and the record is reported `gone` --
+re-review those by hand.
+
 ### The review harness
 
 Verdicts become useful feedback the moment they can be measured against
@@ -1082,6 +1147,48 @@ agrees with itself but is wrong -- is visible in the review explorer and
 in the GEDCOM `NOTE`. Same-year day/month disagreements keep the shorter
 citation-count plurality note, and years far enough apart to mean two
 people still split instead of voting.
+
+### Cross-crawl identity (M048)
+
+`P<n>` ids are **in-run handles**, not identities: they are minted in
+discovery order, so a re-crawl renumbers them and the same `P<n>` can
+mean a different person in the next export. M048 defines the cross-crawl
+identity in `odessa_tool/person_identity.py`: the INV-02 name key
+(normalization plus the curated variant table, exact match only) plus the
+person's stated birth/death data, canonicalized the way the graph's
+identity suffix is (a 3-4 digit year, otherwise the normalized place),
+rendered as a deterministic sha1 content digest. Unchanged content
+returns the same stable id across crawl orders; a differently stated
+birth year (or name/place) returns a different one. Two genuinely
+different people who share a name **and** the same stated -- or wholly
+absent -- birth/death data still share an id: that residual is INV-02's
+deliberate "leave a duplicate for a human to merge rather than guess a
+split" rule.
+
+S04 wired that id through the running system without changing `P<n>`:
+`PersonGraph.person_stable_id(person)` computes it on demand from the
+person's final fields, and every deliverable carries it additively --
+the people CSV gets a `stable_id` column beside `id`, each GEDCOM INDI
+record gets a `1 _STID` line, GraphML/JSON nodes get a `stable_id`
+attribute, and each review-index person entry gets `stable_id` with a
+`stable_fact_id` on every person, relationship, marriage and warning
+fact. The review-verdict sidecar records that `stable_fact_id` on new
+verdicts and recalls, and re-anchors existing verdicts by it (falling
+back to the legacy `stable_key` only for records written before the
+field existed). `P<n>` and every existing fact id remain the in-run
+keys, so nothing that consumed them changes shape.
+
+The measuring instrument is
+`scripts/measure_person_identity.py`, which reads a `<base>_people.csv`
+export and prints name-free collision/merge counts (no names, ids,
+paths, or timestamps):
+
+```bash
+python scripts/measure_person_identity.py odessa_results/MusterWoltdamm_Lydia_people.csv
+```
+
+The measured prototype rates, the synthetic pinned census, and the
+recorded real-corpus baseline are in `docs/open_tasks.md` section 43.
 
 ### Sanity checks
 

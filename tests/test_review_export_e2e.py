@@ -208,6 +208,21 @@ def test_default_run_writes_a_self_contained_review_export(monkeypatch, tmp_path
     assert len(index["people"]) >= 3, "husband, wife and child expected"
     assert index["relationships"], "parent-child/spouse edges expected"
     assert index["marriages"], "the wife row's m. 1922 remark should record a marriage"
+    # M048/S04 (D151): every person and reviewable fact carries the
+    # additive cross-crawl id; the in-run id keeps its old shape.
+    for person in index["people"]:
+        assert len(person["stable_id"]) == 40
+        for fact in person["facts"]:
+            assert fact["stable_fact_id"] == (
+                f"{person['stable_id']}/{fact['field']}"
+            )
+    for rel in index["relationships"]:
+        assert rel["stable_fact_id"].startswith(f"rel/{rel['type']}/")
+        assert rel["stable_fact_id"] != rel["fact_id"]
+    for marriage in index["marriages"]:
+        for fact in marriage["facts"]:
+            assert fact["stable_fact_id"].startswith("marriage/")
+            assert fact["stable_fact_id"] != fact["fact_id"]
     for rel in index["relationships"]:
         assert rel["evidence"]["document_url"] == _FGS_URL
         assert rel["evidence"]["evidence_text"]

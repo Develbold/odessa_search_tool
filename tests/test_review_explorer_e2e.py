@@ -627,6 +627,18 @@ def test_verdicts_survive_explorer_restart(monkeypatch, tmp_path):
 
         assert len(posted) >= 1, "at least one verdict must have been posted"
 
+        # M048/S04: every new record carries the index's cross-crawl
+        # stable_fact_id (additive; the legacy stable_key is still written).
+        for entry in posted:
+            assert entry.get("stable_fact_id"), (
+                "a new record must carry the index's stable_fact_id: "
+                f"{entry['fact_id']!r} did not"
+            )
+            assert entry.get("stable_key"), (
+                "stable_key recording stays intact as the legacy fallback: "
+                f"{entry['fact_id']!r} had none"
+            )
+
         # Verify first server reflects all posted verdicts.
         _, _, vbody = _get(base1, "/api/verdicts")
         live_verdicts = json.loads(vbody)
@@ -692,6 +704,11 @@ def test_verdicts_survive_explorer_restart(monkeypatch, tmp_path):
         record = json.loads(line)  # raises if malformed
         missing = required_fields - record.keys()
         assert not missing, f"store line {i+1} missing fields: {missing}"
+    # The persisted lines carry the additive stable_fact_id the response
+    # reported, so a later index can re-anchor them by content identity.
+    stored_by_id = {json.loads(line)["fact_id"]: json.loads(line) for line in store_lines}
+    for entry in posted:
+        assert stored_by_id[entry["fact_id"]]["stable_fact_id"] == entry["stable_fact_id"]
 
 def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
     """The S04 mirror of test_verdicts_survive_explorer_restart: recall
@@ -729,6 +746,7 @@ def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
 
     index_path = tmp_path / _INDEX_NAME
     assert index_path.is_file()
+    index = json.loads(index_path.read_text(encoding="utf-8"))
 
     before_snapshot = _snapshot(tmp_path)
 
@@ -763,6 +781,13 @@ def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
         for record in posted:
             assert record["fact_id"] in live1
             assert live1[record["fact_id"]]["comment"] == record["comment"]
+
+        # M048/S04: a missing-fact recall carries the derived cross-crawl id
+        # (stable person id + field); a person-kind recall has no exported
+        # fact to name and stays without one.
+        anchor = next(p for p in index["people"] if p["id"] == anchor_id)
+        assert posted[1]["stable_fact_id"] == f"{anchor['stable_id']}/birth_year"
+        assert "stable_fact_id" not in posted[0]
     finally:
         httpd1.shutdown()
         httpd1.server_close()
@@ -819,6 +844,7 @@ def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
         stored = by_id[record["fact_id"]]
         assert stored["verdict"] == "missing"
         assert stored["schema_version"] == 2
+        assert stored.get("stable_fact_id", "") == record.get("stable_fact_id", "")
         expected_kind = "recall_person" if record["recall_kind"] == "person" else "recall_fact"
         assert stored["fact_kind"] == expected_kind
 

@@ -318,3 +318,156 @@ def test_reviewed_marker_survives_shifted_ids(tmp_path: Path) -> None:
         "comment": "father link confirmed",
         "recorded_at": rel_rec["recorded_at"],
     }
+
+
+# ---------------------------------------------------------------------------
+# Fail-closed effective-verdict view (M048 S01 T01).
+# ---------------------------------------------------------------------------
+
+
+def _serve(index_path: Path):
+    """Context manager for the real explorer over loopback HTTP."""
+    import contextlib
+    import threading
+    import types
+
+    from odessa_tool.review_explorer import build_server
+
+    @contextlib.contextmanager
+    def _ctx():
+        httpd = build_server(index_path, 0)
+        port = httpd.server_address[1]
+        worker = threading.Thread(
+            target=httpd.serve_forever, name="cross-cycle-explorer", daemon=True
+        )
+        worker.start()
+        try:
+            yield types.SimpleNamespace(base=f"http://127.0.0.1:{port}", port=port)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            worker.join(timeout=5)
+
+    return _ctx()
+
+
+def _seed_fail_closed_store(index_path: Path) -> tuple[dict, dict, dict]:
+    """Seed one cycle's sidecar with the three identity shapes the
+    effective-verdict view must distinguish: a matching key, a keyless
+    legacy record, and a record whose fact_id now names different content.
+    """
+    store = review_verdicts.VerdictStore.for_index(index_path)
+    matching = store.record(
+        fact_id="P1/birth_year",
+        verdict="correct",
+        comment="still the same fact",
+        person_id="P1",
+        fact_kind="person",
+        stable_key=review_verdicts.stable_fact_key(
+            "Wilhelm Gruneberg", "birth_year", "1891"
+        ),
+    )
+    keyless = store.record(
+        fact_id="P1/birth_place",
+        verdict="incorrect",
+        comment="legacy record with no key",
+        person_id="P1",
+        fact_kind="person",
+    )
+    drifted = store.record(
+        fact_id="P2/sex",  # names Anna's sex fact now
+        verdict="incorrect",
+        comment="judgment of some earlier cycle's fact",
+        person_id="P2",
+        fact_kind="person",
+        # A key for content this index's P2/sex does not hold (Anna is "F").
+        stable_key=review_verdicts.stable_fact_key("Gustav Schmidt", "sex", "M"),
+    )
+    return matching, keyless, drifted
+
+
+def test_effective_verdict_view_refuses_recycled_fact_id(tmp_path: Path) -> None:
+    root = tmp_path / "export"
+    root.mkdir()
+    index = _make_export(root, _build_graph())
+    session = ReviewSession.load(index)
+    matching, keyless, drifted = _seed_fail_closed_store(index)
+
+    # The fact join is computed once per session (the index is immutable).
+    assert session.fact_map() is session.fact_map()
+
+    # The effective view keeps only the records whose key still agrees.
+    effective = session.resolved_fact_verdicts()
+    assert effective["P1/birth_year"] == matching
+    assert effective["P1/birth_place"] == keyless
+    assert "P2/sex" not in effective
+
+    # Exactly the refused record is reported, nothing else.
+    assert session.drifted_verdicts() == {"P2/sex": drifted}
+
+    # -- Person payload: the fact survives, with no judgment attached. --
+    person = session.person_payload("P2")
+    sex_facts = [f for f in person["facts"] if f["field"] == "sex"]
+    assert len(sex_facts) == 1
+    assert "verdict" not in sex_facts[0]
+
+    # -- Timeline: the recycled id never carries the old judgment. ------
+    timeline = session.timeline_payload()
+    wilhelm = [p for p in timeline["people"] if p["name"] == "Wilhelm Gruneberg"]
+    assert len(wilhelm) == 1
+    wilhelm_facts = {f["field"]: f for f in wilhelm[0]["facts"]}
+    assert wilhelm_facts["birth_year"]["verdict"] == matching
+    assert wilhelm_facts["birth_place"]["verdict"] == keyless
+
+    anna = [p for p in timeline["people"] if p["name"] == "Anna Gruneberg"]
+    assert len(anna) == 1
+    anna_sex = {f["field"]: f for f in anna[0]["facts"]}["sex"]
+    assert anna_sex["verdict"] is None
+
+    # -- Relationships: nothing drifted lands there either. -------------
+    rel_rows = session.relationships_payload()
+    marriage = [r for r in rel_rows if r["kind"] == "marriage"]
+    assert len(marriage) == 1
+    for field in marriage[0]["fields"]:
+        assert field["verdict"] is None
+
+    # -- Open facts: the refused fact is visible as still open. ---------
+    open_payload = session.open_facts_payload()
+    sex_rows = [
+        row for row in open_payload["rows"]
+        if row.get("kind") == "person" and row.get("fact_id") == "P2/sex"
+    ]
+    assert len(sex_rows) == 1
+    assert sex_rows[0]["judged"] is False
+    # The fact is not silently judged by the drifted record anywhere.
+    assert all(
+        row.get("verdict") != drifted.get("verdict")
+        for row in open_payload["rows"]
+        if row.get("fact_id") == "P2/sex"
+    )
+
+    # The drift is surfaced once, with the right count, so it is never
+    # dropped silently (INV-03: reject the verdict, never the fact).
+    drift_notes = [
+        note for note in open_payload["notes"]
+        if note.get("code") == "drifted_verdict_records"
+    ]
+    assert len(drift_notes) == 1
+    assert "1 verdict records" in drift_notes[0]["message"]
+    assert list(session.drifted_verdicts()) == ["P2/sex"]
+
+    # -- Verdict summary: the drifted polarity is not counted. ----------
+    summary = session.verdict_summary_payload()
+    assert summary["kinds"]["person"]["correct"] == 1  # matching only
+    assert summary["kinds"]["person"]["incorrect"] == 1  # keyless legacy only
+
+    # -- GET /api/verdicts: the route applies the same effective view. --
+    import json
+    import urllib.request
+
+    with _serve(index) as served:
+        with urllib.request.urlopen(served.base + "/api/verdicts", timeout=10) as response:
+            served_view = json.loads(response.read().decode("utf-8"))
+    assert served_view["P1/birth_year"]["stable_key"] == matching["stable_key"]
+    assert served_view["P1/birth_place"]["verdict"] == "incorrect"
+    assert "P2/sex" not in served_view

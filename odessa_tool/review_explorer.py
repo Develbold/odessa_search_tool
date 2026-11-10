@@ -344,6 +344,10 @@ class ReviewSession:
         self._graph_render_lock = threading.Lock()
         self._adjacency = self._build_adjacency()
         self.valid_fact_ids: frozenset[str] = self._collect_fact_ids()
+        # The fact join is computed once (M048): the index is immutable for
+        # the session's lifetime, so every payload and every write can share
+        # one mapping instead of rebuilding it per request.
+        self._fact_map_cache: dict[str, dict] | None = None
         self.verdicts: review_verdicts.VerdictStore | None = None
 
     @classmethod
@@ -419,6 +423,60 @@ class ReviewSession:
         session = cls(index, index_path, index_path.parent / documents_dir_name, graphs_dir)
         session.verdicts = review_verdicts.VerdictStore.for_index(index_path)
         return session
+
+    # -- fact join / effective verdicts (M048) ------------------------
+
+    def fact_map(self) -> dict[str, dict]:
+        """The export's fact_id -> index-entry join, computed once.
+
+        The index is immutable for the session's lifetime, so the cached
+        mapping cannot go stale; every payload and the write path share it
+        (and the stable-key computation reads the same entries either way).
+        """
+        if self._fact_map_cache is None:
+            self._fact_map_cache = _index_fact_map(self)
+        return self._fact_map_cache
+
+    def resolved_fact_verdicts(self) -> dict[str, dict]:
+        """The effective verdict view: resolved records that still name
+        the fact their ``fact_id`` denotes.
+
+        A stable_key is the cross-cycle identity of a fact's *content*; a
+        stale sidecar whose record still carries a key is refused whenever
+        the id now names different content (a later crawl recycled the id).
+        This is the read-side half of the INV-03 rule: a failed identity
+        check rejects the verdict, never the fact or the person -- the
+        fact stays visible and unadjudicated in every payload instead of
+        silently wearing someone else's judgment.
+
+        Records the check refuses are reported by
+        :meth:`drifted_verdicts` so the drift is counted, never silent.
+        """
+        if self.verdicts is None:
+            return {}
+        fact_map = self.fact_map()
+        return {
+            fid: rec
+            for fid, rec in self.verdicts.resolved().items()
+            if _verdict_agrees_with_fact(rec, fact_map.get(fid))
+        }
+
+    def drifted_verdicts(self) -> dict[str, dict]:
+        """The resolved records :meth:`resolved_fact_verdicts` refuses:
+        exactly the facts whose stored ``stable_key`` disagrees with the
+        content its ``fact_id`` now names.
+
+        Exposed for observability (the Open facts tab reports the count) so
+        a recycled id is visible drift, never a silent wrong judgment.
+        """
+        if self.verdicts is None:
+            return {}
+        fact_map = self.fact_map()
+        return {
+            fid: rec
+            for fid, rec in self.verdicts.resolved().items()
+            if not _verdict_agrees_with_fact(rec, fact_map.get(fid))
+        }
 
     # -- lookups ------------------------------------------------------
 
@@ -786,9 +844,9 @@ class ReviewSession:
         if self.verdicts is None:
             resolved: dict[str, dict] = {}
         else:
-            resolved = self.verdicts.resolved()
+            resolved = self.resolved_fact_verdicts()
         reviewed_by = self._reviewed_by_key()
-        fact_map = _index_fact_map(self)
+        fact_map = self.fact_map()
 
         rows: list[dict] = []
         for rel in self.relationships:
@@ -1022,19 +1080,27 @@ class ReviewSession:
         - Degrade note: when the sidecar has unparsable lines, a single
           ``malformed_sidecar_lines`` note is appended; a missing sidecar
           is a fresh export and produces no note.
+        - Drift note: when the sidecar holds records whose ``fact_id`` a
+          later crawl recycled for different content, a single
+          ``drifted_verdict_records`` note reports the count.  Those
+          records are refused by the effective view (INV-03: a failed
+          identity check rejects the verdict, never the fact or the
+          person), so the note is what keeps the drift visible.
         """
         if self.verdicts is None:
             resolved: dict[str, dict] = {}
             recalls: dict[str, dict] = {}
             latest: dict[str, dict] = {}
             malformed = 0
+            drifted = 0
         else:
-            resolved = self.verdicts.resolved()
+            resolved = self.resolved_fact_verdicts()
             recalls = self.verdicts.recalls()
             latest = self.verdicts.load()
             malformed = self.verdicts.malformed_lines()
+            drifted = len(self.drifted_verdicts())
 
-        fact_map = _index_fact_map(self)
+        fact_map = self.fact_map()
         reviewed_by = self._reviewed_by_key()
         folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
             self, recalls, fact_map, resolved, reviewed_by
@@ -1055,6 +1121,16 @@ class ReviewSession:
                 "message": (
                     f"{malformed} unparsable sidecar lines skipped; "
                     "their records are missing from this view."
+                ),
+            })
+        if drifted:
+            notes.append({
+                "code": "drifted_verdict_records",
+                "message": (
+                    f"{drifted} verdict records name a fact_id that now denotes "
+                    "different content (the id was recycled by a later crawl); "
+                    "they are not applied to any fact. Re-record the facts or "
+                    "migrate the sidecar."
                 ),
             })
         return {"rows": rows, "notes": notes}
@@ -1099,11 +1175,11 @@ class ReviewSession:
             recalls: dict[str, dict] = {}
             latest: dict[str, dict] = {}
         else:
-            resolved = self.verdicts.resolved()
+            resolved = self.resolved_fact_verdicts()
             recalls = self.verdicts.recalls()
             latest = self.verdicts.load()
 
-        fact_map = _index_fact_map(self)
+        fact_map = self.fact_map()
         folded_export_ids, _, _ = _folded_recall_rows(
             self, recalls, fact_map, resolved, {}
         )
@@ -1211,9 +1287,9 @@ class ReviewSession:
         if self.verdicts is None:
             resolved: dict[str, dict] = {}
         else:
-            resolved = self.verdicts.resolved()
+            resolved = self.resolved_fact_verdicts()
         reviewed_by = self._reviewed_by_key()
-        fact_map = _index_fact_map(self)
+        fact_map = self.fact_map()
 
         people: list[dict] = []
         for person in self.people:  # index order == id order (discovery order)
@@ -1299,6 +1375,37 @@ def _fact_stable_key(info: dict) -> str:
             pair, entry.get("field"), entry.get("value")
         )
     return ""
+
+
+def _verdict_agrees_with_fact(rec: dict, info: dict | None) -> bool:
+    """Whether one stored verdict record still names the fact its
+    ``fact_id`` denotes (M048).
+
+    The check is fail-closed only where there is evidence to compare:
+
+    - ``info is None``: the id names no fact in this export.  Nothing was
+      recycled into it, so the record is kept (the stale-verdict row path
+      reports it honestly).
+    - an empty stored ``stable_key``: a legacy record carries no content
+      identity, so there is no evidence contradicting the id; it keeps the
+      pre-M048 behaviour.
+    - an unknown kind (``_fact_stable_key`` answers ""): no key can be
+      computed, so the record is not refused on a fabricated mismatch.
+
+    Otherwise the stored key must equal the key the index entry computes
+    now.  A mismatch means a later crawl reused the ``fact_id`` for
+    different content; the verdict is rejected -- never the fact or the
+    person (INV-03 shape: a failed check rejects the edge, not the node).
+    """
+    if info is None:
+        return True
+    stored = rec.get("stable_key") or ""
+    if not stored:
+        return True
+    fact_key = _fact_stable_key(info)
+    if not fact_key:
+        return True
+    return stored == fact_key
 
 
 def _reviewed_dict(rec: dict | None) -> dict | None:
@@ -1748,7 +1855,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
                 self._send_json_error(status, message or "request failed")
             return
         if segments == ["", "api", "verdicts"]:
-            self._send_json(self.session.verdicts.resolved())
+            self._send_json(self.session.resolved_fact_verdicts())
             return
         if segments == ["", "api", "recalls"]:
             self._send_json(self.session.verdicts.recalls())
@@ -1882,12 +1989,16 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         # The cross-cycle stable key is computed from the index entry at
         # write time (R082): a future cycle cannot reconstruct this cycle's
         # name/field/value from its shifted ids, so it is persisted now.
-        info = _index_fact_map(self.session).get(fact_id, {})
+        # The stable_fact_id (M048/S04, D151) is the stronger content
+        # identity the index exports beside the fact; it names the fact
+        # unambiguously where the name+field+value key cannot.
+        info = self.session.fact_map().get(fact_id, {})
         try:
             record = self.session.verdicts.record(
                 fact_id=fact_id, verdict=verdict, comment=comment,
                 person_id=person_id, fact_kind=fact_kind,
                 stable_key=_fact_stable_key(info),
+                stable_fact_id=review_verdicts.stable_fact_id_for_fact(info),
             )
         except ValueError as exc:
             self._send_json_error(400, str(exc))
@@ -2024,12 +2135,18 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         stable_key = review_verdicts.stable_fact_key(
             self.session._person_name(person), field, value
         )
+        # A missing fact is by definition absent from the export, so its
+        # cross-crawl id is derived from the person's stable id and the
+        # field alone -- the same shape a person fact uses (M048/S04).
+        stable_id = person.get("stable_id") or ""
+        stable_fact_id = f"{stable_id}/{field}" if stable_id else ""
         return self.session.verdicts.record_recall_fact(
             person_id=person_id,
             field=field,
             value=value,
             comment=comment,
             stable_key=stable_key,
+            stable_fact_id=stable_fact_id,
         )
 
     def _handle_delete_recall(self, recall_id: str) -> None:

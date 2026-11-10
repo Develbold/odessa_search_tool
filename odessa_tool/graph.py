@@ -17,6 +17,7 @@ from typing import Iterable, Literal
 
 import networkx as nx
 
+from . import person_identity
 from .models import Evidence, FactSource, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
 
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
@@ -440,6 +441,36 @@ class PersonGraph:
         re-anchored generation root); the version the lineage reachability
         sets are keyed on (D085). Read-only."""
         return self._topology_version
+
+    def person_stable_id(self, person: Person) -> str:
+        """The path-independent content id for one person (M048/S04, D150).
+
+        ``P<n>`` is the in-run handle (discovery/arrival order, renumbered
+        on every re-crawl); this id is derived only from the person's
+        exported content -- name key plus canonicalized birth/death data
+        -- so a re-crawl that renumbers ``P<n>`` still resolves the same
+        person. It is intentionally computed on demand from the person's
+        *final* fields rather than cached at ``_new_id`` time: birth/death
+        data arrives later through :meth:`merge_person_attrs`, and an id
+        minted at creation would bind to an empty suffix.
+
+        The canonicalization is :mod:`odessa_tool.person_identity`'s
+        contract (its copy of ``_canonical_identity_suffix`` is pinned
+        against this module's helper by the S03 property test). Any
+        change to the canonical parts -- name key or the four
+        disambiguating data fields -- must bump
+        ``person_identity._IDENTITY_PAYLOAD_VERSION``; otherwise every
+        previously minted cross-crawl binding silently points at a
+        different person.
+        """
+        return person_identity.stable_person_id(
+            person.primary_given,
+            person.primary_surname,
+            birth_year=person.birth_year,
+            birth_place=person.birth_place,
+            death_year=person.death_year,
+            death_place=person.death_place,
+        )
 
     def _new_id(self) -> str:
         pid = f"P{self._next_id}"
