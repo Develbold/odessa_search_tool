@@ -140,6 +140,24 @@ class CrawlConfig:
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
     export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml", "csv"])
 
+    # Kinship census. Every crawl logs one INFO census block at the end
+    # (counts only: blood relatives, spouses of blood relatives, connected
+    # only through marriage, not connected; the degree table; and the
+    # ambiguity count). This flag adds one INFO line per person with their
+    # kinship degree/term and display name -- off by default because those
+    # lines carry names. The census is measurement only: it changes no
+    # person, relationship, request, or search-order behaviour.
+    kinship_detail: bool = False
+
+    # Kinship graph files. Every crawl writes ``<base>_kinship.csv`` (one
+    # row per person with the MRCA degree/removal/term) and
+    # ``<base>_kinship.dot`` (an undirected Graphviz graph of the origin plus
+    # blood and affinal relatives) next to the other exports. Both are
+    # personal-data artefacts -- they carry names -- so the flag exists to
+    # suppress them for a run whose output leaves the machine. Suppression
+    # changes no crawl behaviour, exactly like ``kinship_detail``.
+    kinship_graph: bool = True
+
     @property
     def user_agent(self) -> str:
         contact = self.contact or "no contact info provided"

@@ -166,6 +166,31 @@ def test_strategy_ancestors_first_reaches_crawl_config_as_default(tmp_path, monk
     assert captured["config"].search_strategy == "ancestors-first"
 
 
+def test_kinship_detail_is_off_by_default():
+    # Carries names into the log, so it must stay opt-in at every layer.
+    assert _parse().kinship_detail is False
+    assert CrawlConfig(given_name="Otto", surname="Brenner").kinship_detail is False
+
+
+def test_kinship_detail_reaches_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--kinship-detail", "--output-dir", str(tmp_path), "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].kinship_detail is True
+
+
 def test_tui_is_off_by_default():
     assert _parse().tui is False
 

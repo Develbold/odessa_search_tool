@@ -1,0 +1,570 @@
+"""Read-only MRCA-based kinship classification.
+
+Kinship is *consanguinity* computed from recorded parent-child edges only.
+Spouse and sibling edges never confer blood kinship: a sibling edge without a
+recorded shared parent is connection, not descent, so the person is
+``unrelated`` but still ``connected`` (see :class:`Kinship`).
+
+The standard genealogical definitions are used:
+
+* ``up_root`` / ``up_person`` are the generation counts from the origin and
+  from the person up to one nearest common ancestor;
+* ``degree = up_root + up_person`` and ``removal = |up_root - up_person|``;
+* the person is classified by the minimum ``(degree, removal)`` when more
+  than one nearest-common-ancestor path exists (endogamy / pedigree
+  collapse), and every path is retained in ``paths``.
+
+"Nearest common ancestor" means a *lowest* common ancestor: an ancestor of
+both people that has no descendant which is also an ancestor of both. A
+common ancestor's own ancestors are deliberately not separate paths --
+otherwise every sibling with recorded grandparents would also be a first
+cousin, a second cousin, and so on, and the ambiguity count would mean
+nothing. This is the MRCA the milestone's arithmetic is defined on.
+
+The module is pure computation over the in-memory graph: it mutates nothing
+and imports nothing from ``crawl`` (the crawl imports it, never the reverse).
+The whole map is memoized per graph on
+``(root_id, graph.topology_version, graph.identity_version)`` -- the two
+existing D085 counters, no new one. ``topology_version`` covers edge changes
+and re-anchored roots; ``identity_version`` is also needed because the map
+enumerates *every* Person, including a newly created, still-unconnected node
+that bumps no topology.
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+import tempfile
+import weakref
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable, TextIO
+
+if TYPE_CHECKING:
+    from .graph import PersonGraph
+
+
+@dataclass(frozen=True)
+class Kinship:
+    """One person's kinship to the origin.
+
+    ``degree``/``removal`` are ``None`` when no nearest common ancestor
+    exists. ``up_root``/``up_person`` are the depths of the chosen (minimum)
+    path's common ancestor, or ``-1``/``-1`` when there is no blood path.
+    ``paths`` is the frozenset of every ``(degree, removal)`` reachable via
+    a nearest common ancestor (one element for an unambiguous relationship).
+    ``affinal`` marks a person with no blood path who is a spouse of someone
+    who has one; ``connected`` marks membership in the origin's undirected
+    relationship component.
+    """
+
+    degree: int | None
+    removal: int | None
+    up_root: int
+    up_person: int
+    term: str
+    paths: frozenset[tuple[int, int]]
+    affinal: bool
+    connected: bool
+
+
+_ORDINAL_WORDS: dict[int, str] = {
+    1: "first",
+    2: "second",
+    3: "third",
+    4: "fourth",
+    5: "fifth",
+    6: "sixth",
+    7: "seventh",
+    8: "eighth",
+    9: "ninth",
+    10: "tenth",
+}
+
+_REMOVAL_WORDS: dict[int, str] = {
+    1: "once",
+    2: "twice",
+    3: "three times",
+    4: "four times",
+    5: "five times",
+    6: "six times",
+    7: "seven times",
+    8: "eight times",
+    9: "nine times",
+    10: "ten times",
+}
+
+
+def _ordinal(value: int) -> str:
+    """``1 -> first``, ``2 -> second``, ..., ``21 -> 21st`` (genealogical
+    cousins use words for the common small numbers and the numeric form
+    beyond the table)."""
+    word = _ORDINAL_WORDS.get(value)
+    if word is not None:
+        return word
+    if 10 <= value % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+    return f"{value}{suffix}"
+
+
+def _removal_word(value: int) -> str:
+    word = _REMOVAL_WORDS.get(value)
+    if word is not None:
+        return word
+    return f"{value} times"
+
+
+def _great_prefix(count: int) -> str:
+    """``0 -> ''``, ``1 -> 'great-'``, ``2 -> 'great-great-'``.
+
+    The repeated style (``great-great-grandparent``) is the one the term
+    table spells out; an "Nth-great-grandparent" in prose is the same ladder
+    read by its number of greats.
+    """
+    return "great-" * max(0, count)
+
+
+def _ancestor_term(depth: int) -> str:
+    if depth == 1:
+        return "parent"
+    if depth == 2:
+        return "grandparent"
+    return f"{_great_prefix(depth - 2)}grandparent"
+
+
+def _descendant_term(depth: int) -> str:
+    if depth == 1:
+        return "child"
+    if depth == 2:
+        return "grandchild"
+    return f"{_great_prefix(depth - 2)}grandchild"
+
+
+def kinship_term(up_root: int, up_person: int) -> str:
+    """Map generation counts to a named kinship term.
+
+    ``up_root`` counts generations from the origin up to the common
+    ancestor, ``up_person`` the generations from the person up to the same
+    ancestor. Negative values mean "no common ancestor" and return
+    ``unrelated``. Affinal ("spouse of a blood relative") is *not* derived
+    here -- the caller keeps that distinction in :attr:`Kinship.affinal`.
+
+    The table:
+
+    * one side ``0`` -- the direct ancestor ladder (``parent``,
+      ``grandparent``, ``great-grandparent``, ...) or the descendant ladder
+      (``child``, ``grandchild``, ``great-grandchild``, ...);
+    * ``min == 1`` -- ``sibling``; otherwise ``aunt/uncle`` (the person is
+      the origin's ancestor's sibling-side relative) or ``niece/nephew``
+      (the person is a sibling's descendant), with ``great-`` repeated
+      ``max - min - 1`` times;
+    * ``min >= 2`` -- the cousin ladder: ``first``/``second``/... cousin,
+      plus ``once``/``twice``/... removed when the generations differ.
+    """
+    if up_root < 0 or up_person < 0:
+        return "unrelated"
+    if up_root == 0 and up_person == 0:
+        return "self"
+    if up_person == 0:
+        return _ancestor_term(up_root)
+    if up_root == 0:
+        return _descendant_term(up_person)
+
+    low = min(up_root, up_person)
+    high = max(up_root, up_person)
+
+    if low == 1:
+        if high == 1:
+            return "sibling"
+        prefix = _great_prefix(high - low - 1)
+        # More generations on the origin's side means the origin is the
+        # descendant: the person is the parent-generation sibling, i.e. an
+        # aunt/uncle. Otherwise the person is the sibling's descendant.
+        if up_root > up_person:
+            return f"{prefix}aunt/uncle"
+        return f"{prefix}niece/nephew"
+
+    cousin = _ordinal(low - 1)
+    removal = high - low
+    if removal == 0:
+        return f"{cousin} cousin"
+    return f"{cousin} cousin {_removal_word(removal)} removed"
+
+
+def ancestor_depths(graph: "PersonGraph", person_id: str) -> dict[str, int]:
+    """Every ancestor of ``person_id`` mapped to its minimum generation
+    distance, walking parent-child edges upward (parent <- child).
+
+    The person itself is included at depth ``0`` so a common-ancestor search
+    can see the origin as the common ancestor of their own descendant. BFS
+    makes the first-visit depth the minimum distance. A person with no
+    recorded parent is simply ``{person_id: 0}`` (or an empty-ish map for an
+    unknown id); this function never raises for a partial graph.
+    """
+    pcg = graph.parent_child_view()
+    depths: dict[str, int] = {person_id: 0}
+    queue: deque[str] = deque([person_id])
+    while queue:
+        current = queue.popleft()
+        if not pcg.has_node(current):
+            continue
+        for parent in pcg.predecessors(current):
+            if parent not in depths:
+                depths[parent] = depths[current] + 1
+                queue.append(parent)
+    return depths
+
+
+def _lowest_common_ancestors(
+    pcg,
+    root_depths: dict[str, int],
+    person_depths: dict[str, int],
+) -> list[tuple[int, int, str]]:
+    """The nearest (lowest) common ancestors as ``(up_root, up_person, id)``.
+
+    A common ancestor is lowest when none of its children in the
+    parent-child view is also a common ancestor. That single check is
+    sufficient because the set of common ancestors is upward-closed: if a
+    proper descendant is shared, the child on the path to it is shared too.
+    """
+    common = set(root_depths) & set(person_depths)
+    lowest: list[tuple[int, int, str]] = []
+    for ca in common:
+        if pcg.has_node(ca) and (set(pcg.successors(ca)) & common):
+            continue
+        lowest.append((root_depths[ca], person_depths[ca], ca))
+    return lowest
+
+
+def _paths_for(
+    pcg,
+    root_depths: dict[str, int],
+    person_depths: dict[str, int],
+) -> tuple[frozenset[tuple[int, int]], tuple[int, int] | None]:
+    """``(paths, chosen)`` for one person, or ``(empty, None)`` when no
+    nearest common ancestor exists.
+
+    ``paths`` holds every reachable ``(degree, removal)``; ``chosen`` is the
+    ``(up_root, up_person)`` pair of the deterministic minimum by
+    ``(degree, removal)``, which is the pair :func:`kinship_term` receives.
+    """
+    candidates = _lowest_common_ancestors(pcg, root_depths, person_depths)
+    if not candidates:
+        return frozenset(), None
+    paths = frozenset(
+        (up_root + up_person, abs(up_root - up_person))
+        for up_root, up_person, _ in candidates
+    )
+    up_root, up_person, _ = min(
+        candidates,
+        key=lambda item: (
+            item[0] + item[1],
+            abs(item[0] - item[1]),
+            item[0],
+            item[1],
+            item[2],
+        ),
+    )
+    return paths, (up_root, up_person)
+
+
+# Per-graph memo: WeakKeyDictionary so a finished crawl's graph (and its map)
+# can be collected. The entry is (key, map) where key is
+# (root_id, topology_version, identity_version). This is a plain dict on
+# purpose -- not an lru_cache -- so the conftest autouse clear_memos fixture
+# (module-level caches only) stays orthogonal, exactly like search_order.py's
+# resolve memo.
+_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def kinship_of(graph: "PersonGraph", root_id: str) -> dict[str, Kinship]:
+    """Classify every Person in ``graph`` relative to ``root_id``.
+
+    Returns a mapping from person id to :class:`Kinship`. Purely read-only:
+    no node, edge, or version counter is touched. The returned dict is the
+    memoized object -- callers must treat it as read-only and not mutate it.
+
+    The memo is keyed on ``(root_id, topology_version, identity_version)``,
+    the same bump-driven invalidation contract ``PersonGraph.lineage()``
+    documents. A topology change (edge added/removed, root re-anchored) or a
+    new Person both invalidate it; nothing else can change the answer.
+    """
+    key = (root_id, graph.topology_version, graph.identity_version)
+    cached = _MEMO.get(graph)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    result = _compute(graph, root_id)
+    _MEMO[graph] = (key, result)
+    return result
+
+
+_KINSHIP_CSV_HEADER = (
+    "id",
+    "display_name",
+    "given_name",
+    "surname",
+    "degree",
+    "removal",
+    "kinship_type",
+    "affinal",
+    "in_origin_component",
+    "path_count",
+)
+
+
+def _atomic_replace(path: Path, write: Callable[[TextIO], None]) -> None:
+    """Write ``path`` through a same-directory temp file, then replace.
+
+    ``write`` receives the open text handle. A crash leaves the previous
+    file intact rather than a half-written one; the temp file is always
+    removed on failure. The parent directory is created first so a fresh
+    output directory works exactly like an existing one.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            write(handle)
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def _kinship_sort_key(person, kinship: Kinship) -> tuple:
+    """Sort the CSV so the origin and the closest blood kin come first.
+
+    Blood paths sort before the no-blood-path rows (``degree is None``
+    last), then by ``(degree, removal)``, then by surname/given/id -- the
+    documented deterministic order.
+    """
+    return (
+        kinship.degree is None,
+        kinship.degree if kinship.degree is not None else 0,
+        kinship.removal if kinship.removal is not None else 0,
+        person.primary_surname,
+        person.primary_given,
+        person.id,
+    )
+
+
+def write_kinship_csv(
+    graph: "PersonGraph",
+    kinship_map: dict[str, Kinship],
+    path: Path | str,
+    root_id: str,
+) -> None:
+    """Write the kinship classification as one spreadsheet row per person.
+
+    The header is fixed: ``id, display_name, given_name, surname, degree,
+    removal, kinship_type, affinal, in_origin_component, path_count``.
+    ``degree``/``removal`` are empty for every person with no blood path
+    (``kinship_type`` ``affinal`` or ``unrelated``). ``path_count`` is the
+    number of distinct ``(degree, removal)`` paths recorded by the MRCA
+    walk -- 1 for an unambiguous relationship, 0 when no path exists, and
+    more when endogamy/pedigree collapse gives the person several degrees.
+    ``in_origin_component`` is the undirected connected flag (marriage and
+    sibling edges count here, unlike blood kinship).
+
+    Rows are sorted by ``(degree is None, degree, removal, surname, given,
+    id)``: the origin (degree 0) first, then the closest blood kin, then
+    the no-blood-path people. The write is atomic (temp file + replace) and
+    UTF-8 so a crash never leaves a half-written export. ``root_id`` is the
+    origin the classification was computed from; its degree-0 row is the
+    first data row.
+    """
+    path = Path(path)
+    people = list(graph.people())
+    people.sort(key=lambda person: _kinship_sort_key(person, kinship_map[person.id]))
+
+    def write(handle) -> None:
+        writer = csv.writer(handle)
+        writer.writerow(_KINSHIP_CSV_HEADER)
+        for person in people:
+            kinship = kinship_map[person.id]
+            writer.writerow([
+                person.id,
+                person.display_name(),
+                person.primary_given,
+                person.primary_surname,
+                "" if kinship.degree is None else kinship.degree,
+                "" if kinship.removal is None else kinship.removal,
+                kinship.term,
+                "true" if kinship.affinal else "false",
+                "true" if kinship.connected else "false",
+                len(kinship.paths),
+            ])
+
+    _atomic_replace(path, write)
+
+
+def _dot_escape(value: str) -> str:
+    """Quote-escape a DOT string the way ``graph_export._write_dot_manual``
+    does: escape ``"`` only. The corpus' names carry no backslashes, and
+    matching the existing exporter's convention keeps both DOT files
+    readable by the same tools."""
+    return value.replace('"', '\\"')
+
+
+def kinship_dot_member_ids(
+    kinship_map: dict[str, Kinship], root_id: str,
+) -> set[str]:
+    """The DOT node set: the origin plus every blood or affinal person.
+
+    This is the one membership rule ``write_kinship_dot`` uses and the
+    crawl log counts, so the file and its reported node count cannot
+    drift apart.
+    """
+    members = {root_id}
+    for person_id, kinship in kinship_map.items():
+        if kinship.degree is not None or kinship.affinal:
+            members.add(person_id)
+    return members
+
+
+def write_kinship_dot(
+    graph: "PersonGraph",
+    kinship_map: dict[str, Kinship],
+    path: Path | str,
+    root_id: str,
+) -> None:
+    """Write the kinship graph as an undirected Graphviz ``graph kin``.
+
+    Membership rule: the origin plus every person whose class is blood
+    (``degree is not None``) or affinal (spouse of a blood relative).
+    People with no blood or affinal tie are omitted deliberately -- they
+    are the majority of a real corpus (crawl reach, not kinship), so
+    including them would make the file an unrenderable hairball and would
+    re-import the same non-kinship information the CSV already carries.
+    Every omitted person is still in ``*_kinship.csv``.
+
+    Nodes are ``<person id> [label="<display name>\\n<kinship type>",
+    kinship_type="<term>"]``; names are quote-escaped with the same
+    convention ``graph_export._write_dot_manual`` uses. Edges are every
+    recorded relationship with BOTH endpoints in the node set, labelled
+    with the relation type only (``parent-child``/``spouse``/``sibling``,
+    no confidence). Node and edge order is deterministic (person id, then
+    sorted endpoints, then type), and the file is written atomically.
+    Relationship direction is not what this file is for, hence the
+    undirected graph.
+    """
+    path = Path(path)
+    people = {person.id: person for person in graph.people()}
+    members = kinship_dot_member_ids(kinship_map, root_id)
+
+    lines = ["graph kin {"]
+    for person_id in sorted(members):
+        person = people.get(person_id)
+        name = person.display_name() if person is not None else person_id
+        kinship = kinship_map.get(person_id)
+        term = kinship.term if kinship is not None else "unrelated"
+        label = _dot_escape(f"{name}\\n{term}")
+        lines.append(
+            f'  "{person_id}" [label="{label}", '
+            f'kinship_type="{_dot_escape(term)}"];'
+        )
+
+    edges = sorted(
+        (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b), rel.type)
+        for rel in graph.relationships()
+        if rel.person_a in members and rel.person_b in members
+    )
+    for person_a, person_b, rel_type in edges:
+        lines.append(f'  "{person_a}" -- "{person_b}" [label="{rel_type}"];')
+    lines.append("}")
+
+    def write(handle) -> None:
+        handle.write("\n".join(lines) + "\n")
+
+    _atomic_replace(path, write)
+
+
+def _spouse_adjacency(graph: "PersonGraph") -> dict[str, set[str]]:
+    """Undirected spouse adjacency in one pass over the relationship view."""
+    adjacency: dict[str, set[str]] = {}
+    for rel in graph.relationships():
+        if rel.type != "spouse":
+            continue
+        adjacency.setdefault(rel.person_a, set()).add(rel.person_b)
+        adjacency.setdefault(rel.person_b, set()).add(rel.person_a)
+    return adjacency
+
+
+def _compute(graph: "PersonGraph", root_id: str) -> dict[str, Kinship]:
+    people = list(graph.people())
+    person_ids = [person.id for person in people]
+    pcg = graph.parent_child_view()
+    root_depths = ancestor_depths(graph, root_id)
+    connected = graph.connected_people(root_id)
+    spouse_adjacency = _spouse_adjacency(graph)
+
+    depths_by_person = {
+        person_id: ancestor_depths(graph, person_id) for person_id in person_ids
+    }
+
+    # First pass: blood paths. A person is blood-related exactly when at
+    # least one nearest common ancestor exists. The origin is self by
+    # definition (its own common ancestor is itself at depth 0).
+    blood: dict[str, tuple[frozenset[tuple[int, int]], tuple[int, int]] | None] = {
+        root_id: (frozenset({(0, 0)}), (0, 0)),
+    }
+    for person_id in person_ids:
+        if person_id == root_id:
+            continue
+        paths, chosen = _paths_for(pcg, root_depths, depths_by_person[person_id])
+        blood[person_id] = (paths, chosen) if chosen is not None else None
+
+    result: dict[str, Kinship] = {}
+    for person_id in person_ids:
+        paths_and_chosen = blood.get(person_id)
+        is_connected = person_id in connected
+        if person_id == root_id:
+            result[person_id] = Kinship(
+                degree=0,
+                removal=0,
+                up_root=0,
+                up_person=0,
+                term="self",
+                paths=frozenset({(0, 0)}),
+                affinal=False,
+                connected=is_connected,
+            )
+            continue
+        if paths_and_chosen is not None:
+            paths, (up_root, up_person) = paths_and_chosen
+            degree, removal = min(paths, key=lambda pair: (pair[0], pair[1]))
+            result[person_id] = Kinship(
+                degree=degree,
+                removal=removal,
+                up_root=up_root,
+                up_person=up_person,
+                term=kinship_term(up_root, up_person),
+                paths=paths,
+                affinal=False,
+                connected=is_connected,
+            )
+            continue
+        # No nearest common ancestor. Affinal means exactly one recorded
+        # spouse step from someone who does have one; further marriage
+        # steps stay plain "unrelated" (they are connected, not affinal).
+        affinal = any(
+            blood.get(spouse_id) is not None
+            for spouse_id in spouse_adjacency.get(person_id, ())
+        )
+        result[person_id] = Kinship(
+            degree=None,
+            removal=None,
+            up_root=-1,
+            up_person=-1,
+            term="affinal" if affinal else "unrelated",
+            paths=frozenset(),
+            affinal=affinal,
+            connected=is_connected,
+        )
+    return result

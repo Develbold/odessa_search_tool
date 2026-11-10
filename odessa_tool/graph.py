@@ -442,6 +442,16 @@ class PersonGraph:
         sets are keyed on (D085). Read-only."""
         return self._topology_version
 
+    def parent_child_view(self) -> nx.DiGraph:
+        """The parent-child-only view (parent -> child), as a live graph.
+
+        Read-only: callers must treat it as a view and never mutate it.
+        Exposed so kinship.py can walk descent without reaching into the
+        private attribute from another module (and without copying the
+        graph per call). Every mutation goes through add_relationship /
+        split paths, which keep this view in lockstep with the topology
+        counter."""
+        return self._parent_child_graph
     def person_stable_id(self, person: Person) -> str:
         """The path-independent content id for one person (M048/S04, D150).
 

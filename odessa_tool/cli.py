@@ -91,6 +91,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--yes", action="store_true", help="Skip the interactive robots.txt confirmation prompt")
     parser.add_argument("--no-fetch-documents", action="store_true", help="Only use search-result snippets, never fetch full documents")
     parser.add_argument(
+        "--kinship-detail", action="store_true",
+        help="After the crawl-end kinship census (which always logs counts), log one line per "
+             "person with their kinship degree, term, and name. Off by default because those "
+             "lines carry names",
+    )
+    parser.add_argument(
+        "--no-kinship-graph", action="store_true",
+        help="Do not write the two kinship graph files every crawl otherwise writes "
+             "(<base>_kinship.csv and <base>_kinship.dot). Both carry real names, so suppress "
+             "them for a run whose output leaves the machine. The census log is unaffected",
+    )
+    parser.add_argument(
         "--cache-dir", type=Path, default=Path(".odessa_cache"),
         help="Directory for the on-disk HTTP response cache, shared across runs/output dirs (default .odessa_cache)",
     )
@@ -201,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         output_dir=args.output_dir,
         contact=args.contact,
         fetch_full_documents=not args.no_fetch_documents,
+        kinship_detail=args.kinship_detail,
+        kinship_graph=not args.no_kinship_graph,
         export_formats=args.formats,
         cache_dir=args.cache_dir,
         use_cache=not args.no_cache,

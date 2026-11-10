@@ -17,6 +17,13 @@ from .graph import (
     build_relationship,
 )
 from .http_client import PoliteSession, RequestBudgetExceeded
+from .kinship import (
+    Kinship,
+    kinship_dot_member_ids,
+    kinship_of,
+    write_kinship_csv,
+    write_kinship_dot,
+)
 from .models import Evidence, FactSource, Person, RelationCandidate, Relationship, SearchHit
 from .normalization import VariantTable, load_variant_table, person_identity_key
 from .review_verdicts import VerdictStore, store_path_for_index
@@ -1851,6 +1858,127 @@ def _presence_avoidant_seed_gate(
     return gated, suppressed
 
 
+def _kinship_detail_order(census, people):
+    """Sort a kinship map for the per-person detail log.
+
+    Blood relatives come first, ordered by ``(degree, removal)``, then
+    everyone with no blood path ordered by name. The person id is the final
+    tie-breaker so the order is deterministic for same-named people.
+    """
+
+    def key(item):
+        person_id, kinship = item
+        person = people.get(person_id)
+        given = person.primary_given if person is not None else ""
+        surname = person.primary_surname if person is not None else ""
+        return (
+            kinship.degree is None,
+            kinship.degree if kinship.degree is not None else 0,
+            kinship.removal if kinship.removal is not None else 0,
+            given,
+            surname,
+            person_id,
+        )
+
+    return sorted(census.items(), key=key)
+
+
+def _log_kinship_census(
+    graph: PersonGraph,
+    root_id: str,
+    root_name: str,
+    logger: logging.Logger,
+    *,
+    detail: bool,
+) -> dict[str, Kinship] | None:
+    """Log the crawl-end kinship census for ``root_id`` (read-only).
+
+    Returns the computed map so the caller can write the kinship graph
+    files from the same classification (one computation, one failure
+    surface); returns ``None`` when the census could not be computed.
+
+    One INFO block: the four class counts, the degree table, and the
+    ambiguity count. The four counts partition every Person, with the origin
+    itself counted under "blood relatives" as its own degree-0 relative and
+    excluded from the degree table (which lists degree >= 1 only); that is
+    what makes the headline count one larger than the table's sum on the
+    measured corpus (419 vs 418).
+
+    ``detail`` adds one INFO line per person (degree, removal, term, display
+    name) sorted by ``(degree, removal, given, surname)``; people with no
+    blood path print once with ``degree=-``. It is opt-in because the lines
+    carry names.
+
+    Diagnostic only: the census can never fail a crawl. Any exception is
+    logged as one WARNING naming the exception type and the crawl continues
+    with its graph exactly as it would without the census.
+    """
+    try:
+        census = kinship_of(graph, root_id)
+        people = {person.id: person for person in graph.people()}
+
+        blood = sum(1 for k in census.values() if k.degree is not None)
+        affinal = sum(1 for k in census.values() if k.affinal)
+        in_law_only = sum(
+            1 for k in census.values()
+            if k.connected and k.degree is None and not k.affinal
+        )
+        not_connected = sum(1 for k in census.values() if not k.connected)
+
+        by_degree: dict[int, int] = {}
+        terms_by_degree: dict[int, set[str]] = {}
+        for kinship in census.values():
+            if kinship.degree is None or kinship.degree == 0:
+                continue
+            by_degree[kinship.degree] = by_degree.get(kinship.degree, 0) + 1
+            terms_by_degree.setdefault(kinship.degree, set()).add(kinship.term)
+
+        # "Reachable by more than one degree": count distinct degrees, not
+        # paths -- two paths of the same degree are not an ambiguous
+        # classification and the minimum is the same either way.
+        ambiguous = sum(
+            1 for k in census.values()
+            if len({degree for degree, _ in k.paths}) > 1
+        )
+
+        logger.info(
+            "Kinship from %s: %d blood relatives, %d spouses of blood relatives, "
+            "%d connected only through marriage, %d not connected",
+            root_name, blood, affinal, in_law_only, not_connected,
+        )
+        degree_cells = "  ".join(
+            "%d: %d (%s)"
+            % (degree, by_degree[degree], "/".join(sorted(terms_by_degree[degree])))
+            for degree in sorted(by_degree)
+        )
+        logger.info("Kinship degrees: %s", degree_cells or "none")
+        logger.info(
+            "Kinship ambiguity: %d people reachable by more than one degree (minimum kept)",
+            ambiguous,
+        )
+
+        if detail:
+            for person_id, kinship in _kinship_detail_order(census, people):
+                person = people.get(person_id)
+                name = person.display_name() if person is not None else person_id
+                if kinship.degree is None:
+                    logger.info(
+                        "degree=- removal=- term=%s %s", kinship.term, name,
+                    )
+                else:
+                    logger.info(
+                        "degree=%d removal=%d term=%s %s",
+                        kinship.degree, kinship.removal, kinship.term, name,
+                    )
+        return census
+    except Exception as exc:  # noqa: BLE001 -- diagnostic only, never fatal
+        logger.warning(
+            "Kinship census failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+        return None
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -2178,4 +2306,50 @@ def run_crawl(
         splits,
         flagged,
     )
+
+    # M043/S01: read-only kinship census of the finished graph. Diagnostic
+    # only -- it mutates nothing and can never fail the crawl (the helper
+    # catches and logs). Counts always; the per-person detail is opt-in
+    # because it carries names.
+    census = _log_kinship_census(
+        graph, root_person.id, root_person.display_name(), logger,
+        detail=config.kinship_detail,
+    )
+
+    # M043/S02: persist the classification next to the other exports so the
+    # operator can open it in a spreadsheet (CSV, every person) or Graphviz
+    # (DOT, blood + affinal only -- see write_kinship_dot's membership rule).
+    # Same failure contract as the census: a write error is one WARNING and
+    # never fails the crawl, and the graph it returns is unchanged. Opt-out
+    # because the files carry names (personal data, INV-05). The census map
+    # is reused so a failed classification warns once, not twice.
+    if not config.kinship_graph:
+        logger.info(
+            "Kinship graph files suppressed (--no-kinship-graph)."
+        )
+    elif census is None:
+        logger.info(
+            "Kinship graph files skipped: the kinship classification census failed."
+        )
+    else:
+        try:
+            kinship_csv_path = config.output_dir / f"{config.export_base_name}_kinship.csv"
+            kinship_dot_path = config.output_dir / f"{config.export_base_name}_kinship.dot"
+            write_kinship_csv(graph, census, kinship_csv_path, root_person.id)
+            write_kinship_dot(graph, census, kinship_dot_path, root_person.id)
+            dot_nodes = kinship_dot_member_ids(census, root_person.id)
+            dot_edges = sum(
+                1 for rel in graph.relationships()
+                if rel.person_a in dot_nodes and rel.person_b in dot_nodes
+            )
+            logger.info(
+                "Wrote kinship graph: %s (%d people), %s (%d nodes, %d edges)",
+                kinship_csv_path, len(list(graph.people())),
+                kinship_dot_path, len(dot_nodes), dot_edges,
+            )
+        except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+            logger.warning(
+                "Kinship graph files failed (%s: %s); continuing without them.",
+                type(exc).__name__, exc,
+            )
     return graph

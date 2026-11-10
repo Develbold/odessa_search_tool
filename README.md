@@ -14,6 +14,10 @@ Output:
   GEDCOM file -- useful for spotting extraction noise.
 - A **CSV export** (one file for people, one for relationships) -- a flat
   spreadsheet view of everything found, evidence included.
+- Two **kinship graph files** (a CSV of degree/removal/term per person and
+  a Graphviz DOT of the blood-and-affinal core) written at crawl end; see
+  [The kinship graph files](#the-kinship-graph-files). They carry real
+  names and can be suppressed with `--no-kinship-graph`.
 
 ## Important: read this before running it against the live site
 
@@ -106,6 +110,8 @@ Key options:
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
+| `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
+| `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
 | `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
 | `--review-only` | Write only the review export -- equivalent to `--formats review`. Skips GEDCOM, GraphML, CSV, DOT and PNG, including the linked GEDCOM. A conflicting explicit `--formats` list -- anything other than the default list or `review` itself -- is refused with a usage error, never silently overridden |
 | `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
@@ -115,6 +121,61 @@ Key options:
 
 Output files land in `--output-dir` (default `odessa_results/`), named
 after the starting person, plus a timestamped log file.
+
+### The kinship census
+
+Every run ends its log with one read-only `Kinship from <root>:` census
+block computed from recorded parent-child edges only (spouse and sibling
+edges never confer blood kinship): how many people are blood relatives,
+how many are spouses of blood relatives, how many are connected only
+through marriage, and how many are not connected at all. It then lists
+the blood-relative degree table (`1: <count> (<term>)  2: ...`) and how
+many people are reachable by more than one degree -- endogamy and pedigree
+collapse are real in these records, so the minimum degree is kept and that
+count says how many classifications are a floor rather than a unique
+answer. The census changes nothing: identical people, relationships,
+requests and search order as without it, and it can never fail a run.
+`--kinship-detail` additionally logs one line per person
+(`degree=<d> removal=<r> term=<term> <name>`, or `degree=-` when there is
+no blood path), sorted by degree, removal, given and surname. It is opt-in
+because those lines put real names in the log; the census block itself
+carries counts only.
+
+### The kinship graph files
+
+Every run also writes two files next to the other exports (both derived
+from the same classification as the census log):
+
+- `<base>_kinship.csv` -- one row per person in the graph (everyone the
+  crawl found), with the columns
+  `id,display_name,given_name,surname,degree,removal,kinship_type,affinal,in_origin_component,path_count`.
+  `degree`/`removal` are the MRCA consanguinity numbers and are empty for
+  anyone with no blood path; `kinship_type` is the term (`self`, `parent`,
+  `child`, `sibling`, `first cousin once removed`, `affinal`,
+  `unrelated`, ...); `affinal` marks a spouse of a blood relative;
+  `in_origin_component` is the undirected connected flag (marriage and
+  sibling edges count there, unlike blood kinship); `path_count` is the
+  number of distinct `(degree, removal)` paths recorded -- 1 for an
+  unambiguous relationship, 0 without a blood path, and more when
+  endogamy/pedigree collapse gives several degrees. Rows sort with the
+  origin and closest blood kin first (degree, then removal, then surname,
+  given, id), so the file opens usefully in a spreadsheet.
+- `<base>_kinship.dot` -- an undirected Graphviz `graph kin` for drawing
+  the kinship core: the origin plus every blood relative and every spouse
+  of a blood relative. Each node is labelled `<display name>` on one line
+  and the kinship term on the next, and carries a `kinship_type="<term>"`
+  attribute for filtering. Each edge is a recorded relationship whose
+  both endpoints are in that node set, labelled with the relation type
+  only (`parent-child`, `spouse`, `sibling` -- no confidence). People with
+  no blood or affinal tie are deliberately omitted from the DOT (they are
+  often the majority and would make it unrenderable); they are still in
+  the CSV.
+
+Both files are **personal-data artefacts**: they carry real names and are
+written into `--output-dir` like the other exports, so treat them with the
+same care. `--no-kinship-graph` suppresses both for a run whose output
+leaves the machine; the crawl and the census log are unchanged either
+way. A write failure is one `WARNING` and never fails the run.
 
 ### The review export
 

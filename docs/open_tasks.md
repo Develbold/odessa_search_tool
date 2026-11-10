@@ -4295,3 +4295,76 @@ before/after check that S04's adoption did not change the measured
 collision rate: the stable id is additive, so the census over the new CSV
 (which now also carries the `stable_id` column) should reproduce the same
 people/identity-key counts as its pre-wiring baseline.
+
+## 44. Kinship census: the measured baseline, and why it is measurement only (M043/S01, 2026-11-09)
+
+Every crawl now ends its log with a read-only `Kinship from <root>:` census
+block (`odessa_tool/kinship.py` + `crawl._log_kinship_census`):
+blood relatives, spouses of blood relatives, people connected only through
+marriage, and people not connected. `--kinship-detail` adds one per-person
+line (degree, removal, term, name) and is opt-in because it carries names.
+
+### The measured baseline (Nov 2026 full crawl of the reviewed root)
+
+| class | count |
+|---|---|
+| blood relatives (includes the origin as its own degree-0 relative) | 419 |
+| spouses of blood relatives | 81 |
+| connected only through marriage (no blood path) | 1,587 |
+| not connected | 1,060 |
+
+Degree table for the blood relatives by `degree = up_root + up_person`
+(degree >= 1, so the origin's own `self` row is not in it):
+
+| degree | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| people | 6 | 11 | 23 | 37 | 87 | 154 | 81 | 14 | 5 |
+
+The table sums to 418: the headline 419 includes the origin (degree 0,
+`self`), the four class counts partition all 3,147 people, and 419 + 81 +
+1,587 = 2,087 is exactly the origin's undirected connected component.
+62 blood relatives are reachable by more than one degree (endogamy /
+pedigree collapse); the minimum degree is kept and all paths are retained,
+so the whole census is a floor, not a unique answer.
+
+A warm-cache re-run of the reviewed root must reproduce these numbers, or
+state its delta honestly. The measured numbers come from the milestone
+analysis carried in `REQUIREMENTS.md`; this section is their durable,
+name-free home.
+
+### Why this is measurement only
+
+Hop distance and kinship distance diverge sharply on this corpus (people at
+2 hops range from degree 3 to degree 6, and 1,587 connected people have no
+blood path at all), so a relationship-distance stop threshold cannot be
+guessed. The census supplies the distribution from which that threshold
+can later be chosen. It is deliberately **not** a stop itself: no crawl
+bound, eligibility gate, search order, cache key, request count, or
+existing export changed. The DOT/CSV kinship exports (S02) are the other
+half of the same measurement.
+
+### The two files (M043/S02)
+
+Every crawl now writes `<base>_kinship.csv` and `<base>_kinship.dot` into
+`--output-dir` (suppress both with `--no-kinship-graph`). Both are derived
+from the same memoized classification as the census block:
+
+- **`<base>_kinship.csv`** -- every person, one row, columns
+  `id,display_name,given_name,surname,degree,removal,kinship_type,affinal,in_origin_component,path_count`,
+  sorted origin/close-kin first. On the measured baseline in the table
+  above that is **3,147 rows** (the four census classes partition the
+  graph), including the 1,587 connected-only-through-marriage and 1,060
+  not-connected people.
+- **`<base>_kinship.dot`** -- undirected Graphviz `graph kin` of the
+  origin plus blood and affinal relatives only. On the same baseline that
+  is **500 nodes** (419 blood relatives including the origin + 81 spouses
+  of blood relatives) and the recorded relationships among those 500, each
+  labelled `parent-child`/`spouse`/`sibling` (type only). The 2,647
+  people with no blood or affinal tie are omitted for renderability; they
+  remain in the CSV.
+
+The write is atomic and non-fatal: a failure is one `WARNING` naming the
+exception type and the crawl returns its graph unchanged. The two files
+are personal-data artefacts (they carry names) and are written next to the
+other exports, so they are covered by the same INV-05 handling as the rest
+of `--output-dir`.
