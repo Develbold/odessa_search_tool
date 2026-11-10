@@ -447,12 +447,15 @@ def write_kinship_dot(
     Nodes are ``<person id> [label="<display name>\\n<kinship type>",
     kinship_type="<term>"]``; names are quote-escaped with the same
     convention ``graph_export._write_dot_manual`` uses. Edges are every
-    recorded relationship with BOTH endpoints in the node set, labelled
-    with the relation type only (``parent-child``/``spouse``/``sibling``,
-    no confidence). Node order is by person id and edge order is
-    deterministic (parent-child keeps its parent-first direction; spouse and
-    sibling use sorted endpoints, then type), and the file is written
-    atomically.
+    distinct recorded relationship with BOTH endpoints in the node set,
+    labelled with the relation type only
+    (``parent-child``/``spouse``/``sibling``, no confidence): when the same
+    pair/type was recorded from several documents, it is drawn once --
+    identical parallel edges add no visual information and make Graphviz's
+    spline router fail on a dense graph. Node order is by person id and
+    edge order is deterministic (parent-child keeps its parent-first
+    direction; spouse and sibling use sorted endpoints, then type), and the
+    file is written atomically.
     Layout: ``rankdir=TB`` and the parent-child edges are oriented parent
     -> child, so Graphviz places ancestors north of the origin and
     descendants south of it -- parents and grandparents render above the
@@ -477,21 +480,25 @@ def write_kinship_dot(
             f'kinship_type="{_dot_escape(term)}"];'
         )
 
-    edges: list[tuple[str, str, str]] = []
+    # A set, not a list: the graph deliberately keeps one Relationship per
+    # distinct piece of evidence, so the same pair/type can appear many
+    # times. The DOT edge carries only the relation type, so those records
+    # are visually identical; collapsing them keeps the render valid (and
+    # Graphviz's spline router no longer aborts on the parallel edges).
+    edges: set[tuple[str, str, str]] = set()
     for rel in graph.relationships():
         if rel.person_a not in members or rel.person_b not in members:
             continue
         if rel.type == "parent-child":
             # Directional: person_a is the parent, person_b the child, so
             # the edge points north-to-south in the layout.
-            edges.append((rel.person_a, rel.person_b, rel.type))
+            edges.add((rel.person_a, rel.person_b, rel.type))
         else:
             # Spouse/sibling are symmetric; normalize for deterministic
             # order (their visual arrow is suppressed anyway).
             a, b = sorted((rel.person_a, rel.person_b))
-            edges.append((a, b, rel.type))
-    edges.sort()
-    for person_a, person_b, rel_type in edges:
+            edges.add((a, b, rel.type))
+    for person_a, person_b, rel_type in sorted(edges):
         if rel_type == "parent-child":
             lines.append(f'  "{person_a}" -> "{person_b}" [label="{rel_type}"];')
         else:

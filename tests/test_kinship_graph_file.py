@@ -241,20 +241,50 @@ def test_dot_parses_and_membership_is_origin_blood_plus_affinal(tmp_path):
         assert label.count("\\n") == 1
         assert label.split("\\n", 1)[0] == graph.get_person(person_id).display_name()
 
-    # Every recorded relationship with both endpoints in the node set is an
-    # edge, labelled with the relation type only.
+    # Every distinct recorded relationship with both endpoints in the node
+    # set is an edge, labelled with the relation type only. The graph keeps
+    # one Relationship per evidence record, so the same pair/type can repeat;
+    # the DOT renders that pair/type once.
     def _expected_edge(rel):
         if rel.type == "parent-child":
             return (rel.person_a, rel.person_b, rel.type)
         return (min(rel.person_a, rel.person_b), max(rel.person_a, rel.person_b), rel.type)
 
-    expected_edges = sorted(
+    expected_edges = sorted({
         _expected_edge(rel)
         for rel in graph.relationships()
         if rel.person_a in nodes and rel.person_b in nodes
-    )
+    })
     assert edges == expected_edges
     assert {rel_type for _, _, rel_type in edges} <= {"parent-child", "spouse", "sibling"}
+
+
+def test_dot_collapses_parallel_relationship_edges(tmp_path):
+    """A pair recorded from two different documents is drawn once.
+
+    ``PersonGraph`` deliberately keeps one Relationship per evidence record
+    (the same pair/type from a second document is a separate record). The
+    DOT edge is labelled with the type only, so those records are visually
+    identical; emitting them as parallel edges made Graphviz 2.43's
+    routesplines abort with "illegal values of prev 1 and next 1" on the
+    real kinship graph.
+    """
+    graph = PersonGraph()
+    root = _p(graph, "Lydia", "Steinmark")
+    spouse = _p(graph, "Adele", "Tannberg")
+    first = _rel("spouse", root, spouse)
+    second = _rel("spouse", spouse, root)
+    second.evidence.document_url = "https://example.invalid/other-sheet.txt"
+    graph.add_relationship(first)
+    graph.add_relationship(second)
+    assert len(list(graph.relationships())) == 2
+
+    kinship = kinship_of(graph, root.id)
+    dot_path = tmp_path / "parallel_kinship.dot"
+    write_kinship_dot(graph, kinship, dot_path, root.id)
+
+    _, edges = _parse_dot(dot_path)
+    assert edges == [(min(root.id, spouse.id), max(root.id, spouse.id), "spouse")]
 
 
 def test_dot_orients_parent_child_and_escapes_quotes(tmp_path):

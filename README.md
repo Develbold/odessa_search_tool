@@ -164,10 +164,12 @@ from the same classification as the census log):
   drawing the kinship core: the origin plus every blood relative and
   every spouse of a blood relative. Each node is labelled `<display name>`
   on one line and the kinship term on the next, and carries a
-  `kinship_type="<term>"` attribute for filtering. Each edge is a recorded
-  relationship whose both endpoints are in that node set, labelled with
-  the relation type only (`parent-child`, `spouse`, `sibling` -- no
-  confidence). The layout puts ancestors north and descendants south of
+  `kinship_type="<term>"` attribute for filtering. Each edge is a distinct
+  recorded relationship whose both endpoints are in that node set,
+  labelled with the relation type only (`parent-child`, `spouse`,
+  `sibling` -- no confidence); a pair/type recorded from several documents
+  is drawn once, because the type-only edges are visually identical and
+  parallel copies make Graphviz's spline router fail. The layout puts ancestors north and descendants south of
   the search person: `parent-child` edges point parent -> child under
   `rankdir=TB`, while `spouse` and `sibling` edges stay visually
   undirected (`dir=none`) and rank-neutral (`constraint=false`). People

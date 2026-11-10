@@ -4361,9 +4361,10 @@ from the same memoized classification as the census block:
   (`parent-child` edges point parent -> child under `rankdir=TB`; `spouse`
   and `sibling` edges are `dir=none` and rank-neutral `constraint=false`).
   On the same baseline that is **500 nodes** (419 blood relatives including
-  the origin + 81 spouses of blood relatives) and the recorded relationships
-  among those 500, each labelled `parent-child`/`spouse`/`sibling` (type
-  only). The 2,647
+  the origin + 81 spouses of blood relatives) and the distinct recorded
+  relationships among those 500, each labelled
+  `parent-child`/`spouse`/`sibling` (type only); a pair/type recorded from
+  several documents is drawn once. The 2,647
   people with no blood or affinal tie are omitted for renderability; they
   remain in the CSV.
 
