@@ -329,15 +329,17 @@ the export:
   tool never suggests a missing person itself: the reviewer names the
   gap, the engine never guesses one.
 - **Review every fact and recall in one place.** A **Facts tab** (the
-  route `?tab=open`) lists every reviewable fact and filed recall in five
-  state chips -- `open`, `still-missing recall`, `recall on judged fact`,
+  route `?tab=open`) lists every reviewable fact and filed recall in six
+  state chips -- `open`, `still-missing recall`, `correct`, `incorrect`,
   `stale`, `cleared` -- each with a one-sentence hover meaning. The
-  `recall on judged fact` chip is a folded still-missing recall whose
-  export fact has since been judged correct or incorrect; the adjudicated
-  facts themselves are not in that bucket, and the other four states are
-  `open` (no verdict yet), `still-missing recall` (a reviewer-reported
-  gap), `stale` (a verdict on a fact the export no longer lists) and
-  `cleared` (a fact or recall a reviewer cleared).
+  `correct` and `incorrect` chips select exactly the facts you already
+  labelled with that verdict (a fact stays listed and clearable after it
+  is labelled; it is not counted as open work). A folded still-missing recall
+  whose export fact carries a label appears under that label too.  The other
+  four states are `open` (no verdict yet), `still-missing recall` (a
+  reviewer-reported gap with no label yet), `stale` (a verdict on a fact the
+  export no longer lists) and `cleared` (a fact or recall a reviewer
+  cleared).
 - **Read review progress per fact kind.** The **Verdict summary** tab
   rolls up review progress per fact kind (person, relationship, marriage,
   plus a warning bucket). Clicking a correct or incorrect count opens a

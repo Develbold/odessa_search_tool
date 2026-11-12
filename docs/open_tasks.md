@@ -4417,9 +4417,9 @@ DOT from the search person's perspective. The observable vocabulary and the
 measured shape are recorded here, name-free; section 44 above stays the
 historical record of the M043 census and its relationship-edge DOT.
 
-### The five-state Facts-tab vocabulary (M049/S01)
+### The six-state Facts-tab vocabulary (M049/S01, extended by Q13)
 
-The pane's state filter is five chips, in rendered order, each carrying a
+The pane's state filter is six chips, in rendered order, each carrying a
 one-sentence hover meaning (`OPEN_CHIP_LABELS` and `OPEN_CHIP_EXPLANATIONS`
 in `odessa_tool/review_explorer.py`):
 
@@ -4427,17 +4427,21 @@ in `odessa_tool/review_explorer.py`):
 |---|---|
 | `open` | an export fact with no verdict yet |
 | `still-missing recall` | a still-missing person or vital fact a reviewer reported missing |
-| `recall on judged fact` | a still-missing recall whose fact has since been judged correct or incorrect |
+| `correct` | a fact the reviewer labelled correct |
+| `incorrect` | a fact the reviewer labelled incorrect |
 | `stale` | a verdict on a fact the export no longer lists |
 | `cleared` | a fact or recall a reviewer cleared |
 
-The folded-recall rule: a `recall on judged fact` row is a folded
-still-missing recall whose export fact has since been adjudicated. It is one
-fact, one row -- the adjudicated facts themselves are not in that bucket;
-they are what the Verdict summary lists (below). The five state literals
-(`open`, `recall`, `judged`, `stale`, `cleared`), `openRowState()` and every
-filter path are unchanged by the rename; only the rendered label and the
-hover sentences changed.
+The folded-recall rule: a folded still-missing recall whose export fact
+carries a label classifies under that label, not under `still-missing
+recall`; it is one fact, one row (the recall is still counted as open work,
+while the plain adjudicated row is not). The `correct` and `incorrect` chips
+are the selection path for facts the reviewer already labelled: the
+`/api/open` payload keeps each adjudicated fact's own `verdict` label, so a
+summary number can select exactly the facts behind it. The six state
+literals (`open`, `recall`, `correct`, `incorrect`, `stale`, `cleared`) are
+mirrored by `openRowState()` and the Python partition in
+`tests/test_review_open_facts.py`.
 
 ### The Facts rename (M049/S04)
 
@@ -4452,14 +4456,15 @@ empty state `no facts`, and both fetch errors `could not load facts`.
 
 The Verdict summary still rolls review progress up per fact kind (person,
 relationship, marriage, plus a separate warning bucket). Correct and
-incorrect counts no longer deep-link into the `judged` state (which holds only
-folded recalls, i.e. an empty bucket): they list the adjudicated facts behind
-the count in place below the table, each with its polarity, fact id and person
-link (the second person too for relationship and marriage facts, and
-`field = value` where the fact carries one). The data is the read-only
-`judged` payload key of `/api/verdict-summary`, so the counts, the stores and
-the export directory are unchanged. Recall, still-open and cleared counts
-keep the Facts-tab deep link, filtered to exactly one kind and one state.
+incorrect counts list the adjudicated facts behind the count in place below
+the table, each with its polarity, fact id and person link (the second
+person too for relationship and marriage facts, and `field = value` where
+the fact carries one). The data is the read-only `judged` payload key of
+`/api/verdict-summary`, so the counts, the stores and the export directory
+are unchanged. The summary's state vocabulary also maps correct/incorrect to
+their own Facts-tab chips, so the same labels are selectable there. Recall,
+still-open and cleared counts keep the Facts-tab deep link, filtered to
+exactly one kind and one state.
 
 ### The kinship DOT subject-perspective shape (M049/S05)
 

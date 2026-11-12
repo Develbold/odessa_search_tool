@@ -3380,9 +3380,9 @@ def test_verdict_summary_shell_deep_link_prefilters_kind_and_state():
     assert "openKindSelection" in shell
     assert "openStateSelection" in shell
     assert "openNameQuery" in shell
-    # The state vocabulary maps onto M016's five states.
+    # The state vocabulary maps onto the Open facts tab's partition.
     assert "SUMMARY_STATE_MAP" in shell
-    for state in ("judged", "recall", "open", "cleared"):
+    for state in ("correct", "incorrect", "recall", "open", "cleared"):
         assert f'"{state}"' in shell, f"SUMMARY_STATE_MAP must target the {state} state"
 
 
@@ -3446,11 +3446,12 @@ def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
     guard = cell_zone.index('state === "correct" || state === "incorrect"')
     assert guard < branch < cell_zone.index("openFactKindState(kind")
 
-    # The state map: correct/incorrect -> judged, recall -> recall,
+    # The state map: correct/incorrect keep their own polarity (the facts
+    # tab selects adjudicated facts by label), recall -> recall,
     # still_open -> open, cleared -> cleared.
     summary_states = {
-        "correct": "judged",
-        "incorrect": "judged",
+        "correct": "correct",
+        "incorrect": "incorrect",
         "recall": "recall",
         "still_open": "open",
         "cleared": "cleared",
@@ -3463,7 +3464,9 @@ def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
     open_states = set(re.findall(
         r'"([^"]+)"', re.search(r"OPEN_ROW_STATES\s*=\s*\[([^\]]+)\]", shell).group(1)
     ))
-    assert open_states == {"open", "recall", "judged", "stale", "cleared"}
+    assert open_states == {
+        "open", "recall", "correct", "incorrect", "stale", "cleared"
+    }
     for value in summary_states.values():
         assert value in open_states, f"{value} must be a filterable open-facts state"
 

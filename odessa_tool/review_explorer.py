@@ -153,13 +153,17 @@ Endpoints:
                                 answers ``{"fact_id": ..., "verdict": null}``
 - ``GET /api/open``             the assembled open-facts payload used by
                                 the Open facts tab: still-unadjudicated
-                                export facts and live recall reports joined
-                                to person ids, with kind labels, fact ids,
-                                recorded-at, comments, staleness badges,
-                                the fold rule (one fact, one row), judged
-                                badges for correct/incorrect, and per-row
-                                counted flags the tab's client-side header
-                                count sums.  The payload is computed read-only
+                                export facts, the facts the reviewer already
+                                labelled correct/incorrect, and live recall
+                                reports joined to person ids, with kind
+                                labels, fact ids, recorded-at, comments,
+                                staleness badges, the fold rule (one fact,
+                                one row), each row's own polarity label and
+                                judged badge, and per-row counted flags the
+                                tab's client-side header count sums (an
+                                adjudicated row is visible and selectable by
+                                its label but is not open work).  The payload
+                                is computed read-only
                                 from the existing review index and the
                                 verdict/recall sidecar; no new schema or store
                                 is introduced (the route handler itself is
@@ -1059,24 +1063,34 @@ class ReviewSession:
         Row semantics:
 
         - Open verdict rows: every index fact whose fact_id is not in the
-          resolved view.  A live correct/incorrect record disposes the
-          plain row; a cleared-latest record returns the fact to the open
-          set and the row carries the tombstone's recorded_at/comment.
-          counted=true, stale=false, judged=false.
+          resolved view.  A cleared-latest record returns the fact to the
+          open set and the row carries the tombstone's recorded_at/comment.
+          counted=true, stale=false, judged=false, verdict=null.
+        - Adjudicated verdict rows: every index fact carrying a live
+          correct/incorrect verdict and no folded recall row.  The row
+          keeps the export fact's own entry plus ``verdict`` ("correct" or
+          "incorrect"), ``judged=true`` and the verdict's own
+          recorded_at/comment, so the reviewer can select the facts they
+          labelled by that label (and clear or re-label them).  This row is
+          not open work -- counted=false -- so the tab's header count stays
+          the count of open facts.
         - Folded recall rows: a live fact-kind recall folds onto the export
           fact ``{person_id}/{field}`` when the export carries it.  The newest
           live recall wins (recorded_at descending, fact_id ascending);
-          the chosen recall becomes the fact's one row.  judged=true when
-          the export fact has a correct/incorrect verdict.  counted=true.
+          the chosen recall becomes the fact's one row.  ``verdict`` is the
+          export fact's live label ("correct"/"incorrect") or null when it
+          carries none, so the row classifies by its label.  counted=true.
           The underlying open verdict row, if any, is suppressed.
         - Standalone recall rows: live recall reports that did not fold
           (person-kind recalls, or fact-kind recalls whose export fact is
-          absent).  counted=true.  stale=true when the recall's person_id
-          is a non-empty id that the export no longer lists;
-          unanchored person-kind recalls (person_id == "") are never stale.
+          absent).  counted=true, verdict=null.  stale=true when the
+          recall's person_id is a non-empty id that the export no longer
+          lists; unanchored person-kind recalls (person_id == "") are never
+          stale.
         - Stale verdict rows: resolved records whose fact_id is not among
-          the export's fact ids.  counted=false.  Cleared-latest records on
-          dropped fact ids emit nothing.
+          the export's fact ids.  counted=false; the row restates the
+          record's own verdict label.  Cleared-latest records on dropped
+          fact ids emit nothing.
         - Degrade note: when the sidecar has unparsable lines, a single
           ``malformed_sidecar_lines`` note is appended; a missing sidecar
           is a fresh export and produces no note.
@@ -1179,9 +1193,8 @@ class ReviewSession:
         live polarity verdict, carrying its kind, polarity, ``fact_id``,
         and person identity (plus the second person for relationship and
         marriage facts, and ``field``/``value`` for person and marriage
-        facts).  It exists because the Facts tab's ``judged`` state holds
-        only folded recalls (MEM373) -- a deep link there is an empty
-        bucket, so the summary lists the judged facts itself instead.
+        facts).  It lets the summary list the judged facts behind each
+        count in place, independent of any Facts-tab filter state.
 
         Computed read-only from the index's fact map plus the full sidecar
         (``VerdictStore.load()`` for the cleared-recall tombstones,
@@ -1546,14 +1559,25 @@ def _open_verdict_rows(
     reviewed_by: dict[str, dict],
     drifted_keys: set[str],
 ) -> list[dict]:
-    """Plain open-verdict rows: one per index fact not in resolved() and
-    not represented by a folded recall row."""
+    """One verdict-store row per index fact that is not represented by a
+    folded recall row.
+
+    A fact with no live polarity verdict is an *open* row (``judged``
+    false, ``verdict`` null, counted).  A fact the reviewer already
+    labelled correct/incorrect also keeps its row, carrying that label in
+    ``verdict`` -- otherwise the reviewer could never select the facts
+    they labelled, and the Verdict summary's correct/incorrect counts
+    would deep-link to nothing.  Such an adjudicated row is *not* open
+    work, so it is ``counted: false`` (the tab's header count is the sum
+    of ``counted``) while staying visible and clearable/re-labellable.
+    """
     rows: list[dict] = []
     for fid, info in fact_map.items():
-        if fid in resolved or fid in folded_export_ids:
+        if fid in folded_export_ids:
             continue
         entry = info["entry"]
         key = _fact_stable_key(info)
+        judged = fid in resolved
         row = dict(entry)
         row.update({
             "kind": info["kind"],
@@ -1564,8 +1588,9 @@ def _open_verdict_rows(
             "person_id": info["person_id"],
             "person_name": info.get("person_name"),
             "stale": False,
-            "counted": True,
-            "judged": False,
+            "counted": not judged,
+            "judged": judged,
+            "verdict": resolved[fid].get("verdict") if judged else None,
             "reviewed": _reviewed_dict(reviewed_by.get(key)),
             "drifted": key in drifted_keys,
         })
@@ -1635,6 +1660,10 @@ def _folded_recall_rows(
             "person_id": chosen["person_id"],
             "person_name": person_name,
             "judged": export_fid in resolved,
+            "verdict": (
+                resolved[export_fid].get("verdict")
+                if export_fid in resolved else None
+            ),
             "stale": False,
             "counted": True,
             "reviewed": _reviewed_dict(
@@ -1700,6 +1729,7 @@ def _standalone_recall_rows(
             "person_id": person_id,
             "person_name": person_name,
             "judged": False,
+            "verdict": None,
             "stale": stale,
             "counted": True,
             "reviewed": _reviewed_dict(reviewed_by.get(key)),
@@ -1737,6 +1767,7 @@ def _stale_verdict_rows(
             "stale": True,
             "counted": False,
             "judged": False,
+            "verdict": rec.get("verdict"),
             "reviewed": _reviewed_dict(rec),
             "drifted": False,
         })
@@ -3457,19 +3488,24 @@ function renderSessionError(payload) {
 /* M016 S01: the Open facts tab's client-side filter state.  The filter
    renders from the last successful /api/open payload (openRowsCache) --
    the route gains no query API and no second fetch ever joins the
-   render.  The chips expose the five-state MECE partition pinned by T01
+   render.  The chips expose the MECE partition pinned by T01
    (cross-pinned against tests/test_review_open_facts.py); the name
    filter is a case-insensitive substring over exactly the label
-   buildOpenRow renders, so it never matches text the user cannot see. */
-var OPEN_ROW_STATES = ["open", "recall", "judged", "stale", "cleared"];
-var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", judged: "recall on judged fact", stale: "stale", cleared: "cleared" };
+   buildOpenRow renders, so it never matches text the user cannot see.
+   The two polarity states (correct / incorrect) come from the row's own
+   ``verdict`` label, so facts the reviewer already labelled can be
+   selected by that label -- the Verdict summary's correct/incorrect
+   numbers deep-link straight to them. */
+var OPEN_ROW_STATES = ["open", "recall", "correct", "incorrect", "stale", "cleared"];
+var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", correct: "correct", incorrect: "incorrect", stale: "stale", cleared: "cleared" };
 /* M049 S01: one-sentence meaning for each state chip, surfaced as the
-   chip's hover title.  Display-only -- the five literals, openRowState and
-   the /api/open payload are unchanged. */
+   chip's hover title.  Display-only -- the state literals, openRowState
+   and the /api/open payload remain the source of truth. */
 var OPEN_CHIP_EXPLANATIONS = {
   open: "an export fact with no verdict yet",
   recall: "a still-missing person or vital fact a reviewer reported missing",
-  judged: "a still-missing recall whose fact has since been judged correct or incorrect",
+  correct: "a fact the reviewer labelled correct",
+  incorrect: "a fact the reviewer labelled incorrect",
   stale: "a verdict on a fact the export no longer lists",
   cleared: "a fact or recall a reviewer cleared"
 };
@@ -3488,13 +3524,16 @@ var openDriftedOnly = false;
 var OPEN_KIND_FILTERS = ["person", "relationship", "marriage", "warning"];
 var openKindSelection = {};
 
-/* M016 S01 T01: the five-state MECE partition over /api/open rows, keyed
-   only on fields the tab already renders (store, stale, judged,
-   recorded_at).  Mirrored by _row_state in tests/test_review_open_facts.py;
-   the two must move together (cross-pinned). */
+/* M016 S01 T01: the MECE partition over /api/open rows, keyed only on
+   fields the tab already renders (store, stale, verdict, recorded_at).
+   Mirrored by _row_state in tests/test_review_open_facts.py; the two must
+   move together (cross-pinned).  The polarity states read the row's own
+   verdict label: an adjudicated fact is selectable as exactly "correct"
+   or "incorrect", which a bare judged boolean could never express. */
 function openRowState(row) {
   if (row.stale === true) { return "stale"; }
-  if (row.judged === true) { return "judged"; }
+  if (row.verdict === "correct") { return "correct"; }
+  if (row.verdict === "incorrect") { return "incorrect"; }
   if (row.store === "recall") { return "recall"; }
   if (row.store === "verdict") { return row.recorded_at ? "cleared" : "open"; }
   return "open"; // unreachable fallback: an unknown-shaped row renders as open
@@ -3745,7 +3784,12 @@ function buildOpenRow(row) {
     header.appendChild(el("span", "open-fact-id", "recall: " + row.recall_id));
   }
   if (row.stale) { header.appendChild(el("span", "badge badge-stale", "stale")); }
-  if (row.judged) { header.appendChild(el("span", "badge badge-judged", "fact judged")); }
+  if (row.judged) {
+    header.appendChild(el(
+      "span", "badge badge-judged",
+      row.verdict ? "fact " + row.verdict : "fact judged"
+    ));
+  }
   if (row.reviewed) { header.appendChild(reviewedBadge(row.reviewed)); }
   box.appendChild(header);
   if (row.field || row.value !== undefined) {
@@ -4390,19 +4434,17 @@ function buildRelationshipField(row, field) {
 var SUMMARY_KINDS = ["person", "relationship", "marriage"];
 
 /* The summary's state vocabulary (correct / incorrect / recall / still_open
-   / cleared) maps onto the Open facts tab's five-state partition (open /
-   recall / judged / stale / cleared).  correct and incorrect both resolve
-   to "judged": the /api/open payload records adjudication (judged=true)
-   without polarity, so a finer drill-down is not expressible without
-   forking M016's filter; the exact correct/incorrect totals live in this
-   summary itself.  still_open -> "open", recall -> "recall", cleared ->
-   "cleared".  Since S03 the summary's own correct/incorrect columns no
-   longer follow this map: they list the judged facts in place via
-   renderSummaryDrilldown, because "judged" holds only folded recalls.
-   The map keeps the full vocabulary for every other caller. */
+   / cleared) maps onto the Open facts tab's state partition (open /
+   recall / correct / incorrect / stale / cleared).  correct and incorrect
+   map to their own polarity states -- /api/open carries each adjudicated
+   fact's own verdict label -- so a summary number can select exactly the
+   facts it counts.  still_open -> "open", recall -> "recall", cleared ->
+   "cleared".  Since M049 S03 the summary's own correct/incorrect columns
+   still list the judged facts in place via renderSummaryDrilldown; the
+   map keeps the full vocabulary for every other caller. */
 var SUMMARY_STATE_MAP = {
-  correct: "judged",
-  incorrect: "judged",
+  correct: "correct",
+  incorrect: "incorrect",
   recall: "recall",
   still_open: "open",
   cleared: "cleared"
@@ -4468,8 +4510,8 @@ function summaryCell(kind, state, value) {
   var num = (value === undefined || value === null) ? "0" : String(value);
   td.appendChild(actionButton(num, function () {
     if (state === "correct" || state === "incorrect") {
-      /* The adjudicated facts behind this count, listed in place -- the
-         Open tab's "judged" state holds only folded recalls (MEM373). */
+      /* The adjudicated facts behind this count, listed in place; the
+         Facts tab's correct/incorrect chips remain the filter path. */
       renderSummaryDrilldown(kind, state);
     } else {
       openFactKindState(kind, SUMMARY_STATE_MAP[state]);

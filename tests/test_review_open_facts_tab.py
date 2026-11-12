@@ -195,11 +195,13 @@ def test_shell_header_count_sums_row_counted_flags():
 
 
 def test_shell_emits_stale_and_judged_badges_via_text_content():
-    """The 'stale' and 'fact judged' badges are rendered with textContent only,
-    never by concatenating into HTML strings."""
+    """The 'stale' and labelled-fact badges are rendered with el()/textContent
+    only, never by concatenating into HTML strings; the judged badge names
+    the row's own label so a selected correct/incorrect fact reads as such."""
     assert "badge-stale" in SHELL and "badge-judged" in SHELL
     assert 'el("span", "badge badge-stale", "stale")' in SHELL
-    assert 'el("span", "badge badge-judged", "fact judged")' in SHELL
+    assert '"badge badge-judged"' in SHELL
+    assert 'row.verdict ? "fact " + row.verdict : "fact judged"' in SHELL
 
 
 def test_shell_badge_conditions_are_boolean_true():
@@ -246,13 +248,33 @@ def test_shell_open_facts_tab_dom_has_expected_container_ids():
 
 # ---------------------------------------------------------------------------
 # M016 S01 T02: the Open facts tab's client-side filter (name substring +
-# five state chips).  These pins hold the filter to /api/open bytes only.
+# six state chips).  These pins hold the filter to /api/open bytes only.
+
+
+def test_open_state_chips_offer_the_two_polarity_labels():
+    """The chip set exposes a correct and an incorrect selection -- the two
+    labels the task requires selecting facts by -- and no longer lumps
+    them into a single 'judged' chip.  Each chip's count is taken over the
+    same payload rows openRowState() classifies, so a chip can only report
+    facts it Siedkamp actually select."""
+    labels = re.search(r"var OPEN_CHIP_LABELS = \{([^}]*)\};", SHELL)
+    assert labels is not None, "the shell must declare OPEN_CHIP_LABELS"
+    declared = dict(re.findall(r'([A-Za-z]+):\s*"([^"]*)"', labels.group(1)))
+    assert declared["correct"] == "correct"
+    assert declared["incorrect"] == "incorrect"
+    assert "judged" not in declared, "the merged judged chip must be gone"
+    assert set(declared) == set(OPEN_ROW_STATES)
+    # the chips are rendered per state from that label map
+    listing = _shell_function("renderOpenFactsList")
+    assert "OPEN_CHIP_LABELS[state]" in listing
+    assert "openRowState(row)" in listing
 
 
 def test_shell_open_filter_is_client_side_over_api_open_bytes():
     """The filter renders from cached /api/open bytes: the tab zone keeps
     exactly one fetch (the /api/open read) and never joins a second
-    payload -- judged polarity is NOT fetched from /api/verdicts."""
+    payload -- each adjudicated fact's polarity label rides the same
+    payload, so it is NOT fetched from /api/verdicts."""
     tab = _tab_zone()
     assert tab.count("getJSON(") == 1, (
         "the tab zone must own exactly one fetch: the /api/open read"
@@ -288,17 +310,17 @@ def test_open_filter_toggles_and_typing_never_refetch():
 
 
 def test_open_filter_state_partition_keys_payload_fields_only():
-    """openRowState classifies a row using only the four payload fields the
-    tab already renders, produces all five state literals, and the shell's
+    """openRowState classifies a row using only the payload fields the tab
+    already renders, produces all six state literals, and the shell's
     OPEN_ROW_STATES list matches the Python partition's list."""
     zone = _shell_function("openRowState")
-    for field in ("row.stale", "row.judged", "row.store", "row.recorded_at"):
+    for field in ("row.stale", "row.verdict", "row.store", "row.recorded_at"):
         assert field in zone, f"the partition must key on {field}"
     row_fields = set(re.findall(r"row\.([A-Za-z_]+)", zone))
-    assert row_fields <= {"stale", "judged", "store", "recorded_at"}, (
-        f"the partition must key only on the rendered payload fields, got {row_fields}"
+    assert row_fields <= {"stale", "verdict", "store", "recorded_at"}, (
+        f"the partition must key only on rendered payload fields, got {row_fields}"
     )
-    for literal in ('"stale"', '"judged"', '"recall"', '"cleared"', '"open"'):
+    for literal in ('"stale"', '"correct"', '"incorrect"', '"recall"', '"cleared"', '"open"'):
         assert literal in zone, f"openRowState must produce the {literal} state"
     listed = re.search(r"var OPEN_ROW_STATES = \[([^\]]*)\];", SHELL)
     assert listed is not None, "the shell must declare OPEN_ROW_STATES"
@@ -308,24 +330,24 @@ def test_open_filter_state_partition_keys_payload_fields_only():
     )
 
 
-def test_open_chip_labels_rename_judged_and_keep_the_other_four():
-    """M049 S01: the `judged` chip reads 'recall on judged fact' (a judged row
-    is a folded still-missing recall, not an adjudication record); the other
-    four chip labels are unchanged.  The row badge's separate 'fact judged'
-    text is not affected by this pin."""
-    assert 'judged: "recall on judged fact"' in SHELL
-    assert 'judged: "fact judged"' not in SHELL, (
-        "the chip label map must no longer read 'fact judged'"
-    )
+def test_open_chip_labels_split_judged_into_the_two_polarities():
+    """The merged `judged` chip is replaced by the two labels the reviewer
+    actually uses: `correct` and `incorrect`.  The other four chip labels
+    are unchanged."""
     for label in (
         'open: "open"',
         'recall: "still-missing recall"',
+        'correct: "correct"',
+        'incorrect: "incorrect"',
         'stale: "stale"',
         'cleared: "cleared"',
     ):
-        assert label in SHELL, f"the {label} chip label must stay unchanged"
-    # The row badge is a separate render surface and keeps its own wording.
-    assert 'el("span", "badge badge-judged", "fact judged")' in SHELL
+        assert label in SHELL, f"the {label} chip label must be present"
+    assert 'judged: "recall on judged fact"' not in SHELL
+    assert 'judged: "fact judged"' not in SHELL
+    # The row badge names the row's own polarity.
+    assert '"badge badge-judged"' in SHELL
+    assert 'row.verdict ? "fact " + row.verdict : "fact judged"' in SHELL
 
 
 def test_open_chip_explanations_cover_every_state_and_drive_the_title():
@@ -455,7 +477,7 @@ def test_open_facts_tab_visible_label_is_facts_route_unchanged():
         '"documents", "relationships", "summary", "discovery"];' in SHELL
     assert "var OPEN_ROW_STATES" in SHELL
     assert "function openRowState(row)" in SHELL
-    assert 'el("span", "badge badge-judged", "fact judged")' in SHELL
+    assert '"badge badge-judged"' in SHELL
 
 
 def test_open_filter_dom_has_expected_container_ids():

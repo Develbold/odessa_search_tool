@@ -172,14 +172,84 @@ def test_unadjudicated_fact_is_open_row(tmp_path: Path) -> None:
     assert row["stale"] is False
     assert row["counted"] is True
     assert row["judged"] is False
+    assert row["verdict"] is None
     assert row["recorded_at"] is None
     assert row["comment"] is None
 
 
-def test_correct_disposes_plain_row(tmp_path: Path) -> None:
+def test_labelled_facts_are_selectable_by_their_own_label(tmp_path: Path) -> None:
+    """The capability the facts tab needs: every adjudicated fact stays in
+    the payload carrying exactly one of the two labels, so the client's
+    correct/incorrect chips (and the Verdict summary's deep links) select
+    the facts the reviewer labelled -- with no row duplicated across the
+    two labels and none dropped from the payload."""
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    for fact_id, verdict in (
+        ("P1/birth_year", "correct"),
+        ("P1/birth_place", "incorrect"),
+    ):
+        store.record(
+            fact_id=fact_id,
+            verdict=verdict,
+            comment="",
+            person_id="P1",
+            fact_kind="person",
+        )
+
+    payload = session.open_facts_payload()
+    rows = payload["rows"]
+    labelled = [r for r in rows if r.get("verdict") in ("correct", "incorrect")]
+    assert {r["fact_id"] for r in labelled} == {"P1/birth_year", "P1/birth_place"}
+    correct = [r for r in rows if _row_state(r) == "correct"]
+    incorrect = [r for r in rows if _row_state(r) == "incorrect"]
+    assert [r["fact_id"] for r in correct] == ["P1/birth_year"]
+    assert [r["fact_id"] for r in incorrect] == ["P1/birth_place"]
+    # every labelled row is excluded from the open-work count and from the
+    # open/cleared states, so the two selections are disjoint and complete
+    for row in labelled:
+        assert row["counted"] is False
+        assert _row_state(row) in ("correct", "incorrect")
+    assert not any(_row_state(r) == "open" for r in labelled)
+
+
+def test_relabelling_moves_a_fact_between_the_two_selections(tmp_path: Path) -> None:
+    """Label changes are live: the payload re-read after a new verdict lands
+    the same fact under the other label, never under both."""
     session = _make_session(tmp_path)
     store = _store_for(session)
     store.record(
+        fact_id="P1/birth_year",
+        verdict="correct",
+        comment="",
+        person_id="P1",
+        fact_kind="person",
+    )
+    assert _row_state(_row_by_fact_id(session.open_facts_payload()["rows"],
+                                     "P1/birth_year")) == "correct"
+    store.record(
+        fact_id="P1/birth_year",
+        verdict="incorrect",
+        comment="second look",
+        person_id="P1",
+        fact_kind="person",
+    )
+    payload = session.open_facts_payload()
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert _row_state(row) == "incorrect"
+    assert row["comment"] == "second look"
+    assert [r["fact_id"] for r in payload["rows"] if _row_state(r) == "correct"] == []
+
+
+def test_correct_keeps_a_labelled_row(tmp_path: Path) -> None:
+    """A correct verdict does not erase the fact from the payload: it
+    becomes a selectable row carrying its own label (verdict="correct"),
+    flagged judged for the badge, and -- because it is no longer open work
+    -- counted=false so the tab's header count stays the count of open
+    facts."""
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    record = store.record(
         fact_id="P1/birth_year",
         verdict="correct",
         comment="confirmed",
@@ -187,10 +257,24 @@ def test_correct_disposes_plain_row(tmp_path: Path) -> None:
         fact_kind="person",
     )
     payload = session.open_facts_payload()
-    assert _row_by_fact_id(payload["rows"], "P1/birth_year") is None
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["verdict"] == "correct"
+    assert row["judged"] is True
+    assert row["counted"] is False
+    assert row["recorded_at"] == record["recorded_at"]
+    assert row["comment"] == "confirmed"
+    assert row["store"] == "verdict"
+    assert row["export_fact_id"] == "P1/birth_year"
+    # the open-fact header count is not inflated by the labelled row
+    assert not any(
+        r["fact_id"] == "P1/birth_year" and r["counted"]
+        for r in payload["rows"]
+    )
 
 
-def test_incorrect_disposes_plain_row(tmp_path: Path) -> None:
+def test_incorrect_keeps_a_labelled_row(tmp_path: Path) -> None:
+    """The incorrect label is selectable the same way as correct."""
     session = _make_session(tmp_path)
     store = _store_for(session)
     store.record(
@@ -201,7 +285,11 @@ def test_incorrect_disposes_plain_row(tmp_path: Path) -> None:
         fact_kind="person",
     )
     payload = session.open_facts_payload()
-    assert _row_by_fact_id(payload["rows"], "P1/birth_year") is None
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["verdict"] == "incorrect"
+    assert row["judged"] is True
+    assert row["counted"] is False
 
 
 def test_correct_then_cleared_returns_open_row(tmp_path: Path) -> None:
@@ -326,6 +414,9 @@ def test_delete_recall_returns_unadjudicated_fact_to_open_row(tmp_path: Path) ->
 
 
 def test_adjudicated_fact_does_not_resurrect_after_recall_delete(tmp_path: Path) -> None:
+    """Clearing the folded recall must not bring back an *open* row for a
+    fact the reviewer already labelled: the fact keeps exactly one row,
+    the labelled one (verdict="correct", not counted)."""
     session = _make_session(tmp_path)
     store = _store_for(session)
     store.record(
@@ -344,8 +435,11 @@ def test_adjudicated_fact_does_not_resurrect_after_recall_delete(tmp_path: Path)
         fact_kind=recall["fact_kind"],
     )
     payload = session.open_facts_payload()
-    assert _rows_by_export_fact_id(payload["rows"], "P1/birth_year") == []
-    assert _row_by_fact_id(payload["rows"], "P1/birth_year") is None
+    rows = _rows_by_export_fact_id(payload["rows"], "P1/birth_year")
+    assert len(rows) == 1
+    assert rows[0]["verdict"] == "correct"
+    assert rows[0]["counted"] is False
+    assert rows[0]["recall_id"] is None
 
 
 def test_two_recalls_on_same_fact_one_folded_row_newest_wins(tmp_path: Path) -> None:
@@ -527,6 +621,8 @@ def test_cleared_latest_on_dropped_fact_emits_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("verdict", ["correct", "incorrect"])
 def test_verdict_rows_from_export_are_never_stale(verdict: str, tmp_path: Path) -> None:
+    """An adjudicated export fact keeps a row, and that row is never stale
+    (the export still carries the fact) and carries the verdict label."""
     session = _make_session(tmp_path)
     store = _store_for(session)
     store.record(
@@ -537,7 +633,10 @@ def test_verdict_rows_from_export_are_never_stale(verdict: str, tmp_path: Path) 
         fact_kind="person",
     )
     payload = session.open_facts_payload()
-    assert _row_by_fact_id(payload["rows"], "P1/birth_year") is None
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["stale"] is False
+    assert row["verdict"] == verdict
 
 
 def test_counted_flags(tmp_path: Path) -> None:
@@ -572,6 +671,10 @@ def test_counted_flags(tmp_path: Path) -> None:
         if row["kind"] in ("recall_person", "recall_fact"):
             assert row["counted"] is True
         elif row["stale"] is True:
+            assert row["counted"] is False
+        elif row.get("judged") is True:
+            # an adjudicated fact stays selectable by its label, but it is
+            # not open work, so the header count never includes it
             assert row["counted"] is False
         else:
             assert row["counted"] is True
@@ -932,46 +1035,55 @@ def test_api_open_reflects_post_writes_live(open_facts_server):
     )
     assert status == 200
 
-    # folded row now carries judged=true, but the report is still represented
+    # folded row now carries judged=true and the fact's own label, so the
+    # reviewer can select it as "correct"
     _, _, after_verdict = _route_json(srv.base + "/api/open")
     folded = _rows_by_export_fact_id(after_verdict["rows"], "P1/birth_year")
     assert len(folded) == 1
     assert folded[0]["judged"] is True
+    assert folded[0]["verdict"] == "correct"
 
     # clear the recall via the existing DELETE route
     encoded_id = recall_id.replace("/", "%2F")
     status, _headers, _ = _route_raw(srv.port, "DELETE", f"/api/recalls/{encoded_id}")
     assert status == 200
 
-    # with the recall tombstoned and the fact judged correct, the row is gone
+    # with the recall tombstoned and the fact labelled correct, the fact
+    # keeps exactly one row -- the labelled one, not an open row
     _, _, after_delete = _route_json(srv.base + "/api/open")
-    assert _row_by_fact_id(after_delete["rows"], "P1/birth_year") is None
-    assert _rows_by_export_fact_id(after_delete["rows"], "P1/birth_year") == []
+    rows_after = _rows_by_export_fact_id(after_delete["rows"], "P1/birth_year")
+    assert len(rows_after) == 1
+    assert rows_after[0]["verdict"] == "correct"
+    assert rows_after[0]["judged"] is True
+    assert rows_after[0]["counted"] is False
+    assert rows_after[0]["recall_id"] is None
 
 
 # ---------------------------------------------------------------------------
-# M016 S01 T01: the five-state row partition (open / recall / judged /
-# stale / cleared) over /api/open rows, and its pins
+# M016 S01 T01: the six-state row partition (open / recall / correct /
+# incorrect / stale / cleared) over /api/open rows, and its pins
 # ---------------------------------------------------------------------------
 
-# The partition's five states in chip order; openRowState(row) in the
+# The partition's six states in chip order; openRowState(row) in the
 # embedded shell mirrors this list exactly (cross-pinned by
 # test_open_row_states_cross_pin_the_shell_chip_list).
-OPEN_ROW_STATES = ["open", "recall", "judged", "stale", "cleared"]
+OPEN_ROW_STATES = ["open", "recall", "correct", "incorrect", "stale", "cleared"]
 
 
 def _row_state(row: dict) -> str:
     """The Python mirror of ``openRowState(row)`` in the embedded shell:
-    the five-state MECE partition over an /api/open row, keyed only on
+    the six-state MECE partition over an /api/open row, keyed only on
     fields the Open facts tab already renders (store, stale, judged,
-    recorded_at).
+    verdict, recorded_at).
 
     The elif order IS the partition's MECE guarantee: ``stale`` wins over
-    everything (a stale verdict row carries store "verdict" and a
-    non-null recorded_at yet is not "cleared"; a stale recall row
-    carries store "recall" yet is not "recall"), and ``cleared`` is only
-    ever a store "verdict" row whose latest record is a tombstone.  The
-    final fallback is unreachable for real payloads (every row's store
+    everything (a stale verdict row carries store "verdict", a non-null
+    recorded_at and a verdict label yet is not "cleared"; a stale recall
+    row carries store "recall" yet is not "recall"), and a row's own
+    polarity label (``verdict``) splits the adjudicated facts into the two
+    selectable states the Verdict summary deep-links to.  ``cleared`` is
+    only ever a store "verdict" row whose latest record is a tombstone.
+    The final fallback is unreachable for real payloads (every row's store
     is "verdict" or "recall"; the MECE battery in
     test_open_row_states_partition_the_payload pins that no row ever
     falls through) -- an unknown-shaped row classifies "open" and can
@@ -979,8 +1091,10 @@ def _row_state(row: dict) -> str:
     """
     if row.get("stale"):
         return "stale"
-    if row.get("judged"):
-        return "judged"
+    if row.get("verdict") == "correct":
+        return "correct"
+    if row.get("verdict") == "incorrect":
+        return "incorrect"
     if row.get("store") == "recall":
         return "recall"
     if row.get("store") == "verdict":
@@ -989,7 +1103,7 @@ def _row_state(row: dict) -> str:
     return "open"
 
 
-# The five partition predicates, each written as the JS elif chain reads
+# The six partition predicates, each written as the JS elif chain reads
 # it: a state's predicate is "no earlier state's predicate AND this
 # state's raw condition".  Re-asserted independently over real payload
 # rows in test_open_row_states_partition_the_payload so the partition's
@@ -999,14 +1113,19 @@ def _state_stale(row: dict) -> bool:
     return bool(row.get("stale"))
 
 
-def _state_judged(row: dict) -> bool:
-    return not _state_stale(row) and bool(row.get("judged"))
+def _state_correct(row: dict) -> bool:
+    return not _state_stale(row) and row.get("verdict") == "correct"
+
+
+def _state_incorrect(row: dict) -> bool:
+    return not _state_stale(row) and row.get("verdict") == "incorrect"
 
 
 def _state_recall(row: dict) -> bool:
     return (
         not _state_stale(row)
-        and not _state_judged(row)
+        and not _state_correct(row)
+        and not _state_incorrect(row)
         and row.get("store") == "recall"
     )
 
@@ -1014,7 +1133,8 @@ def _state_recall(row: dict) -> bool:
 def _state_cleared(row: dict) -> bool:
     return (
         not _state_stale(row)
-        and not _state_judged(row)
+        and not _state_correct(row)
+        and not _state_incorrect(row)
         and not _state_recall(row)
         and row.get("store") == "verdict"
         and bool(row.get("recorded_at"))
@@ -1024,7 +1144,8 @@ def _state_cleared(row: dict) -> bool:
 def _state_open(row: dict) -> bool:
     return (
         not _state_stale(row)
-        and not _state_judged(row)
+        and not _state_correct(row)
+        and not _state_incorrect(row)
         and not _state_recall(row)
         and not _state_cleared(row)
         and row.get("store") == "verdict"
@@ -1034,7 +1155,8 @@ def _state_open(row: dict) -> bool:
 
 _ROW_STATE_PREDICATES = {
     "stale": _state_stale,
-    "judged": _state_judged,
+    "correct": _state_correct,
+    "incorrect": _state_incorrect,
     "recall": _state_recall,
     "cleared": _state_cleared,
     "open": _state_open,
@@ -1042,12 +1164,13 @@ _ROW_STATE_PREDICATES = {
 
 
 def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
-    """The five-state partition classifies every /api/open row exactly
-    once, and one seeded session covers every row class of the M013
-    payload: plain open rows, a cleared tombstone row, folded judged
-    recalls (correct and incorrect -- the payload cannot tell them
-    apart), a folded unjudged recall, a standalone unanchored person-kind
-    recall, a stale recall row and a stale verdict row."""
+    """The six-state partition classifies every /api/open row exactly
+    once, and one seeded session covers every row class of the payload:
+    plain open rows, a cleared tombstone row, a plainly adjudicated fact
+    (labelled correct), folded judged recalls (correct and incorrect --
+    now told apart by their own verdict label), a folded unjudged recall,
+    a standalone unanchored person-kind recall, a stale recall row and a
+    stale verdict row."""
     session = _make_session(tmp_path)
     store = _store_for(session)
 
@@ -1060,6 +1183,20 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
         fact_kind="person",
     )
     store.clear(fact_id="P2/sex", person_id="P2", fact_kind="person")
+
+    # (b2) plainly adjudicated fact: no recall, so only the labelled row
+    # represents it -- the state the summary's "correct" number selects.
+    # A warning fact is used because every person vital in this fixture is
+    # already represented by a folded recall row (the fold rule keeps one
+    # row per export fact).
+    warning_fact_id = session.people[2]["warnings"][0]["fact_id"]
+    store.record(
+        fact_id=warning_fact_id,
+        verdict="correct",
+        comment="confirmed",
+        person_id="P3",
+        fact_kind="warning",
+    )
 
     # (c) folded judged-correct: a correct verdict on the export vital,
     # then a live fact-kind recall folding onto it
@@ -1117,14 +1254,14 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
     payload = session.open_facts_payload()
     rows = payload["rows"]
 
-    # Partition total: every payload row classifies into the five states.
+    # Partition total: every payload row classifies into the six states.
     for row in rows:
         assert _row_state(row) in OPEN_ROW_STATES, row["fact_id"]
 
-    # MECE: the five predicates, written independently from the JS
+    # MECE: the six predicates, written independently from the JS
     # partition's elif chain, are mutually exclusive and jointly cover
     # every row -- no row satisfies two, and no row falls through to the
-    # unreachable fallback (a row satisfying none of the five).
+    # unreachable fallback (a row satisfying none of the six).
     for row in rows:
         hits = [
             state for state, predicate in _ROW_STATE_PREDICATES.items()
@@ -1140,8 +1277,9 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
     relationship_fact_id = session.relationships[0]["fact_id"]
     marriage_fact_id = session.marriages[0]["facts"][0]["fact_id"]
     expected_states = {
-        recall_correct["fact_id"]: "judged",
-        recall_incorrect["fact_id"]: "judged",
+        recall_correct["fact_id"]: "correct",
+        recall_incorrect["fact_id"]: "incorrect",
+        warning_fact_id: "correct",
         recall_unjudged["fact_id"]: "recall",
         person_recall["fact_id"]: "recall",
         recall_missing["fact_id"]: "stale",
@@ -1155,19 +1293,31 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
         assert fact_id in state_by_fact_id, fact_id
         assert state_by_fact_id[fact_id] == expected, (fact_id, expected)
 
-    # Folded judged rows carry a single boolean: correct and incorrect
-    # both classify "judged" -- the payload cannot split the two
-    # client-side, which is why the chip set has one judged state.
-    assert _row_by_fact_id(rows, recall_correct["fact_id"])["judged"] is True
-    assert _row_by_fact_id(rows, recall_incorrect["fact_id"])["judged"] is True
+    # Folded judged rows now carry the export fact's own polarity label,
+    # so the tab can select correct and incorrect facts separately (the
+    # capability the Verdict summary's deep links rely on).  The plainly
+    # adjudicated row is selectable the same way and is not open work.
+    folded_correct = _row_by_fact_id(rows, recall_correct["fact_id"])
+    folded_incorrect = _row_by_fact_id(rows, recall_incorrect["fact_id"])
+    assert folded_correct["judged"] is True
+    assert folded_correct["verdict"] == "correct"
+    assert folded_incorrect["judged"] is True
+    assert folded_incorrect["verdict"] == "incorrect"
+    plain_labelled = _row_by_fact_id(rows, warning_fact_id)
+    assert plain_labelled["verdict"] == "correct"
+    assert plain_labelled["judged"] is True
+    assert plain_labelled["counted"] is False
+    assert plain_labelled["kind"] == "warning"
 
     # The stale rows pin the partition's ordering: the stale verdict row
-    # carries store "verdict" and a non-null recorded_at yet classifies
-    # "stale" (never "cleared"); the stale recall row carries store
-    # "recall" yet classifies "stale" (never "recall").
+    # carries store "verdict", a non-null recorded_at and its own verdict
+    # label yet classifies "stale" (never "cleared", never "incorrect");
+    # the stale recall row carries store "recall" yet classifies "stale"
+    # (never "recall").
     stale_verdict = _row_by_fact_id(rows, "P99/birth_year")
     assert stale_verdict["store"] == "verdict"
     assert stale_verdict["recorded_at"] is not None
+    assert stale_verdict["verdict"] == "incorrect"
     assert stale_verdict["counted"] is False
     stale_recall = _row_by_fact_id(rows, recall_missing["fact_id"])
     assert stale_recall["store"] == "recall"
@@ -1178,12 +1328,14 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
 
 
 def test_only_cleared_rows_carry_restated_recorded_at(tmp_path: Path) -> None:
-    """The tombstone invariant, in both directions: among export-fact
-    rows (store "verdict" with the row's own export_fact_id), a non-null
-    recorded_at means the fact's latest record is a cleared tombstone
-    and the row restates that tombstone's recorded_at/comment; untouched
-    facts carry recorded_at null.  Tombstoning a folded recall removes
-    its row entirely -- recalls() drops cleared."""
+    """The tombstone invariant, in both directions: among *open-work*
+    export-fact rows (store "verdict", counted) a non-null recorded_at
+    means the fact's latest record is a cleared tombstone and the row
+    restates that tombstone's recorded_at/comment; untouched facts carry
+    recorded_at null.  An adjudicated (labelled, not counted) export row
+    is the third case: it carries its live verdict's own
+    recorded_at/comment and is never reported as a tombstone.  Tombstoning
+    a folded recall removes its row entirely -- recalls() drops cleared."""
     session = _make_session(tmp_path)
     store = _store_for(session)
 
@@ -1222,10 +1374,11 @@ def test_only_cleared_rows_carry_restated_recorded_at(tmp_path: Path) -> None:
     assert row["comment"] == ""
     assert _row_state(row) == "cleared"
 
-    # both directions over the whole payload: an export-fact row with a
-    # non-null recorded_at implies its latest record is the cleared
-    # tombstone (and the row restates it); a null recorded_at implies
-    # the fact has no record at all.
+    # both directions over the whole payload: a counted export-fact row
+    # with a non-null recorded_at implies its latest record is the cleared
+    # tombstone (and the row restates it); a null recorded_at implies the
+    # fact has no record at all; a judged export-fact row restates its live
+    # verdict record and is not counted.
     latest_all = store.load()
     export_rows = [
         r for r in payload["rows"]
@@ -1234,6 +1387,12 @@ def test_only_cleared_rows_carry_restated_recorded_at(tmp_path: Path) -> None:
     assert export_rows
     for r in export_rows:
         rec = latest_all.get(r["fact_id"])
+        if r["counted"] is False and r.get("judged") is True:
+            assert rec is not None and rec["verdict"] in ("correct", "incorrect")
+            assert r["verdict"] == rec["verdict"]
+            assert r["recorded_at"] == rec["recorded_at"]
+            assert r["comment"] == rec["comment"]
+            continue
         if r["recorded_at"] is None:
             assert rec is None, r["fact_id"]
         else:
@@ -1265,7 +1424,7 @@ def test_only_cleared_rows_carry_restated_recorded_at(tmp_path: Path) -> None:
 
 
 def test_open_row_states_cross_pin_the_shell_chip_list() -> None:
-    """The embedded shell's openRowState() must return exactly the five
+    """The embedded shell's openRowState() must return exactly the six
     state literals of the Python partition -- the cross-file drift pin
     so the JS partition and the payload mirror move together."""
     start = _SHELL_HTML.index("function openRowState(row)")

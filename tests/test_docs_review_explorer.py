@@ -1,7 +1,7 @@
 """Docs-vs-code consistency for the M049 review explorer and kinship DOT.
 
-README.md and docs/open_tasks.md must quote the renamed Facts tab, its five
-state chips (``open``, ``still-missing recall``, ``recall on judged fact``,
+README.md and docs/open_tasks.md must quote the renamed Facts tab, its six
+state chips (``open``, ``still-missing recall``, ``correct``, ``incorrect``,
 ``stale``, ``cleared``), the folded-recall rule, the Verdict summary
 drill-down and the subject-perspective spokes-only DOT with the measured
 407/406 shape.  This suite fails when the docs drift from
@@ -47,7 +47,7 @@ def _js_object(name: str) -> dict[str, str]:
         "contract has no code to pin"
     )
     pairs = _PAIR_RE.findall(match.group(1))
-    assert len(pairs) == 5, f"{name} no longer carries the five states: {pairs!r}"
+    assert len(pairs) == 6, f"{name} no longer carries the six states: {pairs!r}"
     return dict(pairs)
 
 
@@ -71,7 +71,7 @@ def test_readme_quotes_the_facts_tab_and_distinctive_chip_labels():
         "(the route stays ?tab=open, but the rendered label is Facts)"
     )
     labels = _js_object("OPEN_CHIP_LABELS")
-    for state in ("recall", "judged"):
+    for state in ("recall", "correct", "incorrect"):
         assert labels[state] in text, (
             f"README.md no longer quotes the {state} chip label "
             f"{labels[state]!r} from review_explorer.OPEN_CHIP_LABELS"
