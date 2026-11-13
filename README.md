@@ -112,6 +112,10 @@ Key options:
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
 | `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
 | `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
+| `--gedcom-kinship` | When `gedcom` is exported, also write `<base>_kinship.ged` -- the blood-relatives family closure: the origin, blood relatives and their spouses plus the rest of every family they sit in, so no FAM record is left partial (632 people on the Musterberg corpus). Off by default; the full and linked GEDCOMs are written exactly as before |
+| `--gedcom-blood-relatives` | When `gedcom` is exported, also write `<base>_blood_relatives.ged` -- only the origin, blood relatives and their spouses, with **no** family closure, so a spouse's own parents stay out (407 people on the Musterberg corpus). Off by default; combines freely with the other GEDCOM flags |
+| `--gedcom-blood-spouse-parents` | When `gedcom` is exported, also write `<base>_blood_spouse_parents.ged` -- the blood-relatives set plus every parent of a spouse, so a spouse does not appear with no family of origin (463 on the Musterberg corpus). This is *not* a superset of `_kinship.ged`: the kinship closure already reaches those parents through the family they share. Off by default |
+| `--gedcom-blood-spouse-parents-closure` | When `gedcom` is exported, also write `<base>_blood_spouse_parents_closure.ged` -- the family closure of the blood-spouse-parents set, so every FAM record stays whole (749 on the Musterberg corpus). Off by default |
 | `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
 | `--review-only` | Write only the review export -- equivalent to `--formats review`. Skips GEDCOM, GraphML, CSV, DOT and PNG, including the linked GEDCOM. A conflicting explicit `--formats` list -- anything other than the default list or `review` itself -- is refused with a usage error, never silently overridden |
 | `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
@@ -189,6 +193,69 @@ written into `--output-dir` like the other exports, so treat them with the
 same care. `--no-kinship-graph` suppresses both for a run whose output
 leaves the machine; the crawl and the census log are unchanged either
 way. A write failure is one `WARNING` and never fails the run.
+
+### GEDCOM export scopes
+
+The GEDCOM export is a family of explicit populations. Every run with
+`gedcom` among `--formats` writes two files by default, unchanged from
+before these scopes existed:
+
+- `<base>.ged` -- **full**: every person the crawl found.
+- `<base>_linked.ged` -- **linked**: only the search subject's own
+  connected component. Same-named people whose documents never linked
+  back to the subject are dropped here and kept in the full file.
+
+Four further scopes are opt-in and purely additive: the two default files
+are written byte-for-byte as before, and the flags combine freely.
+
+| export | flag | file | content |
+|---|---|---|---|
+| blood-relatives | `--gedcom-blood-relatives` | `<base>_blood_relatives.ged` | the origin, blood relatives and their spouses -- **no** family closure, so a spouse's own parents stay out |
+| kinship (blood-relatives closure) | `--gedcom-kinship` | `<base>_kinship.ged` | the blood-relatives seed plus the rest of every family it sits in, so no `FAM` record is left partial |
+| blood-spouse-parents | `--gedcom-blood-spouse-parents` | `<base>_blood_spouse_parents.ged` | the blood-relatives set plus every parent of a spouse, so a spouse is not exported with no family of origin |
+| blood-spouse-parents closure | `--gedcom-blood-spouse-parents-closure` | `<base>_blood_spouse_parents_closure.ged` | the family closure of the blood-spouse-parents set |
+
+The export-content overview (planning census for the reviewed corpus):
+
+| export | people | content |
+|---|---|---|
+| full | 6,154 | all people |
+| linked | 4,344 | origin component |
+| blood-relatives | 407 | blood + spouses |
+| kinship (blood-relatives closure) | 632 | + family members |
+| blood-spouse-parents | 463 | blood-relatives + spouse parents |
+| blood-spouse-parents closure | 749 | + family members |
+
+The name-free per-file validator record -- including the exact
+`INDI`/`FAM`/`SOUR` counts, the expected duplicate-tag counts and the
+owed live re-run -- is in `docs/open_tasks.md` section 49.
+
+**`_SID` vs `_STID`.** Every `INDI` carries two identity tags. `_STID` is
+the cross-crawl *content* id (name key plus stated birth/death data), so
+two same-named people with no disambiguating data legitimately share one:
+it binds a record across crawls, not within a file. `_SID` is the graph's
+`P<n>` handle, emitted immediately after `_STID`; it is unique within the
+file, so a consumer that must address one exact record uses `_SID`.
+
+**Kinship tags.** Every `INDI` in every export -- default and opt-in --
+carries `_KINSHIP`, `_AFFINAL` and `_CONNECTION` against the crawl origin
+(`_KINSHIP` is `blood`, `affinal`, `unrelated` or `disconnected`;
+`_CONNECTION` names the non-blood connection category). Blood records also
+carry `_DEGREE`, `_REMOVAL` and `_KINSHIP_TYPE`; the other classes do not.
+A human-readable `NOTE` line repeats the same classification in the kinship
+CSV's vocabulary, so a Gramps reviewer reads `first cousin (degree 4,
+removal 0)` rather than a tag name.
+
+**Validating an export.** `scripts/validate_gedcom.py` is the single
+read-only health surface for a written file: it reports `INDI`/`FAM`/`SOUR`
+counts, duplicate `_SID` errors, duplicate `_STID` warning groups and every
+dangling reference, exits 0 when every file is ok, 1 when any file has an
+error and 2 on a usage/IO error, and accepts `--json` for scripting. It
+never writes the file.
+
+```bash
+python3 scripts/validate_gedcom.py odessa_results/<base>*.ged
+```
 
 ### The review export
 
@@ -291,6 +358,14 @@ the export:
   sees at a glance who that export keeps and who it drops. An export
   written without `gedcom` among the formats wrote no linked GEDCOM, so
   its list serves unmarked.
+- **Filter the people list by export type.** Every person in the review
+  index also carries the export-type memberships: `full`, `linked`,
+  `blood-relatives`, `blood-spouse-parents`,
+  `blood-spouse-parents-closure` and `kinship`. The People tab's
+  **filter by export type** select narrows the list to one of them, so
+  choosing `blood-spouse-parents` shows exactly the people that file
+  contains. `All` shows everyone. An older index written before the
+  stamp carries no memberships and serves under `All` only.
 - **Open a person** to see the person's immediate-family graph inline,
   automatically, above the family tables. The SVG is rendered **on
   demand** by the explorer from the review index the first time the

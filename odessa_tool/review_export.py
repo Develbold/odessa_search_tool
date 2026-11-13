@@ -154,6 +154,21 @@ from .models import FactSource
 
 SCHEMA_VERSION = 1
 
+#: Canonical order of the per-person ``export_types`` list (M052/S06).
+#: The six GEDCOM scope memberships the review index can stamp: ``full``
+#: is every person, ``linked`` the subject's connected component, and the
+#: rest are the GEDCOM scope resolvers.  The list is emitted in THIS order
+#: (never alphabetical) so two exports that agree on membership serialize
+#: byte-identically.
+EXPORT_TYPE_ORDER = (
+    "full",
+    "linked",
+    "blood-relatives",
+    "blood-spouse-parents",
+    "blood-spouse-parents-closure",
+    "kinship",
+)
+
 #: The graphs store's content-hash sidecar (M011 T03, D082): one JSON
 #: file {"schema": <CONTENT_HASH_SIDECAR_SCHEMA>, "hashes": {pid: hex}}
 #: inside review_graphs_dir, recording each family-edged person's
@@ -588,6 +603,7 @@ def export_review(
     review_graphs_dir: Path | None,
     logger: logging.Logger | None = None,
     replayed_not_fetched_urls: frozenset[str] | None = None,
+    export_type_ids: dict[str, frozenset[str]] | None = None,
 ) -> dict:
     """Write the review index, documents store, and (optionally) per-person
     graphs store; return summary counts for the CLI log lines.
@@ -628,6 +644,17 @@ def export_review(
     per-document payload; None or an empty set stamps nothing and the
     export stays byte-identical to today (a fetched-only or cold run).
 
+    ``export_type_ids`` (S06) maps each export-type name to the frozenset
+    of person ids it contains: the six GEDCOM scopes the CLI's review step
+    now resolves (``full``, ``linked``, ``blood-relatives``,
+    ``blood-spouse-parents``, ``blood-spouse-parents-closure``,
+    ``kinship``).  When provided, every person entry carries an
+    ``export_types`` list in :data:`EXPORT_TYPE_ORDER` naming exactly the
+    scopes that contain the person (``full`` therefore appears on every
+    person, a disconnected one carries only ``full``); when None the field
+    is written nowhere and the index stays byte-identical to the pre-S06
+    shape.  Additive: SCHEMA_VERSION stays 1.
+
     Returns {"documents", "snippet", "absent", "people",
     "relationships", "marriages", "graphs", "graphs_rendered",
     "graphs_unchanged"}: the document counts describe
@@ -665,6 +692,17 @@ def export_review(
     if linked_ids is not None:
         for pe in people:
             pe["linked_gedcom"] = pe["id"] in linked_ids
+
+    # Export-type membership (S06): every person entry names the scopes
+    # whose set contains it, in canonical order.  None writes no field at
+    # all (honest absence: an old index reader never sees a fabricated
+    # list), keeping review-only consumers byte-compatible.
+    if export_type_ids is not None:
+        for pe in people:
+            pe["export_types"] = [
+                type_name for type_name in EXPORT_TYPE_ORDER
+                if pe["id"] in export_type_ids.get(type_name, frozenset())
+            ]
 
     # Graphs step: per-person immediate-family SVGs with honest absence
     # entries (the clickable M008 store; see the module docstring).

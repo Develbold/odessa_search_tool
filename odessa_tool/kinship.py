@@ -29,11 +29,19 @@ existing D085 counters, no new one. ``topology_version`` covers edge changes
 and re-anchored roots; ``identity_version`` is also needed because the map
 enumerates *every* Person, including a newly created, still-unconnected node
 that bumps no topology.
+
+:func:`connection_category` complements the kinship map: for the people who
+have *no* kinship category (neither blood nor affinal) it names how they are
+connected instead -- through siblings, the spouse's side of the family, an
+in-law step, or a chain of marriages -- and returns ``disconnected`` for the
+people no relationship edge ties to the origin at all. It shares the same
+per-graph memo contract.
 """
 
 from __future__ import annotations
 
 import csv
+import heapq
 import math
 import os
 import tempfile
@@ -301,6 +309,160 @@ def kinship_of(graph: "PersonGraph", root_id: str) -> dict[str, Kinship]:
     result = _compute(graph, root_id)
     _MEMO[graph] = (key, result)
     return result
+
+
+# Connection categories. Every string below is part of the GEDCOM/export
+# contract (M052/S02), so they are pinned exactly.
+CONNECTION_SIBLING = "sibling-connected"
+CONNECTION_SPOUSE_SIDE = "spouse-side-family"
+CONNECTION_IN_LAW = "in-law-of-relative"
+CONNECTION_MULTI_MARRIAGE = "multi-marriage-chain"
+CONNECTION_DISCONNECTED = "disconnected"
+
+# Per-graph memo for the whole category table, same contract as _MEMO: the
+# entry is (key, map) and the key is
+# (root_id, topology_version, identity_version).
+_CONNECTION_MEMO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _relationship_adjacency(graph: "PersonGraph") -> dict[str, dict[str, bool]]:
+    """Undirected relationship adjacency: ``neighbour -> is_spouse_step``.
+
+    Every recorded relationship edge counts, at any confidence, exactly like
+    ``PersonGraph.connected_people``. A pair with several recorded edge
+    types (e.g. both a sibling and a spouse edge) is a spouse step: the
+    spouse bit is the only type distinction the category rule needs, so the
+    non-spouse types collapse into one bucket.
+    """
+    adjacency: dict[str, dict[str, bool]] = {}
+    for rel in graph.relationships():
+        is_spouse = rel.type == "spouse"
+        for near, far in ((rel.person_a, rel.person_b), (rel.person_b, rel.person_a)):
+            neighbours = adjacency.setdefault(near, {})
+            neighbours[far] = neighbours.get(far, False) or is_spouse
+    return adjacency
+
+
+def _connection_paths(
+    graph: "PersonGraph", root_id: str,
+) -> dict[str, tuple[int, int, bool]]:
+    """``person -> (hops, spouse_hops, first_edge_is_spouse)`` from the root.
+
+    Dijkstra over the lexicographic cost ``(hops, spouse_hops)``: among
+    shortest paths the one with the fewest spouse edges wins, so a person
+    reachable both by blood/sibling edges and through marriage is described
+    by the non-marriage route. Ties are broken by sorted neighbour order and
+    then node id, which keeps the answer deterministic. Unreachable people
+    are absent from the map (that is the ``disconnected`` signal).
+    """
+    adjacency = _relationship_adjacency(graph)
+    best: dict[str, tuple[int, int]] = {root_id: (0, 0)}
+    first_spouse: dict[str, bool] = {root_id: False}
+    heap: list[tuple[int, int, str]] = [(0, 0, root_id)]
+    while heap:
+        hops, spouse_hops, node = heapq.heappop(heap)
+        if best.get(node) != (hops, spouse_hops):
+            continue  # stale heap entry superseded by a cheaper path
+        for neighbour in sorted(adjacency.get(node, ())):
+            candidate = (
+                hops + 1,
+                spouse_hops + (1 if adjacency[node][neighbour] else 0),
+            )
+            settled = best.get(neighbour)
+            if settled is not None and settled <= candidate:
+                continue
+            best[neighbour] = candidate
+            # ``node`` is settled (its own first-spouse flag is final), so
+            # the flag propagates correctly; only the root's own direct
+            # neighbours see the root edge as their first edge.
+            first_spouse[neighbour] = (
+                adjacency[node][neighbour]
+                if node == root_id
+                else first_spouse.get(node, False)
+            )
+            heapq.heappush(heap, (candidate[0], candidate[1], neighbour))
+    return {
+        person_id: (hops, spouse_hops, first_spouse[person_id])
+        for person_id, (hops, spouse_hops) in best.items()
+    }
+
+
+def _compute_connection_categories(
+    graph: "PersonGraph", root_id: str,
+) -> dict[str, str | None]:
+    """Classify every Person: ``None`` for kin, else the connection string.
+
+    The rule order is the documented one and the first match wins:
+
+    * the origin and every blood/affinal person -> ``None`` (they already
+      carry a kinship category, see :func:`kinship_of`);
+    * no relationship path from the root -> ``'disconnected'``;
+    * a path with no spouse edge -> ``'sibling-connected'``;
+    * a path whose first edge is a spouse edge -> ``'spouse-side-family'``;
+    * exactly one spouse edge, not first -> ``'in-law-of-relative'``;
+    * two or more spouse edges -> ``'multi-marriage-chain'``.
+
+    Precedence note: a path that starts with a spouse edge is
+    ``'spouse-side-family'`` even when further marriage steps follow, because
+    the person is on the root's spouse's side either way -- that check comes
+    before the spouse-count checks. The classification is derived from the
+    shortest path with the fewest spouse edges (see
+    :func:`_connection_paths`).
+    """
+    kinship_map = kinship_of(graph, root_id)
+    paths = _connection_paths(graph, root_id)
+    result: dict[str, str | None] = {}
+    for person in graph.people():
+        person_id = person.id
+        if person_id == root_id:
+            result[person_id] = None
+            continue
+        kinship = kinship_map.get(person_id)
+        if kinship is not None and (kinship.degree is not None or kinship.affinal):
+            result[person_id] = None
+            continue
+        path = paths.get(person_id)
+        if path is None:
+            result[person_id] = CONNECTION_DISCONNECTED
+            continue
+        _, spouse_hops, first_edge_is_spouse = path
+        if spouse_hops == 0:
+            result[person_id] = CONNECTION_SIBLING
+        elif first_edge_is_spouse:
+            result[person_id] = CONNECTION_SPOUSE_SIDE
+        elif spouse_hops == 1:
+            result[person_id] = CONNECTION_IN_LAW
+        else:
+            result[person_id] = CONNECTION_MULTI_MARRIAGE
+    return result
+
+
+def connection_category(
+    graph: "PersonGraph", root_id: str, person_id: str,
+) -> str | None:
+    """The connection category of ``person_id`` relative to ``root_id``.
+
+    Returns ``None`` for the origin and for every blood/affinal person (a
+    kinship category exists for them), ``'disconnected'`` for a Person that
+    no relationship edge ties to the root, and one of
+    ``'sibling-connected'`` / ``'spouse-side-family'`` /
+    ``'in-law-of-relative'`` / ``'multi-marriage-chain'`` for the remaining
+    origin-component people. An id that is not a Person in ``graph`` is
+    likewise ``None`` -- there is nothing to classify.
+
+    Purely read-only: the table is memoized per graph on the same
+    ``(root_id, topology_version, identity_version)`` key as
+    :func:`kinship_of`, so a crawl's finished graph can be collected. Do not
+    mutate the memoized map.
+    """
+    key = (root_id, graph.topology_version, graph.identity_version)
+    cached = _CONNECTION_MEMO.get(graph)
+    if cached is not None and cached[0] == key:
+        categories = cached[1]
+    else:
+        categories = _compute_connection_categories(graph, root_id)
+        _CONNECTION_MEMO[graph] = (key, categories)
+    return categories.get(person_id)
 
 
 _KINSHIP_CSV_HEADER = (

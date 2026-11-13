@@ -14,7 +14,13 @@ from .config import CrawlConfig
 from .crawl import run_crawl
 from . import search_order
 from .csv_export import export_csv
-from .gedcom_export import write_gedcom
+from .gedcom_export import (
+    gedcom_blood_relatives_ids,
+    gedcom_blood_spouse_parents_closure_ids,
+    gedcom_blood_spouse_parents_ids,
+    kinship_family_closure_ids,
+    write_gedcom,
+)
 from .graph_export import export_dot, export_graphml, render_png
 from .http_client import confirm_robots_disclosure
 from .logging_setup import setup_logging
@@ -104,6 +110,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "them for a run whose output leaves the machine. The census log is unaffected",
     )
     parser.add_argument(
+        "--gedcom-kinship", action="store_true",
+        help="When GEDCOM is exported, also write <base>_kinship.ged: the blood and "
+             "affinal kin plus the family closure needed to keep their FAM records whole. "
+             "A third file next to the full and linked GEDCOMs; off by default",
+    )
+    parser.add_argument(
+        "--gedcom-blood-relatives", action="store_true",
+        help="When GEDCOM is exported, also write <base>_blood_relatives.ged: only the "
+             "origin, blood relatives and their spouses -- no family closure, so a "
+             "spouse's own parents stay out. Off by default; combines freely with the "
+             "other GEDCOM flags",
+    )
+    parser.add_argument(
+        "--gedcom-blood-spouse-parents", action="store_true",
+        help="When GEDCOM is exported, also write <base>_blood_spouse_parents.ged: the "
+             "blood-relatives set plus every parent of a spouse. Off by default",
+    )
+    parser.add_argument(
+        "--gedcom-blood-spouse-parents-closure", action="store_true",
+        help="When GEDCOM is exported, also write "
+             "<base>_blood_spouse_parents_closure.ged: the family closure of the "
+             "blood-spouse-parents set, so every FAM record stays whole. Off by default",
+    )
+    parser.add_argument(
         "--cache-dir", type=Path, default=Path(".odessa_cache"),
         help="Directory for the on-disk HTTP response cache, shared across runs/output dirs (default .odessa_cache)",
     )
@@ -137,6 +167,57 @@ def build_arg_parser() -> argparse.ArgumentParser:
     review_harness.register(subparsers)
     review_death_context.register(subparsers)
     return parser
+
+
+def _gedcom_record_counts(path: Path) -> tuple[int, int]:
+    """Count the INDI and FAM records in a written GEDCOM file.
+
+    ``write_gedcom`` returns nothing and its only other consumer is the file
+    itself, so the kinship log line reads the counts back from what was
+    actually written rather than re-deriving the family filter -- a second
+    copy of the scope rule would be free to drift from the writer's.
+    """
+    indi = fam = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("0 @"):
+            continue
+        if line.endswith(" INDI"):
+            indi += 1
+        elif line.endswith(" FAM"):
+            fam += 1
+    return indi, fam
+
+
+def _review_export_type_ids(
+    graph, root_id: str, config: CrawlConfig,
+) -> dict[str, frozenset[str]]:
+    """The six export-type memberships the review index stamps per person
+    (M052/S06): ``full`` (every person), ``linked`` (the subject's
+    connected component, the same membership the linked GEDCOM gets) and
+    the four GEDCOM scope resolvers.
+
+    Computed for EVERY review export, not only when the GEDCOM files are
+    written -- the review index must be able to report the scopes even on
+    a ``--formats review`` run.  The resolvers are read-only and the
+    crawler already created the subject, so resolving the root here mints
+    nobody on a real crawl.  Returned in canonical export-type order, the
+    order the index serializes per person.
+    """
+    min_confidence = config.min_confidence_for_structural_fam
+    return {
+        "full": frozenset(person.id for person in graph.people()),
+        "linked": frozenset(graph.connected_people(root_id)),
+        "blood-relatives": frozenset(gedcom_blood_relatives_ids(graph, root_id)),
+        "blood-spouse-parents": frozenset(
+            gedcom_blood_spouse_parents_ids(graph, root_id, min_confidence)
+        ),
+        "blood-spouse-parents-closure": frozenset(
+            gedcom_blood_spouse_parents_closure_ids(graph, root_id, min_confidence)
+        ),
+        "kinship": frozenset(
+            kinship_family_closure_ids(graph, root_id, min_confidence)
+        ),
+    }
 
 
 def _missing_crawl_args(args: argparse.Namespace) -> list[str]:
@@ -275,32 +356,121 @@ def main(argv: list[str] | None = None) -> int:
     # the review index stamps per person. Computed once per export run,
     # kept inside the gedcom gate: a review-only run ("review" without
     # "gedcom") never enters the gate, so get_or_create_person never runs
-    # for an export that writes no GEDCOM (preserved review-only behavior)
-    # and the review step sees linked_ids=None -- the index stamps no
-    # badge field and stays byte-identical to the pre-S03 shape.
+    # for an export that writes no GEDCOM and the review step sees
+    # linked_ids=None -- the index stamps no badge field and stays
+    # byte-identical to the pre-S03 shape. (The review step resolves the
+    # subject itself below for the S06 export-type memberships; run_crawl
+    # already created that Person, so the lookup adds nobody.)
     linked_ids: frozenset[str] | None = None
     if "gedcom" in config.export_formats:
+        # The census origin, resolved once before the first write so all
+        # three GEDCOMs annotate every INDI against the same person (S02
+        # T03). The lookup is idempotent -- get_or_create_person with the
+        # same (given, surname, variant_table, suffix=None) resolves back to
+        # the exact Person run_crawl already created as the crawl subject,
+        # and crawl.py resolves the root the same way -- so a real run adds
+        # nobody. Resolving before the full write rather than after is what
+        # keeps that file annotatable: the origin has to be in the graph
+        # when it is written.
+        variant_table = load_variant_table()
+        root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
         ged_path = config.output_dir / f"{base_name}.ged"
-        write_gedcom(graph, ged_path, config.min_confidence_for_structural_fam)
+        write_gedcom(
+            graph, ged_path, config.min_confidence_for_structural_fam,
+            root_id=root_person.id,
+        )
         logger.info("Wrote GEDCOM: %s", ged_path)
 
         # A second, additional GEDCOM restricted to the search subject's
         # own family-tree component -- drops same-named people whose
         # documents never actually linked back (e.g. a rejected conflicting
         # document, or an unrelated same-named family elsewhere), which
-        # otherwise clutter the full export as disconnected people. The
-        # root lookup is idempotent -- get_or_create_person with the same
-        # (given, surname, variant_table, suffix=None) resolves back to the
-        # exact Person run_crawl already created as the crawl subject.
-        variant_table = load_variant_table()
-        root_person = graph.get_or_create_person(config.given_name, config.surname, variant_table, 0)
+        # otherwise clutter the full export as disconnected people.
         linked_ids = frozenset(graph.connected_people(root_person.id))
         linked_ged_path = config.output_dir / f"{base_name}_linked.ged"
         write_gedcom(
             graph, linked_ged_path, config.min_confidence_for_structural_fam,
-            only_person_ids=linked_ids,
+            only_person_ids=linked_ids, root_id=root_person.id,
         )
         logger.info("Wrote GEDCOM (subject's linked relatives only): %s", linked_ged_path)
+
+        # An optional third GEDCOM: the blood+affinal kin plus the family
+        # closure that keeps every one of their FAM records whole. The
+        # full and linked files above are written exactly as before -- this
+        # flag never changes them.
+        if args.gedcom_kinship:
+            kinship_ids = kinship_family_closure_ids(
+                graph, root_person.id, config.min_confidence_for_structural_fam,
+            )
+            kinship_ged_path = config.output_dir / f"{base_name}_kinship.ged"
+            write_gedcom(
+                graph, kinship_ged_path, config.min_confidence_for_structural_fam,
+                only_person_ids=kinship_ids, root_id=root_person.id,
+            )
+            indi_count, fam_count = _gedcom_record_counts(kinship_ged_path)
+            logger.info(
+                "Wrote GEDCOM (kinship family closure): %s (%d individuals, %d families)",
+                kinship_ged_path, indi_count, fam_count,
+            )
+
+        # Three narrower, independently opt-in scopes. Each flag is
+        # additive: the full, linked and kinship files above are written
+        # exactly as before, and the flags combine freely. The scope
+        # resolvers are shared with the graph/census exports (T01), so
+        # these files cannot disagree with _kinship.ged about who is kin.
+        blood_ged_path = config.output_dir / f"{base_name}_blood_relatives.ged"
+        if args.gedcom_blood_relatives:
+            blood_ids = gedcom_blood_relatives_ids(graph, root_person.id)
+            write_gedcom(
+                graph, blood_ged_path, config.min_confidence_for_structural_fam,
+                only_person_ids=blood_ids, root_id=root_person.id,
+            )
+            indi_count, fam_count = _gedcom_record_counts(blood_ged_path)
+            logger.info(
+                "Wrote GEDCOM (blood relatives): %s (%d individuals, %d families)",
+                blood_ged_path, indi_count, fam_count,
+            )
+
+        blood_spouse_parents_ged_path = (
+            config.output_dir / f"{base_name}_blood_spouse_parents.ged"
+        )
+        if args.gedcom_blood_spouse_parents:
+            blood_spouse_parents_ids = gedcom_blood_spouse_parents_ids(
+                graph, root_person.id, config.min_confidence_for_structural_fam,
+            )
+            write_gedcom(
+                graph, blood_spouse_parents_ged_path,
+                config.min_confidence_for_structural_fam,
+                only_person_ids=blood_spouse_parents_ids, root_id=root_person.id,
+            )
+            indi_count, fam_count = _gedcom_record_counts(blood_spouse_parents_ged_path)
+            logger.info(
+                "Wrote GEDCOM (blood relatives and spouse parents): %s "
+                "(%d individuals, %d families)",
+                blood_spouse_parents_ged_path, indi_count, fam_count,
+            )
+
+        blood_spouse_parents_closure_ged_path = (
+            config.output_dir / f"{base_name}_blood_spouse_parents_closure.ged"
+        )
+        if args.gedcom_blood_spouse_parents_closure:
+            blood_spouse_parents_closure_ids = gedcom_blood_spouse_parents_closure_ids(
+                graph, root_person.id, config.min_confidence_for_structural_fam,
+            )
+            write_gedcom(
+                graph, blood_spouse_parents_closure_ged_path,
+                config.min_confidence_for_structural_fam,
+                only_person_ids=blood_spouse_parents_closure_ids,
+                root_id=root_person.id,
+            )
+            indi_count, fam_count = _gedcom_record_counts(
+                blood_spouse_parents_closure_ged_path,
+            )
+            logger.info(
+                "Wrote GEDCOM (blood-spouse-parents family closure): %s "
+                "(%d individuals, %d families)",
+                blood_spouse_parents_closure_ged_path, indi_count, fam_count,
+            )
     if "graphml" in config.export_formats:
         graphml_path = config.output_dir / f"{base_name}.graphml"
         export_graphml(graph, graphml_path)
@@ -326,6 +496,15 @@ def main(argv: list[str] | None = None) -> int:
         # explain why they are unlinked.
         review_index_path = config.output_dir / f"{base_name}_review.json"
         review_documents_dir = config.output_dir / f"{base_name}_review_documents"
+        # Export-type membership (M052/S06): resolve the subject and all
+        # six scopes for every review export, whether or not any GEDCOM
+        # file is written.  run_crawl already created the subject, so this
+        # get_or_create_person call returns that same Person and mints
+        # nobody; the resolvers are read-only.
+        review_root = graph.get_or_create_person(
+            config.given_name, config.surname, load_variant_table(), 0,
+        )
+        export_type_ids = _review_export_type_ids(graph, review_root.id, config)
         counts = export_review(
             graph, document_texts, snippet_texts, review_index_path, review_documents_dir,
             subject_given=config.given_name, subject_surname=config.surname,
@@ -336,6 +515,7 @@ def main(argv: list[str] | None = None) -> int:
             logger=logger,
             linked_ids=linked_ids,
             replayed_not_fetched_urls=frozenset(inherited_document_urls),
+            export_type_ids=export_type_ids,
         )
         logger.info("Wrote review index: %s", review_index_path)
         logger.info(

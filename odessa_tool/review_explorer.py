@@ -620,6 +620,13 @@ class ReviewSession:
                 # unmarked).  The shell badges strictly on true, so a
                 # null renders nothing and raises nothing.
                 "linked_gedcom": person.get("linked_gedcom"),
+                # Export-type membership (S06): the review index stamps a
+                # sorted list of the canonical export-type names whose set
+                # contains this person.  Read straight off the entry, never
+                # recomputed here.  An index written before S06 carries no
+                # field, so this serves None -- the shell's filter treats a
+                # null/missing value as "no types" and never fabricates one.
+                "export_types": person.get("export_types"),
             })
         return payload
 
@@ -2410,6 +2417,8 @@ header h1 { margin: 0 0 0.2rem; font-size: 1.05rem; }
 #person-view { background: #fff; border: 1px solid #d8d2c4; border-radius: 6px; padding: 0.8rem; flex: 1 1 auto; min-width: 0; overflow-y: auto; }
 label[for=search] { font-size: 0.8rem; color: #6b6353; }
 #search { width: 100%; margin-top: 0.2rem; padding: 0.4rem; font-size: 0.95rem; border: 1px solid #b9b29f; border-radius: 4px; }
+label[for=export-type-filter] { font-size: 0.8rem; color: #6b6353; margin-top: 0.5rem; }
+#export-type-filter { width: 100%; margin-top: 0.2rem; padding: 0.35rem; font-size: 0.9rem; border: 1px solid #b9b29f; border-radius: 4px; background: #fff; }
 #people-count { margin: 0.4rem 0 0.2rem; }
 #people-list { list-style: none; margin: 0; padding: 0; flex: 1 1 auto; overflow-y: auto; }
 #people-list li a { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; color: inherit; text-decoration: none; }
@@ -2584,6 +2593,16 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <nav id="people-pane">
 <label for="search">filter people by name</label>
 <input id="search" type="search" placeholder="every token must appear, any order" autocomplete="off">
+<label for="export-type-filter">filter by export type</label>
+<select id="export-type-filter">
+<option value="">All</option>
+<option value="full">full</option>
+<option value="linked">linked</option>
+<option value="blood-relatives">blood-relatives</option>
+<option value="blood-spouse-parents">blood-spouse-parents</option>
+<option value="blood-spouse-parents-closure">blood-spouse-parents-closure</option>
+<option value="kinship">kinship</option>
+</select>
 <p id="people-count" class="hint"></p>
 <ul id="people-list"><li class="hint">loading…</li></ul>
 </nav>
@@ -2980,12 +2999,24 @@ function tokens(query) {
    spellings beyond the display name. */
 function renderPeople() {
   var wanted = tokens(document.getElementById("search").value);
+  /* The export-type filter (S06): an unset/All value shows everyone;
+     otherwise a person qualifies only when their stamped export_types
+     array contains the selected type.  A pre-S06 index entry carries
+     no export_types at all -- null/missing reads as "no types", so it
+     is excluded under a specific type and never crashes the filter. */
+  var wantedType = document.getElementById("export-type-filter").value;
   var list = document.getElementById("people-list");
   var count = document.getElementById("people-count");
   list.textContent = "";
   var shown = people.filter(function (p) {
     var hay = (p.name || "").toLowerCase();
-    return wanted.every(function (t) { return hay.indexOf(t) !== -1; });
+    if (!wanted.every(function (t) { return hay.indexOf(t) !== -1; })) {
+      return false;
+    }
+    if (wantedType) {
+      return (p.export_types || []).indexOf(wantedType) !== -1;
+    }
+    return true;
   });
   if (people.length === 0) {
     list.appendChild(el("li", "hint", "no people in this review session"));
@@ -3022,6 +3053,13 @@ searchBox.addEventListener("input", function () {
     searchTimer = null;
     renderPeople();
   }, 150);
+});
+
+/* Export-type filter: one re-render per change, over the list already in
+   memory -- no request (the index carries export_types per person). */
+var exportTypeFilter = document.getElementById("export-type-filter");
+exportTypeFilter.addEventListener("change", function () {
+  renderPeople();
 });
 
 function clearPerson() {

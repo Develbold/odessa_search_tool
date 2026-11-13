@@ -4760,3 +4760,171 @@ the focused modules cited in the shape table. When a new actionable shape
 appears, add a deliberately shaped fixture beside the existing ones and a
 focused test, then extend this table.
 
+## 49. GEDCOM export overview and validation (M052, 2026-11-13)
+
+This is the S04 record for the GEDCOM export family: which file carries
+which population, the identity and kinship tags every record carries, and
+the read-only validator's result per file. The record is name-free
+(INV-05): no person names, document text, URLs, family identifiers or
+contact addresses appear here, and the export directory is untracked
+operator state.
+
+**What the milestone shipped.** S01 added `--gedcom-kinship` and the
+family-closure resolver behind `<base>_kinship.ged`. S02 emitted
+`_KINSHIP`/`_AFFINAL`/`_CONNECTION` (plus `_DEGREE`/`_REMOVAL`/
+`_KINSHIP_TYPE` on blood records) and a human-readable kinship `NOTE` on
+every `INDI` of every export. S03 added the unique within-file `_SID`
+handle beside the content-binding `_STID` and the read-only
+`odessa_tool.gedcom_validate` module. S05 added the three narrower
+opt-in scopes and their flags. S06 stamped the six export-type
+memberships per person in the review index and added the People-tab
+export-type filter. S04 adds `scripts/validate_gedcom.py` -- a thin
+read-only CLI over the validator with exit 0 (all ok), 1 (any error),
+2 (usage/IO) and `--json` -- plus this record.
+
+**The six files.** The two defaults are written on every run with the
+`gedcom` format; the four opt-in files are additive and combine freely.
+
+| export | flag | file | people | content |
+| --- | --- | --- | --- | --- |
+| full | (default) | `<base>.ged` | 6,154 | every person in the graph |
+| linked | (default) | `<base>_linked.ged` | 4,344 | the origin's connected component |
+| blood-relatives | `--gedcom-blood-relatives` | `<base>_blood_relatives.ged` | 407 | origin, blood relatives and their spouses; no family closure, so a spouse's own parents stay out |
+| kinship (blood-relatives closure) | `--gedcom-kinship` | `<base>_kinship.ged` | 632 | the blood-relatives seed plus the rest of every family it sits in, so no `FAM` record is partial |
+| blood-spouse-parents | `--gedcom-blood-spouse-parents` | `<base>_blood_spouse_parents.ged` | 463 | the blood-relatives seed plus every parent of a spouse |
+| blood-spouse-parents closure | `--gedcom-blood-spouse-parents-closure` | `<base>_blood_spouse_parents_closure.ged` | 749 | the family closure of the blood-spouse-parents seed |
+
+The six people counts are the M052 planning census for the reviewed
+corpus -- the numbers the scope resolvers were specified against, and the
+same 407/632/463/749 figures the README flag rows and overview table
+carry. They are not a live measurement made in this isolated worktree;
+see the owed per-file table and step below.
+
+**Live per-file validation record (owed).** One `INDI` per person, so the
+live `INDI` count must equal the people count above. `FAM` and `SOUR` are
+per-file and cannot be derived from the person counts, so they stay owed
+until the live files are re-validated.
+
+| export | live `INDI` | live `FAM` | live `SOUR` | duplicate `_SID` | duplicate `_STID` groups | dangling refs | live file here |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| full | 6,154 expected | owed | owed | 0 expected | > 0 expected | 0 expected | absent |
+| linked | 4,344 expected | owed | owed | 0 expected | > 0 expected | 0 expected | absent |
+| blood-relatives | 407 expected | owed | owed | 0 expected | > 0 expected | 0 expected | absent |
+| kinship (blood-relatives closure) | 632 expected | owed | owed | 0 expected | > 0 expected | 0 expected | absent |
+| blood-spouse-parents | 463 expected | owed | owed | 0 expected | > 0 expected | 0 expected | absent |
+| blood-spouse-parents closure | 749 expected | owed | owed | 0 expected | > 0 expected | 0 expected | absent |
+
+The expected values apply to every row:
+
+- **duplicate `_SID` = 0.** `_SID` is the graph's `P<n>` handle and must
+  be unique within a file; a repeat is an error, never a warning.
+- **duplicate `_STID` groups > 0, expected and explained.** `_STID` is
+  the content-derived cross-crawl id (name key plus
+  canonicalized birth/death data), so two same-named people with no
+  disambiguating birth/death data legitimately share one. That is INV-02's
+  deliberate "leave the duplicate for a human to merge" residual, not a
+  defect; the validator reports each shared group as a `duplicate_stid`
+  warning and never fails on it. `_SID` stays the unique record key, so a
+  shared `_STID` cannot make two records indistinguishable.
+- **dangling refs = 0.** Every `FAMC`/`FAMS`/`HUSB`/`WIFE`/`CHIL` and
+  every `SOUR` citation must resolve to a record in the same file.
+
+**What this worktree could measure (offline mechanism proof).** No live
+export directory and no on-disk crawl cache exist in the isolated
+worktree, so the six synthetic scopes were written through the real
+`write_gedcom` and read back through the real validator (evidence
+`gsd_exec` ca6e3767), then the same six files were passed to
+`scripts/validate_gedcom.py`, which returned exit 0 with six `ok` blocks
+(evidence `gsd_exec` 2c2fbec4). The same battery is pinned by
+`tests/test_gedcom_integrity.py`:
+
+| export | synthetic `INDI` | `FAM` | `SOUR` | duplicate `_SID` | duplicate `_STID` groups | dangling refs | result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| full | 8 | 3 | 1 | 0 | 1 | 0 | ok |
+| linked | 7 | 3 | 1 | 0 | 1 | 0 | ok |
+| blood-relatives | 5 | 2 | 1 | 0 | 1 | 0 | ok |
+| kinship (blood-relatives closure) | 6 | 3 | 1 | 0 | 1 | 0 | ok |
+| blood-spouse-parents | 6 | 3 | 1 | 0 | 1 | 0 | ok |
+| blood-spouse-parents closure | 6 | 3 | 1 | 0 | 1 | 0 | ok |
+
+The single `duplicate_stid` group in each synthetic file is the
+deliberately split same-name pair: two distinct `Person` nodes that share
+one content id, exactly the case the warning exists to surface.
+`unique_sid` equals `INDI` in every file.
+
+**Tag coverage.** Every `INDI` of every export carries `_STID` and `_SID`
+exactly once, and `_KINSHIP`, `_AFFINAL` and `_CONNECTION` exactly once,
+because every write passes the crawl origin as `root_id`. The synthetic
+proof measured `_STID` = `_SID` = `_KINSHIP` = `_AFFINAL` = `_CONNECTION`
+= `INDI` in all six files. `_DEGREE`/`_REMOVAL`/`_KINSHIP_TYPE` appear on
+the blood records only (4 of the 8 people in the synthetic graph);
+affinal, unrelated and disconnected people carry the three class tags and
+no degree. `SOUR` records exist only when at least one cited vital fact
+was exported -- HEAD's `1 SOUR odessa_tool` is not a record and the
+validator does not count it.
+
+**Owed operator step (live validation).** From the project root of a
+checkout that holds the untracked export directory, regenerate the six
+files against the warm cache (no live request) and validate them:
+
+```
+python3 scripts/validate_gedcom.py \
+    odessa_results/<base>.ged \
+    odessa_results/<base>_linked.ged \
+    odessa_results/<base>_kinship.ged \
+    odessa_results/<base>_blood_relatives.ged \
+    odessa_results/<base>_blood_spouse_parents.ged \
+    odessa_results/<base>_blood_spouse_parents_closure.ged
+```
+
+Expected: exit 0, `duplicate _SID=0`, one or more `duplicate _STID`
+warnings (explained above) and no `error:` line. Record the printed
+`INDI`/`FAM`/`SOUR` counts in the owed table above and delete the
+`owed` markers. `--json` emits the same reports as one array if the
+counts are to be filled in by script.
+
+Known gap in the regeneration path: `scripts/reexport_cache_only.py` does
+not forward the `--gedcom-*` flags, so its replay writes only the two
+default files. Regenerating the four opt-in files needs either the normal
+CLI with all four flags against the warm cache, or a flag pass-through
+added to that runner. The validator itself is unaffected -- it accepts
+any file the operator already has.
+
+**T03 closeout: full suite and validation rerun (2026-11-13).**
+
+- **Full offline suite.** `python3 -m pytest -q` exited 0 on the final
+  closeout tree: **2,548 passed, 8 skipped, 1 xfailed** in under 90 s
+  (2,557 collected, so nothing was deselected or silently uncollected).
+  This worktree has no `.venv`, so
+  the identical command ran under system Python 3.12.3 / pytest 9.1.1;
+  the suite is CPU-local and network-free, so the interpreter does not
+  change the result.
+- **Combined export surface.** The fourteen `test_gedcom_*` modules, the
+  validator-script guard, this record's guard and the five
+  review-export/API/People-filter modules ran as one battery (21 files):
+  **238 passed, 1 skipped** in 7.75 s, exit 0. The single skip is the
+  operator-watchlist half of the INV-05 guard, which only runs where the
+  uncommitted watchlist exists.
+- **Live re-validation.** Attempted as the plan requires and still owed:
+  this isolated worktree's untracked export directory holds CSV and DOT
+  artifacts but no GEDCOM file, and there is no response cache to
+  regenerate from. The live table above therefore keeps its `owed` and
+  `absent` markers; the six planning counts (6,154 / 4,344 / 407 / 632 /
+  463 / 749) are unchanged and still agree with the README overview.
+- **Mechanism proof re-run against current source.** The six synthetic
+  scopes were written again through `write_gedcom` and handed to
+  `scripts/validate_gedcom.py`, which exited 0 with six `ok` blocks
+  (evidence `gsd_exec` d9b69b81), reproducing the measured table above
+  exactly: INDI 8 / 7 / 5 / 6 / 6 / 6, FAM 3 / 3 / 2 / 3 / 3 / 3,
+  SOUR 1 in each, duplicate `_SID` 0 in every file, one duplicate `_STID`
+  group in each, no dangling references, and `unique_sid` equal to `INDI`.
+  The recorded expectation and the current writer have not drifted.
+
+**Boundary of the record.** The live export directory, the response cache
+and the review index are untracked operator state: never add them to git,
+and never copy record text into this file. The committed proof surface is
+the synthetic scopes in `tests/test_gedcom_integrity.py`,
+`tests/test_gedcom_validate.py`, `tests/test_validate_gedcom_script.py`
+and `tests/test_gedcom_blood_files.py`, plus the README section this
+record points at. Update the tables above when a live re-validation runs;
+do not replace the planning census with a partial sample.

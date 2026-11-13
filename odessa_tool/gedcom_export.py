@@ -19,6 +19,13 @@ import re
 from pathlib import Path
 
 from .graph import PersonGraph
+from .kinship import (
+    CONNECTION_DISCONNECTED,
+    Kinship,
+    connection_category,
+    kinship_dot_member_ids,
+    kinship_of,
+)
 from .models import Person, Relationship
 
 _MAX_LINE_VALUE_LEN = 200
@@ -138,14 +145,96 @@ def _side_phrase(graph: PersonGraph, rel: Relationship, from_person_id: str) -> 
     return f"{rel.type}, this person is the {role} {other}"
 
 
+def _kinship_annotation(
+    graph: PersonGraph,
+    root_id: str,
+    person_id: str,
+    kinship: Kinship,
+) -> tuple[list[str], str]:
+    """The custom tags plus the one human-readable NOTE for one INDI.
+
+    Four classes, matching the kinship census one-to-one:
+
+    * ``blood`` -- a real MRCA path (the origin is degree 0 / ``self``), so
+      it also carries the degree, removal and kinship term;
+    * ``affinal`` -- a spouse of a blood relative, no blood path of its own;
+    * ``unrelated`` -- connected to the origin, but only through siblings,
+      marriages or an in-law step: :func:`kinship.connection_category`
+      names which;
+    * ``disconnected`` -- no relationship edge ties the person to the
+      origin at all, so there is no connection category to name.
+
+    Values are ASCII tag names/values (GEDCOM custom tags are
+    ``_``-prefixed) and go through :func:`_escape` like every other value.
+    The NOTE wording is deliberately the same vocabulary the kinship CSV
+    uses, so a reviewer reading the file in Gramps sees ``first cousin
+    (degree 4, removal 0)`` rather than a tag name.
+    """
+    if kinship.degree is not None:
+        degree = kinship.degree
+        removal = kinship.removal if kinship.removal is not None else 0
+        return (
+            [
+                "1 _KINSHIP blood",
+                "1 _AFFINAL N",
+                "1 _CONNECTION blood",
+                f"1 _DEGREE {degree}",
+                f"1 _REMOVAL {removal}",
+                f"1 _KINSHIP_TYPE {_escape(kinship.term)}",
+            ],
+            f"Kinship: {kinship.term} (degree {degree}, removal {removal})",
+        )
+    if kinship.affinal:
+        return (
+            [
+                "1 _KINSHIP affinal",
+                "1 _AFFINAL Y",
+                "1 _CONNECTION affinal",
+            ],
+            "Kinship: affinal",
+        )
+    category = connection_category(graph, root_id, person_id)
+    if category is None or category == CONNECTION_DISCONNECTED:
+        return (
+            [
+                "1 _KINSHIP disconnected",
+                "1 _AFFINAL N",
+                "1 _CONNECTION disconnected",
+            ],
+            "Connection: disconnected",
+        )
+    return (
+        [
+            "1 _KINSHIP unrelated",
+            "1 _AFFINAL N",
+            f"1 _CONNECTION {_escape(category)}",
+        ],
+        f"Connection: {category}",
+    )
+
+
 def write_gedcom(
     graph: PersonGraph,
     path: Path,
     min_confidence_for_structural_fam: float = 0.5,
     submitter_name: str = "odessa_tool",
     only_person_ids: set[str] | None = None,
+    root_id: str | None = None,
 ) -> None:
     """Write ``graph`` to a GEDCOM file at ``path``.
+
+    ``root_id``, when given, is the census origin: every INDI then carries
+    ``_KINSHIP``/``_AFFINAL``/``_CONNECTION`` (plus degree/removal/term for
+    blood) and one human-readable NOTE line naming the same relationship.
+    The classification is computed once for the whole file (see
+    :func:`kinship.kinship_of`, and :func:`kinship.connection_category` for
+    the non-kin half). With ``root_id=None`` no kinship tag or note is
+    emitted.
+
+    Every INDI record carries two identity tags: ``_STID`` (the
+    content-derived stable id, which may repeat for same-named people with
+    no disambiguating birth/death data) and ``_SID`` (the unique within-file
+    ``P<n>`` record handle).
 
     ``only_person_ids``, when given, restricts the export to that subset
     (e.g. ``graph.connected_people(root_id)``) -- used for the
@@ -155,6 +244,8 @@ def write_gedcom(
     subset; by construction of connected_people this is equivalent to
     "any member is in the subset", since two people sharing a family
     edge are always in the same connected component together."""
+    kinship_map = kinship_of(graph, root_id) if root_id is not None else None
+
     people = sorted(graph.people(), key=lambda p: p.id)
     if only_person_ids is not None:
         people = [p for p in people if p.id in only_person_ids]
@@ -276,6 +367,22 @@ def write_gedcom(
         # _-prefixed attributes, while a cross-crawl tool can bind this
         # INDI back to the same person even after P<n> is renumbered.
         lines.append(f"1 _STID {graph.person_stable_id(person)}")
+        # Additive custom tag (M052/S03): the unique within-file record
+        # identity. ``_STID`` is the *content* binding and may legitimately
+        # repeat -- two same-named people with no birth/death data share
+        # one stable id -- so nothing in the file can key a record by it.
+        # ``_SID`` is the graph's P<n> handle (what the review export
+        # already uses): unique per file, so a consumer can reference one
+        # exact INDI record even when two records share a stable id.
+        lines.append(f"1 _SID {person.id}")
+        kinship_note: str | None = None
+        if kinship_map is not None:
+            kinship = kinship_map.get(person.id)
+            if kinship is not None:
+                kinship_tags, kinship_note = _kinship_annotation(
+                    graph, root_id, person.id, kinship,
+                )
+                lines.extend(kinship_tags)
         if person.sex in ("M", "F"):
             lines.append(f"1 SEX {person.sex}")
             _emit_citations(lines, 2, person.fact_provenance, ["sex"])
@@ -330,6 +437,10 @@ def write_gedcom(
         note_bits.extend(indi_extra_notes.get(person.id, []))
         if note_bits:
             _add_text(lines, 1, "NOTE", "\n".join(note_bits))
+        if kinship_note is not None:
+            # Its own NOTE record, not a CONT line appended to the evidence
+            # block: the kinship line is a classification, not provenance.
+            _add_text(lines, 1, "NOTE", kinship_note)
 
     # FAM records
     for fam in families:
@@ -361,3 +472,161 @@ def write_gedcom(
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def gedcom_blood_relatives_ids(graph: PersonGraph, root_id: str) -> set[str]:
+    """The *blood-relatives* export scope: the origin, every blood relative
+    and every affinal spouse.
+
+    The membership rule is exactly :func:`kinship.kinship_dot_member_ids`
+    -- ``degree is not None`` (which includes the origin as ``self``) plus
+    the people whose only kinship category is ``affinal`` (a spouse of a
+    blood relative). Sharing that one rule with the ``*_kinship.dot`` file
+    and the milestone's kinship census is what keeps all four exports from
+    disagreeing about who counts as a blood relative.
+
+    Deliberately narrower than :func:`gedcom_blood_spouse_parents_ids`: a
+    spouse's own parents are *not* blood relatives of the origin and stay
+    out unless the caller asks for them. A family with no blood/affinal
+    member never contributes, so an unrelated household elsewhere in the
+    crawl cannot leak in.
+
+    Read-only: :func:`kinship.kinship_of` is memoized on the graph, nothing
+    here mutates a Person, an edge or a version counter. ``root_id`` need
+    not exist in the graph; the result then degenerates to ``{root_id}``.
+    """
+    return kinship_dot_member_ids(kinship_of(graph, root_id), root_id)
+
+
+def gedcom_blood_spouse_parents_ids(
+    graph: PersonGraph,
+    root_id: str,
+    min_confidence: float = 0.5,
+) -> set[str]:
+    """The *blood-spouse-parents* export scope: the blood-relatives set
+    plus every parent of an affinal spouse.
+
+    An affinal spouse's recorded parents are the one step beyond the
+    blood-relatives set that a reviewer almost always needs: without them
+    the spouse appears in the file with no family of origin at all. Only a
+    ``parent-child`` edge whose *child* is affinal qualifies -- a blood
+    relative's own parents are already blood, and a parent of anyone else
+    (a sibling-in-law's children, an unrelated household) is reachable only
+    through the family closure variant, never here.
+
+    Families come from :meth:`PersonGraph.families` at ``min_confidence``
+    (the same threshold the file writer uses), so the extra people are
+    exactly parents of families that Siedkamp actually become FAM records. A
+    sub-threshold parent-child edge contributes nobody -- promoting it
+    would add a lone INDI whose only link to the scope is an edge the
+    writer deliberately refuses to assert.
+
+    Read-only, exactly like :func:`gedcom_blood_relatives_ids`; the
+    returned set is always a superset of it.
+    """
+    kinship_map = kinship_of(graph, root_id)
+    scoped = kinship_dot_member_ids(kinship_map, root_id)
+    affinal_ids = {
+        person_id for person_id, kinship in kinship_map.items() if kinship.affinal
+    }
+    if not affinal_ids:
+        return scoped
+    for family in graph.families(min_confidence=min_confidence):
+        if affinal_ids.isdisjoint(family.child_ids):
+            continue
+        scoped.update(pid for pid in (family.husb_id, family.wife_id) if pid)
+    return scoped
+
+
+def _family_closure(
+    graph: PersonGraph,
+    seed: set[str],
+    min_confidence: float,
+) -> set[str]:
+    """The seed plus every member of a family that already holds a seed
+    member.
+
+    GEDCOM FAM records link HUSB/WIFE/CHIL to INDI records, so exporting a
+    scope's *people* without the rest of a family they sit in leaves
+    dangling structure (a child whose only recorded family is dropped, a
+    spouse whose marriage vanishes).
+
+    This is a *single* pass over the families, deliberately not a fixed
+    point. A non-kin person enters only because they belong to a family one
+    of the seed people belongs to (the spouse's own parents and siblings,
+    the children of a seed person's marriage); their *other* families are a
+    different household and are not swept in. The membership test is always
+    against ``seed``, never the growing closure, so a person pulled in as a
+    family member cannot pull in their own other families and the result
+    cannot depend on the order the families come back in.
+
+    Read-only: nothing here mutates the graph. An empty seed yields an
+    empty closure; the resolvers above always include at least the origin,
+    so that only happens if a caller asks for it directly.
+    """
+    closure = set(seed)
+    for family in graph.families(min_confidence=min_confidence):
+        members = {pid for pid in (family.husb_id, family.wife_id) if pid}
+        members.update(family.child_ids)
+        if members & seed:
+            closure |= members
+    return closure
+
+
+def gedcom_kinship_closure_ids(
+    graph: PersonGraph,
+    root_id: str,
+    min_confidence: float = 0.5,
+) -> set[str]:
+    """The ``_kinship.ged`` scope: the family closure of the
+    blood-relatives set.
+
+    ``_kinship.ged`` *is* the blood-relatives closure -- there is no
+    separate ``_blood_relatives_closure.ged`` file, and this function is
+    the one name for that population.
+
+    On the Musterberg corpus the slice plan measures 632 people across 245
+    families from ~407 blood relatives -- the extra ~225 being the non-kin
+    halves of those families -- rather than the whole crawl.
+
+    Read-only; an absent ``root_id`` degenerates to ``{root_id}`` (an empty
+    scope), never an error.
+    """
+    return _family_closure(
+        graph, gedcom_blood_relatives_ids(graph, root_id), min_confidence,
+    )
+
+
+def gedcom_blood_spouse_parents_closure_ids(
+    graph: PersonGraph,
+    root_id: str,
+    min_confidence: float = 0.5,
+) -> set[str]:
+    """The family closure of the blood-spouse-parents set.
+
+    Same single-pass rule as :func:`gedcom_kinship_closure_ids`, applied to
+    the wider 463-person seed: adding a spouse's parents brings their
+    households with them (the spouse's other parent, the spouse's siblings),
+    which is why the closure measures 749 on the Musterberg corpus rather than
+    632 plus exactly the added parents.
+
+    Read-only; an absent ``root_id`` degenerates to ``{root_id}``.
+    """
+    return _family_closure(
+        graph, gedcom_blood_spouse_parents_ids(graph, root_id, min_confidence),
+        min_confidence,
+    )
+
+
+def kinship_family_closure_ids(
+    graph: PersonGraph,
+    root_id: str,
+    min_confidence: float = 0.5,
+) -> set[str]:
+    """Backwards-compatible name for :func:`gedcom_kinship_closure_ids`.
+
+    ``cli.py`` and the existing kinship-file tests call this name for the
+    ``_kinship.ged`` scope. It delegates rather than re-implementing the
+    rule, so the two names can never drift apart.
+    """
+    return gedcom_kinship_closure_ids(graph, root_id, min_confidence)

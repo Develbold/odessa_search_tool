@@ -366,8 +366,12 @@ def test_people_list_shape_and_sort_order(server):
     # the index entry, which this fixture's review-only export never
     # stamped -- every value reads None, the honest unmarked list.
     assert set(p1) == {"id", "name", "generation", "depth_discovered", "fact_count",
-                       "note_count", "linked_gedcom"}
+                       "note_count", "linked_gedcom", "export_types"}
     assert all(p["linked_gedcom"] is None for p in people)
+    # A review-only export (no export_type_ids) stamps no export_types in
+    # the index, so the compact list serves None -- the shell treats it as
+    # "no types" (S06).
+    assert all(p["export_types"] is None for p in people)
     assert p1["name"] == "Wilhelm Gruneberg"
     assert p1["generation"] == 0 and p1["depth_discovered"] == 0
     assert p1["fact_count"] == 2 and p1["note_count"] == 0
