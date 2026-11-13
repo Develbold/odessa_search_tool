@@ -13,7 +13,7 @@ on the recorded SHAPE alone, under D-08 and INV-02:
   never silently blend.
 - Branch B -- same or close years with a disagreeing day or month: one
   person node; ``PersonGraph.merge_person_attrs`` appends the
-  "Sources disagree on birth year ... keeping the first. Verify against the
+  "Sources disagree on birth date ... keeping the first. Verify against the
   source documents." note and the first-seen date wins.
 
 Each branch is proved twice: at the graph layer with direct ``PersonGraph``
@@ -228,7 +228,7 @@ def test_branch_b_graph_day_disagreement_keeps_one_person_and_records_the_note()
     g.merge_person_attrs(wife.id, birth_year=_NEAR_DATE_SECOND, birth_place=_PLACE)
     assert wife.birth_year == _NEAR_DATE_FIRST, "the first-seen date must win"
     note = next(n for n in wife.notes if "Sources disagree" in n)
-    assert "Sources disagree on birth year" in note
+    assert "Sources disagree on birth date" in note
     assert _NEAR_DATE_FIRST in note and _NEAR_DATE_SECOND in note
     assert "keeping the first" in note
     assert "Verify against the source documents" in note
@@ -327,7 +327,7 @@ def test_branch_b_two_sheets_keep_one_wife_and_note_survives_into_the_gedcom(
     wife = wives[0]
     assert wife.birth_year == _NEAR_DATE_FIRST, "the first-seen date must win"
     assert any(
-        "Sources disagree on birth year" in note and _NEAR_DATE_SECOND in note
+        "Sources disagree on birth date" in note and _NEAR_DATE_SECOND in note
         for note in wife.notes
     )
 
@@ -337,7 +337,7 @@ def test_branch_b_two_sheets_keep_one_wife_and_note_survives_into_the_gedcom(
     assert text.count(f"1 NAME {_WIFE_GIVEN} /{_WIFE_SURNAME}/") == 1
     note_line = next(
         line for line in text.splitlines()
-        if line.startswith("1 NOTE Sources disagree on birth year")
+        if line.startswith("1 NOTE Sources disagree on birth date")
     )
     assert _NEAR_DATE_FIRST in note_line and _NEAR_DATE_SECOND in note_line
     assert "Verify against the source documents" in note_line
@@ -406,7 +406,7 @@ def test_branch_c_plurality_swap_majority_date_wins_and_note_reaches_gedcom(
         "2 citations for the second date must win over 1 for the first"
     )
     note = next(
-        (n for n in wife.notes if n.startswith("Sources disagree on birth year")), None
+        (n for n in wife.notes if n.startswith("Sources disagree on birth date")), None
     )
     assert note is not None
     assert _NEAR_DATE_FIRST in note and _NEAR_DATE_SECOND in note
@@ -419,7 +419,7 @@ def test_branch_c_plurality_swap_majority_date_wins_and_note_reaches_gedcom(
     assert text.count(f"1 NAME {_WIFE_GIVEN} /{_WIFE_SURNAME}/") == 1
     note_line = next(
         line for line in text.splitlines()
-        if line.startswith("1 NOTE Sources disagree on birth year")
+        if line.startswith("1 NOTE Sources disagree on birth date")
     )
     assert _NEAR_DATE_FIRST in note_line and _NEAR_DATE_SECOND in note_line
     assert "swapped to plurality value" in note_line

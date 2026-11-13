@@ -3804,6 +3804,25 @@ operator export is an **owed operator step** (the M032/M042 pattern): the
 baseline table in section 41 is the value to compare against, and no
 number here is a real-corpus measurement.
 
+**M050/S03 amendment -- the P240/P249 death-event split (R099).** The
+paragraph above is scoped to identities whose name + birth data agree.
+Two death records for the same name are a second identity when the death
+event is the *only* dated anchor either identity has: ``resolve_identity_suffix``
+now returns the canonical death-year suffix when both sides state no
+birth year and their death years differ (1876 vs 1878 -> two nodes, each
+carrying its own death date and the fixed identity-kept-distinct note).
+A same-year day/month difference remains one death event reported twice
+(plurality note, one node), and a birth-anchored identity keeps the
+M047/S03 note-only policy above -- so the Gottlieb shape and the
+Heinrich lifespan repeat are unchanged. Pinned by
+``tests/test_identity_death_event_split.py`` (split, same-year, both
+precedence guards, death-only merge, unparseable year) with the
+birth-anchored side still in ``tests/test_identity_death_only_split.py``
+and ``tests/test_crawl_gottlieb_shape.py``. The old
+``test_death_data_identity_signal.py`` expectation that a birth-less
+identity's conflicting death year never splits was the policy this
+amendment reverses, and now pins the split instead.
+
 ## 39. Register parent→child edge derivation (R083 follow-up): the child named only in a parent's register row is now minted and enqueued (M036/S01+S02)
 
 Section 36 closed two of R083's three missing-relationship directions:
@@ -4480,3 +4499,264 @@ set that wrote the file. Section 44 records the M043 relationship-edge DOT
 historical baseline for that milestone's full-crawl export; M049/S05 changed
 only the DOT edge style, so a given export's membership, ring positions,
 kinship CSV and census are unchanged.
+
+## 46. Relationship identity audit (M050/S01, 2026-11-12): provenance classes, the synthetic shape corpus, and the live run still owed to the S05 closeout
+
+**The measuring instrument.** `scripts/audit_review_verdicts.py` is a
+read-only auditor for a review index plus its verdict sidecar (defaults:
+`odessa_results/MusterWoltdamm_Lydia_review.json` and the sibling
+`*_review_verdicts.jsonl`). It loads the index through the explorer's own
+`ReviewSession`, builds the current fact map, and reads the sidecar with
+the store's last-line-wins-per-fact_id rule, so it classifies exactly the
+join the review surfaces apply. Every latest `incorrect` record resolves
+in the documented tier order -- `stable_fact_id`, then legacy
+`stable_key`, then its own `fact_id` -- and a tier resolves only on a
+unique match; an ambiguous tier is reported and skipped rather than
+guessed. The report separates:
+
+- `unmatched_old_fact` -- nothing current matches and the record's id is
+  gone (stale label; not tuning material);
+- `reanchored_fact` -- a stable identity still matches a current fact,
+  but the record's own id is no longer that fact;
+- `current_fact` -- the record's id still names the fact it labelled;
+- `warning` -- the resolved fact is warning-shaped (symptom noise, not an
+  extraction error);
+- `person` / `relationship` / `marriage` -- the resolved fact's kind,
+  i.e. the actionable extraction-error remainder.
+
+The default report is name-free (INV-05): ids, classes, stable-id/key
+presence, a structural summary such as `person:birth_year`, and comment
+presence + length only -- never names, values, document text, evidence,
+URLs, or comment bodies. `--include-comments` is an explicit
+operator-debugging opt-in and marks the output not name-free. The script
+never opens either input for writing and never touches the graph or an
+export; `tests/test_review_verdict_audit.py` hashes both inputs before
+and after a run to pin that.
+
+**Provisional classification (planning analysis).** Both live artifacts
+are untracked operator state and are absent from this isolated milestone
+worktree, so the audit has not been run against the real export here.
+No numeric planning-analysis count survives in a committed planning
+artifact either, so this record deliberately does not invent numbers: the
+planning analysis's surviving output is the actionable shape-class set
+below, and the count table stays explicitly unmeasured until the S05/T04
+closeout runs the audit on the real corpus and replaces it.
+
+| Measure (audit field) | Provisional value |
+| --- | --- |
+| total latest `incorrect` records (`total_incorrect`) | not measured here -- owed to the S05 closeout |
+| `unmatched_old_fact` | not measured -- owed to S05 |
+| `reanchored_fact` | not measured -- owed to S05 |
+| `warning` | not measured -- owed to S05 |
+| actionable `person` | not measured -- owed to S05 |
+| actionable `relationship` | not measured -- owed to S05 |
+| actionable `marriage` | not measured -- owed to S05 |
+
+The planned report line to fill at closeout is exactly:
+
+```
+audit_review_verdicts: total_incorrect=N unmatched_old_fact=N reanchored_fact=N current_fact=N warning=N person=N relationship=N marriage=N
+```
+
+**Actionable shape classes (name-free).** The planning analysis grouped
+the actionable incorrect labels into six families, each now shaped as a
+synthetic fixture:
+
+- **date-less register sibling** -- a register row names a same-named
+  child with no birth date and a parent pair different from the subject's
+  own family sheet; the row must carry the parent-pair identity rather
+  than attach to the default person;
+- **same-name child** -- two same-named register children separated by
+  different birth years (and parent pairs), which must stay distinct
+  nodes;
+- **same-name children of one family sheet** (M050/S02) -- one couple's
+  `children:` rows name two children with the same given name (an infant
+  who died young, then a later child named after them); the first-listed
+  row keeps the name's default identity and every later one carries its
+  own canonical birth-year (else death-year) suffix, so each keeps its own
+  data on its own node;
+- **parent-cell variant** -- a mother/father cell spelled as a curated
+  variant must not silently match a different parent person;
+- **same-name spouse** -- a family-sheet spouse row states a birth year
+  that differs from an existing same-named child; the spouse endpoint is
+  its own identity;
+- **month-only date** -- a register date token carries a month and year
+  with no day number, which must not leak the month into `birth_place`;
+- **same-name person** -- the general same-name split that a birth or
+  death datum (not the name) must decide.
+
+**Committed synthetic corpus (INV-05).** The shapes are reproducible
+without real personal data under `tests/fixtures/relationship_identity/`:
+`date_less_register_sibling.txt`, `same_name_birth_data_register.txt`,
+`parent_cell_variant.txt`, `same_name_spouse_birth_data.txt`,
+`month_only_date_register.txt`, and (S02)
+`same_name_children_sheet.txt`. Every name comes from the committed
+synthetic pool, and `tests/test_relationship_identity_fixtures.py` (7
+tests) pins corpus completeness, each parsed shape, the parser-refusal
+path, and a pool audit against `scripts/scan_personal_data.py`. The
+month-only fixture pins the S02-fixed parse (`birth_year == "Nov 1883"`,
+`birth_place == "Sarata"`): the month stays in the date and no longer
+leaks into `birth_place`. The same-name-children fixture pins that the
+1883 infant and the 1888 later child stay two nodes with their own
+birth/death data (`tests/test_crawl_same_name_children.py` drives the
+real `run_crawl` against it).
+
+**Reviewer pointers.** To re-measure, run the auditor from a checkout
+where the untracked `odessa_results/` corpus exists (add `--json` for
+the machine-readable form; exit 2 means the index is missing/unreadable).
+When a new actionable shape appears, add a short deliberately shaped
+fixture beside the six above and a focused test in
+`tests/test_relationship_identity_fixtures.py` rather than copying a real
+row. The live JSON and sidecar stay untracked operator state: never add
+them to git, and keep every committed record name-free.
+
+## 47. Couple-first register mother-cell resolution (M050/S04 T04, 2026-11-12): the conservative residual for an unrecorded second wife, and the isolated parent-cell PersonFact
+
+**What is fixed.** A register states a child's father and mother in two
+independent columns, and the same child's rows disagree. `crawl.py` now
+resolves the father side first and reads the row's mother cell through
+his recorded couple: a curated spelling variant of a recorded wife is
+that wife, his recorded mother is never his child's mother, an
+already-recorded identity whose data makes the child impossible is
+withheld, a non-spouse cell is admitted only when a second row for the
+same child/father/event states it, and an unreconciled cell is withheld
+with an INV-03 note and a `mother-cell-*` DEBUG reason instead of minting
+a fresh mother. The same rule guards the `register_spouse` candidate when
+the subject is a father cell, so the row's mother cell does not become a
+second wife. `tests/test_couple_first_child_resolution.py` pins the
+discovered Peter + Rosina shape (variant cell, different surname, death
+row naming the grandmother) and a genuine non-overlapping second marriage.
+
+**Deliberately open: the unrecorded second wife.** Because the rule
+withholds a non-spouse mother cell whenever the father already has a
+recorded partner, a register row for a real second wife whose marriage is
+*not* recorded anywhere in the graph loses its mother edge (the father
+edge stays; INV-03 keeps both people). This is the plan's stated tradeoff
+-- a bare spelling must not mint a wife -- and is the same shape as the
+`mother-cell-unreconciled` reason. A later document that records the
+second marriage before the register is read (or a corroborating second
+row for the same child) resolves it; the ordering dependence is worth
+re-measuring on the warm cache before widening the rule.
+
+**Deliberately open: the isolated parent-cell PersonFact.** The register
+layer still emits a `PersonFact` for every Father/Mother cell (R004's
+named-individual contract, so `families()` can slot HUSB/WIFE from the
+column sex). A mother cell withheld by the rule therefore keeps a named
+Person node with no edges rather than disappearing. That is INV-03's
+shape (a failed check rejects the edge, never the person) and such nodes
+are excluded from the subject-relative export by
+`connected_people()`; suppressing the PersonFact instead would require
+the extraction layer to know the crawl's couple state. Recorded so a
+future reader does not mistake the node for a still-linked mother.
+
+## 48. Relationship identity milestone closeout (M050, 2026-11-13): warning provenance, family consistency, and the live audit still owed
+
+This is the S05 closeout record that section 46 pointed at. It states
+what the milestone closed, the measurements that are reproducible
+offline, and exactly what the live reviewed-corpus run still owes. The
+record is name-free (INV-05): no person names, document text, URLs,
+family identifiers or reviewer comments appear here, and the live review
+index and verdict sidecar remain untracked operator state.
+
+**What the milestone closed.** S01 built the read-only provenance auditor
+and the committed synthetic shape corpus. S02 fixed month-only date
+parsing and same-name children of one family sheet. S03 enforces a
+register candidate's own birth data and parent-pair identity at the
+edge-resolution seam, minting a distinct parent-pair identity or
+withholding the edge. S04 matches parent cells by exact normalized name
+first and resolves a spouse endpoint by its own data. S05/T01 stops an
+identity-withheld candidate from producing a warning-shaped person note:
+only a candidate admitted by identity can be rejected by the genuine
+chronological or structural check, and a withheld candidate records its
+decision only on the DEBUG candidate ledger. S05/T02 splits date
+disagreement wording into the component that actually differs (day/month
+against year, with an explicit "year unclear" phrasing when one side has
+no year) while keeping the existing keeping/swapped verdict unchanged.
+S05/T03 adds the post-crawl family-consistency and event-linking pass:
+child-to-father reassignment by the child's recorded mother, dated-death
+reassignment to an origin-matching parent, proven duplicate-identity
+merges, same-name birth/death record linking, post-move parent/child
+re-checks, and one name-free `[family-consistency]` DEBUG ledger line per
+correction. The candidate ledger plus that ledger are the single
+observability surface for the identity and family decisions; no new
+route, store or schema was added.
+
+**Closeout measurements (this worktree, 2026-11-13).**
+
+| Measure | Instrument | Result |
+| --- | --- | --- |
+| full offline suite | `.venv/bin/python -m pytest -q` | 2397 passed, 6 skipped, 1 xfailed in 66.7 s |
+| audit classifier calibration (synthetic export, read-only) | `scripts/audit_review_verdicts.py` on the S01 synthetic export; the same class mapping is pinned by `tests/test_review_verdict_audit.py` (21 passed) | 5 latest `incorrect` labels: `unmatched_old_fact=1 reanchored_fact=1 warning=1`, actionable `=3 (person=1 relationship=1 marriage=1)`, `malformed_lines=0` |
+| live reviewed-corpus audit | `scripts/audit_review_verdicts.py` on its untracked default inputs | not measured here: this isolated worktree holds no review index and no verdict sidecar |
+
+**Why the live counts are absent here.** `odessa_results/` is gitignored
+operator state, and a milestone worktree is isolated from the operator's
+corpus. An inventory of this worktree finds no `*_review.json` and no
+`*_review_verdicts.jsonl` under `odessa_results/`; the only review-shaped
+files are synthetic test artifacts under the ignored GSD scratch area.
+The auditor is therefore exercised on the committed synthetic battery,
+not on the live corpus, and section 46's count table stays explicitly
+unmeasured. No live number is invented below.
+
+**Before/after by shape class.** "Before" names the pre-M050 mechanism
+behind the reviewed label; "after" names the guard that now owns the
+shape. The live actionable-label counts per shape class are part of the
+owed operator run; this table records the mechanism change and its
+committed synthetic proof instead of a fabricated count.
+
+| Shape class | Before M050 | After M050 | Committed synthetic proof |
+| --- | --- | --- | --- |
+| date-less register sibling | a date-less row attached to a same-named default person and created a relationship label | distinct register-parents identity or a withheld edge; withheld candidates are ledger-only | `date_less_register_sibling.txt`, `tests/test_warning_provenance.py`, `tests/test_crawl_register_relationship_identity.py` |
+| same-name child | two same-named register children separated only by birth data collapsed onto one identity | each child keeps its own birth-year identity suffix | `same_name_birth_data_register.txt`, `tests/test_relationship_identity_fixtures.py` |
+| same-name children of one family sheet | the second same-named child of a couple reused the first child's identity | the first-listed row keeps the default; later rows carry their own canonical suffix | `same_name_children_sheet.txt`, `tests/test_crawl_same_name_children.py` |
+| parent-cell variant | a curated variant spelling silently matched a different parent person | exact normalized match first; a variant needs birth-data or spouse-pair corroboration, else the edge is withheld | `parent_cell_variant.txt`, `tests/test_parent_variant_corroboration.py` |
+| same-name spouse | a spouse row's stated birth year was ignored against an existing same-named child | the spouse endpoint is resolved by its own identity | `same_name_spouse_birth_data.txt`, `tests/test_crawl_same_name_spouse_consistency.py` |
+| month-only date | a month-only token leaked the month into `birth_place` | the month stays in the date; the place parses cleanly | `month_only_date_register.txt`, `tests/test_relationship_identity_fixtures.py` |
+| same-name person | a name-only match merged people whose stated data disagreed | birth/death data decides; no edit distance is ever used | `tests/test_relationship_identity_fixtures.py`, `tests/test_person_identity.py` |
+| withheld-candidate warning | an identity-withheld candidate still wrote a `Not linked as ...` person note | only an admitted candidate can be rejected into a note; withheld candidates are ledger-only | `tests/test_warning_provenance.py` |
+| day/month date wording | a day or month difference was reported as a birth-year disagreement | the differing component is named; year wording is used only when years differ | `tests/test_date_disagreement_wording.py` |
+| family consistency / event linking | a child row naming only a given name attached to the oldest same-named father, and a death plus a duplicate identity stayed split | post-crawl reassignment, death move, proven merge, birth/death link and re-check under one DEBUG ledger | `tests/test_family_consistency_event_linking.py`, plus the crawl-level two-generation family regression |
+
+**Provenance exclusions.** The auditor's classes are not interchangeable.
+`unmatched_old_fact` records are stale labels whose id no longer names
+anything current: not tuning material. `warning` records are current but
+warning-shaped: symptom noise, not an extraction error. `reanchored_fact`
+and `current_fact` are labels that resolve to a live fact through a stable
+identity or through the fact's own still-current id; of those, only the
+`person` / `relationship` / `marriage` kinds are the actionable
+extraction-error remainder. The closeout counts those exclusions
+separately and never folds them into the actionable total.
+
+**Owed operator step (live before/after).** From the project root of a
+checkout that holds the untracked reviewed corpus, run the audit against
+the post-M050 export and record the name-free summary line beside the
+calibration row above:
+
+```
+python3 scripts/audit_review_verdicts.py \
+    --review odessa_results/<corpus>_review.json \
+    --verdicts odessa_results/<corpus>_review_verdicts.jsonl
+```
+
+The auditor's own defaults are the live review index and its sibling
+sidecar, so the flags above simply spell them out with the corpus name
+redacted from this committed record.
+
+The summary line has the form
+`audit_review_verdicts: total_incorrect=N unmatched_old_fact=N
+reanchored_fact=N current_fact=N warning=N person=N relationship=N
+marriage=N`; `--json` emits the same structure for a scripted diff and
+exit 2 means the review index is missing or unreadable. Compare that
+against the pre-M050 review snapshot that produced the reviewed labels,
+and record the decline in the actionable `person` / `relationship` /
+`marriage` counts by shape class. Until that operator run happens, the
+live before/after is owed, not claimed.
+
+**Boundary of the record.** The live review index and verdict sidecar are
+untracked operator state: never add them to git, and never copy reviewer
+comments or document text into this file. The committed proof surface is
+`tests/fixtures/relationship_identity/` (synthetic-pool names only) plus
+the focused modules cited in the shape table. When a new actionable shape
+appears, add a deliberately shaped fixture beside the existing ones and a
+focused test, then extend this table.
+

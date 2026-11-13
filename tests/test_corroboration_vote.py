@@ -52,7 +52,7 @@ _SURNAME = "Steinmark"
 
 
 def _disagree_note(person) -> str:
-    return next(n for n in person.notes if n.startswith("Sources disagree on birth year"))
+    return next(n for n in person.notes if n.startswith("Sources disagree on birth"))
 
 
 def test_year_vote_corroborated_majority_beats_first_stated_outlier():
@@ -124,8 +124,11 @@ def test_same_year_day_disagreement_keeps_the_m006_per_value_note():
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_C})
     assert p.birth_year == "18 Mar 1862"
-    assert _disagree_note(p) == (
-        "Sources disagree on birth year: "
+    note = next(
+        n for n in p.notes if n.startswith("Sources disagree on birth date")
+    )
+    assert note == (
+        "Sources disagree on birth date (day differs): "
         "'18 Mar 1862' (2 sources), '1 Mar 1862' (1 source) "
         "-- swapped to plurality value '18 Mar 1862'. "
         "Verify against the source documents."

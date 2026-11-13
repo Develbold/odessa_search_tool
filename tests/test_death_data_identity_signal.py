@@ -8,13 +8,21 @@ CONFLICTING_YEAR_GAP_THRESHOLD=18 of the adult's -- the ONLY signal that
 they are two people is the death-before-birth impossibility (an infant
 who died in 1890 cannot be a man born in 1907).
 
-These unit tests pin the resolve_identity_suffix change: death data now
+These unit tests pin the resolve_identity_suffix change: death data
 participates as a split signal, so a fact whose death year precedes the
 default identity's birth year (or whose birth year postdates the
 default's recorded death year) splits instead of fusing -- while a death
 year that neither precedes the default's birth nor conflicts with an
 already-recorded death keeps routing to the default (the ordinary hot
 path, unchanged).
+
+M050/S03 adds one more death signal on top of M032: when neither
+identity states a birth year (the death event is the only dated anchor),
+different death years are two identities (R099, the P240/P249 shape).
+That reversal of the M047/S03 note-only policy is pinned here for the
+birth-less identity and in tests/test_identity_death_event_split.py for
+the full matrix; a birth-anchored identity still gets the note, never a
+split (tests/test_identity_death_only_split.py).
 
 Every name is drawn from the committed synthetic pool (INV-05) --
 "August Quellenfeld" is this defect's synthetic stand-in, the same pool
@@ -135,23 +143,29 @@ def test_reverse_death_before_birth_splits():
     assert default.death_year == "1890"
 
 
-# -- (c) a death year that merely conflicts with the default's recorded
-# death year beyond the threshold is NOT a split signal: two far-apart
-# death dates are as likely one person with a source error as two people,
-# so it stays the ordinary merge-conflict note (the existing
-# test_review_replay lifespan fixture pins this). Only death-before-birth
-# -- physically impossible for one person -- is the split signal.
+# -- (c) a death year that conflicts with the default's recorded death
+# year: on a birth-less identity that IS a split signal (M050/S03, R099);
+# on a birth-anchored identity it stays the ordinary merge-conflict note
+# (the existing test_review_replay lifespan fixture pins that side, see
+# tests/test_identity_death_event_split.py).
 
 
-def test_death_year_conflict_beyond_threshold_does_not_split():
+def test_death_year_conflict_on_a_birth_less_identity_splits():
+    """M050/S03 (R099): a birth-less identity's only dated anchor is its
+    death event, so a different death year is a different person -- the
+    P240/P249 shape. (A birth-anchored identity keeps the M047/S03
+    note-only policy: tests/test_identity_death_only_split.py.)"""
     graph, default = _quellenfeld_graph()
     graph.merge_person_attrs(default.id, death_year="1900")
 
-    # A conflicting death year alone (no birth relation) routes to the
-    # default: merge_person_attrs leaves the conflict as a note, it is not
-    # an identity split.
-    assert _resolve(graph, death_year="1950") is None
-    assert len(_same_named(graph)) == 1
+    suffix = _resolve(graph, death_year="1950")
+    assert suffix == "1950", suffix
+    other = _mention(graph, death_year="1950")
+    assert other.id != default.id
+    assert default.death_year == "1900"
+    assert other.death_year == "1950"
+    assert len(_same_named(graph)) == 2
+    assert any(n.startswith("Identity kept distinct") for n in other.notes)
 
 
 # -- (d) a death-only fact (no birth data at all) that death-before-birth

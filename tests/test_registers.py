@@ -1243,3 +1243,101 @@ def test_reg_p_parent_facts_emit_with_row_provenance_through_the_orchestrator(mo
     assert parents_of_johann == {"Otto Fischer", "Eva Sauer"}
 
 
+# ---------------------------------------------------------------------------
+# S02: month-only date tokens ("Nov 1883 Sarata") must not leak into place
+# ---------------------------------------------------------------------------
+#
+# All three register families (REG-FM, MARR, REG-P) join their Date/Year/
+# Place columns into one when-blob and then split date from place. A blob
+# with a month and a year but no day used to leave the month in the place
+# ("Nov Sarata"); the date kept only the year. The split is now shared by
+# ``_date_and_place`` and strips a month-only token from the place while
+# keeping it in the date.
+
+_MARR_MONTH_ONLY_DOC = """Alt Arcis Marriage Records, 1930-1942
+
+Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
+
+Weber, Otto           Nov    1940 Alt Arcis  Mueller, Anna   1198694 74 18  Anna from Sarata
+Kessler, Sterbweiderich    7 Oct  1937 Alt Arcis  Braun, Emma     1198694 17 60  Emma from Sterbweideenstal
+Schmidt, Jakob        9 Sep  1937 Alt Arcis  Vogt, Ida       1198694 14 49  widow of someone
+Dornfeld, Konrad      15 Jun 1938 Neu Arcis  Weber, Lydia    1198694 20 55
+Fischer, Georg        21 Apr 1941 Alt Arcis  Klein, Anna     1198694 33 70
+"""
+
+_REG_P_MONTH_ONLY_DOC = """Neudorf Birth Records, 1880-1890
+
+Last, First                   Date   Year Place         Parents                   Film/It   Pge
+Weber, Christina              Nov    1883 Sarata        Johann Georg              2766533/1 14
+Kessler, Karolina             30 Nov 1881 Neudorf       Sterbweiderich/Karolina Klein  2766533/1 14
+Fischer, Johann               16 Apr 1885 Klein Neudorf Otto/Eva Sauer            2766533/1 14
+Dornfeld, Heinrich            8 May  1878 Woltdammdorf      Sterbweiderich A./Rosina Sauer 2766533/1 14
+Braun, Lydia                  20 Oct 1883 Neudorf       Klein, Otto, Sauer, Anna  2766533/1 14
+Vogt, Georg                   15 Jun 1881 Neudorf                                 2766533/1 14
+"""
+
+
+def test_reg_fm_month_only_date_keeps_the_month_in_the_date_not_the_place():
+    # The committed synthetic corpus fixture: "Tannberg, Alexander Nov 1883
+    # Sarata". The month belongs to the date; the place is the village.
+    doc = load_fixture("relationship_identity/month_only_date_register.txt")
+    from odessa_tool.registers import _parse_rows
+
+    alexander = next(r for r in _parse_rows(doc) if r.given == "Alexander")
+    assert alexander.birth_year == "Nov 1883"
+    assert alexander.birth_place == "Sarata"
+
+    # A day+month row in the same document keeps its byte-identical shape.
+    lydia = next(r for r in _parse_rows(doc) if r.given == "Lydia")
+    assert lydia.birth_year == "18 Oct 1883"
+    assert lydia.birth_place == "Neu Arcis"
+
+
+def test_marr_month_only_date_keeps_the_month_in_the_date_not_the_place():
+    rows = _marr_rows(_MARR_MONTH_ONLY_DOC)
+    otto = next(r for r in rows if r.groom == "Otto Weber")
+    assert otto.marriage_year == "Nov 1940"
+    assert otto.marriage_place == "Alt Arcis"
+
+
+def test_reg_p_month_only_date_keeps_the_month_in_the_date_not_the_place():
+    rows = _reg_p_rows(_REG_P_MONTH_ONLY_DOC)
+    christina = next(r for r in rows if r.given == "Christina")
+    assert christina.birth_year == "Nov 1883"
+    assert christina.birth_place == "Sarata"
+
+
+def test_month_only_date_without_a_place_leaves_the_place_unaffected():
+    from odessa_tool.registers import _date_and_place
+
+    # No place token at all: the date gains the month, the place stays None.
+    assert _date_and_place("Sep 1881") == ("Sep 1881", None)
+
+
+def test_a_normal_day_month_year_place_row_keeps_its_current_result():
+    from odessa_tool.registers import _date_and_place
+
+    # Day+month+year behavior is unchanged by the month-only strip.
+    assert _date_and_place("23 Jun 1926 Olonesti") == ("23 Jun 1926", "Olonesti")
+
+
+def test_a_place_beginning_with_a_month_word_is_not_stripped():
+    from odessa_tool.registers import _date_and_place
+
+    # "Marchfeld" starts with the month word "March" but is one word, so
+    # the month token (which requires a word boundary after it) must not
+    # consume it. Same for the "Marburg"/"Janow" shape.
+    assert _date_and_place("Sep 1881 Marchfeld") == ("Sep 1881", "Marchfeld")
+    assert _date_and_place("1883 Marburg") == ("1883", "Marburg")
+
+
+def test_a_when_blob_without_a_year_still_yields_no_date():
+    from odessa_tool.registers import _date_and_place
+
+    # Degenerate when-blobs fail closed: no date is fabricated, and a
+    # place-only or empty blob never raises. The place is whatever non-date
+    # text remains.
+    assert _date_and_place("") == (None, None)
+    assert _date_and_place("Sarata") == (None, "Sarata")
+    assert _date_and_place("Nov Sarata") == (None, "Sarata")
+    assert _date_and_place("1883") == ("1883", None)

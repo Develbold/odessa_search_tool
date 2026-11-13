@@ -994,7 +994,11 @@ class PersonFact:
     ``identity_suffix``: set only when this row's (given, surname)
     exactly matches the husband's, wife's, or a grandparent's within
     this same sheet -- a very common pattern in this corpus (a child
-    named after a parent or grandparent). It's folded into the identity
+    named after a parent or grandparent) -- or when this child has a
+    same-named sibling among the selected couple's own children (an
+    infant and a later child of the same name, M050/S02). In both cases
+    it is the row's own birth year, or (for the sibling shape) its own
+    death year when no birth data is stated. It's folded into the identity
     key at ``PersonGraph.get_or_create_person`` so the two don't
     collapse into one Person node, without ever appearing in the
     displayed/exported name itself.
@@ -1152,6 +1156,24 @@ class ParentChildFact:
     # parents are the sheet's own husband:/wife: rows (already reachable
     # through the sheet's relatives).
     parent_cell_only: bool = False
+    # The labelled sex of the PARENT side when the source states one
+    # (M050/S04 T04): "M" from a register Father column or a family-sheet
+    # ``husband:``/``father:`` row, "F" from a Mother column or a
+    # ``wife:``/``mother:`` row. Never guessed from the name text (D-14);
+    # None when the source names the parent without a labelled column. It
+    # lets the crawl tell a father cell from a mother cell, which is what
+    # makes couple-first mother resolution possible.
+    parent_sex: str | None = None
+    # Where this parent cell came from (M050/S04 T04): "register" for a
+    # register Father/Mother column, "family_sheet" for a sheet's own
+    # husband/wife rows, "grandparent" for a sheet's ``father:``/
+    # ``mother:`` rows. The crawl's couple-first mother-cell rule is scoped
+    # to "register": a register states a child's two cells independently
+    # and the cells vary from row to row, while a family sheet's
+    # husband/wife pair is the record's own explicit couple and a
+    # grandparent's parentage is stated directly. None for every other
+    # source, which keeps the pre-existing resolution untouched.
+    parent_cell_origin: str | None = None
 
 
 @dataclass
@@ -1308,7 +1330,32 @@ def _family_sheet_candidates(
             -- very common in this corpus, where a child is named after a
             parent or grandparent -- return the row's own birth year so
             the caller can keep this person distinct from that other one,
-            instead of merging parent and child into a single Person."""
+            instead of merging parent and child into a single Person.
+
+            M050/S02: the SAME couple can also state two children with the
+            same given name -- most often an infant who died young and a
+            later child named after them, but also a second marriage's
+            child on a multi-couple sheet. Neither row collides with a
+            parent, so both used to get None and merge into one Person,
+            quietly discarding the later child's own birth/death data.
+            The identity index holds exactly one DEFAULT (unsuffixed) slot
+            per name, so the first-listed same-named child keeps it and
+            every later one is disambiguated by its own stated vital data:
+            its birth year, else its death year (the infant's only stated
+            date), canonicalised through ``_canonical_identity_suffix`` so
+            the suffix is exactly the index key the graph computes and the
+            raw date shape ("12 May 1888") never mints its own identity.
+            A row stating neither date still gets None, so a pair with no
+            distinguishing data merges exactly as before (nothing to split
+            on; INV-02: no heuristic split). Only rows that really are
+            children of ``_sc_children`` enter this branch, so a husband
+            who happens to share a child's given name keeps the old
+            parent-collision behaviour untouched.
+
+            ``_sc_children`` is bound by the emission branch before any
+            call: every caller below sits inside the
+            ``is_husband``/``is_wife``/``is_child``/``is_grandparent``
+            branch that assigns it from the selected subject couple."""
             if not row.given:
                 return None
             row_key = (normalize_name(row.given), normalize_name(family_surname or ""))
@@ -1323,6 +1370,16 @@ def _family_sheet_candidates(
                     continue
                 if (normalize_name(other.given), normalize_name(other.surname)) == row_key:
                     return row.birth_year
+            row_given = normalize_name(row.given)
+            row_position = next(
+                (i for i, child_row in enumerate(_sc_children) if child_row is row),
+                None,
+            )
+            if row_position is not None and any(
+                earlier.given and normalize_name(earlier.given) == row_given
+                for earlier in _sc_children[:row_position]
+            ):
+                return _canonical_identity_suffix(row.birth_year or row.death_year)
             return None
 
         # M047/S02: a child row's ``m. <spouse>, d. <date>`` remark names
@@ -1600,6 +1657,13 @@ def _family_sheet_candidates(
                                 ),
                                 co_parent_context_birth_year=co_ctx_year,
                                 co_parent_context_birth_place=co_ctx_place,
+                                # M050/S04 T04: the labelled sex of the
+                                # parent row (husband -> M, wife -> F) and
+                                # the origin tag that keeps the crawl's
+                                # register-only mother-cell rule off this
+                                # record's own explicit couple.
+                                parent_sex=parent_row.sex,
+                                parent_cell_origin="family_sheet",
                             )
                         )
 
@@ -1689,6 +1753,12 @@ def _family_sheet_candidates(
                         # R089: the grandparent is named only by a
                         # father:/mother: row -- the parent-cell class.
                         parent_cell_only=True,
+                        # M050/S04 T04: the labelled sex of the father:/
+                        # mother: row, and the origin tag that keeps the
+                        # register-only mother-cell rule off a sheet's own
+                        # direct grandparent statement.
+                        parent_sex=grandparent.sex,
+                        parent_cell_origin="grandparent",
                     )
                 )
 

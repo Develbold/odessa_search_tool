@@ -247,7 +247,7 @@ def test_run_crawl_rejoins_repeat_mention_of_split_same_named_identity(caplog, m
     assert born_1899.birth_place == "Tarutino"
     assert born_1899.fact_provenance["birth_year"].document_url == _DOC_1899_A_URL
     assert any(
-        n.startswith("Sources disagree on birth year") and
+        n.startswith("Sources disagree on birth date") and
         "'22 Sep 1899'" in n and "'1 Jan 1899'" in n
         for n in born_1899.notes
     )
@@ -345,7 +345,7 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
     assert born_1871.birth_place == "Arzis"
     assert born_1899.birth_place == "Tarutino"
     assert any(
-        n.startswith("Sources disagree on birth year") and
+        n.startswith("Sources disagree on birth date") and
         "'22 Sep 1899'" in n and "'1 Jan 1899'" in n
         for n in born_1899.notes
     )

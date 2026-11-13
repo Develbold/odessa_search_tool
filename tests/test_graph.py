@@ -1066,13 +1066,13 @@ def test_plurality_note_lists_all_values_and_states_swap():
     g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_C})
-    note = next(n for n in p.notes if n.startswith("Sources disagree on birth year"))
+    note = next(n for n in p.notes if n.startswith("Sources disagree on birth date"))
     assert "1 Mar 1862" in note and "18 Mar 1862" in note
     assert "2 sources" in note
     assert "swapped to plurality value" in note
     assert "Verify against the source documents" in note
     # Only one note per field -- the old note is replaced, not accumulated.
-    assert sum(1 for n in p.notes if n.startswith("Sources disagree on birth year")) == 1
+    assert sum(1 for n in p.notes if n.startswith("Sources disagree on birth date")) == 1
 
 
 def test_plurality_tie_keeps_incumbent():
@@ -1082,7 +1082,7 @@ def test_plurality_tie_keeps_incumbent():
     g.merge_person_attrs(p.id, birth_year="1 Mar 1862", fact_sources={"birth_year": _SRC_A})
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
     assert p.birth_year == "1 Mar 1862"
-    note = next(n for n in p.notes if n.startswith("Sources disagree on birth year"))
+    note = next(n for n in p.notes if n.startswith("Sources disagree on birth date"))
     assert "keeping the first" in note
 
 
@@ -1093,7 +1093,7 @@ def test_plurality_single_citation_unchanged_note():
     g.merge_person_attrs(p.id, birth_year="1 Mar 1862")
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862")
     assert p.birth_year == "1 Mar 1862"
-    note = next(n for n in p.notes if n.startswith("Sources disagree on birth year"))
+    note = next(n for n in p.notes if n.startswith("Sources disagree on birth date"))
     assert "1 Mar 1862" in note and "18 Mar 1862" in note
     assert "keeping the first" in note
 

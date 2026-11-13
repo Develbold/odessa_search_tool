@@ -71,6 +71,13 @@ REFUSAL_AMBIGUOUS_SAME_NAME_SPOUSE = "ambiguous-same-name-spouse"
 # edge); refusing to guess keeps the edge withheld instead (INV-02),
 # following the M037 spouse precedent above.
 REFUSAL_AMBIGUOUS_SAME_NAME_SIBLING = "ambiguous-same-name-sibling"
+# M050/S03 (T02): the stronger half of sibling-source selection. A source
+# row donates its whole parent pair to the derivation, so it must positively
+# agree with the subject's birth data -- not merely fail to contradict it.
+# When every same-name row is separated from the subject by its own birth
+# data, no row is the subject's own and no parent pair can be attributed:
+# the derivation is withheld and this code says why (INV-02).
+REFUSAL_NO_SIBLING_SOURCE = "no-positive-sibling-source"
 # T03 (record-kind honesty -- the survey's never-landed step 3): the three
 # ways a document can fail to establish its event class honestly. The kind
 # derivation runs inside _parse_rows at the same point of the same checks
@@ -121,6 +128,44 @@ _YEAR_RE = re.compile(r"\b(1[6-9]\d\d)\b")
 _DAY_MONTH_RE = re.compile(
     r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\b", re.IGNORECASE
 )
+# A month with no day ("Nov 1883"): the when-blob's date carries the month,
+# but the month is not part of the place. _DAY_MONTH_RE cannot strip this
+# because it requires a leading day number. The alternatives spell the
+# month names out rather than accepting any `[a-z]*` suffix: a bare
+# abbreviation prefix would also consume place names that merely begin
+# with one ("Marburg", "Janow"), which must survive in the place.
+_MONTH_RE = re.compile(
+    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
+    r"|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _date_and_place(blob: str) -> tuple[str | None, str | None]:
+    """Split a register row's joined when-blob into (date, place).
+
+    The date keeps whatever precision the row states: day+month+year
+    ("23 Jun 1926"), month+year ("Nov 1883"), or a bare year. The place is
+    the blob minus every date token -- including a month-only token, which
+    is otherwise left behind in the place (the bug this guards). Shared by
+    the REG-FM, MARR and REG-P row parsers so the three cannot drift apart.
+    """
+    year = _YEAR_RE.search(blob)
+    day_month = _DAY_MONTH_RE.search(blob)
+    month = _MONTH_RE.search(blob)
+    if day_month and year:
+        date = f"{day_month.group()} {year.group(1)}"
+    elif month and year:
+        date = f"{month.group()} {year.group(1)}"
+    elif year:
+        date = year.group(1)
+    else:
+        date = None
+    place = _YEAR_RE.sub("", blob)
+    place = _DAY_MONTH_RE.sub("", place)
+    place = _MONTH_RE.sub("", place)
+    place = re.sub(r"\s+", " ", place).strip() or None
+    return date, place
 
 
 def _find_header(text: str) -> tuple[int, str] | tuple[None, None]:
@@ -179,6 +224,14 @@ def _derive_record_kind(text: str, index: int, header: str) -> tuple[str | None,
         return None, REFUSAL_KIND_UNDECIDABLE
     kind = next(iter(kinds))
     for _start, label in _header_tokens(header):
+        low = label.lower()
+        # A "Birth Place"/"Birthplace" column on a death register names the
+        # deceased's origin -- a when-column for this record kind (see
+        # _is_when_label), not an event-kind word. Reading its "birth" as a
+        # contradictory event class refused the whole Bessarabian Village
+        # Death Records 187x document and dropped its 1876 death evidence.
+        if kind == _KIND_DEATH and ("birth" in low or "born" in low) and "place" in low:
+            continue
         label_kinds = _kinds_in_line(label)
         if any((k == _KIND_DEATH) != (kind == _KIND_DEATH) for k in label_kinds):
             return None, REFUSAL_KIND_DISAGREES
@@ -229,6 +282,13 @@ def _column_cuts(header: str, lines: list[str]) -> tuple[list[int], list[str]] |
     straddling a cut means the columns found are not the columns the file
     has, and the document is refused rather than parsed into misaligned
     people.
+
+    One straddle is recoverable: a multi-word label whose words sit over two
+    real data columns ("Year Place" over a Year|Place gutter, as in the
+    Bessarabian Village Death Records 187x header). That label is split at
+    the cut into two labels when both halves are recognized, and the
+    document is parsed instead of refused; every other straddle still
+    refuses.
     """
     tokens = _header_tokens(header)
     if len(tokens) < 4:
@@ -250,13 +310,93 @@ def _column_cuts(header: str, lines: list[str]) -> tuple[list[int], list[str]] |
     # Still refused: genuine label-straddles-cut where the next header token's
     # start position falls inside the preceding label's text, making column
     # assignment unreliable.
-    labels: list[str] = []
+    #
+    # One straddle is NOT a refusal: a multi-word label whose words sit over
+    # two real data columns. The header's single-space word gap need not line
+    # up with the fixed-width data gutter, so "Year Place" can span the
+    # Year|Place cut (the Bessarabian Village Death Records 187x header). When
+    # a safe data boundary falls between the words, split the label there into
+    # two labels -- but only when both halves are labels this parser knows,
+    # and only by also cutting at the label's own start so each half owns its
+    # data band. Anything else remains the refusal it was.
+    parts: list[tuple[int, str]] = []
+    extra_cuts: set[int] = set()
     for start, label in tokens:
+        following = min([c for c in cuts if c > start], default=len(header) + 1)
+        if start + len(label) <= following:
+            parts.append((start, label))
+            continue
+        split = _split_straddling_label(header, start, label, safe)
+        if split is None:
+            return None
+        boundary, left, right = split
+        # Only the boundary that already produced the refusal (`following`, a
+        # real cut) may be used: otherwise the extra band would need a cut the
+        # label list cannot align with. This is the conservative choice -- a
+        # split that would land anywhere else stays the refusal it was.
+        if boundary != following:
+            return None
+        parts.append((start, left))
+        parts.append((boundary, right))
+        if start not in cuts:
+            extra_cuts.add(start)
+
+    cuts = sorted(set(cuts) | extra_cuts)
+    if len(cuts) != len(parts):
+        # Two header tokens snapped to one cut (or a split could not open a
+        # distinct band): labels and bands would misalign, so refuse rather
+        # than parse a row into the wrong columns.
+        return None
+    labels = [label for _, label in parts]
+
+    # Re-check every (possibly split) label against the FINAL cut set: a label
+    # may still not write across the next band's start.
+    for start, label in parts:
         following = min([c for c in cuts if c > start], default=len(header) + 1)
         if start + len(label) > following:
             return None
-        labels.append(label)
     return cuts, labels
+
+
+def _label_is_recognized(label: str) -> bool:
+    """Is this header label one the register parsers know how to map?
+
+    Used to gate a straddling-label split: splitting "Year Place" into Year
+    and Place is safe only because both halves name a role or a when-column;
+    splitting "Father Given" into Father and Given is not evidence of two
+    columns (Given maps to nothing). Deliberately kind-independent -- the
+    split happens before the record kind is applied to the labels.
+    """
+    low = label.lower().strip()
+    if not low:
+        return False
+    if any(w in low for w in ("father", "mother", "groom", "bride")):
+        return True
+    if "last" in low or "name" in low:
+        return True
+    if re.search(r"\bparents?\b", low):
+        return True
+    return _is_when_label(low, None)
+
+
+def _split_straddling_label(
+    header: str, start: int, label: str, safe: set[int],
+) -> tuple[int, str, str] | None:
+    """Split a multi-word header label at a safe data boundary inside it.
+
+    Returns (boundary, left_label, right_label) when the label straddles a
+    genuine data gutter exactly between two recognized labels; None
+    otherwise, which keeps the document on the existing refusal path.
+    """
+    if " " not in label:
+        return None
+    end = start + len(label)
+    for boundary in sorted(b for b in safe if start < b < end):
+        left = header[start:boundary].strip()
+        right = header[boundary:end].strip()
+        if left and right and _label_is_recognized(left) and _label_is_recognized(right):
+            return boundary, left, right
+    return None
 
 
 def _is_when_label(low: str, kind: str | None) -> bool:
@@ -495,13 +635,7 @@ def _parse_rows(text: str) -> list[_Row]:
         if not name:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
-        year = _YEAR_RE.search(blob)
-        day_month = _DAY_MONTH_RE.search(blob)
-        date = f"{day_month.group()} {year.group(1)}" if (day_month and year) else (
-            year.group(1) if year else None)
-        place = _YEAR_RE.sub("", blob)
-        place = _DAY_MONTH_RE.sub("", place)
-        place = re.sub(r"\s+", " ", place).strip() or None
+        date, place = _date_and_place(blob)
         rows.append(_Row(
             surname=name.group(1).strip(), given=name.group(2).strip(),
             birth_year=None if death_rows else date,
@@ -657,13 +791,7 @@ def _parse_marr_rows(text: str) -> list[_MarriageRow]:
         if not groom or not bride:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
-        year = _YEAR_RE.search(blob)
-        day_month = _DAY_MONTH_RE.search(blob)
-        date = f"{day_month.group()} {year.group(1)}" if (day_month and year) else (
-            year.group(1) if year else None)
-        place = _YEAR_RE.sub("", blob)
-        place = _DAY_MONTH_RE.sub("", place)
-        place = re.sub(r"\s+", " ", place).strip() or None
+        date, place = _date_and_place(blob)
         rows.append(_MarriageRow(
             groom=groom,
             bride=bride,
@@ -888,13 +1016,7 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
         if not name:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
-        year = _YEAR_RE.search(blob)
-        day_month = _DAY_MONTH_RE.search(blob)
-        date = f"{day_month.group()} {year.group(1)}" if (day_month and year) else (
-            year.group(1) if year else None)
-        place = _YEAR_RE.sub("", blob)
-        place = _DAY_MONTH_RE.sub("", place)
-        place = re.sub(r"\s+", " ", place).strip() or None
+        date, place = _date_and_place(blob)
         father, mother = _parse_reg_p_parents(fields[int(roles["parents"])])
         rows.append(_RegPRow(
             surname=name.group(1).strip(), given=name.group(2).strip(),
@@ -1073,6 +1195,76 @@ def _consistent_with_subject_birth(
     return True
 
 
+def _positive_sibling_subject_match(
+    row: _Row, subject_birth_year: str | None, subject_birth_place: str | None,
+) -> bool:
+    """Could this row be one of the subject's OWN register rows, judged by
+    the birth data both sides state -- asked as a POSITIVE match?
+
+    ``_consistent_with_subject_birth`` above answers the weaker question
+    "does this row contradict the subject?". That is the right question
+    where an absent row is merely one row among many (the subject's own
+    facts, the spouse ambiguity guard), because absence of evidence is not
+    a contradiction. Sibling-source selection needs the stronger question:
+    a source row donates its ENTIRE Father/Mother pair to the derivation,
+    so every co-child of that pair is emitted as the subject's sibling
+    (M050/S03 T02). Treating a date-less birth-kind row that merely repeats
+    the subject's birth place as "the subject's own row" therefore links
+    the subject to a different family's children -- the cross-family
+    sibling edge this task closes.
+
+    The rule, in the order it is applied:
+
+    * A row that states NO birth data at all keeps the absence-of-
+      contradiction answer. Every death-kind register row is this shape by
+      design (its when-blob is death data, so its birth fields stay None);
+      excluding those would delete the sibling derivation for every death
+      register. An undated birth-kind row is indistinguishable from that
+      shape at the row level, so it follows the same rule.
+    * A subject that states no birth data has nothing to match against, so
+      every row is kept (the direct-call default, the parent-cell-only
+      subject, the single-person register).
+    * Otherwise the row must positively agree on every field both sides
+      state: equal ``_YEAR_RE`` year, equal ``normalize_place`` place. A
+      stated difference is a refusal (the same two comparisons
+      ``_consistent_with_subject_birth`` makes).
+    * A dated subject and a birth-kind row that states a birth place but NO
+      birth year is NOT a positive match: a place alone does not identify a
+      person (two same-named people routinely share a birth place), so the
+      row must not hand its parent pair to the subject's derivation. This
+      is the shape T02 exists for.
+    * A place-only subject requires an equal normalized place: a row that
+      states no place offers no positive place agreement, so it is not a
+      source.
+    """
+    subject_year = _YEAR_RE.search(subject_birth_year or "")
+    subject_place = normalize_place(subject_birth_place) if subject_birth_place else None
+    if not (subject_year or subject_place):
+        # Nothing to match positively against: keep today's derivation.
+        return True
+    if row.birth_year is None and row.birth_place is None:
+        # Death-kind (or undated) row: no birth data by design, so the
+        # absence of a contradiction is the strongest answer it supports.
+        return _consistent_with_subject_birth(
+            row, subject_birth_year, subject_birth_place,
+        )
+    row_year = _YEAR_RE.search(row.birth_year or "")
+    row_place = normalize_place(row.birth_place) if row.birth_place else None
+    if subject_year and row_year and subject_year.group(1) != row_year.group(1):
+        return False
+    if subject_place and row_place and subject_place != row_place:
+        return False
+    if subject_year and row_year is None and row_place is not None:
+        # A date-less birth-kind row's place alone is not a positive
+        # identity, even when it repeats the subject's place.
+        return False
+    if subject_place and row_place is None:
+        # The subject is identified by place only, and this row states
+        # none: no positive place agreement.
+        return False
+    return True
+
+
 def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
     """The (father, mother) resolved-name pair that identifies a set of
     full siblings in a register. Returns None when either parent's full
@@ -1193,24 +1385,36 @@ def _relationship_index(document_text: str):
     does not choose which subject they attach to -- ``register_candidates``
     below does that against ``want``).
 
-    Returns ``(siblings, spouses)``:
+    Returns ``(siblings, spouses_exact, spouses_variant)``:
 
     * ``siblings`` maps a parent-pair key (the resolved father+mother
       names) to the ``(identity_key, _Row)`` of every row sharing that
       pair -- all of them full siblings.
-    * ``spouses`` maps a parent's identity key to a set of
-      ``(other_parent_full_name, child _Row)``, one couple per child row
-      (father -> mother and mother -> father).
+    * ``spouses_exact`` maps a parent's EXACT normalized full name
+      (``normalize_name`` of the resolved name -- no variant-table
+      folding) to a set of ``(other_parent_full_name, child _Row)``, one
+      couple per child row. This is the first-class lookup: two spellings
+      that only the variant table links (Christine/Christiana) stay
+      apart here, so a parent cell may not silently become the other
+      person's spouse.
+    * ``spouses_variant`` maps the same couples by the variant-folded
+      identity key ``_identity`` uses for row matching. It is the
+      FALLBACK lookup: ``register_candidates`` consults it only when the
+      exact lookup finds nothing for the subject, and every candidate it
+      yields is tagged ``parent_match_mode="variant"`` so the crawl
+      requires corroboration before admitting the edge (M050/S04).
 
-    The parent identities are computed with the same ``_identity``
+    The variant identities are computed with the same ``_identity``
     vocabulary as the row index (variant-table resolution, never raw
-    spelling), so a subject matches a father/mother cell through the same
-    spelling variants that match a register row.
+    spelling), so a subject still has a chance to match a father/mother
+    cell through the spelling variants that match a register row -- but
+    only as a corroborated fallback, never as the default.
     """
     from .extraction import split_full_name  # circular at module scope
 
     siblings: dict[tuple[str, str], list[tuple[PersonKey, _Row]]] = {}
-    spouses: dict[PersonKey, set[tuple[str, _Row]]] = {}
+    spouses_exact: dict[str, set[tuple[str, _Row]]] = {}
+    spouses_variant: dict[PersonKey, set[tuple[str, _Row]]] = {}
     for key, key_rows in _identity_index(document_text).items():
         for row in key_rows:
             pair_key = _parent_pair_key(row)
@@ -1225,9 +1429,15 @@ def _relationship_index(document_text: str):
                 # couple between two people.  Withhold the malformed pair
                 # rather than manufacturing a self-spouse candidate.
                 if father_key != mother_key:
-                    spouses.setdefault(father_key, set()).add((mother, row))
-                    spouses.setdefault(mother_key, set()).add((father, row))
-    return siblings, spouses
+                    # The exact keys stay as written (normalize only):
+                    # Christine and Christiana are distinct people here
+                    # unless the variant fallback (below) earns the edge
+                    # with corroboration.
+                    spouses_exact.setdefault(normalize_name(father), set()).add((mother, row))
+                    spouses_exact.setdefault(normalize_name(mother), set()).add((father, row))
+                    spouses_variant.setdefault(father_key, set()).add((mother, row))
+                    spouses_variant.setdefault(mother_key, set()).add((father, row))
+    return siblings, spouses_exact, spouses_variant
 
 
 def register_candidates(
@@ -1362,6 +1572,11 @@ def register_candidates(
                     # R089: the parent is named only by a Father/Mother
                     # column -- the register parent-cell class.
                     parent_cell_only=True,
+                    # M050/S04 T04: the column states the parent's sex and
+                    # the origin tag arms the crawl's couple-first mother
+                    # rule (this row's two cells are read independently).
+                    parent_sex="M" if inferred else "F",
+                    parent_cell_origin="register",
                 ))
         return result
 
@@ -1515,6 +1730,10 @@ def register_candidates(
                 # R089: the parent is named only by a Father/Mother column
                 # -- the register parent-cell class.
                 parent_cell_only=True,
+                # M050/S04 T04: the column states the parent's sex and the
+                # origin tag arms the crawl's couple-first mother rule.
+                parent_sex=sex,
+                parent_cell_origin="register",
             ))
             # The parent becomes a named individual in their own right, so
             # graph.families() can fill its HUSB/WIFE slots from the sex
@@ -1570,7 +1789,20 @@ def register_candidates(
     # subject's own (M037/S01) plus the one-parent-pair ambiguity refusal
     # (M042/S03, A1).
 
-    siblings, spouses = _relationship_index(document_text)
+    siblings, spouses_exact, spouses_variant = _relationship_index(document_text)
+
+    # M050/S04: EXACT normalized name first (no variant-table folding), so a
+    # Christine cell never silently becomes Christiana's spouse. Only when the
+    # exact lookup finds nothing does the variant map get a chance -- and
+    # every couple it yields is tagged "variant" with the row's other parent
+    # so crawl.py requires corroboration before admitting the edge. The
+    # couples drive BOTH the spouse and the child derivation below.
+    exact_want = normalize_name(f"{subject_given} {subject_surname}")
+    subject_couples = spouses_exact.get(exact_want, ())
+    parent_match_mode = "exact"
+    if not subject_couples:
+        subject_couples = spouses_variant.get(want, ())
+        parent_match_mode = "variant" if subject_couples else None
 
     # Siblings: the subject's own rows name its parent pair; every other row
     # sharing that pair is a full sibling of the subject. Sorted by parent
@@ -1578,27 +1810,37 @@ def register_candidates(
     # byte-deterministic across processes (Python string hashing is
     # randomized, so a bare set iteration would not be).
     subject_birth_known = bool(subject_birth_year or subject_birth_place)
-    if subject_birth_known:
-        # M037/S01: with the subject's already-resolved birth data in
-        # hand, restrict the sibling derivation to the parent pairs of
-        # the subject's OWN rows. Two same-named people in one variant
-        # group otherwise both land in ``matching`` and carry BOTH parent
-        # pairs into ``sibling_keys``, linking the subject to the other
-        # person's siblings (the cross-family link). Only rows the birth
-        # data positively keeps apart are excluded -- see
-        # ``_consistent_with_subject_birth``.
-        sibling_sources = [
-            row for row in matching
-            if _consistent_with_subject_birth(
-                row, subject_birth_year, subject_birth_place,
-            )
-        ]
-    else:
-        # No birth data to scope by (every direct call, the parent-cell-only
-        # subject whose ``matching`` is empty, the single-person register):
-        # keep the all-``matching`` derivation -- but only when the matches
-        # agree on ONE parent pair (the ambiguity guard just below).
-        sibling_sources = matching
+    # Sibling sources: the subject's OWN name rows, judged by the birth data
+    # both sides state.
+    #
+    # M037/S01 restricted this to the parent pairs of rows the subject's
+    # birth data does not positively contradict. M050/S03 (T02) strengthens
+    # it to a POSITIVE match, because a source row donates its WHOLE parent
+    # pair to the derivation -- every co-child of that pair is emitted as a
+    # sibling. A date-less birth-kind row that states only a birth place
+    # used to pass the consistency test on a matching place alone and hand
+    # its own family to the subject's derivation (the cross-family sibling
+    # edge). ``_positive_sibling_subject_match`` keeps the old
+    # absence-of-contradiction answer for a row stating no birth data at all
+    # (every death-kind row: death registers state no birth data by design)
+    # and for a subject stating none (the direct-call default, the
+    # parent-cell-only subject whose ``matching`` is empty, the
+    # single-person register).
+    sibling_sources = [
+        row for row in matching
+        if _positive_sibling_subject_match(
+            row, subject_birth_year, subject_birth_place,
+        )
+    ]
+    if matching and subject_birth_known and not sibling_sources:
+        # Every same-name row is separated from the subject by its own birth
+        # data, so no row is the subject's own and no parent pair can be
+        # attributed to it: derive no sibling edges and name the reason
+        # (INV-02: a withheld edge, never a wrong one).
+        logger.debug(
+            "register withheld sibling derivation for %d same-name row(s) (%s): %s",
+            len(matching), REFUSAL_NO_SIBLING_SOURCE, document_url,
+        )
     sibling_keys = {k for r in sibling_sources if (k := _parent_pair_key(r))}
     # M042/S03 (A1): a name that still covers rows from more than one parent
     # pair cannot be attributed to any one of those pairs. Unioning their
@@ -1637,6 +1879,15 @@ def register_candidates(
                 if dedup_key in seen_siblings:
                     continue
                 seen_siblings.add(dedup_key)
+                # M050/S03: a date-less sibling row's birth place alone is
+                # not a positive identity; the resolved parent pair is the
+                # stable signal, and it is handed to identity resolution
+                # explicitly instead of letting the row fall onto the
+                # same-named default node. A dated row leaves both fields
+                # None so the existing birth-data path runs unchanged.
+                sibling_identity_suffix = (
+                    _parent_pair_suffix(row) if row.birth_year is None else None
+                )
                 result.candidates.append(RelationCandidate(
                     raw_name=sibling_name,
                     relation_type="sibling",
@@ -1647,6 +1898,10 @@ def register_candidates(
                     document_url=document_url,
                     birth_year=row.birth_year,
                     birth_place=row.birth_place,
+                    identity_suffix=sibling_identity_suffix,
+                    identity_source=(
+                        "parent-pair" if sibling_identity_suffix else None
+                    ),
                 ))
 
     # Spouse: when the subject appears as a parent cell in a row, the other
@@ -1681,7 +1936,11 @@ def register_candidates(
     # matching row, the subject simply has no name row in this document -- a
     # legitimate parent-cell-only appearance -- so today's derivation is kept
     # (that is the M022/S06 shape, MEM418).
-    subject_couples = spouses.get(want, ())
+    #
+    # M050/S04: ``subject_couples`` above already applied the exact-first /
+    # variant-fallback lookup, so this guard sees at most the couples of ONE
+    # spelling family; a variant couple is tagged and left to crawl.py's
+    # corroboration gate instead of being admitted here.
     if subject_birth_known:
         consistent_rows = sum(
             1 for row in matching
@@ -1716,11 +1975,13 @@ def register_candidates(
                 evidence_snippet=child_row.raw[:400],
                 document_url=document_url,
                 register_child_birth_year=child_row.birth_year,
+                parent_match_mode=parent_match_mode,
+                co_parent_name=raw_name if parent_match_mode == "variant" else None,
             ))
 
-    # Child: the same ``spouses`` map already pairs each parent with the
-    # row's child -- its ``child_row`` is the row's NAME cell (the child),
-    # which the spouse derivation above drops. When the subject is the
+    # Child: the same ``subject_couples`` couples already pair each parent
+    # with the row's child -- its ``child_row`` is the row's NAME cell (the
+    # child), which the spouse derivation above drops. When the subject is the
     # parent named in that row, the name cell names the subject's child, so
     # emit it as a parent-child candidate and let crawl.py mint and enqueue
     # it for its own search. This is the parent->child direction R083's
@@ -1754,6 +2015,14 @@ def register_candidates(
         if dedup_key in seen_children:
             continue
         seen_children.add(dedup_key)
+        # M050/S03: the same rule as register_sibling, keyed off the CHILD
+        # row (the row whose name cell this candidate is). A date-less
+        # child row carries the parent pair as its explicit endpoint
+        # identity so it cannot attach to a same-named family-sheet child;
+        # a dated row leaves both fields None for the birth-data path.
+        child_identity_suffix = (
+            _parent_pair_suffix(child_row) if child_row.birth_year is None else None
+        )
         result.candidates.append(RelationCandidate(
             raw_name=child_name,
             relation_type="parent-child",
@@ -1764,6 +2033,10 @@ def register_candidates(
             document_url=document_url,
             birth_year=child_row.birth_year,
             birth_place=child_row.birth_place,
+            identity_suffix=child_identity_suffix,
+            identity_source="parent-pair" if child_identity_suffix else None,
+            parent_match_mode=parent_match_mode,
+            co_parent_name=_other_parent if parent_match_mode == "variant" else None,
         ))
 
     return result

@@ -155,8 +155,12 @@ KIND_UNDECIDABLE_DOC = _register_doc(
 )
 
 # kind-disagrees, both directions: the header's own column vocabulary names
-# the opposite event class ("Date of Death" column on a first line claiming
-# births; "Birth Place" column on a first line claiming deaths).
+# the opposite EVENT class ("Date of Death" column on a first line claiming
+# births; "Birth Date" column on a first line claiming deaths). A "Birth
+# Place" column is deliberately NOT a disagreement on a death register
+# (M050/S02): it names the deceased's origin, a when-column for that record
+# kind, and the Bessarabian Village Death Records 187x shape depends on that
+# exemption -- see tests/test_registers_bvd_death.py.
 DISAGREEING_DEATH_COLUMN_DOC = "\n".join([
     "Neu Arcis Birth Records (synthetic)",
     "",
@@ -172,7 +176,7 @@ DISAGREEING_DEATH_COLUMN_DOC = "\n".join([
 DISAGREEING_BIRTH_COLUMN_DOC = "\n".join([
     "Neu Arcis Death Records (synthetic)",
     "",
-    "Last, First     D/M   Year   Birth Place       Father          Mother",
+    "Last, First     D/M   Year   Birth Date       Father          Mother",
     "Weber, Sterbweiderich       1853   Arzis             Sterbweiderich       Mueller, Christina",
     "Weber, Otto            1854   Arzis             Sterbweiderich       Mueller, Christina",
     "Weber, Amalie          1855   Arzis             Sterbweiderich       Mueller, Christina",
@@ -412,12 +416,18 @@ def test_birth_kind_register_emission_is_byte_identical_golden():
             # R089 (M042/S06): a register Father/Mother column is a
             # parent-cell discovery.
             parent_cell_only=True,
+            # M050/S04 T04: the labelled column's sex and the register
+            # origin tag (crawl routing metadata).
+            parent_sex="M",
+            parent_cell_origin="register",
         ),
         ParentChildFact(
             "Christiana Quellenfeld", "Magdalene Steinmark", _GOLDEN_URL, _MAGDALENE_RAW_ROW,
             child_birth_year="18 Jan 1908", child_birth_place="Neu Arcis",
             co_parent_name="Sterbweiderich Steinmark",
             parent_cell_only=True,
+            parent_sex="F",
+            parent_cell_origin="register",
         ),
     ]
 

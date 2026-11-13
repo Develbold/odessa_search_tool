@@ -1,0 +1,6 @@
+husband:   Steinmark       Andreas         5 May 1887 Neu Arcis
+wife:      Tannberg        Lydia           10 Jan 1890 Arzis
+children:                  Andreas         2 Mar 1922 Arzis
+                           Otto            1 Jun 1924 Arzis
+father:    Steinmark       Sterbweiderich       15 Mar 1850 Neu Arcis
+mother:    Quellenfeld     Christiana      23 Jun 1855 Neu Arcis

@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import deque
+from dataclasses import dataclass
 from typing import Iterable, Literal
 
 import networkx as nx
@@ -29,7 +30,7 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
-from .sanity import parse_date
+from .sanity import check_parent_child, parse_date
 
 MAX_PARENTS_PER_CHILD = 2
 
@@ -52,6 +53,33 @@ _GENERATION_DELTA: dict[str, int] = {"parent-child": -1, "spouse": 0, "sibling":
 # the same Person more than this far apart are more likely two different
 # same-named people than a typo or Julian/Gregorian calendar drift.
 CONFLICTING_YEAR_GAP_THRESHOLD = 18
+
+# A child's birth and death records may be linked when the death falls
+# inside this many years of the birth. The point is a record pair that
+# describes one child (the common infant/short-childhood death the register
+# corpus records separately), not an adult whose two records merely share a
+# name -- an adult's death record is usually decades away from the birth and
+# is left as its own identity for a human to merge.
+MAX_CHILD_EVENT_LINK_YEARS = 18
+
+
+@dataclass(frozen=True)
+class FamilyConsistencyChange:
+    """One post-crawl family-consistency correction (M050/S05 T03).
+
+    A DEBUG-ledger record only: person ids, a reason code and the stated
+    years that justified the move -- never a name or document text, so the
+    line is safe to paste into a bug report verbatim (INV-05). The crawl
+    logs one line per change; the dataclass exists so a test can assert on
+    the decisions as data rather than scraping log text.
+    """
+
+    action: str
+    reason: str
+    person_id: str
+    related_ids: tuple[str, ...] = ()
+    birth_year: str | None = None
+    death_year: str | None = None
 
 _YEAR_RE = re.compile(r"(\d{3,4})")
 
@@ -95,6 +123,32 @@ def _canonical_identity_suffix(value: str | None) -> str | None:
     if year is not None:
         return str(year)
     return normalize_place(value)
+
+
+def _distinct_dated_death_events(
+    new_death: str | None, existing_death: str | None,
+) -> bool:
+    """Do two sources state two different *years* for one death event?
+
+    The P240/P249 split signal (R099, M050/S03): a death register names a
+    person and a dated death event and little else, so when two such
+    records for the same name give different death years they are two
+    people -- not one person with a source error (the opposite of the
+    M047/S03 policy for identities anchored by birth data, see
+    ``resolve_identity_suffix``).
+
+    Year-only on purpose, through ``_extract_year`` (the machinery's own
+    extraction): a same-year day or month difference is one death event
+    reported twice with a transcription discrepancy, and stays a
+    note-level source disagreement (M006 plurality), never a split. A
+    missing or unparseable side is not evidence of anything -- an
+    identity with no death year yet simply merges the fact, exactly like
+    ``_death_precedes_birth``."""
+    new = _extract_year(new_death)
+    existing = _extract_year(existing_death)
+    if new is None or existing is None:
+        return False
+    return new != existing
 
 
 def _death_precedes_birth(death_value: str | None, birth_value: str | None) -> bool:
@@ -215,13 +269,14 @@ _DATE_FIELDS = frozenset({"birth_year", "death_year"})
 # two house styles ("Neu Arzis" vs "Neu Arcis") rather than two villages.
 _PLACE_FIELDS = frozenset({"birth_place", "death_place"})
 
-# Fields holding death data. Deliberately never identity-split signals on
-# their own (M047/S03): one person's death year/place is a single datapoint
+# Fields holding death data. A death year/place is a single datapoint
 # that sources disagree on constantly, so a death-only discrepancy on an
 # identity whose name + birth data already agree is recorded as a
 # disagreement for a human to verify, never as "likely two different
-# same-named people". The one death split that remains is the
-# death-before-birth impossibility in resolve_identity_suffix.
+# same-named people" (M047/S03). Two death-data split signals remain in
+# resolve_identity_suffix: the death-before-birth impossibility, and two
+# distinct dated death events for a name whose only dated identity anchor
+# IS the death event (R099, the P240/P249 shape).
 _DEATH_FIELDS = frozenset({"death_year", "death_place"})
 
 
@@ -255,6 +310,49 @@ def _date_refines(existing: str, new: str) -> bool:
     return _date_components_agree(a, b, ("year", "month", "day"))
 
 
+def _date_disagreement_subject(
+    field_name: str,
+    existing: str,
+    new: str,
+    *,
+    death_wording: bool = False,
+) -> tuple[str, str | None]:
+    """Choose the field label (and any differing-component detail) for a
+    date-disagreement note.
+
+    A year-only label is wrong when two sources state the same year and
+    differ only on the day or month -- the reviewer is told to compare years
+    while the real discrepancy is a number of days. The label therefore
+    follows what actually differs:
+
+    - different stated years -> ``"birth year"``
+    - same year, differing month and/or day -> ``"birth date"`` naming the
+      component(s) that differ
+    - a value with no readable year -> ``"birth date"`` with ``"year
+      unclear"`` as the detail
+
+    Death data keeps its established ``"death year"`` wording (M047/S03):
+    the death-year callers already established that the years are the thing
+    that disagrees, and existing review output depends on that phrase.
+    """
+    stem = "death" if field_name.startswith("death") else "birth"
+    if death_wording:
+        return f"{stem} year", None
+    a, b = parse_date(existing), parse_date(new)
+    if a is None or b is None:
+        return f"{stem} date", "year unclear"
+    if a.year != b.year:
+        return f"{stem} year", None
+    differing = [
+        name for name in ("month", "day") if getattr(a, name) != getattr(b, name)
+    ]
+    if not differing:
+        return f"{stem} date", None
+    if len(differing) == 1:
+        return f"{stem} date", f"{differing[0]} differs"
+    return f"{stem} date", "month and day differ"
+
+
 def _describe_date_disagreement(
     field_name: str, existing: str, new: str, *, year_disagreement: bool = False,
 ) -> str | None:
@@ -280,8 +378,7 @@ def _describe_date_disagreement(
     noise margin, and the death-year disagreement deserves the same
     note-level treatment as a day/month difference rather than an
     identity split."""
-    label = _CONFLICT_FIELD_LABELS.get(field_name)
-    if label is None:
+    if _CONFLICT_FIELD_LABELS.get(field_name) is None:
         return None
     a, b = parse_date(existing), parse_date(new)
     if a is None or b is None:
@@ -291,9 +388,13 @@ def _describe_date_disagreement(
             return None
     elif _date_components_agree(a, b, ("month", "day")):
         return None
+    label, detail = _date_disagreement_subject(
+        field_name, existing, new, death_wording=field_name in _DEATH_FIELDS,
+    )
+    detail_clause = f" ({detail})" if detail else ""
     return (
-        f"Sources disagree on {label}: {existing!r} vs {new!r} -- keeping the first. "
-        "Verify against the source documents."
+        f"Sources disagree on {label}{detail_clause}: {existing!r} vs {new!r} "
+        "-- keeping the first. Verify against the source documents."
     )
 
 
@@ -308,7 +409,8 @@ def _describe_death_disagreement(field_name: str, existing: str, new: str) -> st
     or attribute to the wrong person. The note therefore states the
     disagreement and asks for source verification instead of claiming two
     people were merged -- while resolve_identity_suffix keeps the
-    death-before-birth impossibility as the one death-data split."""
+    death-before-birth impossibility and the two-distinct-dated-death-events
+    split as the death-data split signals."""
     if field_name == "death_year":
         return _describe_date_disagreement(
             field_name, existing, new, year_disagreement=True,
@@ -444,12 +546,16 @@ class PersonGraph:
         # memo (search_order.py). Every mutation that can change what
         # lineage() returns or what a (given, surname) pair resolves to
         # must bump the matching counter at its own mutation site. Audited
-        # for D085: the only node-creating (and _identity_index-writing)
-        # path is get_or_create_person's new-person path (identity), the
-        # only edge-adding path is add_relationship, re-anchoring the
-        # generation root is set_generation_root (topology -- the root
-        # anchors every classification), and _identity_index entries are
-        # written once at creation, never overwritten or deleted.
+        # for D085: the node-creating (and _identity_index-writing) paths
+        # are get_or_create_person's new-person path and the post-crawl
+        # identity merge (_merge_identity, which removes the merged
+        # identity's index keys and leaves its survivor one canonical
+        # entry, bumping both counters), the only ordinary edge-adding path
+        # is add_relationship (the post-crawl pass also moves edges through
+        # that same method),
+        # re-anchoring the generation root is set_generation_root
+        # (topology -- the root anchors every classification), and an
+        # _identity_index entry is otherwise written once at creation.
         # merge_person_attrs / record_marriage / the date tallies need no
         # bump: no topology, no index change, and person_identity_key is a
         # pure function of the raw name. Direct mutation of self.g /
@@ -662,7 +768,20 @@ class PersonGraph:
         the default identity exactly as before, because without a
         conflict there is no signal that it belongs to anyone else
         (this residual stays conservative and is deliberately recorded
-        as open work in docs/open_tasks.md)."""
+        as open work in docs/open_tasks.md).
+
+        Death data splits on exactly two signals. Death-before-birth is
+        physically impossible for one person (M032). Two distinct dated
+        death events -- different years, when neither identity states a
+        birth year -- are two people, the P240/P249 shape (R099,
+        M050/S03): a death register is the identity's only dated anchor,
+        so a second death record for the same name at a different year
+        cannot be the same person with a source error. A same-year
+        day/month difference is one event reported twice and stays a
+        note-level disagreement. When either identity is birth-anchored
+        the M047/S03 policy still applies: name + birth data already
+        agree, so a death datapoint disagreement is a reviewable note,
+        never a split."""
         if not birth_year and not birth_place and not death_year and not death_place:
             return None
         given = normalize_display_casing(given)
@@ -687,25 +806,33 @@ class PersonGraph:
                 return self._log_identity_rejoined(agreeing[0])
             return None
         existing = self._people[existing_id]
-        # Death-before-birth is the one death-data split signal this adds: a
+        # Death-before-birth is the physical-impossibility split signal: a
         # fact whose stated death year precedes the default's birth year (or
         # whose birth year postdates the default's recorded death) is
-        # physically impossible for one person, so they are two different
-        # same-named people -- the fused-spouse defect's signal, invisible to
-        # the birth-data-only check when the infant's own birth year sits
-        # inside CONFLICTING_YEAR_GAP_THRESHOLD of the adult's. A death year
-        # that merely conflicts with the default's recorded death year (two
-        # far-apart death years, no birth relation) is NOT a split here: it
-        # gets merge_person_attrs's death-data disagreement note (M047/S03),
-        # because two conflicting death dates are as likely one person with a
-        # source error as two people (see tests/test_review_replay.py's
-        # Heinrich born 1923 / d.1900-vs-1942 lifespan fixture and
-        # tests/test_identity_death_only_split.py). And the signal never fires
-        # when the fact's own birth data positively agrees with the default's
-        # -- that is the same person, whose impossible death is a lifespan
-        # data error (check_lifespan), not a second identity.
+        # impossible for one person, so they are two different same-named
+        # people -- the fused-spouse defect's signal, invisible to the
+        # birth-data-only check when the infant's own birth year sits inside
+        # CONFLICTING_YEAR_GAP_THRESHOLD of the adult's.
+        #
+        # Two distinct dated death events are the second death split signal
+        # (R099, the P240/P249 shape): two death records for the same name
+        # years apart are two people, not one with a source error. This is
+        # deliberately NARROWER than "any death-year disagreement": it fires
+        # only when NEITHER side states a birth year, i.e. the death event is
+        # the only dated identity anchor either identity has. A birth-anchored
+        # identity keeps the M047/S03 policy -- its name + birth data already
+        # agree with the other document, so a death-datapoint disagreement
+        # stays a reviewable note. See
+        # tests/test_identity_death_only_split.py (birth-anchored, note only)
+        # and tests/test_identity_death_event_split.py (death-event-anchored,
+        # split), plus tests/test_review_replay.py's Heinrich fixture.
         birth_agrees_with_default = _fact_positively_agrees_with_variant(
             existing, birth_year, birth_place,
+        )
+        death_event_split = (
+            birth_year is None
+            and existing.birth_year is None
+            and _distinct_dated_death_events(death_year, existing.death_year)
         )
         conflicts_with_default = (
             (
@@ -715,6 +842,7 @@ class PersonGraph:
                     or _death_precedes_birth(existing.death_year, birth_year)
                 )
             )
+            or death_event_split
             or any(
                 new_value and existing_value
                 and _describe_conflict(field_name, existing_value, new_value)
@@ -755,6 +883,30 @@ class PersonGraph:
             for (v_given, v_surname, suffix), person_id in self._identity_index.items()
             if v_given == given_key and v_surname == surname_key and suffix is not None
         ]
+
+    def identity_variants(
+        self, given: str, surname: str, variant_table: VariantTable,
+    ) -> tuple[Person, ...]:
+        """The split-off identities already recorded under this canonical
+        (given, surname), the default identity excluded. Read-only.
+
+        Exposed for the crawl's endpoint-identity decision (M050/S03): a
+        candidate that states neither birth data nor an explicit identity
+        suffix can only be routed to the default identity, and when this
+        returns anything the default is a guess between real people -- the
+        edge must be withheld rather than attached to whichever node the
+        name happened to create first (INV-02: a withheld edge, never a
+        wrong one).
+
+        The identity index scan is acceptable for the same reason
+        ``_split_off_variants`` documents: this only runs on the
+        identity-less branch, never the ordinary dedup path."""
+        key = person_identity_key(
+            normalize_display_casing(given), normalize_display_casing(surname), variant_table,
+        )
+        return tuple(
+            person for _suffix, person in self._split_off_variants(key.given, key.surname)
+        )
 
     def _recorded_parents(self, person_id: str) -> frozenset[str]:
         """The parents currently recorded for one person, or the empty set
@@ -1121,6 +1273,33 @@ class PersonGraph:
         )
         return max(1, count)
 
+    def _format_date_disagreement_note(
+        self,
+        field_name: str,
+        existing: str,
+        new_value: str,
+        values_str: str,
+        verdict: str,
+    ) -> str:
+        """Render a plurality-policy date note whose label matches what
+        actually disagrees (M050/S05).
+
+        The tally text (``values_str``) and the keeping/swapped verdict are
+        unchanged from the reviewed M006/D075 policy; only the field label and
+        the leading phrase follow the day/month/year split. ``year unclear``
+        is stated as its own sentence because it is a data gap, not a
+        component difference.
+        """
+        label, detail = _date_disagreement_subject(
+            field_name, existing, new_value, death_wording=field_name in _DEATH_FIELDS,
+        )
+        detail_clause = f" ({detail})" if detail and detail != "year unclear" else ""
+        unclear_sentence = " Year unclear." if detail == "year unclear" else ""
+        return (
+            f"Sources disagree on {label}{detail_clause}: {values_str} -- "
+            f"{verdict}.{unclear_sentence} Verify against the source documents."
+        )
+
     def _apply_date_plurality(
         self,
         person: "Person",
@@ -1207,9 +1386,8 @@ class PersonGraph:
             else:
                 verdict = "keeping the first"
 
-            return (
-                f"Sources disagree on {label}: {values_str} -- {verdict}. "
-                "Verify against the source documents."
+            return self._format_date_disagreement_note(
+                field_name, existing, new_value, values_str, verdict,
             )
 
         # Tier 2 -- differing stated years (D075): the corroboration vote.
@@ -1272,9 +1450,8 @@ class PersonGraph:
         else:
             verdict = "keeping the first"
 
-        return (
-            f"Sources disagree on {label}: {values_str} -- {verdict}. "
-            "Verify against the source documents."
+        return self._format_date_disagreement_note(
+            field_name, existing, new_value, values_str, verdict,
         )
 
     def merge_person_attrs(
@@ -1398,22 +1575,34 @@ class PersonGraph:
             # Place-field disagreements leave a merge note unchanged.
             conflict_note = _describe_conflict(field_name, existing, value)
             if conflict_note is not None and field_name in _DEATH_FIELDS:
-                # M047/S03: a death-only discrepancy is a source disagreement,
-                # never a merged-identity signal. Name + birth data (kept
-                # above) are the identity anchors; the M032 death-before-birth
-                # split already happened in resolve_identity_suffix before
-                # this merge. When the death-year note cannot be stated in
-                # date form the plurality path below still records a
-                # disagreement (and never the merged-identity note).
+                # M047/S03: a death-only discrepancy on an identity already
+                # merged here is a source disagreement, never a
+                # merged-identity signal. Name + birth data (kept above) are
+                # the identity anchors; both resolve-layer death splits (the
+                # M032 death-before-birth impossibility and M050/S03's two
+                # distinct dated death events) already happened in
+                # resolve_identity_suffix before this merge. When the
+                # death-year note cannot be stated in date form the plurality
+                # path below still records a disagreement (and never the
+                # merged-identity note).
                 conflict_note = _describe_death_disagreement(field_name, existing, value)
             if conflict_note is None and field_name in _DATE_FIELDS:
                 plurality_note = self._apply_date_plurality(
                     person, person_id, field_name, existing, value, new_source
                 )
                 if plurality_note:
-                    label = _CONFLICT_FIELD_LABELS[field_name]
-                    prefix = f"Sources disagree on {label}: "
-                    person.notes = [n for n in person.notes if not n.startswith(prefix)]
+                    # Replace, never accumulate, the one per-field disagreement
+                    # note. The label can switch between "birth year" and
+                    # "birth date" as later values differ on another
+                    # component, so remove both spellings for this field.
+                    prefixes = (
+                        ("Sources disagree on death date", "Sources disagree on death year")
+                        if field_name in _DEATH_FIELDS
+                        else ("Sources disagree on birth date", "Sources disagree on birth year")
+                    )
+                    person.notes = [
+                        n for n in person.notes if not n.startswith(prefixes)
+                    ]
                     person.notes.append(plurality_note)
                 continue
             if conflict_note is None and field_name in _PLACE_FIELDS:
@@ -1979,6 +2168,38 @@ class PersonGraph:
                 child_ids.add(rel.person_b)
         return sorted(child_ids, key=lambda pid: int(pid[1:]))
 
+    def parents_of(self, person_id: str) -> list[str]:
+        """The parent person_ids of ``person_id`` via parent-child edges,
+        in deterministic numeric-id order. The inverse of ``children_of``;
+        read-only, so no memo bump is needed."""
+        return sorted(self._recorded_parents(person_id), key=lambda pid: int(pid[1:]))
+
+    def existing_identities(
+        self, given: str, surname: str, variant_table: VariantTable,
+    ) -> tuple[Person, ...]:
+        """Every person already recorded under this canonical name -- the
+        default identity plus any split-off identities -- WITHOUT creating
+        one. Read-only (M050/S04 T04).
+
+        The crawl's couple-first mother rule needs to ask what a parent
+        cell's name already denotes before it decides whether to mint a
+        fresh mother identity; ``get_or_create_person`` cannot answer that
+        question without answering it by creating the node. The scan is the
+        same rare-path identity-index read ``identity_variants`` documents."""
+        key = person_identity_key(
+            normalize_display_casing(given),
+            normalize_display_casing(surname),
+            variant_table,
+        )
+        if not key.is_matchable:
+            return ()
+        ids = {
+            person_id
+            for (v_given, v_surname, _suffix), person_id in self._identity_index.items()
+            if v_given == key.given and v_surname == key.surname
+        }
+        return tuple(self._people[pid] for pid in sorted(ids, key=lambda pid: int(pid[1:])))
+
     def _childbearing_window(self, person_id: str, spouse_id: str) -> tuple[int, int] | None:
         """The (first, last) recorded birth year of the children this person
         shares with ``spouse_id``, or None when no such child states a year.
@@ -2267,6 +2488,764 @@ class PersonGraph:
             self._marriages[new_key] = self._marriages.pop(old_key)
         if old_key in self._marriage_provenance:
             self._marriage_provenance[new_key] = self._marriage_provenance.pop(old_key)
+
+    # ------------------------------------------------------------------
+    # Post-crawl family consistency and event linking (M050/S05 T03)
+    # ------------------------------------------------------------------
+
+    def reconcile_family_consistency(
+        self, variant_table: VariantTable, logger: logging.Logger | None = None,
+    ) -> list[FamilyConsistencyChange]:
+        """Final family-consistency pass, run after fact ingestion and
+        before export.
+
+        The crawl resolves each document in isolation, so a family that
+        spans several same-named identities can still be internally
+        inconsistent when the last document is merged: a child attached to
+        the grandfather instead of the father, a death event left on the
+        wrong generation, duplicate identities for one person, a birth and
+        death record on two same-named child nodes, and parent-child edges
+        whose dates the moves have made impossible. This pass reconciles
+        those at graph level, using only the machinery's own comparisons
+        (``parse_date``, ``normalize_place``, ``sanity.check_parent_child``,
+        ``person_identity_key``) -- no edit distance, no new similarity
+        heuristic.
+
+        Six ordered sub-passes:
+
+        1. reassign a child's duplicate/wrong-generation father to the
+           father whose recorded spouse is the child's resolved mother;
+        2. move a dated death event off a child who has children born after
+           it onto the parent whose recorded origin the death remark
+           matches;
+        3. merge duplicate identities for one person when birth data and
+           parent pair agree and the duplicate carries no independent facts
+           (a hollow death-move remnant, or a restatement with no family);
+        4. link a same-named child's separate birth and death records when
+           the death falls after the birth inside a plausible child
+           lifespan;
+        5. withhold parent-child edges whose parent death now precedes the
+           child's birth (INV-03: edge rejected, both people kept);
+        6. emit one DEBUG ledger line per correction -- person ids, reason
+           code and stated years only, never a name or document text.
+
+        Returns the recorded changes in application order. Safe to call more
+        than once: every sub-pass is keyed on a still-present inconsistency,
+        so a second call finds nothing left to do.
+        """
+        log = logger or logging.getLogger(__name__)
+        changes: list[FamilyConsistencyChange] = []
+
+        self._reconcile_children_with_mothers(changes, log)
+        self._reassign_impossible_death_events(variant_table, changes, log)
+        self._merge_duplicate_identities(variant_table, changes, log)
+        self._link_child_birth_death_records(variant_table, changes, log)
+        self._withhold_impossible_parent_child_edges(changes, log)
+        return changes
+
+    @staticmethod
+    def _record_consistency_change(
+        changes: list[FamilyConsistencyChange],
+        logger: logging.Logger,
+        action: str,
+        reason: str,
+        person_id: str,
+        related_ids: tuple[str, ...] = (),
+        birth_year: str | None = None,
+        death_year: str | None = None,
+    ) -> FamilyConsistencyChange:
+        """Append one change and write its name-free DEBUG ledger line."""
+        change = FamilyConsistencyChange(
+            action=action,
+            reason=reason,
+            person_id=person_id,
+            related_ids=tuple(related_ids),
+            birth_year=birth_year,
+            death_year=death_year,
+        )
+        changes.append(change)
+        logger.debug(
+            "[family-consistency] action=%s reason=%s person=%s related=%s "
+            "birth=%s death=%s",
+            action,
+            reason,
+            person_id,
+            ",".join(related_ids) if related_ids else "-",
+            birth_year or "-",
+            death_year or "-",
+        )
+        return change
+
+    def _reconcile_children_with_mothers(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Re-point a child's wrong-generation father onto the father whose
+        recorded spouse is the child's resolved mother.
+
+        The corpus states a register child row's father as a bare same-name
+        cell (``Peter``), so one name can denote both a father and his son.
+        Two father edges on one child are therefore the clear failure: the
+        row attached the child to both generations. When exactly one of
+        those fathers is the sole recorded spouse of the child's recorded
+        mother, that father is the positive statement -- his wife is the
+        child's mother -- and the other father edges are removed (INV-03:
+        the people stay, the wrong edge goes).
+
+        A single father edge is left untouched unless the corpus also
+        records the mother's marriage to a different father and the child's
+        birth falls on or after that marriage: then the earlier edge is the
+        same wrong-generation attachment and is moved. A child born before
+        the mother's recorded remarriage keeps its recorded father (the
+        ordinary previous-marriage case, not a generation mistake)."""
+        for child_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if child_id not in self._people:
+                continue
+            parents = self.parents_of(child_id)
+            mothers = [pid for pid in parents if self._people[pid].sex == "F"]
+            if len(mothers) != 1:
+                continue
+            mother_id = mothers[0]
+            spouses = self.spouses_of(mother_id)
+            if len(spouses) != 1:
+                continue
+            father_id = spouses[0]
+            if father_id == mother_id:
+                continue
+            fathers = [pid for pid in parents if pid != mother_id]
+            if not fathers or fathers == [father_id]:
+                continue
+
+            if len(fathers) >= 2:
+                # One child cannot have two fathers. Keep the mother's
+                # recorded spouse when it is one of them; without that
+                # positive tie the pair is left for a human (INV-02).
+                if father_id not in fathers:
+                    continue
+            else:
+                # A single wrong-generation father: only a recorded marriage
+                # that begins no later than the child's birth justifies the
+                # move (a previous marriage must keep its own father).
+                child_birth = parse_date(self._people[child_id].birth_year)
+                marriage_year = self._marriages.get(frozenset({mother_id, father_id}), (None, None))[0]
+                marriage = parse_date(marriage_year)
+                if child_birth is None or marriage is None:
+                    continue
+                if child_birth.year < marriage.year:
+                    continue
+
+            if self.would_create_cycle(father_id, child_id):
+                continue
+            moved_from = []
+            for old_id in fathers:
+                if old_id == father_id:
+                    continue
+                if self._repoint_parent_edges(old_id, father_id, child_id):
+                    moved_from.append(old_id)
+            if moved_from:
+                self._record_consistency_change(
+                    changes, logger,
+                    action="reassign-child",
+                    reason=("duplicate-father" if len(fathers) >= 2 else "mother-spouse"),
+                    person_id=child_id,
+                    related_ids=(mother_id, father_id, *moved_from),
+                    birth_year=self._people[child_id].birth_year,
+                )
+
+    def _repoint_parent_edges(self, old_id: str, new_id: str, child_id: str) -> bool:
+        """Move every parent-child edge ``old_id -> child_id`` onto
+        ``new_id -> child_id``, preserving each edge's evidence and
+        dropping only exact duplicates. Returns True when at least one edge
+        moved."""
+        moved = False
+        for key, data in list(self.g.get_edge_data(old_id, child_id, default={}).items()):
+            rel = data["rel"]
+            if rel.type != "parent-child":
+                continue
+            self.g.remove_edge(old_id, child_id, key=key)
+            self.add_relationship(Relationship(
+                type=rel.type, person_a=new_id, person_b=child_id,
+                confidence=rel.confidence, evidence=rel.evidence,
+            ))
+            moved = True
+        still_a_parent = any(
+            data["rel"].type == "parent-child"
+            for data in self.g.get_edge_data(old_id, child_id, default={}).values()
+        )
+        if moved and not still_a_parent and self._parent_child_graph.has_edge(old_id, child_id):
+            self._parent_child_graph.remove_edge(old_id, child_id)
+        if moved and not self._parent_child_graph.has_edge(new_id, child_id):
+            self._parent_child_graph.add_edge(new_id, child_id)
+        return moved
+
+    def _same_name_parent_candidates(
+        self, person_id: str, variant_table: VariantTable,
+    ) -> set[str]:
+        """Parent ids recorded for this person or for a same-named identity
+        whose birth data positively agrees with theirs.
+
+        A duplicate under the same name can hold the parent edges the
+        survivor is about to inherit (the father sheet's child row minted a
+        separate identity while the son's own record carried the family).
+        Reading those parent ids lets the death move see the father before
+        the duplicate merge runs, without ever consulting a same-named
+        identity whose birth data says it is a different generation."""
+        person = self._people[person_id]
+        key = person_identity_key(
+            normalize_display_casing(person.primary_given),
+            normalize_display_casing(person.primary_surname),
+            variant_table,
+        )
+        parent_ids = set(self.parents_of(person_id))
+        if not key.is_matchable:
+            return parent_ids
+        for other_id, other in self._people.items():
+            if other_id == person_id:
+                continue
+            other_key = person_identity_key(
+                normalize_display_casing(other.primary_given),
+                normalize_display_casing(other.primary_surname),
+                variant_table,
+            )
+            if (other_key.given, other_key.surname) != (key.given, key.surname):
+                continue
+            if not self._birth_data_compatible(person_id, other_id):
+                continue
+            parent_ids.update(self.parents_of(other_id))
+        return parent_ids
+
+    def _reassign_impossible_death_events(
+        self, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Move a dated death event off a person whose recorded children
+        were born after it, onto the parent whose origin the death remark
+        matches.
+
+        The Neu Arcis shape: the b.1844 son's identity received the b.1809
+        father's 28 Dec 1864 death (a register row names only ``Peter``),
+        while the son's own children continue to 1884. A death followed by
+        a child born years later is impossible for one person; the parent's
+        recorded origin (``Poland``) matching the death's stated place is the
+        positive statement that the death belongs to that generation. When
+        exactly one parent fits and that parent has no conflicting death of
+        its own, the death data and its provenance move; otherwise the death
+        is left where it is, on its own (already distinct) death-event
+        identity."""
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if person_id not in self._people:
+                continue
+            person = self._people[person_id]
+            death = parse_date(person.death_year)
+            if death is None:
+                continue
+            child_years = [
+                parsed.year
+                for child_id in self.children_of(person_id)
+                if (parsed := parse_date(self._people[child_id].birth_year)) is not None
+            ]
+            # The one-year posthumous allowance sanity.py already applies.
+            if not any(year > death.year + 1 for year in child_years):
+                continue
+            if not person.death_place:
+                continue
+            candidates: list[str] = []
+            for parent_id in self._same_name_parent_candidates(person_id, variant_table):
+                parent = self._people[parent_id]
+                if parent.sex == "F":
+                    continue
+                if not parent.birth_place:
+                    continue
+                if normalize_place(parent.birth_place) != normalize_place(person.death_place):
+                    continue
+                parent_death = parse_date(parent.death_year)
+                if parent_death is not None and parent_death.year != death.year:
+                    continue
+                candidates.append(parent_id)
+            if len(candidates) != 1:
+                continue
+            target_id = candidates[0]
+            target = self._people[target_id]
+            moved_fields = [
+                field for field in ("death_year", "death_place", "death_context", "death_kind")
+                if getattr(person, field) is not None
+            ]
+            for field in moved_fields:
+                if getattr(target, field) is None:
+                    setattr(target, field, getattr(person, field))
+                setattr(person, field, None)
+            for field in moved_fields:
+                provenance = person.fact_provenance.pop(field, None)
+                if provenance is not None and field not in target.fact_provenance:
+                    target.fact_provenance[field] = provenance
+            # Carry the death-year citation tally with the fact, so a later
+            # plurality decision compares against the sources that stated it.
+            person_tallies = self._date_tallies.get(person_id, {}).pop("death_year", None)
+            if person_tallies:
+                target_tallies = (
+                    self._date_tallies.setdefault(target_id, {})
+                    .setdefault("death_year", {})
+                )
+                for value, urls in person_tallies.items():
+                    target_tallies.setdefault(value, set()).update(urls)
+            # Move death-disagreement notes with the fact they describe.
+            remaining = []
+            for note in person.notes:
+                if note.startswith("Sources disagree on death"):
+                    if note not in target.notes:
+                        target.notes.append(note)
+                else:
+                    remaining.append(note)
+            person.notes = remaining
+            self._record_consistency_change(
+                changes, logger,
+                action="reassign-death",
+                reason="parent-origin-matches-death-remark",
+                person_id=person_id,
+                related_ids=(target_id,),
+                birth_year=person.birth_year,
+                death_year=str(death.year),
+            )
+
+    def _identity_groups(self, variant_table: VariantTable) -> list[list[str]]:
+        """People grouped by their canonical matchable name key, in
+        deterministic id order; singleton groups omitted. This is the same
+        ``person_identity_key`` vocabulary every identity decision uses."""
+        groups: dict[tuple[str, str], list[str]] = {}
+        for person_id, person in self._people.items():
+            key = person_identity_key(
+                normalize_display_casing(person.primary_given),
+                normalize_display_casing(person.primary_surname),
+                variant_table,
+            )
+            if not key.is_matchable:
+                continue
+            groups.setdefault((key.given, key.surname), []).append(person_id)
+        return [
+            sorted(ids, key=lambda pid: int(pid[1:]))
+            for ids in groups.values() if len(ids) > 1
+        ]
+
+    def _identity_fact_score(self, person_id: str) -> int:
+        person = self._people[person_id]
+        return sum(
+            1 for value in (
+                person.birth_year, person.birth_place, person.death_year,
+                person.death_place, person.death_context,
+            ) if value
+        )
+
+    def _edge_count(self, person_id: str) -> int:
+        return sum(
+            1 for rel in self.relationships()
+            if rel.person_a == person_id or rel.person_b == person_id
+        )
+
+    @staticmethod
+    def _has_vital_facts(person: Person) -> bool:
+        return bool(
+            person.birth_year or person.birth_place or person.death_year
+            or person.death_place or person.death_context
+        )
+
+    def _has_no_vital_facts(self, person_id: str) -> bool:
+        return not self._has_vital_facts(self._people[person_id])
+
+    def _has_family_structure(self, person_id: str) -> bool:
+        return bool(self.spouses_of(person_id) or self.children_of(person_id))
+
+    def _shares_family_neighbor(self, a_id: str, b_id: str) -> bool:
+        return bool(
+            set(self.spouses_of(a_id)) & set(self.spouses_of(b_id))
+            or set(self.children_of(a_id)) & set(self.children_of(b_id))
+        )
+
+    def _birth_data_compatible(self, a_id: str, b_id: str) -> bool:
+        """Do two identities state the same birth data where both state
+        any? A missing side is compatible; a stated pair must agree under the
+        machinery's own comparisons (parsed components / normalize_place)."""
+        a, b = self._people[a_id], self._people[b_id]
+        if a.birth_year and b.birth_year:
+            left, right = parse_date(a.birth_year), parse_date(b.birth_year)
+            if left is not None and right is not None:
+                if not _date_components_agree(left, right, ("year", "month", "day")):
+                    return False
+            elif _extract_year(a.birth_year) != _extract_year(b.birth_year):
+                return False
+        if a.birth_place and b.birth_place:
+            if normalize_place(a.birth_place) != normalize_place(b.birth_place):
+                return False
+        return True
+
+    def _death_data_compatible(self, a_id: str, b_id: str) -> bool:
+        """Two identities may be one person only when they do not state two
+        different dated death events (the R099 split signal). A missing side
+        is compatible."""
+        a, b = self._people[a_id], self._people[b_id]
+        if a.death_year and b.death_year and _distinct_dated_death_events(
+            a.death_year, b.death_year
+        ):
+            return False
+        if a.death_place and b.death_place:
+            if normalize_place(a.death_place) != normalize_place(b.death_place):
+                return False
+        return True
+
+    def _duplicate_merge_allowed(
+        self, keeper_id: str, duplicate_id: str, group_ids: list[str],
+    ) -> bool:
+        """Would merging these two same-named identities be a conservative
+        duplicate collapse rather than a guess between two real people?
+
+        Required: no direct relationship edge between them (a parent, spouse
+        or sibling of the same name is a different person, not a
+        duplicate), compatible birth/death data, identical parent sets, and
+        at least one positive anchor (stated vital data, a non-empty parent
+        pair, or a shared spouse/child). The duplicate must additionally be
+        redundant: hollow (no vital facts), a restatement with no family
+        structure while the keeper has one, or sharing a spouse/child with
+        the keeper. With no parent pair and no shared relative, a hollow
+        duplicate is only collapsed when the name has a single data-bearing
+        identity -- otherwise the choice between real people would be a
+        guess (INV-02)."""
+        if keeper_id == duplicate_id:
+            return False
+        if self.relation_types_between(keeper_id, duplicate_id):
+            return False
+        if not self._birth_data_compatible(keeper_id, duplicate_id):
+            return False
+        if not self._death_data_compatible(keeper_id, duplicate_id):
+            return False
+        keeper_parents = set(self.parents_of(keeper_id))
+        duplicate_parents = set(self.parents_of(duplicate_id))
+        # An empty parent set is missing data, not a conflicting statement;
+        # two non-empty sets must agree exactly, except that a hollow
+        # restatement may carry only a subset of the survivor's parents
+        # (e.g. the death row's child candidate saw only the father side).
+        if keeper_parents and duplicate_parents and keeper_parents != duplicate_parents:
+            if not (keeper_parents <= duplicate_parents or duplicate_parents <= keeper_parents):
+                return False
+            if not (self._has_no_vital_facts(keeper_id) or self._has_no_vital_facts(duplicate_id)):
+                return False
+        parents = keeper_parents | duplicate_parents
+        shares_neighbor = self._shares_family_neighbor(keeper_id, duplicate_id)
+        has_anchor = (
+            self._has_vital_facts(self._people[keeper_id])
+            or self._has_vital_facts(self._people[duplicate_id])
+            or bool(parents)
+            or shares_neighbor
+        )
+        if not has_anchor:
+            return False
+        if not parents and not shares_neighbor:
+            data_bearing = [pid for pid in group_ids if self._has_vital_facts(self._people[pid])]
+            if len(data_bearing) > 1:
+                # A bare same-name node beside two data-bearing people is not
+                # enough evidence to pick which one it restates.
+                return False
+        redundant = (
+            self._has_no_vital_facts(keeper_id)
+            or self._has_no_vital_facts(duplicate_id)
+            or (not self._has_family_structure(duplicate_id) and self._has_family_structure(keeper_id))
+            or (not self._has_family_structure(keeper_id) and self._has_family_structure(duplicate_id))
+            or shares_neighbor
+        )
+        return redundant
+
+    def _merge_duplicate_identities(
+        self, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Collapse the duplicate same-named nodes the family rules prove are
+        one person (see ``_duplicate_merge_allowed``), preserving the keeper
+        with the most independent facts."""
+        for group_ids in self._identity_groups(variant_table):
+            while True:
+                present = [pid for pid in group_ids if pid in self._people]
+                if len(present) < 2:
+                    break
+                best: tuple[tuple[int, int, int], str, str] | None = None
+                for index, first_id in enumerate(present):
+                    for second_id in present[index + 1:]:
+                        if not self._duplicate_merge_allowed(
+                            first_id, second_id, present,
+                        ):
+                            continue
+                        keeper_id = max(
+                            (first_id, second_id),
+                            key=lambda pid: (
+                                self._identity_fact_score(pid),
+                                self._edge_count(pid),
+                                -int(pid[1:]),
+                            ),
+                        )
+                        duplicate_id = (
+                            second_id if keeper_id == first_id else first_id
+                        )
+                        score = (
+                            self._identity_fact_score(keeper_id),
+                            self._edge_count(keeper_id),
+                            -int(duplicate_id[1:]),
+                        )
+                        if best is None or score > best[0]:
+                            best = (score, keeper_id, duplicate_id)
+                if best is None:
+                    break
+                _, keeper_id, duplicate_id = best
+                self._merge_identity(
+                    keeper_id, duplicate_id, "duplicate-identity", changes, logger,
+                )
+
+    def _merge_identity(
+        self, keeper_id: str, duplicate_id: str, reason: str,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Merge ``duplicate_id`` into ``keeper_id``: move its spouse,
+        sibling and parent-child edges (dropping exact duplicates and any
+        edge that would become a self-loop), move its recorded marriages and
+        provenance, fill the keeper's missing facts, re-point its identity-
+        index keys and remove the duplicate node.
+
+        D085: this is the one post-construction _identity_index writer. It
+        re-points (never silently drops) every key that named the duplicate,
+        so a later mention still resolves to the surviving identity, and it
+        bumps both identity_version and topology_version. Bumps the topology
+        counter once for the edge set and the identity counter once for the
+        index re-point; add_relationship's own per-edge bump is harmless."""
+        keeper = self._people[keeper_id]
+        duplicate = self._people[duplicate_id]
+
+        moved_edges: list[Relationship] = []
+        for rel in list(self.relationships()):
+            if rel.type == "parent-child":
+                if rel.person_b == duplicate_id:
+                    new_a, new_b = rel.person_a, keeper_id
+                elif rel.person_a == duplicate_id:
+                    new_a, new_b = keeper_id, rel.person_b
+                else:
+                    continue
+            else:
+                if rel.person_a == duplicate_id:
+                    new_a, new_b = keeper_id, rel.person_b
+                elif rel.person_b == duplicate_id:
+                    new_a, new_b = rel.person_a, keeper_id
+                else:
+                    continue
+            if new_a == new_b:
+                continue
+            if rel.type in ("spouse", "sibling"):
+                new_a, new_b = _symmetric_endpoint_order(new_a, new_b)
+            moved_edges.append(Relationship(
+                type=rel.type, person_a=new_a, person_b=new_b,
+                confidence=rel.confidence, evidence=rel.evidence,
+            ))
+
+        # Move recorded marriages and their provenance onto the keeper.
+        for key in list(self._marriages):
+            if duplicate_id not in key:
+                continue
+            other = next(pid for pid in key if pid != duplicate_id)
+            year, place = self._marriages.pop(key)
+            new_key = frozenset({keeper_id, other})
+            if new_key in self._marriages:
+                existing_year, existing_place = self._marriages[new_key]
+                self._marriages[new_key] = (existing_year or year, existing_place or place)
+            else:
+                self._marriages[new_key] = (year, place)
+            if key in self._marriage_provenance:
+                provenance = self._marriage_provenance.pop(key)
+                target = self._marriage_provenance.setdefault(new_key, {})
+                for field_name, source in provenance.items():
+                    target.setdefault(field_name, source)
+
+        # Remove the duplicate's edges and node before re-adding moved edges,
+        # so a new edge cannot be confused with one of its own old copies.
+        self.g.remove_node(duplicate_id)
+        if self._parent_child_graph.has_node(duplicate_id):
+            self._parent_child_graph.remove_node(duplicate_id)
+
+        # Fill gaps on the keeper from the duplicate.
+        for field in (
+            "birth_year", "birth_place", "death_year", "death_place",
+            "death_context", "death_kind", "sex",
+        ):
+            if getattr(keeper, field) is None and getattr(duplicate, field) is not None:
+                setattr(keeper, field, getattr(duplicate, field))
+        for field in (
+            "birth_year", "birth_place", "death_year", "death_place",
+            "death_context", "sex",
+        ):
+            if field not in keeper.fact_provenance and field in duplicate.fact_provenance:
+                keeper.fact_provenance[field] = duplicate.fact_provenance[field]
+        for note in duplicate.notes:
+            if note not in keeper.notes:
+                keeper.notes.append(note)
+        for source in duplicate.sources:
+            if source not in keeper.sources:
+                keeper.sources.append(source)
+        keeper.given_names |= duplicate.given_names
+        keeper.surnames |= duplicate.surnames
+        keeper.depth_discovered = min(keeper.depth_discovered, duplicate.depth_discovered)
+
+        duplicate_tallies = self._date_tallies.pop(duplicate_id, None)
+        if duplicate_tallies:
+            keeper_tallies = self._date_tallies.setdefault(keeper_id, {})
+            for field_name, values in duplicate_tallies.items():
+                field_tallies = keeper_tallies.setdefault(field_name, {})
+                for value, urls in values.items():
+                    field_tallies.setdefault(value, set()).update(urls)
+
+        if keeper_id not in self._generation and duplicate_id in self._generation:
+            self._generation[keeper_id] = self._generation[duplicate_id]
+        self._generation.pop(duplicate_id, None)
+        if duplicate_id in self._phase2_descendants:
+            self._phase2_descendants.discard(duplicate_id)
+            self._phase2_descendants.add(keeper_id)
+        if duplicate_id in self.direct_ancestors:
+            self.direct_ancestors.discard(duplicate_id)
+            self.direct_ancestors.add(keeper_id)
+
+        del self._people[duplicate_id]
+        # Consolidate the identity index: the duplicate's keys are removed and
+        # the survivor keeps exactly ONE key, preferring the canonical default
+        # (unsuffixed) key when either side had one. One canonical index entry
+        # per Person is the invariant a name-scoped census (and a later
+        # ``existing_identities`` read) relies on; the pass runs after the last
+        # document, so no in-run resolution needs the removed spellings.
+        duplicate_keys = [
+            key for key, person_id in self._identity_index.items()
+            if person_id == duplicate_id
+        ]
+        keeper_keys = [
+            key for key, person_id in self._identity_index.items()
+            if person_id == keeper_id
+        ]
+        for key in duplicate_keys:
+            self._identity_index.pop(key, None)
+        candidate_keys = keeper_keys + duplicate_keys
+        chosen_key = next(
+            (key for key in candidate_keys if key[2] is None),
+            candidate_keys[0] if candidate_keys else None,
+        )
+        for key in keeper_keys:
+            if key != chosen_key:
+                self._identity_index.pop(key, None)
+        if chosen_key is not None:
+            self._identity_index[chosen_key] = keeper_id
+        self._identity_version += 1
+        self._topology_version += 1
+
+        for rel in moved_edges:
+            if rel.type == "parent-child":
+                if self.would_create_cycle(rel.person_a, rel.person_b):
+                    continue
+                if self.would_exceed_max_parents(rel.person_b, rel.person_a):
+                    continue
+            else:
+                if self.relation_types_between(rel.person_a, rel.person_b) - {rel.type}:
+                    continue
+            self.add_relationship(rel)
+
+        self._record_consistency_change(
+            changes, logger,
+            action="merge-identity",
+            reason=reason,
+            person_id=keeper_id,
+            related_ids=(duplicate_id,),
+            birth_year=keeper.birth_year,
+            death_year=keeper.death_year,
+        )
+
+    def _link_child_birth_death_records(
+        self, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Link a child's separate birth and death records when they are the
+        same person: same canonical name, the death falls after the birth
+        inside ``MAX_CHILD_EVENT_LINK_YEARS``, the parent pair agrees, and
+        exactly one death identity matches. Two death identities with
+        different years, or an ambiguous match, stay separate -- the R099
+        two-distinct-death-events signal is never overridden here."""
+        for group_ids in self._identity_groups(variant_table):
+            present = [pid for pid in group_ids if pid in self._people]
+            births = [
+                pid for pid in present
+                if self._people[pid].birth_year and not self._people[pid].death_year
+            ]
+            deaths = [
+                pid for pid in present
+                if self._people[pid].death_year
+                and not self._people[pid].birth_year
+                and not self._people[pid].birth_place
+            ]
+            for birth_id in births:
+                if birth_id not in self._people:
+                    continue
+                birth = parse_date(self._people[birth_id].birth_year)
+                if birth is None:
+                    continue
+                matches: list[str] = []
+                for death_id in deaths:
+                    if death_id not in self._people:
+                        continue
+                    death = parse_date(self._people[death_id].death_year)
+                    if death is None:
+                        continue
+                    if not (birth.year < death.year <= birth.year + MAX_CHILD_EVENT_LINK_YEARS):
+                        continue
+                    if set(self.parents_of(birth_id)) != set(self.parents_of(death_id)):
+                        continue
+                    matches.append(death_id)
+                if len(matches) != 1:
+                    continue
+                death_id = matches[0]
+                self._merge_identity(
+                    birth_id, death_id, "child-birth-death-linked", changes, logger,
+                )
+
+    def _withhold_impossible_parent_child_edges(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Re-run the chronological parent-child check after the moves and
+        reject any edge the parent's now-corrected death makes impossible.
+
+        INV-03 shape: ``withhold_relationship`` removes the edge, keeps both
+        Person nodes, and notes the reason on both. Only the death-versus-
+        birth arithmetic (and a self-edge, which a bad merge can leave) is
+        acted on; the ordinary structural checks already ran when the edge
+        was first added."""
+        seen: set[tuple[str, str]] = set()
+        for rel in list(self.relationships()):
+            if rel.type != "parent-child":
+                continue
+            parent_id, child_id = rel.person_a, rel.person_b
+            if (parent_id, child_id) in seen:
+                continue
+            seen.add((parent_id, child_id))
+            if parent_id not in self._people or child_id not in self._people:
+                continue
+            parent = self._people[parent_id]
+            child = self._people[child_id]
+            violation = check_parent_child(parent, child)
+            if violation is None and parent_id != child_id:
+                continue
+            reason = violation.reason if violation is not None else "person is their own parent"
+            note = (
+                f"Family consistency pass withheld the parent-child edge to "
+                f"{child.display_name()}: {reason} -- verify against the source documents."
+            )
+            removed = self.withhold_relationship(
+                parent_id, child_id, "parent-child", note,
+            )
+            if removed:
+                self._record_consistency_change(
+                    changes, logger,
+                    action="withhold-edge",
+                    reason="parent-death-before-child-birth",
+                    person_id=child_id,
+                    related_ids=(parent_id,),
+                    birth_year=child.birth_year,
+                    death_year=parent.death_year,
+                )
 
     def flag_multiple_spouses(self) -> None:
         """Add a stable 'Linked to N spouses (names) -- verify ...' note

@@ -94,11 +94,11 @@ REG_SIBLINGS_TEXT = _reg_doc([
 def _no_relationships(document_text: str):
     """The pre-T02 register parser's relationship index: no sibling and no
     spouse derivation.  ``register_candidates`` consumes this as
-    ``siblings, spouses = _relationship_index(...)``, so returning two
-    empty dicts leaves the sibling/spouse candidate lists empty while the
-    parent-child facts and parent sex facts still emit (they never touched
-    the relationship index)."""
-    return ({}, {})
+    ``siblings, spouses_exact, spouses_variant = _relationship_index(...)``,
+    so returning three empty dicts leaves the sibling/spouse candidate lists
+    empty while the parent-child facts and parent sex facts still emit (they
+    never touched the relationship index)."""
+    return ({}, {}, {})
 
 
 def _build_register_graph() -> PersonGraph:

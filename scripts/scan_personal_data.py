@@ -177,6 +177,11 @@ SYNTHETIC_POOL_GIVEN = frozenset(
         "amalie", "sophie", "lina", "marta", "ida", "luise", "gottlieb", "christina", "konrath", "paul",
         "bernhard", "oskar", "gerhard", "martha", "heinrich", "johanna",
         "katharina", "emma",
+        # M050/S01 relationship-identity fixtures: a common given name used by
+        # the month-only-date register shape ("... Nov 1883 Sarata"). A given
+        # name alone is not an identifier once the surname is synthetic
+        # (D-17 triage call 2), so this is a conscious pool extension.
+        "alexander",
     }
 )
 SYNTHETIC_POOL = SYNTHETIC_POOL_SURNAMES | SYNTHETIC_POOL_GIVEN

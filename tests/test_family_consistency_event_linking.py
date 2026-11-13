@@ -1,0 +1,338 @@
+"""Unit mechanics for the post-crawl family-consistency pass (M050/S05 T03).
+
+The pass runs after fact ingestion and before export (``crawl.run_crawl``
+calls ``PersonGraph.reconcile_family_consistency``). It fixes the states the
+per-document crawl could not see once every document had been merged: a
+child attached to both the father and the grandfather, a death event left on
+the wrong generation, duplicate same-named identities, a child's birth and
+death records on two nodes, and a parent-child edge the corrected dates make
+impossible.
+
+These tests build the states directly on a ``PersonGraph`` so each mechanic
+is isolated and asserted as data: the returned ``FamilyConsistencyChange``
+records (action/reason/person ids/years) plus the resulting graph. The
+full two-generation crawl regression lives in
+``tests/test_crawl_peter_Siedkamp_family.py``. Every name here is from the
+committed synthetic pool (INV-05); no document text or URL enters a ledger
+line.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from odessa_tool.graph import PersonGraph, Relationship
+from odessa_tool.models import Evidence
+from odessa_tool.normalization import load_variant_table
+
+_VARIANTS = load_variant_table()
+_LOG = logging.getLogger("test_family_consistency_event_linking")
+_URL = "https://example.invalid/synthetic-family.txt"
+
+
+def _person(
+    graph: PersonGraph,
+    given: str,
+    surname: str,
+    *,
+    suffix: str | None = None,
+    **attrs,
+):
+    person = graph.get_or_create_person(given, surname, _VARIANTS, 0, identity_suffix=suffix)
+    if attrs:
+        graph.merge_person_attrs(person.id, **attrs)
+    return person
+
+
+def _edge(graph: PersonGraph, a_id: str, b_id: str, rel_type: str) -> None:
+    graph.add_relationship(Relationship(
+        type=rel_type,
+        person_a=a_id,
+        person_b=b_id,
+        confidence=1.0,
+        evidence=Evidence(
+            document_url=_URL,
+            search_name="",
+            category="",
+            snippet_text="synthetic row",
+            pattern_name="synthetic",
+        ),
+    ))
+
+
+def _has_edge(graph: PersonGraph, a_id: str, b_id: str, rel_type: str) -> bool:
+    return any(
+        rel.type == rel_type
+        and rel.person_a == a_id
+        and rel.person_b == b_id
+        for rel in graph.relationships()
+    )
+
+
+def _changes(changes, action):
+    return [change for change in changes if change.action == action]
+
+
+# ---------------------------------------------------------------------------
+# 1. A child with two same-named fathers is re-pointed at the mother's spouse
+# ---------------------------------------------------------------------------
+
+def test_child_with_two_same_named_fathers_keeps_the_mothers_spouse():
+    graph = PersonGraph()
+    grandfather = _person(
+        graph, "Peter", "Kienholz", suffix="1809",
+        birth_year="15 May 1809", birth_place="Sarata", sex="M",
+    )
+    son = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+    )
+    mother = _person(
+        graph, "Rosine", "Quellmoor",
+        birth_year="1 Jan 1845", birth_place="Neu Arcis", sex="F",
+    )
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="12 Mar 1868")
+
+    _edge(graph, son.id, mother.id, "spouse")
+    _edge(graph, grandfather.id, child.id, "parent-child")
+    _edge(graph, son.id, child.id, "parent-child")
+    _edge(graph, mother.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, grandfather.id, child.id, "parent-child")
+    assert _has_edge(graph, son.id, child.id, "parent-child")
+    assert _has_edge(graph, mother.id, child.id, "parent-child")
+    reassigns = _changes(changes, "reassign-child")
+    assert len(reassigns) == 1
+    assert reassigns[0].reason == "duplicate-father"
+    assert reassigns[0].person_id == child.id
+    assert son.id in reassigns[0].related_ids
+    assert grandfather.id in reassigns[0].related_ids
+
+
+# ---------------------------------------------------------------------------
+# 2. An impossible death moves to the parent whose origin the remark matches
+# ---------------------------------------------------------------------------
+
+def test_death_after_children_moves_from_son_to_father():
+    graph = PersonGraph()
+    father = _person(
+        graph, "Peter", "Kienholz", suffix="1809",
+        birth_year="15 May 1809", birth_place="Sarata", sex="M",
+    )
+    son = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis",
+        death_year="28 Dec 1864", death_place="Sarata", sex="M",
+    )
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="12 Mar 1868")
+    _edge(graph, father.id, son.id, "parent-child")
+    _edge(graph, son.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert son.death_year is None and son.death_place is None
+    assert father.death_year == "28 Dec 1864"
+    assert father.death_place == "Sarata"
+    moves = _changes(changes, "reassign-death")
+    assert len(moves) == 1
+    assert moves[0].person_id == son.id
+    assert moves[0].related_ids == (father.id,)
+    # The son's own child survives: the pass must not withhold it.
+    assert _has_edge(graph, son.id, child.id, "parent-child")
+
+
+def test_death_with_no_matching_parent_origin_stays_put():
+    graph = PersonGraph()
+    father = _person(
+        graph, "Peter", "Kienholz", suffix="1809",
+        birth_year="15 May 1809", birth_place="Sarata", sex="M",
+    )
+    son = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis",
+        death_year="28 Dec 1864", death_place="Neu Arcis", sex="M",
+    )
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="12 Mar 1868")
+    _edge(graph, father.id, son.id, "parent-child")
+    _edge(graph, son.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _changes(changes, "reassign-death") == []
+    assert son.death_year == "28 Dec 1864"
+
+
+# ---------------------------------------------------------------------------
+# 3. Duplicate identities merge only on positive agreement
+# ---------------------------------------------------------------------------
+
+def test_hollow_duplicate_sharing_a_spouse_merges_into_the_data_bearing_node():
+    graph = PersonGraph()
+    keeper = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+    )
+    duplicate = _person(graph, "Peter", "Kienholz", suffix="duplicate")
+    wife = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    _edge(graph, keeper.id, wife.id, "spouse")
+    _edge(graph, duplicate.id, wife.id, "spouse")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert duplicate.id not in {person.id for person in graph.people()}
+    assert keeper.id in {person.id for person in graph.people()}
+    assert graph.spouses_of(keeper.id) == [wife.id]
+    merges = _changes(changes, "merge-identity")
+    assert len(merges) == 1
+    assert merges[0].person_id == keeper.id
+    assert merges[0].related_ids == (duplicate.id,)
+
+
+def test_two_data_bearing_same_named_people_with_different_births_do_not_merge():
+    graph = PersonGraph()
+    older = _person(
+        graph, "Peter", "Kienholz", suffix="1809",
+        birth_year="15 May 1809", birth_place="Sarata", sex="M",
+    )
+    younger = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+    )
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert {person.id for person in graph.people()} >= {older.id, younger.id}
+    assert _changes(changes, "merge-identity") == []
+
+
+# ---------------------------------------------------------------------------
+# 4. A child's birth and death records link inside a plausible lifespan
+# ---------------------------------------------------------------------------
+
+def test_child_birth_and_death_records_link_into_one_node():
+    graph = PersonGraph()
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    mother = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    birth = _person(
+        graph, "Christina", "Kienholz",
+        birth_year="31 Aug 1866", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Christina", "Kienholz", suffix="1867",
+        death_year="20 Oct 1867", death_place="Neu Arcis",
+    )
+    for parent in (father, mother):
+        _edge(graph, parent.id, birth.id, "parent-child")
+        _edge(graph, parent.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    christinas = [
+        person for person in graph.people()
+        if person.primary_given == "Christina"
+    ]
+    assert len(christinas) == 1, [
+        (person.id, person.birth_year, person.death_year) for person in christinas
+    ]
+    linked = christinas[0]
+    assert linked.birth_year == "31 Aug 1866"
+    assert linked.death_year == "20 Oct 1867"
+    assert _changes(changes, "merge-identity")[0].reason == "child-birth-death-linked"
+
+
+def test_two_distinct_death_events_for_one_name_remain_separate():
+    graph = PersonGraph()
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    mother = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    birth = _person(
+        graph, "Christina", "Kienholz",
+        birth_year="31 Aug 1866", birth_place="Neu Arcis",
+    )
+    first_death = _person(
+        graph, "Christina", "Kienholz", suffix="1867",
+        death_year="20 Oct 1867", death_place="Neu Arcis",
+    )
+    second_death = _person(
+        graph, "Christina", "Kienholz", suffix="1869",
+        death_year="2 Feb 1869", death_place="Neu Arcis",
+    )
+    for person in (birth, first_death, second_death):
+        for parent in (father, mother):
+            _edge(graph, parent.id, person.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    death_years = sorted(
+        person.death_year for person in graph.people()
+        if person.primary_given == "Christina" and person.death_year
+    )
+    assert len(death_years) == 2, death_years
+    # The ambiguous match is never guessed: both death identities survive.
+    assert _changes(changes, "merge-identity") == []
+
+
+# ---------------------------------------------------------------------------
+# 5. A parent death before the child's birth rejects the edge, not the person
+# ---------------------------------------------------------------------------
+
+def test_parent_death_before_child_birth_withholds_edge_and_keeps_people(caplog):
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Peter", "Kienholz", suffix="1809",
+        birth_year="15 May 1809", birth_place="Sarata",
+        death_year="28 Dec 1864", death_place="Sarata", sex="M",
+    )
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="12 Mar 1868")
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert parent.id in {person.id for person in graph.people()}
+    assert child.id in {person.id for person in graph.people()}
+    withheld = _changes(changes, "withhold-edge")
+    assert len(withheld) == 1
+    assert withheld[0].person_id == child.id
+    assert any(
+        note.startswith("Family consistency pass withheld the parent-child edge")
+        for note in child.notes
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. The ledger is name-free and id/year only
+# ---------------------------------------------------------------------------
+
+def test_ledger_lines_carry_ids_and_years_but_no_names(caplog):
+    graph = PersonGraph()
+    father = _person(
+        graph, "Peter", "Kienholz", suffix="1809",
+        birth_year="15 May 1809", birth_place="Sarata", sex="M",
+    )
+    son = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis",
+        death_year="28 Dec 1864", death_place="Sarata", sex="M",
+    )
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="12 Mar 1868")
+    _edge(graph, father.id, son.id, "parent-child")
+    _edge(graph, son.id, child.id, "parent-child")
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    ledger = [
+        record.getMessage()
+        for record in caplog.records
+        if "[family-consistency]" in record.getMessage()
+    ]
+    assert ledger, "the pass must record its decisions"
+    assert any("action=reassign-death" in line for line in ledger)
+    for line in ledger:
+        assert "person=P" in line
+        assert "Peter" not in line and "Kienholz" not in line
+        assert "Sarata" not in line and "http" not in line.lower()
+        assert "1864" in line or "death=-" in line

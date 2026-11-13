@@ -13,6 +13,7 @@ from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import (
     MAX_DISTINCT_SPOUSES,
     PersonGraph,
+    _describe_conflict,
     _symmetric_endpoint_order,
     build_relationship,
 )
@@ -25,7 +26,12 @@ from .kinship import (
     write_kinship_dot,
 )
 from .models import Evidence, FactSource, Person, RelationCandidate, Relationship, SearchHit
-from .normalization import VariantTable, load_variant_table, person_identity_key
+from .normalization import (
+    VariantTable,
+    load_variant_table,
+    normalize_place,
+    person_identity_key,
+)
 from .review_verdicts import VerdictStore, store_path_for_index
 from .search_order import SearchQueue
 from .site import discover_form, fetch_document, search_all_categories
@@ -38,6 +44,346 @@ from .tui import CrawlState, Phase
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
 )
+
+# Candidate-ledger vocabulary (M050/S03). The ledger is a DEBUG-only
+# structured diagnostic for the identity decision at the crawl's
+# candidate -> endpoint seam: person IDs, pattern/relation names and a
+# reason code, never raw document text (INV-05's review discipline -- a
+# ledger line must be safe to paste into a bug report verbatim).
+LEDGER_ADMIT = "admit"
+LEDGER_WITHHOLD = "withhold"
+LEDGER_REASON_DEFAULT = "default-identity"
+LEDGER_REASON_IDENTITY_SUFFIX = "identity-suffix"
+LEDGER_REASON_CONFLICT_RESOLVED = "conflict-resolved"
+LEDGER_REASON_CONFLICT_UNRESOLVED = "endpoint-conflict"
+LEDGER_REASON_AMBIGUOUS_IDENTITY = "ambiguous-identity"
+LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED = "variant-parent-uncorroborated"
+
+# Couple-first register mother-cell vocabulary (M050/S04 T04). A register
+# father cell states his child's mother independently on every row, so the
+# same child can name the wife, her maiden-name spelling, another surname,
+# or the father's own mother. These reason codes name why a withheld mother
+# edge was withheld -- DEBUG ledger vocabulary only, never exported.
+MOTHER_WITHHOLD_GRANDMOTHER = "grandmother-as-mother"
+MOTHER_WITHHOLD_IMPOSSIBLE = "mother-cell-childbearing-impossible"
+MOTHER_WITHHOLD_UNRECONCILED = "mother-cell-unreconciled"
+
+# Father-generation vocabulary (M050/S04 T05). One name can cover a father
+# and his same-named son, and a register child row states only ``Peter``.
+# These reason codes name why a father edge was withheld or replaced -- 
+# DEBUG ledger vocabulary only, never exported.
+FATHER_WITHHOLD_AMBIGUOUS = "father-generation-ambiguous"
+FATHER_REASON_SUPERSEDED = "father-generation-superseded"
+
+
+def _candidate_identity_birth_data(
+    candidate: RelationCandidate,
+) -> tuple[str | None, str | None]:
+    """The birth data an identity decision for this candidate may use
+    (M050/S04).
+
+    The row's OWN statement always wins; the D074 record-context data is
+    the fallback for a mention whose own row states none, and it is an
+    identity-routing hint only (never a fact about the endpoint, never
+    merged). Making the preference explicit here is what keeps a
+    family-sheet spouse or grandparent-spouse row on the identity its own
+    birth year describes -- the S04 spouse-endpoint rule -- instead of on
+    whatever person this name happens to be the default for."""
+    birth_year = (
+        candidate.birth_year
+        if candidate.birth_year is not None
+        else candidate.context_birth_year
+    )
+    birth_place = (
+        candidate.birth_place
+        if candidate.birth_place is not None
+        else candidate.context_birth_place
+    )
+    return birth_year, birth_place
+
+
+def _candidate_endpoint_conflict(
+    candidate: RelationCandidate, relative: Person,
+) -> str | None:
+    """The conflict note when the candidate's OWN stated birth data
+    contradicts what the resolved relative already records.
+
+    Uses ``graph._describe_conflict`` -- the very predicate
+    ``merge_person_attrs`` uses to flag a conflicting merge -- so this
+    guard introduces no new comparison vocabulary (INV-02's boundary: an
+    ordinary detail-level difference like "1902" vs "20 Oct 1902" is not a
+    conflict, and a place only differs after ``normalize_place``). Only the
+    candidate's own data counts: ``context_birth_year``/``place`` are
+    identity-routing hints attached for a canonical name elsewhere in the
+    record, never a statement about this endpoint (D074)."""
+    for field_name, new_value, existing_value in (
+        ("birth_year", candidate.birth_year, relative.birth_year),
+        ("birth_place", candidate.birth_place, relative.birth_place),
+    ):
+        if new_value and existing_value:
+            conflict = _describe_conflict(field_name, existing_value, new_value)
+            if conflict is not None:
+                return conflict
+    return None
+
+
+def _positive_birth_agreement(
+    person: Person, birth_year: str | None, birth_place: str | None,
+) -> bool:
+    """Does this stated birth data POSITIVELY agree with what ``person``
+    already records -- every commonly stated pair conflict-free and at
+    least one pair equal (M050/S04)?
+
+    Shares ``_describe_conflict`` with the merge/identity machinery, so the
+    comparisons are the ones the engine already uses (INV-02: no new
+    vocabulary); equality is additionally required because "no conflict"
+    alone is the tolerance band two genuinely different people can share.
+    Used only as corroboration evidence, never to route an identity."""
+    stated = False
+    equal_pair = False
+    for field_name, new_value, existing_value in (
+        ("birth_year", birth_year, person.birth_year),
+        ("birth_place", birth_place, person.birth_place),
+    ):
+        if not new_value or not existing_value:
+            continue
+        if _describe_conflict(field_name, existing_value, new_value) is not None:
+            return False
+        stated = True
+        if field_name == "birth_year":
+            new_date = sanity.parse_date(new_value)
+            existing_date = sanity.parse_date(existing_value)
+            equal_pair = equal_pair or (
+                new_date is not None
+                and existing_date is not None
+                and new_date.year == existing_date.year
+            )
+        else:
+            equal_pair = equal_pair or (
+                normalize_place(existing_value) == normalize_place(new_value)
+            )
+    return stated and equal_pair
+
+
+def _recorded_spouse_matching_name(
+    graph: PersonGraph,
+    subject_id: str,
+    given: str,
+    surname: str,
+    variant_table: VariantTable,
+) -> Person | None:
+    """The already-recorded spouse of ``subject_id`` whose canonical
+    identity is this name, or None (M050/S04).
+
+    Read-only: it walks the graph's recorded spouse edges rather than
+    resolving the name through get_or_create_person, so checking for
+    corroboration can never itself mint a person node."""
+    key = person_identity_key(given, surname, variant_table)
+    if not key.is_matchable:
+        return None
+    wanted = (key.given, key.surname)
+    for spouse_id in graph.spouses_of(subject_id):
+        spouse = graph.get_person(spouse_id)
+        spouse_key = person_identity_key(
+            spouse.primary_given, spouse.primary_surname, variant_table,
+        )
+        if (spouse_key.given, spouse_key.surname) == wanted:
+            return spouse
+    return None
+
+
+def _variant_parent_uncorroborated_reason(
+    graph: PersonGraph,
+    subject: Person,
+    relative: Person,
+    candidate: RelationCandidate,
+    variant_table: VariantTable,
+) -> str | None:
+    """Why a VARIANT-matched register parent-cell candidate must be
+    withheld, or None when the edge is corroborated (M050/S04).
+
+    A parent cell states no birth data, so a cell that only reaches the
+    subject through the variant table ("Christine" vs "Christiana") is a
+    guess about which spelling the register wrote. T01 tagged every such
+    couple instead of dropping it; this gate is where crawl decides. The
+    edge is admitted only when something else in the graph already says
+    the couple is real -- one of three corroboration channels:
+
+    1. ``co_parent_name`` and the variant-matched parent are already
+       recorded as spouses (the row's other parent is a recorded spouse of
+       the subject), so the couple exists independently of this spelling;
+    2. the row's child is already recorded as the variant parent's child
+       (a positive parent-child edge from an earlier, unambiguous
+       document) -- the child's own stated birth data agreed there;
+    3. the row states the co-parent's birth data and it POSITIVELY agrees
+       with the node that name already resolves to (the co-parent side is
+       identified, not merely non-conflicting), so the row's family is the
+       recorded one.
+
+    Anything else is withheld with an INV-03 note on both endpoints and the
+    ledger reason ``variant-parent-uncorroborated``: the child/parent nodes
+    stay, the edge does not. A spelling variant whose couple the graph
+    already records keeps attaching -- the reduction only removes the
+    un-corroborated guesses."""
+    if candidate.parent_match_mode != "variant":
+        return None
+
+    # (1) The row's other parent is already a recorded spouse of the
+    # variant-matched parent. For a register_spouse candidate the relative
+    # IS the co-parent; for a register_child candidate it is the row's
+    # child, so the lookup is against the name, never the relative id.
+    if candidate.co_parent_name:
+        co_given, co_surname = split_full_name(candidate.co_parent_name)
+        if co_given and co_surname and _recorded_spouse_matching_name(
+            graph, subject.id, co_given, co_surname, variant_table,
+        ) is not None:
+            return None
+
+    # (2) The row's child is already recorded under the variant parent.
+    if candidate.relation_type == "parent-child" and "parent-child" in (
+        graph.relation_types_between(subject.id, relative.id)
+    ):
+        return None
+
+    # (3) The co-parent side is positively identified by agreeing birth
+    # data. Only a node that ALREADY recorded the data can agree -- a node
+    # this very candidate just minted records nothing yet, so a bare name
+    # never corroborates itself.
+    if candidate.relation_type == "spouse":
+        stated_year, stated_place = _candidate_identity_birth_data(candidate)
+        if _positive_birth_agreement(relative, stated_year, stated_place):
+            return None
+
+    return (
+        "the parent cell only matches this person through a name-variant spelling "
+        "and nothing else in the graph corroborates the couple (no recorded "
+        "spouse pair, no recorded child edge, no agreeing birth data)"
+    )
+
+
+def _log_candidate_ledger(
+    logger: logging.Logger,
+    subject_id: str,
+    relative_id: str,
+    candidate: RelationCandidate,
+    decision: str,
+    reason: str,
+    identity_source: str,
+) -> None:
+    """One structured candidate-ledger line at DEBUG (M050/S03).
+
+    Person IDs and vocabulary only -- no names, no document text, no
+    snippets: the ledger says which endpoint the engine chose and why, not
+    what the source said (INV-05)."""
+    logger.debug(
+        "[candidate-ledger] subject=%s relative=%s pattern=%s relation=%s "
+        "identity_source=%s decision=%s reason=%s",
+        subject_id, relative_id, candidate.pattern_name, candidate.relation_type,
+        identity_source, decision, reason,
+    )
+
+
+def _resolve_candidate_endpoint_identity(
+    graph: PersonGraph,
+    rel_given: str,
+    rel_surname: str,
+    variant_table: VariantTable,
+    depth: int,
+    candidate: RelationCandidate,
+    relative: Person,
+    routed_by_identity: bool,
+) -> tuple[Person, str | None, str, str]:
+    """Decide whether the resolved relative is the endpoint the record
+    means (M050/S03), preferring a distinct identity over a wrong node.
+
+    Returns ``(relative, withhold_reason, ledger_reason, identity_source)``.
+    ``withhold_reason`` is None when the edge may be attached; otherwise it
+    is an INV-03 note fragment and the caller keeps whichever Person node
+    was resolved but builds no edge.
+
+    Two ways the resolved node is not a usable endpoint:
+
+    - Its recorded birth data conflicts with the candidate's own stated
+      data (``_candidate_endpoint_conflict``). Retry with the candidate's
+      positive identity signals in preference order -- its birth data
+      through ``resolve_identity_suffix`` first, then its explicit
+      register parent-pair ``identity_suffix`` as the fallback -- and
+      accept a retried node only when it is a different identity AND
+      agrees with the candidate.
+    - The candidate states no birth data and carries no identity suffix, so
+      the only possible route is the default identity, while split-off
+      identities already exist under the name. Any choice would be a
+      guess between real people, so the edge is withheld (INV-02).
+
+    The ambiguity branch covers the parent/child relationship shapes this
+    slice owns. A spouse candidate's identity is deliberately left to the
+    spouse guards (M046/S01, the concurrent-window split, the
+    third-spouse cap and S04's spouse endpoint work): the reviewed E1
+    control pins a data-less spouse row attaching to the default identity
+    (tests/test_review_verdict_regressions.py), so widening this guard to
+    spouses would contradict a reviewed expectation this slice does not
+    own.
+
+    M050/S04 does NOT need a spouse-specific branch for the other half of
+    the rule: the conflict branch above already runs for every relation
+    type, so a ``family_sheet_spouse`` or ``family_sheet_grandparent_spouse``
+    row whose own birth year/place conflicts with the default same-named
+    node is split onto its own identity here (or withheld when no
+    agreeing identity can be reached). The caller feeds this decision the
+    candidate's OWN data first (``_candidate_identity_birth_data``), which
+    is what makes the split key off the row rather than the record
+    context. tests/test_parent_variant_corroboration.py pins both family
+    sheet spouse shapes.
+
+    ``routed_by_identity`` is True when the caller already applied a
+    positive identity signal (the candidate's suffix, or the sibling
+    collision re-resolution) -- such a route is never ambiguous."""
+    identity_source = candidate.identity_source or (
+        "birth-data" if (candidate.birth_year or candidate.birth_place) else "none"
+    )
+    ledger_reason = LEDGER_REASON_IDENTITY_SUFFIX if routed_by_identity else LEDGER_REASON_DEFAULT
+    conflict = _candidate_endpoint_conflict(candidate, relative)
+    if conflict is not None:
+        retry_suffixes: list[str | None] = []
+        if candidate.birth_year or candidate.birth_place:
+            retry_suffixes.append(graph.resolve_identity_suffix(
+                rel_given, rel_surname, variant_table,
+                candidate.birth_year, candidate.birth_place,
+            ))
+        if candidate.identity_suffix:
+            retry_suffixes.append(candidate.identity_suffix)
+        for retry_suffix in retry_suffixes:
+            retried = graph.get_or_create_person(
+                rel_given, rel_surname, variant_table, depth + 1,
+                identity_suffix=retry_suffix,
+            )
+            if (
+                retried.id != relative.id
+                and _candidate_endpoint_conflict(candidate, retried) is None
+            ):
+                relative = retried
+                conflict = None
+                ledger_reason = LEDGER_REASON_CONFLICT_RESOLVED
+                break
+        if conflict is not None:
+            # Neither the birth-data retry nor the explicit suffix landed on
+            # an agreeing identity: name the refusal as an unresolved
+            # endpoint conflict, not as a successful identity route.
+            ledger_reason = LEDGER_REASON_CONFLICT_UNRESOLVED
+    if (
+        conflict is None
+        and candidate.relation_type in ("sibling", "parent-child")
+        and not routed_by_identity
+        and not (candidate.birth_year or candidate.birth_place)
+        and not candidate.identity_suffix
+        and graph.identity_variants(rel_given, rel_surname, variant_table)
+    ):
+        conflict = (
+            "more than one same-named identity is recorded and this mention states "
+            "no birth data or register parent pair to choose between them"
+        )
+        ledger_reason = LEDGER_REASON_AMBIGUOUS_IDENTITY
+    return relative, conflict, ledger_reason, identity_source
 
 
 def _resolve_named_person(
@@ -66,6 +412,430 @@ def _resolve_named_person(
             given, surname, variant_table, birth_year, birth_place,
         ),
     )
+
+
+def _canonical_name_key(
+    full_name: str | None, variant_table: VariantTable,
+) -> tuple[str, str] | None:
+    """The variant-folded (given, surname) identity key a stated full name
+    denotes, or None when the name is unusable (M050/S04 T04).
+
+    Folding is the machinery's own ``person_identity_key`` (INV-02: no edit
+    distance, no new comparison): two register cells that differ only by a
+    curated spelling variant (Rosine/Rosina, Steynmark/Steinmark) share one
+    key, while a genuinely different surname stays distinct."""
+    if not full_name:
+        return None
+    given, surname = split_full_name(full_name)
+    if not given or not surname:
+        return None
+    key = person_identity_key(given, surname, variant_table)
+    if not key.is_matchable:
+        return None
+    return key.given, key.surname
+
+
+def _person_identity_key(person: Person, variant_table: VariantTable) -> tuple[str, str]:
+    """The variant-folded identity key of an already-recorded Person."""
+    key = person_identity_key(person.primary_given, person.primary_surname, variant_table)
+    return key.given, key.surname
+
+
+def _recorded_couple_partners(graph: PersonGraph, person_id: str) -> list[Person]:
+    """Every person the graph already records as this person's couple
+    partner: spouse edges plus recorded marriages (M050/S04 T04).
+
+    A marriage can be recorded without its spouse edge ever being built
+    (the spouse candidate may have been withheld, or the marriage loop runs
+    after the parent-child loop in the same visit), so a couple the record
+    states would otherwise be invisible to the couple-first rule. Read-only
+    -- checking for corroboration can never mint a person node."""
+    partner_ids: dict[str, None] = {pid: None for pid in graph.spouses_of(person_id)}
+    for a_id, b_id, _year, _place, _sources in graph.recorded_marriages():
+        if a_id == person_id:
+            partner_ids.setdefault(b_id, None)
+        elif b_id == person_id:
+            partner_ids.setdefault(a_id, None)
+    return [
+        graph.get_person(pid)
+        for pid in sorted(partner_ids, key=lambda pid: int(pid[1:]))
+    ]
+
+
+def _mother_corroboration_key(
+    fact, variant_table: VariantTable,
+) -> tuple | None:
+    """The (child, father, stated event data) key a register mother cell is
+    corroborated under (M050/S04 T04). Two rows only corroborate each other
+    when they describe the same child of the same father at the same stated
+    event -- a different date or place is a different event, not a second
+    opinion about this one."""
+    child_key = _canonical_name_key(fact.child_name, variant_table)
+    father_name = fact.co_parent_name if fact.parent_sex == "F" else fact.parent_name
+    father_key = _canonical_name_key(father_name, variant_table)
+    if child_key is None or father_key is None:
+        return None
+    return (
+        child_key, father_key,
+        fact.child_birth_year, fact.child_birth_place,
+    )
+
+
+def _corroborated_mother_cells(
+    facts: list, variant_table: VariantTable,
+) -> dict[tuple, set[tuple[str, str]]]:
+    """Which register mother cells a SECOND row for the same child and
+    father states identically (M050/S04 T04).
+
+    A register father cell states his child's mother independently on every
+    row, so a non-spouse mother spelling is a guess unless two rows for the
+    same child (same name, same father, same stated event data) agree on it.
+    Returns ``{(child key, father key, child birth year, child birth place):
+    {mother key, ...}}`` restricted to mother keys stated by two or more
+    such rows. Read-only, computed once per document."""
+    stated: dict[tuple, list[tuple[str, str]]] = {}
+    for fact in facts:
+        if fact.parent_cell_origin != "register" or fact.parent_sex != "M":
+            continue
+        mother_key = _canonical_name_key(fact.co_parent_name, variant_table)
+        if mother_key is None:
+            continue
+        key = _mother_corroboration_key(fact, variant_table)
+        if key is None:
+            continue
+        stated.setdefault(key, []).append(mother_key)
+
+    corroborated: dict[tuple, set[tuple[str, str]]] = {}
+    for key, mother_keys in stated.items():
+        counts: dict[tuple[str, str], int] = {}
+        for mother_key in mother_keys:
+            counts[mother_key] = counts.get(mother_key, 0) + 1
+        agreeing = {k for k, count in counts.items() if count >= 2}
+        if agreeing:
+            corroborated[key] = agreeing
+    return corroborated
+
+
+def _register_mother_cell_resolution(
+    graph: PersonGraph,
+    child_birth_year: str | None,
+    mother_name: str | None,
+    mother_birth_year: str | None,
+    mother_birth_place: str | None,
+    father: Person | None,
+    variant_table: VariantTable,
+    depth: int,
+    corroborated_mothers: set[tuple[str, str]],
+) -> tuple[Person | None, str | None, str | None]:
+    """Resolve a register row's mother cell through the father's couple
+    first (M050/S04 T04), returning ``(mother person, reason code, reason)``.
+
+    A register names the father and the mother in independent columns, and
+    the same child's rows disagree (a wife's married and maiden surnames,
+    a spelling variant, or the father's own mother). The rule:
+
+    1. A recorded couple partner of the father whose canonical name the
+       cell matches IS the mother -- a spelling variant of a recorded wife
+       is that wife, not a new person.
+    2. The father's recorded mother is never his child's mother: the cell
+       is withheld with the ``grandmother-as-mother`` reason.
+    3. An already-recorded identity under the cell's name whose stated birth
+       or death makes this child impossible is withheld as
+       ``mother-cell-childbearing-impossible`` (the sanity arithmetic, not
+       a new comparison).
+    4. A non-spouse mother is admitted only when another row for the same
+       child and father states the same cell (corroboration), or when the
+       father has no recorded partner at all (nothing to reconcile
+       against).
+    5. Otherwise the cell is ``mother-cell-unreconciled``: no fresh mother
+       identity is minted from a bare spelling.
+
+    A withheld cell returns the existing node when one anchors the
+    explanation (the grandmother), so the caller can put the INV-03 note on
+    both endpoints; otherwise the person is None and the child carries the
+    note alone. The function never mutates the graph."""
+    if father is None or not mother_name:
+        # No father side to anchor the couple: the ordinary resolution is
+        # the only available reading (absence of evidence).
+        return (
+            _resolve_named_person(
+                graph, mother_name, mother_birth_year, mother_birth_place,
+                variant_table, depth,
+            ), None, None,
+        )
+
+    mother_key = _canonical_name_key(mother_name, variant_table)
+    if mother_key is None:
+        return None, None, None
+
+    partners = _recorded_couple_partners(graph, father.id)
+    for partner in partners:
+        if _person_identity_key(partner, variant_table) == mother_key:
+            return partner, None, None
+
+    for parent_id in graph.parents_of(father.id):
+        parent = graph.get_person(parent_id)
+        if _person_identity_key(parent, variant_table) == mother_key:
+            return parent, MOTHER_WITHHOLD_GRANDMOTHER, (
+                f"the stated mother is {father.display_name()}'s recorded mother "
+                "(the child's grandmother), not the child's mother"
+            )
+
+    mother_given, mother_surname = split_full_name(mother_name)
+    for person in graph.existing_identities(mother_given, mother_surname, variant_table):
+        violation = sanity.check_parent_child_birth_data(person, child_birth_year)
+        if violation is not None:
+            return person, MOTHER_WITHHOLD_IMPOSSIBLE, (
+                "the stated mother's recorded data makes this child impossible: "
+                f"{violation.reason}"
+            )
+
+    if mother_key in corroborated_mothers or not partners:
+        return (
+            _resolve_named_person(
+                graph, mother_name, mother_birth_year, mother_birth_place,
+                variant_table, depth,
+            ), None, None,
+        )
+
+    return None, MOTHER_WITHHOLD_UNRECONCILED, (
+        f"the father's recorded spouse does not match this mother cell "
+        f"({mother_name}) and no other row for the same child states it"
+    )
+
+
+def _viable_father_generations(
+    candidates: tuple[Person, ...], child_birth_year: str | None,
+) -> list[Person]:
+    """The same-named identities whose own recorded data makes them a
+    chronologically plausible parent of a child born in this year
+    (M050/S04 T05).
+
+    Uses ``sanity.check_parent_child_birth_data`` -- the same birth-gap and
+    posthumous-birth arithmetic every parent-child edge is checked with, so
+    the generation choice introduces no new comparison vocabulary. A child
+    whose birth year is not stated leaves every candidate viable (absence of
+    evidence is not evidence of absence)."""
+    if child_birth_year is None:
+        return list(candidates)
+    return [
+        candidate for candidate in candidates
+        if sanity.check_parent_child_birth_data(candidate, child_birth_year) is None
+    ]
+
+
+def _register_father_cell_generation_resolution(
+    graph: PersonGraph,
+    father_given: str,
+    father_surname: str,
+    mother_name: str | None,
+    child_given: str,
+    child_surname: str,
+    child_birth_year: str | None,
+    variant_table: VariantTable,
+) -> tuple[Person | None, str | None, str | None, tuple[Person, ...]]:
+    """Choose WHICH same-named person a register father cell means
+    (M050/S04 T05), returning
+    ``(father, reason code, reason, candidates)``.
+
+    A register child row states its father in a bare ``Peter`` cell. When
+    that name already denotes more than one recorded person -- a father and
+    his same-named son, the Neu Arcis shape -- ``get_or_create_person`` with
+    no stated birth data lands on the default (oldest) identity and attaches
+    the son's children to the grandfather. The father is therefore resolved
+    through the row's mother cell, mirroring T04's couple-first rule from the
+    other side:
+
+    1. The child already has a recorded father among the candidates. That
+       edge decides, EXCEPT when the mother cell is positively the recorded
+       wife of a DIFFERENT candidate: then the earlier edge was the wrong
+       generation, and the caller replaces it (one child, one father).
+    2. Otherwise the mother cell decides: the candidate whose recorded
+       couple partner she is. A spelling variant of a recorded wife is that
+       wife (INV-02: variant folding, never edit distance).
+    3. A mother cell that is a candidate's recorded mother means the child
+       is that candidate's sibling; the father is that candidate's other
+       recorded parent among the candidates.
+    4. Otherwise chronology/age decides: exactly one candidate whose birth
+       gap makes the child possible is the father.
+    5. Anything left -- including a child with no stated birth year -- is
+       ``father-generation-ambiguous``: the caller withholds the father edge
+       rather than guessing a generation.
+
+    Returns ``(None, None, None, ())`` when the name denotes at most one
+    person, so the caller keeps the ordinary resolution path untouched. Pure
+    graph read: nothing here mints a person node."""
+    candidates = graph.existing_identities(father_given, father_surname, variant_table)
+    if len(candidates) <= 1:
+        return None, None, None, ()
+
+    candidate_ids = {candidate.id for candidate in candidates}
+    mother_key = _canonical_name_key(mother_name, variant_table)
+
+    # A recorded father edge on the child (any identity under the child's
+    # own canonical name) is the row's strongest consistency signal: the same
+    # child's rows must not each pick a different generation.
+    recorded_fathers = {
+        parent_id
+        for child in graph.existing_identities(child_given, child_surname, variant_table)
+        for parent_id in graph.parents_of(child.id)
+        if parent_id in candidate_ids
+    }
+    recorded_father = (
+        graph.get_person(next(iter(recorded_fathers)))
+        if len(recorded_fathers) == 1 else None
+    )
+
+    # The candidate whose recorded wife the mother cell names, if any.
+    mother_wife_of: Person | None = None
+    if mother_key is not None:
+        for candidate in candidates:
+            for partner in _recorded_couple_partners(graph, candidate.id):
+                if _person_identity_key(partner, variant_table) == mother_key:
+                    mother_wife_of = candidate
+                    break
+            if mother_wife_of is not None:
+                break
+
+    if recorded_father is not None:
+        # A mother cell that is the recorded father's OWN mother is the
+        # register's known grandmother-as-mother error, not a statement
+        # about a different generation: keep the recorded father and let the
+        # couple-first mother rule withhold the mother edge.
+        mother_is_recorded_fathers_mother = (
+            mother_key is not None
+            and any(
+                _person_identity_key(graph.get_person(pid), variant_table) == mother_key
+                for pid in graph.parents_of(recorded_father.id)
+            )
+        )
+        if not mother_is_recorded_fathers_mother and (
+            mother_wife_of is not None and mother_wife_of.id != recorded_father.id
+        ):
+            # Positive contrary evidence: the row names the other
+            # generation's wife.
+            return mother_wife_of, None, None, candidates
+        return recorded_father, None, None, candidates
+
+    if mother_wife_of is not None:
+        return mother_wife_of, None, None, candidates
+
+    # The mother cell is a candidate's own recorded mother: this child is
+    # that candidate's sibling, so the father is the candidate's father.
+    if mother_key is not None:
+        for candidate in candidates:
+            parent_ids = graph.parents_of(candidate.id)
+            mother_parent_ids = [
+                pid for pid in parent_ids
+                if _person_identity_key(graph.get_person(pid), variant_table) == mother_key
+            ]
+            if not mother_parent_ids:
+                continue
+            for pid in parent_ids:
+                if pid in candidate_ids and pid not in mother_parent_ids:
+                    return graph.get_person(pid), None, None, candidates
+
+    viable = _viable_father_generations(candidates, child_birth_year)
+    if len(viable) == 1:
+        return viable[0], None, None, candidates
+
+    return None, FATHER_WITHHOLD_AMBIGUOUS, (
+        "the father cell names more than one same-named person "
+        f"({len(candidates)} recorded identities) and the row names no "
+        "recorded wife of either; no stated data picks one generation as "
+        "this child's father"
+    ), candidates
+
+
+def _withhold_stale_father_generation_edges(
+    graph: PersonGraph,
+    child: Person,
+    selected_father: Person | None,
+    candidates: tuple[Person, ...],
+    document_url: str,
+    logger: logging.Logger,
+    depth: int,
+) -> int:
+    """Drop an earlier parent-child edge from the WRONG same-named father
+    generation (M050/S04 T05).
+
+    One child cannot have two fathers, and the candidates all share one
+    canonical name -- the very split the identity machinery made to keep two
+    real people apart. Once the row's mother cell positively identifies the
+    generation (``_register_father_cell_generation_resolution`` returns a
+    candidate), an existing edge from another candidate is the same-name
+    fusion this slice removes. INV-03: the edge is withheld with both nodes
+    kept and an explanatory note; the topology version is bumped by the
+    graph's own withhold path.
+
+    That generation's own couple built both of its edges from the same
+    contradictory cell, so any mother edge from one of the stale father's
+    recorded partners is withheld with it -- except a partner who is also
+    the selected father's partner, where the edge is still true. Without
+    this, an ordering where the death row (naming the family's grandmother)
+    is visited before the child's birth row would keep the grandmother as a
+    mother even after the father edge moved to the right generation."""
+    if selected_father is None:
+        return 0
+    candidate_ids = {candidate.id for candidate in candidates}
+    if selected_father.id not in candidate_ids:
+        return 0
+    stale_father_ids = [
+        parent_id for parent_id in graph.parents_of(child.id)
+        if parent_id != selected_father.id and parent_id in candidate_ids
+    ]
+    removed = 0
+    for parent_id in stale_father_ids:
+        stale_father = graph.get_person(parent_id)
+        count = graph.withhold_relationship(
+            stale_father.id, child.id, "parent-child",
+            f"Not linked as parent-child to {child.display_name()}: the father cell "
+            f"resolves to {selected_father.display_name()}, whose recorded wife the "
+            "row's mother cell names, not this other same-named generation "
+            f"(pattern family_sheet_parent_child_fact, source {document_url})",
+        )
+        if count:
+            removed += count
+            logger.debug(
+                "[father-cell] child=%s decision=withhold reason=%s "
+                "stale-father=%s selected-father=%s",
+                child.id, FATHER_REASON_SUPERSEDED, stale_father.id,
+                selected_father.id,
+            )
+        # The previous generation's own couple produced two edges from the
+        # same contradictory cell. Both are superseded once the row's mother
+        # cell positively identifies the other generation's wife: the stale
+        # father edge above, and any mother edge from one of that father's
+        # recorded partners (unless that partner is also a partner of the
+        # selected father, where the edge is still true).
+        selected_partner_ids = {
+            partner.id for partner in _recorded_couple_partners(graph, selected_father.id)
+        }
+        for partner in _recorded_couple_partners(graph, stale_father.id):
+            if partner.id in selected_partner_ids:
+                continue
+            withheld_mother = graph.withhold_relationship(
+                partner.id, child.id, "parent-child",
+                f"Not linked as parent-child to {child.display_name()}: the mother "
+                f"cell resolves to {selected_father.display_name()}'s recorded wife "
+                "once the row's father is read as this same-named generation "
+                f"(pattern family_sheet_parent_child_fact, source {document_url})",
+            )
+            if withheld_mother:
+                removed += withheld_mother
+                logger.debug(
+                    "[father-cell] child=%s decision=withhold reason=%s "
+                    "stale-mother=%s selected-father=%s",
+                    child.id, FATHER_REASON_SUPERSEDED, partner.id,
+                    selected_father.id,
+                )
+    if removed:
+        logger.info(
+            "[depth %d] Child %s: withheld %d edge(s) to the wrong same-named "
+            "father generation; the row's mother cell picks %s.",
+            depth, child.display_name(), removed, selected_father.display_name(),
+        )
+    return removed
 
 
 def _recorded_marriage_context(
@@ -803,6 +1573,15 @@ def process_search_hit(
     # candidate only ever becomes a NOTE anyway -- so it should be
     # the one that loses the tie, not whichever happened to be
     # processed first.
+    # M050/S04 T04: a register father cell states his child's mother on
+    # every row, and the rows disagree -- the wife's married/maiden
+    # surnames, a spelling variant, or the father's own mother. Precompute
+    # which non-wife mother cells a second row for the same child and
+    # father agrees on; that is the only corroboration that admits a
+    # non-spouse mother cell.
+    corroborated_mother_cells = _corroborated_mother_cells(
+        extraction.parent_child_facts, variant_table,
+    )
     for pcf in extraction.parent_child_facts:
         parent_given, parent_surname = split_full_name(pcf.parent_name)
         child_given, child_surname = split_full_name(pcf.child_name)
@@ -824,26 +1603,134 @@ def process_search_hit(
         # data only).
         parent_birth_year = pcf.parent_birth_year if pcf.parent_birth_year is not None else pcf.parent_context_birth_year
         parent_birth_place = pcf.parent_birth_place if pcf.parent_birth_place is not None else pcf.parent_context_birth_place
-        parent_person = graph.get_or_create_person(
-            parent_given, parent_surname, variant_table, depth + 1,
-            identity_suffix=graph.resolve_identity_suffix(
-                parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
-            ),
+        co_parent_birth_year = (
+            pcf.co_parent_birth_year if pcf.co_parent_birth_year is not None
+            else pcf.co_parent_context_birth_year
         )
-        # M042/S04 parent pair: the record's OWN other parent for this child
-        # (extraction attaches it to every fact). Resolved with its own
-        # stated data -- never by bare name -- so the pair is a real,
-        # data-backed signal rather than a spelling coincidence.
-        co_parent_person = _resolve_named_person(
-            graph,
-            pcf.co_parent_name,
-            pcf.co_parent_birth_year if pcf.co_parent_birth_year is not None else pcf.co_parent_context_birth_year,
-            pcf.co_parent_birth_place if pcf.co_parent_birth_place is not None else pcf.co_parent_context_birth_place,
-            variant_table,
-            depth,
+        co_parent_birth_place = (
+            pcf.co_parent_birth_place if pcf.co_parent_birth_place is not None
+            else pcf.co_parent_context_birth_place
         )
+        child_birth_year = pcf.child_birth_year if pcf.child_birth_year is not None else pcf.child_context_birth_year
+        child_birth_place = pcf.child_birth_place if pcf.child_birth_place is not None else pcf.child_context_birth_place
+
+        # M050/S04 T04 (couple-first): a register row names its father and
+        # mother in separate, independently-spelled cells. Resolve the
+        # father side FIRST when the fact's own parent cell is the mother,
+        # so the mother cell can be reconciled against the couple before a
+        # new identity is minted. Every other fact keeps the historical
+        # parent-first order untouched.
+        # M050/S04 T05 (generation): a register row states only a bare
+        # father given name, and one such name can cover a father and his
+        # same-named son. The father is therefore chosen through the mother
+        # cell (her recorded spouse is the father generation) before either
+        # side is resolved -- from BOTH register-fact directions, because the
+        # father-side and mother-side facts of one row must agree.
+        mother_cell_side: str | None = None
+        if pcf.parent_cell_origin == "register" and pcf.parent_sex == "F":
+            mother_cell_side = "parent"
+        elif pcf.parent_cell_origin == "register" and pcf.parent_sex == "M":
+            mother_cell_side = "co_parent"
+        mother_withhold_code: str | None = None
+        mother_withhold_reason: str | None = None
+        father_withhold_code: str | None = None
+        father_withhold_reason: str | None = None
+        father_generation_candidates: tuple[Person, ...] = ()
+        father_person: Person | None = None
+
+        if mother_cell_side is not None:
+            if mother_cell_side == "parent":
+                mother_name = pcf.parent_name
+                mother_birth_year, mother_birth_place = parent_birth_year, parent_birth_place
+                # The father is the co-parent cell of this fact (absent in a
+                # malformed row: then there is no father to resolve).
+                father_cell_name = pcf.co_parent_name or ""
+                father_cell_given, father_cell_surname = (
+                    split_full_name(father_cell_name)
+                    if father_cell_name.strip() else ("", "")
+                )
+            else:
+                mother_name = pcf.co_parent_name
+                mother_birth_year, mother_birth_place = co_parent_birth_year, co_parent_birth_place
+                father_cell_given, father_cell_surname = parent_given, parent_surname
+            (
+                father_person, father_withhold_code, father_withhold_reason,
+                father_generation_candidates,
+            ) = _register_father_cell_generation_resolution(
+                graph, father_cell_given, father_cell_surname, mother_name,
+                child_given, child_surname, child_birth_year, variant_table,
+            )
+            if father_person is None and father_withhold_code is None:
+                # Zero or one same-named identity: the ordinary resolution.
+                father_person = _resolve_named_person(
+                    graph,
+                    pcf.co_parent_name if mother_cell_side == "parent" else pcf.parent_name,
+                    co_parent_birth_year if mother_cell_side == "parent" else parent_birth_year,
+                    co_parent_birth_place if mother_cell_side == "parent" else parent_birth_place,
+                    variant_table, depth,
+                )
+            if mother_cell_side == "parent":
+                # The father is the co-parent cell of this fact; the mother
+                # is the fact's own parent side, resolved below through his
+                # couple.
+                parent_person: Person | None = None
+                co_parent_person: Person | None = father_person
+            else:
+                parent_person = father_person
+                co_parent_person = None
+        else:
+            parent_person = graph.get_or_create_person(
+                parent_given, parent_surname, variant_table, depth + 1,
+                identity_suffix=graph.resolve_identity_suffix(
+                    parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                ),
+            )
+            # M042/S04 parent pair: the record's OWN other parent for this
+            # child (extraction attaches it to every fact). Resolved with its
+            # own stated data -- never by bare name -- so the pair is a real,
+            # data-backed signal rather than a spelling coincidence.
+            co_parent_person = _resolve_named_person(
+                graph,
+                pcf.co_parent_name,
+                co_parent_birth_year,
+                co_parent_birth_place,
+                variant_table,
+                depth,
+            )
+
+        if mother_cell_side is not None:
+            if father_withhold_reason is not None:
+                # An ambiguous father generation leaves nothing to anchor the
+                # mother cell's couple against; the whole fact is withheld
+                # below, so do not mint (or reconcile) either side.
+                mother_person: Person | None = None
+                mother_code: str | None = None
+                mother_reason: str | None = None
+            else:
+                mother_person, mother_code, mother_reason = _register_mother_cell_resolution(
+                    graph, child_birth_year, mother_name, mother_birth_year, mother_birth_place,
+                    father_person, variant_table, depth,
+                    corroborated_mother_cells.get(
+                        _mother_corroboration_key(pcf, variant_table), set(),
+                    ),
+                )
+            if mother_cell_side == "parent":
+                # This fact IS the mother edge: a withheld cell blocks it.
+                parent_person = mother_person
+                mother_withhold_code = mother_code
+                mother_withhold_reason = mother_reason
+            else:
+                # The father-side fact builds no mother edge; a withheld
+                # mother cell is simply not offered as a co-parent pair
+                # (never minted as a fresh identity from a bare spelling).
+                co_parent_person = mother_person if mother_code is None else None
+
         fact_parent_pair_ids: tuple[str, ...] | None = None
-        if co_parent_person is not None and co_parent_person.id != parent_person.id:
+        if (
+            co_parent_person is not None
+            and parent_person is not None
+            and co_parent_person.id != parent_person.id
+        ):
             fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
         # child_identity_suffix (set when this child shares a name
         # with the husband/wife/a grandparent in this same sheet)
@@ -855,22 +1742,79 @@ def process_search_hit(
         # the same grandparent) born close enough together to fall
         # within that check's typo tolerance, but whose already-
         # recorded parents make clear they're not the same child.
-        child_birth_year = pcf.child_birth_year if pcf.child_birth_year is not None else pcf.child_context_birth_year
-        child_birth_place = pcf.child_birth_place if pcf.child_birth_place is not None else pcf.child_context_birth_place
         child_identity_suffix = (
             pcf.child_identity_suffix
             or graph.resolve_identity_suffix(
                 child_given, child_surname, variant_table, child_birth_year, child_birth_place,
             )
-            or graph.resolve_child_identity_suffix_for_parent_conflict(
-                child_given, child_surname, variant_table, parent_person.id,
-                child_birth_year, child_birth_place,
+            or (
+                graph.resolve_child_identity_suffix_for_parent_conflict(
+                    child_given, child_surname, variant_table, parent_person.id,
+                    child_birth_year, child_birth_place,
+                )
+                # A withheld parent cell is known NOT to be this child's
+                # parent, so it must never drive a parent-conflict split.
+                if parent_person is not None and mother_withhold_reason is None
+                and father_withhold_reason is None
+                else None
             )
         )
         child_person = graph.get_or_create_person(
             child_given, child_surname, variant_table, depth + 1,
             identity_suffix=child_identity_suffix,
         )
+        if father_withhold_reason is not None or mother_withhold_reason is not None:
+            # INV-03: the rejected edge keeps the child (and the existing
+            # node the cell resolved to, when there is one) with an
+            # explanatory note; the person is never dropped.
+            withhold_reason = (
+                father_withhold_reason if father_withhold_reason is not None
+                else mother_withhold_reason
+            )
+            withhold_code = (
+                father_withhold_code if father_withhold_reason is not None
+                else mother_withhold_code
+            )
+            withheld_label = (
+                parent_person.display_name() if parent_person is not None
+                else ("the stated father" if father_withhold_reason is not None else "the stated mother")
+            )
+            logger.info(
+                "[depth %d] Not linking %s as parent of %s: %s",
+                depth, withheld_label, child_person.display_name(), withhold_reason,
+            )
+            withheld_note = (
+                f"Not linked as parent-child to {child_person.display_name()}: "
+                f"{withhold_reason} "
+                f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
+            )
+            graph.merge_person_attrs(child_person.id, notes=[withheld_note])
+            if parent_person is not None:
+                graph.merge_person_attrs(
+                    parent_person.id,
+                    notes=[
+                        f"Not linked as parent-child to {child_person.display_name()}: "
+                        f"{withhold_reason} "
+                        f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
+                    ],
+                )
+            if father_withhold_reason is not None:
+                logger.debug(
+                    "[father-cell] candidates=%s child=%s decision=withhold reason=%s",
+                    [candidate.id for candidate in father_generation_candidates],
+                    child_person.id, withhold_code,
+                )
+            else:
+                logger.debug(
+                    "[mother-cell] father=%s child=%s decision=withhold reason=%s",
+                    father_person.id if father_person is not None else None,
+                    child_person.id, withhold_code,
+                )
+            continue
+        if parent_person is None:
+            # Unusable parent cell name: nothing to link (the ordinary path
+            # refuses it the same way).
+            continue
         if parent_person.id == child_person.id:
             # A person cannot be their own parent. Both sides of THIS
             # parent-child fact resolved to one node, and the record named
@@ -928,6 +1872,17 @@ def process_search_hit(
         # from an earlier dateless document impossible -- withhold it.
         _withhold_impossible_parent_child_edges(graph, parent_person, pcf.document_url, logger, depth)
         _withhold_impossible_parent_child_edges(graph, child_person, pcf.document_url, logger, depth)
+
+        # M050/S04 T05: one child cannot have two same-named fathers. When
+        # this row's mother cell positively identifies which generation the
+        # father is, an earlier edge to the other same-named identity is the
+        # fusion this slice removes -- withhold it (INV-03: the edge, never
+        # the person) instead of recording a second father.
+        if father_generation_candidates and father_person is not None:
+            _withhold_stale_father_generation_edges(
+                graph, child_person, father_person,
+                father_generation_candidates, pcf.document_url, logger, depth,
+            )
 
         # M042/S04 (D2): a parent-cell claim across an already-recorded
         # sibling pair is contradictory. Resolve it by the parent-pair data
@@ -1245,14 +2200,23 @@ def process_search_hit(
         # parent_child_facts, so a spouse link doesn't attach to
         # the wrong one of two different same-named people.
         # D074: a data-less candidate takes the record-context birth
-        # data extraction attached for its canonical name.
-        rel_birth_year = candidate.birth_year if candidate.birth_year is not None else candidate.context_birth_year
-        rel_birth_place = candidate.birth_place if candidate.birth_place is not None else candidate.context_birth_place
+        # data extraction attached for its canonical name. Own row data
+        # always wins -- see _candidate_identity_birth_data.
+        rel_birth_year, rel_birth_place = _candidate_identity_birth_data(candidate)
+        # M050/S03: an explicit endpoint identity carried by the candidate
+        # (e.g. a date-less register row's resolved parent pair) wins over
+        # resolving one from its birth data -- the row's own stable signal
+        # is what keeps it off whichever same-named node is the default.
+        # A missing (`None`) suffix is not a block: the ``or`` preserves the
+        # pre-M050 behaviour for every candidate that carries no explicit
+        # suffix, dated register rows included.
+        candidate_suffix = candidate.identity_suffix or graph.resolve_identity_suffix(
+            rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
+        )
+        routed_by_identity = candidate.identity_suffix is not None
         relative = graph.get_or_create_person(
             rel_given, rel_surname, variant_table, depth + 1,
-            identity_suffix=graph.resolve_identity_suffix(
-                rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
-            ),
+            identity_suffix=candidate_suffix,
         )
         # M042/S04 (D2): the mirror of the family-sheet sibling-clique fix
         # -- a stated sibling candidate whose bare name resolved onto the
@@ -1270,6 +2234,95 @@ def process_search_hit(
                     rel_given, rel_surname, variant_table, depth + 1,
                     identity_suffix=sibling_suffix,
                 )
+                routed_by_identity = True
+        # M050/S03 endpoint-identity guard: never build an edge to a node
+        # whose recorded vital data contradicts the candidate's own, and
+        # never attach an identity-less mention to a default node when the
+        # name already covers more than one real person.
+        #
+        # M050/S05 T01: a candidate withheld HERE was never admitted as a
+        # relationship candidate at all -- the record never told us which
+        # person it means. Such a refusal must not leave a warning-shaped
+        # ``Not linked as ...`` note on the Person: warnings are derived only
+        # from candidates that passed identity and were then rejected by a
+        # genuine chronological/structural check (that path is untouched
+        # below). The decision is recorded on the DEBUG candidate ledger
+        # instead, and both Person nodes stay (INV-03: the edge, never the
+        # person).
+        relative, endpoint_withhold, ledger_reason, endpoint_identity_source = (
+            _resolve_candidate_endpoint_identity(
+                graph, rel_given, rel_surname, variant_table, depth,
+                candidate, relative, routed_by_identity,
+            )
+        )
+        if endpoint_withhold is not None:
+            logger.info(
+                "[depth %d] Not linking %s as %s to %s: %s",
+                depth, relative.display_name(), candidate.relation_type,
+                edge_subject.display_name(), endpoint_withhold,
+            )
+            _log_candidate_ledger(
+                logger, edge_subject.id, relative.id, candidate,
+                LEDGER_WITHHOLD, ledger_reason, endpoint_identity_source,
+            )
+            continue
+        # M050/S04 T04 (couple-first): when the register subject is a
+        # FATHER cell, each register_spouse candidate is a row's mother cell.
+        # Reconcile it through his recorded couple exactly as the
+        # parent-child loop reconciles the same cell: a spelling variant of a
+        # recorded wife IS that wife, his recorded mother is never his wife,
+        # and an unreconciled spelling does not become a fresh wife while a
+        # recorded one exists. A mother-cell subject's candidates name the
+        # father instead, which the father-generation rule owns (T05).
+        if candidate.pattern_name == "register_spouse" and edge_subject.sex == "M":
+            spouse_partner, mother_code, mother_reason = _register_mother_cell_resolution(
+                graph, candidate.register_child_birth_year,
+                candidate.raw_name, None, None,
+                edge_subject, variant_table, depth, set(),
+            )
+            if mother_code is not None:
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
+                    mother_reason or "the register mother cell is not the recorded wife",
+                )
+                _log_candidate_ledger(
+                    logger, edge_subject.id, relative.id, candidate,
+                    LEDGER_WITHHOLD, mother_code, endpoint_identity_source,
+                )
+                continue
+            if spouse_partner is not None and spouse_partner.id != relative.id:
+                relative = spouse_partner
+        # M050/S04: a register parent-cell candidate that only reached this
+        # subject through the variant table is a spelling guess, not an
+        # identity. Admit it only when the graph already corroborates the
+        # couple/child; otherwise withhold the edge (INV-03 keeps both
+        # Person nodes).
+        #
+        # M050/S05 T01: like the endpoint-identity refusal above, this is a
+        # WITHHELD (never admitted) candidate, so the decision is recorded on
+        # the DEBUG candidate ledger only -- no warning-shaped
+        # ``Not linked as ...`` note on either endpoint. Only a candidate
+        # admitted by identity and then rejected by the chronological /
+        # structural gates below leaves a reviewable warning note.
+        variant_reason = _variant_parent_uncorroborated_reason(
+            graph, edge_subject, relative, candidate, variant_table,
+        )
+        if variant_reason is not None:
+            logger.info(
+                "[depth %d] Not linking %s as %s to %s: %s",
+                depth, relative.display_name(), candidate.relation_type,
+                edge_subject.display_name(), variant_reason,
+            )
+            _log_candidate_ledger(
+                logger, edge_subject.id, relative.id, candidate,
+                LEDGER_WITHHOLD, LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED,
+                endpoint_identity_source,
+            )
+            continue
+        _log_candidate_ledger(
+            logger, edge_subject.id, relative.id, candidate,
+            LEDGER_ADMIT, ledger_reason, endpoint_identity_source,
+        )
         if candidate.birth_year or candidate.birth_place:
             graph.merge_person_attrs(
                 relative.id,
@@ -2387,6 +3440,21 @@ def run_crawl(
     # finished each person). Pure post-processing: no request budget,
     # no cache, no queue mutation.
     splits = graph.split_fused_spouses()
+    # M050/S05 T03: post-crawl family consistency and event linking. The
+    # crawl resolves documents in isolation, so the last document can leave
+    # a family split across same-named identities in a state the per-document
+    # gates could not see (the Neu Arcis Peter family: the son's children on
+    # the grandfather, the father's death on the son, duplicate identities,
+    # a birth and death record on two child nodes). This pass runs after all
+    # facts are in and before export, using only the graph's existing
+    # comparisons; its DEBUG ledger lines are the single observability
+    # surface for every reassign/merge/withhold decision.
+    consistency_changes = graph.reconcile_family_consistency(variant_table, logger)
+    if consistency_changes:
+        logger.info(
+            "Family-consistency pass: %d correction(s) (see [family-consistency] ledger).",
+            len(consistency_changes),
+        )
     graph.flag_multiple_spouses()
     flagged = sum(1 for person in graph.people() if len(graph.spouses_of(person.id)) >= 2)
     logger.info(

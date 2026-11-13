@@ -18,6 +18,8 @@ The sheet used here is entirely synthetic: all names are drawn from
 data.
 """
 
+from pathlib import Path
+
 import pytest
 
 from odessa_tool.extraction import (
@@ -421,3 +423,162 @@ def test_unreconcilable_grandparent_no_parent_edge():
         "T02 fix needed: Ahornbeck Maria must not appear as parent when "
         f"surname is unreconcilable. parent_child_facts: {parent_names}"
     )
+
+
+# ===========================================================================
+# M050/S02: same-named children within one family sheet
+#
+# A couple can state two children with the same given name -- typically an
+# infant who died young and a later child named after them. Neither row
+# collides with a parent, so under the pre-S02 collision rule both got
+# identity_suffix=None and merged into one Person, discarding the later
+# child's birth data. The fixture is git-tracked and uses SYNTHETIC_POOL
+# names only (INV-05).
+# ===========================================================================
+
+_FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+SAME_NAME_CHILDREN_SHEET = (
+    _FIXTURES_DIR / "relationship_identity" / "same_name_children_sheet.txt"
+).read_text(encoding="utf-8")
+
+
+def _same_name_children_facts():
+    result = extract_relatives(
+        SAME_NAME_CHILDREN_SHEET, "August", "Quellenfeld", _URL,
+    )
+    return result, [
+        pf for pf in result.person_facts if pf.raw_name == "Otto Quellenfeld"
+    ]
+
+
+def test_same_name_children_get_distinct_identity_suffixes():
+    """Two same-named children of one couple must not merge. The first
+    row keeps the name's default identity; every later row carries a
+    canonical suffix from its own stated data (birth year, else death
+    year) so it lands on its own identity."""
+    _result, ottos = _same_name_children_facts()
+    assert len(ottos) == 2, (
+        "both same-named child rows must survive as separate facts, got "
+        f"{[(pf.raw_name, pf.identity_suffix) for pf in ottos]}"
+    )
+    by_suffix = {pf.identity_suffix: pf for pf in ottos}
+    assert set(by_suffix) == {None, "1888"}, (
+        "the first same-named child keeps the default identity and the later "
+        f"one is canonically suffixed by its own birth year, got {sorted(map(str, by_suffix))}"
+    )
+    infant = by_suffix[None]
+    assert (infant.birth_year, infant.birth_place) == ("3 Jan 1883", "Arzis")
+    assert (infant.death_year, infant.death_place) == ("5 Jun 1883", "Arzis")
+    adult = by_suffix["1888"]
+    assert (adult.birth_year, adult.birth_place) == ("12 May 1888", "Arzis")
+    assert adult.death_year is None
+
+
+def test_same_name_child_suffix_is_canonical():
+    """The sibling suffix is exactly the graph's canonical index key
+    (``_canonical_identity_suffix``), never the raw date shape, so a later
+    mention stating the same year under another shape reunites with it."""
+    from odessa_tool.graph import _canonical_identity_suffix
+
+    _result, ottos = _same_name_children_facts()
+    suffixed = [pf for pf in ottos if pf.identity_suffix is not None]
+    assert len(suffixed) == 1
+    assert suffixed[0].identity_suffix == "1888"
+    assert suffixed[0].identity_suffix == _canonical_identity_suffix(
+        suffixed[0].birth_year
+    )
+
+
+def test_same_name_children_parent_child_facts_use_each_childs_own_suffix():
+    """Every parent->child fact must carry the child's own suffix, or the
+    crawl would route both children onto one identity at the edge level."""
+    result, _ottos = _same_name_children_facts()
+    child_edges = [
+        pcf for pcf in result.parent_child_facts
+        if pcf.child_name == "Otto Quellenfeld"
+    ]
+    assert {pcf.child_identity_suffix for pcf in child_edges} == {None, "1888"}
+    # Both parents link each child, so the split cannot orphan either one.
+    assert {pcf.parent_name for pcf in child_edges} == {
+        "August Quellenfeld", "Marta Moosbeck",
+    }
+
+
+def test_child_named_after_father_keeps_its_birth_year_suffix():
+    """The pre-existing parent/child collision rule is unchanged: a child
+    named after the father still gets its own birth year as the suffix and
+    the father stays unsuffixed."""
+    father_and_son_sheet = (
+        "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+        "wife:      Mueller         Christina        1 Jan 1873 Arzis\n"
+        "children:                  Sterbweiderich        1 Jan 1902 Arzis\n"
+    )
+    result = extract_relatives(father_and_son_sheet, "Sterbweiderich", "Weber", _URL)
+    Sterbweiderichs = {
+        pf.birth_year: pf for pf in result.person_facts
+        if pf.raw_name == "Sterbweiderich Weber"
+    }
+    assert set(Sterbweiderichs) == {"1 Jan 1870", "1 Jan 1902"}
+    assert Sterbweiderichs["1 Jan 1870"].identity_suffix is None, (
+        "the father row is not a collision row and must stay unsuffixed"
+    )
+    assert Sterbweiderichs["1 Jan 1902"].identity_suffix == "1 Jan 1902", (
+        "a child named after the father keeps the existing birth-year suffix"
+    )
+
+
+# ---------------------------------------------------------------------------
+# M050/S02 negative surface: the sibling rule must not over-fire, and absent
+# data must not mint a heuristic split (INV-02).
+# ---------------------------------------------------------------------------
+
+def test_same_name_children_with_no_stated_data_still_merge():
+    """Two same-named children with neither birth nor death data cannot be
+    told apart -- the conservative pre-S02 merge stands (INV-02: never split
+    on a heuristic)."""
+    sheet = (
+        "husband:   Quellenfeld      Karl             1 Jan 1850 Arzis\n"
+        "wife:      Moosbeck         Anna             1 Jan 1855 Arzis\n"
+        "children:                  August\n"
+        "                           August\n"
+    )
+    result = extract_relatives(sheet, "Karl", "Quellenfeld", _URL)
+    augusts = [
+        pf for pf in result.person_facts if pf.raw_name == "August Quellenfeld"
+    ]
+    assert len(augusts) == 1, (
+        "indistinguishable same-named rows must merge, got "
+        f"{[(pf.birth_year, pf.identity_suffix) for pf in augusts]}"
+    )
+    assert augusts[0].identity_suffix is None
+
+
+def test_later_data_less_same_named_child_does_not_mint_a_split():
+    """A later same-named child stating no vital data gets no suffix, so it
+    merges onto the first child's default identity instead of inventing a
+    third identity with nothing behind it."""
+    sheet = (
+        "husband:   Quellenfeld      Karl             1 Jan 1850 Arzis\n"
+        "wife:      Moosbeck         Anna             1 Jan 1855 Arzis\n"
+        "children:                  August           1 Jan 1907 Arzis\n"
+        "                           August\n"
+    )
+    result = extract_relatives(sheet, "Karl", "Quellenfeld", _URL)
+    augusts = [
+        pf for pf in result.person_facts if pf.raw_name == "August Quellenfeld"
+    ]
+    assert len(augusts) == 1
+    assert augusts[0].birth_year == "1 Jan 1907"
+    assert augusts[0].identity_suffix is None
+
+
+def test_different_named_children_keep_unsuffixed_identities():
+    """The sibling rule keys on the same given name only -- ordinary
+    differently-named children stay on the default identity."""
+    result = extract_relatives(PLAIN_ATTRIBUTION_SHEET, "Johann", "Mueller", _URL)
+    children = [
+        pf for pf in result.person_facts if pf.raw_name == "Karl Mueller"
+    ]
+    assert len(children) == 1
+    assert children[0].identity_suffix is None

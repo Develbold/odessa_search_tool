@@ -193,6 +193,33 @@ class RelationCandidate:
     # not still married to the other parent (M046/S01). None for every
     # other pattern, including family-sheet spouse rows.
     register_child_birth_year: str | None = None
+    # Explicit endpoint identity for the named relative (M050/S03). Folded
+    # into get_or_create_person exactly like PersonFact.identity_suffix:
+    # the crawl prefers it over resolving identity from the candidate's
+    # birth data, so a date-less register row still lands on the identity
+    # its stable signal (the resolved parent pair) describes instead of
+    # fusing onto whichever same-named node is the default. Never
+    # displayed, exported, or merged into person attributes -- resolution
+    # only, like every other identity suffix. None for prose-pattern
+    # matches and for rows whose own birth data is the identity signal.
+    identity_suffix: str | None = None
+    # Provenance of ``identity_suffix``: "birth-data" | "parent-pair" |
+    # "birth-data-conflict". Diagnostic only (the ledger line and tests
+    # read it); it never selects an identity by itself.
+    identity_source: str | None = None
+    # How a register parent-cell candidate matched the subject's name
+    # (M050/S04). "exact" means the cell's resolved full name normalizes
+    # to the subject's full name byte-for-byte (``normalize_name``, no
+    # variant-table folding); "variant" means it only matched through the
+    # variant table, so the edge still needs corroboration before crawl
+    # admits it. None for every non-register-parent-cell candidate.
+    parent_match_mode: str | None = None
+    # The row's OTHER parent when ``parent_match_mode == "variant"`` -- the
+    # couple the variant-matched parent cell belongs to, so crawl can
+    # corroborate the edge against a couple the graph already records (or
+    # against the row's positively matched child). None for exact matches
+    # and for every other pattern.
+    co_parent_name: str | None = None
 
 
 @dataclass

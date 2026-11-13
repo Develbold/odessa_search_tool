@@ -30,10 +30,35 @@ def snapshot_extraction(
     golden entry keeps its exact bytes (the field carries no behaviour
     until a document states a war death) and the key appears only when a
     remark was actually recognized.
+
+    ``RelationCandidate.identity_suffix``/``identity_source`` (M050/S03)
+    are additive optional fields on the same contract: omitted while None,
+    so a sheet/prose candidate's golden bytes stay stable and the keys
+    appear only when a register row actually carries an explicit endpoint
+    identity.  ``parent_match_mode``/``co_parent_name`` (M050/S04) follow
+    it: only register parent-cell couples carry them, so every pre-S04
+    candidate's bytes are unchanged.
+
+    ``ParentChildFact.parent_sex``/``parent_cell_origin`` (M050/S04 T04)
+    are crawl ROUTING metadata -- which labelled column/row named the
+    parent and which document class it came from. They are never an
+    extraction fact and never reach an export, so they are always dropped
+    from the snapshot: they must not churn the byte-stable extraction
+    contract the two original fixture entries are pinned on.
     """
     result = extract_relatives(document_text, subject_given, subject_surname, document_url)
     payload = asdict(result)
     for fact in payload.get("person_facts", []):
         if fact.get("death_context") is None:
             fact.pop("death_context", None)
+    for fact in payload.get("parent_child_facts", []):
+        fact.pop("parent_sex", None)
+        fact.pop("parent_cell_origin", None)
+    for candidate in payload.get("relatives", []):
+        for field_name in (
+            "identity_suffix", "identity_source",
+            "parent_match_mode", "co_parent_name",
+        ):
+            if candidate.get(field_name) is None:
+                candidate.pop(field_name, None)
     return json.dumps(payload, sort_keys=True, ensure_ascii=False)
