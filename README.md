@@ -443,9 +443,12 @@ the export:
   same `DELETE /api/verdicts/<fact_id>` route the Facts tab uses, then the
   summary is re-fetched and the same drill-down reopened so the count and
   its rows move together. A **stale** record (the export no longer lists
-  its fact id) still counts in the ledger but is read-only, with a
-  `stale` badge: the delete route cannot clear an id that is not a fact
-  of the session.
+  its fact id) still counts in the ledger and carries a `stale` badge; it
+  gets a **clear stale** button, because the sidecar still holds the
+  record and retiring an orphaned label is the only way to remove it from
+  the ledger. The Facts tab offers the same `clear stale` action on stale
+  verdict rows. An id that is neither a current fact nor a recorded
+  verdict stays an honest 400.
 - **Open a stored document** to read the response text itself, with the
   fact's evidence snippet highlighted where it really appears -- matched
   verbatim first, then whitespace-normalized when only spacing differs.

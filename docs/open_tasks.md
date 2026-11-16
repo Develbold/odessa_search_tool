@@ -4490,9 +4490,12 @@ has a `clear` button that appends the same tombstone through
 `DELETE /api/verdicts/<fact_id>` the Facts tab uses, updates the local
 verdict cache (Discovery aggregates included), re-fetches the rollup and
 reopens the same `(kind, verdict)` list so the count and rows move together.
-The payload now marks each `judged` entry `stale`; a stale record (its
-`fact_id` is no longer a fact of the session) still counts in the ledger but
-is read-only with a `stale` badge, because the delete route rejects that id.
+The payload now marks each `judged` entry `stale`. Quick task 17 made those
+orphaned labels clearable: `DELETE /api/verdicts/<id>` accepts an id that is
+either a current fact or a live stored record, so the summary's stale rows
+(and the Facts tab's stale verdict rows) get a `clear stale` action while a
+truly unknown id still answers 400. Stale recall rows keep their existing
+read-only shape; recall deletion uses the separate `/api/recalls` route.
 Bulk clearing and relabeling from the summary remain out of scope.
 
 ### The kinship DOT subject-perspective shape (M049/S05)

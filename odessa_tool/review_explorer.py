@@ -130,7 +130,9 @@ Endpoints:
                                 appends via ``VerdictStore``; answers the
                                 stored record with status 200
 - ``DELETE /api/verdicts/<id>`` appends a cleared tombstone for the
-                                fact_id; answers ``{"fact_id": ...,
+                                verdict on a current fact or a recorded
+                                (stale) one; an id that is neither stays
+                                an honest 400; answers ``{"fact_id": ...,
                                 "verdict": null}``
 - ``GET /api/recalls``          live recall reports (S04: a person or vital
                                 fact the reviewer knows is missing, verdict
@@ -2194,13 +2196,26 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
     def _handle_delete_verdict(self, fact_id: str) -> None:
         if not self._check_write_guards():
             return
-        if not fact_id or fact_id not in self.session.valid_fact_ids:
+        # A stale verdict (the export no longer carries its fact_id) is
+        # clearable too: the sidecar still holds the record, and retiring an
+        # orphaned label is the only way to get it out of the review ledger.
+        # The id must be either a current fact or a live stored record --
+        # anything else stays an honest 400.
+        resolved = self.session.verdicts.resolved()
+        existing = resolved.get(fact_id, {})
+        if (
+            not fact_id
+            or (
+                fact_id not in self.session.valid_fact_ids
+                and fact_id not in resolved
+            )
+        ):
             self._send_json_error(
                 400,
-                f"unknown fact_id {_echo(fact_id)!r} -- not a fact in this review session",
+                f"unknown fact_id {_echo(fact_id)!r} -- not a fact in this review "
+                "session and not a recorded verdict",
             )
             return
-        existing = self.session.verdicts.resolved().get(fact_id, {})
         self.session.verdicts.clear(
             fact_id=fact_id,
             person_id=existing.get("person_id", ""),
@@ -4018,7 +4033,17 @@ function buildOpenRow(row) {
 
 function renderOpenActions(row, errSpan) {
   var box = el("div", "open-actions");
-  if (row.stale) { return box; }
+  if (row.stale) {
+    /* A stale verdict is still a stored record, so it can be retired; a
+       stale recall uses the separate /api/recalls route and keeps its
+       existing no-action shape here. */
+    if (row.store === "verdict" && row.fact_id) {
+      box.appendChild(actionButton("clear stale", function () {
+        clearOpenVerdict(row, errSpan);
+      }, "verdict-btn v-clear"));
+    }
+    return box;
+  }
   if (row.store === "verdict") {
     var commentInput = document.createElement("input");
     commentInput.type = "text";
@@ -4828,12 +4853,16 @@ function renderSummaryDrilldown(kind, verdict) {
       }
       box.appendChild(line);
     }
-    if (!fact.stale && fact.fact_id) {
+    if (fact.fact_id) {
       var errSpan = el("span", "verdict-err", "");
       var actions = el("div", "open-actions");
       /* A helper call, not an inline closure: the loop's ``var fact`` is
-         function-scoped, so an inline closure would clear the last row. */
-      actions.appendChild(summaryClearButton(fact, errSpan));
+         function-scoped, so an inline closure would clear the last row.
+         A stale record is clearable too (the sidecar still holds it), so
+         its action says so explicitly. */
+      actions.appendChild(summaryClearButton(
+        fact, errSpan, fact.stale ? "clear stale" : "clear"
+      ));
       box.appendChild(actions);
       box.appendChild(errSpan);
     }
@@ -4855,8 +4884,8 @@ function clearSummaryVerdict(fact, errSpan) {
   });
 }
 
-function summaryClearButton(fact, errSpan) {
-  return actionButton("clear", function () {
+function summaryClearButton(fact, errSpan, label) {
+  return actionButton(label || "clear", function () {
     clearSummaryVerdict(fact, errSpan);
   }, "verdict-btn v-clear");
 }

@@ -165,16 +165,22 @@ def test_shell_verdicts_cleared_with_encoded_uri():
 
 
 def test_shell_stale_rows_are_view_and_jump_only():
-    """Stale rows render no action buttons: the action renderer exits early
-    when row.stale is true."""
+    """Stale rows keep the view/jump shape, except a stale VERDICT row,
+    which Q17 makes clearable through the same DELETE route; a stale
+    recall row stays action-free (recall deletion is a separate route)."""
     tab = _tab_zone()
-    match = re.search(r"function renderOpenActions\(row, errSpan\)\s*\{.*?\}", tab, re.DOTALL)
-    assert match is not None, "renderOpenActions must exist"
-    zone = match.group(0)
+    assert "function renderOpenActions(row, errSpan)" in tab
+    zone = tab[tab.index("function renderOpenActions(row, errSpan)"):]
+    zone = zone[:zone.index("function openVerdictFactKind(row)")]
     assert "row.stale" in zone, "renderOpenActions must consult row.stale"
-    assert "return box" in zone, "the stale guard must return the empty action box"
+    assert "return box" in zone, "the stale guard must return the action box"
     guard_pos = min(zone.index("row.stale"), zone.index("return box"))
-    for label in ("correct", "incorrect", "still missing", "clear"):
+    # The one action inside the stale guard is limited to verdict rows.
+    assert 'if (row.store === "verdict" && row.fact_id)' in zone
+    assert 'actionButton("clear stale"' in zone
+    assert "clearOpenVerdict(row, errSpan);" in zone
+    # The live action vocabulary still lives after the stale guard.
+    for label in ("correct", "incorrect", "still missing"):
         if label in zone:
             assert zone.index(label) > guard_pos, (
                 f"{label!r} button must sit after the stale guard"

@@ -219,19 +219,22 @@ def test_stale_fact_id_cannot_be_cleared_by_the_route(tmp_path):
 # Shell source pins
 # ---------------------------------------------------------------------------
 
-def test_drilldown_offers_clear_only_for_live_rows():
+def test_drilldown_offers_clear_on_live_and_stale_rows():
+    """Q17: every row with a fact_id is clearable; a stale row says
+    "clear stale" so the ledger retirement is explicit."""
     shell = review_explorer._SHELL_HTML
     zone = shell[shell.index("function renderSummaryDrilldown(kind, verdict)"):]
     zone = zone[:zone.index("function clearSummaryVerdict(fact, errSpan)")]
     assert 'el("span", "badge badge-stale", "stale")' in zone
-    assert "if (!fact.stale && fact.fact_id)" in zone
-    assert "summaryClearButton(fact, errSpan)" in zone
+    assert "if (fact.fact_id)" in zone
+    assert 'fact.stale ? "clear stale" : "clear"' in zone
+    assert "summaryClearButton(" in zone
     assert 'actionButton("clear"' not in zone, (
         "an inline clear closure would capture the loop's last fact"
     )
-    helper = shell[shell.index("function summaryClearButton(fact, errSpan)"):]
+    helper = shell[shell.index("function summaryClearButton(fact, errSpan, label)"):]
     helper = helper[:helper.index("/* Discovery timeline graph")]
-    assert 'actionButton("clear"' in helper
+    assert 'actionButton(label || "clear"' in helper
     assert "clearSummaryVerdict(fact, errSpan);" in helper
 
 
