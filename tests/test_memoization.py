@@ -130,7 +130,18 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
     # subject's register_candidates call is also a hit: one parse per
     # document, one extra cached parse re-read for the identity index,
     # never a per-subject re-derivation of anything.
-    assert info.hits == len(state.visited) + 1, info
+    #
+    # M053/S03 T02 adds TWO more document-level hits, both memoized per
+    # document and neither per subject: the per-name stated-event map
+    # (``_stated_child_birth_data``) and the per-pair scoping places
+    # (``_pair_scope_places``) each re-read the same cached parse once.
+    # The crawl reads record context twice per subject (once in the
+    # extraction seam, once in the conflict/route gate), and the second
+    # read is a context-memo hit that re-reads the parse -- so the
+    # constant is the per-subject extraction hit above, one hit for the
+    # context body, one for the identity index, and one each for the two
+    # S03/T02 maps.
+    assert info.hits == len(state.visited) + 3, info
 
 
 # -- registers._identity_index (M011/S02 T04: the shared identity map) ----
@@ -263,8 +274,9 @@ def test_a_register_document_read_by_n_subjects_is_identity_scanned_once(monkeyp
     info = registers._identity_index.cache_info()
     # misses==1 (one cold build); hits is 2 (the two later subjects' direct
     # lookups) + 1 (``_relationship_index``'s own cold build reads the
-    # already-built index once more) = 3.
-    assert info.misses == 1 and info.hits == 3, info
+    # already-built index once more) + 1 (M053/S03 T02's ``_fusing_pairs``
+    # probe, which reads the index instead of re-normalizing rows) = 4.
+    assert info.misses == 1 and info.hits == 4, info
     rel_info = registers._relationship_index.cache_info()
     # S06: the absent name-row subject also reaches the spouse lookup, so
     # the shared relationship memo now serves BOTH later subjects.

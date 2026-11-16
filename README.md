@@ -1557,6 +1557,59 @@ The measured numbers for the ~46k corpus live in `docs/open_tasks.md`
 section 4; once a real warm-cache run is available, update that section
 with the actual export delta.
 
+### The non-Bessarabian coverage benchmark
+
+`scripts/non_bessarabian_coverage.py` is the standing benchmark for the
+non-Bessarabian extraction gap. It runs offline against an existing review
+export and its warm response cache, writes nothing and makes no network
+request:
+
+```bash
+python3 scripts/non_bessarabian_coverage.py          # defaults to odessa_results/<base>_review.json
+python3 scripts/non_bessarabian_coverage.py --json   # the same record, machine-readable
+```
+
+It prints, per category and per format, the stored documents, data rows,
+blood-relative person-document records, covered/uncovered records, register
+refusal reasons and any source URL the export cites but cannot replay,
+plus the covered/uncovered totals. `--index`, `--kinship-csv` and
+`--cache-dir` point it at another export or cache.
+
+**It is name-free (INV-05).** The body carries counts, category names,
+format names, refusal-class names and public document URLs only -- never a
+person name, never row text, and never an input path (an export filename
+can carry a person's name). The only place a path appears is the stderr
+diagnostic for an unreadable input, which has to name the file so you can
+find it. Two runs on one unchanged corpus print a byte-identical table:
+sorted categories, formats and URLs, no timestamp in the body.
+
+**Use `--json` and `--compare` to measure drift** (both stay name-free):
+
+```bash
+# save today's record as a baseline (keep it out of git: it is operator state)
+python3 scripts/non_bessarabian_coverage.py --json > odessa_results/nb_coverage.json
+
+# later: print the report, then the delta against that baseline
+python3 scripts/non_bessarabian_coverage.py --compare odessa_results/nb_coverage.json
+```
+
+The saved record carries a stable `schema_version`, so a baseline reader can
+key on it. The delta covers records/covered/uncovered, the per-category
+split (changed rows only), every register refusal code present in either
+record, and the missing source URLs as added/removed/unchanged. With
+`--json --compare` the same delta is attached under an additive
+`baseline_delta` key, leaving the record itself intact. The baseline path is
+never echoed in the body.
+
+Exit codes: `0` when a report was printed (a machine without the corpus
+also exits 0 with an explicit "no corpus" line instead of printing a
+number), `2` when an input exists but cannot be read -- one error line
+naming the file and no table.
+
+The dated baselines, the measured post-fix delta, the remaining gaps and the
+missing-source-URL decision are in `docs/open_tasks.md` sections 50, 51 and
+52.
+
 ## Package layout
 
 ```

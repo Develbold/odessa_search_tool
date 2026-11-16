@@ -39,7 +39,11 @@ import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:  # the runtime import is lazy, inside extract_relatives
+    from .non_bessarabian import NonBessarabianResult
 
 from .models import DeathContext, RelationCandidate, RelationType
 from .normalization import (
@@ -2274,6 +2278,110 @@ def _record_names_same_name_parent_child_edge(
     return False
 
 
+def _fold_non_bessarabian_facts(
+    result: ExtractionResult,
+    candidates: "NonBessarabianResult",
+) -> None:
+    """Append this document's non-Bessarabian facts that are not already held.
+
+    The projection (`non_bessarabian.non_bessarabian_candidates`) dedups
+    within its own records; this guard is about the document's *other*
+    seams.  A parser row may describe a person the family-sheet or register
+    path already emitted, and the same fact then must not enter the result
+    twice -- crawl.py would record the marriage/edge once (it keys those on
+    identity) but the duplicate fact's evidence row would still be noise.
+
+    Each key is the fact's own natural key, built from the same fields the
+    sheet/register folds carry: a person by name, identity suffix and its
+    stated vital data; a parent-child pair by its two names plus the child's
+    own birth data; and a marriage by the *unordered* spouse pair plus
+    year/place/document (crawl.py keys marriages on a frozenset pair, so
+    spouse order cannot produce two facts).  Only an identical repeat is
+    dropped: two different statements about the same person stay separate
+    facts for crawl.py's own conflict/merge handling instead of being
+    silently folded here (INV-02 -- no guessing, and no lossy merge).  The
+    existing lists are never rewritten, only appended to, so with no parser
+    registered -- the state of this slice -- the call is a no-op and the
+    output is byte-identical.
+    """
+    seen_people = {
+        (
+            normalize_name(fact.raw_name),
+            fact.identity_suffix,
+            fact.birth_year,
+            fact.birth_place,
+            fact.death_year,
+            fact.death_place,
+            fact.document_url,
+        )
+        for fact in result.person_facts
+    }
+    for fact in candidates.person_facts:
+        key = (
+            normalize_name(fact.raw_name),
+            fact.identity_suffix,
+            fact.birth_year,
+            fact.birth_place,
+            fact.death_year,
+            fact.death_place,
+            fact.document_url,
+        )
+        if key in seen_people:
+            continue
+        seen_people.add(key)
+        result.person_facts.append(fact)
+
+    seen_parent_child = {
+        (
+            normalize_name(fact.parent_name),
+            normalize_name(fact.child_name),
+            fact.child_identity_suffix,
+            fact.child_birth_year,
+            fact.child_birth_place,
+            fact.document_url,
+        )
+        for fact in result.parent_child_facts
+    }
+    for fact in candidates.parent_child_facts:
+        key = (
+            normalize_name(fact.parent_name),
+            normalize_name(fact.child_name),
+            fact.child_identity_suffix,
+            fact.child_birth_year,
+            fact.child_birth_place,
+            fact.document_url,
+        )
+        if key in seen_parent_child:
+            continue
+        seen_parent_child.add(key)
+        result.parent_child_facts.append(fact)
+
+    seen_marriages = {
+        (
+            frozenset(
+                (normalize_name(fact.spouse_a), normalize_name(fact.spouse_b))
+            ),
+            fact.marriage_year,
+            fact.marriage_place,
+            fact.document_url,
+        )
+        for fact in result.marriages
+    }
+    for fact in candidates.marriages:
+        key = (
+            frozenset(
+                (normalize_name(fact.spouse_a), normalize_name(fact.spouse_b))
+            ),
+            fact.marriage_year,
+            fact.marriage_place,
+            fact.document_url,
+        )
+        if key in seen_marriages:
+            continue
+        seen_marriages.add(key)
+        result.marriages.append(fact)
+
+
 def extract_relatives(
     document_text: str,
     subject_given: str,
@@ -2282,6 +2390,7 @@ def extract_relatives(
     *,
     subject_birth_year: str | None = None,
     subject_birth_place: str | None = None,
+    cache_dir: Path | str | None = None,
 ) -> ExtractionResult:
     """Find relative mentions and self-name-alias mentions near the
     subject's own name within ``document_text``.
@@ -2292,6 +2401,13 @@ def extract_relatives(
     register sibling derivation can scope itself to the subject's own
     rows. Both default to None, keeping every existing call site's
     behaviour unchanged.
+
+    ``cache_dir`` is the response-cache root, forwarded to the
+    non-Bessarabian seam so its parsed-document cache can memoise a parse
+    across the subjects who read the same document.  ``None`` -- every
+    direct caller, and a crawl with the cache disabled -- means no parsed
+    entry is read or written.  No parser is registered in this slice, so the
+    seam contributes no facts and the default output is unchanged.
     """
     result = ExtractionResult()
     if not document_text:
@@ -2548,5 +2664,27 @@ def extract_relatives(
             continue
         seen.add(dedup_key)
         result.relatives.append(candidate)
+
+    # M053/S02: non-Bessarabian formats. The registry content-sniffs the
+    # document and, once a parser for its format is registered, projects
+    # subject-relative facts through this seam. Called *after*
+    # register_candidates so the shape-specific parsers keep first claim on
+    # the documents they own (a register's columns are read by its own
+    # parser, never re-read as a generic table). With no parser registered --
+    # this slice -- the call returns an empty result and nothing below
+    # changes. Imported at call time: non_bessarabian imports this module
+    # lazily for the fact types and split_full_name, so a module-scope import
+    # would be circular. One DEBUG line per recognised document (format, row
+    # count, cache hit/miss, parser version, refusal reason, URL) is emitted
+    # by the seam itself; names are never logged.
+    from .non_bessarabian import non_bessarabian_candidates
+
+    non_bess_result = non_bessarabian_candidates(
+        document_text, subject_given, subject_surname, document_url,
+        subject_birth_year=subject_birth_year,
+        subject_birth_place=subject_birth_place,
+        cache_dir=cache_dir,
+    )
+    _fold_non_bessarabian_facts(result, non_bess_result)
 
     return result

@@ -5,8 +5,15 @@ code, document URLs, and column-position signatures only -- never a name,
 never a row's text. Real genealogy data stays in the operator's cache;
 this script measures, not extracts.
 
-It reuses the private helpers from odessa_tool.registers rather than
-reimplementing the logic, so the survey measures the real code path.
+Every verdict comes from the runtime's own helpers
+(``registers._refusal_reason`` for a refusal, ``registers._parse_rows`` for
+the non-name-father-cell class, ``registers._column_cuts`` for the column
+signature). The script must not re-derive role or straddle logic of its
+own: a duplicated copy silently drifts from the parser (the column-0 name
+fallback landed in ``_roles`` but not in this script, so documents the
+runtime parses were still reported as roles-incomplete), and a drifted
+histogram is worse than no histogram -- it names the wrong class as the
+next fix.
 
 Usage:
   python scripts/survey_register_refusals.py
@@ -21,13 +28,16 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-# Reason codes -- kept in sync with T04's logging codes.
+# Reason codes -- kept in sync with odessa_tool.registers' REFUSAL_* constants.
 NO_HEADER = "no-header"
 TOO_FEW_HEADER_TOKENS = "too-few-header-tokens"
 TOO_FEW_DATA_ROWS = "too-few-data-rows"
 LABEL_STRADDLES_CUT = "label-straddles-cut"
 COMBINED_FATHER_MOTHER = "combined-father-mother-column"
 ROLES_INCOMPLETE = "roles-incomplete"
+KIND_UNDECIDABLE = "kind-undecidable"
+KIND_DISAGREES = "kind-disagrees"
+MULTI_SECTION = "multi-section"
 NON_NAME_FATHER_CELL = "non-name-father-cell"
 PARSED_OK = "parsed-ok"
 
@@ -35,79 +45,64 @@ _DIGIT_RE = re.compile(r"\d")
 _ABBREV_RE = re.compile(r"^[A-Za-z]{1,4}\.$|^[A-Z]{2,5}$")
 
 
+def _column_signature(text: str) -> str:
+    """The cut positions ("0,22,28,40,54") when the document's columns were
+    established, else an empty string.
+
+    Diagnostic only: it lets a reader compare two documents of the same
+    layout without printing a single row.
+    """
+    from odessa_tool.registers import _column_cuts, _data_rows, _find_header
+
+    index, header = _find_header(text)
+    if header is None:
+        return ""
+    established = _column_cuts(header, _data_rows(text.splitlines()[index + 1:]))
+    if established is None:
+        return ""
+    cuts, _labels = established
+    return ",".join(str(c) for c in cuts)
+
+
 def _classify(text: str) -> tuple[str, str]:
     """Return (reason_code, column_signature) for a document's text.
 
-    column_signature is a string like "0,22,28,40,54" (the cut positions)
-    when the document reaches that stage; empty string otherwise.
+    A refusal is exactly what the runtime's refusal scan reports; a document
+    that parses is either ``parsed-ok`` or ``non-name-father-cell`` (rows
+    parsed, but most Father cells are digit-bearing or dotted abbreviations,
+    so no parent edge can be emitted for them). Nothing here re-implements
+    the parser's decision.
     """
-    # Import private helpers from the real code path.
     from odessa_tool.registers import (
-        _find_header,
-        _column_cuts,
         _data_rows,
+        _find_header,
         _header_tokens,
-        _roles,
         _MIN_DATA_ROWS,
-        _MAX_SNAP,
+        _MIN_HEADER_TOKENS,
         _parse_rows,
-        _boundaries,
+        _refusal_reason,
     )
 
     index, header = _find_header(text)
     if header is None:
         return NO_HEADER, ""
-
-    lines = text.splitlines()[index + 1:]
-    tokens = _header_tokens(header)
-    if len(tokens) < 4:
+    if len(_header_tokens(header)) < _MIN_HEADER_TOKENS:
         return TOO_FEW_HEADER_TOKENS, ""
 
-    rows = _data_rows(lines)
-    if len(rows) < _MIN_DATA_ROWS:
-        return TOO_FEW_DATA_ROWS, ""
+    signature = _column_signature(text)
+    # The refusal scan applies the kind, row-count, column and role checks in
+    # the parser's own order and names the class it stopped on -- including
+    # the kinds and the multi-section compilation.
+    reason = _refusal_reason(text)
+    if reason is not None:
+        return reason, signature
 
-    # Replicate _column_cuts internals to distinguish the straddle vs
-    # combined-label case (both make _column_cuts return None).
-    safe = _boundaries(rows)
-    cuts = sorted({
-        (nearest if abs(nearest - start) <= _MAX_SNAP else start)
-        for start, _ in tokens
-        for nearest in [min(safe, key=lambda b: (abs(b - start), b))]
-    })
-    for start, label in tokens:
-        following = min([c for c in cuts if c > start], default=len(header) + 1)
-        if start + len(label) > following:
-            return LABEL_STRADDLES_CUT, ",".join(str(c) for c in cuts)
-
-    # At this point _column_cuts would have returned (cuts, labels).
-    labels = []
-    for start, label in tokens:
-        labels.append(label)
-
-    # Check _roles
-    roles: dict = {}
-    when: list = []
-    for i, label in enumerate(labels):
-        low = label.lower()
-        if "father" in low and "mother" in low:
-            return COMBINED_FATHER_MOTHER, ",".join(str(c) for c in cuts)
-        if "last" in low or "name" in low:
-            roles.setdefault("name", i)
-        elif "father" in low:
-            roles.setdefault("father", i)
-        elif "mother" in low:
-            roles.setdefault("mother", i)
-        elif any(w in low for w in ("date", "year", "place", "village")):
-            when.append(i)
-    roles["when"] = when
-    if not ({"name", "father", "mother"} <= roles.keys()):
-        return ROLES_INCOMPLETE, ",".join(str(c) for c in cuts)
-
-    # The document parses. Check if father cells are non-name.
     parsed = _parse_rows(text)
     if not parsed:
-        return PARSED_OK, ",".join(str(c) for c in cuts)
+        # Rows are present (the refusal scan found none of its own reasons)
+        # but none of them survived name/parent-column extraction. Report
+        # parsed-ok: nothing was refused, there is simply nothing to emit.
+        return PARSED_OK, signature
 
     non_name_count = sum(
         1 for row in parsed
@@ -117,9 +112,9 @@ def _classify(text: str) -> tuple[str, str]:
         )
     )
     if non_name_count > len(parsed) // 2:
-        return NON_NAME_FATHER_CELL, ",".join(str(c) for c in cuts)
+        return NON_NAME_FATHER_CELL, signature
 
-    return PARSED_OK, ",".join(str(c) for c in cuts)
+    return PARSED_OK, signature
 
 
 def survey(cache_dir: Path) -> None:
@@ -153,6 +148,7 @@ def survey(cache_dir: Path) -> None:
     for code in [
         NO_HEADER, TOO_FEW_HEADER_TOKENS, TOO_FEW_DATA_ROWS,
         LABEL_STRADDLES_CUT, COMBINED_FATHER_MOTHER, ROLES_INCOMPLETE,
+        KIND_UNDECIDABLE, KIND_DISAGREES, MULTI_SECTION,
         NON_NAME_FATHER_CELL, PARSED_OK,
     ]:
         n = counts.get(code, 0)
@@ -162,7 +158,10 @@ def survey(cache_dir: Path) -> None:
     total = sum(counts.values())
     print(f"\nTotal documents with father/mother header token: {total}")
 
-    for code in [LABEL_STRADDLES_CUT, ROLES_INCOMPLETE, NON_NAME_FATHER_CELL]:
+    for code in [
+        LABEL_STRADDLES_CUT, ROLES_INCOMPLETE, NON_NAME_FATHER_CELL,
+        KIND_UNDECIDABLE, KIND_DISAGREES, MULTI_SECTION,
+    ]:
         urls = by_code.get(code, [])
         if urls:
             print(f"\n{code} documents:")

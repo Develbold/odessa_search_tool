@@ -38,7 +38,7 @@ from __future__ import annotations
 import logging
 import re
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 logger = logging.getLogger("odessa")
@@ -118,6 +118,11 @@ from .models import RelationCandidate
 # are different formats and are not parsed here.
 _HEADER_SCAN_LINES = 60
 _MIN_DATA_ROWS = 5
+# The fewest column labels a register header must carry before any column
+# geometry is trusted (name + at least three when/parent columns). The same
+# minimum gates _column_cuts, the parse early-exit and the refusal scan, so a
+# two-line header merge cannot smuggle a thin header into the parser.
+_MIN_HEADER_TOKENS = 4
 # How far a header token may be nudged to reach a real column boundary.
 # Wider than a couple of characters and the "nearest" boundary stops
 # being evidence of anything.
@@ -169,11 +174,89 @@ def _date_and_place(blob: str) -> tuple[str | None, str | None]:
 
 
 def _find_header(text: str) -> tuple[int, str] | tuple[None, None]:
-    for i, line in enumerate(text.splitlines()[:_HEADER_SCAN_LINES]):
+    """The line index and text of the Father+Mother column header.
+
+    Most registers name both parent columns on one line. Some exports wrap
+    the labels onto a second line instead (one line naming the Father
+    column, the next naming the Mother column); neither line alone satisfies
+    the single-line rule, and the whole document was refused as no-header.
+    ``_merge_header_lines`` accepts that adjacent pair when it is genuinely
+    one table's header, so a wrapped header parses while every other
+    no-header document keeps its refusal.
+    """
+    lines = text.splitlines()[:_HEADER_SCAN_LINES]
+    for i, line in enumerate(lines):
         low = line.lower()
         if "father" in low and "mother" in low:
             return i, line
+    for i in range(len(lines) - 1):
+        merged = _merge_header_lines(lines[i], lines[i + 1])
+        if merged is not None:
+            return i, merged
     return None, None
+
+
+def _merge_header_lines(first: str, second: str) -> str | None:
+    """Combine one table's header wrapped over two adjacent lines.
+
+    Each line must name exactly one of the two parent roles (one Father
+    line, one Mother line, in either order) and must not be a data row -- a
+    row that merely mentions a parent in its remarks is not a header. Every
+    label keeps the column it sits at, so the merged header is exactly the
+    union of the two lines' tokens laid side by side. Returns None, leaving
+    the document on its existing no-header path, when the pair is not such a
+    header, when two labels overlap, when the lines add up to fewer than
+    ``_MIN_HEADER_TOKENS`` labels (a thin merge would only move the refusal
+    from no-header to too-few-header-tokens), or when the pair carries too
+    few column gaps to be a fixed-width header line at all.
+
+    The data-row guard needs care: a register header's first label is itself
+    comma-shaped ("Last, First"), so ``_NAME_ROW_RE`` alone would reject the
+    very header this fallback exists to read. A line is a data row only when
+    its first token is comma-shaped AND is not itself a recognizable column
+    label. A register row's name cell (a real surname and given name) is not
+    a label this parser knows; a header's "Last, First" label is.
+    """
+    roles: list[bool] = []
+    gap_runs = 0
+    for line in (first, second):
+        low = line.lower()
+        has_father = "father" in low
+        has_mother = "mother" in low
+        if has_father == has_mother:
+            return None  # both roles on one line, or neither: nothing split
+        if _is_data_row_line(line):
+            return None  # a data row, not a header label line
+        roles.append(has_father)
+        gap_runs += len(re.findall(r" {2,}", line))
+    if roles[0] == roles[1]:
+        return None  # two Father lines (or two Mother lines) say nothing new
+    if gap_runs < 2:
+        return None  # prose, not a fixed-width header line
+
+    tokens = sorted(_header_tokens(first) + _header_tokens(second))
+    if len(tokens) < _MIN_HEADER_TOKENS:
+        return None
+    width = max(len(first), len(second))
+    occupied = [False] * width
+    for start, label in tokens:
+        end = start + len(label)
+        if end > width or any(occupied[start:end]):
+            return None
+        for column in range(start, end):
+            occupied[column] = True
+    chars = [" "] * width
+    for start, label in tokens:
+        chars[start:start + len(label)] = list(label)
+    return "".join(chars)
+
+
+def _is_data_row_line(line: str) -> bool:
+    """Does this line look like a register DATA row rather than a header?"""
+    if not _NAME_ROW_RE.match(line):
+        return False
+    first = _header_tokens(line)[:1]
+    return not (first and _label_is_recognized(first[0][1]))
 
 
 def _kinds_in_line(line: str) -> frozenset[str]:
@@ -291,7 +374,7 @@ def _column_cuts(header: str, lines: list[str]) -> tuple[list[int], list[str]] |
     refuses.
     """
     tokens = _header_tokens(header)
-    if len(tokens) < 4:
+    if len(tokens) < _MIN_HEADER_TOKENS:
         return None
     rows = _data_rows(lines)
     if len(rows) < _MIN_DATA_ROWS:
@@ -416,24 +499,69 @@ def _is_when_label(low: str, kind: str | None) -> bool:
     return any(w in low for w in ("date", "year", "place", "village"))
 
 
+_PAREN_QUALIFIER_RE = re.compile(r"\([^)]*\)")
+
+
+def _role_label(label: str) -> str:
+    """The label with its parenthesised qualifier removed, for role MATCHING
+    only (the caller keeps the original label for logging and signatures).
+
+    Fixed-width headers annotate a column with its event qualifier --
+    "Father (Groom)", "Mother (Bride)", "Child (Marriage)" -- so the role
+    word is not the whole label. Reading the raw label made the qualifier
+    part of the role decision; reading the stripped label leaves only the
+    role word.
+    """
+    return re.sub(r"\s+", " ", _PAREN_QUALIFIER_RE.sub(" ", label)).strip()
+
+
 def _roles(labels: list[str], kind: str | None = None) -> dict[str, object] | None:
     """Map column labels onto the roles this parser needs. A combined
-    "Father/Mother" column is a different layout and is refused."""
+    "Father/Mother" column is a different layout and is refused.
+
+    The order of the checks is load-bearing. A parent role is matched
+    BEFORE the generic name branch: a label such as "Father's Name" or
+    "Maiden Name of Mother" contains the word "name", so the generic branch
+    used to claim it, the Father/Mother role was never mapped, and the whole
+    document was refused as roles-incomplete. The role word in those labels
+    is the parent's, not the subject's -- the header says so.
+
+    An explicit subject label ("Child", the FATHER/MOTHER/CHILD index
+    layout) names the row's own person, so it maps to the name role when no
+    name/when word already claimed the column. The parenthesised qualifier
+    is stripped first (see ``_role_label``), never inferred from.
+
+    ``roles["mother_cols"]`` keeps EVERY mother column's (index, label) in
+    header order -- not just the first -- because a header can split the
+    mother into a maiden-surname column and a given-name column (the
+    two-column mother layout). Reading only the first left the cell a bare
+    surname, so ``mother_name`` refused it and the row emitted no mother
+    edge (and a subject appearing as a mother could not be found). The
+    composition itself is ``_compose_mother_cell`` below, driven by those
+    labels; the first column stays ``roles["mother"]`` so every existing
+    single-mother-column document is unchanged.
+    """
     roles: dict[str, object] = {}
     when: list[int] = []
+    mother_cols: list[tuple[int, str]] = []
     for i, label in enumerate(labels):
-        low = label.lower()
-        if "father" in low and "mother" in low:
+        raw_low = label.lower()
+        if "father" in raw_low and "mother" in raw_low:
             return None
-        if "last" in low or "name" in low:
-            roles.setdefault("name", i)
-        elif "father" in low:
+        low = _role_label(raw_low)
+        if "father" in low:
             roles.setdefault("father", i)
         elif "mother" in low:
             roles.setdefault("mother", i)
+            mother_cols.append((i, low))
+        elif "last" in low or "name" in low:
+            roles.setdefault("name", i)
         elif _is_when_label(low, kind):
             when.append(i)
+        elif "child" in low:
+            roles.setdefault("name", i)
     roles["when"] = when
+    roles["mother_cols"] = mother_cols
     # Fallback: if no name column found and column 0 wasn't assigned to another
     # role, treat it as the name column. Handles labels like "Entry", "Person",
     # "Persons" that name the register entry without using "last" or "name".
@@ -445,6 +573,61 @@ def _roles(labels: list[str], kind: str | None = None) -> dict[str, object] | No
     if {"name", "father", "mother"} <= roles.keys():
         return roles
     return None
+
+
+# A bare section marker inside one table: a dashed rule carrying the
+# section's own name ("--- marriage ---"). Registers that compile more than
+# one record family into one file mark the boundary this way instead of
+# repeating the column header.
+_SECTION_MARKER_RE = re.compile(
+    r"^\s*[-=]{2,}\s*([A-Za-z][A-Za-z0-9 ,/&.'()\u2013-]*?)\s*[-=]{2,}\s*$"
+)
+# The marriage family is not a record kind this parser reads (a marriage
+# register has its own parser), so a marriage marker always ends a REG-FM
+# row section, whatever the document's own kind is.
+_MARRIAGE_FAMILY_RE = re.compile(r"\bmarri\w*|\bwedding\b", re.IGNORECASE)
+
+
+def _event_class(kind: str) -> str:
+    """The row-semantics class a record kind belongs to. Baptism folds onto
+    the birth-event class exactly as it does at row routing."""
+    return "death" if kind == _KIND_DEATH else "birth"
+
+
+def _is_section_boundary(line: str, kind: str) -> bool:
+    """Does this line start a section whose rows are NOT this document's
+    record kind?
+
+    One header does not prove one row semantics: a table can compile a
+    birth section and then a marriage (or death) section under the same
+    columns, marking the boundary with a bare dashed rule. Parsing the
+    later rows under the leading kind would stamp one event's dates onto
+    another event's record -- the mislabeled-poison class the kind rules
+    exist to prevent. The rule is conservative: only a line that is
+    nothing but a dashed rule and a name, and whose name states a different
+    event class (or the marriage family), ends the section.
+    """
+    match = _SECTION_MARKER_RE.match(line)
+    if match is None:
+        return False
+    if _MARRIAGE_FAMILY_RE.search(match.group(1)):
+        return True
+    kinds = _kinds_in_line(match.group(1))
+    if not kinds:
+        return False
+    return any(_event_class(k) != _event_class(kind) for k in kinds)
+
+
+def _section_lines(lines: list[str], kind: str) -> list[str]:
+    """The lines belonging to the document's leading (own-kind) section.
+
+    Shared by ``_parse_rows`` and ``_refusal_reason`` so a parse and the
+    reason logged about the same document always see the same rows.
+    """
+    for i, line in enumerate(lines):
+        if _is_section_boundary(line, kind):
+            return lines[:i]
+    return lines
 
 
 def _father_cell_is_name(cell: str) -> bool:
@@ -474,6 +657,64 @@ def _father_cell_is_name(cell: str) -> bool:
 def _cut(row: str, cuts: list[int]) -> list[str]:
     return [row[c:(cuts[i + 1] if i + 1 < len(cuts) else len(row))].strip()
             for i, c in enumerate(cuts)]
+
+
+# The two-column mother layout splits one name across two header-declared
+# columns: a maiden-surname column and a given-name column. The labels are
+# what says which half is which -- never the column order, because the real
+# headers write them both ways round.
+_MOTHER_GIVEN_LABEL_RE = re.compile(r"\b(first|given|christian)\b")
+_MOTHER_SURNAME_LABEL_RE = re.compile(r"\b(maiden|surname|last)\b")
+
+
+def _compose_mother_cell(
+    fields: list[str], mother_cols: list[tuple[int, str]],
+) -> str | None:
+    """Rejoin a two-column mother into the canonical ``Surname, Given`` cell.
+
+    The header states two mother columns -- typically "Maiden Name of
+    Mother" (the surname) and "First Name Mother" (the given name). Read
+    one at a time the first cell is a bare surname, which ``mother_name``
+    correctly refuses (a surname alone names no person), so the row emitted
+    no mother edge at all. Both halves are STATED and the header states
+    their roles, so joining them is propagation, not inference.
+
+    Returns None -- leaving the first column's cell in place, today's
+    behaviour -- unless every condition below holds, because a wrong join is
+    worse than no edge (INV-02):
+
+    * there are at least two mother columns;
+    * the labels orient exactly one surname half and one given half (labels
+      naming neither, or two of a kind, cannot orient the pair);
+    * both cells are non-empty, in range, and hold no comma (a comma-form
+      cell already states a full name, so the first column's own reading is
+      the better answer);
+    * the surname half is a single token (a multi-token cell is not one
+      surname) and the given half is non-empty.
+    """
+    if len(mother_cols) < 2:
+        return None
+    surname_part: str | None = None
+    given_part: str | None = None
+    for i, label in mother_cols:
+        if i >= len(fields):
+            return None
+        cell = fields[i].strip()
+        if not cell or "," in cell:
+            return None
+        if _MOTHER_GIVEN_LABEL_RE.search(label) and "maiden" not in label:
+            if given_part is not None:
+                return None
+            given_part = cell
+        elif _MOTHER_SURNAME_LABEL_RE.search(label):
+            if surname_part is not None:
+                return None
+            surname_part = cell
+        else:
+            return None
+    if not surname_part or not given_part or len(surname_part.split()) != 1:
+        return None
+    return f"{surname_part}, {given_part}"
 
 
 @dataclass(frozen=True)
@@ -534,12 +775,30 @@ class _Row:
         emitted by the caller regardless. A two-word cell that merely fails
         the surname rule is name-shaped but ambiguous -- withheld, but NOT
         counted by the caller as a non-name cell.
+
+        A cell that itself states a full "Surname, Given" name (the
+        FATHER/MOTHER/CHILD index layout writes its parent columns that
+        way) is READ, not inferred: the surname boundary is written in the
+        cell. It is accepted only when that stated surname is the family
+        surname -- the same patrilineal gate the two-word rule applies --
+        because a stated surname that disagrees is the remarriage /
+        illegitimacy / column-misalignment shape, and INV-02 says withhold
+        rather than guess which person the column meant.
         """
         words = self.father.split()
         if not words or not _father_cell_is_name(self.father):
             return None
         if len(words) == 1:
             return f"{words[0]} {self.surname}"
+        comma_form = re.match(r"^([^,]+),\s*(.+)$", self.father.strip())
+        if comma_form:
+            stated_surname = comma_form.group(1).strip()
+            stated_given = re.sub(r"\s+", " ", comma_form.group(2).strip())
+            if not stated_surname or not stated_given or "," in stated_given:
+                return None
+            if normalize_name(stated_surname) == normalize_name(self.surname):
+                return f"{stated_given} {stated_surname}"
+            return None
         if len(words) == 2 and normalize_name(words[1]) == normalize_name(self.surname):
             return self.father
         return None
@@ -600,7 +859,7 @@ def _parse_rows(text: str) -> list[_Row]:
     # refuse empty anyway); the record-kind gate is genuinely new -- a
     # document cannot honestly be parsed into people until its event class
     # is established (T03).
-    if len(_header_tokens(header)) < 4:
+    if len(_header_tokens(header)) < _MIN_HEADER_TOKENS:
         return []
     kind, kind_reason = _derive_record_kind(text, index, header)
     if kind is None:
@@ -609,7 +868,19 @@ def _parse_rows(text: str) -> list[_Row]:
         # on the document text, so a re-visited refusal re-logs the same
         # verdict without re-deriving it.
         return []
-    lines = text.splitlines()[index + 1:]
+    # Only the leading (own-kind) section's rows belong to this document's
+    # record kind; a later section marked by its own bare rule is a
+    # different record family and is not read as one of these rows.
+    all_lines = text.splitlines()[index + 1:]
+    lines = _section_lines(all_lines, kind)
+    if len(lines) != len(all_lines):
+        # One line per document (this body is memoized on the text): a
+        # researcher reading a crawl log can tell why a document's later
+        # rows produced no facts instead of suspecting a silent parse bug.
+        logger.debug(
+            "register section boundary: leading %s section only (%d of %d lines): %s",
+            kind, len(lines), len(all_lines), text.splitlines()[0][:80],
+        )
     if len(_data_rows(lines)) < _MIN_DATA_ROWS:
         return []
     established = _column_cuts(header, lines)
@@ -627,6 +898,7 @@ def _parse_rows(text: str) -> list[_Row]:
     death_rows = kind == _KIND_DEATH
 
     rows: list[_Row] = []
+    mother_cols: list[tuple[int, str]] = roles.get("mother_cols") or []  # type: ignore[assignment]
     for raw in _data_rows(lines):
         fields = _cut(raw, cuts)
         if max(int(roles["father"]), int(roles["mother"])) >= len(fields):
@@ -636,11 +908,17 @@ def _parse_rows(text: str) -> list[_Row]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
+        mother = fields[int(roles["mother"])]
+        composed_mother = _compose_mother_cell(fields, mother_cols)
         rows.append(_Row(
             surname=name.group(1).strip(), given=name.group(2).strip(),
             birth_year=None if death_rows else date,
             birth_place=None if death_rows else place,
-            father=fields[int(roles["father"])], mother=fields[int(roles["mother"])],
+            father=fields[int(roles["father"])],
+            # Two header-declared mother columns hold one name between them;
+            # join them into the canonical cell the rest of the parser reads
+            # (see ``_compose_mother_cell``). A single column is unchanged.
+            mother=composed_mother if composed_mother is not None else mother,
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
@@ -651,6 +929,14 @@ def _parse_rows(text: str) -> list[_Row]:
     # class the parser routed each register document's dates into.
     if rows:
         logger.debug("register kind: %s (%d rows): %s", kind, len(rows), text.splitlines()[0][:80])
+        if header not in text:
+            # The header was not read off one line: the two-line fallback
+            # merged it. One line per document; the header text itself is
+            # not logged (only the title line already logged above).
+            logger.debug(
+                "register header merged from two lines (%d labels): %s",
+                len(_header_tokens(header)), text.splitlines()[0][:80],
+            )
     return rows
 
 
@@ -677,10 +963,21 @@ def _parse_rows(text: str) -> list[_Row]:
 def _find_marr_header(text: str) -> tuple[int, str] | tuple[None, None]:
     """The MARR header line: the first line in the header scan window
     naming both a Groom and a Bride column. Mirrors ``_find_header`` (which
-    keys on Father+Mother) so the two families are detected independently."""
+    keys on Father+Mother) so the two families are detected independently.
+
+    The two role words must be COLUMN labels, not qualifiers inside another
+    label's parentheses. A REG-FM register can annotate its parent columns
+    as "Father (Groom)" / "Mother (Bride)" (the FATHER/MOTHER/CHILD index
+    layout does); reading those qualifiers as role words made the marriage
+    parser claim the document and return no facts at all, so the register
+    parser never saw it. The label is read with its qualifier stripped, the
+    same way ``_roles`` reads it.
+    """
     for i, line in enumerate(text.splitlines()[:_HEADER_SCAN_LINES]):
-        low = line.lower()
-        if "groom" in low and "bride" in low:
+        labels = [_role_label(label).lower() for _start, label in _header_tokens(line)]
+        if any("groom" in label for label in labels) and any(
+            "bride" in label for label in labels
+        ):
             return i, line
     return None, None
 
@@ -693,7 +990,7 @@ def _marr_roles(labels: list[str]) -> dict[str, object] | None:
     roles: dict[str, object] = {}
     when: list[int] = []
     for i, label in enumerate(labels):
-        low = label.lower()
+        low = _role_label(label).lower()
         if "groom" in low:
             roles.setdefault("groom", i)
         elif "bride" in low:
@@ -1117,12 +1414,12 @@ def _refusal_reason(text: str) -> str | None:
     index, header = _find_header(text)
     if header is None:
         return REFUSAL_NO_HEADER
-    if len(_header_tokens(header)) < 4:
+    if len(_header_tokens(header)) < _MIN_HEADER_TOKENS:
         return REFUSAL_TOO_FEW_HEADER_TOKENS
     kind, kind_reason = _derive_record_kind(text, index, header)
     if kind_reason is not None:
         return kind_reason
-    lines = text.splitlines()[index + 1:]
+    lines = _section_lines(text.splitlines()[index + 1:], kind)
     if len(_data_rows(lines)) < _MIN_DATA_ROWS:
         return REFUSAL_TOO_FEW_DATA_ROWS
     established = _column_cuts(header, lines)
@@ -1154,17 +1451,42 @@ def _provably_different(a: _Row, b: _Row) -> bool:
     return fa != fb and ma != mb
 
 
-def _separable(a: _Row, b: _Row) -> bool:
+def _separable(
+    a: _Row, b: _Row,
+    stated: "dict[tuple[str, str], tuple[str | None, str | None]] | None" = None,
+) -> bool:
     """Would the graph's identity guards keep these two apart? They split
     on a birth-year gap, or on any difference in birth year or birth
     place. When neither differs, both rows land on one Person and
-    whichever is processed first silently decides the parentage."""
-    ya = _YEAR_RE.search(a.birth_year or "")
-    yb = _YEAR_RE.search(b.birth_year or "")
+    whichever is processed first silently decides the parentage.
+
+    M053/S03 T02: a birth-/baptism-kind row carries its own birth data; a
+    death-kind row carries NONE by design (its when-blob is death data), so
+    the two birth fields this compares are empty exactly where a death
+    register is the document that puts two same-named people in two places.
+    ``stated`` is the per-document map of the birth data this document
+    states for each name (``_stated_child_birth_data``); when a row's own
+    field is empty and the map states one, the map's value is compared --
+    the record's own evidence, never a guess. Absent (None), this is
+    exactly the pre-S03 comparison.
+    """
+    def _stated_for(row: _Row, field: str) -> str | None:
+        own = row.birth_year if field == "year" else row.birth_place
+        if own is not None or not stated:
+            return own
+        values = stated.get((normalize_name(row.given), normalize_name(row.surname)))
+        if values is None:
+            return None
+        return values[0] if field == "year" else values[1]
+
+    ya = _YEAR_RE.search(_stated_for(a, "year") or "")
+    yb = _YEAR_RE.search(_stated_for(b, "year") or "")
     if ya and yb and ya.group(1) != yb.group(1):
         return True
-    pa = normalize_place(a.birth_place) if a.birth_place else None
-    pb = normalize_place(b.birth_place) if b.birth_place else None
+    place_a = _stated_for(a, "place")
+    place_b = _stated_for(b, "place")
+    pa = normalize_place(place_a) if place_a else None
+    pb = normalize_place(place_b) if place_b else None
     return bool(pa and pb and pa != pb)
 
 
@@ -1287,18 +1609,78 @@ def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
     return (normalize_name(father), normalize_name(mother))
 
 
+def _pair_key_scope(
+    pair_key: tuple[str, str], stated: tuple[str | None, str | None] | None,
+) -> tuple[str, str | None, str | None]:
+    """A parent-pair identity key scoped by the child birth data the SAME
+    record states for that child (M053/S03 T02).
+
+    A parent pair alone names a COUPLE, not the people who descend from it:
+    a village register's "Sterbweiderich Steinmark + Christine Dornfeld" is one
+    pair shared by every one of their children, so the bare pair also
+    merged the siblings the register distinguishes by birth.
+
+    The scope place is the one ``_pair_scope_places`` derives for the
+    PAIR (a single event place its rows agree on, and only where the place
+    actually separates a name the pair records twice). ``stated`` carries
+    it as its place component -- ``(None, place)`` from
+    ``_stated_child_birth_data_for_row`` -- so every reader asks the same
+    rule and cannot disagree. ``stated`` is None (or its place is None)
+    when the pair must stay unscoped: the pair key is then used as written,
+    exactly as before (INV-02: no edit distance, no new comparison).
+    """
+    if stated is None:
+        return (pair_key[0], pair_key[1], None)
+    _year, place = stated
+    return (pair_key[0], pair_key[1], normalize_place(place) if place else None)
+
+
+def _parent_pair_key_scoped(
+    row: _Row, stated: tuple[str | None, str | None] | None,
+) -> tuple[str, str, str | None] | None:
+    """``_parent_pair_key`` widened to the S03/T02 scoped key shape, so a
+    row whose pair resolves always produces a sortable/comparable key of
+    one type. None keeps the refusal shape of the unscoped helper: no
+    parent pair, no participation."""
+    pair_key = _parent_pair_key(row)
+    if pair_key is None:
+        return None
+    return _pair_key_scope(pair_key, stated)
+
+
 def _parent_pair_suffix(row: _Row) -> str | None:
     """A stable identity suffix keyed by a register row's resolved
     parent pair (S02), so same-named rows that differ only in their
     Father/Mother columns split into distinct identities instead of
     fusing. None when the parent pair cannot resolve (withheld father
     cell, or a non-'Surname, Given' mother cell), so such a row never
-    splits by this signal and keeps its parentage withheld (INV-03)."""
+    splits by this signal and keeps its parentage withheld (INV-03).
+
+    The S03/T02 scoped form is what the emission paths actually hand out
+    (``register_candidates``: ``_pair_key_scope``) -- this unscoped suffix
+    remains the pair-only spelling used where no child birth data exists."""
     key = _parent_pair_key(row)
     if key is None:
         return None
     father, mother = key
     return f"register-parents {father} {mother}"
+
+
+def _pair_suffix(scoped: tuple[str, str, str | None]) -> str:
+    """The identity-suffix text for a S03/T02 scoped parent-pair key.
+
+    The unscoped shape is byte-identical to ``_parent_pair_suffix``
+    (``register-parents <father> <mother>``), so every document whose rows
+    state no child birth data -- every death register -- keeps exactly the
+    suffixes it had before the scoping existed.
+    """
+    father, mother, place = scoped
+    if place is None:
+        return f"register-parents {father} {mother}"
+    # The scoped spelling states the event place the record itself gives the
+    # child, so two children of one couple the record separates by place
+    # resolve to distinct identities (INV-02: split, never merge).
+    return f"register-parents {father} {mother} @ {place}"
 
 
 @lru_cache(maxsize=1)
@@ -1315,6 +1697,154 @@ def _identity(given: str, surname: str) -> PersonKey:
     the family sheets that named her call "Magdalena", and it is the
     register that carries her registered birth date."""
     return person_identity_key(given, surname, _variants())
+
+
+@lru_cache(maxsize=1024)
+def _fusing_pairs(document_text: str) -> frozenset[tuple[str, str]]:
+    """The parent pairs that record the SAME name on two rows (M053/S03 T02).
+
+    The bare pair key fuses exactly these: two same-named people of one
+    couple. Anywhere else the pair key is unambiguous, so the pair is left
+    unscoped -- the place scoping exists to break a fusion, not to rename
+    every register row.
+
+    Reads the shared, memoized identity index (no extra ``_identity`` pass
+    per document) and groups its keys by pair: a fused pair is one whose
+    index entry holds two or more entries under the same name. Built once
+    per document text (D-01/D-02/D-06).
+    """
+    fused: set[tuple[str, str]] = set()
+    seen: dict[tuple[tuple[str, str], str, str], int] = {}
+    for name_key, rows_of_name in _identity_index(document_text).items():
+        for row in rows_of_name:
+            pair_key = _parent_pair_key(row)
+            if pair_key is None:
+                continue
+            bucket = (pair_key, name_key.given, name_key.surname)
+            seen[bucket] = seen.get(bucket, 0) + 1
+            if seen[bucket] > 1:
+                fused.add(pair_key)
+    return frozenset(fused)
+
+
+@lru_cache(maxsize=1024)
+def _pair_scope_places(document_text: str) -> dict[tuple[str, str], str]:
+    """The ONE event place that scopes each parent pair in this document
+    (M053/S03 T02); a pair absent from the map is not place-scoped.
+
+    A parent pair names a couple, not the people who descend from it: all a
+    couple's children share the pair, so a bare pair key also collapses two
+    of the couple's same-named children recorded in two places. The
+    record's own event place is the separator that tells them apart -- but
+    only when it is a sound separator, and that is a property of the PAIR,
+    not of one row:
+
+    * every row of the pair states a place, and they normalize to exactly
+      one value -> that value scopes the pair for every reader (the index
+      and the emission both ask here, so the two cannot disagree);
+    * no row of the pair states a place -> unscoped, byte for byte (every
+      death register, every date-only row: nothing changes);
+    * the pair's rows disagree, or only some state a place -> the pair is
+      not place-scoped. The pair still forms (an unambiguous parent pair),
+      but ``_pair_scope_key`` returns None for it, and the sibling
+      derivation withholds rather than mixing the two places.
+
+    The values are the record's own stated events (``_stated_child_birth_
+    data``), never inferred; comparisons use ``normalize_place`` (INV-02: no
+    edit distance). Built once per document text (D-01/D-02/D-06).
+
+    WHO decides whether the place changes anything: the derivation. The
+    scope is derived here and then only USED where two same-named people of
+    one pair would otherwise fuse (or where a source row's own place is
+    missing). A document whose rows all share one place keeps its
+    historical keys, suffixes and identities -- the scoping is not a
+    gratuitous rename of every register row.
+    """
+    stated_birth = _stated_child_birth_data(document_text)
+    pair_places: dict[tuple[str, str], set[str | None]] = {}
+    for row in _parse_rows(document_text):
+        pair_key = _parent_pair_key(row)
+        if pair_key is None:
+            continue
+        event = stated_birth.get((normalize_name(row.given), normalize_name(row.surname)))
+        place = normalize_place(event[1]) if event is not None and event[1] else None
+        pair_places.setdefault(pair_key, set()).add(place)
+    scoping: dict[tuple[str, str], str] = {}
+    for pair_key, places in pair_places.items():
+        if len(places) == 1 and None not in places:
+            scoping[pair_key] = next(iter(places))
+    return scoping
+
+
+def _pair_scope_key(
+    row: _Row, scope_places: dict[tuple[str, str], str],
+) -> tuple[str, str, str | None] | None:
+    """The pair key ``row`` participates through, or None when its pair may
+    not be scoped (mixed or missing places: ``_pair_scope_places``).
+
+    One implementation shared by the per-document index and by the
+    emission, so a key selected by a source row is always a key the index
+    built.
+    """
+    pair_key = _parent_pair_key(row)
+    if pair_key is None:
+        return None
+    place = scope_places.get(pair_key)
+    if place is None:
+        return None
+    return (pair_key[0], pair_key[1], place)
+
+
+@lru_cache(maxsize=1024)
+def _stated_child_birth_data(
+    document_text: str,
+) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+    """The event data this register states for each named child (M053/S03
+    T02) -- the identity signal a parent-cell derivation needs so a stated
+    parent name routes to the child the ROW describes rather than to
+    whichever same-named node happens to be the default.
+
+    Keyed on ``(normalize_name(given), normalize_name(surname))``, NOT the
+    ``_identity_index`` key, because a reader here holds a parent cell's
+    resolved ``Given Surname`` name and nothing else.
+
+    The values are the row's OWN stated event data, routed exactly as the
+    record kind routes it: a birth-/baptism-kind row states birth data (its
+    when-blob), a death-kind row states death data. A death register is a
+    document that puts two same-named people in two places just as a birth
+    register is, and its rows are the only evidence the record has for
+    which one is which -- reading the death slots here is reading the record,
+    not inventing birth data (the death slots are never fed to a birth
+    field: ``_pair_key_scope`` and the candidate context only compare them
+    against the record's own values for the same name).
+
+    Two rows that state different values for one name contribute NOTHING
+    for that name: a child the record puts in two places is exactly the case
+    where a pair key must stay unscoped rather than pick one (INV-02).
+
+    Built once per document text (D-01/D-02/D-06), read-only by convention,
+    never exported.
+    """
+    stated: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+    ambiguous: set[tuple[str, str]] = set()
+    for row in _parse_rows(document_text):
+        own = (
+            (row.birth_year, row.birth_place)
+            if (row.birth_year is not None or row.birth_place is not None)
+            else (row.death_year, row.death_place)
+        )
+        if own[0] is None and own[1] is None:
+            continue
+        name_key = (normalize_name(row.given), normalize_name(row.surname))
+        if name_key in ambiguous:
+            continue
+        previous = stated.get(name_key)
+        if previous is not None and previous != own:
+            stated.pop(name_key, None)
+            ambiguous.add(name_key)
+            continue
+        stated[name_key] = own
+    return stated
 
 
 @lru_cache(maxsize=1024)
@@ -1387,9 +1917,13 @@ def _relationship_index(document_text: str):
 
     Returns ``(siblings, spouses_exact, spouses_variant)``:
 
-    * ``siblings`` maps a parent-pair key (the resolved father+mother
-      names) to the ``(identity_key, _Row)`` of every row sharing that
-      pair -- all of them full siblings.
+    * ``siblings`` maps a SCOPED parent-pair key -- the resolved
+      father+mother names plus the child birth place the same record
+      states for that child (``_pair_key_scope``) -- to the
+      ``(identity_key, _Row)`` of every row sharing it. Two rows of one
+      couple are full siblings only when the record does not itself put
+      them in different birth places; a couple's children the register
+      separates by birth place stay apart.
     * ``spouses_exact`` maps a parent's EXACT normalized full name
       (``normalize_name`` of the resolved name -- no variant-table
       folding) to a set of ``(other_parent_full_name, child _Row)``, one
@@ -1412,14 +1946,32 @@ def _relationship_index(document_text: str):
     """
     from .extraction import split_full_name  # circular at module scope
 
-    siblings: dict[tuple[str, str], list[tuple[PersonKey, _Row]]] = {}
+    # S03/T02: a parent pair names a COUPLE, not a set of people -- see
+    # ``_pair_key_scope``. Every pair key this index publishes is scoped by
+    # the child birth data the SAME record states for that child (from
+    # ``_stated_child_birth_data``: the register's own stated rows, never a
+    # guess), so a couple's children stay apart while the pair they share
+    # stays the same pair.
+    scope_places = _pair_scope_places(document_text)
+
+    # S03/T02: the pair's consensus place (``_pair_scope_places``) is the
+    # separator for two same-named people of one couple. Two spellings of a
+    # fusing pair are built so a source row can select either one: the
+    # scoped spelling is used only where the place actually separates the
+    # two, and every other reader keeps the historical unscoped key (and so
+    # the historical suffix and identity).
+    siblings: dict[tuple[str, str, str | None], list[tuple[PersonKey, _Row]]] = {}
     spouses_exact: dict[str, set[tuple[str, _Row]]] = {}
     spouses_variant: dict[PersonKey, set[tuple[str, _Row]]] = {}
     for key, key_rows in _identity_index(document_text).items():
         for row in key_rows:
             pair_key = _parent_pair_key(row)
-            if pair_key is not None:
-                siblings.setdefault(pair_key, []).append((key, row))
+            if pair_key is None:
+                continue
+            scoped = _pair_scope_key(row, scope_places)
+            if scoped is not None:
+                siblings.setdefault(scoped, []).append((key, row))
+            siblings.setdefault((pair_key[0], pair_key[1], None), []).append((key, row))
             father = row.father_name()
             mother = row.mother_name()
             if father and mother:
@@ -1597,6 +2149,7 @@ def register_candidates(
     _ctx_blocks, document_map = _record_context_birth_data(document_text)
 
     def _record_context(given: str, surname: str) -> tuple[str | None, str | None]:
+        """The birth data this record states for a name (D074)."""
         key = _context_key(given, surname)
         if key is None:
             return (None, None)
@@ -1630,6 +2183,14 @@ def register_candidates(
     # list first. Measured over the cached corpus this is 12.8% of pairs
     # that share a name -- so the row's own facts are still recorded, and
     # only the parentage is withheld.
+    #
+    # S03/T02: ``unseparable`` asks whether these rows are ONE person, so it
+    # must read the rows' own birth data only. A death register's rows carry
+    # none, and feeding the record's stated values in here would let two
+    # same-named rows of one person (two records of one event) be declared
+    # two people and split by parent columns, silently dropping parentage.
+    # The scoped signal belongs to the pair keys and the sibling-source
+    # test below, where the question is which FAMILY, not which person.
     unseparable = any(
         not _separable(distinct[i], distinct[j])
         for i in range(len(distinct)) for j in range(i + 1, len(distinct))
@@ -1645,6 +2206,18 @@ def register_candidates(
         unseparable
         and len({_parent_pair_key(r) for r in matching if _parent_pair_key(r) is not None}) >= 2
     )
+
+    # S03/T02: the sibling/spouse index scopes its pair keys by the event
+    # place the record states for the pair (see ``_pair_scope_places``).
+    # The split-by-parents suffix below stays the PLAIN pair -- it is this
+    # subject's own parentage signal, and it must keep the exact value it
+    # has always had (a death register's four same-named women, and every
+    # birth register's split rows, are pinned on it).
+    stated_birth = _stated_child_birth_data(document_text)
+
+    def _scoped_pair_suffix(row: _Row) -> str | None:
+        pair_key = _parent_pair_key(row)
+        return _pair_suffix(pair_key + (None,)) if pair_key is not None else None
 
     non_name_father_count = 0
     for row in matching:
@@ -1664,7 +2237,7 @@ def register_candidates(
         ctx_year, ctx_place = (None, None)
         if row.birth_year is None and row.birth_place is None:
             ctx_year, ctx_place = _record_context(row.given, row.surname)
-        suffix = _parent_pair_suffix(row) if split_by_parents else None
+        suffix = _scoped_pair_suffix(row) if split_by_parents else None
         result.person_facts.append(PersonFact(
             full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
             None, suffix, True,
@@ -1826,13 +2399,67 @@ def register_candidates(
     # and for a subject stating none (the direct-call default, the
     # parent-cell-only subject whose ``matching`` is empty, the
     # single-person register).
-    sibling_sources = [
-        row for row in matching
-        if _positive_sibling_subject_match(
-            row, subject_birth_year, subject_birth_place,
+    #
+    # S03/T02: a death register's rows carry their event data in the DEATH
+    # slots, so both birth fields are empty and the positive test above can
+    # only answer its absence-of-contradiction question. The record's own
+    # stated event data for the row (``_stated_child_birth_data``) is what
+    # the test compares instead, so a death-register sibling is judged by
+    # the record's evidence rather than by an empty field.
+    def _row_match_birth(row: _Row) -> tuple[str | None, str | None]:
+        """The (year, place) the sibling-source test should judge ``row`` by."""
+        if row.birth_year is not None or row.birth_place is not None:
+            return (row.birth_year, row.birth_place)
+        return stated_birth.get(
+            (normalize_name(row.given), normalize_name(row.surname)),
+        ) or (None, None)
+
+    def _source_row(row: _Row) -> _Row:
+        """``row`` with its record-stated event data filled in, when the row
+        states none -- so ``_positive_sibling_subject_match`` can compare it
+        without a new parameter or a second implementation."""
+        year, place = _row_match_birth(row)
+        if (year, place) == (row.birth_year, row.birth_place):
+            return row
+        return replace(row, birth_year=year, birth_place=place)
+
+    scope_place = _pair_scope_places(document_text)
+    fusing_pairs = _fusing_pairs(document_text)
+
+    def _scoped_key(row: _Row, *, use_scope: bool = False) -> tuple[str, str, str | None] | None:
+        """The index key this row participates through, or None.
+
+        Unscoped by default -- the historical key every decision already
+        makes -- and the scoped spelling only when the caller asks for it
+        AND the row's pair has a consensus place.
+        """
+        pair_key = _parent_pair_key(row)
+        if pair_key is None:
+            return None
+        if use_scope:
+            scoped = _pair_scope_key(row, scope_place)
+            if scoped is not None:
+                return scoped
+        return (pair_key[0], pair_key[1], None)
+
+    # The sibling-source gate asks whether EVERY same-name row is separated
+    # from the subject. In a death register neither side's birth fields are
+    # stated in the row, so the question is asked with the event data the
+    # record itself states for the subject, falling back to the threaded
+    # subject data only when the record states none.
+    subject_stated_birth = stated_birth.get(
+        (normalize_name(subject_given), normalize_name(subject_surname)),
+    )
+
+    def _source_matches(row: _Row) -> bool:
+        source = _source_row(row)
+        return _positive_sibling_subject_match(
+            source, subject_birth_year, subject_birth_place,
         )
-    ]
-    if matching and subject_birth_known and not sibling_sources:
+
+    sibling_sources = [row for row in matching if _source_matches(row)]
+
+    if matching and subject_stated_birth is not None and not sibling_sources:
         # Every same-name row is separated from the subject by its own birth
         # data, so no row is the subject's own and no parent pair can be
         # attributed to it: derive no sibling edges and name the reason
@@ -1841,17 +2468,56 @@ def register_candidates(
             "register withheld sibling derivation for %d same-name row(s) (%s): %s",
             len(matching), REFUSAL_NO_SIBLING_SOURCE, document_url,
         )
-    sibling_keys = {k for r in sibling_sources if (k := _parent_pair_key(r))}
+
+    # Siblings: the subject's own rows name its pair; every other row of
+    # that pair is a full sibling. When the subject's own rows fall in more
+    # than one place of one pair (a couple's same-named children), there is
+    # no single pair to attribute -- withheld, like the multi-pair case.
     # M042/S03 (A1): a name that still covers rows from more than one parent
     # pair cannot be attributed to any one of those pairs. Unioning their
     # siblings -- the pre-S03 shape -- linked the subject to every family's
     # co-children (the cross-family sibling edge). A single pair is
     # unambiguous and keeps today's derivation; two or more are withheld
     # rather than guessed (INV-02: a withheld edge, never a wrong one),
-    # following the M037 spouse refuse-and-log precedent below. Withheld
-    # pairs cover both the no-birth-data residual and the case where the
-    # threaded birth data positively disagrees with all but several rows.
-    if len(sibling_keys) > 1:
+    # following the M037 spouse refuse-and-log precedent below.
+    #
+    # S03/T02: the pair identity a source row contributes is the UNSCOPED
+    # pair -- what the derivation has always keyed on -- unless its pair
+    # records two same-named people (``_fusing_pairs``), where the record's
+    # own place tells them apart and the scoped key is the only honest
+    # answer. Two scoped keys of ONE pair at this point mean the source rows
+    # themselves straddle the two places (a couple's same-named children):
+    # the pair can be told apart but the SUBJECT cannot, so the derivation
+    # is withheld rather than unioning both places' co-children.
+    def _source_scope(row: _Row) -> tuple[str, str, str | None] | None:
+        pair_key = _parent_pair_key(row)
+        if pair_key is None:
+            return None
+        if pair_key in fusing_pairs:
+            return _scoped_key(row, use_scope=True)
+        return (pair_key[0], pair_key[1], None)
+
+    source_pair_keys = {k for r in sibling_sources if (k := _source_scope(r))}
+    if len(source_pair_keys) > 1 and len({k[:2] for k in source_pair_keys}) == 1:
+        withheld = {
+            normalize_name(f"{row.given} {row.surname}")
+            for k, rows_of_key in siblings.items()
+            if k[:2] in {key[:2] for key in source_pair_keys}
+            for _key, row in rows_of_key
+            if (normalize_name(row.given), normalize_name(row.surname))
+            != (normalize_name(subject_given), normalize_name(subject_surname))
+        }
+        if withheld:
+            logger.debug(
+                "register withheld %d sibling candidate(s) (%s): %s",
+                len(withheld), REFUSAL_AMBIGUOUS_SAME_NAME_SIBLING, document_url,
+            )
+        source_pair_keys = set()
+
+    sibling_keys = source_pair_keys
+    # M042/S03 (A1) -- the multi-PAIR withhold (see above): more than one
+    # parent pair means no pair can be attributed to the subject.
+    if len({k[:2] for k in sibling_keys}) > 1:
         withheld = {
             normalize_name(f"{row.given} {row.surname}")
             for pair_key in sibling_keys
@@ -1870,12 +2536,33 @@ def register_candidates(
         # siblings (distinct birth years) are not collapsed before identity
         # resolution can split them by birth data (INV-02).
         seen_siblings: set[tuple[str, str | None, str | None]] = set()
-        for pair_key in sorted(sibling_keys):
-            for key, row in siblings.get(pair_key, ()):
-                if key == want:
-                    continue  # the subject's own row -- never a self-sibling edge
+        pair_keys = sorted({k[:2] for k in sibling_keys})
+        # (The identity of every row here is already the index's own key --
+        # no second ``_identity`` pass per document, let alone per subject.)
+        candidate_rows = [
+            (row_key, row)
+            for index_key, rows_of_key in siblings.items()
+            if index_key[:2] in pair_keys
+            for row_key, row in rows_of_key
+        ]
+        for index_key, row in candidate_rows:
+            if index_key == want:
+                continue  # the subject's own row -- never a self-sibling edge
+            if True:
                 sibling_name = f"{row.given} {row.surname}"
-                dedup_key = (normalize_name(sibling_name), row.birth_year, row.birth_place)
+                # S03/T02: a birth-kind row's birth fields are part of the
+                # identity, so they stay in the dedup key. A death-kind row
+                # states none, and the event data the RECORD states for it
+                # is what tells two same-named siblings apart -- a bare
+                # None/None would collapse them.
+                stated_for_row = stated_birth.get(
+                    (normalize_name(row.given), normalize_name(row.surname)),
+                )
+                dedup_key = (
+                    normalize_name(sibling_name),
+                    row.birth_year or (stated_for_row[0] if stated_for_row else None),
+                    row.birth_place or (stated_for_row[1] if stated_for_row else None),
+                )
                 if dedup_key in seen_siblings:
                     continue
                 seen_siblings.add(dedup_key)
@@ -1885,9 +2572,25 @@ def register_candidates(
                 # explicitly instead of letting the row fall onto the
                 # same-named default node. A dated row leaves both fields
                 # None so the existing birth-data path runs unchanged.
-                sibling_identity_suffix = (
-                    _parent_pair_suffix(row) if row.birth_year is None else None
-                )
+                #
+                # M053/S03 T02: the place-scoped suffix is for the rows the
+                # scoping exists for -- the date-less ones, where the bare
+                # pair was the only signal and fused same-named siblings in
+                # different places. A row that states its own event data
+                # keeps the unscoped spelling it always had: its birth data
+                # already separates it, and changing its suffix would move a
+                # node for no decision.
+                row_pair_key = _parent_pair_key(row)
+                sibling_identity_suffix = None
+                if row.birth_year is None and row_pair_key is not None:
+                    if row_pair_key in fusing_pairs:
+                        scoped_sibling = _scoped_key(row, use_scope=True)
+                        if scoped_sibling is not None:
+                            sibling_identity_suffix = _pair_suffix(scoped_sibling)
+                    if sibling_identity_suffix is None:
+                        sibling_identity_suffix = _pair_suffix(
+                            (row_pair_key[0], row_pair_key[1], None)
+                        )
                 result.candidates.append(RelationCandidate(
                     raw_name=sibling_name,
                     relation_type="sibling",
@@ -2010,8 +2713,18 @@ def register_candidates(
         # The dedup key carries the child row's own birth data (the
         # register_sibling precedent), so byte-identical child rows do not
         # double-emit while two same-named children with distinct birth
-        # years both survive for identity resolution (INV-02).
-        dedup_key = (normalize_name(child_name), child_row.birth_year, child_row.birth_place)
+        # years both survive for identity resolution (INV-02). A death-kind
+        # child row states none, so the data the RECORD states for it (the
+        # S03/T02 ``stated_birth`` feed) is what tells two same-named
+        # children apart there.
+        child_row_stated = stated_birth.get(
+            (normalize_name(child_row.given), normalize_name(child_row.surname)),
+        )
+        dedup_key = (
+            normalize_name(child_name),
+            child_row.birth_year or (child_row_stated[0] if child_row_stated else None),
+            child_row.birth_place or (child_row_stated[1] if child_row_stated else None),
+        )
         if dedup_key in seen_children:
             continue
         seen_children.add(dedup_key)
@@ -2020,6 +2733,10 @@ def register_candidates(
         # child row carries the parent pair as its explicit endpoint
         # identity so it cannot attach to a same-named family-sheet child;
         # a dated row leaves both fields None for the birth-data path.
+        # M053/S03 T02 keeps the child suffix unscoped: the child edge's
+        # identity signal is the CHILD's own stated data (a birth-kind row
+        # states it; the candidate carries it), and the child derivation is
+        # deliberately not scoped by the sibling ambiguity guard.
         child_identity_suffix = (
             _parent_pair_suffix(child_row) if child_row.birth_year is None else None
         )

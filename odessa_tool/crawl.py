@@ -1238,6 +1238,17 @@ def process_search_hit(
     caller may pass ``config=None`` (the caller owns depth bookkeeping;
     judgments do not consult generations). ``visited_identities`` is
     likewise only read inside those gates."""
+    # The parsed-document cache lives under the response-cache root and is
+    # disabled exactly when the response cache is (--no-cache, or an inert
+    # cache_dir). A queue-less caller is the offline replay: it passes
+    # config=None -- or, in tests, an exploding stand-in -- and must never
+    # have config read on this path, so the cache gate includes the queue.
+    parsed_cache_dir = (
+        config.cache_dir
+        if queue is not None and config is not None and config.use_cache
+        else None
+    )
+
     graph.merge_person_attrs(person.id, sources=[document_url])
 
     subject_key = person_identity_key(given, surname, variant_table)
@@ -1247,6 +1258,7 @@ def process_search_hit(
         text, given, surname, document_url,
         subject_birth_year=person.birth_year,
         subject_birth_place=person.birth_place,
+        cache_dir=parsed_cache_dir,
     )
 
     # The relatives loop below is the only consumer of the subject-relative
@@ -1538,6 +1550,7 @@ def process_search_hit(
                     text, given, surname, document_url,
                     subject_birth_year=subject_birth_year,
                     subject_birth_place=subject_birth_place,
+                    cache_dir=parsed_cache_dir,
                 ).relatives
             else:
                 # Defensive fallback: a conflict was detected but no split

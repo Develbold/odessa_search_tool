@@ -4942,3 +4942,542 @@ the synthetic scopes in `tests/test_gedcom_integrity.py`,
 and `tests/test_gedcom_blood_files.py`, plus the README section this
 record points at. Update the tables above when a live re-validation runs;
 do not replace the planning census with a partial sample.
+
+## 50. Non-Bessarabian coverage baseline: 551 blood-relative person-document records, 34 covered, 517 uncovered (M053/S01, 2026-11-13)
+
+This is the S01 record for the non-Bessarabian extraction gap: the
+definition the rest of M053 is measured against, the command that
+reproduces it, the planning measurement of the reviewed corpus, and the
+decision on the one source URL the export cites but cannot replay. Like
+the other records here it is name-free (INV-05): counts, category names,
+format names and public URLs only -- never a person name, row text, export
+filename or local path.
+
+**The command.** `scripts/non_bessarabian_coverage.py` is a read-only,
+offline audit. It loads the review export through
+`review_harness.load_review_export`, reads the strict blood relatives out
+of the sibling `<base>_kinship.csv` (`degree` non-empty,
+`kinship_type != self`), content-sniffs every stored non-Bessarabian
+document, matches each blood relative against the **full stored text**
+(`survey_non_bessarabian.matches_known_person`, never the 1,500-char
+`SearchHit.snippet`), and counts a `(person, document)` pair as covered
+when the person has a fact whose `document_url` is that URL or a
+relationship whose `evidence.document_url` is that URL. A document the
+cache maps only under the Bessarabian Collection is excluded; a document
+found by several searches is counted once, under the first sorted
+non-Bessarabian category. The audit writes nothing -- no graph, no cache
+entry, no export file, no network request.
+
+```bash
+python3 scripts/non_bessarabian_coverage.py          # odessa_results/<base>_review.json + .odessa_cache
+python3 scripts/non_bessarabian_coverage.py --json   # the same name-free record, machine-readable
+```
+
+`--index`, `--kinship-csv` and `--cache-dir` point it at another export
+(`--cache-dir` falls back to `$ODESSA_CACHE_DIR`, then `.odessa_cache`).
+A host with no corpus exits 0 with an explicit `no corpus, nothing
+measured` line; a present but unreadable index, kinship CSV or cache
+exits 2 with one error line and no table. It never prints a
+plausible-looking number it did not measure.
+
+**The baseline (planning measurement, 2026-11-13).**
+
+| measure | count |
+| --- | --- |
+| blood-relative person-document records | 551 |
+| full-text name matches | 550 |
+| source-declared records with no stored document text | 1 |
+| covered | 34 |
+| uncovered | 517 |
+| uncovered whose document is stored | 516 |
+| uncovered without stored text (the missing source URL) | 1 |
+
+Per category -- the four categories the planning record pins, plus the
+residual:
+
+| category | records | covered | uncovered |
+| --- | --- | --- | --- |
+| St. Petersburg Archives | 323 | 34 | 289 |
+| War Records | 139 | 0 | 139 |
+| Gedlist Files | 26 | 0 | 26 |
+| Ship and Immigration Records | 26 | 0 | 26 |
+| other non-Bessarabian categories | 37 | 0 | 37 |
+| **total** | **551** | **34** | **517** |
+
+The last row is arithmetic, not a separate measurement (551 - 514 pinned
+records; every covered record already sits in the St. Petersburg row).
+Every covered record is therefore St. Petersburg; the other four rows are
+100% uncovered, which is the gap S03 targets.
+
+**Provenance and the owed re-measurement.** These counts are the M053
+planning measurement of the operator's warm reviewed corpus -- the figures
+the slice and roadmap were specified against. They are **not** a live
+re-measurement made in this isolated worktree: its untracked
+`odessa_results/` holds only kinship CSV/DOT artifacts and it has no
+review export, documents store or response cache, so the identical
+command here prints `review export not found; no corpus, nothing
+measured` and exits 0 (evidence `gsd_exec` fc081f4b). Re-measure from a
+checkout that holds the reviewed export and its warm cache:
+
+```bash
+python3 scripts/non_bessarabian_coverage.py
+```
+
+The command is deterministic for one corpus (repeated runs print the same
+table), but the numbers move when the corpus moves -- a re-review changes
+the person set, a new crawl changes the documents and cache categories.
+Replace the tables above when that run is made; until then they are the
+planning census, not a claim about today's cache.
+
+**Per format is not pinned here.** The current format classifier is a
+local sniffer over the existing register helpers
+(`registers._find_marr_header` / `_find_header` / `_find_reg_p_header`,
+`registers.is_columnar_register`, the GEDLIST legend) with `OTHERH` for an
+unrecognized columnar layout, `PROSE` for non-columnar text and `UNKNOWN`
+for no readable text; S02 replaces it with the
+`detect_document_format` registry. A format baseline recorded now would be
+replaced within the same milestone, so only the per-category counts are
+pinned. The per-format table prints on every run and is the number to
+compare in S03/S04.
+
+**Refusal reasons** print in the same table (the real
+`registers._refusal_reason` vocabulary for REG-FM rows, and
+`parsed-ok`/`no-rows` for the MARR/REG-P probes). They are deliberately
+not frozen here for the same reason as the format rows: S03 changes the
+St. Petersburg refusal and subject-match paths, and S02 changes which
+formats are even named. Compare refusal histograms before/after rather
+than against a copied constant.
+
+**The one missing source URL and the fetch decision.** One strict blood
+relative carries a `sources` URL whose document has no stored text. That
+is why the record total is one more than the full-text match total, and
+why the uncovered total is one more than the uncovered-with-stored count.
+The audit prints the URL itself, under `Source URLs without stored text
+(absent from the export document store)`; this tracked record does not
+carry the value, because the corpus that identifies it is operator state
+and the worktree cannot re-derive it -- copying a remembered URL would be
+fabrication, not measurement.
+
+**Owed operator step (the URL itself).** Re-run the command from a
+checkout that holds the reviewed export and add the single printed URL
+here once it is confirmed to be a public, name-free document link. If a
+URL ever embeds a person name, record the count and the decision instead
+of the value (INV-05).
+
+Decision: **no controlled fetch in M053.** The fetch decision is
+format-first: a stored document only raises the covered count once a
+parser exists for its format, and M053 lands the detection registry (S02)
+and the St. Petersburg fixes (S03) only; no parser lands until the
+follow-up milestones. (Section 52, the S04 closeout, names the URL itself
+and restates this decision with its reason.) Spending one live request and one robots/delay
+cycle now would turn a visible uncovered record into an equally uncovered
+stored record. Revisit when the audit's per-format table names the
+missing document's format and a parser for that format is scheduled: then
+fetch it once under the normal polite-session rules, add a new dated line
+here, and let the record move from `without stored text` to `uncovered
+with a stored document` -- or to covered, if the parser attributes it to
+that person.
+
+**What the numbers are.** Name-only presence in the full document text,
+not verified facts: a hit means the given and surname both occur
+somewhere in the stored text (either order, variant-resolved under
+INV-02, blank parts never matched), so it is candidate evidence a person
+is mentioned, not proof the document states a vital event about them.
+Coverage means the current engine already emitted a fact or edge from
+that URL for that person -- absence means the URL is stored but no derived
+row cites it for this person, which is the gap, not an error.
+
+**Boundary of the record.** The review export, documents store and
+response cache are untracked operator state: never add them to git, never
+copy record text or person names here, and never fill the table from a
+partial sample. The committed proof surface is
+`tests/test_non_bessarabian_coverage.py` (full-text match beyond the
+snippet cap, fact/relationship coverage, uncovered-with-stored, missing
+source URL, non-blood and Bessarabian exclusions, deterministic
+aggregation, name-free text and JSON, absent/broken corpus exits, read-only
+tree snapshot) plus the command itself.
+
+## 51. Post-fix non-Bessarabian re-measurement: refusal classes 8 -> 4, covered records 4 -> 8 on the documented-layout corpus; the real-corpus re-measure stays owed (M053/S03, 2026-11-16)
+
+Section 50 pinned the pre-fix baseline and the command.  This is the S03
+post-fix record: the dated before/after tables, the guard batteries that
+hold the fixes in place, and the classes still unfixed.  It says plainly
+which numbers were measured in this worktree and which were not.
+
+**Both instruments were re-run, and neither fabricated a number.** The
+operator's warm corpus (review export, documents store, response cache) is
+absent from the worktree M053 was executed in, so the coverage command printed
+`non_bessarabian_coverage: review export not found; no corpus, nothing
+measured` and exited 0 (evidence `gsd_exec` fd8b8821), and the refusal
+survey printed `Cache directory not found: .odessa_cache / No cache
+reachable from this worktree -- skipping survey` on stderr and exited 0
+(evidence `gsd_exec` aea4430b).  The section-50 baseline (551 records, 34
+covered, 517 uncovered, the one missing source URL) is therefore
+**unchanged and still the planning census**, not a post-fix claim.  The
+real-corpus post-fix counts are the owed operator step at the end of this
+record.
+
+### What was measured, and on which corpus
+
+The corpus a worktree *can* hold is the one the committed refusal tests
+already pin: the twelve documented St. Petersburg layouts (four layouts
+S03/T01 fixed, four refusal classes the fixes deliberately leave refused,
+four controls that already parsed).  Each layout is measured as its own
+corpus, so one measurement is exactly one `(person, document)` record.
+
+The measurement does not re-implement anything.  The facts come from
+`extraction.extract_relatives` -- the call `crawl.process_search_hit` makes
+for a stored document -- and the record/covered definition comes from the
+real audit, `scripts/non_bessarabian_coverage.build_report`.  A covered
+record therefore means the engine turned that document into a fact for that
+person under the audit's own definition.  This is
+`tests/test_stpete_fix_coverage_delta.py` (11 passed, 0.25 s), whose
+aggregate assertions are the guard against drift; the ledger below is that
+test's own output (`gsd_exec` 74da26a0).
+
+### Refusals and coverage, before and after
+
+The pre-fix refusal column is the S03/T01 measurement of the pre-fix
+header/role logic against these exact layouts, not a re-derivation.  The
+post-fix column and every coverage/edge count are measured now.
+
+| document class | pre-fix refusal (S03/T01) | post-fix refusal (measured) | records | covered post-fix | parent edges |
+| --- | --- | --- | --- | --- | --- |
+| child index (FATHER/MOTHER/CHILD) | roles-incomplete | parsed-ok | 1 | 1 | 2 (father + mother) |
+| parent labels containing "name" | roles-incomplete | parsed-ok | 1 | 1 | 2 (father + mother) |
+| two mother columns | roles-incomplete | parsed-ok | 1 | 1 | 2 (father + mother) |
+| header wrapped over two lines | no-header | parsed-ok | 1 | 1 | 2 (father + mother) |
+| label straddles the cut | label-straddles-cut | unchanged | 1 | 0 | 0 |
+| combined father/mother column | combined-father-mother-column | unchanged | 1 | 0 | 0 |
+| too few data rows | too-few-data-rows | unchanged | 1 | 0 | 0 |
+| too few header tokens | too-few-header-tokens | unchanged | 1 | 0 | 0 |
+| names-column fallback control | parsed-ok | parsed-ok | 1 | 1 | 2 (father + mother) |
+| non-name father cell (year) | parsed-ok | parsed-ok | 1 | 1 | 1 (mother only) |
+| non-name father cell (abbreviation) | parsed-ok | parsed-ok | 1 | 1 | 1 (mother only) |
+| two-word-ambiguous father control | parsed-ok | parsed-ok | 1 | 1 | 1 (mother only) |
+| **total** | **8 refusals** | **4 refusals** | **12** | **8** | |
+
+**The coverage delta.** Covered records 4 -> 8, uncovered 8 -> 4 on the same
+corpus.  The pre-fix side is arithmetic on a measured premise, not a copied
+number: a refused document yields no fact, so its record cannot be covered
+(`test_a_refused_document_yields_no_fact_so_its_record_cannot_cover`
+measures exactly that on the four documents that still refuse), and the four
+documents the fixes converted were refused pre-fix.  Every converted
+document covers its record and emits both parent edges, so the gain is not
+bought by dropping edges or by fabricating them.
+
+**No false edges, and two S03/T01 hand-offs now closed.** The fixes add no
+fuzzy match, merge no same-named people and invent no parent or spouse.  The
+two parent-cell hand-offs S03/T01 left to T02 are measured closed here: the
+child index's parent columns, which state each parent's full
+surname-and-given-name cell, now
+emit both parent edges (previously withheld), and the two-mother-column
+layout emits the mother edge composed from its maiden-name and given-name
+columns (previously dropped).  The non-name father cells still emit the
+mother edge only, so a year or a place abbreviation in a father cell still
+produces no parent -- the INV-02 shape the refusal class exists for.
+
+### Guard batteries run (all green, no golden diff)
+
+| battery | command | result |
+| --- | --- | --- |
+| plan verify (extraction golden + refusals + parent cell) | `pytest tests/test_extraction_golden.py tests/test_registers_refusals.py tests/test_register_parent_cell_matching.py -q` | 77 passed (`gsd_exec` f652ef14) |
+| identity + register + new delta guard | `pytest tests/test_register_parent_disambiguation.py tests/test_relationship_candidate_identity.py tests/test_registers.py tests/test_registers_death_kind.py tests/test_register_sibling_subject_match.py tests/test_crawl_same_name_cross_link.py tests/test_stpete_fix_coverage_delta.py -q` | 131 passed (`gsd_exec` d0890805) |
+| search order + lineage + marriage | `pytest tests/test_search_walk_golden.py tests/test_search_order.py tests/test_graph_lineage.py tests/test_crawl_marriage_identity.py tests/test_crawl_marriage_sheet_preserved.py tests/test_crawl_direct_first.py -q` | 60 passed (`gsd_exec` 475d6e2f) |
+| whole offline suite | `pytest -q` | 2725 passed, 7 skipped, 1 xfailed (`gsd_exec` daa49976) |
+
+No extraction golden diff, no default-output drift, no search-order or
+lineage change, no new parent-child or spouse edge outside the measured
+classes.  **Nothing was reverted at this re-measure**: no S03 fix reduced
+coverage or left a golden diff.  The only revert in S03 happened inside
+T02, where an all-pairs parent-pair scoping was narrowed to the fusing-pairs
+rule after it changed the extraction golden (recorded as MEM785); the
+narrowed rule is part of the green batteries above.
+
+### Remaining unfixable classes (still refused or still withheld, on purpose)
+
+1. **label straddles the cut** -- a verbose label displaces the next header
+   token past the nearest data boundary, so the columns cannot be
+   established.  Refused rather than guessed: guessing the cut would attach
+   rows to the wrong columns (INV-03's shape, on a document instead of a
+   person).
+2. **combined father/mother column** -- one column names both parents at
+   once; decomposing it needs the column-role propagation this slice does
+   not own, and splitting the cell by guess would invent a parent.
+3. **too few header tokens / too few data rows** -- the geometry floors.  A
+   two-row table cannot establish column cuts, and a header with two tokens
+   cannot be verified.
+4. **the child index's marriage section is not read.**  The layout compiles
+   a birth list and a marriage list under one geometry; only the leading
+   (birth) section is parsed, so its marriage rows stay unread.  That is the
+   deliberate conservative choice -- the kind rules exist so a marriage date
+   is never stamped onto a birth row.
+5. **two same-named deceased in one death register with different parent
+   pairs** -- the rows state no birth data and a death-year conflict is not
+   a split signal (D134), so the sibling derivation withholds.  Pre-existing
+   M042/S03 A1 behaviour, not a regression.
+6. **one couple's same-named child recorded in two different places** -- not
+   attributable from the record alone, so the derivation withholds instead of
+   choosing a place.
+
+### Owed operator step: the real-corpus post-fix table
+
+Re-run from a checkout that holds the reviewed export and its warm cache:
+
+```bash
+python3 scripts/non_bessarabian_coverage.py
+python3 scripts/survey_register_refusals.py
+```
+
+Record the covered/uncovered totals, the per-category rows, the refusal
+histogram and the one missing source URL beside the section-50 baseline and
+this section's synthetic delta, dated.  If a fix shows a *lower* covered
+count there than the baseline, revert that specific fix and record it as a
+remaining gap -- the synthetic corpus cannot see a corpus-dependent
+regression.
+
+**Boundary.** Name-free like every measurement record: counts, category /
+format / refusal-class names only -- never a person name, row text or local
+path, and never a table filled from the synthetic corpus presented as the
+real corpus.  The committed proof surface is
+`tests/test_stpete_fix_coverage_delta.py` plus the two instruments above.
+
+S04's closeout record is section 52: the command as the standing benchmark
+(with `--json`/`--compare`), the post-fix picture with each number's
+provenance, the remaining gaps, and the missing source URL named with its
+fetch decision.
+
+## 52. M053 closeout: the name-free coverage command is the standing benchmark, the post-fix picture with its provenance, and the one missing source URL's no-fetch decision (M053/S04, 2026-11-16)
+
+Section 50 pinned the pre-fix planning census and the command; section 51
+recorded the S03 post-fix delta on the documented-layout corpus and left the
+real-corpus re-measure owed. This is the closeout record for M053: the
+command as the standing benchmark (now with a baseline/delta workflow), the
+dated post-fix picture with each number's provenance stated, the refusal
+deltas, the remaining gaps, and the one source URL the export cites but
+cannot replay -- named, with its fetch decision and the reason. Name-free
+like every measurement record (INV-05): counts, category / format / refusal
+class names and public document paths only -- never a person name, row text,
+export filename or local path.
+
+### The standing benchmark
+
+`scripts/non_bessarabian_coverage.py` is the reproduction step for every
+number in sections 50-52. It is read-only (no graph, no cache entry, no
+export file, no network request) and needs only the review export plus its
+warm response cache:
+
+```bash
+python3 scripts/non_bessarabian_coverage.py                    # the benchmark table
+python3 scripts/non_bessarabian_coverage.py --json \
+    > odessa_results/nb_coverage.json                          # save a baseline
+python3 scripts/non_bessarabian_coverage.py \
+    --compare odessa_results/nb_coverage.json                  # report, then the delta
+```
+
+The table prints, per category and per format: stored documents, data rows,
+`(person, document)` records, covered/uncovered, and register refusal
+reasons; then the covered/uncovered totals, the refusal histogram, and the
+source URLs without stored text. `--index`, `--kinship-csv` and `--cache-dir`
+point it at another export or cache (the cache falls back to
+`$ODESSA_CACHE_DIR`, then `.odessa_cache`).
+
+`--json` emits the same record with `schema_version: 1`. `--compare PATH`
+reads a saved `--json` record, validates it before measuring anything, and
+prints a `Delta vs baseline` block after the report: records / covered /
+uncovered, the per-category split (changed rows only), every refusal code
+present in either record, and the missing source URLs as
+added/removed/unchanged. With `--json --compare` the same delta is attached
+as an additive `baseline_delta` key, so the record's top-level
+`schema_version` plus its record keys stay the stable contract a baseline
+reader keys on. The baseline path is never echoed in the body (an export
+filename can carry a person's name), and a saved baseline is untracked
+operator state -- never add it to git.
+
+The body is deterministic: sorted categories, formats, refusal codes and
+URLs, no timestamp or date anywhere, no names and no row text. Exit `0`
+means a report was printed (a machine without the corpus prints one explicit
+`review export not found; no corpus, nothing measured` line and also exits
+0); exit `2` means an input exists but cannot be read -- one stderr line
+naming the file and no table, never a plausible-looking partial measurement
+and never a silently ignored baseline.
+
+### The post-fix baseline, and what each number is
+
+M053's fixes were measured where a worktree can measure them (the committed
+documented-layout corpus), not on the operator's reviewed corpus. The two
+tables below are therefore different corpora and must not be mixed.
+
+**Reviewed corpus -- planning census, dated 2026-11-13, not re-measured
+after the fixes.** No review export and no response cache exist in the M053
+worktree (the command prints its explicit absent-corpus line and exits 0),
+so these remain the section-50 planning figures. They are *not* a post-fix
+claim; do not read a fix's effect into them.
+
+| measure | count |
+| --- | --- |
+| blood-relative person-document records | 551 |
+| full-text name matches | 550 |
+| source-declared records with no stored document text | 1 |
+| covered | 34 |
+| uncovered | 517 |
+| uncovered whose document is stored | 516 |
+| uncovered without stored text (the missing source URL) | 1 |
+
+| category | records | covered | uncovered |
+| --- | --- | --- | --- |
+| St. Petersburg Archives | 323 | 34 | 289 |
+| War Records | 139 | 0 | 139 |
+| Gedlist Files | 26 | 0 | 26 |
+| Ship and Immigration Records | 26 | 0 | 26 |
+| other non-Bessarabian categories | 37 | 0 | 37 |
+| **total** | **551** | **34** | **517** |
+
+Every covered record is St. Petersburg; the other rows are 100% uncovered.
+The last row is arithmetic (551 - 514 pinned records), not a separate
+measurement.
+
+**Documented-layout corpus -- measured post-fix, 2026-11-16.** Twelve
+documented St. Petersburg layouts, each as its own single-document corpus,
+driven through the real engine (`extraction.extract_relatives`) and the real
+audit (`build_report`); this is section 51's ledger, pinned by
+`tests/test_stpete_fix_coverage_delta.py`.
+
+| measure | pre-fix | post-fix |
+| --- | --- | --- |
+| records | 12 | 12 |
+| covered | 4 | 8 |
+| uncovered | 8 | 4 |
+| refusals | 8 | 4 |
+
+The pre-fix covered figure is arithmetic on a measured premise: a refused
+document yields no fact, so its record cannot be covered (that premise is
+itself asserted in the delta guard). Each converted document covers its
+record and emits both stated parent edges, so the gain is not bought by
+dropping or fabricating edges.
+
+### Refusal deltas (documented-layout corpus)
+
+| refusal class | pre-fix | post-fix |
+| --- | --- | --- |
+| `roles-incomplete` | 3 | 0 |
+| `no-header` | 1 | 0 |
+| `label-straddles-cut` | 1 | 1 |
+| `combined-father-mother-column` | 1 | 1 |
+| `too-few-data-rows` | 1 | 1 |
+| `too-few-header-tokens` | 1 | 1 |
+| **total refusals** | **8** | **4** |
+
+The four unchanged classes are deliberate refusals, not unfinished work
+(see the gaps below). The reviewed corpus's post-fix refusal histogram is
+unmeasured for the same reason as its covered/uncovered totals: the corpus
+is absent from this worktree.
+
+### Remaining gaps
+
+1. **Label straddles the cut** -- a verbose label displaces the next header
+   token past the nearest data boundary, so the columns cannot be
+   established. Refused rather than guessed: guessing the cut would attach
+   rows to the wrong columns.
+2. **Combined father/mother column** -- one column names both parents;
+   decomposing it needs column-role propagation M053 does not own, and
+   splitting the cell by guess would invent a parent.
+3. **Too few header tokens / too few data rows** -- the geometry floors: a
+   two-row table cannot establish cuts, a two-token header cannot be
+   verified.
+4. **The child index's marriage section is not read** -- only the leading
+   (birth) section of that compiled layout is parsed, deliberately, so a
+   marriage date is never stamped onto a birth row.
+5. **Two same-named deceased in one death register with different parent
+   pairs** -- no birth data and no split signal (D134), so the sibling
+   derivation withholds. Pre-existing M042/S03 A1 behaviour.
+6. **One couple's same-named child recorded in two different places** -- not
+   attributable from the record alone, so the derivation withholds.
+7. **Format coverage** -- M053/S02 landed the fail-closed format registry,
+   but no new parser is enabled by default, so beyond the Bessarabian
+   Collection and the REG-FM / columnar register families the reviewed
+   corpus stays uncovered: 228 records in the four non-St. Petersburg rows
+   above (100% uncovered) plus 289 of the 323 St. Petersburg records. The
+   per-format table prints the shape of that gap on every run.
+8. **The real-corpus post-fix re-measure is owed** -- from a checkout that
+   holds the reviewed export and its warm cache, run the two instruments and
+   replace the reviewed-corpus tables with dated post-fix numbers:
+
+   ```bash
+   python3 scripts/non_bessarabian_coverage.py
+   python3 scripts/survey_register_refusals.py
+   ```
+
+   Save a `--json` baseline first, then re-run with `--compare` next time:
+   that is the drift signal, not a re-copied constant. If a covered count
+   there is *lower* than the section-50 baseline, revert the specific S03 fix
+   and record it as a remaining gap -- the documented-layout corpus cannot
+   see a corpus-dependent regression.
+
+### The one missing source URL, and the fetch decision
+
+The single record whose source URL has no stored text is a St. Petersburg
+Glückstal document:
+
+```
+stpete/gluc/link/gluc187m.txt
+```
+
+(the path the export's `sources` entry carries; the audit prints it under
+`Source URLs without stored text (absent from the export document store)`).
+It is why 551 records contain 550 full-text matches, and why 517 uncovered
+records contain 516 with a stored document. The path is an ID-based public
+document location, so carrying it here does not breach INV-05.
+
+Provenance: the identifier comes from the M053 slice specification of the
+planning corpus, not from a re-measurement in this worktree. This record
+copies the identifier and claims no measurement of it -- the corpus is
+untracked operator state this checkout does not hold.
+
+**Decision: no controlled fetch in M053.** This keeps section 50's
+format-first reasoning and states it in one place. Coverage counts a derived
+fact or edge citing the URL, not the presence of stored text, so with no
+parser scheduled for this document's format a fetch would only move the
+record from `uncovered without stored text` to `uncovered with a stored
+document` -- one live request and one robots/delay cycle spent for no change
+in the measured gap. Nothing was fetched while making this record.
+
+Revisit when the per-format table names this document's format and a parser
+for that format is scheduled. If the operator chooses to fetch it:
+
+1. Fetch it once under the normal polite-session rules (robots decision,
+   inter-request delay, request budget) -- a single document request, not a
+   crawl. No CLI surface change is needed.
+2. Re-run `python3 scripts/non_bessarabian_coverage.py` and confirm the
+   record moved from the missing-source section to the
+   uncovered-with-stored-document bucket (or to covered, if the parser
+   attributes it to that person).
+3. Add a new dated line here with the outcome; keep the URL as the path form
+   above, never the surrounding export row.
+
+**Closeout verification (this worktree, 2026-11-16).** The offline suite and
+the INV-05 battery were run on the final tree; exact counts are in the
+section-52 closeout evidence below. The coverage command's own contract is
+pinned by `tests/test_non_bessarabian_coverage.py` (baseline round trip,
+malformed-baseline exit 2, exit codes, determinism, name-free stdout/JSON,
+read-only snapshot), the post-fix delta by
+`tests/test_stpete_fix_coverage_delta.py`, and the documentation pointers by
+the README subsection above.
+
+| check | command | result |
+| --- | --- | --- |
+| whole offline suite | `.venv/bin/python -m pytest -q` | 2744 passed, 7 skipped, 1 xfailed (66 s) |
+| coverage tests | `.venv/bin/python -m pytest tests/test_non_bessarabian_coverage.py -q` | 34 passed |
+| post-fix delta guard | `.venv/bin/python -m pytest tests/test_stpete_fix_coverage_delta.py -q` | 11 passed |
+| invariants / INV-05 guards | `.venv/bin/python -m pytest tests/test_invariants.py -q` | 17 passed, 1 skipped |
+| INV-05 scan self-test | `.venv/bin/python scripts/scan_personal_data.py --self-test` | exit 0, four seeded/negative checks ok |
+| full INV-05 watchlist scan | `.venv/bin/python scripts/scan_personal_data.py` | SKIPPED (loud): this machine carries no `.gsd/personal_data_watchlist.txt`, the expected state on a fresh clone |
+| command surface | `.venv/bin/python scripts/non_bessarabian_coverage.py --help` | exit 0, lists `--index` / `--kinship-csv` / `--cache-dir` / `--json` / `--compare` |
+| command on this worktree | `.venv/bin/python scripts/non_bessarabian_coverage.py` | exit 0 with the one-line absent-corpus message (no table, no fabricated number) |
+
+**Boundary.** The reviewed corpus (review export, documents store, response
+cache) is untracked operator state: never add it or a saved `--json`
+baseline to git, never copy record text or person names here, and never fill
+these tables from a partial sample or from the documented-layout corpus.
+The committed proof surfaces are the command, the two test files named
+above, and this record.
