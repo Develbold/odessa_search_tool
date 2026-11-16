@@ -874,7 +874,7 @@ FUSED_MARR_BLOCK_DOC = """Alt Arcis Marriage Records (synthetic)
 
 Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
 
-Weber, Otto           1 Mar  1850 Alt Arcis  Klein, Anna       1198694 71 18
+Weber, Wilhelm        1 Mar  1850 Alt Arcis  Klein, Anna       1198694 71 18
 Weber, Wilehelm      16 Aug 1875 Alt Arcis  Klein, Anna       1198694 71 22
 Weber, Jakob          7 Oct  1937 Alt Arcis  Klein, Rosine     1198694 17 60
 Weber, Georg         21 Apr 1941 Neu Arcis  Braun, Emma       1198694 33 70
@@ -901,7 +901,7 @@ def test_a_marriage_block_stating_one_groom_with_name_drift_resolves_to_one_iden
     assert keys[0] == keys[1]
     assert keys[0].given == normalize_name("Wilhelm")
     # and the drifted and canonical spellings each keep their own provenance
-    assert {f.spouse_a for f in result.marriages} == {"Otto Weber", "Wilehelm Weber"}
+    assert {f.spouse_a for f in result.marriages} == {"Wilhelm Weber", "Wilehelm Weber"}
     assert {f.marriage_year for f in result.marriages} == {"1 Mar 1850", "16 Aug 1875"}
 
 

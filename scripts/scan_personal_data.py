@@ -182,6 +182,11 @@ SYNTHETIC_POOL_GIVEN = frozenset(
         # name alone is not an identifier once the surname is synthetic
         # (D-17 triage call 2), so this is a conscious pool extension.
         "alexander",
+        # Quick task 18 (2026-11-16): the one-letter typo spelling curated into
+        # the shipped given-name variant table (["Wilhelm", "Wilehelm"]). It is
+        # the fixture groom spelling of the drift-collapse tests; conscious
+        # pool extension alongside the variant-table entry.
+        "wilehelm",
     }
 )
 SYNTHETIC_POOL = SYNTHETIC_POOL_SURNAMES | SYNTHETIC_POOL_GIVEN

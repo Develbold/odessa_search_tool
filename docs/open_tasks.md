@@ -5668,3 +5668,46 @@ that were computed from the fused names.
 the three observed header shapes plus a clean-label no-overtrigger pin;
 surnames and given names come from the committed synthetic pool (INV-05
 audit: 0 findings). Fixtures are synthetic; no real row text is quoted.
+\n
+
+## 54. Given-name drift fragment: the "Wilehelm" typo group curates one register block's re-listing into one identity; the marriage-date and the 1878 row stay operator judgment (quick task 18, 2026-11-16)
+
+**Shape.** One MARR register block states one couple three times in
+consecutive rows with one-letter groom-name drift and contradictory dates:
+the same `<Surname>, <Given>` and `<Surname>, <Given-with-typo>` groom, the
+same bride, three stated dates across three register columns. The typo
+spelling occurs 4 times across 3 documents of the reviewed corpus
+(name-free count), so without curation every re-crawl/re-visit mints a
+fresh fragment node beside the connected family node -- zero facts, one
+marriage fact, no relationships.
+
+**Fixed (the identity half).** `odessa_tool/data/name_variants.json`
+gains the given-name group `["Wilhelm", "Wilehelm"]` (canonical first).
+Both spellings now resolve to one identity key, so the drifted row joins
+the canonical node instead of minting a fragment; display keeps the
+first-created node's source spelling (the curated table is
+identity-only -- there is no person-name canonicalizer, by the same rule
+that keeps `canonical_place` locations-only). Pins:
+`tests/test_normalization.py` (the pair in the variant battery, plus the
+merge-only/no-search-expansion pin -- `normalize_name` stays
+variant-free, so a typo group can never widen a query), a graph test
+(`tests/test_graph.py`: the drifted row collapses onto one node and
+`record_marriage`'s first-set rule leaves one marriage row with the
+incumbent's date), and an extraction-path replay
+(`tests/test_registers.py`: the register block yields one MarriageFact
+per stated record, both grooms resolving to one identity key).
+
+**Deliberately still open (reviewer judgment).**
+
+- The block states the couple a third time with a later year (re-listing
+  noise or a genuinely distinct event). The graph's own marriage loop
+  emitted only the subject-matching rows; the third row's disposition is
+  not decidable from the index alone.
+- The two dated rows disagree on the wedding date (different stated days,
+  different register pages for the same couple). First-set wins in the
+  graph, so the exported marriage year is the first row's -- retiring the
+  conflict requires the operator's judgment against the source record at
+  the disputed register page.
+- If the typo spelling were ever shown to be a genuinely different person
+  (not a re-listing), the group is a one-line revert; INV-02 still prefers
+  a conservative duplicate to a wrong merge.
