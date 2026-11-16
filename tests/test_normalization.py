@@ -83,6 +83,7 @@ def test_new_given_name_variant_pairs_merge():
         ("Pauline", "Paulina"),
         ("Elisabeth", "Elisabetha"),
         ("Wilhelmine", "Wilhelmina"),
+        ("Wilhelm", "Wilehelm"),
         ("Rosine", "Rosina"),
         ("Henriette", "Henrietta"),
         ("Sophie", "Sophia"),
@@ -133,6 +134,39 @@ def test_given_name_variants_do_not_merge_different_names():
     pauline = person_identity_key("Pauline", "Mustermann", table)
     wilhelmine = person_identity_key("Wilhelmine", "Mustermann", table)
     assert pauline != wilhelmine
+
+
+def test_a_one_letter_typo_group_is_merge_only_and_never_a_search_expansion():
+    # The Farndhorst-fragment fix (quick task 18): one register block states the
+    # same groom with a one-letter typo ("Wilehelm") beside the canonical
+    # spelling. The curated group fuses the two spellings for identity, but
+    # the search-facing normalization is variant-free BY CONSTRUCTION:
+    # normalize_name still distinguishes the raw tokens, person display
+    # keeps source spelling (there is no person-name canonicalizer -- only
+    # canonical_place is one), and the crawler's search names are built from
+    # person.display_name(), so a typo group can never widen a query.
+    from odessa_tool.graph import PersonGraph
+
+    table = load_variant_table()
+    canonical_key = person_identity_key("Wilhelm", "Mustermann", table)
+    typo_key = person_identity_key("Wilehelm", "Mustermann", table)
+    assert typo_key == canonical_key
+    assert typo_key.given == normalize_name("Wilhelm")
+    # search-facing: the raw token stays its own normalized token, exactly
+    # what a search query is built from.
+    assert normalize_name("Wilehelm") == "wilehelm" != "wilhelm"
+
+    # Graph collapse: the canonical row arrives first (the connected node's
+    # family rows), then the typo row joins the same node instead of minting
+    # a fragment. The primary name keeps the canonical spelling because that
+    # is what the first-created node carried -- the table never rewrites it.
+    graph = PersonGraph()
+    clean = graph.get_or_create_person("Wilhelm", "Mustermann", table, 1)
+    fragment = graph.get_or_create_person("Wilehelm", "Mustermann", table, 1)
+    assert clean.id == fragment.id
+    assert clean.primary_given == "Wilhelm"
+    assert clean.given_names == {"Wilhelm", "Wilehelm"}
+    assert clean.display_name() == "Wilhelm Mustermann"
 
 
 def test_juljanna_and_juliana_resolve_to_the_same_identity():

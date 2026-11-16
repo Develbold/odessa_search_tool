@@ -925,6 +925,36 @@ def test_record_marriage_losing_year_never_overwrites_value_or_provenance():
     assert prov == {"marriage_year": incumbent, "marriage_place": incumbent}
 
 
+def test_a_drifted_duplicate_marriage_row_never_mints_a_node_or_a_fact():
+    # Quick task 18, the collapse proof: some registers re-state one couple
+    # as separate rows with one-letter given-name drift and contradictory
+    # dates. After the curated typo group both rows resolve to ONE groom
+    # node, and record_marriage's first-set rule keeps one marriage row
+    # carrying the incumbent's date -- the drifted row's date can never
+    # arrive as a competing fact.
+    g = PersonGraph()
+    clean = g.get_or_create_person("Wilhelm", "Mustermann", VARIANTS, 1)
+    drifted = g.get_or_create_person("Wilehelm", "Mustermann", VARIANTS, 1)
+    assert drifted.id == clean.id
+    bride = g.get_or_create_person("Anna", "Klein", VARIANTS, 1)
+    incumbent = FactSource("https://example.invalid/reg1.txt", "row one")
+    drifted_row = FactSource("https://example.invalid/reg2.txt", "row two")
+    g.record_marriage(
+        clean.id, bride.id, "1 Mar 1850", "Alt Arcis",
+        fact_sources={"marriage_year": incumbent, "marriage_place": incumbent},
+    )
+    g.record_marriage(
+        drifted.id, bride.id, "16 Aug 1875", None,
+        fact_sources={"marriage_year": drifted_row},
+    )
+    rows = g.recorded_marriages()
+    assert len(rows) == 1
+    _, _, year, place, prov = rows[0]
+    assert (year, place) == ("1 Mar 1850", "Alt Arcis")
+    assert prov["marriage_year"] == incumbent
+    assert prov.get("marriage_place") == incumbent
+
+
 def test_record_marriage_without_fact_sources_records_nothing():
     """Provenance is never fabricated: a call with no fact_sources leaves
     the marriage recorded but its provenance honestly empty."""

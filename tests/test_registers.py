@@ -15,6 +15,7 @@ import pytest
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.models import FactSource, SearchHit
+from odessa_tool.normalization import load_variant_table, normalize_name
 from odessa_tool.registers import _Row, _parent_pair_key, _parent_pair_suffix, register_candidates
 
 from .conftest import load_fixture
@@ -867,6 +868,41 @@ def test_marr_place_that_abuts_the_bride_column_is_not_merged_into_the_name():
     brides = {r.bride for r in rows}
     assert "Anna Mueller" in brides
     assert not any("Alt Arcis" in b for b in brides)
+
+
+FUSED_MARR_BLOCK_DOC = """Alt Arcis Marriage Records (synthetic)
+
+Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
+
+Weber, Otto           1 Mar  1850 Alt Arcis  Klein, Anna       1198694 71 18
+Weber, Wilehelm      16 Aug 1875 Alt Arcis  Klein, Anna       1198694 71 22
+Weber, Jakob          7 Oct  1937 Alt Arcis  Klein, Rosine     1198694 17 60
+Weber, Georg         21 Apr 1941 Neu Arcis  Braun, Emma       1198694 33 70
+Kessler, Sterbweiderich    9 Sep  1937 Alt Arcis  Vogt, Ida         1198694 14 49
+"""
+
+
+def test_a_marriage_block_stating_one_groom_with_name_drift_resolves_to_one_identity():
+    """Quick task 18, the extraction-path half of the collapse proof: the real
+    register block states the same couple three times with one-letter
+    groom-name drift and contradictory dates. Both subject-matching rows are
+    emitted as MarriageFacts (INV-01: one per stated record), but after the
+    curated given-name group both grooms resolve to ONE identity key -- so
+    the graph can never receive the drifted row as a second person."""
+    from odessa_tool.extraction import split_full_name
+    from odessa_tool.normalization import person_identity_key
+
+    result = _facts(FUSED_MARR_BLOCK_DOC, "Anna", "Klein")
+    assert len(result.marriages) == 2
+    keys = []
+    for fact in result.marriages:
+        given, surname = split_full_name(fact.spouse_a)
+        keys.append(person_identity_key(given, surname, load_variant_table()))
+    assert keys[0] == keys[1]
+    assert keys[0].given == normalize_name("Wilhelm")
+    # and the drifted and canonical spellings each keep their own provenance
+    assert {f.spouse_a for f in result.marriages} == {"Otto Weber", "Wilehelm Weber"}
+    assert {f.marriage_year for f in result.marriages} == {"1 Mar 1850", "16 Aug 1875"}
 
 
 def test_a_reg_fm_register_does_not_parse_as_marr():
