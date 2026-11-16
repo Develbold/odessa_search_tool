@@ -5494,3 +5494,59 @@ baseline to git, never copy record text or person names here, and never fill
 these tables from a partial sample or from the documented-layout corpus.
 The committed proof surfaces are the command, the two test files named
 above, and this record.
+
+
+## 53. MARR register fused when-columns: the manufactured name/place fusion is fixed in the row parser, the source-glued residue is open (quick task, 2026-11-16)
+
+**Fixed (the manufactured half).** Some of this register family's headers
+write adjacent column labels with a single space -- `Date   Year Bride
+Last, First`, `Year Marr Place Bride Last, First`, `Film/It   Pge Place
+Remarks` -- so `_header_tokens` merges those columns into one label and
+`_column_cuts` starts the spouse cut at the year. The row data glues
+year-name the same single-space way, so the spouse cell arrived as
+`"<year> <Surname>, <Given>"`; `_marr_name`'s single-token rule then read
+the fused year as part of the surname piece and the exported name carried
+the year inside the given name (`Given 1875`), while the merged `Pge
+Place` label read the register page as the marriage place. registers.py
+now peels by the label's own evidence (`_peel_leading_year`,
+`_peel_fused_place`, `_marr_fused_spouse_cell`, `_marr_when_field` wired
+into `_parse_marr_rows`): one leading 3-4 digit year back into the date
+blob, the tokens before the surname's comma token back into the place,
+and a provenance-fused place band drops its leading page digits.
+Clean-labelled spouse columns peel nothing; a cell that does not begin
+the labelled shapes keeps the previous reading.
+
+**Measured on the real corpus (name-free counts).** Same 14,180 parsed
+MARR rows across 27 documents, no refusals lost. Digit-tainted name
+strings 1,431 -> 6 across those documents; numeric marriage_place rows
+783 -> 1. In one subject export the manufactured population was 44 of 47
+digit-name people, 36 polluted marriage facts and 17 relationship edges;
+the same re-measure post-fix leaves only the residue below.
+
+**The residue (open -- source-glued, deliberately not fixed here).** The
+7 surviving bad rows are register/transcription shapes, not column
+geometry, and need their own conservative policy:
+
+- 5 rows in one Volhynia register whose groom name cell itself states a
+  birth date, `<Surname>, <d/m/yy>` (a person's birth date written inside
+  the surname cell). The label-side peel is correctly out of reach: the
+  groom label names no when-column, and content-based peeling would be
+  exactly the unsound guess this parser family refuses.
+- 1 row in another register whose bride cell carries a transcriber's
+  remark in the name column (`<n> years,` before the surname).
+- 1 row whose source states a truncated year (`<day month> <3-digit
+  year>`); `_date_and_place` correctly refuses a 3-digit year and the
+  place keeps the truncated token.
+
+Same-family open work: the documented EXTR-01 family-sheet single-space
+bug (section 11) includes the sibling shape where a Koblenz `wife:`/
+`mother:` row states the spouse's birth date and place INSIDE the name
+cell itself (`<Surname>  <Given> <full date> <place>`); three exported
+people carried names of that shape. Any fix must move the peeled birth
+data into its own birth facts with row evidence, and re-derive identities
+that were computed from the fused names.
+
+**Tests.** `tests/test_registers.py` adds three fixture documents mirroring
+the three observed header shapes plus a clean-label no-overtrigger pin;
+surnames and given names come from the committed synthetic pool (INV-05
+audit: 0 findings). Fixtures are synthetic; no real row text is quoted.

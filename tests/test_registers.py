@@ -1341,3 +1341,129 @@ def test_a_when_blob_without_a_year_still_yields_no_date():
     assert _date_and_place("Sarata") == (None, "Sarata")
     assert _date_and_place("Nov Sarata") == (None, "Sarata")
     assert _date_and_place("1883") == ("1883", None)
+
+
+# ----------------------------------------------------------------------
+# MARR fused when-columns (single-space header labels)
+# ----------------------------------------------------------------------
+#
+# Regression battery for the register family whose headers write adjacent
+# labels with a single space ("Date   Year Bride Last, First"): the merged
+# label put the year inside the spouse cell, which fused it into the exported
+# name ("Given 1875"), and the merged "Pge Place" label read the register
+# page as the marriage place. Synthetic fixtures mirror the three observed
+# header shapes; surnames are the fixture lexicon, never real families.
+
+
+FUSED_YEAR_BRIDE_DOC = (
+    "Neu Arcis Marriage Records, 1835-1880 (synthetic)\n"
+    "\n"
+    "Groom Last, First        Date   Year Bride Last, First             Film/It   Pge Place     Remarks\n"
+    "\n"
+    "Weber, Otto              1 Mar  1850 Braun, Emma                   1198694   71            1st Wife\n"
+    "Weber, Otto              16 Aug 1875 Mueller, Anna                 1198694   71            2nd Wife\n"
+    "Kessler, Konrad          21 Nov 1891 Vogt, Ida                     1198695   188 Alt Arcis\n"
+    "Kessler, Jakob           9 Sep  1937 Braun, Emma                   1198695   44            widow\n"
+    "Schmidt, Georg           21 Apr 1941 Klein, Anna                   1198695   70"
+)
+
+FUSED_YEAR_PLACE_BRIDE_DOC = (
+    'Alt Arcis Marriage Records, 1835-1861 (synthetic)\n'
+    '\n'
+    'Groom Last, First      Date   Year Marr Place Bride Last, First               Film/It   Pg  Reg Remarks\n'
+    '\n'
+    'Weber, Sterbweiderich       4 May  1840 Alt Arcis  Vogt, Christine                 1198694/1 54  4\n'
+    'Weber, Sterbweiderich       19 Oct 1850 Vogt, Henrietta                            1198694/1 40  55\n'
+    'Kessler, Jakob         7 Oct  1937 Neu Arcis  Mueller, Christiana             1198695/2 17  60\n'
+    'Kessler, Jakob         9 Sep  1937 Alt Arcis  Braun, Emma                     1198695/2 14  49\n'
+    'Schmidt, Konrad        15 Jun 1938 Neu Arcis  Weber, Lydia                    1198695/2 20  55'
+)
+FUSED_YEAR_BRIDE_NO_PLACE_DOC = (
+    "Neu Sarata Marriage Records (synthetic)\n"
+    "\n"
+    "Groom                          Date   Year Bride                           Film_It   Page Reg Remarks\n"
+    "\n"
+    "Dornfeld, Christian            29 Jan 1920 Vogt, Ida                       1198618/6 33   11\n"
+    "Dornfeld, Christian            18 Mar 1921 Klein, Elisabeth                1198618/6 37   28\n"
+    "Fischer, Heinrich              18 Mar 1921 Vogt, Johanna                   1198618/7 29   14\n"
+    "Fischer, Heinrich              30 May 1922 Vogt, Ida                       1198618/7 40   19\n"
+    "Fischer, Wilhelm               30 May 1922 Klein, Rosina                   1198618/7 41   21"
+)
+
+
+def test_a_fused_year_bride_header_keeps_the_year_out_of_the_spouse_names():
+    """arc186mb shape: "Year Bride Last, First" is ONE header token (the
+    single-space adjacency), so the spouse cut starts at the year and the
+    data rows glue year-to-surname ("... 1 Mar 1850 Braun, Emma ..."). The
+    fused year peels off the spouse cell into the marriage date instead of
+    the exported name, and the provenance-fused "Pge Place" label reads the
+    register page as provenance (page dropped, never a place)."""
+    from odessa_tool.registers import _parse_marr_rows
+
+    rows = _parse_marr_rows(FUSED_YEAR_BRIDE_DOC)
+    assert len(rows) == 5
+    for r in rows:
+        assert not any(c.isdigit() for c in r.groom + r.bride)
+    assert {(r.groom, r.bride) for r in rows} == {
+        ("Otto Weber", "Emma Braun"),
+        ("Otto Weber", "Anna Mueller"),
+        ("Konrad Kessler", "Ida Vogt"),
+        ("Jakob Kessler", "Emma Braun"),
+        ("Georg Schmidt", "Anna Klein"),
+    }
+    assert {(r.groom, r.bride): r.marriage_year for r in rows}[("Otto Weber", "Anna Mueller")] == "16 Aug 1875"
+    assert {(r.groom, r.bride): r.marriage_year for r in rows}[("Otto Weber", "Emma Braun")] == "1 Mar 1850"
+    assert {(r.groom, r.bride): r.marriage_year for r in rows}[("Konrad Kessler", "Ida Vogt")] == "21 Nov 1891"
+    # the "Pge Place" band: page-only bands leave no place, a page+place
+    # band keeps the place
+    assert {(r.groom, r.bride): r.marriage_place for r in rows}[("Otto Weber", "Emma Braun")] is None
+    assert {(r.groom, r.bride): r.marriage_place for r in rows}[("Konrad Kessler", "Ida Vogt")] == "Alt Arcis"
+
+
+def test_a_fused_year_place_bride_header_peels_year_and_place():
+    """arc183mb shape: "Year Marr Place Bride Last, First" is one label, so
+    the spouse cell carries "<year> <place>  <Surname, Given>" and the
+    un-fixed reading fused both into the name ("Christine 1840 Alt Arcis").
+    The year peels into the date, the place peels off before the surname's
+    comma token, and a row whose place column is empty peels nothing."""
+    from odessa_tool.registers import _parse_marr_rows
+
+    rows = _parse_marr_rows(FUSED_YEAR_PLACE_BRIDE_DOC)
+    assert len(rows) == 5
+    assert rows[0].bride == "Christine Vogt"
+    assert rows[0].marriage_year == "4 May 1840"
+    assert rows[0].marriage_place == "Alt Arcis"
+    assert rows[1].bride == "Henrietta Vogt"
+    assert rows[1].marriage_year == "19 Oct 1850"
+    assert rows[1].marriage_place is None
+    for r in rows:
+        assert not any(c.isdigit() for c in r.groom + r.bride)
+
+
+def test_a_fused_year_bride_header_with_no_place_column_fabricates_nothing():
+    """neu-sarm shape: "Year Bride" is one label and no Place column exists;
+    the year peels into the date and the place stays None (never guessed)."""
+    from odessa_tool.registers import _parse_marr_rows
+
+    rows = _parse_marr_rows(FUSED_YEAR_BRIDE_NO_PLACE_DOC)
+    assert len(rows) == 5
+    assert rows[0].bride == "Ida Vogt"
+    assert rows[0].marriage_year == "29 Jan 1920"
+    assert rows[0].marriage_place is None
+    assert rows[1].bride == "Elisabeth Klein"
+    assert rows[1].marriage_year == "18 Mar 1921"
+
+
+def test_a_clean_spouse_label_peels_nothing():
+    """The existing clean MARR shape ("...    Bride Last, First ...") shares
+    no fused label: its spouse cells must read exactly as before, so the
+    peel marker (a when word inside the spouse label) cannot over-trigger."""
+    from odessa_tool.registers import _parse_marr_rows
+
+    rows = _marr_rows(_MARR_DOC)
+    by_groom = {r.groom: r for r in rows}
+    row = by_groom["Otto Weber"]
+    assert row.bride == "Anna Mueller"
+    assert row.marriage_year == "31 May 1940"
+    assert row.marriage_place == "Alt Arcis"
+

@@ -1018,6 +1018,90 @@ def _marr_roles(labels: list[str]) -> dict[str, object] | None:
 _MARR_NAME_RE = re.compile(r"^([^,]+),\s*(\S+)")
 
 
+# --- fused when-columns inside a spouse cell (single-space header labels) --
+#
+# Some of this register family's headers write adjacent column labels with a
+# single space -- "Date   Year Bride Last, First", "Year Marr Place Bride
+# Last, First", "Film/It   Pge Place    Remarks" -- so _header_tokens merges
+# those columns into one label and the spouse cut starts at the year (the
+# register glues year-name the same single-space way in the data: "... 4 May
+# 1840 Alt Arcis  Sterbried, Christine ..."). Reading the merged label as one
+# column put the year in the spouse cell (fusing it into the exported name:
+# "Euphrosina 1875") and the page number in the place blob ("29").
+#
+# The label itself is the evidence of the fusion, so a fused cell is split at
+# the content shapes its label names: one leading 3-4 digit year for a fused
+# Year column, and the tokens before the "Surname," comma token for a fused
+# Place column. A clean spouse label ("Bride Last, First") declares no fused
+# column and peels nothing; a cell that does not begin those shapes keeps
+# today's reading -- nothing is guessed from unlabelled content.
+
+_MARR_WHEN_WORD_RE = re.compile(r"\b(?:date|year|place|village)\b")
+_MARR_PAGE_LABEL_RE = re.compile(r"\b(?:pge|page|pg)\b")
+
+
+def _peel_leading_year(cell: str) -> tuple[str | None, str]:
+    """(year, rest-of-cell), or (None, cell) when the cell does not begin
+    with a 3-4 digit year run followed by more content: the one year a
+    fused Year column can hold ("1875 Ahlstift, Euphrosina" -> year "1875"
+    before the name cell). Shorter digit runs and date fractions
+    ("8/1/98", "60") are not a fused year and stay where they are."""
+    m = re.match(r"\s*(\d{3,4})\s+(\S.*)$", cell)
+    if not m:
+        return None, cell
+    return m.group(1), m.group(2)
+
+
+def _peel_fused_place(cell: str) -> tuple[str | None, str]:
+    """(place, rest-of-cell) or (None, cell): the tokens before the first
+    comma-terminated token are the place column's data fused ahead of the
+    name ("Alt Arcis  Sterbried, Christine" -> place "Alt Arcis" before
+    "Sterbried, Christine"). A MARR spouse cell always states "Surname,
+    Given" (the one supported name shape), so the surname's comma token
+    marks the fused column's end; a cell that begins with the surname's
+    own comma token has no fused place. A place transcribed WITH a
+    trailing comma would be mistaken for the surname token and left in
+    the name -- that shape refuses to guess and keeps today's reading."""
+    first = None
+    for m in re.finditer(r"\S+", cell):
+        if m.group().endswith(","):
+            first = m.start()
+            break
+    if first is None or first <= 0:
+        return None, cell
+    return " ".join(cell[:first].split()), cell[first:]
+
+
+def _marr_fused_spouse_cell(cell: str, label: str) -> tuple[str, str | None, str | None]:
+    """(name-cell, fused-year, fused-place) for one spouse cell and its
+    header label. The peel runs only when the label itself names a when
+    column fused with the name column ("Year Bride Last, First", "Year
+    Marr Place Bride Last, First"); any other label reads the cell
+    unchanged."""
+    low = label.lower()
+    if not _MARR_WHEN_WORD_RE.search(low):
+        return cell, None, None
+    year, rest = _peel_leading_year(cell)
+    place = None
+    if "place" in low:
+        place, rest = _peel_fused_place(rest)
+    return rest, year, place
+
+
+def _marr_when_field(field: str, label: str) -> str:
+    """A when cell whose label is a provenance-fused place column ("Pge
+    Place") carries the register page ahead of the place. The page is
+    dropped -- it is provenance, never a place -- and a page-only band
+    (place empty in the data) leaves no place at all."""
+    low = label.lower()
+    if "place" not in low or not _MARR_PAGE_LABEL_RE.search(low):
+        return field
+    m = re.match(r"\s*\d+\s*(.*)$", field)
+    if m:
+        return m.group(1).strip()
+    return field
+
+
 def _marr_name(cell: str) -> str | None:
     """The full "Given Surname" name from a MARR name cell, or None when
     the cell does not state a "Surname, Given" name. Stops at the first
@@ -1083,12 +1167,33 @@ def _parse_marr_rows(text: str) -> list[_MarriageRow]:
         fields = _cut(raw, cuts)
         if max(int(roles["groom"]), int(roles["bride"])) >= len(fields):
             continue
-        groom = _marr_name(fields[int(roles["groom"])])
-        bride = _marr_name(fields[int(roles["bride"])])
+        groom_cell, groom_year, groom_place = _marr_fused_spouse_cell(
+            fields[int(roles["groom"])], labels[int(roles["groom"])],
+        )
+        bride_cell, bride_year, bride_place = _marr_fused_spouse_cell(
+            fields[int(roles["bride"])], labels[int(roles["bride"])],
+        )
+        groom = _marr_name(groom_cell)
+        bride = _marr_name(bride_cell)
         if not groom or not bride:
             continue
-        blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
+        # The when-blob: the row's own when columns (page dropped from a
+        # provenance-fused place label), then any year a fused spouse label
+        # peeled back off a name cell -- the cut had absorbed it.
+        when_parts = [
+            f for f in (_marr_when_field(fields[i], labels[i])
+                        for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
+            if f
+        ]
+        for peeled in (groom_year, bride_year):
+            if peeled:
+                when_parts.append(peeled)
+        blob = " ".join(when_parts)
         date, place = _date_and_place(blob)
+        # A fused Place column's own reading wins over the blob's: the
+        # whole band was one when cell, so the fused label's shape is the
+        # specific evidence and the blob cannot recover what the cut hid.
+        place = bride_place or groom_place or place
         rows.append(_MarriageRow(
             groom=groom,
             bride=bride,
