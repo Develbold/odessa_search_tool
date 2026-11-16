@@ -4805,6 +4805,15 @@ flags: when `gedcom` is among `--formats`, it writes all six files above
 in one run. It is not a separate export and it does not bypass the
 `gedcom` format gate; it simply selects the four opt-in scopes together.
 
+Quick task 15 extended the same per-person `export_types` membership to
+the review explorer's Facts and Verdict summary tabs: one shared
+"filter by export type" value narrows the fetched `/api/open` rows
+client-side and the summary rollup server-side via
+`?export_type=<scope>`. A fact qualifies when any person it names belongs
+to the scope (one endpoint of a relationship or marriage is enough); an
+unanchored recall names no person and is excluded by a specific scope.
+A scope count drill-down carries the same value into the Facts tab.
+
 **Live per-file validation record (owed).** One `INDI` per person, so the
 live `INDI` count must equal the people count above. `FAM` and `SOUR` are
 per-file and cannot be derived from the person counts, so they stay owed

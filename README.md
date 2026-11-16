@@ -373,6 +373,16 @@ the export:
   choosing `blood-spouse-parents` shows exactly the people that file
   contains. `All` shows everyone. An older index written before the
   stamp carries no memberships and serves under `All` only.
+- **Filter facts and review progress by export type.** The **Facts** and
+  **Verdict summary** tabs carry the same **filter by export type**
+  select, so a reviewer can ask "what is still open in the kinship
+  file?" without scanning other scopes. The two tabs share one value: a
+  fact qualifies when any person it names belongs to the scope (one
+  endpoint of a relationship or marriage is enough, matching the
+  summary's counts), and an unanchored recall names no person so a
+  specific scope excludes it. The summary narrows its counts
+  server-side; a count drill-down carries the same scope into the Facts
+  tab, so the rows match the number that was clicked.
 - **Open a person** to see the person's immediate-family graph inline,
   automatically, above the family tables. The SVG is rendered **on
   demand** by the explorer from the review index the first time the

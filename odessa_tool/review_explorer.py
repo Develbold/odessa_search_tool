@@ -176,6 +176,12 @@ Endpoints:
                                 separate warning bucket, computed read-only
                                 from the full verdict sidecar and the
                                 index's fact map; no write path, no drift.
+                                An optional ``?export_type=<scope>``
+                                narrows every count to one GEDCOM export
+                                scope (quick task 15), using the same
+                                per-person ``export_types`` membership the
+                                People tab filters on; an unknown scope is
+                                an honest 400, never a silent full rollup.
 - ``GET /api/timeline``         the Discovery timeline graph payload (M020
                                 S01): every person in the index's own id
                                 order (the search's discovery order,
@@ -262,6 +268,21 @@ _RELATIONSHIP_KINDS = ("parent-child", "spouse", "sibling", "marriage")
 #: The three reviewable fact families the verdict-summary rollup buckets
 #: over (M019 S01).  Warning-kind facts ride their own bucket (MEM126).
 _SUMMARY_KINDS = ("person", "relationship", "marriage")
+
+#: Canonical GEDCOM export-scope names, restated from
+#: ``review_export.EXPORT_TYPE_ORDER`` (quick task 15).  This module stays
+#: stdlib-only at import time, so it cannot import the exporter; the test
+#: suite pins the two tuples equal, the same restatement precedent the
+#: shell uses for ``PERSON_URL_PARAM``.  The Facts and Verdict summary
+#: tabs filter on the per-person ``export_types`` membership these name.
+_EXPORT_TYPE_ORDER = (
+    "full",
+    "linked",
+    "blood-relatives",
+    "blood-spouse-parents",
+    "blood-spouse-parents-closure",
+    "kinship",
+)
 
 _ERROR_ECHO_LIMIT = 120
 _BODY_CAP = 65536  # 64 KiB -- cap for POST request bodies
@@ -1168,8 +1189,16 @@ class ReviewSession:
 
     # -- verdict-summary payload (M019 S01) ---------------------------
 
-    def verdict_summary_payload(self) -> dict:
+    def verdict_summary_payload(self, export_type: str | None = None) -> dict:
         """Roll review progress up over the full verdict sidecar.
+
+        ``export_type`` (quick task 15) optionally narrows every count to a
+        single GEDCOM export scope, using each index person's stamped
+        ``export_types`` membership.  A fact qualifies when any person it
+        names belongs to the scope -- a relationship or marriage spans two
+        people, and one endpoint in scope makes the fact relevant to that
+        export.  Unanchored recall rows name no person, so a specific
+        scope excludes them.  ``None`` keeps the full rollup unchanged.
 
         Returns ``{"kinds": {...}, "warning": {...}, "judged": [...]}``
         where ``kinds`` has one row per fact-kind (``person``,
@@ -1223,6 +1252,33 @@ class ReviewSession:
             self, recalls, fact_map, resolved, {}, set()
         )
 
+        if export_type is not None and export_type not in _EXPORT_TYPE_ORDER:
+            raise ValueError(f"unknown export type {export_type!r}")
+
+        def person_in_scope(person_id: str) -> bool:
+            """True when the person's stamped export_types names the scope.
+
+            ``None`` membership (a review-only index that wrote no
+            export_types) reads as "no scopes": an old index filtered by a
+            specific type shows nothing rather than a fabricated match.
+            """
+            if export_type is None:
+                return True
+            person = self.people_by_id.get(person_id or "")
+            return person is not None and export_type in (
+                person.get("export_types") or []
+            )
+
+        def fact_in_scope(info: dict | None, fallback_person_id: str = "") -> bool:
+            """Any-endpoint membership: one person in scope keeps the fact."""
+            if export_type is None:
+                return True
+            if info is not None:
+                ids = (info.get("person_id"), info.get("person_b_id"))
+            else:
+                ids = (fallback_person_id,)
+            return any(person_in_scope(pid) for pid in ids if pid)
+
         kinds: dict[str, dict[str, int]] = {
             kind: {"correct": 0, "incorrect": 0, "recall": 0,
                    "still_open": 0, "cleared": 0}
@@ -1235,7 +1291,10 @@ class ReviewSession:
         # never miscount); unknown fact_ids fall back to the record's own
         # fact_kind so a stale verdict still lands somewhere honest.
         for fact_id, rec in resolved.items():
-            kind = fact_map.get(fact_id, {}).get("kind") or rec.get("fact_kind", "")
+            info = fact_map.get(fact_id)
+            if not fact_in_scope(info, rec.get("person_id", "")):
+                continue
+            kind = (info or {}).get("kind") or rec.get("fact_kind", "")
             verdict = rec.get("verdict", "")
             if kind == "warning":
                 target = warning
@@ -1258,6 +1317,8 @@ class ReviewSession:
             if verdict not in ("correct", "incorrect"):
                 continue
             info = fact_map.get(fact_id)
+            if not fact_in_scope(info, rec.get("person_id", "")):
+                continue
             kind = (info or {}).get("kind") or rec.get("fact_kind", "")
             if kind not in ("person", "relationship", "marriage", "warning"):
                 continue
@@ -1284,8 +1345,13 @@ class ReviewSession:
             judged.append(row)
 
         # Recall reports are person-domain (missing person / missing vital
-        # fact), so the whole live-recall set lands under ``person``.
-        kinds["person"]["recall"] = len(recalls)
+        # fact), so the whole live-recall set lands under ``person``.  An
+        # unanchored recall names no person and therefore belongs to no
+        # export scope: a specific type excludes it.
+        kinds["person"]["recall"] = sum(
+            1 for rec in recalls.values()
+            if person_in_scope(rec.get("person_id", ""))
+        )
 
         # Cleared recalls: the last record is a cleared tombstone whose
         # fact_kind marks the original as a recall report.
@@ -1293,13 +1359,16 @@ class ReviewSession:
             if rec.get("verdict") == "cleared" and rec.get("fact_kind") in (
                 "recall_person", "recall_fact"
             ):
-                kinds["person"]["cleared"] += 1
+                if person_in_scope(rec.get("person_id", "")):
+                    kinds["person"]["cleared"] += 1
 
         # Still-open: every index fact with no live polarity verdict and
         # no folded live recall (a fact the reviewer reported missing is a
         # recall row, not a still-open row -- one fact, one row).
         for fact_id, info in fact_map.items():
             if fact_id in resolved or fact_id in folded_export_ids:
+                continue
+            if not fact_in_scope(info):
                 continue
             kind = info["kind"]
             if kind == "warning":
@@ -1964,7 +2033,18 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             self._send_json(self.session.open_facts_payload())
             return
         if segments == ["", "api", "verdict-summary"]:
-            self._send_json(self.session.verdict_summary_payload())
+            query = parse_qs(parsed.query)
+            export_type = (query.get("export_type") or [""])[0] or None
+            if export_type is not None and export_type not in _EXPORT_TYPE_ORDER:
+                self._send_json_error(
+                    400,
+                    f"unknown export type {_echo(export_type)!r} -- known types: "
+                    + ", ".join(_EXPORT_TYPE_ORDER),
+                )
+                return
+            self._send_json(
+                self.session.verdict_summary_payload(export_type)
+            )
             return
         if segments == ["", "api", "relationships"]:
             self._send_json(self.session.relationships_payload())
@@ -2616,6 +2696,16 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div class="open-filter-row">
 <label for="open-search">filter by person name</label>
 <input id="open-search" type="search" placeholder="case-insensitive part of the person name or id" autocomplete="off">
+<label for="open-export-type-filter">filter by export type</label>
+<select id="open-export-type-filter">
+<option value="">All</option>
+<option value="full">full</option>
+<option value="linked">linked</option>
+<option value="blood-relatives">blood-relatives</option>
+<option value="blood-spouse-parents">blood-spouse-parents</option>
+<option value="blood-spouse-parents-closure">blood-spouse-parents-closure</option>
+<option value="kinship">kinship</option>
+</select>
 </div>
 <div id="open-kind-chips" class="open-chip-row"></div>
 <div id="open-chips" class="open-chip-row"></div>
@@ -2634,6 +2724,18 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 </div>
 <div id="summary-pane">
 <div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; correct and incorrect counts list the judged facts behind them below the table, while recall, still open and cleared open the matching rows in the Facts tab</span></div>
+<div class="open-filter-row">
+<label for="summary-export-type-filter">filter by export type</label>
+<select id="summary-export-type-filter">
+<option value="">All</option>
+<option value="full">full</option>
+<option value="linked">linked</option>
+<option value="blood-relatives">blood-relatives</option>
+<option value="blood-spouse-parents">blood-spouse-parents</option>
+<option value="blood-spouse-parents-closure">blood-spouse-parents-closure</option>
+<option value="kinship">kinship</option>
+</select>
+</div>
 <div id="summary-list"></div>
 <div id="summary-drilldown"></div>
 </div>
@@ -2654,6 +2756,10 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
    is the one injection surface this page has; it stays closed. */
 
 var people = [];
+/* The compact people list indexed by id, rebuilt whenever /api/people
+   resolves.  The Facts tab's export-type filter reads export_types from
+   here (the same per-person membership the People tab filters on). */
+var peopleById = {};
 var selectedId = null;
 var currentTabName = "people";
 var searchTimer = null;
@@ -3554,6 +3660,12 @@ var openStateSelection = {};
    state (a row can be both open and drifted); it is an additional AND
    over the cached rows, keyed on the payload's ``drifted`` flag. */
 var openDriftedOnly = false;
+/* Quick task 15: the shared export-type filter.  One value drives both the
+   Facts tab (client-side over the cached /api/open rows) and the Verdict
+   summary tab (the scope name travels as ?export_type=, so the counts are
+   narrowed server-side).  '' means All.  A person-link deep link from a
+   filtered summary carries the same value into the Facts tab. */
+var openExportType = "";
 /* M019 S01: the open-facts pane's kind filter, added for the verdict
    summary's drill-down.  A single kind may be selected at a time (radio,
    not multi-toggle): the summary's deep links set exactly one kind.  The
@@ -3650,6 +3762,53 @@ function switchTab(name) {
   }
 }
 
+/* The export-type predicate shared by the Facts tab and its filter
+   select.  ``peopleById`` is the compact /api/people list indexed by id;
+   a person with no export_types (a pre-S06 or review-only index) belongs
+   to no scope.  Any-endpoint membership matches the Verdict summary's
+   server-side rule, so a scope's fact count and its facts agree. */
+function personInExportScope(personId, exportType) {
+  if (!exportType) { return true; }
+  var person = peopleById[personId];
+  return !!(person && (person.export_types || []).indexOf(exportType) !== -1);
+}
+
+function rowMatchesExportType(row) {
+  if (!openExportType) { return true; }
+  var ids = [row.person_id, row.person_a, row.person_b];
+  for (var i = 0; i < ids.length; i += 1) {
+    if (ids[i] && personInExportScope(ids[i], openExportType)) { return true; }
+  }
+  return false;
+}
+
+var openExportTypeSelect = document.getElementById("open-export-type-filter");
+var summaryExportTypeSelect = document.getElementById("summary-export-type-filter");
+
+/* One export-type value drives both tabs: the People tab keeps its own
+   filter, while Facts and Verdict summary share this one so a drill-down
+   from a filtered summary lands on exactly the facts the count covered.
+   Facts re-render from the cached /api/open payload (no fetch); the
+   summary re-fetches its narrowed rollup.  Every change is routed state,
+   written with replaceState so a per-selection change never spams the
+   back stack. */
+function applyExportTypeFilter(value, route) {
+  openExportType = value || "";
+  [openExportTypeSelect, summaryExportTypeSelect].forEach(function (select) {
+    if (select && select.value !== openExportType) { select.value = openExportType; }
+  });
+  renderOpenFactsList();
+  if (currentTabName === "summary") { renderVerdictSummary(); }
+  if (route) { history.replaceState(null, "", serializeState()); }
+}
+
+openExportTypeSelect.addEventListener("change", function () {
+  applyExportTypeFilter(openExportTypeSelect.value, true);
+});
+summaryExportTypeSelect.addEventListener("change", function () {
+  applyExportTypeFilter(summaryExportTypeSelect.value, true);
+});
+
 /* Fetch half of the split render: the one GET /api/open this tab zone
    owns.  The header count is the full Σ(row.counted) over ALL fetched
    rows -- it never moves with the filters below (M013's count pin
@@ -3713,15 +3872,22 @@ function renderOpenFactsList() {
   var nameMatches = rows.filter(function (row) {
     return openPersonLabel(row).indexOf(openNameQuery) !== -1;
   });
+  /* Export-type filter (quick task 15): the same per-person
+     ``export_types`` membership the People tab filters on.  A fact
+     qualifies when any person it names belongs to the scope -- one
+     endpoint of a relationship/marriage is enough.  Unanchored recall
+     rows name no person and are excluded by a specific type. */
+  var exportMatches = nameMatches.filter(rowMatchesExportType);
   /* Kind filter (M019 S01): a single-select radio over the summary's four
-     fact kinds.  Counts are per-kind over the name-filtered rows; the
-     selected kind narrows those rows before the state chips count. */
+     fact kinds.  Counts are per-kind over the name- and export-filtered
+     rows; the selected kind narrows those rows before the state chips
+     count. */
   var anyKind = false;
   OPEN_KIND_FILTERS.forEach(function (kind) {
     if (openKindSelection[kind]) { anyKind = true; }
   });
   OPEN_KIND_FILTERS.forEach(function (kind) {
-    var count = nameMatches.filter(function (row) {
+    var count = exportMatches.filter(function (row) {
       return openRowSummaryKind(row) === kind;
     }).length;
     var chip = actionButton(kind + " (" + count + ")", function () {
@@ -3730,7 +3896,7 @@ function renderOpenFactsList() {
     chip.setAttribute("aria-pressed", openKindSelection[kind] ? "true" : "false");
     kindChipsEl.appendChild(chip);
   });
-  var kindMatches = nameMatches.filter(function (row) {
+  var kindMatches = exportMatches.filter(function (row) {
     return !anyKind || openKindSelection[openRowSummaryKind(row)];
   });
   var stateCounts = {};
@@ -3762,7 +3928,7 @@ function renderOpenFactsList() {
     if (anySelected && !selectedStates[openRowState(row)]) { return false; }
     return !openDriftedOnly || row.drifted === true;
   });
-  var filterActive = openNameQuery !== "" || anyKind || anySelected || openDriftedOnly;
+  var filterActive = openNameQuery !== "" || openExportType !== "" || anyKind || anySelected || openDriftedOnly;
   if (filterActive) {
     shownEl.textContent = "showing " + shown.length + " of " + rows.length;
   }
@@ -4069,10 +4235,19 @@ var OF_QUERY_PARAM = "ofq";          // Open-facts name filter (percent-encoded 
 var OF_STATE_PARAM = "ofs";          // Open-facts state filter, comma-separated subset
 var OF_KIND_PARAM = "ofk";           // Open-facts kind filter, comma-separated subset
 var OF_DRIFTED_PARAM = "ofd";        // Open-facts drifted-only filter ("1")
+var OF_EXPORT_TYPE_PARAM = "ofe";    // Facts/summary export-type filter (one scope name)
 var DISCOVERY_ZOOM_PARAM = "z";      // Discovery zoom (0.25x-3x, 2 decimals)
 var DISCOVERY_SCROLL_X_PARAM = "sx"; // Discovery horizontal scroll (2 decimals)
 var DISCOVERY_SCROLL_Y_PARAM = "sy"; // Discovery vertical scroll (2 decimals)
 var EXPANDED_PARAM = "ex";           // Discovery expanded node ids, comma-separated
+
+/* The canonical GEDCOM export-scope names, restated from
+   review_export.EXPORT_TYPE_ORDER for URL validation (the server owns the
+   authoritative tuple and the source-pin test holds them equal). */
+var _EXPORT_TYPE_ORDER = [
+  "full", "linked", "blood-relatives", "blood-spouse-parents",
+  "blood-spouse-parents-closure", "kinship"
+];
 var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"];
 
 /* The full routing snapshot: tab, selected person, Open-facts filters,
@@ -4091,6 +4266,7 @@ function serializeState() {
   var kinds = OPEN_KIND_FILTERS.filter(function (k) { return openKindSelection[k]; });
   if (kinds.length) { params.set(OF_KIND_PARAM, kinds.join(",")); }
   if (openDriftedOnly) { params.set(OF_DRIFTED_PARAM, "1"); }
+  if (openExportType) { params.set(OF_EXPORT_TYPE_PARAM, openExportType); }
   if (discoveryView.zoom !== null) {
     params.set(DISCOVERY_ZOOM_PARAM, Number(discoveryView.zoom.toFixed(2)));
     params.set(DISCOVERY_SCROLL_X_PARAM, Number(discoveryView.scrollLeft.toFixed(2)));
@@ -4119,6 +4295,8 @@ function parseState() {
   if (ofk !== null) { state.ofk = ofk.split(","); }
   var ofd = q.get(OF_DRIFTED_PARAM);
   if (ofd !== null) { state.drifted = ofd === "1"; }
+  var ofe = q.get(OF_EXPORT_TYPE_PARAM);
+  if (ofe !== null) { state.ofe = ofe; }
   var z = q.get(DISCOVERY_ZOOM_PARAM);
   if (z !== null) {
     state.zoom = Number(z);
@@ -4167,6 +4345,13 @@ function applyState(state) {
     if (OPEN_KIND_FILTERS.indexOf(k) !== -1) { openKindSelection[k] = true; }
   });
   openDriftedOnly = state.drifted === true;
+  /* Export-type filter (quick task 15): an unknown value is ignored, just
+     like the state/kind vocabularies above; both selects are synced so a
+     restored URL shows the filter it describes. */
+  openExportType = _EXPORT_TYPE_ORDER.indexOf(state.ofe) !== -1 ? state.ofe : "";
+  [openExportTypeSelect, summaryExportTypeSelect].forEach(function (select) {
+    if (select) { select.value = openExportType; }
+  });
 
   var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
   switchTab(tab);
@@ -4498,7 +4683,11 @@ function renderVerdictSummary() {
   listEl.textContent = "";
   var drillEl = document.getElementById("summary-drilldown");
   if (drillEl) { drillEl.textContent = ""; }
-  getJSON("/api/verdict-summary").then(function (result) {
+  var url = "/api/verdict-summary";
+  if (openExportType) {
+    url += "?export_type=" + encodeURIComponent(openExportType);
+  }
+  getJSON(url).then(function (result) {
     if (result.status !== 200) {
       listEl.appendChild(el("p", "missing", "could not load the verdict summary"));
       return;
@@ -5152,6 +5341,8 @@ getJSON("/api/session").then(function (result) {
 getJSON("/api/people").then(function (result) {
   if (result.status === 200) {
     people = result.payload || [];
+    peopleById = {};
+    people.forEach(function (p) { peopleById[p.id] = p; });
   }
   /* Apply the routed snapshot now that the people list is in place, so a
      routed person's highlight renders on the first paint (showPerson

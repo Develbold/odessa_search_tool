@@ -3358,7 +3358,9 @@ def test_verdict_summary_shell_fetches_and_renders_kind_rows():
     """The pane reads /api/verdict-summary and renders three kind rows plus
     the warning bucket, each column a deep-linkable number."""
     shell = review_explorer._SHELL_HTML
-    assert 'getJSON("/api/verdict-summary")' in shell
+    assert 'var url = "/api/verdict-summary";' in shell
+    assert 'url += "?export_type=" + encodeURIComponent(openExportType);' in shell
+    assert "getJSON(url)" in shell
     assert "SUMMARY_KINDS" in shell
     assert "buildSummaryTable" in shell
     assert "summaryCell" in shell
@@ -3546,7 +3548,8 @@ def test_verdict_summary_tab_reachable_over_live_server(server):
     assert 'id="tab-summary"' in html
     assert 'id="summary-pane"' in html
     assert 'navigateTab("summary", "push")' in html
-    assert 'getJSON("/api/verdict-summary")' in html
+    assert 'var url = "/api/verdict-summary";' in html
+    assert "getJSON(url)" in html
 
     status, headers, payload = _json(server.base + "/api/verdict-summary")
     assert status == 200
