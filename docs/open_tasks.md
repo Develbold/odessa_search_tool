@@ -4800,6 +4800,11 @@ same 407/632/463/749 figures the README flag rows and overview table
 carry. They are not a live measurement made in this isolated worktree;
 see the owed per-file table and step below.
 
+`--gedcom-export-all` is a convenience alias for the four opt-in scope
+flags: when `gedcom` is among `--formats`, it writes all six files above
+in one run. It is not a separate export and it does not bypass the
+`gedcom` format gate; it simply selects the four opt-in scopes together.
+
 **Live per-file validation record (owed).** One `INDI` per person, so the
 live `INDI` count must equal the people count above. `FAM` and `SOUR` are
 per-file and cannot be derived from the person counts, so they stay owed

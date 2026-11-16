@@ -134,6 +134,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "blood-spouse-parents set, so every FAM record stays whole. Off by default",
     )
     parser.add_argument(
+        "--gedcom-export-all", action="store_true",
+        help="When GEDCOM is exported, write every opt-in GEDCOM scope at once: "
+             "equivalent to passing --gedcom-kinship, --gedcom-blood-relatives, "
+             "--gedcom-blood-spouse-parents and "
+             "--gedcom-blood-spouse-parents-closure together. The full and linked "
+             "GEDCOMs are written as usual. Off by default",
+    )
+    parser.add_argument(
         "--cache-dir", type=Path, default=Path(".odessa_cache"),
         help="Directory for the on-disk HTTP response cache, shared across runs/output dirs (default .odessa_cache)",
     )
@@ -232,6 +240,18 @@ def _missing_crawl_args(args: argparse.Namespace) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    # --gedcom-export-all is a spelling convenience only: it selects every
+    # opt-in GEDCOM scope at once. Resolving the alias onto the four
+    # individual flags here (rather than teaching the export leg a second
+    # concept) keeps one source of truth: the same four flags still gate
+    # each write, and the alias is inert without the gedcom format exactly
+    # like them.
+    if args.gedcom_export_all:
+        args.gedcom_kinship = True
+        args.gedcom_blood_relatives = True
+        args.gedcom_blood_spouse_parents = True
+        args.gedcom_blood_spouse_parents_closure = True
 
     # Cache commands are dispatched before anything crawl-shaped happens:
     # they must never create an odessa_results dir (setup_logging), never

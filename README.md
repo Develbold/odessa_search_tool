@@ -116,6 +116,7 @@ Key options:
 | `--gedcom-blood-relatives` | When `gedcom` is exported, also write `<base>_blood_relatives.ged` -- only the origin, blood relatives and their spouses, with **no** family closure, so a spouse's own parents stay out (407 people on the Musterberg corpus). Off by default; combines freely with the other GEDCOM flags |
 | `--gedcom-blood-spouse-parents` | When `gedcom` is exported, also write `<base>_blood_spouse_parents.ged` -- the blood-relatives set plus every parent of a spouse, so a spouse does not appear with no family of origin (463 on the Musterberg corpus). This is *not* a superset of `_kinship.ged`: the kinship closure already reaches those parents through the family they share. Off by default |
 | `--gedcom-blood-spouse-parents-closure` | When `gedcom` is exported, also write `<base>_blood_spouse_parents_closure.ged` -- the family closure of the blood-spouse-parents set, so every FAM record stays whole (749 on the Musterberg corpus). Off by default |
+| `--gedcom-export-all` | Shorthand for the four opt-in scope flags above: with `gedcom` among `--formats` (the default), write every GEDCOM file in one run -- the default full and linked files plus `<base>_kinship.ged`, `<base>_blood_relatives.ged`, `<base>_blood_spouse_parents.ged` and `<base>_blood_spouse_parents_closure.ged`. Equivalent to passing `--gedcom-kinship --gedcom-blood-relatives --gedcom-blood-spouse-parents --gedcom-blood-spouse-parents-closure` together. Off by default |
 | `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
 | `--review-only` | Write only the review export -- equivalent to `--formats review`. Skips GEDCOM, GraphML, CSV, DOT and PNG, including the linked GEDCOM. A conflicting explicit `--formats` list -- anything other than the default list or `review` itself -- is refused with a usage error, never silently overridden |
 | `--tui` | Show a live status block instead of scrolling log lines (see below). Needs the `tui` extra |
@@ -214,6 +215,12 @@ are written byte-for-byte as before, and the flags combine freely.
 | kinship (blood-relatives closure) | `--gedcom-kinship` | `<base>_kinship.ged` | the blood-relatives seed plus the rest of every family it sits in, so no `FAM` record is left partial |
 | blood-spouse-parents | `--gedcom-blood-spouse-parents` | `<base>_blood_spouse_parents.ged` | the blood-relatives set plus every parent of a spouse, so a spouse is not exported with no family of origin |
 | blood-spouse-parents closure | `--gedcom-blood-spouse-parents-closure` | `<base>_blood_spouse_parents_closure.ged` | the family closure of the blood-spouse-parents set |
+
+`--gedcom-export-all` selects all four opt-in scopes at once, so a
+single run with `gedcom` among `--formats` writes all six files above.
+It is a spelling convenience over the four flags, not a separate export
+mode: the same `gedcom` format gate applies, and the full and linked
+files are still the two defaults.
 
 The export-content overview (planning census for the reviewed corpus):
 

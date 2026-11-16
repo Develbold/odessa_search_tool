@@ -172,6 +172,12 @@ def test_kinship_detail_is_off_by_default():
     assert CrawlConfig(given_name="Otto", surname="Brenner").kinship_detail is False
 
 
+def test_gedcom_export_all_is_off_by_default():
+    # The convenience alias must never silently turn the extra GEDCOM
+    # scopes on for an ordinary run.
+    assert _parse().gedcom_export_all is False
+
+
 def test_kinship_detail_reaches_crawl_config(tmp_path, monkeypatch):
     captured = {}
 

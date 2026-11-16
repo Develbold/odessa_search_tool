@@ -223,6 +223,70 @@ def test_all_gedcom_flags_together_write_the_four_opt_in_files(tmp_path, monkeyp
     }
 
 
+def test_gedcom_export_all_writes_every_available_gedcom(tmp_path, monkeypatch):
+    """The one-flag form selects every opt-in scope, so a single run writes
+    all six GEDCOM files -- the two defaults plus the four opt-in scopes."""
+    _stub_crawl(monkeypatch)
+
+    assert _run(tmp_path, "--gedcom-export-all") == 0
+
+    written = {path.name for path in tmp_path.glob("*.ged")}
+    assert written == {
+        _FULL_NAME,
+        _LINKED_NAME,
+        _KINSHIP_NAME,
+        _BLOOD_NAME,
+        _BLOOD_SPOUSE_PARENTS_NAME,
+        _BLOOD_SPOUSE_PARENTS_CLOSURE_NAME,
+    }, "--gedcom-export-all must write every GEDCOM scope"
+
+
+def test_gedcom_export_all_is_byte_identical_to_the_four_flags(
+    tmp_path, monkeypatch,
+):
+    """The alias is a spelling convenience over the four flags, not a
+    separate export mode: every file must match the explicit run byte for
+    byte."""
+    explicit_dir = tmp_path / "explicit"
+    all_dir = tmp_path / "all"
+    _stub_crawl(monkeypatch)
+
+    assert _run(
+        explicit_dir,
+        "--gedcom-kinship",
+        "--gedcom-blood-relatives",
+        "--gedcom-blood-spouse-parents",
+        "--gedcom-blood-spouse-parents-closure",
+    ) == 0
+    assert _run(all_dir, "--gedcom-export-all") == 0
+
+    for name in (
+        _FULL_NAME,
+        _LINKED_NAME,
+        _KINSHIP_NAME,
+        _BLOOD_NAME,
+        _BLOOD_SPOUSE_PARENTS_NAME,
+        _BLOOD_SPOUSE_PARENTS_CLOSURE_NAME,
+    ):
+        assert (explicit_dir / name).read_bytes() == (all_dir / name).read_bytes(), (
+            f"{name} differs between the explicit flags and --gedcom-export-all"
+        )
+
+
+def test_gedcom_export_all_is_inert_without_the_gedcom_format(
+    tmp_path, monkeypatch,
+):
+    """It shares the individual flags' gedcom-format gate; a CSV-only run
+    must not create a GEDCOM of any kind."""
+    _stub_crawl(monkeypatch)
+
+    assert _run(tmp_path, "--gedcom-export-all", formats=("csv",)) == 0
+
+    assert not list(tmp_path.glob("*.ged")), (
+        "no GEDCOM of any kind may be written when gedcom is not in --formats"
+    )
+
+
 def test_blood_files_export_the_expected_scope_membership(tmp_path, monkeypatch):
     graph, people = _blood_graph()
     blood = _ids((

@@ -239,8 +239,9 @@ def test_docs_section_records_tag_coverage():
 def test_readme_documents_every_gedcom_flag():
     table = _key_options_table()
     flags = _gedcom_flags()
-    assert len(flags) == 4, (
-        f"expected the four opt-in GEDCOM scope flags, parser has {flags!r}"
+    assert len(flags) == 5, (
+        "expected the four opt-in GEDCOM scope flags plus the "
+        f"--gedcom-export-all convenience alias, parser has {flags!r}"
     )
     for flag in flags:
         assert f"`{flag}`" in table, (
