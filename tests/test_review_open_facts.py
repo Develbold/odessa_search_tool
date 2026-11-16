@@ -1541,15 +1541,19 @@ def test_reviewed_marker_case_and_whitespace_insensitive(tmp_path: Path) -> None
     }
 
 
-def test_drifted_flag_marks_the_matched_fact_not_the_recycled_id(
+def test_recycled_id_identity_reattaches_the_label_to_its_real_fact(
     tmp_path: Path,
 ) -> None:
-    """The chip's flag marks the fact the refused verdict was about.
+    """M056/S03: an unambiguous cross-cycle identity reattaches the verdict.
 
-    A drifted record is one whose ``fact_id`` now names different content.
-    Marking that occupied id would invite the reviewer to re-record the
-    wrong fact; the stored cross-cycle key identifies the real target, so
-    the target row (and only it) carries ``drifted``.
+    The record is stored under ``P1/birth_year`` but its legacy
+    ``stable_key`` names Wilhelm's birth place.  The stored id now holds
+    different content, so the pre-S03 read path refused the verdict and
+    only flagged the matched fact as ``drifted``.  The S03 resolution
+    order resolves the record by that key instead: the label lands on
+    ``P1/birth_place`` (judged, not drifted), the recycled id keeps no
+    judgment, and the reattachment is reported as its own note so the
+    stale sidecar id is never silent.
     """
     session = _make_session(tmp_path)
     store = _store_for(session)
@@ -1569,8 +1573,52 @@ def test_drifted_flag_marks_the_matched_fact_not_the_recycled_id(
     assert recycled is not None
     assert target is not None
     assert recycled["drifted"] is False
-    assert target["drifted"] is True
+    assert recycled["judged"] is False
+    assert recycled["verdict"] is None
+    # The reattached label is applied to the fact its identity names.
+    assert target["drifted"] is False
+    assert target["judged"] is True
+    assert target["verdict"] == "correct"
     assert target["reviewed"]["verdict"] == "correct"
+    codes = [n["code"] for n in payload["notes"]]
+    assert codes.count("drifted_verdict_records") == 0
+    assert codes.count("reattached_verdict_records") == 1
+    assert session.drifted_verdicts() == {}
+    assert list(session.reattached_verdicts()) == ["P1/birth_year"]
+    assert list(session.resolved_fact_verdicts()) == ["P1/birth_place"]
+
+
+def test_recycled_id_with_no_resolving_identity_stays_drifted(
+    tmp_path: Path,
+) -> None:
+    """A recycled id whose record carries no usable identity stays refused.
+
+    The stored ``stable_key`` names content the export does not carry, so
+    the record resolves nowhere while its id is occupied by different
+    content -- the drift note and chip are the only honest report.
+    """
+    session = _make_session(tmp_path)
+    store = _store_for(session)
+    store.record(
+        fact_id="P1/birth_year",
+        verdict="correct",
+        comment="some other family's fact",
+        person_id="P1",
+        fact_kind="person",
+        stable_key=review_verdicts.stable_fact_key(
+            "Someone Else", "birth_year", "1700"
+        ),
+    )
+    payload = session.open_facts_payload()
+    row = _row_by_fact_id(payload["rows"], "P1/birth_year")
+    assert row is not None
+    assert row["judged"] is False
+    assert row["verdict"] is None
+    assert list(session.drifted_verdicts()) == ["P1/birth_year"]
+    assert list(session.resolved_fact_verdicts()) == []
+    codes = [n["code"] for n in payload["notes"]]
+    assert codes.count("drifted_verdict_records") == 1
+    assert codes.count("reattached_verdict_records") == 0
     assert [n["code"] for n in payload["notes"]].count(
         "drifted_verdict_records"
     ) == 1

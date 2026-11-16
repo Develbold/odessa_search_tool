@@ -9,8 +9,12 @@ current export's fact id by the *content* identity rather than by the
 legacy ``stable_key`` band-aid (which is not unique: the same name +
 field + value can name more than one fact).
 
-This script re-anchors those live records by appending records bound to the
-current export's fact ids.  It never rewrites or deletes an existing
+This script re-anchors those live records by appending, per judgment, TWO
+records: a ``cleared`` tombstone on the SOURCE fact id (so the reviewer's
+one judgment no longer counts twice) and a live record on the current
+export's fact id carrying the TARGET's ``stable_fact_id``/``stable_key``
+(so the next re-crawl binds by the current identity, not by the stale or
+conflicting source identity).  It never rewrites or deletes an existing
 sidecar line and never mutates the index: the only disk writes are the
 backup and the appended lines, the same annotation-only boundary
 ``review_verdicts`` honours (MEM046).
@@ -51,10 +55,14 @@ Planning:
 6. Candidates are deduplicated per *target* fact id: the newest
    ``recorded_at`` wins and ties break by source ``fact_id`` ascending (the
    explorer's ``_reviewed_by_key`` rule); losers are counted ``superseded``.
-7. The plan carries the original content and identity fields because the
-   applier appends them verbatim; the *report* renders ids only, so stdout
-   stays name-free (INV-05).  ``--fact-ids-file`` writes the source/target
-   id pairs for operator inspection.
+7. The plan carries the original content (``verdict``/``comment``/
+   ``recorded_at``) plus two identities: the TARGET's ``stable_key`` and
+   ``stable_fact_id`` (derived from the current index's target fact, which
+   the live record must carry) and the SOURCE record's ``person_id``,
+   ``fact_kind``, ``stable_key`` and ``stable_fact_id`` (which the
+   tombstone must carry).  The *report* renders ids only, so stdout stays
+   name-free (INV-05).  ``--fact-ids-file`` writes the source/target id
+   pairs for operator inspection.
 
 Apply (``--apply``; the default is a dry run) appends the planned records
 directly rather than calling ``VerdictStore.record()``: ``record()``
@@ -69,19 +77,28 @@ preserves the original ``recorded_at`` byte-for-byte.  The steps, in order:
 2. Write a byte-for-byte backup
    ``<sidecar>.pre-reanchor-<UTC timestamp>`` before any append.  A run
    with nothing to append writes no backup at all.
-3. Append one JSON line per planned re-anchor, in the ``VerdictStore``
-   record shape, preserving the ORIGINAL ``recorded_at``, ``stable_key``
-   and ``stable_fact_id``, then ``fsync``.  Existing lines are never
-   touched or rewritten.  A target whose live record already carries the
-   same verdict, comment and ``recorded_at`` is skipped and counted
-   ``already_bound``, so a second ``--apply`` appends zero lines.
+3. Append TWO JSON lines per planned re-anchor, in target-id order and
+   per entry tombstone-then-live, then ``fsync``.  The tombstone is a
+   ``cleared`` record on the SOURCE fact id stamped with one ``now``
+   timestamp and inheriting the source's ``person_id``/``fact_kind`` and
+   (when stored) ``stable_key``/``stable_fact_id`` -- mirroring
+   ``VerdictStore.clear()``.  The live record is the ``VerdictStore``
+   record shape under the TARGET fact id, preserving the ORIGINAL
+   ``recorded_at`` and stamping the TARGET's ``stable_key`` and
+   ``stable_fact_id``.  Existing lines are never touched or rewritten.  A
+   target whose live record already carries the same verdict, comment and
+   ``recorded_at`` (and whose source is already cleared) is skipped and
+   counted ``already_bound``, so a second ``--apply`` appends zero lines
+   and writes no backup.
 4. Reload through ``VerdictStore.load()`` and assert every target fact id
-   now has the intended live record.  A failed assertion exits non-zero
-   (4) with a name-free message; the backup remains in place.
+   now has the intended live record and every distinct source fact id a
+   ``cleared`` tombstone.  A failed assertion exits non-zero (4) with a
+   name-free message; the backup remains in place.
 
 Exit codes: 0 success (dry or applied), 2 load/IO/validation error, 3 the
 sidecar changed between planning and writing, 4 the post-apply reload did
-not observe every intended record.
+not observe every intended record (the live re-anchor or its source
+tombstone).
 
 Usage (dry run is the default; ``--apply`` is required to write):
   python scripts/reanchor_verdicts_by_stable_id.py \
@@ -272,7 +289,8 @@ class ReanchorPlan:
             f"gone={counts.get('gone', 0)} "
             f"unverifiable={counts.get('unverifiable', 0)} "
             f"drifted={counts.get('drifted', 0)} "
-            f"recalls={counts.get('recalls', 0)}"
+            f"recalls={counts.get('recalls', 0)} "
+            f"tombstoned={counts.get('tombstoned', 0)}"
         )
 
 
@@ -326,6 +344,7 @@ def plan_reanchor(sidecar_path: Path | str, index_path: Path | str) -> ReanchorP
         "drifted": 0,
         "candidates": 0,
         "reanchored": 0,
+        "tombstoned": 0,
         "superseded": 0,
     }
 
@@ -419,9 +438,18 @@ def plan_reanchor(sidecar_path: Path | str, index_path: Path | str) -> ReanchorP
                 "recorded_at": rec.get("recorded_at", ""),
                 "person_id": owner_person_id(target_fact),
                 "fact_kind": target_fact.kind,
-                "stable_key": stored_key,
-                "stable_fact_id": stored_stable_id,
+                # The TARGET's identity: the live record must carry the
+                # current export's identity, never the stale/conflicting
+                # source one (that would re-break cross-crawl binding).
+                "stable_key": stable_key_for_fact(target_fact),
+                "stable_fact_id": stable_fact_id_for_fact(target_fact),
                 "matched_by": matched_by,
+                # The SOURCE record's identity: the tombstone inherits it
+                # exactly as VerdictStore.clear() does.
+                "source_person_id": rec.get("person_id", ""),
+                "source_fact_kind": rec.get("fact_kind", ""),
+                "source_stable_key": stored_key,
+                "source_stable_fact_id": stored_stable_id,
             }
         )
 
@@ -444,6 +472,9 @@ def plan_reanchor(sidecar_path: Path | str, index_path: Path | str) -> ReanchorP
             superseded += 1
 
     counts["reanchored"] = len(by_target)
+    # Every re-anchored source is tombstoned, so one judgment yields one
+    # cleared source and one live target record.
+    counts["tombstoned"] = len(by_target)
     counts["superseded"] = superseded
     entries = [by_target[target] for target in sorted(by_target)]
     return ReanchorPlan(entries=entries, counts=counts)
@@ -478,15 +509,18 @@ def sidecar_fingerprint(sidecar_path: Path | str) -> tuple[int, str]:
 class ApplyResult:
     """Outcome of one ``--apply`` run.
 
-    ``appended`` counts lines written this run, ``already_bound`` counts
-    planned targets the live sidecar already satisfied, and ``backup_path``
-    is ``None`` when there was nothing to append (a no-op run writes no
-    backup).  ``verified`` is False only when the post-append reload did
-    not observe every intended record.
+    ``appended`` counts LIVE (re-anchor) records written this run,
+    ``tombstoned`` counts ``cleared`` source tombstones written this run,
+    ``already_bound`` counts planned targets the live sidecar already
+    satisfied, and ``backup_path`` is ``None`` when there was nothing to
+    append (a no-op run writes no backup).  ``verified`` is False only when
+    the post-append reload did not observe every intended record or its
+    source tombstone.
     """
 
     appended: int = 0
     already_bound: int = 0
+    tombstoned: int = 0
     backup_path: Path | None = None
     verified: bool = True
 
@@ -494,18 +528,21 @@ class ApplyResult:
         backup = "written" if self.backup_path is not None else "not-needed"
         return (
             f"{SUMMARY_PREFIX} apply appended={self.appended} "
-            f"already_bound={self.already_bound} backup={backup}"
+            f"already_bound={self.already_bound} "
+            f"tombstoned={self.tombstoned} backup={backup}"
         )
 
 
 def _entry_record(entry: dict) -> dict:
-    """The JSON line to append for one planned re-anchor.
+    """The live JSON line to append for one planned re-anchor.
 
-    Mirrors the ``VerdictStore.record()`` shape, but keeps the ORIGINAL
-    ``recorded_at`` (instead of stamping now) so provenance survives and
-    the sidecar's newest-wins ordering is unchanged.  ``stable_key`` and
-    ``stable_fact_id`` are stored whenever the source carried one, exactly
-    as ``record()`` would.
+    Mirrors the ``VerdictStore.record()`` shape under the TARGET fact id,
+    but keeps the ORIGINAL ``recorded_at`` (instead of stamping now) so
+    provenance survives and the sidecar's newest-wins ordering is
+    unchanged.  ``stable_key`` and ``stable_fact_id`` are the TARGET's
+    identity (derived from the current index), stored whenever non-empty
+    exactly as ``record()`` would -- carrying the source's stale or
+    conflicting identity here would re-break cross-crawl binding.
     """
     record = {
         "schema_version": VERDICT_SCHEMA_VERSION,
@@ -521,6 +558,38 @@ def _entry_record(entry: dict) -> dict:
     if entry["stable_fact_id"]:
         record["stable_fact_id"] = entry["stable_fact_id"]
     return record
+
+
+def _tombstone_record(entry: dict, recorded_at: str) -> dict:
+    """The ``cleared`` tombstone line to append for one re-anchored source.
+
+    Clears the SOURCE fact id so the reviewer's single judgment appears
+    once, not twice: ``VerdictStore.resolved()`` drops the cleared source
+    and keeps only the live target record.  The identity fields mirror
+    ``VerdictStore.clear()``'s inheritance of the prior record's
+    ``stable_key``/``stable_fact_id`` (omitted when the source carried
+    none), so a cleared source still reads as reviewed under either
+    identity.  *recorded_at* is one ``now`` stamp for the whole batch.
+    """
+    record = {
+        "schema_version": VERDICT_SCHEMA_VERSION,
+        "fact_id": entry["source_fact_id"],
+        "verdict": "cleared",
+        "comment": "",
+        "person_id": entry["source_person_id"],
+        "fact_kind": entry["source_fact_kind"],
+        "recorded_at": recorded_at,
+    }
+    if entry["source_stable_key"]:
+        record["stable_key"] = entry["source_stable_key"]
+    if entry["source_stable_fact_id"]:
+        record["stable_fact_id"] = entry["source_stable_fact_id"]
+    return record
+
+
+def _tombstone_live_matches(record: dict | None) -> bool:
+    """True when *record* is already the ``cleared`` source tombstone."""
+    return record is not None and record.get("verdict") == "cleared"
 
 
 def _entry_live_matches(record: dict | None, entry: dict) -> bool:
@@ -578,51 +647,87 @@ def apply_reanchor(
         )
 
     if not plan.entries:
-        return ApplyResult(appended=0, already_bound=0, backup_path=None)
+        return ApplyResult(appended=0, already_bound=0, tombstoned=0, backup_path=None)
 
-    # Idempotency guard: skip targets the live file already satisfies
-    # (a previous --apply, or an equivalent record written by hand).
+    # Idempotency guard: skip entries the live file already satisfies (a
+    # previous --apply, or an equivalent record written by hand).  An entry
+    # is satisfied only when BOTH halves of the judgment are present: the
+    # live target record with the same content AND (for a distinct source)
+    # the cleared source tombstone.  A second --apply therefore appends
+    # nothing and writes no backup.
     live = VerdictStore(sidecar_path).load()
-    to_append = [
-        entry
-        for entry in plan.entries
-        if not _content_matches(
+
+    def _needs_tombstone(entry: dict) -> bool:
+        return entry["source_fact_id"] != entry["target_fact_id"] and not (
+            _tombstone_live_matches(live.get(entry["source_fact_id"]))
+        )
+
+    def _needs_live(entry: dict) -> bool:
+        return not _content_matches(
             live.get(entry["target_fact_id"], {}),
             entry["verdict"],
             entry["comment"],
             entry["recorded_at"],
         )
+
+    to_append = [
+        entry
+        for entry in plan.entries
+        if _needs_tombstone(entry) or _needs_live(entry)
     ]
     already_bound = len(plan.entries) - len(to_append)
     if not to_append:
         return ApplyResult(
-            appended=0, already_bound=already_bound, backup_path=None
+            appended=0,
+            already_bound=already_bound,
+            tombstoned=0,
+            backup_path=None,
         )
 
     # Step 2: byte-for-byte backup of the verified bytes before any append.
     backup_path = _backup_path_for(sidecar_path)
     backup_path.write_bytes(current_bytes)
 
-    # Step 3: append-only batch, one JSON line per re-anchor, fsync once.
-    # Deliberately not VerdictStore.record(): it stamps recorded_at to now,
-    # which would destroy provenance and newest-wins ordering.
+    # Step 3: append-only batch, tombstone then live per entry in target-id
+    # order, fsync once.  Deliberately not VerdictStore.record(): it stamps
+    # recorded_at to now, which would destroy provenance and newest-wins
+    # ordering.  One `now` stamp serves every tombstone in the batch.
+    tombstone_now = datetime.now(timezone.utc).isoformat()
+    appended = 0
+    tombstoned = 0
     with open(sidecar_path, "ab") as fh:
-        for entry in to_append:
-            line = json.dumps(_entry_record(entry), ensure_ascii=False)
+        def _write(record: dict) -> None:
+            line = json.dumps(record, ensure_ascii=False)
             assert "\n" not in line, "json.dumps produced an embedded newline"
             fh.write(line.encode("utf-8") + b"\n")
+
+        for entry in to_append:
+            if _needs_tombstone(entry):
+                _write(_tombstone_record(entry, tombstone_now))
+                tombstoned += 1
+            if _needs_live(entry):
+                _write(_entry_record(entry))
+                appended += 1
         fh.flush()
         os.fsync(fh.fileno())
 
-    # Step 4: reload through the store and assert the intended live record.
+    # Step 4: reload through the store and assert the intended live record
+    # and (for a distinct source) the source tombstone.
     live_after = VerdictStore(sidecar_path).load()
-    verified = all(
-        _entry_live_matches(live_after.get(entry["target_fact_id"]), entry)
-        for entry in to_append
-    )
+    verified = True
+    for entry in to_append:
+        if entry["source_fact_id"] != entry["target_fact_id"] and not (
+            _tombstone_live_matches(live_after.get(entry["source_fact_id"]))
+        ):
+            verified = False
+        if not _entry_live_matches(
+            live_after.get(entry["target_fact_id"]), entry
+        ):
+            verified = False
     return ApplyResult(
-        appended=len(to_append),
+        appended=appended,
         already_bound=already_bound,
+        tombstoned=tombstoned,
         backup_path=backup_path,
         verified=verified,
     )

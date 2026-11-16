@@ -214,6 +214,7 @@ import re
 import sys
 import threading
 from collections import OrderedDict
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -304,6 +305,37 @@ def _echo(text: str, limit: int = _ERROR_ECHO_LIMIT) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
+@dataclass
+class VerdictResolution:
+    """One live sidecar read mapped onto the current export's fact ids.
+
+    M056/S03 makes the read path resolve every stored record through the
+    cross-crawl identity order instead of trusting its stored ``fact_id``
+    (which a re-crawl's ``P<n>`` renumber recycles, D150).  The four views
+    below are the parts every payload needs:
+
+    - ``records``: every live stored record, keyed by its own ``fact_id``
+      (last line wins, the store's documented rule).
+    - ``targets``: stored ``fact_id`` -> the current fact id the record
+      names.  A record whose fact is genuinely gone maps to its own id (it
+      keeps the pre-S03 stale shape); a refused record maps to ``None``.
+    - ``resolved``: current fact id -> the record applied to it.  A stored
+      id that now resolves to a *different* current id is re-keyed here,
+      which is what makes a verdict reattach after a renumber.
+    - ``reattached``: stored ``fact_id`` -> record whose target id differs
+      from the stored one (reported so the stale sidecar stays visible).
+    - ``refused``: stored ``fact_id`` -> record that names no current fact
+      while the stored id now holds different content (the recycled-id
+      case, INV-03: the verdict is rejected, never the fact).
+    """
+
+    records: dict[str, dict] = field(default_factory=dict)
+    targets: dict[str, str | None] = field(default_factory=dict)
+    resolved: dict[str, dict] = field(default_factory=dict)
+    reattached: dict[str, dict] = field(default_factory=dict)
+    refused: dict[str, dict] = field(default_factory=dict)
+
+
 class ReviewSession:
     """In-memory view of one review export: the parsed index plus the
     lookups the API needs (people by id, family adjacency, marriages by
@@ -330,6 +362,25 @@ class ReviewSession:
         self.people_by_id: dict[str, dict] = {
             person["id"]: person for person in self.people
         }
+        # Cross-crawl stable-person index (S02): the path-independent D150
+        # content digest -> the in-run P<n> handles that share it.  Two
+        # people whose identical name and identical stated birth/death data
+        # derive one digest (INV-02's residual duplicate), so the value is
+        # always a list -- resolution reports the collision instead of
+        # guessing between them.  A pre-M048 entry carrying no ``stable_id``
+        # is simply not keyed (it can still be addressed by its P<n>).
+        people_by_stable_id: dict[str, list[str]] = {}
+        for person in self.people:
+            stable_id = person.get("stable_id")
+            # Only a real string digest is a stable-person key; a missing
+            # field (pre-M048 index) or a malformed non-string value is
+            # simply not keyed, so it can never shadow the string lookup.
+            if not isinstance(stable_id, str) or not stable_id:
+                continue
+            people_by_stable_id.setdefault(stable_id, []).append(person["id"])
+        for ids in people_by_stable_id.values():
+            ids.sort(key=lambda pid: int(pid[1:]))
+        self.people_by_stable_id: dict[str, list[str]] = people_by_stable_id
         self.documents_by_filename: dict[str, dict] = {
             entry["document"]: entry
             for entry in self.documents
@@ -375,6 +426,10 @@ class ReviewSession:
         # the session's lifetime, so every payload and every write can share
         # one mapping instead of rebuilding it per request.
         self._fact_map_cache: dict[str, dict] | None = None
+        # The cross-cycle identity indexes (M056/S03): stable_fact_id ->
+        # [fact_id] and stable_key -> [fact_id], also derived once because
+        # the index behind them is immutable for the session's lifetime.
+        self._fact_identity_index_cache: dict[str, dict[str, list[str]]] | None = None
         self.verdicts: review_verdicts.VerdictStore | None = None
 
     @classmethod
@@ -464,45 +519,166 @@ class ReviewSession:
             self._fact_map_cache = _index_fact_map(self)
         return self._fact_map_cache
 
-    def resolved_fact_verdicts(self) -> dict[str, dict]:
-        """The effective verdict view: resolved records that still name
-        the fact their ``fact_id`` denotes.
+    def fact_identity_index(self) -> dict[str, dict[str, list[str]]]:
+        """The two cross-crawl identity indexes over the current export.
 
-        A stable_key is the cross-cycle identity of a fact's *content*; a
-        stale sidecar whose record still carries a key is refused whenever
-        the id now names different content (a later crawl recycled the id).
-        This is the read-side half of the INV-03 rule: a failed identity
-        check rejects the verdict, never the fact or the person -- the
-        fact stays visible and unadjudicated in every payload instead of
-        silently wearing someone else's judgment.
-
-        Records the check refuses are reported by
-        :meth:`drifted_verdicts` so the drift is counted, never silent.
+        ``{"stable_fact_id": {id: [fact_id, ...]}, "stable_key":
+        {key: [fact_id, ...]}}``, built once from :meth:`fact_map` because
+        the index is immutable for the session's lifetime.  Mirrors
+        ``build_stable_id_to_ids`` / ``build_key_to_ids`` in
+        ``scripts/reanchor_verdicts_by_stable_id.py``: a fact whose entry
+        carries no identity is omitted, so an empty identity can never
+        match an empty stored field.
         """
+        if self._fact_identity_index_cache is None:
+            by_stable_fact_id: dict[str, list[str]] = {}
+            by_stable_key: dict[str, list[str]] = {}
+            for fact_id, info in self.fact_map().items():
+                stable_fact_id = _fact_stable_fact_id(info)
+                if stable_fact_id:
+                    by_stable_fact_id.setdefault(stable_fact_id, []).append(fact_id)
+                stable_key = _fact_stable_key(info)
+                if stable_key:
+                    by_stable_key.setdefault(stable_key, []).append(fact_id)
+            self._fact_identity_index_cache = {
+                "stable_fact_id": by_stable_fact_id,
+                "stable_key": by_stable_key,
+            }
+        return self._fact_identity_index_cache
+
+    def resolve_fact_target(self, rec: dict) -> str | None:
+        """The current fact id one stored record names, or ``None``.
+
+        The M056/S03 resolution order, strongest identity first:
+
+        1. the stored ``stable_fact_id`` when it names exactly one current
+           fact (the D151 content identity -- this is what reattaches a
+           verdict across a ``P<n>`` renumber without an operator step);
+        2. the record's own ``fact_id`` when it is drift-safe
+           (:func:`_verdict_agrees_with_fact`: the id exists and its
+           content still matches the stored legacy key, or the record
+           carries no key at all -- the pre-M048 shape);
+        3. the stored legacy ``stable_key`` when it names exactly one
+           current fact.
+
+        An identity that names more than one current fact is never used
+        (INV-02: merging/picking two real people is worse than leaving the
+        record unresolved), and an identity naming none falls through to
+        the next tier.  ``None`` therefore means "resolves nowhere": the
+        fact is gone, or every identity it carries is ambiguous.
+        """
+        index = self.fact_identity_index()
+        stored_stable_id = _stored_identity(rec, "stable_fact_id")
+        if stored_stable_id:
+            ids = index["stable_fact_id"].get(stored_stable_id) or ()
+            if len(ids) == 1:
+                return ids[0]
+            # >1: ambiguous -- never auto-pick; fall through to the
+            # independently checked identities below.
+        stored_id = rec.get("fact_id") or ""
+        info = self.fact_map().get(stored_id)
+        if info is not None and _verdict_agrees_with_fact(rec, info):
+            return stored_id
+        stored_key = _stored_identity(rec, "stable_key")
+        if stored_key:
+            ids = index["stable_key"].get(stored_key) or ()
+            if len(ids) == 1:
+                return ids[0]
+        return None
+
+    def _verdict_resolution(self) -> VerdictResolution:
+        """Resolve every live stored record onto the current export's ids.
+
+        One sidecar read (``VerdictStore.resolved()``) feeds the whole
+        view, so the payloads agree byte-for-byte with each other.  When
+        two stored records name the same current fact, the newer
+        ``recorded_at`` wins and ties break by stored ``fact_id``
+        ascending -- the same rule ``_reviewed_by_identity`` and
+        ``_pick_newest_recall`` use.
+        """
+        resolution = VerdictResolution()
         if self.verdicts is None:
-            return {}
+            return resolution
         fact_map = self.fact_map()
-        return {
-            fid: rec
-            for fid, rec in self.verdicts.resolved().items()
-            if _verdict_agrees_with_fact(rec, fact_map.get(fid))
-        }
+        resolution.records = self.verdicts.resolved()
+        for stored_id, rec in resolution.records.items():
+            target = self.resolve_fact_target(rec)
+            if target is None:
+                if stored_id in fact_map:
+                    # The id is occupied by different content: refuse the
+                    # verdict, keep the fact (INV-03).
+                    resolution.refused[stored_id] = rec
+                    resolution.targets[stored_id] = None
+                    continue
+                # No fact carries the id, so nothing was recycled into it:
+                # keep the record under its own id, which is what makes a
+                # genuinely gone fact stay a clearable stale row.
+                resolution.targets[stored_id] = stored_id
+                resolution.resolved[stored_id] = rec
+                continue
+            resolution.targets[stored_id] = target
+            if target != stored_id:
+                resolution.reattached[stored_id] = rec
+            resolution.resolved[target] = _newer_record(
+                resolution.resolved.get(target), rec
+            )
+        return resolution
+
+    def resolved_fact_verdicts(self) -> dict[str, dict]:
+        """The effective verdict view, keyed by the *current* fact id.
+
+        A stored record is re-keyed to the fact its cross-crawl identity
+        names (see :meth:`resolve_fact_target`), so a verdict recorded in
+        crawl A applies to the same fact in crawl B after the ids shifted.
+        The fail-closed half is unchanged: a record whose stored id now
+        names different content and whose identities resolve nowhere is
+        refused rather than applied -- the fact stays visible and
+        unadjudicated instead of silently wearing someone else's judgment
+        (INV-03).  A record whose fact is gone keeps its own id here, so
+        the stale row and the ledger counts stay honest.
+
+        Refused records are reported by :meth:`drifted_verdicts`; records
+        that reattached from a stale id are reported by
+        :meth:`reattached_verdicts`, so neither change is silent.
+        """
+        return self._verdict_resolution().resolved
 
     def drifted_verdicts(self) -> dict[str, dict]:
-        """The resolved records :meth:`resolved_fact_verdicts` refuses:
-        exactly the facts whose stored ``stable_key`` disagrees with the
-        content its ``fact_id`` now names.
+        """The live records the effective view refuses, keyed by their
+        stored ``fact_id``.
 
-        Exposed for observability (the Open facts tab reports the count) so
-        a recycled id is visible drift, never a silent wrong judgment.
+        A record is drifted only when it resolves nowhere *and* its stored
+        id still names different content -- i.e. a later crawl recycled
+        the id and no identity of the record names its real fact.  A
+        record that reattached to its true fact is applied there and is
+        reported as reattached instead, never as drift.
         """
-        if self.verdicts is None:
-            return {}
-        fact_map = self.fact_map()
+        return self._verdict_resolution().refused
+
+    def reattached_verdicts(self) -> dict[str, dict]:
+        """The live records whose stored ``fact_id`` no longer names the
+        fact they judge, keyed by that stored id.
+
+        Each one is applied under the current id its cross-crawl identity
+        resolves to.  Reported for observability: the sidecar's ids are
+        stale even though the review is not lost, so the operator can
+        still migrate it (``scripts/reanchor_verdicts_by_stable_id.py``).
+        """
+        return self._verdict_resolution().reattached
+
+    def verdict_source_records(self, fact_id: str) -> dict[str, dict]:
+        """Every live stored record that applies to *fact_id*, by stored id.
+
+        Usually just ``{fact_id: rec}``.  After a renumber the record lives
+        under the old crawl's id, so the DELETE route must clear those
+        source ids too -- otherwise a tombstone on the current id would
+        leave the reattached label in force.
+        """
+        resolution = self._verdict_resolution()
         return {
-            fid: rec
-            for fid, rec in self.verdicts.resolved().items()
-            if not _verdict_agrees_with_fact(rec, fact_map.get(fid))
+            stored_id: rec
+            for stored_id, rec in resolution.records.items()
+            if resolution.targets.get(stored_id) == fact_id
         }
 
     # -- lookups ------------------------------------------------------
@@ -717,6 +893,38 @@ class ReviewSession:
         entry["graph"] = self.person_graph(person_id)
         return entry
 
+    def stable_person_resolution(self, stable_id: str) -> dict | None:
+        """Resolve one cross-crawl stable id to the person it addresses.
+
+        Three honest outcomes, never a guess:
+
+        - exactly one P<n> carries the digest -> that person's full
+          :meth:`person_payload` (a unique stable-person URL);
+        - two or more P<n> share it -> ``{"stable_id", "ambiguous": true,
+          "people": [...]}``, a disambiguation list of the distinct in-run
+          handles (the INV-02 residual duplicate: same name and same
+          stated birth/death data, left for a human to merge);
+        - no P<n> carries it -> ``None`` (the handler answers 404).
+
+        Read-only: computed from the in-memory index, no file or store is
+        touched.
+        """
+        ids = self.people_by_stable_id.get(stable_id)
+        if not ids:
+            return None
+        if len(ids) == 1:
+            return self.person_payload(ids[0])
+        people = []
+        for pid in ids:
+            person = self.people_by_id[pid]
+            people.append({
+                "id": pid,
+                "name": self._person_name(person),
+                "generation": person.get("generation"),
+                "depth_discovered": person.get("depth_discovered"),
+            })
+        return {"stable_id": stable_id, "ambiguous": True, "people": people}
+
     @staticmethod
     def _marriage_view(marriage: dict, person_id: str) -> dict:
         a_id = marriage.get("person_a")
@@ -879,7 +1087,7 @@ class ReviewSession:
             resolved: dict[str, dict] = {}
         else:
             resolved = self.resolved_fact_verdicts()
-        reviewed_by = self._reviewed_by_key()
+        reviewed_by = self._reviewed_by_identity()
         fact_map = self.fact_map()
 
         rows: list[dict] = []
@@ -902,7 +1110,7 @@ class ReviewSession:
                 "confidence": rel.get("confidence"),
                 "verdict": resolved.get(fact_id) if fact_id else None,
                 "reviewed": _reviewed_dict(
-                    reviewed_by.get(_fact_stable_key(fact_map.get(fact_id, {})))
+                    _reviewed_for_info(reviewed_by, fact_map.get(fact_id, {}))
                 ) if fact_id else None,
             })
 
@@ -919,7 +1127,7 @@ class ReviewSession:
                     "document_url": fact.get("document_url"),
                     "verdict": resolved.get(fact_id) if fact_id else None,
                     "reviewed": _reviewed_dict(
-                        reviewed_by.get(_fact_stable_key(fact_map.get(fact_id, {})))
+                        _reviewed_for_info(reviewed_by, fact_map.get(fact_id, {}))
                     ) if fact_id else None,
                 })
             rows.append({
@@ -1046,36 +1254,43 @@ class ReviewSession:
             return 404, reason, b""
         return 404, f"no graph file named {name} in this export", b""
 
-    def _reviewed_by_key(self) -> dict[str, dict]:
-        """Map each prior-cycle stable key to its newest prior record.
+    def _reviewed_by_identity(self) -> dict[str, dict[str, dict]]:
+        """Map each prior-cycle cross-crawl identity to its newest record.
+
+        Returns ``{"stable_fact_id": {id: rec}, "stable_key": {key: rec}}``
+        so a fact's "reviewed" marker can prefer the strong identity (the
+        D151 ``stable_fact_id``) and fall back to the legacy
+        ``stable_key`` -- the same order :meth:`resolve_fact_target` uses.
 
         Walks ``self.verdicts.load()`` (every record, verdicts and recall
         reports alike, last-line-wins per fact_id) and keeps, per non-empty
-        ``stable_key``, the record with the highest ``recorded_at``; ties
-        break by ``fact_id`` ascending (the same rule as
-        ``_pick_newest_recall``).  Records that carry no ``stable_key``
-        (pre-change records) never match.  Returns ``{}`` when the sidecar
-        is absent or the session holds no store, so the read path degrades
-        to "not reviewed" silently (INV-03 shape: the gap is visible, never
+        identity, the record with the highest ``recorded_at``; ties break
+        by ``fact_id`` ascending (the same rule as ``_pick_newest_recall``).
+        Records that carry no identity (pre-change records) never match.
+        An identity the current index maps to two or more facts is left
+        out entirely -- a marker is never drawn from an ambiguous identity
+        (INV-02).  Returns two empty maps when the sidecar is absent or the
+        session holds no store, so the read path degrades to "not
+        reviewed" silently (INV-03 shape: the gap is visible, never
         fabricated).
         """
+        index = self.fact_identity_index()
+        reviewed: dict[str, dict[str, dict]] = {
+            identity_kind: {} for identity_kind in _REVIEWED_IDENTITY_ORDER
+        }
         if self.verdicts is None:
-            return {}
-        by_key: dict[str, dict] = {}
+            return reviewed
         for fact_id, rec in self.verdicts.load().items():
-            key = rec.get("stable_key")
-            if not key:
-                continue
-            current = by_key.get(key)
-            if current is None:
-                by_key[key] = rec
-                continue
-            cur_date = current.get("recorded_at") or ""
-            cur_id = current.get("fact_id") or ""
-            new_date = rec.get("recorded_at") or ""
-            if new_date > cur_date or (new_date == cur_date and fact_id < cur_id):
-                by_key[key] = rec
-        return by_key
+            for identity_kind in _REVIEWED_IDENTITY_ORDER:
+                identity = _stored_identity(rec, identity_kind)
+                if not identity:
+                    continue
+                if len(index[identity_kind].get(identity) or ()) > 1:
+                    continue  # ambiguous identity: never used
+                current = reviewed[identity_kind].get(identity)
+                if current is None or _record_is_newer(rec, current, fact_id):
+                    reviewed[identity_kind][identity] = rec
+        return reviewed
 
     # -- open-facts payload (M013 S01) --------------------------------
 
@@ -1125,34 +1340,45 @@ class ReviewSession:
           ``malformed_sidecar_lines`` note is appended; a missing sidecar
           is a fresh export and produces no note.
         - Drift note: when the sidecar holds records whose ``fact_id`` a
-          later crawl recycled for different content, a single
+          later crawl recycled for different content *and* whose
+          cross-crawl identities resolve nowhere, a single
           ``drifted_verdict_records`` note reports the count.  Those
           records are refused by the effective view (INV-03: a failed
           identity check rejects the verdict, never the fact or the
           person), so the note is what keeps the drift visible.
+        - Reattach note: when a record's stored ``fact_id`` no longer
+          names the fact it judges but its cross-crawl identity resolves
+          to exactly one current fact, the record is applied under that
+          fact and one ``reattached_verdict_records`` note reports the
+          count -- the review is not lost, but the sidecar's ids are stale
+          and the operator can still migrate it.
         """
         if self.verdicts is None:
-            resolved: dict[str, dict] = {}
+            resolution = VerdictResolution()
             recalls: dict[str, dict] = {}
             latest: dict[str, dict] = {}
             malformed = 0
-            drifted = 0
         else:
-            resolved = self.resolved_fact_verdicts()
+            resolution = self._verdict_resolution()
             recalls = self.verdicts.recalls()
             latest = self.verdicts.load()
             malformed = self.verdicts.malformed_lines()
-            drifted = len(self.drifted_verdicts())
+        resolved = resolution.resolved
+        drifted = len(resolution.refused)
+        reattached = len(resolution.reattached)
 
         fact_map = self.fact_map()
-        reviewed_by = self._reviewed_by_key()
+        reviewed_by = self._reviewed_by_identity()
         # The facts a refused (drifted) verdict was about, identified by the
         # record's stored cross-cycle key.  The chip filters on this flag;
         # a key that matches no current fact (gone) has no row to mark.
         drifted_keys = {
-            rec["stable_key"]
-            for rec in self.drifted_verdicts().values()
-            if rec.get("stable_key")
+            identity
+            for identity in (
+                _stored_identity(rec, "stable_key")
+                for rec in resolution.refused.values()
+            )
+            if identity
         }
         folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
             self, recalls, fact_map, resolved, reviewed_by, drifted_keys
@@ -1181,10 +1407,23 @@ class ReviewSession:
                 "code": "drifted_verdict_records",
                 "message": (
                     f"{drifted} verdict records name a fact_id that now denotes "
-                    "different content (the id was recycled by a later crawl); "
+                    "different content (the id was recycled by a later crawl) and "
+                    "no cross-crawl identity of theirs resolves to a current fact; "
                     "they are not applied to any fact. Use the drifted chip to "
                     "find the facts that can still be matched, then re-record "
                     "them, or migrate the sidecar."
+                ),
+            })
+        if reattached:
+            notes.append({
+                "code": "reattached_verdict_records",
+                "message": (
+                    f"{reattached} verdict records name a fact_id this export no "
+                    "longer carries (or that now denotes different content); each "
+                    "was reattached to the fact its cross-crawl identity names. "
+                    "The judgments are applied; run "
+                    "scripts/reanchor_verdicts_by_stable_id.py --apply to migrate "
+                    "the sidecar's stale ids."
                 ),
             })
         return {"rows": rows, "notes": notes}
@@ -1430,15 +1669,17 @@ class ReviewSession:
         The person order is the index's list order *exactly* -- never
         re-sorted -- so a person's position is its discovery sequence
         number (P1, P2, ...), not a lexical id sort (which would put P10
-        before P2).  The verdict state is the same ``resolved()`` view
-        every other payload reads: no new verdict kind, no schema change,
-        the D085 mutation-bump contract untouched.  Computed read-only.
+        before P2).  The verdict state is the same re-keyed effective view
+        every other payload reads (:meth:`resolved_fact_verdicts`, keyed by
+        the current fact id so a renumbered verdict reattaches): no new
+        verdict kind, no schema change, the D085 mutation-bump contract
+        untouched.  Computed read-only.
         """
         if self.verdicts is None:
             resolved: dict[str, dict] = {}
         else:
             resolved = self.resolved_fact_verdicts()
-        reviewed_by = self._reviewed_by_key()
+        reviewed_by = self._reviewed_by_identity()
         fact_map = self.fact_map()
 
         people: list[dict] = []
@@ -1452,7 +1693,7 @@ class ReviewSession:
                     "value": fact.get("value"),
                     "verdict": resolved.get(fid) if fid else None,
                     "reviewed": _reviewed_dict(
-                        reviewed_by.get(_fact_stable_key(fact_map.get(fid, {})))
+                        _reviewed_for_info(reviewed_by, fact_map.get(fid, {}))
                     ) if fid else None,
                 })
             people.append({
@@ -1473,7 +1714,7 @@ class ReviewSession:
                 "person_b": rel["person_b"],
                 "fact_id": fid,
                 "reviewed": _reviewed_dict(
-                    reviewed_by.get(_fact_stable_key(fact_map.get(fid, {})))
+                    _reviewed_for_info(reviewed_by, fact_map.get(fid, {}))
                 ) if fid else None,
             })
 
@@ -1483,6 +1724,97 @@ class ReviewSession:
 # ----------------------------------------------------------------------
 # Open-facts payload helpers (M013 S01)
 # ----------------------------------------------------------------------
+
+
+def _stored_identity(rec: dict, field_name: str) -> str:
+    """One stored identity field as a non-empty string, or ``""``.
+
+    A hand-edited or truncated sidecar line can carry a non-string value
+    (``null``, a number, an object).  Such a record degrades to "no
+    identity" for that tier instead of raising out of a payload render --
+    the read path rejects the identity, never the fact or the person
+    (INV-03).
+    """
+    value = rec.get(field_name)
+    return value if isinstance(value, str) and value else ""
+
+
+def _fact_stable_fact_id(info: dict) -> str:
+    """The cross-crawl stable fact id for one ``_index_fact_map`` value.
+
+    Delegates to ``review_verdicts.stable_fact_id_for_fact`` so the write
+    path (which persists the id beside the fact at record time) and the
+    read path (which resolves a stored record by it) can never drift
+    (R082).  Every kind the current exporter writes carries an explicit
+    ``stable_fact_id`` on its index entry; a legacy entry that carries
+    neither that field nor a derivable ``stable_id`` answers ``""`` -- an
+    identity that never matches a stored record -- so an old index
+    degrades to the ``stable_key`` fallback instead of fabricating a
+    binding (the same fail-closed shape as :func:`_fact_stable_key`).
+    """
+    return review_verdicts.stable_fact_id_for_fact(info)
+
+
+#: The identity kinds a "reviewed" marker may be drawn from, strongest
+#: first.  ``_reviewed_by_identity`` builds one map per kind and
+#: :func:`_reviewed_lookup` walks this order.
+_REVIEWED_IDENTITY_ORDER: tuple[str, ...] = ("stable_fact_id", "stable_key")
+
+
+def _record_is_newer(candidate: dict, current: dict, candidate_id: str) -> bool:
+    """Whether *candidate* supersedes *current* under the one ordering rule
+    every cross-cycle map uses: higher ``recorded_at`` wins, ties break by
+    ``fact_id`` ascending."""
+    candidate_date = candidate.get("recorded_at") or ""
+    current_date = current.get("recorded_at") or ""
+    if candidate_date != current_date:
+        return candidate_date > current_date
+    return candidate_id < (current.get("fact_id") or "")
+
+
+def _newer_record(current: dict | None, candidate: dict) -> dict:
+    """The winning record when two stored records name the same current
+    fact: *current* stays unless *candidate* is newer by
+    :func:`_record_is_newer`."""
+    if current is None:
+        return candidate
+    candidate_id = candidate.get("fact_id") or ""
+    return candidate if _record_is_newer(candidate, current, candidate_id) else current
+
+
+def _reviewed_lookup(
+    reviewed_by: dict[str, dict[str, dict]],
+    *,
+    stable_fact_id: str = "",
+    stable_key: str = "",
+) -> dict | None:
+    """The prior record for one fact identity, strongest identity first.
+
+    *reviewed_by* is :meth:`ReviewSession._reviewed_by_identity`'s two-map
+    shape.  The ``stable_fact_id`` is tried first and only falls back to
+    the legacy ``stable_key`` when it names no prior record, mirroring the
+    resolution order; both maps already exclude ambiguous identities, so
+    a marker is never drawn from one (INV-02).
+    """
+    if stable_fact_id:
+        rec = (reviewed_by.get("stable_fact_id") or {}).get(stable_fact_id)
+        if rec is not None:
+            return rec
+    if stable_key:
+        return (reviewed_by.get("stable_key") or {}).get(stable_key)
+    return None
+
+
+def _reviewed_for_info(
+    reviewed_by: dict[str, dict[str, dict]], info: dict
+) -> dict | None:
+    """The prior record for one ``_index_fact_map`` value, via both of the
+    identities its index entry carries."""
+    return _reviewed_lookup(
+        reviewed_by,
+        stable_fact_id=_fact_stable_fact_id(info),
+        stable_key=_fact_stable_key(info),
+    )
 
 
 def _fact_stable_key(info: dict) -> str:
@@ -1675,7 +2007,7 @@ def _open_verdict_rows(
             "counted": not judged,
             "judged": judged,
             "verdict": resolved[fid].get("verdict") if judged else None,
-            "reviewed": _reviewed_dict(reviewed_by.get(key)),
+            "reviewed": _reviewed_dict(_reviewed_for_info(reviewed_by, info)),
             "drifted": key in drifted_keys,
         })
         if info["kind"] == "relationship":
@@ -1751,10 +2083,15 @@ def _folded_recall_rows(
             "stale": False,
             "counted": True,
             "reviewed": _reviewed_dict(
-                reviewed_by.get(
-                    review_verdicts.stable_fact_key(
+                _reviewed_lookup(
+                    reviewed_by,
+                    # The recall's own cross-crawl identity first (a fact-kind
+                    # recall persists the same stable_fact_id the export fact
+                    # carries), then the legacy name+field+value key.
+                    stable_fact_id=_stored_identity(chosen, "stable_fact_id"),
+                    stable_key=review_verdicts.stable_fact_key(
                         person_name, chosen.get("field"), chosen.get("value")
-                    )
+                    ),
                 )
             ),
             # A drifted record is matched to the export fact's own identity
@@ -1795,11 +2132,15 @@ def _standalone_recall_rows(
         person = session.people_by_id.get(person_id)
         person_name = session._person_name(person) if person else None
         stale = bool(person_id and person_id not in session.people_by_id)
-        # Only a fact-kind recall carries the name/field/value identity the
-        # cross-cycle key needs; a person-kind recall has no field/value, so
-        # its ``reviewed`` is always None (no key is ever written for it).
+        # Only a fact-kind recall carries a cross-crawl identity: the
+        # stable_fact_id it persisted at write time, plus the legacy
+        # name+field+value key.  A person-kind recall has no field/value, so
+        # its ``reviewed`` is always None (no identity is ever written for
+        # it).
+        stable_fact_id = ""
         key = ""
         if rec.get("fact_kind") == "recall_fact":
+            stable_fact_id = _stored_identity(rec, "stable_fact_id")
             key = review_verdicts.stable_fact_key(
                 person_name, rec.get("field"), rec.get("value")
             )
@@ -1816,7 +2157,13 @@ def _standalone_recall_rows(
             "verdict": None,
             "stale": stale,
             "counted": True,
-            "reviewed": _reviewed_dict(reviewed_by.get(key)),
+            "reviewed": _reviewed_dict(
+                _reviewed_lookup(
+                    reviewed_by,
+                    stable_fact_id=stable_fact_id,
+                    stable_key=key,
+                )
+            ),
             "drifted": False,
         })
         rows.append(row)
@@ -1829,8 +2176,14 @@ def _stale_verdict_rows(
     fact_map: dict[str, dict],
 ) -> list[dict]:
     """Resolved verdict records whose fact_id the current export no longer
-    carries.  Cleared-latest records never reach ``resolved()``, so they
-    emit nothing here."""
+    carries, i.e. the genuinely unmatched ones.
+
+    The effective view is keyed by the *current* fact id, so a record that
+    reattached after a renumber no longer appears here: it is applied under
+    the fact its cross-crawl identity names, and only a record that
+    resolves nowhere (its fact is gone, or every identity it carries is
+    ambiguous) is left as a stale row.  Cleared-latest records never reach
+    ``resolved()``, so they emit nothing here."""
     rows: list[dict] = []
     for fid, rec in resolved.items():
         if fid in fact_map:
@@ -2014,6 +2367,22 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
                     f"no person with id {_echo(person_id)!r} in this review session",
                 )
             return
+        if (
+            len(segments) == 5
+            and segments[1] == "api"
+            and segments[2] == "people"
+            and segments[3] == "stable"
+        ):
+            stable_id = segments[4]
+            payload = self.session.stable_person_resolution(stable_id)
+            if payload is None:
+                self._send_json_error(
+                    404,
+                    f"no person with stable id {_echo(stable_id)!r} in this review session",
+                )
+            else:
+                self._send_json(payload)
+            return
         if segments == ["", "api", "documents"]:
             self._send_json(self.session.documents_payload())
             return
@@ -2064,6 +2433,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             404,
             f"no such route {_echo(parsed.path, 200)!r} -- served routes: GET / (the "
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
+            "/api/people/stable/<id>, "
             "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
             "/api/recalls, /api/open, /api/verdict-summary, /api/relationships, "
             "/api/timeline",
@@ -2199,15 +2569,14 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         # A stale verdict (the export no longer carries its fact_id) is
         # clearable too: the sidecar still holds the record, and retiring an
         # orphaned label is the only way to get it out of the review ledger.
-        # The id must be either a current fact or a live stored record --
-        # anything else stays an honest 400.
-        resolved = self.session.verdicts.resolved()
-        existing = resolved.get(fact_id, {})
+        # The id must be either a current fact or the id of a live stored
+        # record -- anything else stays an honest 400.
+        sources = self.session.verdict_source_records(fact_id) if fact_id else {}
         if (
             not fact_id
             or (
                 fact_id not in self.session.valid_fact_ids
-                and fact_id not in resolved
+                and not sources
             )
         ):
             self._send_json_error(
@@ -2216,11 +2585,25 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
                 "session and not a recorded verdict",
             )
             return
-        self.session.verdicts.clear(
-            fact_id=fact_id,
-            person_id=existing.get("person_id", ""),
-            fact_kind=existing.get("fact_kind", ""),
-        )
+        # Clear every stored record that applies to this fact.  After a
+        # re-crawl's renumber a verdict is reattached from the older crawl's
+        # id, so a tombstone on the current id alone would leave the label
+        # in force -- the reviewer's clear must win over the stale id.
+        cleared: list[str] = []
+        for source_id, rec in sources.items():
+            self.session.verdicts.clear(
+                fact_id=source_id,
+                person_id=rec.get("person_id", ""),
+                fact_kind=rec.get("fact_kind", ""),
+            )
+            cleared.append(source_id)
+        if fact_id not in cleared:
+            existing = self.session.verdicts.load().get(fact_id, {})
+            self.session.verdicts.clear(
+                fact_id=fact_id,
+                person_id=existing.get("person_id", ""),
+                fact_kind=existing.get("fact_kind", ""),
+            )
         self._send_json({"fact_id": fact_id, "verdict": None})
 
     # -- recall reports (S04) ------------------------------------------
@@ -2541,6 +2924,11 @@ td code { font-family: ui-monospace, monospace; font-size: 0.82rem; }
 button.doc-btn { font: inherit; font-size: 0.82rem; cursor: pointer; background: #e7eede; border: 1px solid #9fae91; border-radius: 4px; padding: 0.1rem 0.45rem; }
 button.doc-btn:hover { background: #d5e0c6; }
 a.person-link { font: inherit; font-size: 0.87rem; cursor: pointer; background: none; border: none; padding: 0; color: #2c4a2c; text-decoration: underline; }
+/* M056 S02 (R109): the person page's stable-id link and the collision
+   disambiguation list.  A stable id is a lookup key (D150), rendered in
+   the same monospace face as other ids so it never reads as a name. */
+a.stable-link { font-family: ui-monospace, monospace; font-size: 0.8rem; color: #2c4a2c; text-decoration: underline; }
+.stable-people { margin: 0.3rem 0; padding-left: 1.2rem; }
 .note { color: #7a6a3a; font-size: 0.82rem; font-style: italic; }
 h2 { margin: 0.1rem 0 0.2rem; }
 h3 { margin: 0.9rem 0 0.35rem; font-size: 0.95rem; }
@@ -3222,6 +3610,59 @@ function renderPersonError(id, payload) {
     payload && payload.error ? payload.error : "the person could not be fetched"));
 }
 
+/* M056 S02 (R109): the stable-person entry point.  selectedId is set to the
+   sid:<hex> handle synchronously so serializeState() writes
+   ?person=sid:<hex> before the fetch resolves.  A unique digest then
+   rewrites the URL to the canonical ?person=P<n> (replaceState): a stable
+   URL is a lookup key, the P<n> handle is what the in-run list addresses
+   (D150).  A digest shared by more than one person renders the
+   disambiguation list and keeps the stable URL -- never an auto-pick.
+   An unknown digest still lands on the honest 404 (renderPersonError)
+   with the stable URL holding the requested id. */
+function showStablePerson(stableId) {
+  selectedId = STABLE_PERSON_PREFIX + stableId;
+  renderPeople();       // no list entry highlights: a stable id is not a list handle
+  closeDocumentView();
+  getJSON("/api/people/stable/" + encodeURIComponent(stableId)).then(function (result) {
+    if (result.status !== 200) {
+      renderPersonError(stableId, result.payload);
+      return;
+    }
+    var payload = result.payload;
+    if (payload && payload.ambiguous) {
+      renderStableDisambiguation(payload);
+      return;
+    }
+    selectedId = payload.id;
+    renderPeople();
+    renderPerson(payload);
+    history.replaceState(null, "", serializeState());
+  }).catch(function () {
+    renderPersonError(stableId, null);
+  });
+}
+
+/* A stable id carried by two or more people -- INV-02's residual duplicate:
+   identical name and identical stated data derive one digest -- lists the
+   distinct in-run P<n> handles instead of picking one.  The list is the
+   disambiguation surface; every entry is a personLink, so a reviewer's
+   choice is an explicit navigation, never an inference. */
+function renderStableDisambiguation(payload) {
+  var view = document.getElementById("person-view");
+  view.textContent = "";
+  view.appendChild(el("h2", null, "stable id " + payload.stable_id));
+  view.appendChild(el("p", "hint",
+    "this stable id belongs to " + payload.people.length +
+    " people in this review session; choose one below."));
+  var list = el("ul", "stable-people");
+  payload.people.forEach(function (p) {
+    var li = document.createElement("li");
+    li.appendChild(personLink(p.id, p.name + " (" + p.id + ")", null));
+    list.appendChild(li);
+  });
+  view.appendChild(list);
+}
+
 /* M022 S03 (R079): the routed person entry point.  openPerson switches to
    the People tab (person detail lives there) and opens the person through
    the pure showPerson, then writes the serialized snapshot to history so a
@@ -3244,6 +3685,27 @@ function personLink(id, label, cls) {
   a.addEventListener("click", function (ev) {
     ev.preventDefault();
     openPerson(id);
+  });
+  return a;
+}
+
+/* M056 S02 (R109): the stable-person counterpart to openPerson/personLink.
+   The href carries the sid:-prefixed stable id in the existing person param,
+   so a middle-click/new-tab is a native load of the same shell and the boot
+   restores it through applyState's stable dispatch. */
+function openStablePerson(stableId) {
+  switchTab("people");
+  showStablePerson(stableId);
+  history.pushState(null, "", serializeState());
+}
+
+function stablePersonLink(stableId, label, cls) {
+  var a = el("a", cls, label);
+  a.setAttribute("href", "?tab=people&person=" +
+    encodeURIComponent(STABLE_PERSON_PREFIX + stableId));
+  a.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    openStablePerson(stableId);
   });
   return a;
 }
@@ -3495,6 +3957,15 @@ function renderPerson(person) {
     meta += ", discovered at depth " + person.depth_discovered;
   }
   view.appendChild(el("p", "hint", meta));
+  /* M056 S02 (R109): the stable id is surfaced on the person page so the
+     durable, path-independent link is discoverable and clickable; a
+     pre-M048 payload carries no stable_id and simply omits the line. */
+  if (person.stable_id) {
+    var stableLine = el("p", "hint");
+    stableLine.appendChild(document.createTextNode("stable id "));
+    stableLine.appendChild(stablePersonLink(person.stable_id, person.stable_id, "stable-link"));
+    view.appendChild(stableLine);
+  }
   view.appendChild(listSection("notes", person.notes));
   view.appendChild(listSection("sources", person.sources));
   view.appendChild(warningsSection(person.warnings, person.id));
@@ -4256,6 +4727,12 @@ openSearchBox.addEventListener("input", function () { openNameQuery = openSearch
    the anchor works in a new tab exactly because it is a plain href. */
 var PERSON_URL_PARAM = "person";
 
+/* M056 S02 (R109): the stable-person URL shares the person param, prefixed
+   so it is unambiguously distinct from an in-run P<n> handle.  A stable id
+   is the path-independent content digest (D150) -- the durable link across
+   re-crawls -- while P<n> stays the in-run alias this list addresses. */
+var STABLE_PERSON_PREFIX = "sid:";
+
 /* M022 S03 (R079): URL routing.  The URL is the reviewer's navigation
    audit trail -- every push/replace point carries a full-state snapshot,
    every tab/person entry point is a plain <a href> openable in a new tab,
@@ -4386,7 +4863,12 @@ function applyState(state) {
 
   var tab = (state.tab && KNOWN_TABS.indexOf(state.tab) !== -1) ? state.tab : "people";
   switchTab(tab);
-  if (state.person) { showPerson(state.person); }
+  /* M056 S02 (R109): a sid:-prefixed person param is a stable-person
+     lookup, any other value is the in-run P<n> handle -- the P<n> path is
+     unchanged. */
+  if (state.person && state.person.indexOf(STABLE_PERSON_PREFIX) === 0) {
+    showStablePerson(state.person.slice(STABLE_PERSON_PREFIX.length));
+  } else if (state.person) { showPerson(state.person); }
   else { clearPerson(); }
   renderOpenFactsList();
 }

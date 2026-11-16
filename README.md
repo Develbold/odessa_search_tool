@@ -404,6 +404,34 @@ the export:
   link to the exact stored response text it was derived from.
   Honest gaps stay visible: a fact with no provenance says so, and a
   cited URL whose text was never held is marked as having no stored text.
+- **Open a person by stable id.** Every review-index person entry also
+  carries the path-independent `stable_id` content digest described under
+  [Cross-crawl identity](#cross-crawl-identity-m048), and the person page
+  shows it as a clickable `stable id <40-hex>` line. The explorer serves
+  that digest as a second URL form beside `?person=P<n>`:
+  `?person=sid:<40-hex>` -- the same `person` param with a `sid:` prefix,
+  so the two forms can never be confused. A stable id held by exactly one
+  person opens that person and resolves the URL to its `P<n>`; a stable
+  id shared by more than one person (INV-02's residual duplicate: same
+  name and same stated birth/death data) shows a **disambiguation list**
+  of `P<n>` links instead, never an automatic pick; an unknown stable id
+  answers honestly with a 404. The digest survives a re-crawl, so
+  `?person=sid:<40-hex>` is the durable link across exports, while
+  `?person=P<n>` remains the in-run alias and keeps working unchanged.
+- **Reattach a label across a re-crawl.** Every fact carries the same
+  cross-crawl `stable_fact_id` described under
+  [Cross-crawl identity](#cross-crawl-identity-m048), and the sidecar
+  records it on new verdicts and recalls. The explorer resolves each
+  stored record against the current export by a three-tier order -- the
+  stored `stable_fact_id`, then the record's own `fact_id` when its
+  content still agrees, then an unambiguous legacy `stable_key` -- so a
+  `P<n>` renumber no longer strands a judgment: it reattaches to the
+  same fact automatically, with no migration step. An identity naming
+  more than one current fact is never used (INV-02), and a fact that is
+  genuinely gone stays a `stale` row with a `clear stale` button. A
+  reattachment is reported by a Facts tab note, so it is never silent,
+  and an operator can still migrate the sidecar's stale ids (see
+  *Carrying verdicts across a re-crawl* below).
 - **Label the warnings** -- every judgment the crawler withheld or
   flagged during the search (a rejected parent-child edge, a refused
   merge, an inferred grouping) is listed per person, exactly as it was
@@ -615,6 +643,132 @@ post-apply reload does not see every carried record (the backup remains
 in place).  If a re-crawl also changed the judged fact's own content,
 its `stable_key` no longer matches and the record is reported `gone` --
 re-review those by hand.
+
+#### How a label finds its fact again
+
+The explorer does not trust a record's stored `fact_id` -- a later crawl
+recycles `P<n>` handles, so the id alone cannot identify a fact (D150).
+Each stored record is resolved against the current export in a fixed
+three-tier order, strongest identity first:
+
+1. **`stable_fact_id`** (D151, the cross-crawl content identity the index
+   stamps beside every fact) when it names exactly one current fact. This
+   is what makes a verdict or recall recorded in crawl A apply to the
+   same fact in crawl B after a renumber, with no operator step and no
+   migration run.
+2. **The record's own `fact_id`** when it is drift-safe: the id still
+   exists *and* the fact's content still matches the record's legacy
+   `stable_key` (or the record carries no key at all, the pre-M048
+   shape). The drift-safe and keyless-legacy cases behave exactly as they
+   did before this order existed.
+3. **The legacy `stable_key`** (`"<name>|<field>|<value>"`) when it names
+   exactly one current fact -- the fallback for records written before
+   `stable_fact_id` existed.
+
+An identity that names **more than one** current fact is never used:
+two people or facts share it, and picking one would apply a judgment to
+the wrong subject (INV-02's "leave a duplicate for a human" rule). The
+ambiguous tier is skipped in favour of the independently checked tiers
+below it, and an ambiguous identity never draws the "reviewed" badge.
+An identity naming **zero** facts falls through. A record that resolves
+nowhere keeps its own id: if the id is gone the fact is genuinely gone
+and the record stays a `stale`, clearable row in the ledger; if the id
+now holds different content the verdict is **refused** (reported as
+drift, not applied) while the fact itself stays visible (INV-03). Neither
+outcome is silent -- the Facts tab carries a `reattached_verdict_records`
+note when records were re-keyed and a `drifted_verdict_records` note when
+they were refused. Clearing a reattached fact tombstones the stored
+record(s) that apply to it, so "clear" wins over the stale id.
+
+#### Re-crawling without losing your review
+
+A re-crawl into the **same `--output-dir`** overwrites the review index
+(`<base>_review.json`), while the verdict sidecar
+(`<base>_review_verdicts.jsonl`) is strictly read-only to a crawl and
+**survives**. Re-opening the explorer on the new index needs **no
+migration script on the happy path**: every stored verdict and recall is
+resolved against the current export by the three-tier order above
+(`stable_fact_id` → drift-safe `fact_id` → unambiguous `stable_key`),
+so labels reattach automatically after the `P<n>` renumbering.
+
+Operator procedure:
+
+1. Re-crawl into the same `--output-dir`, in any search order (`--strategy`
+   does not affect identity).
+2. Re-open the review explorer on the new index. The Facts tab reports a
+   reattachment with the `reattached_verdict_records` note; a fact whose
+   own content was restated is refused as drift
+   (`drifted_verdict_records`) and stays an open row, never a silently
+   moved label.
+3. A label still stranded after that -- a legacy record with no
+   `stable_fact_id` -- can be migrated from an older index snapshot with
+   `scripts/backfill_verdicts_from_snapshot.py` (see *Backfilling a
+   legacy label from a backup snapshot*).
+
+The durable link is `?person=sid:<40-hex>`: the content digest survives
+the re-crawl, while `?person=P<n>` is only the in-run alias (it keeps
+working, but the handle it names may mean a different person next run).
+A residual same-name/same-data collision (one stable id held by more than
+one person) stays a **disambiguation list** of `P<n>` links in the
+explorer, never an automatic pick. A fact that is genuinely gone stays a
+`stale`, clearable row in the ledger; clearing it tombstones the stored
+record.
+
+**Two-order continuity guarantee:** stable person ids and stable fact
+ids are pure functions of the exported content (the name key plus stated
+birth/death data for a person, the owning person's stable id plus field
+and value for a fact), so the same corpus crawled under different
+traversal orders or `--strategy` values -- `direct-first` versus `bfs` --
+keeps every id identical even though it mints `P<n>` handles in a
+different order.
+
+#### Backfilling a legacy label from a backup snapshot
+
+A **legacy** label can still be unresolvable from the current index
+alone: it was recorded before `stable_key`/`stable_fact_id` existed (or
+its key is ambiguous) and the fact it names was renamed by a later
+crawl. Its old `fact_id` -- and the identity that fact carried at the
+time -- survives only in a **backup export snapshot** (an earlier
+`_review.json`). `scripts/backfill_verdicts_from_snapshot.py` rebuilds
+the missing identity from that snapshot and reattaches the label; its
+module docstring is the authoritative description of the algorithm.
+
+```
+python scripts/backfill_verdicts_from_snapshot.py \
+  --sidecar  odessa_results/<base>_review_verdicts.jsonl \
+  --index    odessa_results/<base>_review.json \
+  --snapshot odessa_results/backups/older_review.json \
+  [--snapshot odessa_results/backups/oldest_review.json] \
+  [--fact-ids-file ids.jsonl] [--apply]
+```
+
+It is offline and name-free, and its default mode is a dry run. Only a
+record the current index **cannot** resolve participates (a resolvable
+record is counted `already_bound` and never rewritten). For each
+unresolved record it looks the stored `fact_id` up in the snapshots (in
+the order given), derives that fact's `stable_fact_id`, and resolves it
+against the current index: exactly one current fact plans a reattach; more
+than one is `ambiguous`; a snapshot fact with no derivable identity is
+`unverifiable` and is never fabricated; a fact the snapshots name but no
+current fact matches is `gone`. One summary line reports the census:
+
+```
+backfill_verdicts_from_snapshot: backfilled=… already_bound=… gone=… ambiguous=… unverifiable=… tombstoned=…
+```
+
+`--apply` re-reads the sidecar and refuses on any byte change (exit 3),
+writes a byte-for-byte `<sidecar>.pre-backfill-<UTC>` backup before
+appending, and verifies the reload (exit 4 on failure, backup retained).
+Each judgment is written with the S01 two-line contract: a `cleared`
+tombstone on the **source** id carrying the source identity (so the one
+judgment no longer counts twice) plus a live record on the **target** id
+carrying the target's `stable_fact_id`/`stable_key` and the **original**
+`recorded_at` (so provenance and newest-wins ordering survive). A second
+`--apply` appends nothing. A record that still resolves nowhere after
+every snapshot is reported and left clearable -- never rewritten or
+guessed (INV-02/INV-03). Exit codes mirror the re-anchor migration:
+0 success, 2 load/IO/validation error, 3 the sidecar changed between
+planning and writing, 4 the post-apply reload did not see every record.
 
 ### The review harness
 

@@ -5,8 +5,15 @@ the current export's fact ids by the index's cross-crawl ``stable_fact_id``,
 falling back to the legacy ``stable_key`` only for records written before
 the field existed.  These tests pin the documented behaviour: a name-free
 dry run, an append-only apply with a byte-for-byte backup, idempotence, the
-stable-id match, the legacy fallback (and its refusal to back-fill), the
-gone/ambiguous/unverifiable classifications, and the stale-sidecar exit.
+stable-id match, the legacy fallback, the gone/ambiguous/unverifiable
+classifications, and the stale-sidecar exit.
+
+They also pin the M056/S01 safe re-anchor contract (R109, D166): one
+judgment is appended as TWO lines — a ``cleared`` tombstone on the SOURCE
+fact id (so ``VerdictStore.resolved()`` holds the judgment once, not twice)
+and a live record on the TARGET fact id carrying the TARGET's
+``stable_fact_id``/``stable_key`` (never the source's stale, empty or
+conflicting identity).
 
 All names are synthetic (INV-05): the Gruneberg/Brauer pool from the
 existing migration tests is reused; no real surnames or dates are
@@ -261,6 +268,9 @@ def test_plan_reanchors_by_stable_fact_id(tmp_path: Path) -> None:
     )
     plan = plan_reanchor(sidecar, _index(tmp_path))
     assert plan.counts["reanchored"] == 1
+    assert plan.counts["tombstoned"] == 1
+    # The live record carries the TARGET's identity (derived from the current
+    # index); the tombstone carries the SOURCE record's identity.
     assert plan.entries == [
         {
             "source_fact_id": "priorcycle/p1/birth_year",
@@ -270,9 +280,13 @@ def test_plan_reanchors_by_stable_fact_id(tmp_path: Path) -> None:
             "recorded_at": "2026-01-01T00:00:00+00:00",
             "person_id": "p1",
             "fact_kind": "person",
-            "stable_key": "",
+            "stable_key": "wilhelm gruneberg|birth_year|1895",
             "stable_fact_id": f"{STABLE_WILHELM}/birth_year",
             "matched_by": "stable_fact_id",
+            "source_person_id": "p1",
+            "source_fact_kind": "person",
+            "source_stable_key": "",
+            "source_stable_fact_id": f"{STABLE_WILHELM}/birth_year",
         }
     ]
 
@@ -297,9 +311,11 @@ def test_stable_fact_id_match_beats_a_conflicting_legacy_key(tmp_path: Path) -> 
 def test_legacy_record_falls_back_to_stable_key(tmp_path: Path) -> None:
     """A record written before D151 carries only ``stable_key``.
 
-    It is still re-anchored by the legacy path, and the appended record must
-    NOT be back-filled with a stable_fact_id from the current index (the
-    same refusal the carry-forward migration makes for ``stable_key``).
+    It is still re-anchored by the legacy path.  The MATCH falls back to the
+    legacy key, but the appended live record is stamped with the TARGET's
+    identity from the current index (both ``stable_key`` and the
+    ``stable_fact_id`` the target now exports) so the next re-crawl binds by
+    the current identity rather than the legacy band-aid alone.
     """
     sidecar = _write_sidecar(
         tmp_path,
@@ -313,14 +329,28 @@ def test_legacy_record_falls_back_to_stable_key(tmp_path: Path) -> None:
     plan = plan_reanchor(sidecar, _index(tmp_path))
     assert plan.counts["reanchored"] == 1
     assert plan.entries[0]["matched_by"] == "stable_key"
-    assert plan.entries[0]["stable_fact_id"] == ""
+    assert plan.entries[0]["stable_key"] == "wilhelm gruneberg|birth_year|1895"
+    assert plan.entries[0]["stable_fact_id"] == f"{STABLE_WILHELM}/birth_year"
+    # The source carried no stable_fact_id, so its tombstone inherits none.
+    assert plan.entries[0]["source_stable_key"] == (
+        "wilhelm gruneberg|birth_year|1895"
+    )
+    assert plan.entries[0]["source_stable_fact_id"] == ""
 
     assert main(
         ["--sidecar", str(sidecar), "--index", str(_index(tmp_path)), "--apply"]
     ) == EXIT_OK
-    appended = json.loads(sidecar.read_text(encoding="utf-8").splitlines()[1])
+    lines = sidecar.read_text(encoding="utf-8").splitlines()
+    tombstone = json.loads(lines[1])
+    assert tombstone["verdict"] == "cleared"
+    assert tombstone["fact_id"] == "priorcycle/p1/birth_year"
+    assert tombstone["stable_key"] == "wilhelm gruneberg|birth_year|1895"
+    assert "stable_fact_id" not in tombstone
+
+    appended = json.loads(lines[2])
+    assert appended["fact_id"] == "p1/birth_year"
     assert appended["stable_key"] == "wilhelm gruneberg|birth_year|1895"
-    assert "stable_fact_id" not in appended
+    assert appended["stable_fact_id"] == f"{STABLE_WILHELM}/birth_year"
 
 
 def test_already_bound_when_id_and_identity_agree(tmp_path: Path) -> None:
@@ -463,6 +493,7 @@ def test_summary_line_names_the_required_counts(tmp_path: Path) -> None:
         "unverifiable=",
         "drifted=",
         "recalls=",
+        "tombstoned=",
     ):
         assert name in line
 
@@ -577,9 +608,24 @@ def test_apply_writes_backup_and_appends_the_planned_line(tmp_path: Path) -> Non
     assert backups[0].read_bytes() == original_bytes
 
     lines = sidecar.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 2
+    assert len(lines) == 3  # original + source tombstone + live target
     assert lines[0] == original_lines[0]  # append-only: original untouched
-    assert json.loads(lines[1]) == {
+
+    tombstone = json.loads(lines[1])
+    tombstone_stamp = tombstone.pop("recorded_at")
+    assert tombstone == {
+        "schema_version": 2,
+        "fact_id": "priorcycle/p1/birth_year",
+        "verdict": "cleared",
+        "comment": "",
+        "person_id": "p1",
+        "fact_kind": "person",
+        "stable_fact_id": f"{STABLE_WILHELM}/birth_year",
+    }
+    # The tombstone is stamped now; the live record keeps the ORIGINAL stamp.
+    assert tombstone_stamp != "2025-05-05T10:00:00+00:00"
+
+    assert json.loads(lines[2]) == {
         "schema_version": 2,
         "fact_id": "p1/birth_year",
         "verdict": "correct",
@@ -587,10 +633,14 @@ def test_apply_writes_backup_and_appends_the_planned_line(tmp_path: Path) -> Non
         "person_id": "p1",
         "fact_kind": "person",
         "recorded_at": "2025-05-05T10:00:00+00:00",  # ORIGINAL provenance
+        "stable_key": "wilhelm gruneberg|birth_year|1895",
         "stable_fact_id": f"{STABLE_WILHELM}/birth_year",
     }
     live = VerdictStore(sidecar).load()
     assert live["p1/birth_year"]["recorded_at"] == "2025-05-05T10:00:00+00:00"
+    # One judgment: the source is cleared, the target is live.
+    assert live["priorcycle/p1/birth_year"]["verdict"] == "cleared"
+    assert set(VerdictStore(sidecar).resolved()) == {"p1/birth_year"}
 
 
 def test_apply_is_name_free_on_stdout(tmp_path: Path, capsys) -> None:
@@ -611,6 +661,7 @@ def test_apply_is_name_free_on_stdout(tmp_path: Path, capsys) -> None:
 
     assert code == EXIT_OK
     assert "appended=1" in captured.out
+    assert "tombstoned=1" in captured.out
     for forbidden in ("Wilhelm", "Gruneberg", "is right", STABLE_WILHELM):
         assert forbidden not in captured.out + captured.err
 
@@ -750,6 +801,152 @@ def test_apply_verification_failure_exits_4_and_keeps_backup(
     assert "backup remains" in capsys.readouterr().err
 
 
+# ---------------------------------------------------------------------------
+# Safe re-anchor: source tombstone + target identity (M056/S01, R109/D166)
+# ---------------------------------------------------------------------------
+
+
+def test_drifted_source_is_tombstoned_and_the_target_holds_the_live_verdict(
+    tmp_path: Path,
+) -> None:
+    """A recycled source id still picks the target by the STORED identity.
+
+    ``p1/birth_year`` exists in the index but now names Wilhelm's content;
+    the record's stored identity is Anna's, so the stored id — not the
+    recycled id — picks ``p2/birth_year``.  The source is tombstoned under
+    its own id and the target holds the live verdict.
+    """
+    sidecar = _write_sidecar(
+        tmp_path,
+        [
+            _record(
+                "p1/birth_year",  # exists, recycled to Wilhelm's content
+                verdict="incorrect",
+                stable_fact_id=f"{STABLE_ANNA}/birth_year",
+                person_id="p2",
+            )
+        ],
+    )
+    plan = plan_reanchor(sidecar, _index(tmp_path))
+    assert plan.counts["drifted"] == 1
+    assert plan.counts["reanchored"] == 1
+    assert plan.counts["tombstoned"] == 1
+    assert plan.entries[0]["target_fact_id"] == "p2/birth_year"
+
+    assert main(
+        ["--sidecar", str(sidecar), "--index", str(_index(tmp_path)), "--apply"]
+    ) == EXIT_OK
+
+    records = VerdictStore(sidecar).load()
+    assert records["p1/birth_year"]["verdict"] == "cleared"
+    assert records["p2/birth_year"]["verdict"] == "incorrect"
+    assert records["p2/birth_year"]["stable_fact_id"] == (
+        f"{STABLE_ANNA}/birth_year"
+    )
+    assert set(VerdictStore(sidecar).resolved()) == {"p2/birth_year"}
+
+
+def test_one_resolved_verdict_after_apply_for_a_gone_source(
+    tmp_path: Path,
+) -> None:
+    """A gone source no longer double-counts: one judgment, one verdict."""
+    sidecar = _write_sidecar(
+        tmp_path,
+        [
+            _record(
+                "priorcycle/p1/birth_year",
+                stable_fact_id=f"{STABLE_WILHELM}/birth_year",
+            )
+        ],
+    )
+    assert main(
+        ["--sidecar", str(sidecar), "--index", str(_index(tmp_path)), "--apply"]
+    ) == EXIT_OK
+
+    store = VerdictStore(sidecar)
+    assert store.load()["priorcycle/p1/birth_year"]["verdict"] == "cleared"
+    resolved = store.resolved()
+    assert len(resolved) == 1
+    assert set(resolved) == {"p1/birth_year"}
+
+
+def test_conflicting_source_stable_key_is_not_carried_onto_the_live_record(
+    tmp_path: Path,
+) -> None:
+    """The live record carries the TARGET's key, never the source's."""
+    sidecar = _write_sidecar(
+        tmp_path,
+        [
+            _record(
+                "gone/old",
+                stable_key="anna brauer|birth_year|1901",
+                stable_fact_id=f"{STABLE_WILHELM}/birth_year",
+            )
+        ],
+    )
+    plan = plan_reanchor(sidecar, _index(tmp_path))
+    assert plan.entries[0]["stable_key"] == "wilhelm gruneberg|birth_year|1895"
+    assert plan.entries[0]["source_stable_key"] == (
+        "anna brauer|birth_year|1901"
+    )
+
+    assert main(
+        ["--sidecar", str(sidecar), "--index", str(_index(tmp_path)), "--apply"]
+    ) == EXIT_OK
+
+    lines = sidecar.read_text(encoding="utf-8").splitlines()
+    tombstone = json.loads(lines[1])
+    live = json.loads(lines[2])
+    # The tombstone mirrors VerdictStore.clear(): it inherits the SOURCE's
+    # prior identity, including the conflicting legacy key.
+    assert tombstone["verdict"] == "cleared"
+    assert tombstone["fact_id"] == "gone/old"
+    assert tombstone["stable_key"] == "anna brauer|birth_year|1901"
+    assert tombstone["stable_fact_id"] == f"{STABLE_WILHELM}/birth_year"
+    # The live record is re-bound by the TARGET's identity so a re-crawl
+    # cannot re-mark it drifted.
+    assert live["fact_id"] == "p1/birth_year"
+    assert live["stable_key"] == "wilhelm gruneberg|birth_year|1895"
+    assert live["stable_fact_id"] == f"{STABLE_WILHELM}/birth_year"
+
+
+def test_second_apply_after_tombstones_appends_nothing_and_replans_clear(
+    tmp_path: Path,
+) -> None:
+    """Idempotence with a tombstone present: no line, no backup, re-plan 0."""
+    sidecar = _write_sidecar(
+        tmp_path,
+        [
+            _record(
+                "priorcycle/p1/birth_year",
+                stable_fact_id=f"{STABLE_WILHELM}/birth_year",
+            )
+        ],
+    )
+    argv = ["--sidecar", str(sidecar), "--index", str(_index(tmp_path)), "--apply"]
+
+    assert main(argv) == EXIT_OK
+    lines_after_first = sidecar.read_text(encoding="utf-8").splitlines()
+    assert len(lines_after_first) == 3
+    after_first = sidecar.read_bytes()
+    backups_after_first = _backups(tmp_path)
+    assert len(backups_after_first) == 1
+
+    assert main(argv) == EXIT_OK
+
+    assert sidecar.read_bytes() == after_first
+    assert len(sidecar.read_text(encoding="utf-8").splitlines()) == 3
+    assert _backups(tmp_path) == backups_after_first
+
+    plan = plan_reanchor(sidecar, _index(tmp_path))
+    assert plan.counts["reanchored"] == 0
+    assert plan.counts["tombstoned"] == 0
+    # The tombstoned source now reads as cleared, and the live target as bound.
+    assert plan.counts["cleared"] == 1
+    assert plan.counts["already_bound"] == 1
+    assert plan.entries == []
+
+
 def test_apply_multiple_reanchors_append_in_target_order(tmp_path: Path) -> None:
     sidecar = _write_sidecar(
         tmp_path,
@@ -766,11 +963,18 @@ def test_apply_multiple_reanchors_append_in_target_order(tmp_path: Path) -> None
         ["--sidecar", str(sidecar), "--index", str(_index(tmp_path)), "--apply"]
     )
     assert code == EXIT_OK
+    # Per entry, tombstone-then-live, entries in target-id order.  The first
+    # two sidecar lines are the untouched originals.
     appended = [
-        json.loads(line)["fact_id"]
+        (json.loads(line)["fact_id"], json.loads(line)["verdict"])
         for line in sidecar.read_text(encoding="utf-8").splitlines()[2:]
     ]
-    assert appended == ["p1/birth_year", "p2/birth_year"]
+    assert appended == [
+        ("old/wilhelm", "cleared"),
+        ("p1/birth_year", "correct"),
+        ("old/anna", "cleared"),
+        ("p2/birth_year", "correct"),
+    ]
 
 
 def test_duplicate_sources_for_one_target_keep_the_newest(tmp_path: Path) -> None:
