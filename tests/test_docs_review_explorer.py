@@ -99,7 +99,7 @@ def test_readme_quotes_the_verdict_summary_drill_down():
 def test_readme_quotes_the_subject_perspective_dot_shape():
     text = _readme()
     assert "407" in text and "406" in text, (
-        "README.md no longer records the measured Musterberg kinship shape "
+        "README.md no longer records the measured reference-corpus kinship shape "
         "(407 nodes / 406 spokes)"
     )
     assert "spokes-only" in text, (

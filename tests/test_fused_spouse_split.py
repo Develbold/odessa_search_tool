@@ -22,6 +22,10 @@ from odessa_tool.graph import (
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
 
+# Synthetic surname from scripts/scan_personal_data.py's SYNTHETIC_POOL.
+# The defect is name-agnostic, so the fixture needs no real family name.
+SURNAME = "Dornbrunn"
+
 VARIANTS = load_variant_table()
 
 
@@ -93,17 +97,17 @@ def test_cluster_spouses_by_birth_no_conflict_is_one_cluster():
 
 
 def test_split_fused_spouses_creates_second_identity_and_reroutes():
-    # Karl Siedstift fused with two spouses of different generations:
+    # Karl Dornbrunn fused with two spouses of different generations:
     # Vennhorst (b. 1854) and Zimmer (b. 1878). Each has its own child.
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     zimmer = _spouse(g, "Katharina", "Zimmer", "1878")
     _marry(g, karl, Vennhorst)
     _marry(g, karl, zimmer)
 
-    child_a = g.get_or_create_person("Anna", "Siedstift", VARIANTS, 2)
-    child_b = g.get_or_create_person("Bertha", "Siedstift", VARIANTS, 2)
+    child_a = g.get_or_create_person("Anna", SURNAME, VARIANTS, 2)
+    child_b = g.get_or_create_person("Bertha", SURNAME, VARIANTS, 2)
     _child_of(g, karl, child_a, Vennhorst)
     _child_of(g, karl, child_b, zimmer)
 
@@ -118,7 +122,7 @@ def test_split_fused_spouses_creates_second_identity_and_reroutes():
     assert new_id != karl.id
     new_person = g.get_person(new_id)
     assert new_person.primary_given == "Karl"
-    assert new_person.primary_surname == "Siedstift"
+    assert new_person.primary_surname == SURNAME
     assert g.children_of(new_id) == [child_b.id]
     assert any(
         "Identity kept distinct" in n and "conflicting birth data" in n
@@ -132,7 +136,7 @@ def test_split_fused_spouses_no_year_spouse_is_not_split_remarriage():
     # Vennhorst (b. 1854) + Farndstift (no year): a no-year spouse conflicts with
     # nothing, so this is one conflict-free cluster and must not split.
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     Farndstift = _spouse(g, "Katharina", "Farndstift", None)
     _marry(g, karl, Vennhorst)
@@ -147,7 +151,7 @@ def test_split_fused_spouses_no_year_spouse_stays_with_first_cluster():
     # with nothing and stays with the first compatible cluster (Vennhorst),
     # while Zimmer splits off.
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     Farndstift = _spouse(g, "Katharina", "Farndstift", None)
     zimmer = _spouse(g, "Katharina", "Zimmer", "1878")
@@ -166,7 +170,7 @@ def test_split_fused_spouses_no_year_spouse_stays_with_first_cluster():
 
 def test_split_fused_spouses_is_idempotent():
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     zimmer = _spouse(g, "Katharina", "Zimmer", "1878")
     _marry(g, karl, Vennhorst)
@@ -181,14 +185,14 @@ def test_split_fused_spouses_reroutes_child_co_parent_in_split_cluster():
     # A child whose co-parent sits in the split cluster follows the new
     # identity; a child whose co-parent stays on the original does not.
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     zimmer = _spouse(g, "Katharina", "Zimmer", "1878")
     _marry(g, karl, Vennhorst)
     _marry(g, karl, zimmer)
 
-    child_a = g.get_or_create_person("Anna", "Siedstift", VARIANTS, 2)
-    child_b = g.get_or_create_person("Bertha", "Siedstift", VARIANTS, 2)
+    child_a = g.get_or_create_person("Anna", SURNAME, VARIANTS, 2)
+    child_b = g.get_or_create_person("Bertha", SURNAME, VARIANTS, 2)
     _child_of(g, karl, child_a, Vennhorst)
     _child_of(g, karl, child_b, zimmer)
 
@@ -203,7 +207,7 @@ def test_split_fused_spouses_reroutes_child_co_parent_in_split_cluster():
 
 def test_flag_multiple_spouses_notes_only_multi_spouse_people():
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     Farndstift = _spouse(g, "Katharina", "Farndstift", None)  # remarriage -> not split
     _marry(g, karl, Vennhorst)
@@ -228,7 +232,7 @@ def test_flag_multiple_spouses_notes_only_multi_spouse_people():
 
 def test_flag_multiple_spouses_is_idempotent_no_duplicate_notes():
     g = PersonGraph()
-    karl = g.get_or_create_person("Karl", "Siedstift", VARIANTS, 0)
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
     Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
     Farndstift = _spouse(g, "Katharina", "Farndstift", None)
     _marry(g, karl, Vennhorst)

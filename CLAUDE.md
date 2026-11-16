@@ -11,6 +11,13 @@ before changing behaviour; this file covers what it doesn't.
 
 + NEVER commit personal or private data to git. Personal data from user input is for testing ONLY 
 + NEVER push without user consent
++ INV-05 has a tracked pre-commit gate at `.githooks/pre-commit`. Enable it
+  once per clone with `git config core.hooksPath .githooks` (per-clone
+  config, not a tracked file). It runs
+  `scripts/scan_personal_data.py --tree` and refuses the commit on a hit;
+  it skips loudly when `.gsd/personal_data_watchlist.txt` is absent,
+  because a fresh clone carries no operator watchlist and must not be
+  blocked. Do not bypass it by weakening the guard -- replace the rows.
 
 ## Commands
 

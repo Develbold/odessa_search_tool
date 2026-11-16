@@ -112,10 +112,10 @@ Key options:
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
 | `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
 | `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
-| `--gedcom-kinship` | When `gedcom` is exported, also write `<base>_kinship.ged` -- the blood-relatives family closure: the origin, blood relatives and their spouses plus the rest of every family they sit in, so no FAM record is left partial (632 people on the Musterberg corpus). Off by default; the full and linked GEDCOMs are written exactly as before |
-| `--gedcom-blood-relatives` | When `gedcom` is exported, also write `<base>_blood_relatives.ged` -- only the origin, blood relatives and their spouses, with **no** family closure, so a spouse's own parents stay out (407 people on the Musterberg corpus). Off by default; combines freely with the other GEDCOM flags |
-| `--gedcom-blood-spouse-parents` | When `gedcom` is exported, also write `<base>_blood_spouse_parents.ged` -- the blood-relatives set plus every parent of a spouse, so a spouse does not appear with no family of origin (463 on the Musterberg corpus). This is *not* a superset of `_kinship.ged`: the kinship closure already reaches those parents through the family they share. Off by default |
-| `--gedcom-blood-spouse-parents-closure` | When `gedcom` is exported, also write `<base>_blood_spouse_parents_closure.ged` -- the family closure of the blood-spouse-parents set, so every FAM record stays whole (749 on the Musterberg corpus). Off by default |
+| `--gedcom-kinship` | When `gedcom` is exported, also write `<base>_kinship.ged` -- the blood-relatives family closure: the origin, blood relatives and their spouses plus the rest of every family they sit in, so no FAM record is left partial (632 people on the reference corpus). Off by default; the full and linked GEDCOMs are written exactly as before |
+| `--gedcom-blood-relatives` | When `gedcom` is exported, also write `<base>_blood_relatives.ged` -- only the origin, blood relatives and their spouses, with **no** family closure, so a spouse's own parents stay out (407 people on the reference corpus). Off by default; combines freely with the other GEDCOM flags |
+| `--gedcom-blood-spouse-parents` | When `gedcom` is exported, also write `<base>_blood_spouse_parents.ged` -- the blood-relatives set plus every parent of a spouse, so a spouse does not appear with no family of origin (463 on the reference corpus). This is *not* a superset of `_kinship.ged`: the kinship closure already reaches those parents through the family they share. Off by default |
+| `--gedcom-blood-spouse-parents-closure` | When `gedcom` is exported, also write `<base>_blood_spouse_parents_closure.ged` -- the family closure of the blood-spouse-parents set, so every FAM record stays whole (749 on the reference corpus). Off by default |
 | `--gedcom-export-all` | Shorthand for the four opt-in scope flags above: with `gedcom` among `--formats` (the default), write every GEDCOM file in one run -- the default full and linked files plus `<base>_kinship.ged`, `<base>_blood_relatives.ged`, `<base>_blood_spouse_parents.ged` and `<base>_blood_spouse_parents_closure.ged`. Equivalent to passing `--gedcom-kinship --gedcom-blood-relatives --gedcom-blood-spouse-parents --gedcom-blood-spouse-parents-closure` together. Off by default |
 | `--formats` | Any of `gedcom graphml dot png csv review` (default: `gedcom graphml csv review`). `review` adds the machine-readable review index plus the documents store described under [The review export](#the-review-export) below; pass `--formats gedcom graphml csv` to skip it |
 | `--review-only` | Write only the review export -- equivalent to `--formats review`. Skips GEDCOM, GraphML, CSV, DOT and PNG, including the linked GEDCOM. A conflicting explicit `--formats` list -- anything other than the default list or `review` itself -- is refused with a usage error, never silently overridden |
@@ -183,9 +183,9 @@ from the same classification as the census log):
   kinship degree and each node's `kinship_type` carries the term, so
   relationship edges would only turn the star into a family-tree web. The
   crawl log's `N edges` therefore reports `nodes - 1` spokes. The measured
-  Musterberg export draws 407 nodes and 406 spokes -- one spoke per blood or
-  affinal relative beyond the search person, i.e. `nodes - 1` -- with zero
-  edges between relatives. People with no blood or affinal tie are
+  reference-corpus export draws 407 nodes and 406 spokes -- one spoke per
+  blood or affinal relative beyond the search person, i.e. `nodes - 1` --
+  with zero edges between relatives. People with no blood or affinal tie are
   deliberately omitted from the DOT (they are often the majority and would
   make it unrenderable); they are still in the CSV.
 
@@ -1533,7 +1533,7 @@ export and prints name-free collision/merge counts (no names, ids,
 paths, or timestamps):
 
 ```bash
-python scripts/measure_person_identity.py odessa_results/MusterWoltdamm_Lydia_people.csv
+python scripts/measure_person_identity.py odessa_results/<base>_people.csv
 ```
 
 The measured prototype rates, the synthetic pinned census, and the

@@ -585,7 +585,7 @@ def gedcom_kinship_closure_ids(
     separate ``_blood_relatives_closure.ged`` file, and this function is
     the one name for that population.
 
-    On the Musterberg corpus the slice plan measures 632 people across 245
+    On the reference corpus the slice plan measures 632 people across 245
     families from ~407 blood relatives -- the extra ~225 being the non-kin
     halves of those families -- rather than the whole crawl.
 
@@ -607,7 +607,7 @@ def gedcom_blood_spouse_parents_closure_ids(
     Same single-pass rule as :func:`gedcom_kinship_closure_ids`, applied to
     the wider 463-person seed: adding a spouse's parents brings their
     households with them (the spouse's other parent, the spouse's siblings),
-    which is why the closure measures 749 on the Musterberg corpus rather than
+    which is why the closure measures 749 on the reference corpus rather than
     632 plus exactly the added parents.
 
     Read-only; an absent ``root_id`` degenerates to ``{root_id}``.

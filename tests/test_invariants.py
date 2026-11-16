@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -1337,11 +1338,17 @@ def test_inv_05_no_real_personal_data_in_tracked_files():
     machine that generated the watchlist its absence is the failure signal.
     It never reads GSD planning artifacts and works on any fresh clone.
 
-    EXPECTED RED until the replacement tasks finish: the pre-remediation tree
-    still carries the real rows the census in docs/open_tasks.md (D-17)
-    documents. That red output is the earliest honest proof the research
-    called for -- do not weaken this guard to make the suite green; replace
-    the rows."""
+    What a red here has meant, and what it means now. The pre-remediation
+    tree carried the real rows the census in docs/open_tasks.md section 10
+    (D-17) documents; M001/S01 replaced them with synthetic fixtures of the
+    same shape; four later commits reintroduced two identifiers; M058/S02
+    re-remediated the tracked tree, so ``--tree`` exits 0 in this checkout.
+    The remaining red is history only: the reachable-blob hits that
+    ``--history`` reports are parked as M059, and the underscore-joined
+    shape the word-boundary watchlist match cannot see stays a recorded
+    scanner gap (docs/open_tasks.md section 10), not a green claim. Do not
+    weaken this guard in either case -- replace the rows; never edit the
+    watchlist to hide a hit."""
     watchlist = scanner.load_watchlist()
     if watchlist is None or watchlist.is_empty:
         pytest.skip(
@@ -1358,6 +1365,111 @@ def test_inv_05_no_real_personal_data_in_tracked_files():
         f"{len(hits)} watchlist hit(s) across {len({hit.source for hit in hits})} "
         "tracked file(s) -- run `python scripts/scan_personal_data.py --tree` for "
         "the file:line inventory (stdout is never committed)."
+    )
+
+
+def test_inv_05_pre_commit_hook_blocks_a_seeded_violation(tmp_path):
+    """The tracked pre-commit hook is the before-commit half of INV-05.
+
+    Three properties, all driven through subprocess (the hook is a shell
+    script, not importable): the tracked file exists and calls the scanner;
+    without a watchlist it skips loudly and exits 0 (fresh clones must not be
+    blocked); and in a temp git repo carrying a copied watchlist plus a
+    seeded watchlisted row it exits non-zero and prints the do-not-weaken
+    remedy. The seeded identifier is the scanner's synthetic canary, so this
+    test never commits or prints a real identifier.
+    """
+    repo_root = Path(__file__).parent.parent
+    hook = repo_root / ".githooks" / "pre-commit"
+    assert hook.is_file(), (
+        "the tracked pre-commit hook must live at .githooks/pre-commit -- "
+        "without it INV-05 only fires after the bad commit exists. "
+        f"{invariants.INV_05.statement}"
+    )
+    hook_text = hook.read_text(encoding="utf-8")
+    assert hook_text.startswith("#!/bin/sh"), (
+        ".githooks/pre-commit must be a POSIX sh script; git runs it directly. "
+        f"{invariants.INV_05.statement}"
+    )
+    assert hook.stat().st_mode & 0o111, (
+        ".githooks/pre-commit must be executable -- an unexecutable hook is "
+        "silently ignored by git. "
+        f"{invariants.INV_05.statement}"
+    )
+    assert "scripts/scan_personal_data.py" in hook_text and "--tree" in hook_text, (
+        "the hook must invoke the tree scan; a hook that does not call the "
+        "scanner is decoration, not a gate. "
+        f"{invariants.INV_05.statement}"
+    )
+    assert "personal_data_watchlist.txt" in hook_text, (
+        "the hook must name the uncommitted watchlist path so its skip is "
+        "explicit rather than silent. "
+        f"{invariants.INV_05.statement}"
+    )
+
+    env = os.environ.copy()
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
+
+    # (b) No watchlist: loud skip, exit 0.
+    bare = tmp_path / "no_watchlist"
+    bare.mkdir()
+    skipped = subprocess.run(
+        [str(hook)], cwd=bare, env=env, capture_output=True, text=True
+    )
+    assert skipped.returncode == 0, (
+        "a fresh clone has no uncommitted watchlist and must not be blocked; "
+        f"the hook exited {skipped.returncode}. {invariants.INV_05.statement}"
+    )
+    assert "SKIPPED" in skipped.stderr and "personal_data_watchlist.txt" in skipped.stderr, (
+        "the skip must be loud and name the missing watchlist path -- a silent "
+        "pass would be a false sense of security. "
+        f"{invariants.INV_05.statement}"
+    )
+
+    # (c) Temp git repo, copied watchlist, one seeded watchlisted row.
+    seeded_repo = tmp_path / "seeded_repo"
+    seeded_repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(seeded_repo)], check=True)
+    watchlist_dir = seeded_repo / ".gsd"
+    watchlist_dir.mkdir()
+    copied = ""
+    if scanner.DEFAULT_WATCHLIST.exists():
+        copied = scanner.DEFAULT_WATCHLIST.read_text(encoding="utf-8")
+        if copied and not copied.endswith("\n"):
+            # The operator watchlist may lack a trailing newline; appending
+            # without this guard would glue the canary onto its last line.
+            copied += "\n"
+    (watchlist_dir / "personal_data_watchlist.txt").write_text(
+        copied + f"uni:{scanner.SELF_TEST_CANARY}\n", encoding="utf-8"
+    )
+    seeded_row = seeded_repo / "seeded_rows.txt"
+    seeded_row.write_text(
+        f"{scanner.SELF_TEST_CANARY.capitalize()} Jakob  3 Jan 1901\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "-C", str(seeded_repo), "add", seeded_row.name], check=True
+    )
+
+    blocked = subprocess.run(
+        [str(hook)], cwd=seeded_repo, env=env, capture_output=True, text=True
+    )
+    assert blocked.returncode != 0, (
+        "a watchlisted row in the tracked tree must be refused before the "
+        "commit exists -- the hook exited 0 instead. "
+        f"{invariants.INV_05.statement}"
+    )
+    assert "do not weaken the guard" in blocked.stderr, (
+        "the refusal must print the remedy (replace the rows; history is not "
+        "cleaned) so the next reader does not weaken the guard. "
+        f"{invariants.INV_05.statement}"
+    )
+    assert scanner.SELF_TEST_CANARY in blocked.stdout + blocked.stderr, (
+        "the blocking scan must name the seed it found (the synthetic canary); "
+        "a non-zero exit with no hit line would mask a different failure. "
+        f"{invariants.INV_05.statement}"
     )
 
 
@@ -1405,11 +1517,14 @@ def test_inv_05_fixture_names_come_from_the_synthetic_pool():
     (SYNTHETIC_POOL | SANCTIONED_ALLOWLIST).
 
     Unlike the watchlist scan this guard needs no operator state, so it
-    bites on every clone. Its red set today is the full row-name inventory
-    still awaiting replacement or a conscious pool extension -- run
+    bites on every clone. Its red set was the full row-name inventory
+    awaiting replacement or a conscious pool extension; M058/S02 replaced
+    those rows, so the audit is pool-clean here -- run
     `python scripts/scan_personal_data.py --audit` for the file:line
-    inventory. EXPECTED RED until the replacement task turns it green; that
-    red is the audit's own earliest honest proof."""
+    inventory. Pool-clean is a result to keep, not licence to loosen the
+    pool: the next real name that slips in must still fail. The scanner's
+    underscore-joined blind spot (docs/open_tasks.md section 10) is a
+    documented gap this always-on half does not close either."""
     findings = scanner.audit_names()
     assert not findings, (
         f"{invariants.INV_05.statement} {invariants.INV_05.consequence} "

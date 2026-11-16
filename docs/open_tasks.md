@@ -509,6 +509,124 @@ The backup bundle at `.gsd/pre-rewrite-backup.bundle` is the rollback
 path and the authoritative reference for the pre-remediation line numbers
 cited in sections above. Never delete it.
 
+### Reintroduction census after the rewrite (M058/S01, measured 2026-11-16)
+
+The post-rewrite status above is no longer true: two watchlisted unigram
+identifiers were reintroduced into four tracked files by post-rewrite
+commits, so `--tree` and `--history` both exit 1 again. This addendum is
+the measured baseline for M058; it is deliberately name-free (no
+identifier, no family token). Measured in the M058 worktree with the
+operator watchlist copied in from the main checkout's `.gsd/`:
+
+```
+python3 scripts/scan_personal_data.py --tree --watchlist .gsd/personal_data_watchlist.txt
+python3 scripts/scan_personal_data.py --history --watchlist .gsd/personal_data_watchlist.txt
+python3 scripts/scan_personal_data.py --all-objects --watchlist .gsd/personal_data_watchlist.txt
+```
+
+| File | Tree hits | Introduced by |
+| --- | --- | --- |
+| `README.md` | 5 | `41ea612` (2026-11-13, 4 hits) and `34bdcf0` (2026-11-10, 1 hit) |
+| `odessa_tool/gedcom_export.py` | 2 | `41ea612` (2026-11-13) |
+| `tests/test_docs_review_explorer.py` | 1 | `34bdcf0` (2026-11-10) |
+| `tests/test_fused_spouse_split.py` | 13 | `c1684aa` (2026-11-08) |
+
+Counts and exit status as measured:
+
+- `--tree`: **21 hits** across those 4 files (exit 1, expected-red).
+- `--history`: **54 blob hits**, 0 assertion failures (exit 1).
+- `--all-objects` (report-only, includes unreachable objects): **88 hits**
+  (exit 0). This is residue on top of the 374 pre-rewrite relics named in
+  the post-rewrite status above. All four introducing commits in the table
+  above are post-rewrite (the rewrite date was 2026-09-17).
+
+The scope split: the working-tree half (the 21 hits, replacement and the
+restored green `--tree`) is **M058's scope**; the history half (the 54
+reachable-blob hits and the residue re-cleanup) is parked as **M059**.
+
+Provenance method and its limitation: the introducing commit for each
+hit line was read from `git blame -L <line>,<line> --porcelain`, then
+confirmed with a case-insensitive diff pickaxe (`git log -i -G<folded
+identifier>`, pattern omitted here because it is the identifier). Plain
+`git log -S` was not used: the scanner case- and diacritic-folds tokens,
+so a single-spelling pickaxe misses case variants. Note that `git log -1
+-- <file>` returns the last commit touching a file, not necessarily the
+commit that added the identifier (e.g. `README.md`'s most recent commit
+is `41fe602`, which does not add any hit); blame was used instead.
+
+M058's S02 gate is the whole-tree scan going green; until then the
+`--tree` exit 1 above is the intended red baseline. This addendum itself
+was checked to add no hit: re-running `--tree` after editing this file
+still reports 21 hits and no `docs/open_tasks.md` entry.
+
+#### Scanner blind spot found while measuring (underscore-joined forms)
+
+The census above is exactly what the scanner reports, but it is not the
+whole tracked surface: the watchlist unigram match is word-boundary
+based, so an identifier joined to a following word by an underscore is
+never flagged (underscore is a word character to `\b`). A read-only
+follow-up sweep found **28 such underscore-joined occurrences across 10
+tracked files**, none of which appears in the 21-hit count above. Both
+identifiers are represented. Fifteen of the 28 predate the 2026-09-17
+rewrite (blame: 2026-09-09/09-10/09-16), i.e. the rewrite's token
+replacement shared the same blind spot instead of reintroducing them.
+
+| File | Underscore-joined hits | Introduced by |
+| --- | --- | --- |
+| `tests/test_extraction.py` | 7 | `787c1a6`, `1bcccbe` (2026-09-09) and `854f136` (2026-09-16) |
+| `tests/test_graph.py` | 6 | `d7333e1` (2026-09-09), `806c5b0` (2026-09-10), `854f136` (2026-09-16) |
+| `docs/open_tasks.md` | 5 | `e1902dd` (2026-11-10, 4) and `c6d52eb` (2026-11-13, 1) |
+| `scripts/audit_review_verdicts.py` | 2 | `c6d52eb` (2026-11-13) |
+| `scripts/measure_evidence_cost.py` | 2 | `431726b` (2026-09-21) |
+| `tests/test_crawl_grandparent_subject.py` | 2 | `806c5b0` (2026-09-10) and `6b0bf1a` (2026-09-10) |
+| `README.md` | 1 | `e1902dd` (2026-11-10) |
+| `docs/milestone-draft-parallel-svg-render.md` | 1 | `3c1f83c` (2026-11-09) |
+| `scripts/measure_person_identity.py` | 1 | `e1902dd` (2026-11-10) |
+| `scripts/non_bessarabian_coverage.py` | 1 | `6b2adfd` (2026-11-16) |
+
+Recorded as an open finding, not fixed here (T01 only measures). S02 must
+decide whether replacement and/or scan hardening covers this shape;
+otherwise `--tree` can go green while these 28 occurrences remain. The
+history half inherits the same blind spot, so M059's re-cleanup needs it
+too. `docs/open_tasks.md`'s own five occurrences are pre-existing
+(`e1902dd`/`c6d52eb`); this addendum added none.
+
+### M058 closeout: closing counts and the re-entry gate (S02/S03, 2026-11-16)
+
+The reintroduction above is closed for the working tree. Re-measured in the
+M058 worktree with the operator watchlist present, after S02's replacement
+and S03's hook/docstring work (name-free, counts only):
+
+| scan | hits | exit | disposition |
+| --- | --- | --- | --- |
+| `--tree --watchlist .gsd/personal_data_watchlist.txt` | **0** | 0 | green; the M058/S02 replacement holds |
+| `--history --watchlist .gsd/personal_data_watchlist.txt` | **54** blob hits, 0 assertion failures | 1 | **unchanged**; parked as **M059** (history-only) |
+| `--all-objects --watchlist .gsd/personal_data_watchlist.txt` | **88** | 0 | report-only residue; unchanged, folded into M059's re-cleanup |
+| `--audit` | **0** findings | 0 | fixture shape pool-clean (always-on, needs no operator state) |
+
+The 21 tree hits in the S01 baseline are gone; the 54 reachable-blob hits
+and the 88 all-object residue are not -- they are history, so they cannot be
+fixed by editing tracked files. That is exactly why they are parked rather
+than silently dropped: `--tree` going green is the M058 gate, and M059 owns
+the history rewrite. The underscore-joined blind spot recorded above is
+likewise unchanged and out of M058's file set; do not read the green
+`--tree` as covering it.
+
+S03 adds the before-commit half so the same identifiers cannot re-enter by
+an ordinary edit: a tracked `.githooks/pre-commit` runs the tree scan,
+refuses a non-zero scan with the one-line remedy, and skips loudly when the
+uncommitted watchlist is absent (fresh clones must not be blocked). Enable
+it once per checkout with `git config core.hooksPath .githooks`; that step
+is documented in `CLAUDE.md`.
+
+Bounded verification for this closeout: the offline suite was run as
+`python3 -m pytest -q -k "not test_real_corpus_gate_pins_floor_and_baseline"`,
+because the real-corpus verdict gate is an operator replay of the reviewed
+export and takes minutes on a machine that holds it (it skips in a fresh
+worktree). The full suite in the main checkout remains a separate operator
+step. The whole-tree scan was re-run after the docstring edit and still
+exits 0 with no `docs/open_tasks.md` hit.
+
 ## 11. EXTR-01 fix and live UAT deferred (M001/S02 D-01/D-05 gates)
 
 **Bug:** When a `husband:` or `wife:` row in a Koblenz fixed-width family-group
