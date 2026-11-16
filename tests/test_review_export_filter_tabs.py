@@ -364,7 +364,7 @@ def test_facts_filter_is_any_endpoint_over_export_types():
 
 def test_summary_fetch_sends_the_scope_query_param():
     shell = review_explorer._SHELL_HTML
-    zone = shell[shell.index("function renderVerdictSummary()"):]
+    zone = shell[shell.index("function renderVerdictSummary(reopenDrilldown)"):]
     zone = zone[:zone.index("function buildSummaryTable")]
     assert '"?export_type=" + encodeURIComponent(openExportType)' in zone
 

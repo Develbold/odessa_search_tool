@@ -1338,6 +1338,12 @@ class ReviewSession:
                 "person_name": person_name,
                 "field": entry.get("field"),
                 "value": entry.get("value"),
+                # A record whose fact_id the export no longer carries is a
+                # stale entry: it still counts (the sidecar is the review
+                # ledger) but the DELETE route cannot clear it because the
+                # id is not a fact of this session.  The drill-down renders
+                # it read-only, the same shape the Facts tab uses.
+                "stale": info is None,
             }
             if info is not None and kind in ("relationship", "marriage"):
                 row["person_b_id"] = info.get("person_b_id")
@@ -4678,7 +4684,12 @@ var SUMMARY_STATE_MAP = {
    so the drill-down renders in place without a second fetch. */
 var summaryJudgedFacts = [];
 
-function renderVerdictSummary() {
+/* The drill-down currently open, as {kind, verdict}; a clear re-fetches the
+   summary and reopens exactly this list so the count and its rows move
+   together (quick task 16). */
+var lastSummaryDrilldown = null;
+
+function renderVerdictSummary(reopenDrilldown) {
   var listEl = document.getElementById("summary-list");
   listEl.textContent = "";
   var drillEl = document.getElementById("summary-drilldown");
@@ -4693,6 +4704,9 @@ function renderVerdictSummary() {
       return;
     }
     listEl.appendChild(buildSummaryTable(result.payload || {}));
+    if (reopenDrilldown) {
+      renderSummaryDrilldown(reopenDrilldown.kind, reopenDrilldown.verdict);
+    }
   }).catch(function () {
     listEl.appendChild(el("p", "missing", "could not load the verdict summary"));
   });
@@ -4772,6 +4786,7 @@ function openFactKindState(kind, state) {
 function renderSummaryDrilldown(kind, verdict) {
   var zone = document.getElementById("summary-drilldown");
   if (!zone) { return; }
+  lastSummaryDrilldown = {kind: kind, verdict: verdict};
   zone.textContent = "";
   var matches = [];
   for (var i = 0; i < summaryJudgedFacts.length; i += 1) {
@@ -4798,6 +4813,10 @@ function renderSummaryDrilldown(kind, verdict) {
     }
     header.appendChild(el("span", "open-kind", fact.kind || ""));
     header.appendChild(el("span", "badge badge-" + fact.verdict, fact.verdict));
+    /* A stale record still counts, but its fact_id is no longer a fact of
+       this session: DELETE /api/verdicts would answer 400, so the row is
+       read-only -- the same shape the Facts tab's stale rows use. */
+    if (fact.stale) { header.appendChild(el("span", "badge badge-stale", "stale")); }
     if (fact.fact_id) { header.appendChild(el("span", "open-fact-id", fact.fact_id)); }
     box.appendChild(header);
     if (fact.field) {
@@ -4809,8 +4828,37 @@ function renderSummaryDrilldown(kind, verdict) {
       }
       box.appendChild(line);
     }
+    if (!fact.stale && fact.fact_id) {
+      var errSpan = el("span", "verdict-err", "");
+      var actions = el("div", "open-actions");
+      /* A helper call, not an inline closure: the loop's ``var fact`` is
+         function-scoped, so an inline closure would clear the last row. */
+      actions.appendChild(summaryClearButton(fact, errSpan));
+      box.appendChild(actions);
+      box.appendChild(errSpan);
+    }
     zone.appendChild(box);
   }
+}
+
+/* Clear one judged fact from the summary.  The DELETE route derives the
+   record's person/kind and appends the tombstone; on success the local
+   verdict cache (Discovery aggregates) is updated and the summary is
+   re-fetched with the same drill-down open, so the count, the chips and
+   the rows all reflect the fresh sidecar state.  The export-scope filter
+   is part of serializeState/current fetch and is not disturbed. */
+function clearSummaryVerdict(fact, errSpan) {
+  deleteJSON("/api/verdicts/" + encodeURIComponent(fact.fact_id), errSpan, function () {
+    delete verdicts[fact.fact_id];
+    if (onVerdictChange) { onVerdictChange(); }
+    renderVerdictSummary(lastSummaryDrilldown);
+  });
+}
+
+function summaryClearButton(fact, errSpan) {
+  return actionButton("clear", function () {
+    clearSummaryVerdict(fact, errSpan);
+  }, "verdict-btn v-clear");
 }
 
 /* Discovery timeline graph (M020 S01 T02): the whole corpus drawn in the

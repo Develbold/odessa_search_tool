@@ -437,7 +437,15 @@ the export:
   plus a warning bucket). Clicking a correct or incorrect count opens a
   drill-down below the table that Siedkamp list the adjudicated facts behind
   the count, each with its polarity, fact id and person link; recall,
-  still-open and cleared counts keep the Facts-tab deep link.
+  still-open and cleared counts keep the Facts-tab deep link. Every
+  drill-down row carries a **clear** button, so a wrong label can be
+  removed from the summary itself: the tombstone is written through the
+  same `DELETE /api/verdicts/<fact_id>` route the Facts tab uses, then the
+  summary is re-fetched and the same drill-down reopened so the count and
+  its rows move together. A **stale** record (the export no longer lists
+  its fact id) still counts in the ledger but is read-only, with a
+  `stale` badge: the delete route cannot clear an id that is not a fact
+  of the session.
 - **Open a stored document** to read the response text itself, with the
   fact's evidence snippet highlighted where it really appears -- matched
   verbatim first, then whitespace-normalized when only spacing differs.

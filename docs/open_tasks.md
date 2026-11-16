@@ -4478,12 +4478,22 @@ relationship, marriage, plus a separate warning bucket). Correct and
 incorrect counts list the adjudicated facts behind the count in place below
 the table, each with its polarity, fact id and person link (the second
 person too for relationship and marriage facts, and `field = value` where
-the fact carries one). The data is the read-only `judged` payload key of
+the fact carries one). The data is the `judged` payload key of
 `/api/verdict-summary`, so the counts, the stores and the export directory
 are unchanged. The summary's state vocabulary also maps correct/incorrect to
 their own Facts-tab chips, so the same labels are selectable there. Recall,
 still-open and cleared counts keep the Facts-tab deep link, filtered to
 exactly one kind and one state.
+
+Quick task 16 made that drill-down a correction surface: each non-stale row
+has a `clear` button that appends the same tombstone through
+`DELETE /api/verdicts/<fact_id>` the Facts tab uses, updates the local
+verdict cache (Discovery aggregates included), re-fetches the rollup and
+reopens the same `(kind, verdict)` list so the count and rows move together.
+The payload now marks each `judged` entry `stale`; a stale record (its
+`fact_id` is no longer a fact of the session) still counts in the ledger but
+is read-only with a `stale` badge, because the delete route rejects that id.
+Bulk clearing and relabeling from the summary remain out of scope.
 
 ### The kinship DOT subject-perspective shape (M049/S05)
 

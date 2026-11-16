@@ -3521,7 +3521,9 @@ def test_verdict_summary_shell_drilldown_zone_and_render():
     # The renderer exists, is called from summaryCell, and builds rows with
     # a person link + verdict badge from data via textContent only.
     render_start = shell.index("function renderSummaryDrilldown")
-    render_end = shell.index("/* Discovery timeline graph", render_start)
+    # Slice to the clear helper so the display-only renderer is pinned
+    # alone; the clear action (quick task 16) has its own battery.
+    render_end = shell.index("function clearSummaryVerdict", render_start)
     render_zone = shell[render_start:render_end]
     assert 'getElementById("summary-drilldown")' in render_zone
     assert "candidate.kind === kind && candidate.verdict === verdict" in render_zone
