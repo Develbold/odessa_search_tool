@@ -101,6 +101,8 @@ Key options:
 | `--max-tree-search-depth` | How many relationship hops to follow out from the starting person (default 2). This is what bounds *sideways* spread: spouse and sibling links cost no generations at all, so a chain of marriages walks the whole village if nothing stops it |
 | `--max-generations` | How many generations *above* the starting person to search (default 5). An ancestor further up is still recorded when a searched relative's document names them, it is just not searched in its own right. Descendants are deliberately not bounded by this -- following a line forward is limited only by `--max-tree-search-depth` |
 | `--search-discovered-parents` | Extra relationship hops granted to a person named **only** by a parent cell -- a family-sheet `father:`/`mother:` grandparent row or a register Father/Mother column (default 1: one hop beyond `--max-tree-search-depth`). Such a person is otherwise created but never searched, so the children on their own family sheet are silently lost; the bound is still capped by `--max-generations` and `--max-requests`. `0` restores the pre-M042/S06 behaviour exactly (the rollback switch) |
+| `--no-exact-suffix-identity-route` | Do not route an own-birth-data fact to an existing exact-suffix same-name identity (default: route). The rule only rejoins an identity key an earlier split already minted and never changes the matching tolerance; turning it off restores the pre-M060 default routing exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-death-before-family-reattach` | Do not move a family off a death-correct same-name identity onto the source-named adult identity (default: move). The pass only acts when the stated death puts the person under the minimum marriage age and every dated family event follows that death; turning it off restores the pre-M060/S06 shape exactly -- impossible child edges are withheld with a note, never moved, and the adult fragment stays split (the rollback switch) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
@@ -1457,7 +1459,63 @@ matching); when no split-off identity positively agrees -- or more than
 one does -- the engine keeps minting a separate node: an ambiguous
 duplicate you merge by hand in Gramps beats silently merging two real
 people. Every rejoin is visible and countable in the run log as one
-`[identity-rejoined]` INFO line.
+`[identity-rejoined]` INFO line. A fact that states its **own** birth data
+and exactly names an existing identity key (the canonical suffix an earlier
+split minted -- 1888 for the 1888-born identity) rejoins that identity too,
+which matters when the two people sit inside the year tolerance: 1882 and
+1888 never contradict each other, so without the exact key the 1888 row
+would drift onto the 1882 default. Only an *existing* key routes; nothing
+is minted from it, and a near-miss (1883 against an 1888 identity) keeps
+the old default routing. Because that is an identity-routing policy, it
+has an explicit field rollback: `--no-exact-suffix-identity-route`
+restores the pre-M060 default path exactly, so every non-conflicting fact
+lands on the default identity as it did before, with no new identity and
+no change to the matching tolerance.
+
+Which person a document's relatives are attached to follows the same rule.
+The search queue knows only a name, so a visited subject resolves back to
+the *default* identity under that name; when the document's own subject row
+states birth data that resolves to a different same-named identity, the
+sheet's spouse/sibling candidates attach there rather than to the default
+(and remain unlinked if the record itself names two matching subject rows
+resolving to different identities -- an ambiguous document decides
+nothing). A subject row stating no birth data of its own keeps the historic
+anchoring, and the routing is one `routing this document's relatives
+there` INFO line in the run log.
+
+A spouse edge built from a sheet row also records that row's own stated
+birth data. The post-crawl family-consistency pass re-checks it after every
+document has merged: if the same-named person the edge was attached to is
+contradicted by the row's own data, and exactly one other same-named
+identity positively agrees with it, the edge (and that union's recorded
+marriage) moves there. A duplicate identity the move leaves hollow -- it
+carried no other family of its own -- then merges into its survivor in the
+same pass, so one person is one node with one child set (`merge-identity` /
+`duplicate-identity` in the ledger) rather than a duplicate surviving until
+the next run. When no identity or more than one agrees, the edge
+is withheld instead -- both people stay, each carrying a reviewable
+"Family consistency pass withheld the spouse edge ..." note -- because
+moving it would be a guess between real people. Every decision is one
+name-free `[family-consistency] action=reassign-spouse` (or
+`withhold-spouse`) DEBUG ledger line, and a missing datum or a
+within-tolerance difference is never treated as a mismatch.
+
+The same pass can move a whole family. When one identity states a birth
+and a death that put the person **under the minimum marriage age**, and
+every dated family event it holds -- each recorded marriage year, each
+child's stated birth year -- falls more than a year after that death, the
+recorded family cannot be that person's at all. The family (the spouse
+edge, the recorded marriage, every child edge) then moves to the
+same-named adult the source itself names for it: the recorded spouse of
+the same marriage partner, or a recorded parent of one of the children.
+With no such identity one is created with no death, and with more than one
+the family is withheld on both sides with a reviewable note -- never
+guessed. The death-correct person keeps birth, death, parents and siblings
+only, and the move is one name-free `action=reattach-family
+reason=death-before-family` DEBUG line. Because that moves real marriage
+and child facts between same-named people, it has a field rollback:
+`--no-death-before-family-reattach` skips the sub-pass, leaving the
+pre-M060/S06 shape exactly as it was.
 
 A mention that states **no birth data of its own** (a name-only husband
 row, a remark-level marriage's spouse side, a data-less register parent or

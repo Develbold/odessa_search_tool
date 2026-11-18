@@ -2432,6 +2432,12 @@ def register_candidates(
                 raw_name=parent_name, sex=sex, document_url=document_url,
                 evidence={"sex": evidence},
                 evidence_notes={"sex": evidence_note} if evidence_note else {},
+                # M060/S02: this fact comes from a PARENT cell, not the
+                # row's own name cell -- the row's leading name cell names
+                # the child. Marked so crawl.py's provenance guard does
+                # not withhold the column-stated sex for naming somebody
+                # other than the fact's subject.
+                row_name_is_fact_subject=False,
             ))
 
     if non_name_father_count:

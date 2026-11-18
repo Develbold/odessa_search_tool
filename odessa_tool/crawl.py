@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import deque
 from dataclasses import dataclass
 
@@ -67,6 +68,23 @@ LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED = "variant-parent-uncorroborated"
 MOTHER_WITHHOLD_GRANDMOTHER = "grandmother-as-mother"
 MOTHER_WITHHOLD_IMPOSSIBLE = "mother-cell-childbearing-impossible"
 MOTHER_WITHHOLD_UNRECONCILED = "mother-cell-unreconciled"
+
+# Second-family vocabulary (M060/S04 T02). A register row can name a couple
+# the recorded father's own surname covers but his recorded wife's does not
+# (the mother cell writes the married name: ``Musterberg, Dorothea`` beside a
+# recorded wife ``Vennkuhle, Juliana``). That row states a DISTINCT family
+# of a same-named father -- the father fusion M061 splits -- so the whole
+# parent pair stays withheld and the child is kept with a reviewable note
+# rather than linked father-only to the fused identity. DEBUG ledger
+# vocabulary only, never exported.
+FATHER_WITHHOLD_SECOND_FAMILY = "second-family-isolated"
+# The stable phrase the census (scripts/report_identity_defects.py) parses to
+# classify the shape as ``mother_conflict_second_family``. The wording is a
+# contract: the census's regex and the tests assert this clause verbatim.
+SECOND_FAMILY_NOTE_TEMPLATE = (
+    "the source names a distinct {father} + {mother} family; "
+    "the father fusion is unresolved -- verify against the source documents"
+)
 
 # Father-generation vocabulary (M050/S04 T05). One name can cover a father
 # and his same-named son, and a register child row states only ``Peter``.
@@ -259,6 +277,134 @@ def _variant_parent_uncorroborated_reason(
         "and nothing else in the graph corroborates the couple (no recorded "
         "spouse pair, no recorded child edge, no agreeing birth data)"
     )
+
+
+def _subject_row_relative_anchor(
+    person: Person,
+    subject_fact_person: Person | None,
+    subject_fact_states_own_birth_data: bool,
+) -> Person | None:
+    """The identity a document's relatives anchor at when its subject row
+    resolved somewhere other than the visited node (M060/S03).
+
+    The BFS queue stores only (given, surname), so ``person`` -- the node
+    popped for this visit -- is the DEFAULT identity under the name. When
+    the document's own subject row states its OWN birth data and the facts
+    loop routed that fact to a different same-named identity (an already
+    existing exact-suffix identity, or one this same fact's conflict minted),
+    that identity is what the document describes: its relatives follow the
+    fact, not the default the crawl happened to visit.
+
+    Returns the anchor to use, or ``None`` to keep the visited node (a
+    data-less subject row -- the reviewed E1 control -- or a row whose fact
+    resolved back to the same node). Own-row data only: the D074
+    record-context fallback states nothing about which identity this
+    document is about, so it never re-anchors."""
+    if not subject_fact_states_own_birth_data or subject_fact_person is None:
+        return None
+    if subject_fact_person.id == person.id:
+        return None
+    return subject_fact_person
+
+
+# ---------------------------------------------------------------------------
+# The record's own stated family for one row (M060/S05)
+# ---------------------------------------------------------------------------
+#
+# The 1888 split identity is minted from the row that states its own birth
+# year: the record states a family for that row -- a spouse and children, or
+# the row's own parent pair -- that the 1882 default identity does not have.
+# The evidence must be ROW-SCOPED. A compilation document (the 1.2 MB family
+# group sheet volumes) repeats one name across dozens of unrelated sheets, so
+# collecting members by name+year over the whole document is how one row
+# collects thirteen spouses. The parsers already carry the row's own
+# provenance: a parent-child fact's ``evidence_snippet`` is the block (family
+# sheet) or the raw row line (register) the fact came from, and every person
+# fact's per-field evidence is a substring of that same block/line. A fact
+# belongs to the row when the row's own stated line is inside the fact's
+# snippet -- no name sweep, no year sweep, just the record's own geometry.
+
+
+def _row_stated_family_blocks(parent_child_facts):
+    """The document's parent-child facts grouped by the record they came
+    from, in document order -- one entry per family-sheet block or register
+    row. Built once per visit and reused for every row that needs its own
+    family, so the grouping cost is paid once, never per candidate row."""
+    blocks: dict[str, list] = {}
+    for pcf in parent_child_facts:
+        blocks.setdefault(pcf.evidence_snippet, []).append(pcf)
+    return list(blocks.values())
+
+
+def _row_stated_family_members(
+    blocks,
+    person_fact,
+    fact_given: str,
+    fact_surname: str,
+    variant_table: VariantTable,
+) -> list[tuple[str, str]]:
+    """The family the SAME record states for this row -- the family the row
+    FORMS: its own stated pair (the row plus its co-parent) and the children
+    the record places under exactly that pair.
+
+    Pair-scoped, never block- or document-wide: a family-sheet block or a
+    register compilation can carry several households and the row's
+    grandparent rows, and collecting every name the block mentions is how one
+    row collects a dozen spouses. The row's own stated pair is the unit; when
+    the record states more than one co-parent for the row (a fused
+    multi-family block), nothing is returned -- an ambiguous family is not
+    evidence.
+
+    Deliberately NOT the family the row was BORN into: that parent pair is
+    already the evidence of ``resolve_child_identity_suffix_for_parent_conflict``
+    (one signal, one home), and deciding it here too minted identities for
+    every register child row whose parent cells merely spelled a recorded
+    parent differently.
+
+    Members are returned as the record spells them; the graph canonicalizes
+    them through its own identity vocabulary. The row itself is never a
+    member of its own family.
+    """
+    row_lines = [value for value in (person_fact.evidence or {}).values() if value]
+    if not row_lines:
+        return []
+    row_key = person_identity_key(fact_given, fact_surname, variant_table)
+    if not row_key.is_matchable:
+        return []
+    row_identity = (row_key.given, row_key.surname)
+
+    def name_identity(raw_name: str | None) -> tuple[str, str] | None:
+        if not raw_name:
+            return None
+        given, surname = split_full_name(raw_name)
+        if not (given and surname):
+            return None
+        key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            return None
+        return (key.given, key.surname)
+
+    couple_pairs: set[tuple[tuple[str, str], tuple[str, str]]] = set()
+    for record_facts in blocks:
+        snippet = record_facts[0].evidence_snippet
+        if not any(line in snippet for line in row_lines):
+            continue
+        for pcf in record_facts:
+            parent_key = name_identity(pcf.parent_name)
+            co_parent_key = name_identity(pcf.co_parent_name)
+            child_key = name_identity(pcf.child_name)
+            if row_identity in (parent_key, co_parent_key):
+                # The OTHER parent of the pair (the row is one side of it).
+                other_parent = parent_key if row_identity == co_parent_key else co_parent_key
+                if other_parent is not None and child_key is not None:
+                    couple_pairs.add((other_parent, child_key))
+
+    if not couple_pairs:
+        return []
+    co_parents = {co_parent for co_parent, _child in couple_pairs}
+    if len(co_parents) != 1:
+        return []
+    return [next(iter(co_parents)), *sorted({child for _co, child in couple_pairs})]
 
 
 def _log_candidate_ledger(
@@ -601,6 +747,117 @@ def _register_mother_cell_resolution(
     return None, MOTHER_WITHHOLD_UNRECONCILED, (
         f"the father's recorded spouse does not match this mother cell "
         f"({mother_name}) and no other row for the same child states it"
+    )
+
+
+def _states_distinct_second_family(
+    graph: PersonGraph,
+    father_cell_given: str,
+    father_cell_surname: str,
+    father_identities: tuple[Person, ...],
+    mother_name: str | None,
+    variant_table: VariantTable,
+) -> bool:
+    """True when the row's mother cell names a family distinct from the
+    recorded father's own (M060/S04 T02).
+
+    The measured shape: the register writes the mother under her husband's
+    surname -- the married name ``Musterberg, Dorothea`` -- while every
+    recorded wife of the father cell's name carries a different one
+    (``Vennkuhle, Juliana``). Read together the two cells state a couple,
+    ``<father cell> + <mother cell>``, that no recorded family of that name
+    is: the same-named father carries a SECOND family, which is the father
+    fusion M061 splits. The child must therefore stay isolated instead of
+    being linked father-only to the fused identity.
+
+    ``father_identities`` is every recorded person the father cell's name
+    denotes -- the split-off generations when the cell is ambiguous, or the
+    one resolved node (M050/S04 T05's candidates). Folding is the machinery's
+    own ``person_identity_key`` (INV-02: curated variants, never edit
+    distance). The predicate is deliberately narrow: it fires only when the
+    mother's surname matches the father cell's AND differs from every
+    recorded wife's, and at least one recorded wife exists. A cell naming an
+    unrelated surname (the ordinary ``mother-cell-unreconciled`` shape) keeps
+    today's father-only behaviour -- nothing about it says "second family".
+    Read-only; no person is minted."""
+    if not mother_name or not father_cell_given or not father_cell_surname:
+        return False
+    if not father_identities:
+        return False
+    mother_key = _canonical_name_key(mother_name, variant_table)
+    father_key = person_identity_key(
+        father_cell_given, father_cell_surname, variant_table,
+    )
+    if mother_key is None or not father_key.is_matchable:
+        return False
+    if mother_key[1] != father_key.surname:
+        return False
+    wife_surnames = {
+        _person_identity_key(partner, variant_table)[1]
+        for father in father_identities
+        for partner in _recorded_couple_partners(graph, father.id)
+    }
+    if not wife_surnames:
+        return False
+    return mother_key[1] not in wife_surnames
+
+
+def _is_only_member_of_stated_family(
+    graph: PersonGraph, child: Person, father_identities: tuple[Person, ...],
+) -> bool:
+    """True when no other recorded member of the family the row names sits
+    beside this child under the same father (M060/S04 T02).
+
+    A register row is a single-child record: it states one child with a
+    father and mother cell and says nothing about siblings. The note this
+    guard gates claims the source names a DISTINCT family, so it must not
+    fire for a child already recorded -- or already recorded beside a sibling
+    -- under the same father: a populated family is not a second one and
+    keeps the historic father-only link. Read-only."""
+    if not father_identities or graph.parents_of(child.id):
+        return False
+    father_ids = {father.id for father in father_identities}
+    for rel in graph.relationships():
+        if rel.type != "sibling":
+            continue
+        if rel.person_a == child.id:
+            sibling_id = rel.person_b
+        elif rel.person_b == child.id:
+            sibling_id = rel.person_a
+        else:
+            continue
+        if father_ids & set(graph.parents_of(sibling_id)):
+            return False
+    return True
+
+
+def _second_family_isolation_note(
+    child: Person,
+    father_label: str,
+    mother_name: str | None,
+    document_url: str,
+) -> str:
+    """The reviewable INV-03 note for a child the row isolates from a
+    same-named father's second family (M060/S04 T02).
+
+    The leading cell names the child, exactly like every other withheld
+    parent-cell note (the note is attached to both endpoints, so naming the
+    edge's child reads correctly from either one). The body states the
+    distinct family the row's two cells name, that the father fusion is
+    unresolved, and what a reviewer must do -- verify against the source
+    documents. M061 links the child once the father is split; this note is
+    what makes that follow-up reviewable instead of a guess."""
+    mother_label = mother_name or "the stated mother"
+    if mother_name:
+        mother_given, mother_surname = split_full_name(mother_name)
+        if mother_given and mother_surname:
+            mother_label = f"{mother_given} {mother_surname}"
+    family = SECOND_FAMILY_NOTE_TEMPLATE.format(
+        father=father_label or "the stated father", mother=mother_label,
+    )
+    return (
+        f"Not linked as parent-child to {child.display_name()}: {family} "
+        f"(pattern family_sheet_parent_child_fact, source {document_url})"
     )
 
 
@@ -1204,6 +1461,90 @@ def _seed_phase2_descendants(
         queue.append(entry)
 
 
+# M060/S02 provenance guard: the column gutter of a register/family-sheet
+# source line. A leading ``Surname, Given`` name cell is the text before the
+# first run of two or more spaces (the parsers' own ``_split_fields``
+# boundary), so a comma appearing later in the line -- a death remark, a
+# listed spouse -- can never be mistaken for the name cell's comma.
+_CELL_GUTTER_RE = re.compile(r"\s{2,}")
+_LEADING_NAME_CELL_RE = re.compile(r"^([^,]+),\s*([^,]+)$")
+
+
+def _leading_name_cell_identity(
+    raw_line: str, variant_table: VariantTable,
+) -> tuple[str, str] | None:
+    """The canonical identity of the person a source row's LEADING
+    ``Surname, Given`` cell names, or None when the line carries no such
+    cell (M060/S02).
+
+    Deliberately narrow, because the guard it feeds must never withhold a
+    legitimate fact: the cell is the text before the first column gutter, it
+    must hold no label colon and no digit (a labeled family-sheet row such
+    as ``husband:   Brenner   Sterbweiderich  1 Mar 1850`` therefore never
+    qualifies), and the part before the comma must be ONE token. A row whose
+    leading cell is a bare given name (a children-list line) or a year
+    column has no parseable name cell and the guard simply does not run --
+    absence is honest, never a guess.
+    """
+    line = (raw_line or "").strip()
+    if not line:
+        return None
+    cell = _CELL_GUTTER_RE.split(line, maxsplit=1)[0].strip()
+    if not cell or ":" in cell or any(character.isdigit() for character in cell):
+        return None
+    match = _LEADING_NAME_CELL_RE.match(cell)
+    if match is None:
+        return None
+    surname = match.group(1).strip()
+    given = match.group(2).strip()
+    if not surname or not given or len(surname.split()) != 1:
+        return None
+    key = person_identity_key(given, surname, variant_table)
+    if not key.is_matchable:
+        return None
+    return (key.given, key.surname)
+
+
+def _fact_source_names_another_person(
+    fact, fact_given: str, fact_surname: str, variant_table: VariantTable,
+) -> list[str]:
+    """The fact's provable fields withheld because its own source row names
+    a different person; empty when the provenance agrees (M060/S02).
+
+    INV-02/INV-03 provenance guard: extraction decides WHO a row is about
+    from the row's own parsing, but a fact can only be trusted to describe
+    its subject when the row it cites actually names that subject. When the
+    fact is the row's own mention (``row_name_is_fact_subject``) and one of
+    its per-field evidence lines begins with a parseable ``Surname, Given``
+    cell whose canonical identity differs from the fact's, every vital field
+    the fact supplies comes from a row about somebody else -- so they are
+    withheld (the person node stays, with a note) rather than merged.
+
+    Parent-cell facts are skipped by the flag: their evidence row is the
+    child's row by design. Facts built without provenance, partially-named
+    facts, and rows whose leading cell does not parse are all skipped too --
+    the guard can only act on a stated, comparable name, never on silence
+    (the same rule ``_birth_data_positively_agrees`` applies to birth data).
+    """
+    if not getattr(fact, "row_name_is_fact_subject", False):
+        return []
+    fact_key = person_identity_key(fact_given, fact_surname, variant_table)
+    if not fact_key.is_matchable:
+        return []
+    own = (fact_key.given, fact_key.surname)
+    for field_name in _FACT_EVIDENCE_FIELDS:
+        row_identity = _leading_name_cell_identity(
+            fact.evidence.get(field_name, ""), variant_table,
+        )
+        if row_identity is None or row_identity == own:
+            continue
+        return [
+            name for name in _FACT_EVIDENCE_FIELDS
+            if getattr(fact, name, None)
+        ]
+    return []
+
+
 def process_search_hit(
     graph: PersonGraph,
     person: Person,
@@ -1310,6 +1651,37 @@ def process_search_hit(
                 (p_given, p_surname, p_birth_year, p_birth_place, pcf.child_birth_year, pcf.child_birth_place)
             )
 
+    # M060/S03 (T02): the identity this document's OWN subject row resolves
+    # to, recorded while the facts loop below runs. The relatives loop at the
+    # end anchors its candidates at ``document_subject``; when the subject row
+    # states its own birth data and that fact resolves to a DIFFERENT
+    # same-named identity than the visited node, this is the node those
+    # relatives belong to. Only a subject row stating its OWN birth data may
+    # re-anchor -- a data-less mention (the reviewed E1 control) keeps the
+    # visited node exactly as before. Nothing else is re-anchored: the person
+    # facts, parent-child facts, marriages and sibling facts each resolve
+    # their own names independently and stay untouched.
+    #
+    # The first ``is_subject`` fact is the one the gate below also consults
+    # (``next(...)``), so the two always describe the same row. A document can
+    # carry a second row that matches the searched name too -- e.g. a man and
+    # his same-named grandson on different sheets of one compilation. When
+    # those rows resolve to different same-named identities the document is
+    # itself ambiguous about which person its relatives belong to, so no
+    # anchor signal is taken from it and the historic visited-node anchor
+    # stands (INV-02's conservative side: never guess between two real
+    # people).
+    subject_fact_person: Person | None = None
+    subject_fact_states_own_birth_data = False
+    subject_fact_ambiguous = False
+
+    # M060/S05: the document's parent-child facts grouped by the record they
+    # came from, built once for the whole visit. Only rows whose own stated
+    # birth year differs from the default identity's stated year consult it
+    # (see the family-evidence route in the facts loop below), so this costs
+    # one grouping pass per document visit, never a name or year sweep.
+    stated_family_blocks = _row_stated_family_blocks(extraction.parent_child_facts)
+
     for pf in extraction.person_facts:
         if pf.explicit_parts is not None:
             fact_given, fact_surname = pf.explicit_parts
@@ -1334,10 +1706,46 @@ def process_search_hit(
         # but not absent.
         pf_birth_year = pf.birth_year if pf.birth_year is not None else pf.context_birth_year
         pf_birth_place = pf.birth_place if pf.birth_place is not None else pf.context_birth_place
+        # M060/S05: the row's own stated birth year, plus the family the SAME
+        # record states for it, is positive evidence of a second same-named
+        # person when the identity this row would otherwise JOIN states
+        # another year and does not have that family -- the measured 1888 row
+        # beside the 1882 one.
+        #
+        # Consulted AFTER ``resolve_identity_suffix``, against the identity
+        # that call just chose. The measured corpus has BOTH shapes: a row
+        # that lands on the unsuffixed default, and (the shape the warm cache
+        # actually shows) a row that rejoins a register-parent-pair variant
+        # because no unsuffixed default exists at all -- every same-named row
+        # rejoins that variant, so a precheck that only read the default key
+        # could never fire. Passing the resolved suffix is what makes the
+        # route reach the identity the row really joins, with one dict get.
+        #
+        # The route only answers for a row that states its OWN birth year, so
+        # it cannot shadow the conflict path's death-only and place-keyed
+        # splits, and it never runs on the per-mention hot path. When it
+        # declines (no stated family, a shared family member, a data-less
+        # target) the routing ``resolve_identity_suffix`` chose stands.
         identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
             pf.death_year, pf.death_place,
         )
+        if (
+            not pf.identity_suffix
+            and pf.birth_year is not None
+            and graph.exact_suffix_identity_route
+            and graph.identity_year_differs(
+                fact_given, fact_surname, variant_table, pf.birth_year,
+                identity_suffix=identity_suffix,
+            )
+        ):
+            identity_suffix = graph.resolve_stated_family_identity_suffix(
+                fact_given, fact_surname, variant_table, pf.birth_year,
+                couple_members=_row_stated_family_members(
+                    stated_family_blocks, pf, fact_given, fact_surname, variant_table,
+                ),
+                identity_suffix=identity_suffix,
+            ) or identity_suffix
         if not identity_suffix:
             for (
                 parent_given, parent_surname, parent_birth_year, parent_birth_place,
@@ -1414,6 +1822,55 @@ def process_search_hit(
         fact_person = graph.get_or_create_person(
             fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
         )
+        # M060/S02 provenance guard: a fact may only describe the person its
+        # own source row names. When this fact is the row's own mention and
+        # the row's leading ``Surname, Given`` cell parses to a different
+        # canonical identity, no vital field it supplies is merged -- the
+        # person node stays (INV-03: the rejected fact never drops the
+        # person) with an explanatory note naming the withheld fields and the
+        # source URL, and one name-free ledger line records the refusal.
+        # Parent-cell facts are exempt (their evidence row is the child's);
+        # the exemption, and why a missing or unparseable name cell is not
+        # treated as agreement, live in
+        # ``_fact_source_names_another_person``.
+        foreign_row_fields = _fact_source_names_another_person(
+            pf, fact_given, fact_surname, variant_table,
+        )
+        if foreign_row_fields:
+            logger.debug(
+                "[fact-provenance] action=withhold reason=source-row-names-other-person "
+                "person=%s fields=%s pattern=person_fact",
+                fact_person.id, ",".join(foreign_row_fields),
+            )
+            graph.merge_person_attrs(
+                fact_person.id,
+                notes=[
+                    f"Withheld {', '.join(foreign_row_fields)} from this person: "
+                    "the source row's own name cell names a different person "
+                    f"(pattern person_fact, source {pf.document_url})"
+                ],
+            )
+            continue
+        # M060/S03 (T02): remember what the document's own subject row
+        # resolved to (identity machinery above: same-sheet suffix,
+        # exact-suffix rejoin, degenerate same-name rule). Recorded after the
+        # provenance guard, so a subject fact the row itself disowns never
+        # anchors the relatives. ``subject_fact_states_own_birth_data`` is
+        # the OWN-row predicate, deliberately not the D074 record-context
+        # fallback: only the row's own statement is positive evidence about
+        # which identity this document describes.
+        if pf.is_subject and not subject_fact_ambiguous:
+            if subject_fact_person is None:
+                subject_fact_person = fact_person
+                subject_fact_states_own_birth_data = (
+                    pf.birth_year is not None or pf.birth_place is not None
+                )
+            elif fact_person.id != subject_fact_person.id:
+                # A second subject row resolving elsewhere: the document's
+                # anchor is ambiguous, so drop the signal entirely (see the
+                # declaration above).
+                subject_fact_person = None
+                subject_fact_ambiguous = True
         # R016: per-field provenance for exactly the fields this
         # fact supplies. A field the fact carries but whose
         # evidence key is absent becomes an empty evidence_text --
@@ -1503,6 +1960,17 @@ def process_search_hit(
     # (INV-03); a non-conflicting document keeps the visited identity as
     # its anchor exactly as before (INV-01), and nothing here touches the
     # request budget (INV-04).
+    #
+    # M060/S03 (T02): the gate above only fires when the visited node's
+    # recorded data POSITIVELY conflicts with the subject row. Two same-named
+    # identities closer than CONFLICTING_YEAR_GAP_THRESHOLD (1882 vs 1888)
+    # raise no conflict, yet the subject row's own birth data is an exact
+    # match for an already-existing split-off identity -- and the facts loop
+    # above has already routed that fact there. In that shape the document's
+    # relatives must follow the fact, not the visited default: the anchor
+    # becomes the identity the subject fact resolved to. The visited node
+    # needs no INV-03 note here -- nothing was contradicted, and the
+    # conflict branch above keeps owning the contradictory case.
     document_subject = person
     subject_fact = next((pf for pf in extraction.person_facts if pf.is_subject), None)
     if subject_fact is not None:
@@ -1571,6 +2039,35 @@ def process_search_hit(
                     "person's document."
                 ],
             )
+        else:
+            routed_anchor = _subject_row_relative_anchor(
+                person, subject_fact_person, subject_fact_states_own_birth_data,
+            )
+            if routed_anchor is not None:
+                # No contradiction, but the subject row's own birth data names
+                # a distinct same-named identity (an exact-suffix rejoin, or a
+                # split this same fact's conflict minted). Anchor this
+                # document's relatives there -- the same anchor the facts loop
+                # used for the subject row itself. The relative list is
+                # re-derived with the subject row's stated data, exactly as the
+                # conflict branch does, so a register's data-scoped sibling
+                # derivation sees the right family; every other extraction
+                # output is unchanged by the birth data and is ignored here.
+                document_subject = routed_anchor
+                logger.info(
+                    "[depth %d] Subject row on %s states its own birth data (%s), which "
+                    "resolves to the distinct same-named identity %s; routing this "
+                    "document's relatives there instead of %s.",
+                    depth, document_url,
+                    subject_birth_year or subject_birth_place,
+                    document_subject.display_name(), person.display_name(),
+                )
+                relative_candidates = extract_relatives(
+                    text, given, surname, document_url,
+                    subject_birth_year=subject_birth_year,
+                    subject_birth_place=subject_birth_place,
+                    cache_dir=parsed_cache_dir,
+                ).relatives
 
     # Parent-child pairs pulled directly off a family sheet, not
     # tied to whichever family member the crawl subject matched --
@@ -1694,8 +2191,13 @@ def process_search_hit(
         else:
             parent_person = graph.get_or_create_person(
                 parent_given, parent_surname, variant_table, depth + 1,
-                identity_suffix=graph.resolve_identity_suffix(
-                    parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                identity_suffix=(
+                    graph.resolve_identity_suffix(
+                        parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                    )
+                    or graph.resolve_exact_birth_year_variant(
+                        parent_given, parent_surname, variant_table, parent_birth_year,
+                    )
                 ),
             )
             # M042/S04 parent pair: the record's OWN other parent for this
@@ -1712,13 +2214,24 @@ def process_search_hit(
             )
 
         if mother_cell_side is not None:
+            father_identities: tuple[Person, ...] = (
+                father_generation_candidates
+                or ((father_person,) if father_person is not None else ())
+            )
+            father_cell_label = (
+                father_person.display_name() if father_person is not None
+                else f"{father_cell_given} {father_cell_surname}".strip()
+            )
             if father_withhold_reason is not None:
                 # An ambiguous father generation leaves nothing to anchor the
                 # mother cell's couple against; the whole fact is withheld
-                # below, so do not mint (or reconcile) either side.
+                # below, so do not mint (or reconcile) either side. The
+                # ambiguity itself means no candidate's recorded wife is this
+                # mother cell, so the cell conflicts with every one of them.
                 mother_person: Person | None = None
                 mother_code: str | None = None
                 mother_reason: str | None = None
+                mother_cell_conflicts = True
             else:
                 mother_person, mother_code, mother_reason = _register_mother_cell_resolution(
                     graph, child_birth_year, mother_name, mother_birth_year, mother_birth_place,
@@ -1727,6 +2240,22 @@ def process_search_hit(
                         _mother_corroboration_key(pcf, variant_table), set(),
                     ),
                 )
+                mother_cell_conflicts = mother_code == MOTHER_WITHHOLD_UNRECONCILED
+            # M060/S04 T02: the row's mother cell can name a family DISTINCT
+            # from the recorded father's -- the married-name spelling
+            # (``Musterberg, Dorothea``) beside a recorded wife under another
+            # surname. The row then states a second family of a same-named
+            # father whose fusion M061 resolves, so the WHOLE parent pair is
+            # withheld (linking father-only would be that guess) and the
+            # child keeps a reviewable note. The "only member" half of the
+            # condition is checked below, once the child node exists.
+            second_family_shape = (
+                mother_cell_conflicts
+                and _states_distinct_second_family(
+                    graph, father_cell_given, father_cell_surname,
+                    father_identities, mother_name, variant_table,
+                )
+            )
             if mother_cell_side == "parent":
                 # This fact IS the mother edge: a withheld cell blocks it.
                 parent_person = mother_person
@@ -1737,6 +2266,15 @@ def process_search_hit(
                 # mother cell is simply not offered as a co-parent pair
                 # (never minted as a fresh identity from a bare spelling).
                 co_parent_person = mother_person if mother_code is None else None
+                if second_family_shape and father_withhold_reason is None:
+                    # A distinct second family of the same-named father: the
+                    # father cell cannot be honoured on its own either.
+                    father_withhold_code = FATHER_WITHHOLD_SECOND_FAMILY
+                    father_withhold_reason = mother_reason
+        else:
+            second_family_shape = False
+            father_identities = ()
+            father_cell_label = ""
 
         fact_parent_pair_ids: tuple[str, ...] | None = None
         if (
@@ -1776,6 +2314,29 @@ def process_search_hit(
             child_given, child_surname, variant_table, depth + 1,
             identity_suffix=child_identity_suffix,
         )
+        # M060/S04 T02: the second-family note claims the source names a
+        # DISTINCT family, so it only holds when the child is the family's
+        # single recorded member. A child already recorded (or recorded
+        # beside a sibling) under the same father is a member of THAT family
+        # -- keep the historic behaviour and its ordinary note.
+        second_family_isolation = (
+            second_family_shape
+            and _is_only_member_of_stated_family(
+                graph, child_person,
+                father_identities
+                or ((father_person,) if father_person is not None else ()),
+            )
+        )
+        if (
+            second_family_shape
+            and not second_family_isolation
+            and mother_withhold_reason is not None
+            and father_withhold_code == FATHER_WITHHOLD_SECOND_FAMILY
+        ):
+            # A populated family is not a second one: restore the father-only
+            # link the row's father cell states (today's behaviour).
+            father_withhold_code = None
+            father_withhold_reason = None
         if father_withhold_reason is not None or mother_withhold_reason is not None:
             # INV-03: the rejected edge keeps the child (and the existing
             # node the cell resolved to, when there is one) with an
@@ -1788,36 +2349,47 @@ def process_search_hit(
                 father_withhold_code if father_withhold_reason is not None
                 else mother_withhold_code
             )
-            withheld_label = (
-                parent_person.display_name() if parent_person is not None
-                else ("the stated father" if father_withhold_reason is not None else "the stated mother")
-            )
+            if parent_person is not None:
+                withheld_label = parent_person.display_name()
+            elif father_withhold_reason is not None:
+                withheld_label = father_cell_label or "the stated father"
+            else:
+                withheld_label = "the stated mother"
             logger.info(
                 "[depth %d] Not linking %s as parent of %s: %s",
                 depth, withheld_label, child_person.display_name(), withhold_reason,
             )
-            withheld_note = (
-                f"Not linked as parent-child to {child_person.display_name()}: "
-                f"{withhold_reason} "
-                f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
-            )
+            if second_family_isolation:
+                withheld_note = _second_family_isolation_note(
+                    child_person, father_cell_label, mother_name, pcf.document_url,
+                )
+                logger.debug(
+                    "[mother-cell] father=%s child=%s decision=withhold "
+                    "reason=%s",
+                    father_person.id if father_person is not None else None,
+                    child_person.id, FATHER_WITHHOLD_SECOND_FAMILY,
+                )
+            else:
+                withheld_note = (
+                    f"Not linked as parent-child to {child_person.display_name()}: "
+                    f"{withhold_reason} "
+                    f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
+                )
             graph.merge_person_attrs(child_person.id, notes=[withheld_note])
             if parent_person is not None:
-                graph.merge_person_attrs(
-                    parent_person.id,
-                    notes=[
-                        f"Not linked as parent-child to {child_person.display_name()}: "
-                        f"{withhold_reason} "
-                        f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
-                    ],
-                )
+                graph.merge_person_attrs(parent_person.id, notes=[withheld_note])
+            elif second_family_isolation and father_person is not None:
+                # A mother-side fact has no parent node to carry the note;
+                # the father identity is the reviewable anchor (M061 links
+                # this child once he is split).
+                graph.merge_person_attrs(father_person.id, notes=[withheld_note])
             if father_withhold_reason is not None:
                 logger.debug(
                     "[father-cell] candidates=%s child=%s decision=withhold reason=%s",
                     [candidate.id for candidate in father_generation_candidates],
                     child_person.id, withhold_code,
                 )
-            else:
+            elif not second_family_isolation:
                 logger.debug(
                     "[mother-cell] father=%s child=%s decision=withhold reason=%s",
                     father_person.id if father_person is not None else None,
@@ -2104,14 +2676,24 @@ def process_search_hit(
         b_birth_place = mf.spouse_b_birth_place if mf.spouse_b_birth_place is not None else mf.spouse_b_context_birth_place
         person_a = graph.get_or_create_person(
             a_given, a_surname, variant_table, depth + 1,
-            identity_suffix=graph.resolve_identity_suffix(
-                a_given, a_surname, variant_table, a_birth_year, a_birth_place,
+            identity_suffix=(
+                graph.resolve_identity_suffix(
+                    a_given, a_surname, variant_table, a_birth_year, a_birth_place,
+                )
+                or graph.resolve_exact_birth_year_variant(
+                    a_given, a_surname, variant_table, a_birth_year,
+                )
             ),
         )
         person_b = graph.get_or_create_person(
             b_given, b_surname, variant_table, depth + 1,
-            identity_suffix=graph.resolve_identity_suffix(
-                b_given, b_surname, variant_table, b_birth_year, b_birth_place,
+            identity_suffix=(
+                graph.resolve_identity_suffix(
+                    b_given, b_surname, variant_table, b_birth_year, b_birth_place,
+                )
+                or graph.resolve_exact_birth_year_variant(
+                    b_given, b_surname, variant_table, b_birth_year,
+                )
             ),
         )
         # D050c: the same-sex spouse-edge guard. Sex is only ever recorded
@@ -3186,7 +3768,13 @@ def run_crawl(
     cleared, fact-kind or one-part recalls -- means zero seeds and
     byte-identical behavior."""
     session = PoliteSession(config, logger)
-    graph = PersonGraph()
+    # M060/S04/T03: the exact-suffix identity route is a graph setting, so the
+    # field rollback travels with the graph every resolve call passes through
+    # (``--no-exact-suffix-identity-route`` -> ``False`` restores the pre-M060
+    # default routing exactly). See config.CrawlConfig.
+    graph = PersonGraph(
+        exact_suffix_identity_route=config.exact_suffix_identity_route,
+    )
     variant_table = load_variant_table()
 
     # D076/D090: consume the review verdicts sidecar belonging to this run's
@@ -3461,8 +4049,15 @@ def run_crawl(
     # a birth and death record on two child nodes). This pass runs after all
     # facts are in and before export, using only the graph's existing
     # comparisons; its DEBUG ledger lines are the single observability
-    # surface for every reassign/merge/withhold decision.
-    consistency_changes = graph.reconcile_family_consistency(variant_table, logger)
+    # surface for every reassign/merge/withhold decision. M060/S06/T04: the
+    # death-before-family reattachment sub-pass travels with the call
+    # (``--no-death-before-family-reattach`` -> False restores the pre-M060/
+    # S06 shape exactly: withhold, never move). See config.CrawlConfig.
+    consistency_changes = graph.reconcile_family_consistency(
+        variant_table,
+        logger,
+        reattach_death_before_family=config.reattach_death_before_family,
+    )
     if consistency_changes:
         logger.info(
             "Family-consistency pass: %d correction(s) (see [family-consistency] ledger).",

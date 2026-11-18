@@ -24,6 +24,15 @@ cases: a genuine remarriage whose windows do NOT overlap stays one node
 with two spouses, and a second wife with no dated children attaches as
 today when no overlap is provable.
 
+M060/S03 adds the anchoring half of the same problem: the queue resolves
+the visited subject back to the DEFAULT identity under its name, so a
+document whose own subject row states 1882-vs-1888-style data (inside
+``CONFLICTING_YEAR_GAP_THRESHOLD``, hence no visit conflict) used to
+attach its relatives to that default. The relatives now follow the
+identity the subject row's own birth data resolved to, with a data-less
+control pinning the unchanged default anchoring and an ambiguous-document
+control (two matching subject rows) pinning the conservative refusal.
+
 All names are drawn from the synthetic pool (scripts/scan_personal_data.py)
 -- shape only, never real names (INV-05).
 """
@@ -36,6 +45,7 @@ import pytest
 
 from odessa_tool import crawl
 from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Person
 from odessa_tool.normalization import load_variant_table
 
 _VARIANTS = load_variant_table()
@@ -532,3 +542,147 @@ def test_grandparent_spouse_path_uses_the_same_concurrent_window_rule():
         and {rel.person_a, rel.person_b} == {second_family.id, _named(graph, *_WIFE_2)[0].id}
     }
     assert "family_sheet_grandparent_spouse" in patterns
+
+
+# ---------------------------------------------------------------------------
+# M060/S03 (T02): the document's relatives follow the subject ROW's own
+# birth data when it resolves to an already-existing same-named identity
+# ---------------------------------------------------------------------------
+#
+# The measured shape: the queue only stores (given, surname), so the visited
+# node is the DEFAULT identity under the name (born 1882 here). This
+# document's own subject row states 1888 -- inside
+# CONFLICTING_YEAR_GAP_THRESHOLD of 1882, so ``subject_visit_conflict``
+# reports nothing and the pre-T02 engine anchored the sheet's relatives at
+# the 1882 default. But the 1888 identity already exists (it was split off
+# by an earlier hard contradiction), and the facts loop routes the subject
+# row's own birth data there through the exact-suffix rule (T01). The
+# relatives must follow the fact they were extracted alongside.
+
+_T02_GIVEN, _T02_SURNAME = "Johann", "Dornbrunn"
+_T02_SPOUSE = ("Elisabetha", "Tannenberg")
+
+# Grandparent-shaped sheet: the searched subject is the FATHER row, so the
+# mother row is emitted as a family_sheet_grandparent_spouse candidate.
+_T02_TEPLITZ_SHEET = (
+    "husband:  Dornbrunn   Karl       1 Jan 1908 Arzis\n"
+    "wife:     Moosbeck    Berta      1 Jan 1910 Arzis\n"
+    "children:             Emil       1 Jan 1935 Arzis\n"
+    "father:   Dornbrunn   Johann      1 Jan 1888 Arzis\n"
+    "mother:   Tannenberg  Elisabetha  1 Jan 1890 Arzis\n"
+)
+# The reviewed E1 control: the same sheet with the subject row stating no
+# birth data at all -- no identity signal, so the visited default anchors.
+_T02_TEPLITZ_SHEET_DATA_LESS = (
+    "husband:  Dornbrunn   Karl       1 Jan 1908 Arzis\n"
+    "wife:     Moosbeck    Berta      1 Jan 1910 Arzis\n"
+    "children:             Emil       1 Jan 1935 Arzis\n"
+    "father:   Dornbrunn   Johann\n"
+    "mother:   Tannenberg  Elisabetha  1 Jan 1890 Arzis\n"
+)
+
+
+def _t02_split_graph() -> tuple[PersonGraph, Person, Person]:
+    """The already-split state: an 1882 default identity plus the existing
+    1888 identity the earlier contradiction minted. The split itself is
+    T01's subject (tests/test_identity_exact_suffix.py); this fixture starts
+    from the state the BFS queue's name-only resolution produces."""
+    graph = PersonGraph()
+    default = graph.get_or_create_person(_T02_GIVEN, _T02_SURNAME, _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="3 May 1882")
+    split_off = graph.get_or_create_person(
+        _T02_GIVEN, _T02_SURNAME, _VARIANTS, 1, identity_suffix="1888",
+    )
+    graph.merge_person_attrs(split_off.id, birth_year="1888", birth_place="Arzis")
+    return graph, default, split_off
+
+
+def _t02_replay(graph: PersonGraph, visited: Person, text: str, url: str):
+    crawl.process_search_hit(
+        graph, visited, _T02_GIVEN, _T02_SURNAME, text, url, 0,
+        config=None, variant_table=_VARIANTS, logger=_LOG, queue=None,
+    )
+
+
+def _spouse_of(graph: PersonGraph, given: str, surname: str) -> set[str]:
+    person = next(
+        (p for p in graph.people() if p.primary_given == given and p.primary_surname == surname),
+        None,
+    )
+    assert person is not None
+    return set(graph.spouses_of(person.id))
+
+
+def test_grandparent_spouse_edge_lands_on_the_resolved_subject_identity(caplog):
+    graph, default, split_off = _t02_split_graph()
+    caplog.set_level(logging.INFO, logger=_LOG.name)
+
+    _t02_replay(graph, default, _T02_TEPLITZ_SHEET, "https://example.invalid/t02_gp.txt")
+
+    # No new identity: the subject row's own data routed to the existing
+    # 1888 node, and the spouse edge followed it there.
+    assert len(_named(graph, _T02_GIVEN, _T02_SURNAME)) == 2
+    assert split_off.id in _spouse_of(graph, *_T02_SPOUSE), (
+        "the grandparent-spouse edge must land on the identity the subject "
+        "row's own 1888 birth data resolved to"
+    )
+    assert default.id not in _spouse_of(graph, *_T02_SPOUSE), (
+        "the 1882 default must not collect the 1888 identity's spouse"
+    )
+    # Observability: the re-anchor is one explicit INFO line.
+    assert any(
+        "routing this document's relatives there" in record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.INFO
+    ), "the relative re-anchor must be visible in the run log"
+    # Nothing was contradicted, so the default keeps no visit-conflict note.
+    assert not any(
+        "not linked to this person" in note for note in default.notes
+    ), "a non-conflicting exact-suffix anchor must not write an INV-03 conflict note"
+
+
+def test_data_less_subject_row_keeps_the_visited_default_anchor():
+    """The reviewed E1 control: a subject row with no birth data of its own
+    carries no identity signal, so the old default anchoring is unchanged."""
+    graph, default, split_off = _t02_split_graph()
+
+    _t02_replay(
+        graph, default, _T02_TEPLITZ_SHEET_DATA_LESS,
+        "https://example.invalid/t02_gp_dataless.txt",
+    )
+
+    assert len(_named(graph, _T02_GIVEN, _T02_SURNAME)) == 2
+    assert default.id in _spouse_of(graph, *_T02_SPOUSE), (
+        "a data-less subject row must still anchor at the visited default"
+    )
+    assert split_off.id not in _spouse_of(graph, *_T02_SPOUSE)
+
+
+# A document that names TWO rows matching the searched name -- one sheet's
+# husband, another sheet's child in a same-surnamed family -- that resolve to
+# different same-named identities. Which identity the document's relatives
+# belong to is the document's own ambiguity, so the anchor signal is dropped
+# and the visited default keeps them (INV-02: never guess between two real
+# people). This is the shape the Sterbweiderich two-sheet fixture has (an adult and
+# his same-named nephew/grandson in one compilation).
+_T02_AMBIGUOUS_SHEET = (
+    "husband:  Dornbrunn   Johann      1 Jan 1888 Arzis\n"
+    "wife:     Tannenberg  Elisabetha  1 Jan 1890 Arzis\n"
+    "\n"
+    "husband:  Dornbrunn   Karl        1 Jan 1860 Arzis\n"
+    "wife:     Woltdammmann    Berta       1 Jan 1862 Arzis\n"
+    "children:             Johann      1 Jan 1914 Arzis\n"
+)
+
+
+def test_two_subject_rows_resolving_elsewhere_keep_the_visited_default_anchor():
+    graph, default, split_off = _t02_split_graph()
+
+    _t02_replay(graph, default, _T02_AMBIGUOUS_SHEET, "https://example.invalid/t02_amb.txt")
+
+    spouses = _spouse_of(graph, *_T02_SPOUSE)
+    assert default.id in spouses, (
+        "an ambiguous document (two matching subject rows, two identities) must "
+        "keep the historic visited-node anchor"
+    )
+    assert split_off.id not in spouses

@@ -90,6 +90,108 @@ def test_categories_reach_the_crawl_config(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# --no-exact-suffix-identity-route (M060/S04/T03): the exact-suffix routing
+# rule's field rollback. Routing is on by default; the rollback flag must
+# reach CrawlConfig, since a flag that never reaches it fails silently.
+# ---------------------------------------------------------------------------
+
+
+def test_exact_suffix_identity_route_is_on_by_default():
+    assert _parse().exact_suffix_identity_route is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).exact_suffix_identity_route is True
+
+
+def test_no_exact_suffix_identity_route_parses_off():
+    assert _parse("--no-exact-suffix-identity-route").exact_suffix_identity_route is False
+
+
+def test_exact_suffix_route_rollback_is_documented():
+    # The slice's contract names a documented CLI flag: the Key options row
+    # must carry the flag and say what it rolls back (the same drift guard
+    # style as test_delay_defaults_to_one_second).
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-exact-suffix-identity-route`")
+    )
+    assert "restores the pre-M060 default routing exactly" in row
+
+
+def test_no_exact_suffix_identity_route_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-exact-suffix-identity-route", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].exact_suffix_identity_route is False
+
+
+# ---------------------------------------------------------------------------
+# --no-death-before-family-reattach (M060/S06/T04): the death-before-family
+# reattachment pass moves marriages and children between same-named people,
+# so it carries a field rollback. On by default; the flag must reach
+# CrawlConfig and the crawl must hand it to the consistency pass.
+# ---------------------------------------------------------------------------
+
+
+def test_death_before_family_reattach_is_on_by_default():
+    assert _parse().reattach_death_before_family is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).reattach_death_before_family is True
+
+
+def test_no_death_before_family_reattach_parses_off():
+    assert _parse("--no-death-before-family-reattach").reattach_death_before_family is False
+
+
+def test_death_before_family_rollback_is_documented():
+    # Same drift guard style as the exact-suffix rollback: the Key options
+    # row must carry the flag and name the shape it restores.
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-death-before-family-reattach`")
+    )
+    assert "restores the pre-M060/S06 shape exactly" in row
+
+
+def test_no_death_before_family_reattach_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-death-before-family-reattach", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].reattach_death_before_family is False
+
+
+# ---------------------------------------------------------------------------
 # --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
 # is the default, bfs and direct-first are selectable, the value reaches
 # CrawlConfig.search_strategy, and an invalid value is rejected before the

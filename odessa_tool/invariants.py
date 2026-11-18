@@ -62,8 +62,12 @@ INV_02 = Invariant(
         "conflicting birth data, and a repeat mention whose stated birth data "
         "positively agrees with exactly one already-split-off identity is "
         "rejoined to it (the split suffix canonicalized to the stated year when "
-        "a year is parseable, the normalized place otherwise), so birth data "
-        "decides both the split and the rejoin and no fuzzy comparison ever does."
+        "a year is parseable, the normalized place otherwise), and a fact stating "
+        "its OWN birth data that exactly names an existing canonical identity key "
+        "-- the same canonical suffix an earlier split-off minted -- rejoins that "
+        "identity too, an exact index-key match and never the within-threshold "
+        "tolerance, so birth data decides both the split and the rejoin and no "
+        "fuzzy comparison ever does."
     ),
     consequence=(
         "Introducing edit-distance or otherwise fuzzy identity matching silently "

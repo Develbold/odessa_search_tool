@@ -1049,6 +1049,20 @@ class PersonFact:
     # partially named.
     context_birth_year: str | None = None
     context_birth_place: str | None = None
+    # M060/S02 provenance guard: True for a fact built from a row's OWN
+    # name cell -- the row says this person IS the row's subject -- and
+    # False for a fact built from a PARENT cell (the register's
+    # Father/Mother column fact, whose ``raw_name`` is the parent named by
+    # that cell while the row's leading name cell names somebody else).
+    # crawl.py reads this before merging: when it is True and the evidence
+    # row's leading ``Surname, Given`` cell parses, the fact's canonical
+    # identity must match that cell's, or the fact's vital fields are
+    # withheld with an INV-03 note instead of merged onto a person the
+    # source row does not name. A parent-cell fact is deliberately False:
+    # its evidence row is the child's, so a mismatch there is the correct
+    # shape, not a defect. Default True because every construction site but
+    # the register parent-cell one builds from the row's own mention.
+    row_name_is_fact_subject: bool = True
     # A structured war-death reading of this row's remarks (M045). None
     # for a plain or undated death, so existing output is unchanged. The
     # matched verbatim remark is cited through ``evidence["death_context"]``

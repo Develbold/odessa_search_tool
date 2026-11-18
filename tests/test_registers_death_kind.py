@@ -399,10 +399,16 @@ def test_birth_kind_register_emission_is_byte_identical_golden():
             raw_name="Sterbweiderich Steinmark", sex="M", document_url=_GOLDEN_URL,
             evidence={"sex": _MAGDALENE_RAW_ROW},
             evidence_notes={"sex": "(father's surname inferred from the family surname)"},
+            # M060/S02: a parent cell's fact is not the row's own mention --
+            # the row names the child -- so crawl.py's provenance guard is
+            # exempt for it (the flag is False, not the old default).
+            row_name_is_fact_subject=False,
         ),
         PersonFact(
             raw_name="Christiana Quellenfeld", sex="F", document_url=_GOLDEN_URL,
             evidence={"sex": _MAGDALENE_RAW_ROW},
+            # M060/S02: parent-cell fact, same exemption as the father above.
+            row_name_is_fact_subject=False,
         ),
     ]
     assert result.parent_child_facts == [

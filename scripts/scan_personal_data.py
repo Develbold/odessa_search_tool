@@ -145,6 +145,11 @@ SYNTHETIC_POOL_SURNAMES = frozenset(
         # S05 T03 e2e test fixtures: invented surnames for test_crawl_fact_sources_e2e.py
         # (verified zero prior tracked occurrences).
         "gruneberg", "brauer",
+        # M060/S06 census fixtures: one invented surname written with and
+        # without the umlaut's ``e``, so the census's documented ue/u fold can
+        # be exercised without naming a real family (verified zero prior
+        # tracked occurrences).
+        "huegeldorf", "hugeldorf",
     }
 )
 SYNTHETIC_POOL_GIVEN = frozenset(

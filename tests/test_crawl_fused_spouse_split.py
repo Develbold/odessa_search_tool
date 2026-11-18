@@ -18,6 +18,16 @@ cluster) with children Sterbweiderich/Jakob/Maria, one carrying Ahornbeck with
 children Gottlieb/Bernhard -- and flag_multiple_spouses() must leave the
 remarriage Karl (still linked to 2 spouses) with the 'Linked to 2 spouses'
 note for human review.
+
+M060/S05 note: the same shape is now split EARLIER, at identity resolution.
+The Ahornbeck sheet states its own 1859 birth year and its own family
+(Elisabeth + Gottlieb/Bernhard), which the recorded 1858 identity (Anna
+Kienholz + three children) does not have, so the crawl mints the 1859
+identity from that row and the post-crawl fused-spouse pass finds nothing
+left to split. The asserted SHAPE is unchanged -- exactly two Karls with the
+two families, each reviewable -- and the pass itself keeps its unit battery
+in tests/test_fused_spouse_split.py (including the shapes where the rows
+state no differing year, which still need it).
 """
 
 from __future__ import annotations
@@ -132,10 +142,15 @@ def test_run_crawl_splits_fused_spouses_and_flags_remarriage(monkeypatch):
     ]
 
     # The split-off identity must be reviewable: it records why it was split.
+    # Since M060/S05 the split happens earlier -- at identity resolution, from
+    # the row's own stated year and the family that row states -- so the note
+    # is the mint's evidence note rather than the post-crawl fused-spouse
+    # pass's "linked to spouses with conflicting birth data" wording. The
+    # requirement is the same: a reviewable explanation on the split node.
     assert any(
-        n.startswith("Identity kept distinct") and "conflicting birth data" in n
+        n.startswith("Identity kept distinct") and "verify this split is correct" in n
         for n in ahornbeck_karl.notes
-    ), "the split-off Karl must carry the 'Identity kept distinct' note"
+    ), "the split-off Karl must carry a reviewable 'Identity kept distinct' note"
 
     # The remarriage Karl (still linked to 2 spouses) must carry the
     # multi-spouse note for human review.

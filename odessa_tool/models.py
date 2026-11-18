@@ -119,6 +119,23 @@ class Evidence:
     snippet_text: str
     pattern_name: str
     note: str = ""
+    # Same-name spouse-endpoint provenance (M060/S03). On a spouse edge
+    # built from a RelationCandidate, these carry the candidate's OWN
+    # stated reading -- which person the mention resolved onto and the
+    # birth data its row stated for that person. They are identity
+    # provenance only: never merged into person attributes, never cited
+    # as a fact, never exported as evidence text. The post-crawl
+    # ``reconcile_family_consistency`` spouse repair reads them to decide
+    # whether the endpoint the edge was resolved onto still matches the
+    # row, after a later document has split the same-name group further.
+    # ``candidate_person_id`` is the endpoint the mention resolved onto
+    # when the edge was built (so the repair never has to guess which side
+    # of the symmetric edge the row describes); the two data fields are
+    # the candidate's own birth data only -- record-context data (D074) is
+    # deliberately excluded because it states nothing about this row.
+    candidate_person_id: str | None = None
+    candidate_birth_year: str | None = None
+    candidate_birth_place: str | None = None
 
 
 @dataclass

@@ -1041,13 +1041,22 @@ level guards in `tests/test_crawl_identity_conflict.py` and
    inside the year tolerance but is not exactly equal and shares no equal
    place pair (the crowded-cluster case), and a repeat stated with data
    the variant never recorded.
-3. **The no-conflict path still routes to the default identity even when
-   split-off variants exist** (the crowded-cluster residual): a fact that
-   does not conflict with the default never consults the variants, so in
-   a name crowded with several split identities a fact may land on the
-   default node though a split-off variant's data matches it more
-   precisely. Keeping the hot path scan-free was deliberate (T02); any
-   change here must preserve that.
+3. **The no-conflict path routes to the default identity when it names no
+   existing suffix key** (the crowded-cluster residual): a fact that does
+   not conflict with the default does not consult the variants, so a fact
+   whose stated year merely *falls inside* the tolerance lands on the
+   default node though a split-off variant sits a few years nearer.
+   M060/S03 narrowed this without relaxing it: a fact stating its OWN
+   birth data that exactly names an existing canonical index key
+   (`(given, surname, suffix)`) rejoins that identity, because the key is
+   positive, exact evidence -- the same data that split the person off --
+   not the tolerance. Only an existing key routes (a near-miss like 1883
+   against an 1888 identity keeps the default), nothing is minted, and the
+   hot path stays scan-free (one `_identity_index` dict get; see
+   `tests/test_identity_exact_suffix.py`, which pins the no-scan property
+   by making `_split_off_variants` raise). The residual that remains is a
+   fact whose stated data names no key at all. Any further change here
+   must preserve the scan-free hot path.
 4. **Data-less variants are never rejoined.** Positive agreement requires
    at least one stated pair, so a split-off identity whose birth data was
    never recorded cannot be a rejoin target; its repeat mentions mint new
@@ -5668,9 +5677,912 @@ that were computed from the fused names.
 the three observed header shapes plus a clean-label no-overtrigger pin;
 surnames and given names come from the committed synthetic pool (INV-05
 audit: 0 findings). Fixtures are synthetic; no real row text is quoted.
+
+## 54. M060/S01 contamination census baseline: the four same-name contamination shapes measured on the current export (2026-11-16)
+
+Section 41 recorded the M042 identity-defect census and its five counters.
+The four same-name contamination shapes are the ones the slice was opened to
+make measurable: they are the shapes behind the four ambiguous same-name
+identity ids M060 exists to resolve. M060/S01 extends the same instrument
+with four new counters and a per-reason refusal line each, so the M060 fix
+can claim a before/after number. This is the first measured baseline for
+those four; the numbers are the "before".
+
+### The command
+
+`scripts/report_identity_defects.py` stays offline, read-only and name-free
+(INV-05): it opens no socket, reads no `.odessa_cache`, writes nothing to
+disk, and prints no person name, no document text and no input filename.
+The export lives in `odessa_results/`; the census discovers the one
+`*_people.csv`, `*_relationships.csv`, `*_review.json` (per-field
+evidence text) and the newest `search_log_*.txt` there:
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+```
+
+(The slice plan's `--directory` spelling is accepted as an alias of
+`--export-dir`; both discover the same export. Two runs over the same export
+print byte-identical text -- verified on the run below, stable md5 over
+1,054 bytes.)
+
+### Measured baseline (2026-11-16)
+
+Export shape, name-free: 5,116 people rows, 14,457 relationship rows, 0
+malformed rows in either file, review index present.
+
+| counter | measured | per-reason refusals |
+|---|---:|---|
+| `same_name_split_fragments` | 40 | `parent_mismatch=3260`, `missing_birth=351`, `stable_id_equal=255`, `direct_edge=207` |
+| `borrowed_facts` | 32 | `unparseable_name_cell=8189`, `name_agrees=1324` (no `no_evidence`) |
+| `borrowed_facts_by_field` | -- | `birth_year=9`, `death_year=8`, `birth_place=6`, `death_place=9` (`death_context`/`relationship` 0) |
+| `spouse_endpoint_conflict` | 0 | `no_candidate_data=332` |
+| `isolated_parent_cell_children` | 625 | `withheld_by_guard=417`, `missing_parent_identity=208`, `mother_conflict=15` |
+
+The older counters on the same export, for context only (they are M042's
+instrument, not this slice's deliverable): `sibling_pairs_without_shared_parent`
+186 of 6,966; `name_birth_collisions` 246 (517 nodes, 10 identical parent
+sets); `third_parent_rejections` 141; `duplicate_relationship_rows` 1,104
+extra over 901 pairs; `people_with_more_than_two_parents` 0;
+`placeholder_surnames` 0; `given_names_with_digits` 3;
+`impossible_parent_child_gap` 0. These differ from the 2026-11 baseline
+table in the script docstring because that table is a different, earlier
+full operator export; the numbers here are this export's.
+
+### What the four numbers mean
+
+In one generic sentence each, without names or document text:
+
+- `same_name_split_fragments` counts pairs of people who share a
+  canonical (surname, given) name *and* the same recorded parent set, whose
+  stated birth data agrees, but who carry different stable ids and no edge
+  between them: one person exported twice. The 40 would-count pairs are
+  mostly same-name siblings distinguished only by a stated birth date, so
+  the counter is an upper bound on true duplicates and the refusal line
+  says why the rest were declined (most often `parent_mismatch`, i.e. the
+  two same-named people have different recorded parents).
+- `borrowed_facts` counts person facts whose own evidence row's leading
+  name cell names a *different* canonical person than the node carrying
+  the fact: a fact read from one person's row and stored on another. The
+  32 are concentrated in the same families the duplicate/shape work
+  targets; per-field, birth and death years and places are all affected.
+- `spouse_endpoint_conflict` reads the edge's own stated candidate birth
+  data (`candidate_birth_year` / `candidate_birth_place`) and counts edges
+  that contradict the endpoint they were resolved onto while exactly one
+  same-named identity agrees. **This export carries neither column** --
+  `csv_export.py` never writes them -- so all 332 spouse edges refuse as
+  `no_candidate_data` and the would-count is structurally 0. That zero is
+  a data-availability zero, not a clean bill of health: the shape cannot be
+  measured until the export carries the candidate's stated reading, which
+  is a follow-on (below).
+- `isolated_parent_cell_children` counts people whose source row or note
+  states a parent cell while no parent-child edge exists. 625 divide into
+  417 the INV-03 note already records as withheld (the guard did its job,
+  `withheld_by_guard`), 208 with no same-named identity to hold the
+  withheld edge (`missing_parent_identity`, the recall gap), and 15 whose
+  mother cell the couple-first rule rejected (`mother_conflict`).
+
+### The four predicted shapes, checked against the run
+
+The slice plan predicted four specific instances, one per shape. Checked
+against this run by ids (never printed here, per INV-05): three are
+confirmed, and the fourth is the data-availability zero above.
+
+1. **The 1882 duplicate pair** -- confirmed as an
+   `same_name_split_fragments` candidate: two nodes, one birth date in
+   1882, the same parent set, different stable ids.
+2. **The borrowed 1861 death** -- confirmed as a `borrowed_facts`
+   `death_year`/`death_place` entry on the same 1882 node: its evidence
+   row's name cell is a different same-named person, and the cited death
+   year is 1861.
+3. **The 1882/1888 spouse edge** -- **not measurable on this export**: no
+   spouse edge carries candidate birth data (see above). The predicted
+   edge's endpoints do exist as same-named people born in 1882 and 1888,
+   but the census cannot score it without the candidate columns.
+4. **The isolated 1881 child** -- confirmed as an
+   `isolated_parent_cell_children` `missing_parent_identity` entry: one
+   person born 1881 whose note records a withheld father edge because the
+   father cell names several same-named identities.
+
+The opt-in `--list-contamination-candidates` listing prints each candidate
+as ids only (`P<n>` plus a stable-id prefix), stdout only, nothing to
+disk; it was used to identify the three confirmed instances and is the
+only surface that carries ids at all.
+
+### Reproduce the baseline
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+python3 scripts/report_identity_defects.py --export-dir odessa_results \
+    --list-contamination-candidates   # ids only, stdout
+python3 -m pytest -q tests/test_report_identity_defects.py
+```
+
+`--directory` is accepted as an alias of `--export-dir`, so the slice
+plan's verify line runs unchanged.
+
+### Re-run against this milestone's worktree (2026-11-16)
+
+Re-executed from `.gsd-worktrees/M060` to confirm the numbers above are the
+milestone's actual baseline and not a main-checkout artifact:
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+```
+
+Exit 0; stdout byte-identical to the recorded run (md5
+`bcbb1680f143f099f88712fc96844460`, 1,054 bytes; two consecutive runs on
+the same export also match), so every counter and per-reason refusal line
+above stands unchanged. The opt-in listing printed the same four
+would-counts (40 / 32 / 0 / 625) and their candidates as ids only.
+
+One environment detail worth recording, because it changes a command's
+exit code and not its numbers: in a milestone worktree the local
+`odessa_results/` holds only the `*_kinship.csv` / `*_kinship.dot` side
+files this repo's tests and docs tooling write, not the crawl's export.
+`--export-dir odessa_results` now resolves the one full export from the
+sibling checkout, prints a single stderr note and keeps stdout, the
+name-free surface, unchanged (the export files were staged into the
+worktree's `odessa_results/` for the first run and md5-identical to the
+sibling-checkout resolution, which is the state the worktree is left in --
+side files only). A `--export-dir` that holds neither an export nor a
+resolvable sibling export, or that resolves to several, exits 2 rather than
+printing an empty census -- an empty census would read as a clean corpus.
+
+### INV-05 status on this tree
+
+The repo-wide suite is **green** here -- `.venv/bin/python -m pytest -q`
+reports 2896 passed, 8 skipped, 1 xfailed (one of the skips is the
+real-corpus census test, which declines to run when `odessa_results/`
+holds only side files rather than exactly one export) -- so no INV-05 red
+is open on this tree. The watchlist gate itself still reports its expected loud
+**SKIP**: `.venv/bin/python scripts/scan_personal_data.py` finds no
+`.gsd/personal_data_watchlist.txt` on this machine, and the self-test
+(`--self-test`) exits 0 with its seeded positive/negative checks.
+
+### Follow-ups
+
+- `spouse_endpoint_conflict` needs `csv_export.py` to write
+  `candidate_birth_year` / `candidate_birth_place` on spouse rows before
+  the shape can be measured; until then this counter reads 0 by design and
+  the 332 `no_candidate_data` refusals are the honest signal.
+- `borrowed_facts` has no `no_evidence` refusal on this export because the
+  review index supplies an evidence text for every counted field; the
+  relationships-snippet fallback (used when no index is present) is what
+  exercises `no_evidence`.
+
+## 55. M060/S05 cache-only replay and closeout: the same-name family is three nodes, the validator is clean, and the replay's misses are recorded beside the export (2026-11-18)
+
+Section 54 measured the "before". This is the "after" on the corrected engine,
+plus the export-side gate the slice was opened for: the GEDCOM/CSV a user
+actually receives. INV-05 keeps the whole block name-free -- people are ids,
+years and counts only; the subject arrives at runtime as CLI arguments and is
+never written here.
+
+### The replay contract (recorded, not implied)
+
+```bash
+$REPO/.venv/bin/python scripts/reexport_cache_only.py \
+    --given <given> --surname <surname> --contact <contact> \
+    --max-tree-search-depth 1 --max-generations 5 --max-requests 5000 \
+    --on-miss empty404 \
+    --output-dir odessa_results/M060_replay --cache-dir $REPO/.odessa_cache
+```
+
+`$REPO` is the checkout root; the milestone worktree's `odessa_results/` is
+symlinked to the main checkout's, so the evidence survives a worktree loss.
+
+Measured (exit 0, run 2026-11-18):
+
+| contract item | value |
+|---|---:|
+| live requests | 0 |
+| live-request log lines | 0 |
+| cache hits | 6,968 |
+| cache misses (`--on-miss empty404`) | 1,918 |
+| review documents stored | 405 |
+| people rows | 5,236 |
+| relationship rows | 15,601 |
+
+**The 1,918 misses are part of the result, not noise.** The run is
+recall-seeded from its own `<base>_review_verdicts.jsonl` sidecar: the seeded
+names are identities the pre-fix cache never held, so a warm cache cannot
+serve them and every seed's search is a guaranteed miss. A fix that mints
+identities the pre-fix cache never searched cannot be miss-free; the export is
+DEGRADED on those searches and is never presented as a clean replay. Live
+requests are still structurally zero -- the replay runner replaces the
+transport with a raising sentinel.
+
+### The corrected same-name shape
+
+Group = people rows whose surname equals the depth-0 root's surname and whose
+given name is the subject given name or its `s` variant.
+
+| id | birth year | spouse edges | children | duplicate child names | death facts |
+|---|---:|---:|---:|---:|---|
+| P1386 | 1881 | 0 | 0 | 0 | none |
+| P139 | 1882 | 0 (spouse column present) | 6 | 0 | none |
+| P193 | 1888 | 1 | 2 | 0 | none |
+
+All ten shape assertions true: exactly three nodes; birth years 1881/1882/1888
+each exactly once; no 1861 death on the 1882 node; no death year or death place
+anywhere on it; one copy of its child set; the 1888 node carries a spouse and
+children; the 1881 node is isolated. The 1882 node carries no World War I death
+context and no 1913 union.
+
+`scripts/m060_replay_shape_census.py --export-dir <export> --json` is the
+read-only, name-free instrument behind that table; it exits 0 only when the
+shape assertions and the GEDCOM gates below all hold.
+
+### The before/after, on the same cache
+
+The pre-fix export (`odessa_results/`, written 2026-11-16 22:43) gives the
+controlled comparison, because both exports are replays of the same warm
+cache:
+
+| id | birth year | spouse edges | children | duplicate child names | death year |
+|---|---:|---:|---:|---:|---:|
+| P27 | 1882 | 1 | 0 | 0 | **1861** |
+| P4845 | 1882 | 1 | 12 | 6 | none |
+| P4852 | 1881 | 0 | 0 | 0 | none |
+| P4853 | 1888 | 0 | 0 | 0 | none |
+
+So the "before" is four nodes: **two** 1882 identities (one carrying the
+borrowed 1861 death, the other twelve children of which half are duplicates),
+and a hollow 1888 node. The "after" is the three-node table above: one 1882
+identity with the six children, one 1888 identity with its spouse and two
+children, and the isolated 1881 node.
+
+Census counters from `scripts/report_identity_defects.py`, both exports, one
+instrument (the "before" run reproduces section 54's numbers byte-for-byte):
+
+| counter | before | after |
+|---|---:|---:|
+| people rows | 5,115 | 5,236 |
+| relationship rows | 14,457 | 15,601 |
+| `same_name_split_fragments` | 40 | 35 |
+| `borrowed_facts` | 32 | 36 |
+| `spouse_endpoint_conflict` | 0 (`no_candidate_data`=332) | 0 (`no_candidate_data`=326) |
+| `isolated_parent_cell_children` | 625 | 524 |
+| same-name group nodes | 4 | 3 |
+
+Comparability caveat, stated rather than smoothed over: this is not a
+controlled A/B on identical inputs. The after export is recall-seeded, carries
+1,918 misses, and holds 121 more people rows. `borrowed_facts` rising 32 -> 36
+(birth_year 9 -> 8, death_year 8 -> 11, death_place 9 -> 11, birth_place 6 -> 6)
+is recorded as measured; the extra people the replay reached bring extra
+evidence rows with them, and the counter is not size-normalised. What the fix
+claims is the same-name group's shape, and that is controlled: same cache,
+same corpus, the routing is the only difference.
+
+Section 54 recorded 5,116 people rows; today's re-read of the same file is
+5,115. The export was re-written at 22:43 the same day, after that measurement,
+so the two numbers are the same export at two moments, not a contradiction.
+
+### GEDCOM and CSV gate
+
+`scripts/validate_gedcom.py` over the replayed export exits 0:
+
+```
+ok (INDI=5236 FAM=1507 SOUR=109, unique _SID=5236, duplicate _STID groups=304)
+errors=0  warnings=304
+```
+
+- duplicate `_SID` = 0 (5,236 unique over 5,236 records);
+- dangling references = 0;
+- families with a duplicate child set = 0, in both senses (a repeated `CHIL`
+  reference inside one `FAM`, and two `FAM` records sharing an identical child
+  set);
+- the 304 `duplicate_stid` findings are validator **warnings**: `_STID` is the
+  content binding, `_SID` is the identity, and the writer is allowed to share a
+  content binding;
+- impossible death-before-birth dates are **0 inside the same-name group** but
+  17 across the whole export. That residual is pre-existing and unrelated: the
+  pre-fix export has 22 of 6,702 INDI (0.33%) and this one 17 of 5,236 (0.32%),
+  none of them one of the three nodes. It is reported, not gated, and is a
+  follow-up below rather than a claim of this slice.
+
+CSV inspection: `*_people.csv` carries the three ids above and no fourth
+same-name node. The 1882 identity's `other_given_names` is empty -- it does not
+carry the `s` spelling. The 1881 identity's `other_given_names` holds that one
+alternate spelling because its own source row states both spellings; that is a
+source-stated fact on an isolated node, not the merge that was fixed. The 1882
+identity's `spouses` column names its co-parent, while its relationships rows
+carry no explicit spouse edge (the CSV derives the column from GEDCOM family
+co-parenthood) -- spouse-shape checks must read the column, not the edges.
+
+Both exports keep their evidence: `odessa_results/M060-replay-evidence.json`
+(gitignored operator state) records the replay contract, the counters, the
+three nodes, the shape assertions and the validator report from the actual run,
+with the miss count beside the export exactly as above.
+
+### Reproduce
+
+```bash
+$REPO/.venv/bin/python scripts/reexport_cache_only.py --given <given> \
+    --surname <surname> --contact <contact> --max-tree-search-depth 1 \
+    --max-generations 5 --max-requests 5000 --on-miss empty404 \
+    --output-dir odessa_results/M060_replay --cache-dir $REPO/.odessa_cache
+$REPO/.venv/bin/python scripts/m060_replay_shape_census.py \
+    --export-dir odessa_results/M060_replay --json
+$REPO/.venv/bin/python scripts/validate_gedcom.py \
+    odessa_results/M060_replay/*.ged
+$REPO/.venv/bin/python scripts/report_identity_defects.py \
+    --export-dir odessa_results/M060_replay
+```
+
+### Decisions recorded
+
+- **Exact-suffix identity route** (`exact_suffix_identity_route`,
+  `--no-exact-suffix-identity-route`): a row whose own stated birth year
+  disagrees with the identity it would join mints/joins its own stated-year
+  identity, and only the exact stated year is preferred when several variants
+  agree; zero or two-plus exact matches stay ambiguous. The flag restores the
+  pre-M060 routing exactly and is the field rollback
+  (`tests/test_crawl_same_name_contamination.py::test_rollback_flag_keeps_the_1888_facts_on_the_1882_identity`).
+- **Row-scoped provenance, never document-wide**: the family that justifies a
+  mint is the row's own stated parent pair plus the children that record places
+  under that pair. Deriving it by name+year across a whole compilation
+  document over-collects (a measured 13 spouses on one document) and must not
+  ship.
+
+### Repo-wide suite at closeout (2026-11-18)
+
+`pytest -q` from the milestone worktree: **2,990 passed, 5 skipped, 1
+xfailed, 3 failed** in 115 s. The targeted M060 battery is green: 200 passed
+across the eleven suites in this slice's task list, and the INV-02 guard
+(`tests/test_invariants.py -k inv_02`) 4 passed. The three reds are recorded
+here with their measured cause rather than waived:
+
+1. `tests/test_invariants.py::test_inv_05_verdict_store_is_gitignored` and
+2. `tests/test_survey_non_bessarabian.py::test_name_match_report_is_written_only_under_gitignored_dir`
+   are **worktree-environment** reds, not code reds. This worktree's
+   `odessa_results/` is a symlink to the main checkout (created so the
+   gitignored replay evidence survives a future worktree loss, as T04's
+   evidence did not). `git check-ignore -q odessa_results/...` exits 128 with
+   `fatal: pathspec ... is beyond a symbolic link`, so both tests see "NOT
+   gitignored". A normal clone with a real `odessa_results/` passes; the
+   symlink is operator state, not a tracked file.
+3. `tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
+   is **operator-state stale**, with two independently measured causes:
+   - With the gate's own `--on-miss abort`, the replay stops on exactly one
+     `POST .../hsearch` miss (`cache_hits=1987 cache_misses=1
+     live_requests=0`). That miss is the 1888 identity this slice now mints:
+     its seed search is not in the pre-fix warm cache. A fix that mints
+     identities the pre-fix cache never searched cannot be miss-free from that
+     cache (T05's replay contract says the same with 1,918 misses).
+   - With `--on-miss empty404`, the replay runs but is degraded on 1,918
+     seeded searches, and the floor correctly refuses it: 18 correct-marked
+     facts read `fact-missing` (3 person, 15 relationship), `floor_green`
+     false. That is the degraded-replay signature, not a proven graph
+     regression -- the gate's abort policy exists precisely so a degraded
+     replay is never scored.
+   - The pinned golden is also older than the operator's verdict store: the
+     sidecar was re-anchored on 2026-11-10 (backup
+     `..._review_verdicts.jsonl.pre-reanchor-20261110T094226934426Z`) after
+     the golden was recorded on 2026-11-04. Under today's store the pre-fix
+     export itself resolves 815 correct facts (0 lost), not the golden's 141,
+     so the baseline cannot match regardless of this slice's routing.
+
+A warm cache is not repairable offline: the honest closeout is to record the
+miss and leave the gate red. The operator step is to warm the cache with the
+post-fix algorithm (one live run), then re-record
+`tests/golden/ground_truth_baseline.json` -- never lower `correct_found` to
+make the red pass.
+
+### Follow-ups
+
+- Verdict-gate re-baseline after one post-fix live warm-up (see the closeout
+  block above): regenerate the golden against the re-anchored sidecar, and
+  only then expect `test_real_corpus_gate_pins_floor_and_baseline` to run green
+  instead of aborting on the minted identity's one uncached search.
+- The 17 whole-export impossible death-before-birth dates (0.32%, unchanged in
+  rate from the pre-fix export) are a real borrowed-death-fact residual outside
+  the same-name group. The graph already notes two of them with a sanity note;
+  the rest carry split-identity notes. Making the death-fact provenance check
+  apply to every fact, not only same-name joins, is the next measurement.
+- `borrowed_facts` 32 -> 36 on a larger, recall-seeded export: re-measure on a
+  size-matched export before treating the direction as real.
+- `spouse_endpoint_conflict` is still a data-availability zero: the CSV carries
+  no `candidate_birth_year` / `candidate_birth_place` columns (326
+  `no_candidate_data` refusals). Unchanged from section 54's follow-up.
+
+## 56. M060/S06 death-before-family baseline: the counter that can see an infant holding an adult family (2026-11-18)
+
+Section 54 measured the four contamination shapes. The shape this slice was
+opened for was still invisible to the instrument: a death-correct infant
+holds an adult marriage and a child while a same-named adult fragment holds
+the rest of the children. `scripts/report_identity_defects.py` now carries
+counter 11, `death_before_family_reattachment`, so the pass that moves the
+family has a before/after number. This is the first measured baseline (the
+"before"), recorded name-free and id-free per INV-05.
+
+### The command
+
+The census stays offline, read-only and name-free: it opens no socket, reads
+no `.odessa_cache`, writes nothing to disk, and prints no person name, no
+document text and no input filename. Marriage years are not in the CSV
+export (there is no marriage column), so the counter reads them from the
+review index's own `marriages` block beside the export; a run without an
+index measures child births only.
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+python3 scripts/report_identity_defects.py --export-dir odessa_results \
+    --list-contamination-candidates   # ids only, stdout
+python3 -m pytest -q tests/test_death_before_family_census.py \
+    tests/test_report_identity_defects.py
+```
+
+Two consecutive runs over the same export are byte-identical (md5
+`4779f3b3ed4418ff0fe837e2277e6dd5`, 1,218 bytes, 25 lines). The export is
+the same 5,115 people rows / 14,457 relationship rows measured in section
+54, so the numbers are comparable with that baseline.
+
+### What the counter counts
+
+For every person with a parseable death year, it inspects the recorded
+marriage years and the children's stated birth years. A person is a
+candidate when a family event falls more than one year after the death. A
+candidate becomes a would-reattach only when exactly one same-named identity
+is positively identified as the adult the family belongs to:
+
+1. the source-corroborated tier -- the identity is recorded as the spouse of
+   the same marriage partner, or as a recorded parent of one of the
+   children; then
+2. the data-corroborated tier -- the identity states the same birth data
+   (year or place on both sides).
+
+An identity with a death before the last family event, or a birth too late
+to be an adult at the first one, is never admissible. An identity already
+joined to the person by an edge is not a reattachment target.
+
+### Measured baseline (2026-11-18)
+
+| counter | measured | per-reason refusals |
+|---|---:|---|
+| `death_before_family_reattachment` | 10 | `no_family_edges=424`, `no_adult_identity=16`, `missing_event_date=5`, `multiple_candidates=3` |
+
+`ambiguous_spouse` and `direct_edge` are zero on this export; each has a
+fixture in the test module that triggers it, plus a healthy twin that does
+not.
+
+The ten would-reattaches are the honest upper bound of the shape. Seven are
+identified by identical stated birth data (the same stated year, and the
+same stated place as well in every one of them) between a person whose stated death
+precedes their recorded family and the fragment that states no death: the
+duplicate the death belongs to. Three are identified through the source's
+own family rows instead (the same recorded marriage partner or the same
+recorded child), and one of those three is the slice's own 1848 infant/adult
+pair, whose adult fragment states no birth data at all.
+
+### The one documented widening, and what it means for the fix
+
+The counter's same-name pool is the engine's `person_identity_key` group
+widened by one transliteration fold: the corpus writes the same umlaut both
+ways, and the census reads the two spellings as one family name. The fold is
+census-local and documented as such -- INV-02 forbids a similarity heuristic
+in the engine's identity decisions, and the variant table is the explicit
+link a merge must go through.
+
+Measured effect, stated rather than smoothed: with the engine's own
+(unfolded) key the count is 9 and one refusals-bucket entry moves from
+`no_adult_identity` to counted; the fold adds exactly that one pair and no
+spurious ones.
+
+**This is the actionable finding for the pass.** The 1848 pair is *not* one
+name group under the engine's variant table, because the two spellings have
+no explicit entry there. The reattachment pass therefore has to either
+(a) add the explicit variant-table entry linking the two spellings of this
+family name -- the operator-maintained mechanism INV-02 explicitly allows --
+or (b) find the adult through the source-corroborated structural link (same
+recorded marriage partner, same recorded children) rather than through the
+name key. Until one of those lands, the census sees the shape and the engine
+does not, and the before/after number cannot move.
+
+### Reproduce
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+python3 -m pytest -q tests/test_death_before_family_census.py
+```
+
+The verify line in the slice plan names
+`.venv/bin/pytest -q tests/test_death_before_family_census.py
+tests/test_report_identity_defects.py`; both modules are green here (82
+passed).
+
+### Closed by the reattachment pass (T02)
+
+The name-group gap above is closed the way (a) describes: an explicit
+surname group now links the two transliterations of that family name in
+`odessa_tool/data/name_variants.json`, with a guard in
+`tests/test_normalization.py` pinning that one identity key comes out. The
+entry alone would have been unsafe, because the duplicate merge would then
+have collapsed the name-only adult fragment INTO the death-holding identity
+-- exactly the defect. The merge now refuses a pair where a stated death
+precedes the family the pair holds (`_family_postdates_stated_death`), so
+the fragment survives to be the adult the family moves onto. Both spellings
+are the same German surname (the umlaut written with and without its ``e``);
+the entry is the curated, reviewable mechanism INV-02 names, not a similarity
+heuristic, and the census's ue/u fold found exactly this one pair and no
+spurious ones across the whole 5,115-person export.
+
+### Follow-ups
+
+- `no_family_edges=424` is dominated by people with a death year and no
+  marriage record and no child edge anywhere in the export; it is the honest
+  "nothing to judge" bucket, not a defect count. Do not read it as work.
+- The counter reads marriage years from the review index only, so an
+  operator running the census against a bare CSV pair sees child births only
+  and more `missing_event_date` refusals. That is data availability, not a
+  behaviour change.
+
+## 57. M060/S06 death-before-family reattachment: the predicate the measured corpus needed, the census before/after, and the replay that stays degraded (2026-11-18)
+
+> **Superseded by section 58 on the same day.** The analysis below stands as
+> the measurement that located the shape; its conclusion (a degraded replay,
+> id-level demo unproven) was resolved by section 58's clean replay, which
+> also names the two predicate defects this section's widening did not reach.
+
+Section 56 recorded the counter and its first baseline. This section records
+what the pass needed in order to act on the corpus the counter measured, the
+before/after numbers, the export gates, and the one claim that is *not* proven.
+INV-05 keeps it name-free: ids, years and counts only.
+
+### The predicate gap the replay exposed
+
+On the pre-fix export the target family has this shape, by ids:
+
+| identity | birth | death | spouse edges | children | recorded marriage |
+|---|---|---|---|---:|---|
+| P325 (infant) | 22 Feb 1848 | 14 Aug 1848 | 0 | 1 (a death-record child, no birth year) | 1875 with P68 |
+| P374 (adult) | -- | -- | 0 | 4 | 1875 with P68 |
+
+The marriage is **recorded** but its spouse *edge* was refused by the
+per-document gate ("marriage year is after the death"), and the pass read
+marriage years only through linked spouse edges. So the pass saw no dated
+family event at all and skipped the identity; the target-identification tier
+was blind in the same way (it looked for the same marriage partner through
+edges). Two narrow widenings close that, both in `odessa_tool/graph.py`:
+
+1. `_dated_family_event_years` / `_dated_marriage_years` now read every
+   recorded union (`_marriages`, built once per call into a per-person index)
+   rather than only linked spouses. A recorded marriage IS the source's
+   statement that names the person as a participant, which is exactly what the
+   pass's own docstring requires; a refused edge is a gate decision, not a
+   retraction of the row.
+2. `_death_before_family_target`'s source-corroborated tier accepts a recorded
+   marriage with the same partner as corroboration, and the pass offers
+   recorded partners alongside spouse edges.
+
+Pinned by
+`tests/test_death_before_family_reattachment.py::test_a_recorded_marriage_without_a_spouse_edge_still_moves_the_family`,
+which reproduces the measured shape (one no-birth child edge, recorded 1875
+marriage, no spouse edge) and asserts the move: infant keeps birth, death and
+parents only; the adult owns all children and the recorded marriage; the second
+call is a no-op. Built to the same measured before-shape, the pre-widening code
+ended in `withhold-family reason=ambiguous-target` — the family was withheld
+from a person who could not be identified, which is the honest but useless
+answer.
+
+### Census before/after (`scripts/m060_s06_replay_census.py`)
+
+The instrument is new and name-free; it reads the people/relationships CSVs,
+the review index's marriage block and the GEDCOM, and prints ids, years and
+counts only. Two export-wide counters must be zero:
+
+| counter | before (`odessa_results`, pre-fix) | after (`odessa_results/M060_S06_replay_d1c`) |
+|---|---:|---:|
+| `death_before_family_identities` (died under 12, every dated family event >1y after the death) | 14 | **0** |
+| `borrowed_death_identities` (dated marriage >18y after the death, every event after it) | 11 | **0** |
+| `duplicate_child_families` | 0 | 0 |
+| people rows | 5,115 | 4,456 |
+| relationship rows | 14,457 | 13,151 |
+
+Comparability caveat, stated rather than smoothed: this is not a controlled
+A/B. The after export is **94 searches short** of the cache (the M060 identity
+changes alter which relatives are found, so the new search set is not fully
+cached), so 659 fewer people rows. The counters are not size-normalised; what
+the fix claims is that neither predicate has a surviving instance on the
+exported graph, and both are zero.
+
+### The export gate
+
+`scripts/m060_s06_replay_census.py` over the replay export:
+
+```
+ok (INDI=4456 FAM=1249, unique _SID=4456)
+errors=0  duplicate _SID=0  dangling=0  duplicate child families=0
+impossible death-before-birth: 6 whole export (pre-fix: 22 of 5,115)
+```
+
+The duplicate `_STID` groups remain validator **warnings** (255): `_STID` is
+the content binding, `_SID` is the identity. The whole-export
+impossible-death-before-birth residual is pre-existing and outside this slice's
+families (0.33% before, 0.13% after), reported and not gated.
+
+### The replay contract and its honest status
+
+```bash
+$REPO/.venv/bin/python scripts/reexport_cache_only.py --given <given> \
+    --surname <surname> --contact <contact> --max-tree-search-depth 1 \
+    --max-generations 5 --max-requests 5000 --on-miss empty404 \
+    --output-dir odessa_results/M060_S06_replay_d1c --cache-dir $REPO/.odessa_cache
+```
+
+Measured: exit 0, live requests **0**, live-request log lines 0, cache hits
+6,922, cache misses **94**. The 94 misses are part of the result: the crawl is
+DEGRADED on those searches and is never presented as a clean replay. (The same
+run at `--max-tree-search-depth 2` misses 5,033, which is why depth 1 is the
+contract here — it is the pre-fix export's own shape.)
+
+What the replay proves: no death-before-family or borrowed-death identity
+survives anywhere in the exported graph, and the export is structurally valid.
+What it does **not** prove: the slice plan's id-level demo ("P325 infant-only,
+P374 adult with the full family"). Ids are per-export handles and every replay
+re-assigns them; the replay's 1848 infant still holds one child edge and the
+recorded marriage after the pass, because under the 94 missing searches its
+edges and facts are not the ones the pre-fix export measured (a merged child
+with a stated birth makes the family look partly legitimate, so the pass
+correctly leaves it alone). The pass itself is proven on the measured
+before-shape by the unit test above; a faithful real-corpus A/B needs either a
+warm cache that matches the current search set or an offline stored-corpus
+replay, and `scripts/replay_stored_corpus.py` (added here) is the instrument
+for the latter:
+
+```bash
+$REPO/.venv/bin/python scripts/replay_stored_corpus.py \
+    --index odessa_results/MusterWoltdamm_Lydia_review.json \
+    --subject <Given>|<Surname> --subject <Given>|<Surname> \
+    --output-dir odessa_results/M060_S06_replay_graph
+```
+
+It rebuilds the graph from the index's stored documents through the real
+extraction seam (no socket, no cache) and then runs the crawl's post-crawl
+passes, so two runs differ only by `--no-death-before-family-reattach`. On the
+targeted family it reproduces contaminated merge state (a same-name child of an
+earlier generation merges into a register child, giving the pass a family event
+before the death), which is why that path is recorded as the next instrument's
+work rather than as this slice's evidence.
+
+### Evidence
+
+`odessa_results/M060-S06-replay-evidence.json` (gitignored operator state)
+records the replay contract and miss count, the census before/after, the
+GEDCOM gates, the pre-fix ids beside the after ids, the predicate widening and
+the two open items below.
+
+### Follow-ups
+
+- Re-warm the cache for the 94 new searches (or extend the stored-corpus
+  replay) and then repeat the id-level demo; until then the id-level claim is
+  unproven while the shape counters are zero.
+- The targeted stored-corpus replay mints a dateless same-name adult when the
+  recorded-marriage target is not identifiable; that is the designed fallback,
+  but on the Ludwig group it can leave two adults for a human to merge. Worth
+  measuring once the full stored-corpus replay is affordable.
+
+## 58. M060/S06 closed on a clean replay: the two predicate defects section 57's widening did not reach, the id-level demo proven, and the INV-03 residual stated (2026-11-18)
+
+Section 57 recorded the shape, the census counter and a DEGRADED replay (94
+cache misses) that could not pin the slice's id-level demo. The cache was
+re-warmed and the replay is now clean: exit 0, 7,018 cache hits, **0** misses,
+0 live-request log lines, sentinel transport. The demo is proven on it, but
+only after two further predicate defects surfaced -- the ones this section
+records. INV-05: ids, years and counts only, no names.
+
+### The two defects the degraded replay hid
+
+Both are in `_reattach_death_before_family_edges` and both are *predicate*
+bugs, not corpus quirks:
+
+1. **One impossible edge shielded the whole family.** The pass requires EVERY
+   dated family event to fall after the death. The measured 1848 infant also
+   held a b.1799 child edge (the coupled Michael shape from T03), and that
+   edge -- impossible on its own dates, and rejected by the chronological
+   withhold pass either way -- read as "some of this family fits before the
+   death". The pass skipped the identity entirely and only the withhold pass
+   ever touched it. Fix: `_plausible_family_event_years` drops events the
+   person's own stated birth makes impossible (marriage before
+   `birth + MIN_MARRIAGE_AGE_YEARS`, child before
+   `birth + MIN_PARENT_CHILD_GAP_YEARS`); the move then leaves the impossible
+   edge where it is for sub-pass 9 to reject on its own arithmetic.
+   Pin: `test_an_impossible_pre_birth_child_does_not_shield_the_family`.
+
+2. **The adult could not be identified without a totally blank fragment.**
+   The target search's third tier wanted an identity with no vital facts at
+   all. The real adult fragment states a birth PLACE (from another same-named
+   person's document -- the infant's own note says so) and holds one child of
+   the same family. Name-only identification therefore ended in
+   `withhold-family reason=ambiguous-target`. Fix: the tier now asks for a
+   *source-stated family link* -- a shared child, a shared recorded partner,
+   or a child recorded as a SIBLING of one of this family's children -- and no
+   longer requires blankness (a stated place is not a contradiction; the
+   candidate has already passed the death/birth arithmetic). A same-named
+   adult with a genuinely different family shares none of those links and is
+   still withheld. Pins:
+   `test_same_family_adult_fragment_is_identified_by_a_sibling_link`,
+   `test_a_separate_family_with_the_same_name_is_still_withheld`.
+
+A third, ordering defect showed up only once the move fired: the recorded
+1875 union named the infant and the **1837-death Ludwig fragment** at move
+time, and that fragment's own reattachment later moved its endpoint to the
+adult -- leaving the union keyed to the infant after the infant's family had
+already moved. The union therefore follows the PERSON now (every union with
+the person as an endpoint moves), which is order-independent and idempotent.
+Pin: `test_the_recorded_union_follows_the_person_even_when_it_names_another_id`.
+
+### Clean replay result (`odessa_results/M060_S06_replay_d4`)
+
+Census (`scripts/m060_s06_replay_census.py`, calibrated by stable rows --
+name plus stated years -- never by a hardcoded id, because a replay
+re-assigns every handle):
+
+| counter | before (`odessa_results`, pre-fix) | after (clean replay) |
+|---|---:|---:|
+| `death_before_family_identities` (still HOLDS a family edge) | 16 | **0** |
+| `borrowed_death_identities` | 15 | **0** |
+| `review_only_death_before_family_identities` (family withheld, INV-03) | 8 | 3 |
+| `duplicate_child_families` (GEDCOM) | 0 | 0 |
+| whole-export impossible DEAT-before-BIRT INDI | 22 of 5,115 | 6 of 4,471 |
+| people / relationship rows | 5,115 / 14,457 | 4,471 / 13,165 |
+
+The id-level demo, resolved by stable row:
+
+- the 1848 infant states 1848/1848, keeps its parents, and holds **no**
+  spouse edge and **no** child edge;
+- the adult fragment (no death) holds the recorded 1875 marriage with the
+  partner AND every child the pre-fix pair held between them -- the only
+  pre-fix child not carried over is the b.1799 one, which the chronology
+  rejects (INV-03: edge rejected, person kept);
+- the Ludwig group resolves to one family holder, with the 1837 death left on
+  a distinct death-correct identity and no identity holding a death its own
+  family contradicts;
+- the P374->P397-class parent-child edge is absent (`edge_absent=true`).
+
+GEDCOM gates: duplicate `_SID` 0, dangling references 0, duplicate child
+families 0 (both inside one FAM and across FAMs), in-family impossible
+DEAT-before-BIRT 0, and the whole-export residual strictly down (22 -> 6).
+The census exits 0.
+
+### Why "review-only" is a category, not a failure
+
+Three identities still state a child death while the review index carries a
+recorded marriage naming them, and they export NO family edge. That is the
+INV-03 answer when the target is ambiguous: the edge is rejected, both people
+are kept, and the review index deliberately keeps every source derivation for
+a human. Gating that number would gate the invariant itself, so it is
+reported beside the gated counter (`--json` key
+`review_only_death_before_family_identities`).
+
+### Residuals recorded, not fixed
+
+- **Two spellings of the wife's surname stay two identities** (the register
+  itself writes both). The export's inferred FAM groupings attach each child
+  to the identity its own row names, so one Ludwig identity shows two inferred
+  "wife" groupings plus a third whose HUSB/WIFE assignment the GEDCOM NOTE
+  calls arbitrary (neither parent states a sex). Validated against the source
+  rows and the exporter's notes; a human merge of the two spellings is the
+  intended resolution (INV-02 never guesses a similarity).
+- **Duplicate child identities**: the export still carries several identities
+  with the same name AND the same stated birth (a pre-existing, export-wide
+  shape: 261 such groups). One family now collects two of them as children.
+  The pass moved exactly the edges the infant held; it cannot merge the
+  duplicates, and the GEDCOM "no duplicate child family" gate is about FAM
+  child sets, which is 0.
+- The 6 whole-export impossible DEAT-before-BIRT identities are pre-existing
+  and outside this slice's families; the census reports them and gates
+  "not worse than the pre-fix export".
+
+### Reproduce
+
+```bash
+$REPO/.venv/bin/python scripts/reexport_cache_only.py --given <given> \
+    --surname <surname> --contact <contact> --max-tree-search-depth 1 \
+    --max-generations 5 --max-requests 5000 --on-miss abort \
+    --output-dir odessa_results/M060_S06_replay_d4 --cache-dir $REPO/.odessa_cache
+
+$REPO/.venv/bin/python scripts/m060_s06_replay_census.py \
+    --export-dir odessa_results/M060_S06_replay_d4 \
+    --before-export-dir odessa_results \
+    --identify "infant=<given>|<surname>|1848|1848" \
+    --identify "adult=<given>|<surname>" \
+    --identify "partner=<given>|<surname>|1837|1895" \
+    --identify "ludwig=<given>|<surname>|1837|1895" \
+    --identify "absent-parent=<given>|<surname>" \
+    --identify "absent-child=<given>|<surname>|1799" \
+    --before-identify "infant=<given>|<surname>|1848|1848" \
+    --before-identify "adult=<given>|<surname>" --json
+```
+
+`odessa_results/M060-S06-replay-evidence.json` (gitignored operator state)
+carries the replay contract, the before/after census, the GEDCOM gates, the
+stable-row calibration beside the pre-fix handles, and the residual
+adjudication above.
+
+## 59. Auto-snapshot committed an executor diagnostic dump of stored register documents: untracked at closeout, the history scrub is open (INV-05, 2026-11-18)
+
+What happened. During M060 execution, and before the closeout unit ran, an
+automated working-tree snapshot ("pre-dispatch, uncommitted changes after N
+inactivity", then an early "chore: auto-commit after stop") swept the whole
+milestone worktree -- including an executor temp directory holding the
+cache-mode replay's diagnostic output -- into git. The directory contained
+~1.2k stored review-document JSON files, each carrying a document's full
+fetched register text (0.1-0.25M characters), plus three review JSONs with
+structured name fields. That is exactly the data INV-05 keeps out of tracked
+files: real families, not synthetic fixtures.
+
+Why the gate did not fire. The milestone worktree's clone carries no
+`.gsd/personal_data_watchlist.txt` (watchlists are deliberately uncommitted
+operator state), so the pre-commit hook took its designed loud-skip path.
+The hook's own docstring names this as the failure signal on the machine
+that owns a watchlist; a snapshot commit made from a worktree is the class
+of commit where that signal is silent by design.
+
+Full inventory found by the closeout sweep (`git ls-files`): tracked
+operator-corpus artifacts across five directories plus one blob, 1,361
+paths in total --
+
+- `.gsd-exec-tmp-t04/` -- 1,188 paths: a cache-mode replay's stored review
+  documents (each carrying the document's full fetched register text,
+  0.1-0.25M characters) and review JSONs.
+- `.gsd-exec-tmp-s02/` -- 5 paths: a review probe with subject/people name
+  fields, per-fact evidence text, and 3 stored review documents.
+- `.gsd-exec-tmp-s03/` -- 2 paths: a review summary with subject/people
+  name fields and evidence text.
+- `.gsd-uat-tmp/` -- 20 paths: UAT evidence temp holding review JSONs and
+  verdict-store sidecars.
+- `.artifacts/browser/` -- 145 paths: GSD browser-session artifacts
+  (screenshots, HARs, network logs).
+- `odessa_results` -- 1 path: a tracked symlink blob pointing at the
+  operator's real output directory.
+
+Containment applied at closeout (2026-11-18): every path above was removed
+from the index (`git update-index --force-remove`; disk copies preserved)
+and `.gitignore` now covers `.gsd-exec-tmp-*/`, `.gsd-uat-tmp/`,
+`.artifacts/` and both spellings of `odessa_results`. The follow-up
+auto-commit must land the staged removal; verify with
+`git ls-files | grep -cE '^\.(gsd-exec-tmp|gsd-uat-tmp|artifacts)'` == 0,
+`git ls-files | grep -c '^odessa_results'` == 0, and `git check-ignore`
+covering all five patterns. None of these paths is referenced by any test,
+source module or script (checked at closeout).
+
+Still open. The data remains in local history in the sweep-era commits
+(the temp dumps first entered via feature-era and snapshot commits -- e32...
+for the UAT probe, dba... for the browser artifacts, 745... for the t04
+replay dump -- plus a tracked odessa_results symlink), and the INV-05
+policy is "tracked files and git history carry no real personal data".
+Nothing has been pushed. Operator remediation: rewrite the local history
+to drop or scrub those commits (the usual repo tooling: filter-repo over
+the affected paths, run in a clone holding the real watchlist), then run
+`scripts/scan_personal_data.py --tree` against the rewritten history and
+confirm both the branch and any push remotes are clean. Do not weaken the
+guard to make this go away; replace the rows, here by removing them.
+
+Guard gap worth a follow-up (test-infra, small). Two hardening options,
+either of which prevents a repeat:
+
+1. Make the pre-commit hook resolve the operator watchlist from the parent
+   clone when running inside a `.gsd-worktrees/M*` checkout (the parent
+   path is `worktree -> ../../`), and fail closed when the sweep would
+   stage untracked operator-artifact paths, instead of only loud-skipping
+   on the worktree-local watchlist's absence.
+2. Constrain snapshot/auto commits to sweep `.gsd/`, `docs/`, source and
+   test paths only -- explicitly excluding `.*-tmp*` working directories --
+   so an unattended commit can never pick up operator corpus artifacts.
+
+Until one of the two lands, any future auto-mode milestone that keeps an
+executor temp dump inside the milestone worktree can recommit it the same
+way; run `git ls-files | grep -E '^\..*-tmp'` as a manual pre-closeout
+INV-05 sweep, extended to `.artifacts/` and the odessa_results symlink
+(this closeout now does exactly that, see M060 verification
+evidence).
+
+
 \n
 
-## 54. Given-name drift fragment: the "Wilehelm" typo group curates one register block's re-listing into one identity; the marriage-date and the 1878 row stay operator judgment (quick task 18, 2026-11-16)
+## 60. Given-name drift fragment: the "Wilehelm" typo group curates one register block's re-listing into one identity; the marriage-date and the 1878 row stay operator judgment (quick task 18, 2026-11-16)
 
 **Shape.** One MARR register block states one couple three times in
 consecutive rows with one-letter groom-name drift and contradictory dates:

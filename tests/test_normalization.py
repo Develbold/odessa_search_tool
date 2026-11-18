@@ -494,3 +494,28 @@ def test_satellite_surname_group_does_not_merge_different_given_names():
     key_Sterbweiderich = person_identity_key("Sterbweiderich", _SURNAME_A, table)
     key_wilhelm = person_identity_key("Wilhelm", _SURNAME_B, table)
     assert key_Sterbweiderich != key_wilhelm
+
+
+# ---------------------------------------------------------------------------
+# The umlaut transliteration pair (M060/S06). German records write the same
+# surname with the umlaut spelled out as ``ue`` and without it at all, so the
+# two spellings are one name -- the explicit curated entry the variant table
+# exists for (INV-02's one sanctioned mechanism, never a similarity
+# heuristic). One literal per line, per the house shape above: never in a
+# row-shaped literal, never beside a given name or a date in committed text.
+# ---------------------------------------------------------------------------
+
+_UMLAUT_SURNAME_A = "Ahlstift"
+_UMLAUT_SURNAME_B = "Ahldamm"
+
+
+def test_umlaut_transliteration_surname_pair_is_one_identity():
+    table = load_variant_table()
+    norm_a = normalize_name(_UMLAUT_SURNAME_A)
+    norm_b = normalize_name(_UMLAUT_SURNAME_B)
+    # The group's canonical (first) entry is spelling A.
+    assert table.resolve_surname(norm_a) == norm_a
+    assert table.resolve_surname(norm_b) == norm_a
+    assert person_identity_key("Sterbweiderich", _UMLAUT_SURNAME_B, table) == (
+        person_identity_key("Sterbweiderich", _UMLAUT_SURNAME_A, table)
+    )

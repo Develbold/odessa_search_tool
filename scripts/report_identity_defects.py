@@ -50,6 +50,85 @@ Counters
    in a healthy export. Endpoints with no stated birth year never count
    (absence of evidence is not a contradiction).
 
+Contamination counters (M060/S01)
+----------------------------------
+
+The four shapes that let one person's facts, spouse and children land on
+a same-named stranger. Each is paired with a per-reason refusal line so a
+zero is honest -- it says why the census declined to count, not merely
+that it found nothing.
+
+7. ``same_name_split_fragments`` -- pairs of people sharing the canonical
+   (surname, given) name *and* the same recorded parent set, whose stated
+   birth data is equal or compatible, that carry different stable ids and
+   no direct edge between them: one person exported twice. Refusals:
+   ``missing_birth`` (either side states none), ``parent_mismatch``
+   (neither a shared parent set nor a disjoint data-backed one),
+   ``direct_edge`` (the pair already has an edge, so it is not a split),
+   ``stable_id_equal`` (the same stable id -- one node, not two).
+8. ``borrowed_facts`` -- person facts whose own evidence row names a
+   different canonical person than the node carrying the fact (the row's
+   leading ``Surname, Given`` cell is parsed when the review index is
+   supplied; otherwise the relationships CSV's evidence snippets are
+   scanned). Printed as a total plus per-field counts. Refusals:
+   ``no_evidence`` / ``unparseable_name_cell`` (nothing to compare),
+   ``name_agrees`` (the row really is about this person).
+9. ``spouse_endpoint_conflict`` -- spouse edges that would move: the
+   endpoint's recorded birth data conflicts with the edge's stated
+   candidate data and exactly one same-named identity positively agrees.
+   Refusals: ``no_candidate_data`` (the edge states no candidate birth
+   data to reason from), ``no_conflict`` (the endpoint agrees already),
+   ``zero_agreeing_alternatives``, ``ambiguous_alternatives``.
+10. ``isolated_parent_cell_children`` -- people whose source row/note
+    states a parent cell while no parent-child edge exists for them.
+    Refusals: ``missing_parent_identity`` (no same-named identity to
+    hold the withheld edge), ``mother_conflict`` (the withheld cell is a
+    mother cell the couple-first rule rejected), and
+    ``mother_conflict_second_family`` (the mother cell spells the father's
+    own surname beside a recorded wife under another one: the row states a
+    distinct family of a same-named father -- M060/S04 -- and the note is
+    only classified when the export's own rows corroborate both halves),
+    plus ``withheld_by_guard`` (the INV-03 note already records the
+    withheld parent edge). ``mother_conflict`` and
+    ``mother_conflict_second_family`` partition the mother-cell sub-count.
+
+Every pair listed by ``--list-contamination-candidates`` is printed as
+ids only -- ``P<n>`` plus a stable-id prefix -- never a name or a piece
+of document text.
+
+Death-before-family counter (M060/S06)
+--------------------------------------
+
+11. ``death_before_family_reattachment`` -- people who state a death year
+    and whose recorded family still lives past it: a marriage year, or a
+    child's stated birth year, falling more than one year after the death.
+    The shape this exists for is a death-correct infant holding an adult
+    marriage and child while a same-named adult fragment holds the rest of
+    the children. A person counts only when exactly ONE same-named
+    identity is positively identified as the adult the family belongs to
+    -- an identity with no conflicting death, recorded as the spouse of
+    the same marriage partner or as a recorded parent of one of the
+    children (the source-corroborated tier), or else stating the same
+    birth data (the data-corroborated tier). Refusals: ``no_adult_identity``
+    (no admissible same-named identity, or none positively identified),
+    ``multiple_candidates`` (several data-corroborated adults),
+    ``ambiguous_spouse`` (several adults recorded as the same partner's
+    spouse), ``direct_edge`` (every admissible adult is already joined to
+    the person by an edge, so nothing would move), ``missing_event_date``
+    (family rows or edges exist but none is dated), and ``no_family_edges``
+    (no marriage record and no child edge at all).
+
+    Marriage years are read from the review index's own ``marriages``
+    block -- the CSV export carries no marriage-year column -- so a run
+    without an index measures child births only and refuses a marriage-only
+    family as ``missing_event_date``. The same-name pool is the engine's
+    ``person_identity_key`` group widened by one documented transliteration
+    fold: the corpus writes the umlaut both ways (an ``e`` after the ``u``,
+    or not), so the two spellings name one family. The fold only widens the
+    candidate pool; the positive-identification gates above decide every
+    count, and the engine's own (unfolded) group is what the fix must widen
+    separately.
+
 INV-05
 ------
 
@@ -76,7 +155,13 @@ The last four counters (``people_with_more_than_two_parents``,
 ``placeholder_surnames``, ``given_names_with_digits`` and
 ``impossible_parent_child_gap``) were added to the census after that
 measurement and have no recorded baseline value; treat the first measured
-run as their baseline.
+run as their baseline.  The four contamination counters (7-10) arrived with
+M060/S01: they too have no value in this table, and the export they first
+ran against predates the review-index evidence read, so ``borrowed_facts``
+falls back to the relationships CSV's own snippets there.  The
+death-before-family counter (11) arrived with M060/S06 and likewise has no
+value in this table; its first measured baseline is recorded name-free in
+``docs/open_tasks.md``.
 
 Usage
 -----
@@ -87,9 +172,26 @@ Usage
     python scripts/report_identity_defects.py --export-dir odessa_results
     python scripts/report_identity_defects.py --export-dir odessa_results \\
         --log odessa_results/search_log_20261101_120000.txt --with-baseline
+    python scripts/report_identity_defects.py --export-dir odessa_results \\
+        --list-contamination-candidates
 
 Exit codes: 0 on a completed census, 2 on unusable/missing input (argparse
-errors). The script never modifies its inputs and writes nothing to disk.
+errors), in every mode. The opt-in ``--list-contamination-candidates``
+listing is part of a completed census run (exit 0): it prints ids only to
+stdout and, like the counters, writes nothing to disk. The script never
+modifies its inputs.
+
+``--export-dir`` (also accepted as ``--directory``) discovers the single
+``<base>_people.csv`` /
+``<base>_relationships.csv`` pair in the directory (plus the ``_review.json``
+beside it and the newest ``search_log_*.txt``). A directory that holds
+neither -- the worktree case below, where a checkout's ``odessa_results/``
+carries only the ``*_kinship.csv`` / ``*_kinship.dot`` side files the tests
+and docs tooling write -- is resolved from the one full export in a sibling
+checkout when that is unambiguous; a one-line note on stderr says so and
+``ODESSA_CENSUS_EXPORT_NOTE=suppress`` silences it. Zero or several
+alternatives stay a loud usage error (exit 2): the census never silently
+measures nothing, because an empty corpus would print as a clean one.
 
 No export ships with the repository: ``odessa_results/`` is gitignored
 operator state (INV-05), so the census always runs against an export
@@ -102,10 +204,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # Ensure the worktree source is found before the editable install, which
@@ -116,6 +220,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from odessa_tool.extraction import _NOT_A_NAME  # noqa: E402  (path setup above)
+from odessa_tool.normalization import (  # noqa: E402  (path setup above)
+    load_variant_table,
+    person_identity_key,
+)
 
 # Symmetric edge types: (a, b) and (b, a) are the same relationship.
 _SYMMETRIC_TYPES = frozenset({"spouse", "sibling"})
@@ -130,6 +238,74 @@ _THIRD_PARENT_RE = re.compile(r"\bWARNING\b.*\bchild already has \d+ recorded pa
 # placeholder marker.
 _MIN_PARENT_CHILD_GAP_YEARS = 12
 _YEAR_RE = re.compile(r"(\d{3,4})")
+
+# A person fact's evidence row, when the parser isolated one, begins with
+# the record's name cell: two comma-separated cells, surname then given
+# (the register and family-sheet layout both read ``Surname, Given ...``).
+# The cell is capped at two words so a name glued to a place by a broken
+# column gutter (``Mueller, Christiana Neu Arcis``) is refused rather than
+# half-parsed -- a borrowed-fact count must not be built on a guess.
+_EVIDENCE_NAME_CELL_RE = re.compile(
+    r"^\s*([^,;\d]{1,40}),\s*([^,;\d]{1,40}?)(?=\s{2,}|\s+\d|$)"
+)
+_NAME_CELL_WORD_LIMIT = 3
+
+# Fields whose borrowed-fact counts are reported separately. ``sex`` is
+# deliberately absent: the register parent-cell fact is a by-design
+# borrow (the row's name cell is the CHILD's) and is not a contamination.
+_BORROWED_FACT_FIELDS = (
+    "birth_year", "birth_place", "death_year", "death_place", "death_context",
+)
+
+# Refusal vocabulary (stable strings -- the tests pin them verbatim).
+REFUSE_MISSING_BIRTH = "missing_birth"
+REFUSE_PARENT_MISMATCH = "parent_mismatch"
+REFUSE_DIRECT_EDGE = "direct_edge"
+REFUSE_STABLE_ID_EQUAL = "stable_id_equal"
+
+REFUSE_NO_EVIDENCE = "no_evidence"
+REFUSE_UNPARSEABLE_NAME_CELL = "unparseable_name_cell"
+REFUSE_NAME_AGREES = "name_agrees"
+
+REFUSE_NO_CANDIDATE_DATA = "no_candidate_data"
+REFUSE_NO_CONFLICT = "no_conflict"
+REFUSE_ZERO_AGREEING = "zero_agreeing_alternatives"
+REFUSE_AMBIGUOUS = "ambiguous_alternatives"
+
+REFUSE_NO_ADULT_IDENTITY = "no_adult_identity"
+REFUSE_MULTIPLE_CANDIDATES = "multiple_candidates"
+REFUSE_AMBIGUOUS_SPOUSE = "ambiguous_spouse"
+REFUSE_MISSING_EVENT_DATE = "missing_event_date"
+REFUSE_NO_FAMILY_EDGES = "no_family_edges"
+
+REFUSE_MISSING_PARENT_IDENTITY = "missing_parent_identity"
+REFUSE_MOTHER_CONFLICT = "mother_conflict"
+REFUSE_MOTHER_CONFLICT_SECOND_FAMILY = "mother_conflict_second_family"
+REFUSE_WITHHELD_BY_GUARD = "withheld_by_guard"
+# ``mother_conflict`` is a sub-count of ``withheld_by_guard`` (a mother cell
+# the couple-first rule rejected IS a guard refusal): the note text names the
+# withheld cell, and a mother cell names its own rule. ``mother_conflict``
+# and ``mother_conflict_second_family`` partition that sub-count: the second
+# class is the M060/S04 shape where the mother cell spells the father's own
+# surname beside a recorded wife under another one (the second-family note).
+_WITHHELD_NOTE_RE = re.compile(r"not linked as parent-child", re.IGNORECASE)
+_MOTHER_CELL_MARKERS = ("mother cell", "as mother")
+# The M060/S04 T02 note names the distinct family in one clause:
+# ``the source names a distinct <father> + <mother> family;``. Parsed only to
+# verify the shape against the export's own rows -- never printed.
+_SECOND_FAMILY_NOTE_RE = re.compile(
+    r"the source names a distinct (?P<father>[^+;]+?) \+ (?P<mother>[^;]+?) family;",
+    re.IGNORECASE,
+)
+_SECOND_FAMILY_FUSION_MARKER = "the father fusion is unresolved"
+# The leading cell of a withheld-edge note names the person the edge is NOT
+# linked to. Only that person's own row may be classified from it: the same
+# note sits on both endpoints, and the parent's copy does not state a parent
+# cell about the parent.
+_WITHHELD_NOTE_TARGET_RE = re.compile(
+    r"not linked as parent-child to (?P<name>[^:]+):", re.IGNORECASE,
+)
+
 
 # The date label + numbers recorded in the module docstring, kept here so
 # --with-baseline can print them for comparison in the same run.
@@ -213,6 +389,39 @@ class Census:
     placeholder_surnames: int
     given_names_with_digits: int
     impossible_parent_child_gap: int
+    # M060/S01 contamination shapes. Refusal maps are keyed by the stable
+    # reason strings above and rendered sorted, so the output stays
+    # byte-identical across runs.
+    same_name_split_fragments: int = 0
+    same_name_split_refusals: dict[str, int] = field(default_factory=dict)
+    borrowed_facts: int = 0
+    borrowed_facts_by_field: dict[str, int] = field(default_factory=dict)
+    borrowed_facts_refusals: dict[str, int] = field(default_factory=dict)
+    spouse_endpoint_conflict: int = 0
+    spouse_endpoint_refusals: dict[str, int] = field(default_factory=dict)
+    isolated_parent_cell_children: int = 0
+    isolated_parent_cell_refusals: dict[str, int] = field(default_factory=dict)
+    # M060/S06 death-before-family shape.
+    death_before_family_reattachment: int = 0
+    death_before_family_refusals: dict[str, int] = field(default_factory=dict)
+    # Pair ids for --list-contamination-candidates. Never rendered by
+    # format_report: the default output stays name-free and id-free.
+    split_fragment_pairs: tuple[tuple[str, str], ...] = ()
+    borrowed_fact_entries: tuple[tuple[str, str], ...] = ()
+    spouse_conflict_pairs: tuple[tuple[str, str], ...] = ()
+    isolated_parent_cells: tuple[str, ...] = ()
+    death_before_family_pairs: tuple[tuple[str, str], ...] = ()
+    people_stable_ids: dict[str, str] = field(default_factory=dict)
+
+
+def _refusal_line(label: str, refusals: dict[str, int]) -> str:
+    """``<label>_refusals: reason=N reason=N`` -- always sorted, always
+    printed (an empty map prints a bare colon, so a zero count is still
+    visibly explained rather than omitted)."""
+    if not refusals:
+        return f"{label}_refusals:"
+    body = " ".join(f"{reason}={refusals[reason]}" for reason in sorted(refusals))
+    return f"{label}_refusals: {body}"
 
 
 def _parents_by_child(relationship_rows: list[dict[str, str]]) -> dict[str, set[str]]:
@@ -242,6 +451,19 @@ def _sibling_pairs(relationship_rows: list[dict[str, str]]) -> set[tuple[str, st
         if a and b and a != b:
             pairs.add(tuple(sorted((a, b))))
     return pairs
+
+
+def _spouse_partners(relationship_rows: list[dict[str, str]]) -> dict[str, set[str]]:
+    """person id -> set of recorded spouse ids (symmetric edges, both ends)."""
+    partners: dict[str, set[str]] = defaultdict(set)
+    for row in relationship_rows:
+        if row.get("relation_type") != "spouse":
+            continue
+        a, b = row.get("person_a_id", ""), row.get("person_b_id", "")
+        if a and b and a != b:
+            partners[a].add(b)
+            partners[b].add(a)
+    return partners
 
 
 def _duplicate_relationship_rows(relationship_rows: list[dict[str, str]]) -> tuple[int, int]:
@@ -321,12 +543,717 @@ def _impossible_parent_child_gaps(
     return impossible
 
 
+# ---------------------------------------------------------------------------
+# Contamination shapes (M060/S01). Each helper returns its would-count plus
+# a Counter of refusal reasons, so a report line always explains a zero.
+# ---------------------------------------------------------------------------
+
+
+def _canonical_name(row: dict[str, str]) -> tuple[str, str]:
+    """(casefolded given, casefolded surname); ("", "") when unusable.
+
+    A blank or placeholder surname/given cell is not an identity: the same
+    rule the parser applies, read without importing anything beyond the
+    export's own cells."""
+    given = row.get("given_name", "").strip().casefold()
+    surname = row.get("surname", "").strip().casefold()
+    if given in _NOT_A_NAME:
+        given = ""
+    if surname in _NOT_A_NAME:
+        surname = ""
+    return given, surname
+
+
+def _stated_birth(row: dict[str, str]) -> tuple[int | None, str]:
+    """(stated birth year, casefolded stated birth place) for one person."""
+    match = _YEAR_RE.search(row.get("birth_year", "") or "")
+    return (
+        int(match.group(1)) if match else None,
+        (row.get("birth_place", "") or "").strip().casefold(),
+    )
+
+
+def _birth_data_agrees(
+    left: tuple[int | None, str], right: tuple[int | None, str]
+) -> bool | None:
+    """True when two stated birth readings positively agree, False when they
+    contradict each other, None when a missing side settles nothing.
+
+    Positive agreement is EXACT here, deliberately stricter than the engine's
+    own ``_birth_data_compatible`` (which tolerates a typo-sized year gap so
+    two spellings of one date do not split a person). A contamination census
+    needs the other reading: the engine's tolerance is exactly what lets a
+    1888 fact land on the 1882 identity, so a census built on the same
+    tolerance would call every contaminated pair "agreeing" and report zero.
+    A missing datum is never agreement either (the M060 premise)."""
+    (left_year, left_place), (right_year, right_place) = left, right
+    verdicts: list[bool] = []
+    if left_year is not None and right_year is not None:
+        verdicts.append(left_year == right_year)
+    if left_place and right_place:
+        verdicts.append(left_place == right_place)
+    if any(verdict is False for verdict in verdicts):
+        return False
+    if not verdicts:
+        return None
+    return True
+
+
+def _direct_pairs(relationship_rows: list[dict[str, str]]) -> set[tuple[str, str]]:
+    """Undirected id pairs joined by any edge in the export."""
+    pairs: set[tuple[str, str]] = set()
+    for row in relationship_rows:
+        a, b = row.get("person_a_id", ""), row.get("person_b_id", "")
+        if a and b and a != b:
+            pairs.add(tuple(sorted((a, b))))
+    return pairs
+
+
+def _same_name_split_fragments(
+    people_rows: list[dict[str, str]],
+    parents: dict[str, set[str]],
+    direct_pairs: set[tuple[str, str]],
+) -> tuple[int, dict[str, int], list[tuple[str, str]]]:
+    """One person exported twice under two ids.
+
+    Returns (would-count, refusal counts, candidate id pairs). A pair is a
+    split fragment when the two ids share the canonical name, state equal or
+    compatible birth data, are not already joined by an edge, and disagree
+    only in their stable id. The parent set is the discriminator: a shared
+    non-empty set confirms the duplicate, while a disjoint set is two
+    different families (the merged-pair defect, counted by counter 1) and is
+    refused as ``parent_mismatch``."""
+    refusals: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    by_name: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+    for row in people_rows:
+        person_id = row.get("id", "")
+        name = _canonical_name(row)
+        if not person_id or not all(name):
+            continue
+        by_name[name].append(row)
+
+    for members in by_name.values():
+        if len(members) < 2:
+            continue
+        ordered = sorted(members, key=lambda row: row.get("id", ""))
+        for index, left in enumerate(ordered):
+            for right in ordered[index + 1:]:
+                left_id, right_id = left.get("id", ""), right.get("id", "")
+                pair = tuple(sorted((left_id, right_id)))
+                left_birth, right_birth = _stated_birth(left), _stated_birth(right)
+                if left_birth[0] is None and not left_birth[1]:
+                    refusals[REFUSE_MISSING_BIRTH] += 1
+                    continue
+                if right_birth[0] is None and not right_birth[1]:
+                    refusals[REFUSE_MISSING_BIRTH] += 1
+                    continue
+                if pair in direct_pairs:
+                    refusals[REFUSE_DIRECT_EDGE] += 1
+                    continue
+                left_stable = left.get("stable_id", "").strip()
+                right_stable = right.get("stable_id", "").strip()
+                if left_stable and left_stable == right_stable:
+                    refusals[REFUSE_STABLE_ID_EQUAL] += 1
+                    continue
+                left_parents = parents.get(left_id, set())
+                right_parents = parents.get(right_id, set())
+                if left_parents and right_parents and left_parents != right_parents:
+                    refusals[REFUSE_PARENT_MISMATCH] += 1
+                    continue
+                if _birth_data_agrees(left_birth, right_birth) is not True:
+                    refusals[REFUSE_PARENT_MISMATCH] += 1
+                    continue
+                candidates.append(pair)
+    return len(candidates), dict(refusals), candidates
+
+
+def _evidence_name_cell(evidence: str) -> tuple[str, str] | None:
+    """The leading ``Surname, Given`` cell of an evidence row, casefolded.
+
+    None when the evidence holds no parseable name cell -- a block snippet,
+    a blank citation, or a cell fused with a place by a broken gutter."""
+    match = _EVIDENCE_NAME_CELL_RE.match(evidence or "")
+    if match is None:
+        return None
+    surname, given = match.group(1).strip(), match.group(2).strip()
+    if not surname or not given:
+        return None
+    if any(fold in _NOT_A_NAME for fold in (surname.casefold(), given.casefold())):
+        return None
+    if len(surname.split()) > _NAME_CELL_WORD_LIMIT or len(given.split()) > 1:
+        return None
+    return surname.casefold(), given.casefold()
+
+
+def _load_review_index(
+    index_dir: Path, base_name: str
+) -> tuple[dict[tuple[str, str], str], dict[str, list[str]], list[dict[str, str]]]:
+    """(person id, field) -> evidence text, person id -> warning notes, and
+    the index's recorded marriages, from the review index when one sits
+    beside the export.
+
+    All three are empty when no index is present or it cannot be parsed: the
+    census then falls back to the relationships CSV's own evidence snippets,
+    to the people CSV's notes column, and to child birth years only (the CSV
+    export has no marriage column, so the death-before-family counter sees
+    no marriage event without the index). The index is JSON -- read with the
+    standard library only, so the offline import pin stays intact.
+    """
+    candidates = [index_dir / f"{base_name}_review.json"] if base_name else []
+    candidates.extend(sorted(index_dir.glob("*_review.json")))
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        people = payload.get("people") if isinstance(payload, dict) else None
+        if not isinstance(people, list):
+            continue
+        evidence: dict[tuple[str, str], str] = {}
+        warnings: dict[str, list[str]] = {}
+        for entry in people:
+            if not isinstance(entry, dict):
+                continue
+            person_id = str(entry.get("id", ""))
+            if not person_id:
+                continue
+            for fact in entry.get("facts") or []:
+                if not isinstance(fact, dict):
+                    continue
+                text = fact.get("evidence_text")
+                if isinstance(text, str) and text:
+                    evidence[(person_id, str(fact.get("field", "")))] = text
+            for warning in entry.get("warnings") or []:
+                if isinstance(warning, dict) and warning.get("text"):
+                    warnings.setdefault(person_id, []).append(str(warning["text"]))
+        return evidence, warnings, _index_marriages(payload)
+    return {}, {}, []
+
+
+def _index_marriages(payload: dict) -> list[dict[str, str]]:
+    """The review index's marriages block, normalised to one flat record per
+    union: ``{person_a, person_b, marriage_year}``.
+
+    A record's facts are a list of ``{field, value}`` entries; only the
+    ``marriage_year`` field is read here (the year the counter compares
+    against a death). A union with no stated year keeps an empty string, so
+    it is still visible as a recorded-but-undated marriage."""
+    records: list[dict[str, str]] = []
+    marriages = payload.get("marriages") if isinstance(payload, dict) else None
+    if not isinstance(marriages, list):
+        return records
+    for entry in marriages:
+        if not isinstance(entry, dict):
+            continue
+        person_a = str(entry.get("person_a", ""))
+        person_b = str(entry.get("person_b", ""))
+        if not person_a or not person_b:
+            continue
+        year = ""
+        for fact in entry.get("facts") or []:
+            if isinstance(fact, dict) and fact.get("field") == "marriage_year":
+                year = str(fact.get("value", ""))
+                break
+        records.append({"person_a": person_a, "person_b": person_b, "marriage_year": year})
+    return records
+
+
+def _borrowed_facts(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+    fact_evidence: dict[tuple[str, str], str] | None = None,
+) -> tuple[int, dict[str, int], dict[str, int], list[tuple[str, str]]]:
+    """Facts whose own evidence row names a different canonical person.
+
+    Returns (total, per-field counts, refusal counts, candidate (id, field)
+    entries). The evidence text is read either from the review index (the
+    only source that carries per-field evidence) or, absent one, from the
+    relationships CSV's ``evidence_snippet`` column, where one row can cite
+    several people at once and a single mismatch is a borrowed fact.
+    """
+    refusals: Counter[str] = Counter()
+    per_field: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    by_id = {row.get("id", ""): row for row in people_rows if row.get("id")}
+
+    if fact_evidence:
+        for (person_id, field_name), text in sorted(fact_evidence.items()):
+            row = by_id.get(person_id)
+            if row is None or field_name not in _BORROWED_FACT_FIELDS:
+                continue
+            if not text.strip():
+                # An honest gap is not a borrow: the fact cites nothing, so
+                # there is no row to disagree with.
+                refusals[REFUSE_NO_EVIDENCE] += 1
+                continue
+            cell = _evidence_name_cell(text)
+            if cell is None:
+                refusals[REFUSE_UNPARSEABLE_NAME_CELL] += 1
+                continue
+            given, surname = _canonical_name(row)
+            if cell == (surname, given):
+                refusals[REFUSE_NAME_AGREES] += 1
+                continue
+            per_field[field_name] += 1
+            candidates.append((person_id, field_name))
+        return sum(per_field.values()), dict(per_field), dict(refusals), candidates
+
+    for row in relationship_rows:
+        text = row.get("evidence_snippet", "") or ""
+        if not text.strip():
+            refusals[REFUSE_NO_EVIDENCE] += 1
+            continue
+        cell = _evidence_name_cell(text)
+        if cell is None:
+            refusals[REFUSE_UNPARSEABLE_NAME_CELL] += 1
+            continue
+        for side in ("person_a", "person_b"):
+            person_id = row.get(f"{side}_id", "")
+            person = by_id.get(person_id)
+            if person is None:
+                continue
+            given, surname = _canonical_name(person)
+            if cell == (surname, given):
+                refusals[REFUSE_NAME_AGREES] += 1
+                continue
+            per_field["relationship"] += 1
+            candidates.append((person_id, "relationship"))
+    return sum(per_field.values()), dict(per_field), dict(refusals), candidates
+
+
+def _spouse_endpoint_conflicts(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+) -> tuple[int, dict[str, int], list[tuple[str, str]]]:
+    """Spouse edges that state a candidate birth reading contradicting the
+    endpoint they were resolved onto, with exactly one same-named identity
+    positively agreeing instead.
+
+    The export carries the candidate's stated data either on the edge's own
+    ``candidate_birth_year`` / ``candidate_birth_place`` columns (S03's
+    additive fields) or, on an export written before them, not at all --
+    that absence is the ``no_candidate_data`` refusal and the reason today's
+    corpus reports zero would-move edges rather than a guess."""
+    refusals: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    by_id = {row.get("id", ""): row for row in people_rows if row.get("id")}
+    by_name: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+    for row in people_rows:
+        name = _canonical_name(row)
+        if row.get("id") and all(name):
+            by_name[name].append(row)
+
+    seen: set[tuple[str, str]] = set()
+    for row in relationship_rows:
+        if row.get("relation_type") != "spouse":
+            continue
+        a, b = row.get("person_a_id", ""), row.get("person_b_id", "")
+        if not a or not b or a == b:
+            continue
+        pair = tuple(sorted((a, b)))
+        if pair in seen:
+            continue
+        seen.add(pair)
+        year_match = _YEAR_RE.search(row.get("candidate_birth_year", "") or "")
+        place = (row.get("candidate_birth_place", "") or "").strip().casefold()
+        if year_match is None and not place:
+            refusals[REFUSE_NO_CANDIDATE_DATA] += 1
+            continue
+        stated = (int(year_match.group(1)) if year_match else None, place)
+        # Exactly one endpoint is the edge's own party; the other is the
+        # relative being tested against. A stated reading that contradicts an
+        # endpoint is only meaningful for the person the edge resolved onto,
+        # so the conflict is counted per conflicting endpoint (at most two,
+        # and one in every real export) and each side gets one reason.
+        conflicts = [
+            endpoint_id
+            for endpoint_id in (a, b)
+            if endpoint_id in by_id
+            and _birth_data_agrees(stated, _stated_birth(by_id[endpoint_id])) is False
+        ]
+        if not conflicts:
+            refusals[REFUSE_NO_CONFLICT] += 1
+            continue
+        for endpoint_id in conflicts:
+            name = _canonical_name(by_id[endpoint_id])
+            agreeing = [
+                other.get("id", "")
+                for other in by_name.get(name, [])
+                if other.get("id", "") != endpoint_id
+                and _birth_data_agrees(stated, _stated_birth(other)) is True
+            ]
+            if len(agreeing) == 1:
+                candidates.append(tuple(sorted((endpoint_id, agreeing[0]))))
+            elif agreeing:
+                refusals[REFUSE_AMBIGUOUS] += 1
+            else:
+                refusals[REFUSE_ZERO_AGREEING] += 1
+    return len(candidates), dict(refusals), candidates
+
+
+def _display_name_key(raw: str) -> tuple[str, str]:
+    """(casefolded given, casefolded surname) from a ``Given Surname`` cell.
+
+    The withheld-edge notes name people in display order (given first), which
+    is the CSV export's own name order. Only a two-part name is matchable; a
+    one-word name cannot identify a row (absence of evidence)."""
+    words = raw.strip().rstrip(".").split()
+    if len(words) < 2:
+        return ("", "")
+    return (" ".join(words[:-1]).casefold(), words[-1].casefold())
+
+
+def _is_second_family_note_for_self(
+    row: dict[str, str],
+    notes: str,
+    people_rows: list[dict[str, str]],
+    by_id: dict[str, dict[str, str]],
+    spouses: dict[str, set[str]],
+) -> bool:
+    """True when ``row``'s note states the M060/S04 second-family shape and
+    the export's own edges corroborate it.
+
+    The emission condition lives in ``crawl.py``; this re-checks the two
+    facts the census can verify from the export alone, and fails closed (the
+    note falls back to the ordinary ``mother_conflict``/``withheld_by_guard``
+    classes) when either is missing:
+
+    1. the father named in the note is a same-named identity -- a different
+       person row carries that canonical name; and
+    2. the mother named in the note is stated under a surname no recorded
+       wife of that father carries.
+
+    It also requires the note's leading cell to name this row itself: the
+    same note is attached to both endpoints, and the parent's copy does not
+    state a parent cell about the parent.
+    """
+    match = _SECOND_FAMILY_NOTE_RE.search(notes)
+    if match is None or _SECOND_FAMILY_FUSION_MARKER not in notes.casefold():
+        return False
+    target = _WITHHELD_NOTE_TARGET_RE.search(notes)
+    if target is None or _display_name_key(target.group("name")) != _canonical_name(row):
+        return False
+    father_key = _display_name_key(match.group("father"))
+    mother_key = _display_name_key(match.group("mother"))
+    if not all(father_key) or not all(mother_key):
+        return False
+    person_id = row.get("id", "")
+    father_ids = [
+        other.get("id", "")
+        for other in people_rows
+        if other.get("id", "") and other.get("id", "") != person_id
+        and _canonical_name(other) == father_key
+    ]
+    if not father_ids:
+        return False
+    wife_surnames = {
+        _canonical_name(by_id[spouse_id])[1]
+        for father_id in father_ids
+        for spouse_id in spouses.get(father_id, set())
+        if spouse_id in by_id
+    }
+    if not wife_surnames:
+        return False
+    return mother_key[1] not in wife_surnames
+
+
+def _isolated_parent_cell_children(
+    people_rows: list[dict[str, str]],
+    parents: dict[str, set[str]],
+    *,
+    review_warnings: dict[str, list[str]] | None = None,
+    spouses: dict[str, set[str]] | None = None,
+) -> tuple[int, dict[str, int], list[str]]:
+    """People with a stated parent cell and no parent-child edge.
+
+    Two sources state a parent cell without minting an edge: an INV-03 note
+    on the person (``Not linked as parent-child to ...``) and, for a child
+    whose parent cell was withheld before the note existed, nothing in the
+    export at all -- which is why the review index's warnings are read when
+    one is present. A person with a recorded parent is never isolated.
+
+    Refusals separate the ways a stated cell stays edgeless: no same-named
+    identity exists to hold it, the cell is a mother cell the couple-first
+    rule rejected (``mother_conflict``), that cell names a distinct family of
+    a same-named father (``mother_conflict_second_family``, the M060/S04
+    shape), and any other guard. A child with no stated cell at all is not
+    part of this population and is not counted.
+    """
+    refusals: Counter[str] = Counter()
+    candidates: list[str] = []
+    warnings = review_warnings or {}
+    partners = spouses or {}
+    by_id = {row.get("id", ""): row for row in people_rows if row.get("id", "")}
+    for row in people_rows:
+        person_id = row.get("id", "")
+        if not person_id or parents.get(person_id):
+            continue
+        notes = row.get("notes", "") or ""
+        stated = [warning for warning in warnings.get(person_id, []) if warning.strip()]
+        stated_text = " | ".join(stated)
+        if not stated and not _WITHHELD_NOTE_RE.search(notes):
+            continue
+        note_lowered = f"{stated_text} | {notes}".casefold()
+        if _WITHHELD_NOTE_RE.search(notes):
+            # The refused edge IS the stated cell: the INV-03 note names the
+            # guard that withheld it, and a mother cell names its own rule.
+            refusals[REFUSE_WITHHELD_BY_GUARD] += 1
+            if _is_second_family_note_for_self(
+                row, notes, people_rows, by_id, partners,
+            ):
+                refusals[REFUSE_MOTHER_CONFLICT_SECOND_FAMILY] += 1
+            elif any(marker in note_lowered for marker in _MOTHER_CELL_MARKERS):
+                refusals[REFUSE_MOTHER_CONFLICT] += 1
+            candidates.append(person_id)
+            continue
+        # A review warning states a parent cell the run rejected without
+        # keeping an edge. When no same-named identity exists to hold the
+        # withheld edge, the cell has nowhere to land at all.
+        same_named_identity = any(
+            other.get("id", "") != person_id and _canonical_name(other) == _canonical_name(row)
+            for other in people_rows
+        )
+        if same_named_identity:
+            refusals[REFUSE_WITHHELD_BY_GUARD] += 1
+        else:
+            refusals[REFUSE_MISSING_PARENT_IDENTITY] += 1
+        candidates.append(person_id)
+    return len(candidates), dict(refusals), candidates
+
+
+_VARIANT_TABLE = None
+
+
+def _variant_table() -> "VariantTable":
+    """The shipped name-variant table, loaded once per process.
+
+    ``load_variant_table`` reads and parses ``name_variants.json`` on every
+    call; the death-before-family counter asks it for every person row, so
+    the table is memoized here. The census stays deterministic: the file is
+    tracked and read-only.
+    """
+    global _VARIANT_TABLE
+    if _VARIANT_TABLE is None:
+        _VARIANT_TABLE = load_variant_table()
+    return _VARIANT_TABLE
+
+
+def _fold_umlaut_surname(surname: str) -> str:
+    """The census's only widening of the engine's identity key: the corpus
+    writes a German umlaut both ways -- with an ``e`` after the ``u`` or
+    without it -- so the two spellings of one family name are one family.
+
+    Deliberately census-local. INV-02 forbids a similarity heuristic in the
+    engine's identity decisions, and the engine's variant table is the
+    explicit link an identity merge must go through; a measuring instrument
+    may read wider, because its job is to see the shape and let the
+    positive-identification gates below decide whether a count is honest.
+    Only the ``ue`` fold is applied; it is blunt (a surname whose ``ue`` is
+    two ordinary vowels would fold too), which is why no count rests on a
+    folded surname alone: a target must also be corroborated by a recorded
+    spouse, a recorded child, or identical stated birth data.
+    """
+    return surname.replace("ue", "u")
+
+
+def _census_identity_key(row: dict[str, str]) -> tuple[str, str] | None:
+    """(canonical given, umlaut-folded canonical surname) for one person row.
+
+    ``person_identity_key`` is the vocabulary every identity decision in the
+    engine uses (normalise + resolve through the variant table, never edit
+    distance). None when the row cannot carry an identity: a blank or
+    placeholder given name or surname is not a name (the parser's own rule).
+    """
+    key = person_identity_key(
+        row.get("given_name", ""), row.get("surname", ""), _variant_table(),
+    )
+    if not key.is_matchable:
+        return None
+    return key.given, _fold_umlaut_surname(key.surname)
+
+
+def _spouse_records(
+    marriage_records: list[dict[str, str]],
+) -> tuple[dict[str, list[tuple[str, int | None]]], set[tuple[str, str]]]:
+    """(person id -> [(partner id, marriage year)], set of married pairs).
+
+    A marriage record names both parties, so each side sees the other as its
+    recorded spouse. The year is read with the same 3-4-digit run the rest of
+    the census uses; an unparseable or absent year stays None (a marriage
+    that is recorded but undated)."""
+    by_person: dict[str, list[tuple[str, int | None]]] = defaultdict(list)
+    pairs: set[tuple[str, str]] = set()
+    for record in marriage_records:
+        a = (record.get("person_a") or "").strip()
+        b = (record.get("person_b") or "").strip()
+        if not a or not b or a == b:
+            continue
+        match = _YEAR_RE.search(record.get("marriage_year") or "")
+        year = int(match.group(1)) if match else None
+        by_person[a].append((b, year))
+        by_person[b].append((a, year))
+        pairs.add(tuple(sorted((a, b))))
+    return by_person, pairs
+
+
+def _death_before_family_reattachment(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+    marriage_records: list[dict[str, str]] | None = None,
+) -> tuple[int, dict[str, int], list[tuple[str, str]]]:
+    """People whose recorded family still lives more than a year past their
+    stated death, with the one adult identity the family would move to.
+
+    Returns (would-reattach count, refusal counts, candidate (person, adult)
+    pairs). Every inspection that declines to count says why, so a zero is
+    explained rather than silent. See the module docstring's counter 11 for
+    the shape and the refusal vocabulary."""
+    refusals: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    marriages, married_pairs = _spouse_records(marriage_records or [])
+
+    birth_year: dict[str, int | None] = {}
+    birth_place: dict[str, str] = {}
+    death_year: dict[str, int | None] = {}
+    keys: dict[str, tuple[str, str] | None] = {}
+    by_name: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for row in people_rows:
+        person_id = row.get("id", "")
+        if not person_id:
+            continue
+        year, place = _stated_birth(row)
+        birth_year[person_id] = year
+        birth_place[person_id] = place
+        death_match = _YEAR_RE.search(row.get("death_year", "") or "")
+        death_year[person_id] = int(death_match.group(1)) if death_match else None
+        key = _census_identity_key(row)
+        keys[person_id] = key
+        if key is not None:
+            by_name[key].append(person_id)
+
+    children: dict[str, list[str]] = defaultdict(list)
+    parent_edges: set[tuple[str, str]] = set()
+    for row in relationship_rows:
+        if row.get("relation_type") != "parent-child":
+            continue
+        parent_id = row.get("person_a_id", "")
+        child_id = row.get("person_b_id", "")
+        if not parent_id or not child_id or parent_id == child_id:
+            continue
+        children[parent_id].append(child_id)
+        parent_edges.add((parent_id, child_id))
+    direct_pairs = _direct_pairs(relationship_rows)
+
+    for person_id in sorted(row.get("id", "") for row in people_rows):
+        if not person_id:
+            continue
+        death = death_year.get(person_id)
+        if death is None:
+            continue
+        recorded_marriages = marriages.get(person_id, [])
+        recorded_children = children.get(person_id, [])
+        if not recorded_marriages and not recorded_children:
+            refusals[REFUSE_NO_FAMILY_EDGES] += 1
+            continue
+
+        dated_marriages = [(partner, year) for partner, year in recorded_marriages if year]
+        dated_children = [
+            (child_id, birth_year.get(child_id))
+            for child_id in recorded_children
+            if birth_year.get(child_id) is not None
+        ]
+        late_events = [
+            (partner, year) for partner, year in dated_marriages if year > death + 1
+        ] + [
+            (child_id, year) for child_id, year in dated_children if year > death + 1
+        ]
+        if not late_events:
+            # A family recorded entirely before the death is consistent. A
+            # family recorded with NO date anywhere cannot be judged at all.
+            if not dated_marriages and not dated_children:
+                refusals[REFUSE_MISSING_EVENT_DATE] += 1
+            continue
+
+        latest_event = max(year for _, year in late_events)
+        earliest_event = min(year for _, year in late_events)
+        key = keys.get(person_id)
+        same_named = [other for other in by_name.get(key or ("", ""), []) if other != person_id]
+
+        def is_admissible_adult(other_id: str) -> bool:
+            """No conflicting death, and plausibly adult at the family event."""
+            other_death = death_year.get(other_id)
+            if other_death is not None and other_death < latest_event:
+                return False
+            other_birth = birth_year.get(other_id)
+            if other_birth is not None and other_birth > earliest_event - _MIN_PARENT_CHILD_GAP_YEARS:
+                return False
+            return True
+
+        admissible = [other for other in same_named if is_admissible_adult(other)]
+        if not admissible:
+            refusals[REFUSE_NO_ADULT_IDENTITY] += 1
+            continue
+        # An adult already joined to the person by an edge is not a
+        # reattachment target: the two are one family in the export already.
+        unlinked = [
+            other for other in admissible
+            if tuple(sorted((person_id, other))) not in direct_pairs
+        ]
+        if not unlinked:
+            refusals[REFUSE_DIRECT_EDGE] += 1
+            continue
+
+        # Tier 1: the source's own rows corroborate the adult -- recorded as
+        # the spouse of the same marriage partner, or as a recorded parent of
+        # one of the children.
+        corroborated = [
+            other for other in unlinked
+            if any(
+                tuple(sorted((other, partner))) in married_pairs
+                for partner, _ in dated_marriages
+            )
+            or any((other, child_id) in parent_edges for child_id in recorded_children)
+        ]
+        if len(corroborated) == 1:
+            candidates.append((person_id, corroborated[0]))
+            continue
+        if len(corroborated) > 1:
+            refusals[REFUSE_AMBIGUOUS_SPOUSE] += 1
+            continue
+
+        # Tier 2: identical stated birth data (year or place on both sides)
+        # ties the adult to the same source row, when no family row does.
+        birth_identified = [
+            other for other in unlinked
+            if _birth_data_agrees(
+                (birth_year.get(other), birth_place.get(other, "")),
+                (birth_year.get(person_id), birth_place.get(person_id, "")),
+            )
+            is True
+        ]
+        if len(birth_identified) == 1:
+            candidates.append((person_id, birth_identified[0]))
+            continue
+        if len(birth_identified) > 1:
+            refusals[REFUSE_MULTIPLE_CANDIDATES] += 1
+            continue
+        refusals[REFUSE_NO_ADULT_IDENTITY] += 1
+
+    return len(candidates), dict(refusals), candidates
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
     malformed_people_rows: int = 0,
     malformed_relationship_rows: int = 0,
     log_text: str | None = None,
+    fact_evidence: dict[tuple[str, str], str] | None = None,
+    review_warnings: dict[str, list[str]] | None = None,
+    marriage_records: list[dict[str, str]] | None = None,
 ) -> Census:
     parents = _parents_by_child(relationship_rows)
     sibling_pairs = _sibling_pairs(relationship_rows)
@@ -355,6 +1282,23 @@ def census(
             1 for line in log_text.splitlines() if _THIRD_PARENT_RE.search(line)
         )
     impossible_gap = _impossible_parent_child_gaps(people_rows, relationship_rows)
+    direct_pairs = _direct_pairs(relationship_rows)
+    split_count, split_refusals, split_pairs = _same_name_split_fragments(
+        people_rows, parents, direct_pairs
+    )
+    borrowed_count, borrowed_fields, borrowed_refusals, borrowed_entries = _borrowed_facts(
+        people_rows, relationship_rows, fact_evidence
+    )
+    conflict_count, conflict_refusals, conflict_pairs = _spouse_endpoint_conflicts(
+        people_rows, relationship_rows
+    )
+    isolated_count, isolated_refusals, isolated_ids = _isolated_parent_cell_children(
+        people_rows, parents, review_warnings=review_warnings,
+        spouses=_spouse_partners(relationship_rows),
+    )
+    reattach_count, reattach_refusals, reattach_pairs = _death_before_family_reattachment(
+        people_rows, relationship_rows, marriage_records,
+    )
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -378,6 +1322,27 @@ def census(
         placeholder_surnames=placeholder_surnames,
         given_names_with_digits=digits_in_given,
         impossible_parent_child_gap=impossible_gap,
+        same_name_split_fragments=split_count,
+        same_name_split_refusals=split_refusals,
+        borrowed_facts=borrowed_count,
+        borrowed_facts_by_field=borrowed_fields,
+        borrowed_facts_refusals=borrowed_refusals,
+        spouse_endpoint_conflict=conflict_count,
+        spouse_endpoint_refusals=conflict_refusals,
+        isolated_parent_cell_children=isolated_count,
+        isolated_parent_cell_refusals=isolated_refusals,
+        death_before_family_reattachment=reattach_count,
+        death_before_family_refusals=reattach_refusals,
+        split_fragment_pairs=tuple(sorted(split_pairs)),
+        borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
+        spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
+        isolated_parent_cells=tuple(sorted(set(isolated_ids))),
+        death_before_family_pairs=tuple(sorted(set(reattach_pairs))),
+        people_stable_ids={
+            row.get("id", ""): row.get("stable_id", "").strip()
+            for row in people_rows
+            if row.get("id")
+        },
     )
 
 
@@ -413,11 +1378,67 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         f"placeholder_surnames: {result.placeholder_surnames}",
         f"given_names_with_digits: {result.given_names_with_digits}",
         f"impossible_parent_child_gap: {result.impossible_parent_child_gap}",
+        f"same_name_split_fragments: {result.same_name_split_fragments}",
+        _refusal_line("same_name_split", result.same_name_split_refusals),
+        f"borrowed_facts: {result.borrowed_facts}",
+        "borrowed_facts_by_field: "
+        + " ".join(
+            f"{name}={result.borrowed_facts_by_field[name]}"
+            for name in sorted(result.borrowed_facts_by_field)
+        ),
+        _refusal_line("borrowed_facts", result.borrowed_facts_refusals),
+        f"spouse_endpoint_conflict: {result.spouse_endpoint_conflict}",
+        _refusal_line("spouse_endpoint", result.spouse_endpoint_refusals),
+        f"isolated_parent_cell_children: {result.isolated_parent_cell_children}",
+        _refusal_line("isolated_parent_cell", result.isolated_parent_cell_refusals),
+        "death_before_family_reattachment: "
+        f"{result.death_before_family_reattachment}",
+        _refusal_line(
+            "death_before_family_reattachment", result.death_before_family_refusals,
+        ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
     if with_baseline:
         lines.append(f"baseline ({_BASELINE_LABEL}):")
         lines.extend(f"  {line}" for line in _BASELINE_LINES)
+    return "\n".join(lines) + "\n"
+
+
+def format_contamination_candidates(result: Census) -> str:
+    """The opt-in listing: ids only, never a name or a piece of document text.
+
+    ``P<n>`` is the in-run handle and the trailing 12 characters are the
+    path-independent stable id, so a later re-crawl can still be matched up.
+    """
+    stable = result.people_stable_ids
+
+    def ref(person_id: str) -> str:
+        return f"{person_id}~{stable.get(person_id, '')[:12] or '?'}"
+
+    lines = ["contamination candidates -- ids only"]
+    lines.append(f"same_name_split_fragments: {len(result.split_fragment_pairs)}")
+    lines.extend(
+        f"  pair {ref(left)} {ref(right)}" for left, right in result.split_fragment_pairs
+    )
+    lines.append(f"borrowed_facts: {len(result.borrowed_fact_entries)}")
+    lines.extend(
+        f"  fact {ref(person_id)} field={field_name}"
+        for person_id, field_name in result.borrowed_fact_entries
+    )
+    lines.append(f"spouse_endpoint_conflict: {len(result.spouse_conflict_pairs)}")
+    lines.extend(
+        f"  move {ref(left)} {ref(right)}" for left, right in result.spouse_conflict_pairs
+    )
+    lines.append(f"isolated_parent_cell_children: {len(result.isolated_parent_cells)}")
+    lines.extend(f"  isolated {ref(person_id)}" for person_id in result.isolated_parent_cells)
+    lines.append(
+        "death_before_family_reattachment: "
+        f"{len(result.death_before_family_pairs)}"
+    )
+    lines.extend(
+        f"  reattach {ref(person_id)} -> {ref(adult_id)}"
+        for person_id, adult_id in result.death_before_family_pairs
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -432,15 +1453,61 @@ def _single_match(directory: Path, pattern: str) -> Path | None:
 
 
 def _discover_export_inputs(directory: Path) -> tuple[Path, Path, Path | None]:
-    """Find the one export in ``directory``: (people, relationships, log)."""
+    """Find the one export in ``directory``: (people, relationships, log).
+
+    A directory can hold the ``*_people.csv`` / ``*_relationships.csv`` pair
+    the crawl writes, or only the per-subject side files (``*_kinship.csv``,
+    ``*_kinship.dot``) when the full export was cleaned up in a fresh
+    worktree -- the worktree case recorded in this module's docstring. A
+    directory holding side files but no export is a loud usage error naming
+    the shape the census needs, not a silent empty census: an empty census
+    would read as a clean corpus (INV-05's failure shape is a number nobody
+    can trace).
+    """
     people = _single_match(directory, "*_people.csv")
     relationships = _single_match(directory, "*_relationships.csv")
     if people is None or relationships is None:
+        side_files = list(directory.glob("*_kinship.*"))
+        if side_files:
+            raise ValueError(
+                f"no export in {directory}: it holds {len(side_files)} side file(s) "
+                "(*_kinship.csv/*_kinship.dot) but no single "
+                "<base>_people.csv / <base>_relationships.csv pair -- run the "
+                "census against the full operator export instead"
+            )
         raise ValueError(
             f"expected exactly one *_people.csv and one *_relationships.csv in {directory}"
         )
     logs = sorted(directory.glob("search_log_*.txt"))
     return people, relationships, logs[-1] if logs else None
+
+
+def _sibling_worktree_exports(directory: Path) -> list[Path]:
+    """Export directories of the other checkouts of this repository.
+
+    ``git.isolation: worktree`` gives every milestone a checkout under
+    ``.gsd-worktrees/<MID>/`` whose ``odessa_results/`` holds only the side
+    files the tests and docs tooling wrote -- the crawl's export lives in a
+    sibling checkout. Resolution order is deterministic (sorted), so the
+    discovered input set never depends on directory-iteration order.
+    """
+    resolved = directory.resolve()
+    candidates: list[Path] = [resolved.parent.parent.parent / "odessa_results"]
+    worktree_root = resolved.parent.parent.parent / ".gsd-worktrees"
+    candidates.extend(sorted(worktree_root.glob("*/odessa_results")))
+    found: list[Path] = []
+    for candidate in candidates:
+        try:
+            if candidate.resolve() == resolved or not candidate.is_dir():
+                continue
+        except OSError:
+            continue
+        if (
+            _single_match(candidate, "*_people.csv") is not None
+            and _single_match(candidate, "*_relationships.csv") is not None
+        ):
+            found.append(candidate)
+    return found
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -452,16 +1519,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--export-dir",
+        "--directory",
+        dest="export_dir",
         type=Path,
-        help="export directory; discovers <base>_people.csv, <base>_relationships.csv and the newest log",
+        help=(
+            "export directory; discovers <base>_people.csv, "
+            "<base>_relationships.csv and the newest log "
+            "(--directory is an accepted alias)"
+        ),
     )
     parser.add_argument("--people", type=Path, help="<base>_people.csv")
     parser.add_argument("--relationships", type=Path, help="<base>_relationships.csv")
     parser.add_argument("--log", type=Path, help="crawl run log (search_log_*.txt)")
     parser.add_argument(
+        "--review-index",
+        type=Path,
+        help=(
+            "<base>_review.json; supplies per-field evidence text for the "
+            "borrowed-facts counter (otherwise the export's own snippets are read)"
+        ),
+    )
+    parser.add_argument(
         "--with-baseline",
         action="store_true",
         help="also print the recorded Nov 2026 baseline numbers for comparison",
+    )
+    parser.add_argument(
+        "--list-contamination-candidates",
+        action="store_true",
+        help=(
+            "also print the contamination candidates as ids only "
+            "(P<n> plus a stable-id prefix); nothing is written to disk"
+        ),
     )
     return parser
 
@@ -488,7 +1577,23 @@ def main(argv: list[str] | None = None) -> int:
                 args.export_dir
             )
         except ValueError as exc:
-            parser.error(str(exc))
+            # An isolated worktree whose odessa_results/ holds only side files
+            # falls back to the full export the operator actually produced, so
+            # `--export-dir odessa_results` measures a corpus instead of
+            # failing on the checkout layout. More than one candidate is
+            # ambiguous and stays a loud usage error (never a guess).
+            alternate = _sibling_worktree_exports(args.export_dir)
+            if len(alternate) != 1:
+                parser.error(str(exc))
+            discovered_people, discovered_relationships, discovered_log = (
+                _discover_export_inputs(alternate[0])
+            )
+            if os.environ.get("ODESSA_CENSUS_EXPORT_NOTE", "") != "suppress":
+                sys.stderr.write(
+                    f"note: {args.export_dir} holds no export; resolved it from "
+                    "the sibling checkout (set ODESSA_CENSUS_EXPORT_NOTE=suppress "
+                    "to silence)\n"
+                )
         people_path = people_path or discovered_people
         relationships_path = relationships_path or discovered_relationships
         log_path = log_path or discovered_log
@@ -512,14 +1617,34 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             parser.error(f"cannot read log file {log_path}: {exc}")
 
+    # The review index sits beside the export and is the only source carrying
+    # per-field evidence text; when it is absent or unreadable the census
+    # falls back to the relationships CSV's own snippets and the notes column.
+    index_path = args.review_index
+    if index_path is not None:
+        if not index_path.is_file():
+            parser.error(f"review index not found: {index_path}")
+        fact_evidence, review_warnings, marriage_records = _load_review_index(
+            index_path.parent, index_path.name.removesuffix("_review.json")
+        )
+    else:
+        fact_evidence, review_warnings, marriage_records = _load_review_index(
+            people_path.parent, ""
+        )
+
     result = census(
         people_rows,
         relationship_rows,
         malformed_people_rows=malformed_people,
         malformed_relationship_rows=malformed_relationships,
         log_text=log_text,
+        fact_evidence=fact_evidence,
+        review_warnings=review_warnings,
+        marriage_records=marriage_records,
     )
     sys.stdout.write(format_report(result, with_baseline=args.with_baseline))
+    if args.list_contamination_candidates:
+        sys.stdout.write(format_contamination_candidates(result))
     return 0
 
 

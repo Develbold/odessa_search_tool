@@ -1429,8 +1429,15 @@ def test_identity_split_rejection_lifted_when_split_dissolves(judged, monkeypatc
 
     # Suppress all identity splits: the replayed graph now carries only
     # one Wilhelm Gruneberg, so the split dissolves -> rejection_lifted.
+    # Since M060/S05 the engine has two split routes -- resolve_identity_suffix
+    # (the historical one) and the record's own stated family
+    # (resolve_stated_family_identity_suffix) -- and "all splits" means both.
     monkeypatch.setattr(
         _graph.PersonGraph, "resolve_identity_suffix", lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        _graph.PersonGraph, "resolve_stated_family_identity_suffix",
+        lambda *args, **kwargs: None,
     )
     demo = rh.run_harness(judged.index_path)
     identity_case = _case_by_fact_id(demo, warnings["identity"])
@@ -1455,8 +1462,13 @@ def test_identity_split_truncation_gate_blocks_rejection_lifted(judged, monkeypa
     _file_warning(store, warnings["sheet_rej"], "incorrect", "")
 
     # Suppress splits AND inject a truncated document to trigger the gate.
+    # Both split routes, exactly like the sibling test above.
     monkeypatch.setattr(
         _graph.PersonGraph, "resolve_identity_suffix", lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        _graph.PersonGraph, "resolve_stated_family_identity_suffix",
+        lambda *args, **kwargs: None,
     )
     # Mark one document truncated in the export's index so corpus_readability is non-empty.
     docs = judged.index["documents"]
@@ -1540,6 +1552,16 @@ def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
     monkeypatch.setattr(
         _graph.PersonGraph, "subject_visit_conflict", lambda *a, **kw: None,
     )
+    # M060/S03 (T02): the pre-M060 engine also had no subject-row anchor rule
+    # (a subject row stating its own conflicting 1870 data now moves this
+    # document's relatives to the split-off identity by itself). The demo's
+    # baseline IS the old engine, so it disables that rule too -- the same way
+    # it already disables the D050a gate -- and restores both for the fixed
+    # replay below.
+    original_anchor = crawl._subject_row_relative_anchor
+    monkeypatch.setattr(
+        crawl, "_subject_row_relative_anchor", lambda *a, **kw: None,
+    )
     # M035/S02: split_fused_spouses now also fires on this scenario (with the
     # D050a gate disabled, Karl-1895 gains Emma, and Anna/Emma's birth years
     # conflict). Disable it so this test isolates the D050a gate -- exactly as
@@ -1581,14 +1603,17 @@ def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
     assert baseline.counts["fixed"] == 0
     assert baseline.counts["regressions"] == 0  # zero-regression direction pinned
 
-    # Apply fix: restore D050a gate. The edge is routed to the split-off
-    # identity (Karl-1870) which shares the same PersonKey as Karl-1895
+    # Apply fix: restore D050a gate (and the subject-row anchor rule that was
+    # added later and is disabled only to reproduce the old baseline). The edge
+    # is routed to the split-off identity (Karl-1870) which shares the same
+    # PersonKey as Karl-1895
     # (PersonKey is name-only per INV-02). The harness therefore still sees
     # the wrong-edge pattern as still_derived -- both identities contribute
     # to the same name-key's symmetric_candidates set. The gate's effect is
     # evidenced by the visit_conflict note being present on Karl-1895 and by
     # the zero-regression property on the correct Anna edge.
     monkeypatch.setattr(_graph.PersonGraph, "subject_visit_conflict", original_svc)
+    monkeypatch.setattr(crawl, "_subject_row_relative_anchor", original_anchor)
     demo = rh.run_harness(index_path)
     assert _case_by_fact_id(demo, wrong_edge).status == rh.STATUS_STILL_DERIVED
     assert demo.counts["still_wrong"] == 1

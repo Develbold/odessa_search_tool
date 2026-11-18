@@ -39,6 +39,12 @@ def snapshot_extraction(
     it: only register parent-cell couples carry them, so every pre-S04
     candidate's bytes are unchanged.
 
+    ``PersonFact.row_name_is_fact_subject`` (M060/S02) is crawl ROUTING
+    metadata -- whether the row's own name cell or a parent cell named the
+    fact's person -- so it is always dropped from the snapshot for the same
+    reason: the byte-stable extraction contract does not carry routing
+    bookkeeping.
+
     ``ParentChildFact.parent_sex``/``parent_cell_origin`` (M050/S04 T04)
     are crawl ROUTING metadata -- which labelled column/row named the
     parent and which document class it came from. They are never an
@@ -51,6 +57,12 @@ def snapshot_extraction(
     for fact in payload.get("person_facts", []):
         if fact.get("death_context") is None:
             fact.pop("death_context", None)
+        # M060/S02: ``row_name_is_fact_subject`` is crawl ROUTING metadata
+        # (which cell of the row named this fact's person), not an
+        # extraction fact: it never reaches an export and must not churn
+        # the byte-stable extraction contract, exactly like
+        # ``ParentChildFact.parent_sex``/``parent_cell_origin`` below.
+        fact.pop("row_name_is_fact_subject", None)
     for fact in payload.get("parent_child_facts", []):
         fact.pop("parent_sex", None)
         fact.pop("parent_cell_origin", None)

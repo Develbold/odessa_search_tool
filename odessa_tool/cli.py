@@ -66,6 +66,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "0 restores the pre-M042/S06 behaviour exactly",
     )
     parser.add_argument(
+        "--no-exact-suffix-identity-route", action="store_false",
+        dest="exact_suffix_identity_route", default=True,
+        help="Do not route an own-birth-data fact to an existing exact-suffix same-name "
+             "identity (default: route). The rule only rejoins an identity key an earlier "
+             "split already minted and never changes the matching tolerance; turning it off "
+             "restores the pre-M060 default routing exactly",
+    )
+    parser.add_argument(
+        "--no-death-before-family-reattach", action="store_false",
+        dest="reattach_death_before_family", default=True,
+        help="Do not move a family off a death-correct same-name identity onto "
+             "the source-named adult identity (default: move). The pass only "
+             "moves a family when the stated death puts the person under the "
+             "minimum marriage age AND every dated family event follows that "
+             "death; turning it off restores the pre-M060/S06 shape exactly -- "
+             "impossible edges are withheld, never moved, and the adult "
+             "fragment stays split",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -314,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
         max_tree_search_depth=args.max_tree_search_depth,
         max_generations=args.max_generations,
         search_discovered_parents=args.search_discovered_parents,
+        exact_suffix_identity_route=args.exact_suffix_identity_route,
+        reattach_death_before_family=args.reattach_death_before_family,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,

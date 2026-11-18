@@ -136,6 +136,40 @@ class CrawlConfig:
     fetch_full_documents: bool = True
     min_confidence_for_structural_fam: float = 0.5
 
+    # M060/S03/S04: route a fact that states its OWN birth data to an
+    # already-existing same-name identity indexed under exactly that
+    # canonical suffix (the EXACT-MATCH rule -- same canonical year or
+    # normalized place, never edit distance and never the within-threshold
+    # tolerance, INV-02). The lookup is one identity-index key lookup, so it
+    # can only rejoin a key an earlier split already minted: it never creates
+    # an identity, never mints a new suffix, and never widens the tolerance
+    # (a near-miss year like 1883 against an 1888 identity keeps the historic
+    # default routing). That narrowness is also why a rollback switch exists:
+    # an identity-routing policy that cannot be switched off is an
+    # irreversible change, so ``False`` restores the pre-M060 default path
+    # exactly -- every non-conflicting fact lands on the default identity --
+    # the field rollback this repo pairs with ``--strategy bfs`` and
+    # ``--no-fetch-documents``. See README.md's identity-matching section.
+    exact_suffix_identity_route: bool = True
+
+    # M060/S06/T04: the death-before-family reattachment rule's field
+    # rollback. The predicate: a person states a birth and a death that put
+    # them under the minimum marriage age at death, AND every dated family
+    # event (each recorded marriage year, each child's stated birth year)
+    # falls more than one year after the death -- so the recorded family
+    # cannot be that person's at all. The post-crawl family-consistency pass
+    # then moves that family onto the same-named adult the SOURCE names for
+    # it (the recorded spouse of the same marriage partner, or a recorded
+    # parent of one of the children), and withholds the family when two or
+    # more identities could own it. This is high impact -- marriages and
+    # children change hands between same-named people -- so it needs a field
+    # rollback like ``--strategy bfs`` and
+    # ``--no-exact-suffix-identity-route``: ``False`` skips the reattachment
+    # sub-pass entirely, restoring the pre-M060/S06 shape exactly (the
+    # impossible child edges are still withheld with a note, they are just
+    # never moved, and the adult fragment stays split). See README.md.
+    reattach_death_before_family: bool = True
+
     # Output
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
     export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml", "csv"])

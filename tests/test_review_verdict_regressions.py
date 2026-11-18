@@ -928,6 +928,55 @@ def test_e1_control_data_less_spouse_row_still_attaches():
     assert default_karl in _partners(graph, anna, "spouse")
 
 
+def test_e1_subject_rows_own_birth_data_anchors_the_relatives():
+    """M060/S03: the E1 defect's remaining half -- the *visited* subject's
+    relatives.
+
+    The queue resolves the subject back to the default identity under the
+    name, and 1882 vs 1888 is inside CONFLICTING_YEAR_GAP_THRESHOLD, so
+    ``subject_visit_conflict`` reports nothing. But the visited default has
+    no recorded birth data conflict to report against, so this is not the
+    conflict-routing case: the subject row's OWN stated 1888 data names an
+    already-existing same-named identity, and the spouse candidate the
+    sheet names alongside it belongs to that identity, not to the default
+    the crawl happened to visit."""
+    graph = PersonGraph()
+    split_off = graph.get_or_create_person(
+        "Johann", "Dornbrunn", _VARIANTS, 1, identity_suffix="1888",
+    )
+    graph.merge_person_attrs(split_off.id, birth_year="1888", birth_place="Arzis")
+
+    _replay(
+        graph, "Johann", "Dornbrunn",
+        "husband:  Dornbrunn   Johann      1 Jan 1888 Arzis\n"
+        "wife:     Tannenberg  Elisabetha  1 Jan 1890 Arzis\n",
+        birth_year="3 May 1882", url="https://example.invalid/e1_g.txt",
+    )
+
+    default_johann = _by_birth_year(graph, "Johann", "Dornbrunn", "3 May 1882")
+    # Non-vacuity: both same-named identities really are in the graph, and
+    # the node the subject row's data resolved to is the pre-existing 1888
+    # identity -- selected by id, because the sheet's own fuller date wins
+    # the recorded-value plurality ("1888" -> "1 Jan 1888").
+    johanns = _named(graph, "Johann", "Dornbrunn")
+    assert len(johanns) == 2
+    assert split_off.id in {p.id for p in johanns}
+    assert default_johann is not None and default_johann.id != split_off.id
+
+    elisabetha = _require(graph, "Elisabetha", "Tannenberg")
+    spouses = {p.id for p in _partners(graph, elisabetha, "spouse")}
+    assert split_off.id in spouses, (
+        "the spouse edge must follow the subject row's own birth data onto "
+        "the identity that states it"
+    )
+    assert default_johann.id not in spouses, (
+        "the visited default must not collect the 1888 identity's spouse"
+    )
+    assert len(_named(graph, "Johann", "Dornbrunn")) == 2, (
+        "re-anchoring must not mint a third same-named identity"
+    )
+
+
 # ===========================================================================
 # X0 -- expected behaviour (asserted PASS, so a future "fix" cannot move it)
 # ===========================================================================
