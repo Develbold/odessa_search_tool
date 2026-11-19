@@ -47,6 +47,12 @@ field; relationship parsers are fully measurable today.
    meaning) and **adds `statements`**. Existing readers keep working.
 3. **Queue order:** M063 -> M-PROV -> M064 -> M055 -> M062. M-PROV rewrites
    identity merge/split, which is M064's ground; M064 therefore comes after.
+4. **Statement grain:** one statement per `(field, value, document_url)`, with
+   the document's matched rows collected as an evidence tuple.  Re-reads and
+   within-document duplicate rows collapse; within-document conflicts do not.
+5. **CSV shape:** the people CSV is widened, not split -- per-field
+   `<field>_sources` columns appended at the end, a JSON array per cell, no
+   evidence text (the review export and GEDCOM carry it).
 
 ## Conversion surface (measured)
 
@@ -61,15 +67,20 @@ field; relationship parsers are fully measurable today.
 
 ### S01 -- Statement store and derived scalars
 
-- `models.py`: `FactStatement(field, value, document_url, evidence_text,
-  evidence_note, statement_id, stable_id)`; `Person.statements`;
+- `models.py`: `FactStatement(field, value, document_url, evidence:
+  tuple[FactSource, ...], statement_id, stable_id)` -- reusing the existing
+  `(document_url, evidence_text, note)` `FactSource` payload rather than
+  inventing a second evidence vocabulary; `Person.statements`;
   `Person.winner: dict[field, statement_id]`; derived, memoized read
   properties with invalidation on a single `_append_statement` funnel.
 - `graph.py`: append in `merge_person_attrs`; convert the 8 assignment sites;
   identity merge moves statements, identity split partitions them.
-- Dedup rule: one statement per `(field, value, document_url, evidence
-  text)`; a second document restating the same value is a **new statement**
-  (F2's 23 restatements are exactly this case).
+- Dedup rule: one statement per `(field, value, document_url)`; that
+  document's matching rows collapse into the `evidence` tuple (deduped on
+  `(evidence_text, note)`), so re-reading a document appends nothing.  A
+  second document restating the same value is a **new statement** (F2's 23
+  restatements are exactly this case); two values from one document stay two
+  statements, so a within-document conflict cannot be lost.
 - **Demo:** the same crawl produces byte-identical default exports, and a
   person's statement list shows every document that stated each field.
 - **Risk:** stale memoization is a class of bug the direct-attribute model
@@ -88,8 +99,13 @@ field; relationship parsers are fully measurable today.
 
 - `gedcom_export.py`: one fact with N `SOUR` citations (GEDCOM's native
   model), winner value unchanged.
-- `csv_export.py`: `<base>_statements.csv` sidecar; the people CSV keeps its
-  shape.
+- `csv_export.py`: the people CSV is **widened** -- per-field
+  `<field>_sources` columns appended at the end (no existing column moves),
+  each cell a JSON array `[{"url": ..., "value": ..., "winner": true}, ...]`
+  in statement order.  Evidence text is deliberately omitted (the review
+  export and GEDCOM carry it); the README output table and the known
+  limitations say so.  Name-based readers are unaffected; positional readers
+  are not supported.
 - `scripts/validate_gedcom.py`: passes; goldens updated once, deliberately.
 
 ### S04 -- Review explorer
@@ -135,7 +151,11 @@ field; relationship parsers are fully measurable today.
 - S01: full offline suite green; default exports byte-identical; new battery
   for the four mutation mechanisms and the dedup rule.
 - S02: v1/v2 harness round-trip; name-free pins.
-- S03: `validate_gedcom.py`; SOUR count per fact.
+- S03: `validate_gedcom.py`; SOUR count per fact; CSV pins for a field with
+  three statements (winner flagged, order stable), a place containing a comma
+  and a quote, and `measure_person_identity.py` still reading the widened
+  file; the widened CSV's winner entries must equal the review export's
+  `facts` (no drift between the two output surfaces).
 - S05: the F1/F2 figures re-derived in both modes on the same corpus.
 
 ## Non-goals
