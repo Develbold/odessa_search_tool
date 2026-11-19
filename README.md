@@ -104,6 +104,7 @@ Key options:
 | `--no-exact-suffix-identity-route` | Do not route an own-birth-data fact to an existing exact-suffix same-name identity (default: route). The rule only rejoins an identity key an earlier split already minted and never changes the matching tolerance; turning it off restores the pre-M060 default routing exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-death-before-family-reattach` | Do not move a family off a death-correct same-name identity onto the source-named adult identity (default: move). The pass only acts when the stated death puts the person under the minimum marriage age and every dated family event follows that death; turning it off restores the pre-M060/S06 shape exactly -- impossible child edges are withheld with a note, never moved, and the adult fragment stays split (the rollback switch) |
 | `--no-concurrent-union-father-split` | Do not split a father with two recorded unions whose childbearing windows overlap (default: split). The split needs exactly two unions of at least two dated children each and refuses a serial remarriage, so a man who simply remarried keeps both wives; turning it off leaves the single fused father with both unions exactly as the crawl resolved it (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-cross-document-row-merge` | Do not merge two differently-named nodes that are one family-sheet row transcribed by two documents (default: merge). The merge needs an identical fully-dated birth (year, month and day), an identical recorded parent set, at least two other shared children, compatible place/death/sex data, no direct edge and no single document asserting both people; turning it off leaves both transcriptions as separate nodes exactly as the crawl resolved them (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
@@ -1539,6 +1540,25 @@ note. Because it invents a father, it has a
 field rollback: `--no-concurrent-union-father-split` skips the split
 entirely and leaves the single fused father holding both unions exactly as
 the crawl resolved them.
+
+The same pass can merge two differently-named people that are one
+family-sheet row transcribed by two different documents -- the shape a
+source family's two sheets produce when they disagree on a middle name
+while stating the same birth date, parents and siblings. The merge needs
+the **same fully-dated birth** (year, month *and* day), the **same recorded
+parent set**, **at least two other shared children**, compatible
+place/death/sex data and no edge between the two people. It is refused
+whenever a **single document names both people** (the twin guard: the two
+identities' parent-child edge documents must be present, non-blank and
+disjoint, so two twins who differ only in given name are never folded and
+an unnamed document cannot prove the pair came from two sources), and a
+**year-only or partial birth date** is never enough evidence. The given
+names differ, so the name key can never fold them and this merge
+deliberately uses **no string similarity** -- matching is INV-02 name-only
+plus structure, never edit distance. Because it collapses two real nodes
+into one, it carries a field rollback: `--no-cross-document-row-merge`
+skips the merge and leaves both transcriptions as separate nodes exactly
+as the crawl resolved them.
 
 A mention that states **no birth data of its own** (a name-only husband
 row, a remark-level marriage's spouse side, a data-less register parent or

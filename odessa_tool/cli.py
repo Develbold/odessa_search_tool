@@ -94,6 +94,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "fused father with both unions exactly as the crawl resolved it",
     )
     parser.add_argument(
+        "--no-cross-document-row-merge", action="store_false",
+        dest="merge_cross_document_rows", default=True,
+        help="Do not merge two differently-named nodes that are one "
+             "family-sheet row transcribed by two documents (default: merge). "
+             "The merge needs an identical fully-dated birth, an identical "
+             "recorded parent set, at least two other shared children and no "
+             "document asserting both people; turning it off leaves both "
+             "transcriptions as separate nodes exactly as the crawl resolved "
+             "them",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -345,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         exact_suffix_identity_route=args.exact_suffix_identity_route,
         reattach_death_before_family=args.reattach_death_before_family,
         split_concurrent_union_fathers=args.split_concurrent_union_fathers,
+        merge_cross_document_rows=args.merge_cross_document_rows,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,

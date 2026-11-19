@@ -740,6 +740,30 @@ def test_inv_02_the_identity_path_imports_no_fuzzy_matching_library():
         )
 
 
+def test_inv_02_the_statement_names_the_structural_merge_that_exists():
+    """The statement is the contract a contributor reads, and it names the one
+    merge that is not name-keyed by its method -- so the prose and the code
+    must agree on that name. This does not inspect the predicate (S02's own
+    tests do): it pins only that the named entry point is real and that
+    extending the statement did not drop the no-similarity clause."""
+    from odessa_tool.graph import PersonGraph
+
+    method_name = "_merge_cross_document_same_rows"
+    assert hasattr(PersonGraph, method_name), (
+        f"INV-02's statement names {method_name}, which does not exist on PersonGraph. "
+        f"{invariants.INV_02.statement}"
+    )
+    assert method_name in invariants.INV_02.statement, (
+        "the statement must name the structural exception's entry point so a reader can find "
+        f"the place the invariant is implemented. {invariants.INV_02.statement}"
+    )
+    for clause in ("edit distance", "similarity", "phonetic"):
+        assert clause in invariants.INV_02.statement, (
+            f"the structural exception must not weaken the no-similarity clause: "
+            f"{clause!r} is gone. {invariants.INV_02.statement}"
+        )
+
+
 # -- INV-02 behavioural half: two same-named people with different ------
 # birth data stay two distinct Person nodes (shaped like
 # tests/test_crawl_identity_conflict.py, not its data).

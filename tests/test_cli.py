@@ -249,6 +249,63 @@ def test_no_concurrent_union_father_split_reaches_the_crawl_config(tmp_path, mon
 
 
 # ---------------------------------------------------------------------------
+# --no-cross-document-row-merge (M057/S03/T01): the cross-document family-row
+# merge folds two differently-named nodes into one when they are one sheet
+# row transcribed by two documents, so it carries a field rollback. On by
+# default; the flag must reach CrawlConfig and the crawl must hand it to the
+# consistency pass.
+# ---------------------------------------------------------------------------
+
+
+def test_cross_document_row_merge_is_on_by_default():
+    assert _parse().merge_cross_document_rows is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).merge_cross_document_rows is True
+
+
+def test_no_cross_document_row_merge_parses_off():
+    assert _parse("--no-cross-document-row-merge").merge_cross_document_rows is False
+
+
+def test_cross_document_row_merge_rollback_is_documented():
+    # Same drift guard style as the other rollback switches: the Key options
+    # row must carry the flag and name the shape it restores, and the prose
+    # must state what merges and what is refused.
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-cross-document-row-merge`")
+    )
+    assert "Do not merge two differently-named nodes" in row
+    assert "both transcriptions as separate nodes" in row
+    prose = readme.replace("\n", " ")
+    assert "one family-sheet row transcribed by two different documents" in prose
+    assert "no string similarity" in prose
+
+
+def test_no_cross_document_row_merge_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-cross-document-row-merge", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].merge_cross_document_rows is False
+
+
+# ---------------------------------------------------------------------------
 # --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
 # is the default, bfs and direct-first are selectable, the value reaches
 # CrawlConfig.search_strategy, and an invalid value is rejected before the

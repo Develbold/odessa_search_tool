@@ -86,7 +86,13 @@ where the guard for each one lives:
   `graph.py`). No edit distance, ever — merging two real people is worse
   than leaving duplicates for a human to merge in Gramps. Same-named
   people are split apart by birth data via
-  `PersonGraph.resolve_identity_suffix`, not by guessing.
+  `PersonGraph.resolve_identity_suffix`, not by guessing. The one merge
+  that is not name-keyed is the post-crawl cross-document family-row pass,
+  `PersonGraph._merge_cross_document_same_rows`: two identities whose
+  parent-child documents are disjoint merge only when they share a
+  recorded parent pair, an identical full birth date and at least two
+  co-children, and no document records both — and it never compares names
+  by similarity, distance or phonetic key.
 - **INV-03, a failed check rejects the edge, never the person**
   (`sanity.py`, `graph.py`). Chronological (`sanity.py`) and structural
   (`PersonGraph.check_structural_integrity`) checks both leave the person

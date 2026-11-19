@@ -2925,6 +2925,7 @@ class PersonGraph:
         self, variant_table: VariantTable, logger: logging.Logger | None = None,
         *, reattach_death_before_family: bool = True,
         split_concurrent_union_fathers: bool = True,
+        merge_cross_document_rows: bool = True,
     ) -> list[FamilyConsistencyChange]:
         """Final family-consistency pass, run after fact ingestion and
         before export.
@@ -2941,7 +2942,7 @@ class PersonGraph:
         ``person_identity_key``) -- no edit distance, no new similarity
         heuristic.
 
-        Eleven ordered sub-passes:
+        Twelve ordered sub-passes:
 
         1. reassign a child's duplicate/wrong-generation father to the
            father whose recorded spouse is the child's resolved mother;
@@ -2969,7 +2970,17 @@ class PersonGraph:
            conservative predicate decides again -- no tolerance is
            relaxed, no similarity measure is added -- and a duplicate that
            still carries its own family is still refused;
-        7. split one father's two concurrent recorded unions onto two
+        7. merge two differently-named identities that are two
+           transcriptions of ONE family-sheet row (M057/S02): identical
+           fully-dated birth (year, month AND day), identical recorded
+           parent set, at least two other shared children, compatible
+           place/death/sex data, no direct edge -- and no single document
+           asserting both (the twin guard: the two identities' parent-child
+           edge documents must be disjoint). The given names differ, so the
+           name key can never fold them; the evidence is purely structural.
+           CONDITIONAL (``merge_cross_document_rows``): skipped entirely when
+           the field rollback is off;
+        8. split one father's two concurrent recorded unions onto two
            same-named identities (M061/S02): when both unions hold at least
            two dated children and their childbearing windows overlap beyond
            a single shared year (or interleave), the older union stays with
@@ -2977,37 +2988,45 @@ class PersonGraph:
            and children move to a fresh distinct same-named father. Adjacent
            windows -- an ordinary remarriage -- refuse, and a child whose
            second parent cell is unrecorded is never a union;
-        8. move a family off a death-correct same-named identity onto the
+        9. move a family off a death-correct same-named identity onto the
            adult the source records for it (M060/S06), withholding the
            family when more than one same-named identity could own it and
            minting a distinct dateless adult when none exists;
-        9. link a same-named child's separate birth and death records when
+        10. link a same-named child's separate birth and death records when
            the death falls after the birth inside a plausible child
            lifespan;
-        10. withhold parent-child edges whose parent death now precedes the
+        11. withhold parent-child edges whose parent death now precedes the
            child's birth, or whose child's birth predates the parent's other
            recorded children by more than a plausible maximum (INV-03: edge
            rejected, both people kept);
-        11. emit one DEBUG ledger line per correction -- person ids, reason
+        12. emit one DEBUG ledger line per correction -- person ids, reason
            code and stated years only, never a name or document text.
 
         Returns the recorded changes in application order. Safe to call more
         than once: every sub-pass is keyed on a still-present inconsistency,
         so a second call finds nothing left to do.
 
-        ``reattach_death_before_family`` is sub-pass 8's field rollback
+        ``reattach_death_before_family`` is sub-pass 9's field rollback
         (``config.CrawlConfig`` / ``--no-death-before-family-reattach``):
         with it False the reattachment sub-pass is skipped entirely and the
         pre-M060/S06 shape is restored exactly -- the impossible child edges
-        are still withheld by sub-pass 10 with their note, they are simply
+        are still withheld by sub-pass 11 with their note, they are simply
         never moved, and the same-named adult fragment stays split.
 
-        ``split_concurrent_union_fathers`` is sub-pass 7's field rollback
+        ``split_concurrent_union_fathers`` is sub-pass 8's field rollback
         (``config.CrawlConfig`` / ``--no-concurrent-union-father-split``):
         with it False no father is split and no identity minted, so the fused
         father keeps both unions exactly as the crawl resolved them. Every
         other sub-pass still runs, and none of them moves or empties a union
         on its own -- a child's parent pair is only moved by this sub-pass.
+
+        ``merge_cross_document_rows`` is sub-pass 7's field rollback
+        (``config.CrawlConfig`` / ``--no-cross-document-row-merge``): with it
+        False the cross-document row merge is skipped entirely and both
+        transcriptions stay as separate nodes, exactly as the crawl resolved
+        them. Every other sub-pass still runs; a pair that already merged as
+        an ordinary same-name duplicate is unaffected (that is sub-pass 4's
+        predicate, not this one).
         """
         log = logger or logging.getLogger(__name__)
         changes: list[FamilyConsistencyChange] = []
@@ -3023,6 +3042,10 @@ class PersonGraph:
             # decided it was redundant; no other sub-pass removes family
             # structure, so the re-run is gated on that repair having acted.
             self._merge_duplicate_identities(variant_table, changes, log)
+        if merge_cross_document_rows:
+            self._merge_cross_document_same_rows(
+                variant_table, changes, log,
+            )
         if split_concurrent_union_fathers:
             self._split_concurrent_union_fathers(variant_table, changes, log)
         if reattach_death_before_family:
@@ -3744,7 +3767,7 @@ class PersonGraph:
         all? An event the person's own stated birth makes impossible -- a
         marriage before ``birth + MIN_MARRIAGE_AGE_YEARS``, a child born before
         ``birth + MIN_PARENT_CHILD_GAP_YEARS`` -- is a misattributed edge the
-        chronological withhold pass rejects (sub-pass 10, INV-03), not evidence
+        chronological withhold pass rejects (sub-pass 11, INV-03), not evidence
         that part of the family is genuinely theirs.
 
         The distinction is load-bearing on the measured corpus: the 1848
@@ -3752,7 +3775,7 @@ class PersonGraph:
         1875 marriage, and reading that impossible edge as a pre-death family
         event shielded the whole family from this pass. Excluding it lets the
         pass judge the family the death actually contradicts, while the move
-        itself still leaves that edge for sub-pass 10 to reject on its own
+        itself still leaves that edge for sub-pass 11 to reject on its own
         arithmetic. An undated event stays absent, exactly as in
         ``_dated_family_event_years``.
 
@@ -4187,6 +4210,230 @@ class PersonGraph:
             birth_year=keeper.birth_year,
             death_year=keeper.death_year,
         )
+
+    def _parent_child_document_urls(
+        self, parent_id: str, child_id: str,
+    ) -> set[str]:
+        """The raw ``evidence.document_url`` values of every parent-child
+        edge ``parent_id -> child_id``.
+
+        Blank/missing URLs are normalized to ``""`` so the twin guard can
+        treat one as a match (a document we cannot name is not a document we
+        can prove different). Read-only: no version bump."""
+        urls: set[str] = set()
+        for _, data in self.g.get_edge_data(parent_id, child_id, default={}).items():
+            rel: Relationship = data["rel"]
+            if rel.type != "parent-child":
+                continue
+            urls.add(rel.evidence.document_url or "")
+        return urls
+
+    def _cross_document_same_row_allowed(
+        self, a_id: str, b_id: str, variant_table: VariantTable,
+    ) -> bool:
+        """Are these two identities two transcriptions of ONE family-sheet
+        row? The full predicate of sub-pass 7; every clause must hold.
+
+        No similarity measure participates (INV-02): the given names must
+        DIFFER under ``person_identity_key`` (so the name machinery could
+        never fold the pair and is not asked to), while everything else is
+        an exact structural statement -- the same fully-dated birth, the same
+        recorded parent set, shared children, no direct edge. The twin guard
+        is the last clause: for every shared parent the parent-child edges to
+        the two identities must name DISJOINT documents, because a single
+        document listing both is the positive statement of two people (twins
+        or merely two same-dated siblings), and an unnamed document cannot be
+        shown to be a different one."""
+        if a_id == b_id:
+            return False
+        a, b = self._people.get(a_id), self._people.get(b_id)
+        if a is None or b is None:
+            return False
+        key_a = person_identity_key(
+            normalize_display_casing(a.primary_given),
+            normalize_display_casing(a.primary_surname),
+            variant_table,
+        )
+        key_b = person_identity_key(
+            normalize_display_casing(b.primary_given),
+            normalize_display_casing(b.primary_surname),
+            variant_table,
+        )
+        if not (key_a.is_matchable and key_b.is_matchable):
+            return False
+        if key_a.surname != key_b.surname:
+            return False
+        if key_a.given == key_b.given:
+            # Same identity key is sub-pass 4's job, never this one.
+            return False
+
+        # A full date is required on BOTH sides. A year-only (or month-only)
+        # date is the twin-ambiguous shape: same-named children born the same
+        # year are an ordinary family, not two transcriptions of one row.
+        date_a = parse_date(a.birth_year) if a.birth_year else None
+        date_b = parse_date(b.birth_year) if b.birth_year else None
+        if date_a is None or date_b is None:
+            return False
+        for component in ("year", "month", "day"):
+            left = getattr(date_a, component)
+            right = getattr(date_b, component)
+            if left is None or right is None or left != right:
+                return False
+
+        if a.birth_place and b.birth_place:
+            if normalize_place(a.birth_place) != normalize_place(b.birth_place):
+                return False
+        if not self._death_data_compatible(a_id, b_id):
+            return False
+        if a.sex and b.sex and a.sex != b.sex:
+            return False
+
+        # A direct edge is positive evidence of two people.
+        if self.relation_types_between(a_id, b_id):
+            return False
+
+        parents_a = self._recorded_parents(a_id)
+        parents_b = self._recorded_parents(b_id)
+        if not parents_a or parents_a != parents_b:
+            return False
+
+        # The parent-child view, never sibling edges (a sibling edge is
+        # optional and a missing one proves nothing): at least two OTHER
+        # children of the shared parents. Two co-children make the shared
+        # row a family rather than an incidental pair of names.
+        co_children: set[str] = set()
+        for parent_id in parents_a:
+            co_children.update(self.children_of(parent_id))
+        co_children -= {a_id, b_id}
+        if len(co_children) < 2:
+            return False
+
+        # Twin guard: one document asserting both is two people.
+        for parent_id in parents_a:
+            urls_a = self._parent_child_document_urls(parent_id, a_id)
+            urls_b = self._parent_child_document_urls(parent_id, b_id)
+            if not urls_a or not urls_b:
+                return False
+            if "" in urls_a or "" in urls_b:
+                return False
+            if urls_a & urls_b:
+                return False
+        return True
+
+    def _merge_cross_document_same_rows(
+        self, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Merge two differently-named identities that are two transcriptions
+        of the same family-sheet row (M057/S02, sub-pass 7).
+
+        The measured shape: two source families transcribe one row and
+        disagree on a middle name (same parents, same full birth date, same
+        siblings). The name key can never fold them and INV-02 forbids any
+        string-similarity guess, so the only honest evidence is structural --
+        one family row, two documents, no document asserting both.
+
+        Candidates are persons with a FULLY dated birth (year, month AND day)
+        and a non-empty recorded parent set, grouped by (canonical surname,
+        recorded parent set, parsed birth date). A pair inside a group is
+        considered only when every clause of
+        :meth:`_cross_document_same_row_allowed` holds -- differing given
+        keys, equal full dates, compatible place/death/sex data, identical
+        parent set, at least two other shared children, no direct edge, and
+        the twin guard (the two identities' parent-child edge documents are
+        disjoint for every shared parent; a blank URL counts as a match).
+
+        The survivor is chosen by the same keeper scoring the duplicate merge
+        uses (fact count, then edge count, then the lower id) and merged via
+        :meth:`_merge_identity`, which moves the edges/provenance, keeps
+        exactly one identity-index key and bumps both version counters. A
+        reviewer note naming the two spellings is appended to the keeper
+        BEFORE the merge so it survives on the survivor. Idempotent: after the
+        merge only one such node remains, so a second call finds nothing.
+
+        Cost: bucketing is one O(people) walk; each merge then costs what
+        :meth:`_merge_identity` costs -- one relationship scan plus one
+        identity-index scan -- so M merges are O(M * (edges + index keys)).
+        That is quadratic only in a degenerate corpus where hundreds of rows
+        each carry a second transcription (measured: 5,000 people / 1,000
+        merges ~17s); the measured 4,691-row export fires 3 merges, and the
+        S01 census reports the candidate and refusal counts before that cost
+        can go unnoticed."""
+        groups: dict[tuple[str, tuple[str, ...], tuple[int, int, int]], list[str]] = {}
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            person = self._people[person_id]
+            birth = parse_date(person.birth_year) if person.birth_year else None
+            if (
+                birth is None
+                or birth.year is None
+                or birth.month is None
+                or birth.day is None
+            ):
+                continue
+            parents = self._recorded_parents(person_id)
+            if not parents:
+                continue
+            key = person_identity_key(
+                normalize_display_casing(person.primary_given),
+                normalize_display_casing(person.primary_surname),
+                variant_table,
+            )
+            if not key.is_matchable:
+                continue
+            group_key = (
+                key.surname,
+                tuple(sorted(parents, key=lambda pid: int(pid[1:]))),
+                (birth.year, birth.month, birth.day),
+            )
+            groups.setdefault(group_key, []).append(person_id)
+
+        for group_key in sorted(groups):
+            while True:
+                present = [pid for pid in groups[group_key] if pid in self._people]
+                if len(present) < 2:
+                    break
+                best: tuple[tuple[int, int, int], str, str] | None = None
+                for index, first_id in enumerate(present):
+                    for second_id in present[index + 1:]:
+                        if not self._cross_document_same_row_allowed(
+                            first_id, second_id, variant_table,
+                        ):
+                            continue
+                        keeper_id = max(
+                            (first_id, second_id),
+                            key=lambda pid: (
+                                self._identity_fact_score(pid),
+                                self._edge_count(pid),
+                                -int(pid[1:]),
+                            ),
+                        )
+                        duplicate_id = (
+                            second_id if keeper_id == first_id else first_id
+                        )
+                        score = (
+                            self._identity_fact_score(keeper_id),
+                            self._edge_count(keeper_id),
+                            -int(duplicate_id[1:]),
+                        )
+                        if best is None or score > best[0]:
+                            best = (score, keeper_id, duplicate_id)
+                if best is None:
+                    break
+                _, keeper_id, duplicate_id = best
+                keeper = self._people[keeper_id]
+                duplicate = self._people[duplicate_id]
+                note = (
+                    "Identity merged with another transcription of the same "
+                    "family row whose given name differs "
+                    f"('{keeper.primary_given}' vs '{duplicate.primary_given}')"
+                    " -- verify this merge is correct."
+                )
+                if note not in keeper.notes:
+                    keeper.notes.append(note)
+                self._merge_identity(
+                    keeper_id, duplicate_id, "cross-document-row",
+                    changes, logger,
+                )
 
     def _reassign_mismatched_spouse_edges(
         self, variant_table: VariantTable,

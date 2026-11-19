@@ -67,7 +67,13 @@ INV_02 = Invariant(
         "-- the same canonical suffix an earlier split-off minted -- rejoins that "
         "identity too, an exact index-key match and never the within-threshold "
         "tolerance, so birth data decides both the split and the rejoin and no "
-        "fuzzy comparison ever does."
+        "fuzzy comparison ever does. The one merge that is not name-keyed is "
+        "structural and post-crawl: PersonGraph._merge_cross_document_same_rows "
+        "may treat two identities whose parent-child documents are disjoint as "
+        "two transcriptions of one family row, and only when they share a "
+        "recorded parent pair, an identical full birth date and at least two "
+        "co-children, and no document records both -- and it may never compare "
+        "names by similarity, distance or phonetic key."
     ),
     consequence=(
         "Introducing edit-distance or otherwise fuzzy identity matching silently "
@@ -79,7 +85,12 @@ INV_02 = Invariant(
         "real same-named people just as silently -- while ambiguity must stay "
         "conservative: zero or multiple positively agreeing variants keep minting "
         "a separate node, because the duplicate a human merges by hand beats a "
-        "wrong merge."
+        "wrong merge. The structural merge is the third and last exposed "
+        "direction: relaxing any clause -- accepting a year-only date, a "
+        "same-document co-listing (twins, or two same-dated siblings), a longer "
+        "second given name, or a name-similarity shortcut -- merges two real "
+        "children of one family into a single node with the same silent, "
+        "export-only-reversible damage."
     ),
 )
 

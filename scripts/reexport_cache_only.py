@@ -38,6 +38,13 @@ issued (the sentinel session makes one structurally impossible anyway);
 as searched-but-empty persons -- and the printed miss count must be
 reported with that export, never presented as a clean replay.
 
+A/B measurement switches: ``--no-concurrent-union-father-split`` (M061)
+and ``--no-cross-document-row-merge`` (M057) are forwarded to the crawl
+unchanged. Same corpus, same cache, same requests -- only the named pass
+differs -- so a "before" replay with the switch and an "after" replay
+without it isolate that pass's effect without depending on the operator
+export's own engine vintage.
+
 Usage:
   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
       --contact <contact> --max-tree-search-depth 2 --max-generations 5 \
@@ -129,6 +136,33 @@ class _CacheOnlyReplaySession(PoliteSession):
         return self._serve("POST", url, kwargs.get("params"), kwargs.get("data"))
 
 
+def _build_cli_argv(args: argparse.Namespace) -> list[str]:
+    """The ``odessa_tool.cli`` argv this runner replays with.
+
+    Kept as a function so the field-rollback switches it forwards (the
+    M061 father split and the M057 cross-document-row merge) are pinned by
+    a unit test: a switch that silently stops reaching the crawl would
+    turn an A/B replay's two halves into the same run.
+    """
+    argv = [
+        "--given", args.given, "--surname", args.surname,
+        "--contact", args.contact,
+        "--max-tree-search-depth", str(args.max_tree_search_depth),
+        "--max-generations", str(args.max_generations),
+        "--max-requests", str(args.max_requests),
+        "--max-docs-per-person", str(args.max_docs_per_person),
+        "--delay", "0",  # cache reads: pacing is meaningless, no live request either way
+        "--output-dir", args.output_dir,
+        "--cache-dir", args.cache_dir,
+        "--yes",
+    ]
+    if args.no_concurrent_union_father_split:
+        argv.append("--no-concurrent-union-father-split")
+    if args.no_cross_document_row_merge:
+        argv.append("--no-cross-document-row-merge")
+    return argv
+
+
 def _newest_search_log(output_dir: Path) -> Path:
     logs = sorted(output_dir.glob("search_log_*.txt"), key=lambda p: p.stat().st_mtime)
     if not logs:
@@ -177,26 +211,18 @@ def main(argv: list[str] | None = None) -> int:
                              "Same corpus, same cache, same requests -- only the split "
                              "differs, which is the before/after baseline a split "
                              "measurement needs.")
+    parser.add_argument("--no-cross-document-row-merge", action="store_true",
+                        help="Replay with the M057 cross-document family-row merge OFF. "
+                             "Same corpus, same cache, same requests -- only the merge "
+                             "differs, which is the before/after baseline a merge "
+                             "measurement needs (the flag itself is the crawl's "
+                             "--no-cross-document-row-merge rollback).")
     parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
                         help="abort: fail loudly on the first cache miss; "
                              "empty404: complete the run degraded (report misses)")
     args = parser.parse_args(argv)
 
-    argv_cli = [
-        "--given", args.given, "--surname", args.surname,
-        "--contact", args.contact,
-        "--max-tree-search-depth", str(args.max_tree_search_depth),
-        "--max-generations", str(args.max_generations),
-        "--max-requests", str(args.max_requests),
-        "--max-docs-per-person", str(args.max_docs_per_person),
-        "--delay", "0",  # cache reads: pacing is meaningless, no live request either way
-        "--output-dir", args.output_dir,
-        "--cache-dir", args.cache_dir,
-        "--yes",
-    ]
-
-    if args.no_concurrent_union_father_split:
-        argv_cli.append("--no-concurrent-union-father-split")
+    argv_cli = _build_cli_argv(args)
 
     _CacheOnlyReplaySession._on_miss = args.on_miss
     original = crawl.PoliteSession

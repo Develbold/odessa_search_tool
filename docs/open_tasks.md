@@ -6983,3 +6983,372 @@ child to the recorded wife without splitting the father).
 4. The INV-05 watchlist scans skip on any clone without the operator
    watchlist; they must be run on the operator machine before any
    personal-data-sensitive commit.
+
+## 62. M057 cross-document family-row identity merge closed on a cache-only replay: 3 of 795 pairs would merge before, 0 of 778 after, and the 768 same-document co-listings are the stated residual (2026-11-19)
+
+M057 merges two differently-named person nodes only when their records are
+one family-sheet row transcribed twice. This section records the reading
+instrument's first measurement -- counter 13,
+`cross_document_row_candidates` -- taken **before** the graph pass existed,
+and then the after measurement S05 took on a cache-only replay, so the
+merge has a before/after number and its precision on the real corpus is
+measured rather than argued (D-08 measurement-first, the M042 pattern).
+S01-S04 own the baseline text below; S05 owns the replay and the closeout
+status.
+
+**Shape.** Two person nodes carry the same surname, the same recorded
+parent set and one stated birth date, but different canonical
+`person_identity_key`s: the row was transcribed into two source documents
+and the given name drifted between them. The counter counts the pairs as
+a denominator and classifies each one as would-merge or refused-with-reason,
+so the predicate and its real-corpus precision are both pinned.
+
+### The command
+
+The census stays offline, read-only and name-free: it opens no socket,
+reads no `.odessa_cache`, writes nothing to disk, and prints no person
+name, no document text and no input filename. Counter 13's model, refusal
+precedence and listing are documented in the script's module docstring and
+pinned by `tests/test_report_identity_defects.py` (M057/S01 T02).
+
+```bash
+python3 scripts/report_identity_defects.py --directory odessa_results
+python3 scripts/report_identity_defects.py --directory odessa_results \
+    --list-cross-document-candidates   # the ONLY name-bearing surface
+python3 -m pytest -q tests/test_report_identity_defects.py
+```
+
+In a fresh milestone worktree `odessa_results/` holds only the side files
+the tests write, so the discovery step falls back to the full export in the
+sibling checkout (one note on stderr;
+`ODESSA_CENSUS_EXPORT_NOTE=suppress` silences it, stdout unchanged). Two
+consecutive runs over the same export are byte-identical (md5
+`f193871394add71c7d6bb020dce756fc`, 1,539 bytes, 29 lines).
+
+### The corpus measured
+
+The 2026-11-19 operator export: **4,691 people rows / 13,574 relationship
+rows**, `malformed_*` zero, with the same day's search log beside it (so
+`third_parent_rejections` prints a number, 150, instead of `n/a`). This is
+a **different export** from the one sections 54/56/61 measured (5,115 /
+14,457), so the numbers below are this export's baseline, not a delta on
+that one.
+
+### What the counter counts
+
+The denominator is every pair of persons stating the same surname, the
+same non-empty parent set and the same birth **year** whose canonical
+identity keys differ (an identical key is counter 7's split-fragment shape;
+a blank or placeholder name is not an identity). Year, not raw date text,
+is the grouping key: it is the finest granularity two transcriptions can be
+compared on, and it leaves a month/day disagreement visible as
+`date_mismatch` instead of dropping the pair out of the population.
+
+Each pair is classified would-merge only when every condition holds,
+otherwise the FIRST failing reason is recorded, in this order:
+`same_document` (a shared parent's rows cite one document for both ids --
+a duplicate row or twins in one transcription), `parent_set` (defensive
+only), `year_only` (a side's date does not parse to year+month+day),
+`date_mismatch` (two full dates name different days), `place_mismatch`
+(both sides state a place and `normalize_place` does not make them one
+village), `co_children` (fewer than two distinct children of the shared
+parent set besides the pair), `direct_edge` (some row already joins the
+pair).
+
+### Measured baseline (2026-11-19)
+
+| counter | measured | per-reason refusals |
+|---|---:|---|
+| `cross_document_row_candidates` | 3 of 795 pairs | `same_document=768`, `year_only=19`, `date_mismatch=4`, `place_mismatch=1`, `co_children=0`, `direct_edge=0` |
+
+`3 + 768 + 19 + 4 + 1 = 795` reconciles exactly.
+
+The printed denominator is mostly **not** cross-document at all: 768 of the
+795 pairs are co-listed in one document by a shared parent's rows (the
+`same_document` guard -- blank birth years group many same-surname siblings
+of one family sheet together). Subtracting those, **27 pairs are genuinely
+cross-document, and 3 of those 27 pass every remaining check.** Both
+readings are recorded: 3 of 795 as printed, and 3 of 27 conditional on the
+pair not being one document's duplicate row or twins. S02 inherits both.
+
+### What the three are, name-free
+
+- **Two pairs** have two-token given names that agree on the first token
+  and differ on the second (one same-length variant, one differing by two
+  letters), an identical stated full birth date, and six and five shared
+  co-children respectively.
+- **One pair** has single-token given names with no shared token, an
+  identical stated full birth date, and four shared co-children.
+
+All three cite disjoint documents on the shared parent's parent-child rows
+(that is exactly what the `same_document` refusal establishes for the other
+768) and all clear the two-co-child floor.
+
+**The plan's own step 2 expected two would-merge pairs, one of them a
+prefix truncation; measurement finds three and none is a prefix
+truncation.** The expectation was stale context, not a regression -- the
+same class of note as section 61: the predicate is deliberately broader
+than the single shape the milestone narrative had in mind, so the
+before/after number can move for any of them. Do not narrow the counter to
+match the old expectation; record what it measures.
+
+### Why the other 792 refuse
+
+`same_document=768` dominates and is a data-shape property (one family
+sheet lists many same-surname children with no birth year, so they group
+and are then refused by their shared document), not a defect count.
+`year_only=19` is a genuinely cross-document pair where at least one side
+states only a year, so no full-date agreement can be established;
+`date_mismatch=4` is two full dates naming different days;
+`place_mismatch=1` is both sides stating different places.
+`co_children` and `direct_edge` are zero on this export; each still has a
+fixture in the test module so neither bucket can become the only tested
+path.
+
+### Verification state and INV-05 (S05 closeout, 2026-11-19)
+
+T03's plan text expected the repo-wide suite to be red on pre-existing
+INV-05 watchlist hits (21 across 4 tracked files). **That baseline was
+closed by M058/S02** -- the hits were replaced and `--tree` went green
+against the operator watchlist -- so the expectation is stale and this
+milestone does **not** close on a red tree.
+
+Measured in this worktree on 2026-11-19:
+
+| check | result |
+|---|---|
+| repo-wide `python3 -m pytest -q` | **3,176 passed, 8 skipped, 1 xfailed, 0 failed** (78.44s) |
+| `tests/test_identity_cross_document_row.py` | 19 passed |
+| `tests/test_crawl_cross_document_row.py` | 5 passed |
+| `tests/test_report_identity_defects.py` | 96 passed, 1 skipped (operator-export guard) |
+| `tests/test_normalization.py` | 45 passed |
+| `tests/test_family_consistency_event_linking.py` | 9 passed |
+| `tests/test_cli.py` | 58 passed |
+| `tests/test_invariants.py -k inv_02` | 5 passed |
+| `tests/test_invariants.py -k "inv_05 or personal"` | 4 passed, 1 skipped |
+
+INV-05's watchlist half **cannot run in this worktree**: there is no
+`.gsd/personal_data_watchlist.txt` (the documented fresh-clone state), so
+both `scripts/scan_personal_data.py --tree` and `--audit` print their loud
+`SKIPPED` line and exit 0. That is a **skip, not a pass** -- it is not
+evidence that any touched file is clean, and a later reader must not read it
+as one. What does run is INV-05's always-on fixture-shape half
+(`audit_names()` through `tests/test_invariants.py`): **0 findings** over
+`tests/*.py` and `tests/fixtures/**`, so the synthetic fixtures added by
+S01-S04 are pool-clean. The milestone's own text stays name-free by
+construction: the census's only name-bearing surface is its opt-in
+`--list-cross-document-candidates`, inspected once on stdout and never
+copied to disk or into this section. The plan's step-3 expectation that
+`--tree` would report the four pre-existing hit files is stale for the same
+M058/S02 reason -- those hits no longer exist, and the scan cannot be re-run
+here without the operator watchlist.
+
+This section is name-free and id-free (INV-05). The opt-in listing was
+inspected once, on stdout, and nothing from it was copied here or written
+to disk; the listing remains the census's only name-bearing surface.
+
+### What S02 inherits
+
+- The before number is **`3 of 795 pairs`** exactly as printed (with the
+  narrower **3 of 27** cross-document reading), plus the refusals above;
+  the same command after the merge pass is the "after".
+- The predicate, its refusal precedence and the seven reasons are pinned
+  arithmetically (would-merge plus every refusal equals the denominator)
+  and against row-order reversal by `tests/test_report_identity_defects.py`.
+- `same_document` must stay a refusal: one sheet's duplicate rows and twins
+  are not a rename, and merging them would collapse two real people.
+
+### The predicate as implemented (S02–S04)
+
+The census measures it; S02 implemented it as sub-pass 7 of
+`PersonGraph.reconcile_family_consistency`
+(`PersonGraph._merge_cross_document_same_rows`, each pair tested by
+`PersonGraph._cross_document_same_row_allowed`). Two nodes merge only when
+**every** clause holds:
+
+- both names are matchable, the canonical surnames are equal and the
+  canonical **given keys differ** -- the pair the name machinery could
+  never fold, so this pass never overrules a name decision (an identical
+  key is the duplicate merge's job);
+- both birth dates parse to **year, month and day** and all three
+  components are equal;
+- stated birth places are compatible under `normalize_place`, the death
+  data is compatible and stated sexes agree;
+- the recorded parent sets are non-empty and identical;
+- at least two **other** children of that shared parent set exist in the
+  parent-child view (a family row, not an incidental pair);
+- no relationship of any type already joins the pair (a direct edge is
+  positive evidence of two people);
+- the **twin guard**: for every shared parent, the parent-child edges to
+  the two identities cite document URLs that are present, non-blank and
+  **disjoint** -- a blank URL counts as a match and refuses, because an
+  unnamed document cannot be shown to be a different one.
+
+The merge moves edges and provenance through the same `_merge_identity`
+writer the duplicate merge uses (one identity-index key, both version
+counters bumped), keeps the richer node by the duplicate merge's keeper
+score, and appends a name-only reviewer note naming both spellings to the
+survivor. The invariant statement carries the same clause (INV-02 in
+`odessa_tool/invariants.py`, entry point named there); the decision record
+is D187.
+
+The census and the pass agree on this export, including the blank-URL
+convention that differs between them: the census treats a blank cell as no
+shared evidence (so it could still count a would-merge), while the pass
+refuses a blank URL on a shared-parent edge. Measured here, all three
+would-merge pairs carry named, disjoint document URLs on every
+shared-parent edge, so the disagreement does not move a number on this
+corpus.
+
+### The refused classes
+
+The predicate accepts **no name evidence** -- names are neither compared
+nor scored, only required to differ -- so a pair whose names agree on a
+prefix, or differ by a longer second given name, is neither helped nor
+hurt by that resemblance; it merges only if the structure above holds.
+What is refused, with this export's census counts:
+
+- **Same-document co-listing** (768 of 795): one document lists both
+  identities as children of the same parent set -- a duplicate row or
+  twins, the positive statement of two people, never a rename.
+- **Year-only or partial dates** (19): without a full year+month+day on
+  both sides no date can positively agree, and same-year siblings are an
+  ordinary family.
+- **A longer second given name** or any other name resemblance: never
+  evidence in either direction. A name-similarity rule is exactly what
+  INV-02 forbids and would fold real siblings.
+- **Differing full dates** (4) and **differing stated places** (1): the
+  two rows do not describe the same event.
+- **Fewer than two co-children, a differing parent set, or an existing
+  direct edge** (0 each here; each keeps its own fixture, so no bucket can
+  become an untested path).
+
+A refusal is not a rejection of either person: `_cross_document_same_row_allowed`
+returning False mutates nothing, so both identities keep their nodes and
+notes -- the same shape INV-03 gives a rejected edge.
+
+### The residual within-document class, and what would fix it
+
+The 768 same-document co-listings are the residual, and this merge can
+never fold them: the only evidence that they are one row is the document
+itself asserting both identities, which is indistinguishable from twins or
+an ordinary set of same-dated siblings. Collapsing them would be a guess
+with two real people at stake, so they stay separate nodes for a human to
+merge by hand.
+
+What would fix that class is a **duplicate-row signal inside one
+document** -- the same row transcribed twice with an identical name
+spelling, the same parents, and the same full date and place -- resolved
+as a within-document de-duplication rule keyed on the row's own identity.
+It must not widen the predicate above: the twin guard is the clause that
+keeps this pass honest, and a duplicate-row signal is a different question
+from a cross-document rename.
+
+### Rollback
+
+`--no-cross-document-row-merge`
+(`CrawlConfig.merge_cross_document_rows=False`) skips sub-pass 7 and leaves
+both transcriptions as separate nodes exactly as the crawl resolved them.
+It is the field triage switch for this pass; the default is on.
+
+### Decision record and the after measurement
+
+D187 records the predicate as implemented, its evidence (disjoint
+documents, identical full date, shared parent pair, co-children), why the
+same-document test excludes twins, the measured S01 yield above, the
+rejected alternatives (a global variant-table spelling claim, token-wise
+variant resolution with its stable-id re-mint, and a name-similarity
+score), and that it is revisable if a census ever shows a wrong merge.
+The **after** number is S05's cache-only replay of the reviewed corpus: the
+same census command over the replay directory reports **0 of 778 pairs**, a
+reduction of exactly the three merged pairs (measured below).
+
+### The after measurement: a cache-only A/B on one engine (S05)
+
+S05 replayed the reviewed corpus through `scripts/reexport_cache_only.py`
+with `--on-miss abort` (a raising sentinel session, so a live request is
+structurally impossible) at the export's own logged scope: tree search depth
+1, 5 generations, request budget 5,000, all 16 categories. The operator
+export's graph predates the milestone's engine state (4,691 people vs 4,475
+from a current-engine replay at the identical flags), so the **controlled**
+A/B runs both arms through the current engine over the same warm cache:
+merge OFF (`--no-cross-document-row-merge`, the S03 rollback flag) and merge
+ON. Comparing the after replay against the older operator export would have
+mixed the merge with engine drift.
+
+Provenance, identical for both arms: **7,018 cache hits, 0 misses, 0
+live-request search-log lines**, 393 review documents stored, sentinel
+transport. The merge-ON export is byte-identical across two runs (people md5
+`5ad2617ce63d91a0a4162ba2ee4310d5`, relationships md5
+`3a96bd11414b3b35c9510b429ef4f7da`).
+
+| census line | before (merge OFF) | after (merge ON) |
+|---|---:|---:|
+| `cross_document_row_candidates` | 3 of 781 pairs | **0 of 778 pairs** |
+| `same_document` | 754 | 754 |
+| `year_only` | 18 | 18 |
+| `date_mismatch` | 5 | 5 |
+| `place_mismatch` | 1 | 1 |
+| `co_children` | 0 | 0 |
+| `direct_edge` | 0 | 0 |
+| people rows | 4,475 | 4,472 |
+| relationship rows | 13,175 | 13,175 |
+
+`781 - 778 = 3` exactly, and the three removed pairs are the three the
+census called would-merge; every refusal count is unchanged, so the pass
+consumed only its own candidates. The operator export's own baseline stays
+**3 of 795** (4,691 people / 13,574 relationship rows / 554 review
+documents) because that graph predates the milestone; the 14-pair difference
+between 795 and 781 is engine/corpus drift, not the merge. Both readings are
+recorded so the milestone headline (3 -> 0 on the reviewed corpus) and the
+reproducible A/B (3 of 781 -> 0 of 778) cannot be mistaken for each other.
+
+The residual is unchanged and is the **within-document class** described
+above: 768 of 795 on the operator export, 754 of 781 on the reproducible A/B
+baseline. Those pairs are one document's co-listings (duplicate row or
+twins), which this predicate deliberately refuses; the pass cannot fold them
+and neither should it.
+
+Export inspection (read-only; counts and name-shape classes only):
+
+- each of the three predicted pairs is a single node, and the survivor's
+  `given_name` plus `other_given_names` covers both spellings;
+- a name-only "transcription of the same family row" note sits on exactly
+  those three survivors;
+- their parent-child, sibling and spouse edges are intact (pre-merge edge
+  unions 1, 7 and 9 per pair; none missing);
+- one representative of each refused class (`same_document`, `year_only`,
+  `date_mismatch`, `place_mismatch`) is still two nodes with unchanged given
+  names and no merge note;
+- no merge occurred that the census did not predict.
+
+The plan's step-2 expectation ("2 of 30 -> 0 of 28", one specifically named
+pair) is stale in both count and denominator -- S01 already reconciled the
+2-of-30 part against measurement. Do not narrow the counter or the pass to
+match it.
+
+### Reproduce
+
+```bash
+# The after measurement (cache-only A/B; both arms, same warm cache)
+python3 scripts/reexport_cache_only.py --given <given> --surname <surname> \
+    --contact noreply@example.com --max-tree-search-depth 1 \
+    --max-generations 5 --max-requests 5000 --on-miss abort \
+    --output-dir odessa_results_replay_baseline --no-cross-document-row-merge
+python3 scripts/reexport_cache_only.py --given <given> --surname <surname> \
+    --contact noreply@example.com --max-tree-search-depth 1 \
+    --max-generations 5 --max-requests 5000 --on-miss abort \
+    --output-dir odessa_results_replay
+python3 scripts/report_identity_defects.py --directory odessa_results_replay_baseline
+python3 scripts/report_identity_defects.py --directory odessa_results_replay
+
+# The before number and the predicate's own tests
+python3 scripts/report_identity_defects.py --directory odessa_results
+python3 scripts/report_identity_defects.py --directory odessa_results --list-cross-document-candidates
+grep -q "cross_document_row_candidates" docs/open_tasks.md
+python3 -m pytest -q tests/test_report_identity_defects.py
+```
+
+Both replay directories are gitignored operator output; the numbers above are
+what a re-run of these commands reproduces (the cache is shared and warm, so
+the replay costs no requests).

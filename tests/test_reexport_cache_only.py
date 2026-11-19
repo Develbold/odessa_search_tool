@@ -91,6 +91,61 @@ def test_miss_on_empty404_counts_a_budget_slot_and_reports(tmp_path):
     assert session.cache_hit_count == 1 and session.cache_misses == 1
 
 
+# ----------------------------------------------------------------------
+# M057/S05 T01: the A/B replay switches. A before/after measurement is only
+# an A/B when the "before" half actually turns the pass off, so the field
+# rollback flags must reach odessa_tool.cli -- not merely be accepted by
+# this runner's own parser.
+# ----------------------------------------------------------------------
+
+def _capturing_cli_main(captured):
+    """A cli.main stand-in that records argv and writes the search log the
+    runner's post-run live-line scan requires."""
+    def fake_cli_main(argv):
+        captured["argv"] = list(argv)
+        out = Path(argv[argv.index("--output-dir") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "search_log_20260101_000000.txt").write_text(
+            "00:00:00  DEBUG     POST (cached) https://example.invalid/hsearch\n",
+            encoding="utf-8",
+        )
+        return 0
+    return fake_cli_main
+
+
+def _runner_args(tmp_path, *extra):
+    return [
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path / "out"),
+        "--cache-dir", str(tmp_path / "cache"),
+        *extra,
+    ]
+
+
+def test_cross_document_row_merge_rollback_reaches_the_cli(monkeypatch, tmp_path):
+    """--no-cross-document-row-merge (M057) is forwarded to odessa_tool.cli
+    alongside the M061 father-split switch."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    rc = _reexport.main(_runner_args(
+        tmp_path, "--no-cross-document-row-merge",
+        "--no-concurrent-union-father-split"))
+    assert rc == 0
+    assert "--no-cross-document-row-merge" in captured["argv"]
+    assert "--no-concurrent-union-father-split" in captured["argv"]
+
+
+def test_cross_document_row_merge_rollback_absent_by_default(monkeypatch, tmp_path):
+    """The default replay runs the merge ON: neither field rollback is
+    forwarded unless the caller asks for it."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    assert _reexport.main(_runner_args(tmp_path)) == 0
+    assert "--no-cross-document-row-merge" not in captured["argv"]
+    assert "--no-concurrent-union-father-split" not in captured["argv"]
+
+
 def test_live_line_scan_counts_only_non_cached_request_lines(tmp_path):
     """The post-run scan: the engine's 'GET  #N'/'POST #N' debug lines are
     live requests; '(cached)' lines are not; other log lines never count."""

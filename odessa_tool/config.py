@@ -171,7 +171,7 @@ class CrawlConfig:
     reattach_death_before_family: bool = True
 
     # M061/S04: the concurrent-union father split's field rollback. The
-    # predicate (M061/S02 sub-pass 7 of the post-crawl family-consistency
+    # predicate (M061/S02 sub-pass 8 of the post-crawl family-consistency
     # pass): one person with EXACTLY two recorded unions, where a union is a
     # child's recorded (father, co-parent) pair -- a child with an unrecorded
     # second parent cell is never a union -- and BOTH unions hold at least two
@@ -188,6 +188,24 @@ class CrawlConfig:
     # sub-pass entirely, leaving the single fused father with both unions
     # exactly as the crawl resolved it. See README.md.
     split_concurrent_union_fathers: bool = True
+
+    # M057/S03: the cross-document family-row merge's field rollback. The
+    # predicate (M057/S02 sub-pass 7 of the post-crawl family-consistency
+    # pass): two identities with DIFFERENT given names that are two
+    # transcriptions of one family-sheet row -- identical fully-dated birth
+    # (year, month AND day), identical recorded parent set, at least two
+    # other shared children, compatible place/death/sex data and no direct
+    # edge -- with the twin guard refusing any pair a single document asserts
+    # together (the two identities' parent-child edge document sets must be
+    # disjoint; a blank URL counts as a match). The given names differ, so the
+    # name key can never fold them and INV-02 forbids a string-similarity
+    # guess: this merge is purely structural and never uses edit distance.
+    # Because it collapses two differently-named real people into one node it
+    # needs a field rollback like ``--strategy bfs`` and
+    # ``--no-death-before-family-reattach``: ``False`` skips the merge
+    # sub-pass entirely, leaving both transcriptions as separate nodes exactly
+    # as the crawl resolved them. See README.md.
+    merge_cross_document_rows: bool = True
 
     # Output
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))

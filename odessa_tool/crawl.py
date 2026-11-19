@@ -4258,11 +4258,15 @@ def run_crawl(
     # M061/S04: the concurrent-union father split travels the same way
     # (``--no-concurrent-union-father-split`` -> False skips the split, so no
     # father is minted and the fused father keeps both unions).
+    # M057/S03: the cross-document family-row merge travels the same way
+    # (``--no-cross-document-row-merge`` -> False skips the merge, so both
+    # transcriptions stay separate nodes exactly as the crawl resolved them).
     consistency_changes = graph.reconcile_family_consistency(
         variant_table,
         logger,
         reattach_death_before_family=config.reattach_death_before_family,
         split_concurrent_union_fathers=config.split_concurrent_union_fathers,
+        merge_cross_document_rows=config.merge_cross_document_rows,
     )
     if consistency_changes:
         logger.info(

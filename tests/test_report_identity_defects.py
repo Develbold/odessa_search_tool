@@ -2068,3 +2068,557 @@ def test_concurrent_union_mixed_export_report_is_name_free_listing_ids_only(
         assert refused not in listing, f"a refused father leaked into the listing: {refused}"
     for leaked in ("Karl", "Gustav", "Brenner", "Dorothea", "Vogt"):
         assert leaked not in listing, f"INV-05: the listing leaked {leaked!r}"
+
+
+# ---------------------------------------------------------------------------
+# Cross-document family-row counter (M057/S01). The counter measures the merge
+# predicate S02-S05 Siedkamp implement: two differently-named ids are one
+# family-sheet row transcribed into two source documents when the surname,
+# parents, full birth date and place agree, the two rows cite different
+# documents, and the shared family carries co-children. One positive fixture
+# exercises the whole predicate; one negative fixture isolates each refusal.
+# ---------------------------------------------------------------------------
+
+
+def _cross_document_export(
+    *,
+    left_birth="12 Nov 1883",
+    right_birth="12 Nov 1883",
+    left_place="",
+    right_place="",
+    left_doc="doc-a",
+    right_doc="doc-b",
+    co_children=3,
+    extra_relationships=(),
+):
+    """One family-sheet row transcribed into two source documents.
+
+    F1/M1 are the shared parents; C1 and C2 carry the same row under two
+    different given names and two document urls; S1.. are the shared
+    co-children (each in its own birth year so no extra pair forms). Names
+    are SYNTHETIC_POOL only (INV-05)."""
+    given_names = ("Emma", "Marta", "Ida")
+    people = [
+        _person("F1", "Karl", "Brenner", "1850", sex="M"),
+        _person("M1", "Dorothea", "Vogt", "1855", sex="F"),
+        _person("C1", "Otto", "Brenner", left_birth, birth_place=left_place),
+        _person("C2", "Wilhelm", "Brenner", right_birth, birth_place=right_place),
+    ]
+    relationships = [
+        _edge("F1", "parent-child", "C1", document_url=left_doc),
+        _edge("M1", "parent-child", "C1", document_url=left_doc),
+        _edge("F1", "parent-child", "C2", document_url=right_doc),
+        _edge("M1", "parent-child", "C2", document_url=right_doc),
+    ]
+    for index in range(co_children):
+        child_id = f"S{index + 1}"
+        people.append(
+            _person(child_id, given_names[index % len(given_names)], "Brenner", str(1876 + index * 2))
+        )
+        relationships.append(_edge("F1", "parent-child", child_id, document_url=left_doc))
+        relationships.append(_edge("M1", "parent-child", child_id, document_url=left_doc))
+    relationships.extend(extra_relationships)
+    return people, relationships
+
+
+def _cross_document_counts(output: str) -> tuple[int, int]:
+    match = re.search(
+        r"^cross_document_row_candidates (\d+) of (\d+) pairs$", output, re.MULTILINE
+    )
+    assert match is not None, f"report has no cross-document counter line; output:\n{output}"
+    return int(match.group(1)), int(match.group(2))
+
+
+def _refused_counts(output: str) -> dict[str, int]:
+    match = re.search(r"^refused: (.+)$", output, re.MULTILINE)
+    assert match is not None, f"report has no refused line; output:\n{output}"
+    return dict(item.split("=") for item in match.group(1).split())
+
+
+def test_cross_document_row_candidates_counts_one_row_transcribed_twice():
+    """The positive shape: same surname, same parents, identical full birth
+    date, different document urls, three shared co-children -> one candidate
+    out of one measured pair."""
+    mod = _load_script()
+    people, relationships = _cross_document_export()
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_candidates == 1
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_refusals == {}
+    assert [(pair.left_id, pair.right_id) for pair in result.cross_document_pairs] == [
+        ("C1", "C2")
+    ]
+    detail = result.cross_document_pairs[0]
+    assert detail.co_children == 3
+    assert detail.verdict == mod.CROSS_DOCUMENT_VERDICT_MERGE
+
+
+def test_cross_document_refuses_same_document_collisting():
+    """Both parent-child row copies cite one document: the pair is one
+    transcription (twins or a duplicate row), not a rename across sources."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(left_doc="doc-a", right_doc="doc-a")
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_candidates == 0
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_refusals == {mod.REFUSE_CD_SAME_DOCUMENT: 1}
+
+
+def test_cross_document_refuses_a_day_mismatch():
+    """Same stated year, different calendar day: the grouping key puts them in
+    one measured pair and the date check refuses it."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(right_birth="14 Nov 1883")
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_candidates == 0
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_refusals == {mod.REFUSE_CD_DATE_MISMATCH: 1}
+
+
+def test_cross_document_refuses_a_year_only_or_month_only_date():
+    """A side without a full year+month+day cannot positively agree."""
+    mod = _load_script()
+    for partial in ("1883", "Nov 1883"):
+        people, relationships = _cross_document_export(right_birth=partial)
+        result = mod.census(people, relationships)
+        assert result.cross_document_row_candidates == 0
+        assert result.cross_document_row_pairs == 1
+        assert result.cross_document_row_refusals == {mod.REFUSE_CD_YEAR_ONLY: 1}, partial
+
+
+def test_cross_document_refuses_too_few_co_children():
+    """A row transcribed twice carries the same siblings; one co-child is not
+    that shape."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(co_children=1)
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_candidates == 0
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_refusals == {mod.REFUSE_CD_CO_CHILDREN: 1}
+    assert result.cross_document_pairs[0].co_children == 1
+
+
+def test_cross_document_refuses_a_direct_edge_between_the_pair():
+    """A sibling row already joins the two ids: nothing would move."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(
+        extra_relationships=[_edge("C1", "sibling", "C2")]
+    )
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_candidates == 0
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_refusals == {mod.REFUSE_CD_DIRECT_EDGE: 1}
+
+
+def test_cross_document_refuses_a_stated_place_mismatch():
+    """Both sides state a birth place and the curated place groups keep them
+    two villages."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(
+        left_place="Sterbweideenstal", right_place="Alt Arcis"
+    )
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_candidates == 0
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_refusals == {mod.REFUSE_CD_PLACE_MISMATCH: 1}
+
+    # One stated place alone settles nothing: a missing datum is not evidence.
+    agreeing, agreeing_relationships = _cross_document_export(left_place="Sterbweideenstal")
+    result = mod.census(agreeing, agreeing_relationships)
+    assert result.cross_document_row_candidates == 1
+
+
+def test_cross_document_parent_set_guard_is_defensive_only():
+    """The grouping key holds the parent set, so unequal sets never reach the
+    classifier through the census; the guard still refuses them when called
+    directly with a malformed pair."""
+    mod = _load_script()
+    left = _person("A", "Otto", "Brenner", "12 Nov 1883")
+    right = _person("B", "Wilhelm", "Brenner", "12 Nov 1883")
+    verdict, co_children = mod._classify_cross_document_pair(
+        left,
+        right,
+        {"A": {"F1"}, "B": {"F2"}},
+        {},
+        {},
+        set(),
+    )
+    assert verdict == mod.REFUSE_CD_PARENT_SET
+    assert co_children == 0
+
+
+def test_cross_document_excludes_the_same_identity_key_from_the_denominator():
+    """Two ids with one canonical name are counter 7's fragment shape, not a
+    cross-document rename: they are not a measured pair at all."""
+    mod = _load_script()
+    people = [
+        _person("F1", "Karl", "Brenner", "1850", sex="M"),
+        _person("M1", "Dorothea", "Vogt", "1855", sex="F"),
+        _person("C1", "Otto", "Brenner", "12 Nov 1883"),
+        _person("C2", "Otto", "Brenner", "12 Nov 1883"),
+    ]
+    relationships = []
+    for child_id in ("C1", "C2"):
+        relationships.append(_edge("F1", "parent-child", child_id, document_url=child_id))
+        relationships.append(_edge("M1", "parent-child", child_id, document_url=child_id))
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_pairs == 0
+    assert result.cross_document_row_candidates == 0
+    assert result.cross_document_row_refusals == {}
+
+
+def test_cross_document_report_prints_exactly_the_two_planned_lines():
+    """The default report gains the plan's two verbatim lines, in the plan's
+    order and position, with every reachable reason printed."""
+    mod = _load_script()
+    people, relationships = _cross_document_export()
+    output = mod.format_report(mod.census(people, relationships))
+    assert "cross_document_row_candidates 1 of 1 pairs" in output
+    assert (
+        "refused: same_document=0 year_only=0 date_mismatch=0 "
+        "place_mismatch=0 co_children=0 direct_edge=0"
+    ) in output
+    assert output.index("concurrent_union_father_candidates") < output.index(
+        "cross_document_row_candidates"
+    ) < output.index("reference_baseline")
+
+    refused = mod.format_report(
+        mod.census(*_cross_document_export(right_birth="14 Nov 1883"))
+    )
+    assert "cross_document_row_candidates 0 of 1 pairs" in refused
+    assert "refused: same_document=0 year_only=0 date_mismatch=1 " in refused
+
+
+def test_cross_document_report_and_listing_are_byte_identical_across_two_runs(tmp_path, capsys):
+    """Determinism over the whole new path: pair details are sorted, the
+    refusal map is rendered in a fixed order, and the CSVs' row order must not
+    leak into either surface."""
+    mod = _load_script()
+    people, relationships = _cross_document_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+        "--list-cross-document-candidates",
+    ]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    second = capsys.readouterr().out
+    assert first == second, "the cross-document census is not deterministic"
+    assert "cross_document_row_candidates 1 of 1 pairs" in first
+
+
+def test_cross_document_default_report_is_name_free_and_the_listing_names_the_pairs(
+    tmp_path, capsys
+):
+    """INV-05: the default report carries no name, id or input path; the
+    opt-in listing is the only name-bearing surface and prints both given
+    names, the surname and the stated data."""
+    mod = _load_script()
+    people, relationships = _cross_document_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = ["--people", str(people_path), "--relationships", str(relationships_path)]
+
+    assert mod.main(argv) == 0
+    default_output = capsys.readouterr().out
+    for leaked in (
+        "Otto", "Wilhelm", "Brenner", "Karl", "Dorothea", "Vogt",
+        "C1", "C2", "F1", str(tmp_path),
+    ):
+        assert leaked not in default_output, f"INV-05: the report leaked {leaked!r}"
+
+    assert mod.main(argv + ["--list-cross-document-candidates"]) == 0
+    listing = capsys.readouterr().out.split("cross-document row candidates", 1)[1]
+    assert "pair C1 C2 given=Otto|Wilhelm surname=Brenner" in listing
+    assert "birth=12 Nov 1883 co_children=3 verdict=would_merge" in listing
+
+
+def test_cross_document_path_never_opens_a_socket_and_writes_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    """The new counter and its name-bearing listing stay read-only and
+    offline: every socket constructor poisoned, and not one file written."""
+    def _poison(*_args, **_kwargs):
+        raise AssertionError("the cross-document census must never open a socket")
+
+    for name in ("socket", "create_connection", "socketpair", "create_server"):
+        monkeypatch.setattr(socket, name, _poison)
+
+    mod = _load_script()
+    people, relationships = _cross_document_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+        "--list-cross-document-candidates",
+    ]) == 0
+    output = capsys.readouterr().out
+    after = sorted(path.name for path in tmp_path.iterdir())
+    assert before == after, "the cross-document census must write nothing to disk"
+    assert "cross_document_row_candidates 1 of 1 pairs" in output
+
+
+def test_cross_document_listing_shows_both_dates_when_they_disagree():
+    """A refused pair's listing line carries both stated dates and its
+    verdict, so an operator inspecting the corpus sees the disagreement
+    rather than one side of it."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(right_birth="14 Nov 1883")
+    listing = mod.format_cross_document_candidates(mod.census(people, relationships))
+    assert "birth=12 Nov 1883|14 Nov 1883" in listing
+    assert "verdict=date_mismatch" in listing
+
+
+# ---------------------------------------------------------------------------
+# Cross-document arithmetic pins (M057/S01/T02). The counter is the slice's
+# before/after instrument, so its arithmetic has to be pinned harder than one
+# fixture per reason: every measured pair lands in exactly one bucket, the
+# report line reconciles with the refusal map, the counts and the listing are
+# independent of the CSVs' row order, and a blank document cell is never
+# read as two rows sharing a document.
+# ---------------------------------------------------------------------------
+
+
+def _cross_document_family(
+    prefix,
+    surname,
+    *,
+    left_birth="12 Nov 1883",
+    right_birth="12 Nov 1883",
+    left_place="",
+    right_place="",
+    left_doc=None,
+    right_doc=None,
+    co_children=2,
+    extra_relationships=(),
+):
+    """One independent family block: a parent pair and two differently-named
+    children carrying the same family-sheet row in two documents.
+
+    Surnames/given names are SYNTHETIC_POOL only (INV-05). The block gets a
+    distinct id prefix so blocks can be concatenated without parent sets or
+    ids colliding; co-children carry birth years that never equal the
+    candidates' year, so they add no extra measured pair."""
+    father = f"{prefix}-F"
+    mother = f"{prefix}-M"
+    left = f"{prefix}-C1"
+    right = f"{prefix}-C2"
+    left_doc = f"{prefix}-doc-a" if left_doc is None else left_doc
+    right_doc = f"{prefix}-doc-b" if right_doc is None else right_doc
+    people = [
+        _person(father, "Karl", surname, "1850", sex="M"),
+        _person(mother, "Dorothea", surname, "1855", sex="F"),
+        _person(left, "Otto", surname, left_birth, birth_place=left_place),
+        _person(right, "Wilhelm", surname, right_birth, birth_place=right_place),
+    ]
+    relationships = [
+        _edge(father, "parent-child", left, document_url=left_doc),
+        _edge(mother, "parent-child", left, document_url=left_doc),
+        _edge(father, "parent-child", right, document_url=right_doc),
+        _edge(mother, "parent-child", right, document_url=right_doc),
+    ]
+    for index in range(co_children):
+        child = f"{prefix}-S{index + 1}"
+        people.append(
+            _person(child, ("Emma", "Marta")[index], surname, str(1870 + index * 2))
+        )
+        relationships.append(_edge(father, "parent-child", child, document_url=left_doc))
+        relationships.append(_edge(mother, "parent-child", child, document_url=left_doc))
+    relationships.extend(extra_relationships)
+    return people, relationships
+
+
+def _cross_document_mixed_export():
+    """Seven independent family blocks: one would-merge pair plus exactly one
+    pair refused for each reachable reason. Distinct surnames keep every pair
+    inside its block, so the counts must reconcile by construction."""
+    blocks = [
+        _cross_document_family("W", "Brenner"),
+        _cross_document_family("S", "Kessler", left_doc="S-doc", right_doc="S-doc"),
+        _cross_document_family("D", "Rehberg", right_birth="14 Nov 1883"),
+        _cross_document_family("Y", "Adler", right_birth="1883"),
+        _cross_document_family("C", "Woltdammmann", co_children=1),
+        _cross_document_family(
+            "E", "Steinmark", extra_relationships=[_edge("E-C2", "sibling", "E-C1")]
+        ),
+        _cross_document_family(
+            "P", "Ehrenhold",
+            left_place="Sterbweideenstal", right_place="Alt Arcis",
+        ),
+    ]
+    people: list[dict[str, str]] = []
+    relationships: list[dict[str, str]] = []
+    for block_people, block_relationships in blocks:
+        people.extend(block_people)
+        relationships.extend(block_relationships)
+    return people, relationships
+
+
+def test_cross_document_counts_reconcile_with_every_refusal_in_one_corpus():
+    """Every measured pair is in exactly one bucket: would-merge plus the six
+    refusal reasons equals the denominator, and the printed line reports the
+    same numbers the refusal map holds."""
+    mod = _load_script()
+    people, relationships = _cross_document_mixed_export()
+    result = mod.census(people, relationships)
+
+    assert result.cross_document_row_pairs == 7
+    assert result.cross_document_row_candidates == 1
+    assert result.cross_document_row_refusals == {
+        mod.REFUSE_CD_SAME_DOCUMENT: 1,
+        mod.REFUSE_CD_DATE_MISMATCH: 1,
+        mod.REFUSE_CD_YEAR_ONLY: 1,
+        mod.REFUSE_CD_CO_CHILDREN: 1,
+        mod.REFUSE_CD_DIRECT_EDGE: 1,
+        mod.REFUSE_CD_PLACE_MISMATCH: 1,
+    }
+    assert result.cross_document_row_candidates + sum(
+        result.cross_document_row_refusals.values()
+    ) == result.cross_document_row_pairs
+    assert len(result.cross_document_pairs) == result.cross_document_row_pairs
+    assert sorted(pair.verdict for pair in result.cross_document_pairs) == sorted(
+        [mod.CROSS_DOCUMENT_VERDICT_MERGE, *result.cross_document_row_refusals]
+    )
+
+    output = mod.format_report(result)
+    assert _cross_document_counts(output) == (1, 7)
+    assert _refused_counts(output) == {
+        mod.REFUSE_CD_SAME_DOCUMENT: "1",
+        mod.REFUSE_CD_YEAR_ONLY: "1",
+        mod.REFUSE_CD_DATE_MISMATCH: "1",
+        mod.REFUSE_CD_PLACE_MISMATCH: "1",
+        mod.REFUSE_CD_CO_CHILDREN: "1",
+        mod.REFUSE_CD_DIRECT_EDGE: "1",
+    }
+
+
+def test_cross_document_counts_and_listing_ignore_csv_row_order():
+    """Determinism means more than two identical runs over one file: reversing
+    both CSVs must not move a pair between buckets or reorder the listing."""
+    mod = _load_script()
+    people, relationships = _cross_document_mixed_export()
+    forward = mod.census(people, relationships)
+    backward = mod.census(list(reversed(people)), list(reversed(relationships)))
+
+    assert backward.cross_document_row_pairs == forward.cross_document_row_pairs == 7
+    assert backward.cross_document_row_candidates == forward.cross_document_row_candidates == 1
+    assert backward.cross_document_row_refusals == forward.cross_document_row_refusals
+    assert backward.cross_document_pairs == forward.cross_document_pairs
+    assert mod.format_report(backward) == mod.format_report(forward)
+    assert mod.format_cross_document_candidates(
+        backward
+    ) == mod.format_cross_document_candidates(forward)
+
+
+def test_cross_document_blank_document_urls_are_not_shared_evidence():
+    """Two blank cells are not one shared document: the pair stays a
+    would-merge candidate instead of being refused as co-listed."""
+    mod = _load_script()
+    people, relationships = _cross_document_export(left_doc="", right_doc="")
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_pairs == 1
+    assert result.cross_document_row_candidates == 1
+    assert result.cross_document_row_refusals == {}
+
+
+def test_cross_document_three_transcriptions_of_one_row_count_three_pairs():
+    """A group of three differently-named ids is three unordered pairs, each
+    classified once -- no per-run double count and no pair dropped."""
+    mod = _load_script()
+    people = [
+        _person("F1", "Karl", "Brenner", "1850", sex="M"),
+        _person("M1", "Dorothea", "Brenner", "1855", sex="F"),
+        _person("C1", "Otto", "Brenner", "12 Nov 1883"),
+        _person("C2", "Wilhelm", "Brenner", "12 Nov 1883"),
+        _person("C3", "Emma", "Brenner", "12 Nov 1883"),
+        _person("S1", "Marta", "Brenner", "1876"),
+        _person("S2", "Ida", "Brenner", "1878"),
+    ]
+    relationships = []
+    for child_id, document_url in (("C1", "doc-a"), ("C2", "doc-b"), ("C3", "doc-c")):
+        relationships.append(
+            _edge("F1", "parent-child", child_id, document_url=document_url)
+        )
+        relationships.append(
+            _edge("M1", "parent-child", child_id, document_url=document_url)
+        )
+    for child_id in ("S1", "S2"):
+        relationships.append(_edge("F1", "parent-child", child_id, document_url="doc-a"))
+        relationships.append(_edge("M1", "parent-child", child_id, document_url="doc-a"))
+
+    result = mod.census(people, relationships)
+    assert result.cross_document_row_pairs == 3
+    assert result.cross_document_row_candidates == 3
+    assert result.cross_document_row_refusals == {}
+    assert [(pair.left_id, pair.right_id) for pair in result.cross_document_pairs] == [
+        ("C1", "C2"),
+        ("C1", "C3"),
+        ("C2", "C3"),
+    ]
+    assert [pair.co_children for pair in result.cross_document_pairs] == [3, 3, 3]
+
+
+def test_cross_document_refuses_when_both_sides_state_only_a_year():
+    """Partial on both sides is still partial: two stated years cannot
+    positively agree on the calendar day."""
+    mod = _load_script()
+    for left, right in (("1883", "1883"), ("Nov 1883", "Nov 1883")):
+        people, relationships = _cross_document_export(
+            left_birth=left, right_birth=right
+        )
+        result = mod.census(people, relationships)
+        assert result.cross_document_row_pairs == 1, (left, right)
+        assert result.cross_document_row_candidates == 0, (left, right)
+        assert result.cross_document_row_refusals == {mod.REFUSE_CD_YEAR_ONLY: 1}, (
+            left, right,
+        )
+
+
+def test_cross_document_detects_a_direct_edge_in_either_direction():
+    """Any relationship row joins the two ids: the refusal is undirected, so
+    sibling or spouse in either orientation is the same refusal."""
+    mod = _load_script()
+    for edge in (
+        _edge("C1", "sibling", "C2"),
+        _edge("C2", "sibling", "C1"),
+        _edge("C1", "spouse", "C2"),
+        _edge("C2", "spouse", "C1"),
+    ):
+        people, relationships = _cross_document_export(extra_relationships=[edge])
+        result = mod.census(people, relationships)
+        assert result.cross_document_row_pairs == 1
+        assert result.cross_document_row_candidates == 0
+        assert result.cross_document_row_refusals == {mod.REFUSE_CD_DIRECT_EDGE: 1}
+
+
+def test_cross_document_mixed_corpus_report_names_nothing_and_the_listing_names_the_pairs():
+    """INV-05 over the reconciliation corpus: the default report never names a
+    family, while the opt-in listing carries the pairs and their verdicts,
+    refused ones included."""
+    mod = _load_script()
+    people, relationships = _cross_document_mixed_export()
+    result = mod.census(people, relationships)
+
+    output = mod.format_report(result)
+    for leaked in (
+        "Brenner", "Kessler", "Rehberg", "Adler", "Woltdammmann", "Steinmark",
+        "Ehrenhold", "Otto", "Wilhelm", "Karl", "Dorothea", "Emma", "Marta",
+        "C1", "C2", "S1",
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+
+    listing = mod.format_cross_document_candidates(result)
+    assert "Otto|Wilhelm" in listing
+    assert "surname=Brenner" in listing
+    assert "verdict=would_merge" in listing
+    for reason in (
+        mod.REFUSE_CD_SAME_DOCUMENT,
+        mod.REFUSE_CD_DATE_MISMATCH,
+        mod.REFUSE_CD_YEAR_ONLY,
+        mod.REFUSE_CD_CO_CHILDREN,
+        mod.REFUSE_CD_DIRECT_EDGE,
+        mod.REFUSE_CD_PLACE_MISMATCH,
+    ):
+        assert f"verdict={reason}" in listing, reason

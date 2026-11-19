@@ -4,8 +4,10 @@ This is the measuring instrument for the M042 review-verdict work: every
 later fix in the milestone claims a before/after number, and this script
 produces that number from an existing export without touching the network,
 the cache, or the export itself. It never opens a socket, never reads
-``.odessa_cache``, and its only imports from the package are the parser's
-own placeholder-marker constant. It reads two CSVs (the ``<base>_people.csv``
+``.odessa_cache``, and its only imports from the package are three pure
+readers: the parser's placeholder-marker constant, the chronological date
+parser (``sanity.parse_date``) and the curated place normalizer
+(``normalization.normalize_place``). It reads two CSVs (the ``<base>_people.csv``
 and ``<base>_relationships.csv`` written by ``odessa_tool.csv_export``) and,
 optionally, a crawl run log (``search_log_*.txt``).
 
@@ -166,6 +168,53 @@ Concurrent-union father counter (M061/S01)
     (windows touch or are one year apart), and ``separated_windows`` (a
     serial remarriage, windows further apart than one year).
 
+Cross-document family-row counter (M057/S01)
+--------------------------------------------
+
+13. ``cross_document_row_candidates`` -- pairs of differently-named persons
+    that could be one family-sheet row transcribed into two source
+    documents. The denominator is every pair of persons stating the same
+    surname, the same non-empty parent set and the same birth YEAR whose
+    canonical ``person_identity_key``s differ (an identical key is counter
+    7's split-fragment shape, not a rename; a blank or placeholder name is
+    not an identity at all). Each pair is classified as would-merge only when
+    every condition holds; otherwise the FIRST failing reason is recorded,
+    in this order:
+
+    * ``same_document`` -- a shared parent's parent-child rows cite one
+      document url for both ids: a duplicate row (or twins) in one
+      transcription, not a rename across two sources;
+    * ``parent_set`` -- defensive only: the parent sets are not equal and
+      non-empty (the grouping key already holds them and rows with no
+      recorded parent never enter the pool, so only a malformed row or a
+      direct caller reaches this);
+    * ``year_only`` -- a stated birth date does not parse to year, month
+      and day through ``sanity.parse_date`` (a bare year, a month-only
+      date, an unparseable cell or no date at all cannot positively agree);
+    * ``date_mismatch`` -- two full dates name different calendar days;
+    * ``place_mismatch`` -- both sides state a birth place and
+      ``normalize_place`` does not make them one village;
+    * ``co_children`` -- fewer than two distinct children of the shared
+      parent set besides the pair itself (a row transcribed twice carries
+      the same siblings);
+    * ``direct_edge`` -- some relationship row already joins the two ids.
+
+    Printed as ``cross_document_row_candidates <would-merge> of <pairs>
+    pairs`` followed by the fixed ``refused:`` line (the six reachable
+    reasons, always all printed, so a zero is explained rather than
+    omitted). The denominator groups by stated birth *year* rather than by
+    the raw date text: year is the finest granularity a duplicate
+    transcription can be compared on across two transcriptions, and it is
+    what leaves a month/day disagreement visible as ``date_mismatch``
+    instead of dropping the pair out of the measured population.
+
+    ``--list-cross-document-candidates`` is the census's ONLY name-bearing
+    surface: one stdout line per candidate pair with both ids, both given
+    names, the stated surname, the stated birth date text (both sides when
+    they differ), the shared co-child count and the pair's verdict. Nothing
+    is written to disk, and its output must never be redirected into a
+    tracked file (INV-05).
+
 INV-05
 ------
 
@@ -201,7 +250,11 @@ value in this table; its first measured baseline is recorded name-free in
 ``docs/open_tasks.md``.  The concurrent-union father counter (12) arrived
 with M061/S01 and has no value in this table either; it measures the split
 predicate the graph pass implements in M061/S02, and its first measured
-baseline is likewise recorded name-free in ``docs/open_tasks.md``.
+baseline is likewise recorded name-free in ``docs/open_tasks.md``.  The
+cross-document family-row counter (13) arrived with M057/S01 and has no
+value in this table either; it measures the merge predicate the graph pass
+implements in M057/S02-S05, and its first measured baseline is likewise
+recorded name-free in ``docs/open_tasks.md``.
 
 Usage
 -----
@@ -214,11 +267,17 @@ Usage
         --log odessa_results/search_log_20261101_120000.txt --with-baseline
     python scripts/report_identity_defects.py --export-dir odessa_results \\
         --list-contamination-candidates
+    python scripts/report_identity_defects.py --export-dir odessa_results \\
+        --list-cross-document-candidates
 
 Exit codes: 0 on a completed census, 2 on unusable/missing input (argparse
 errors), in every mode. The opt-in ``--list-contamination-candidates``
 listing is part of a completed census run (exit 0): it prints ids only to
-stdout and, like the counters, writes nothing to disk. The script never
+stdout and, like the counters, writes nothing to disk. The opt-in
+``--list-cross-document-candidates`` listing is the one exception to the
+name-free rule: it is stdout-only, writes nothing to disk, and must never
+be redirected into a tracked file (INV-05) -- the pairs are operator state
+that belongs in an export, never in the repository. The script never
 modifies its inputs.
 
 ``--export-dir`` (also accepted as ``--directory``) discovers the single
@@ -265,8 +324,10 @@ if str(_REPO_ROOT) not in sys.path:
 from odessa_tool.extraction import _NOT_A_NAME  # noqa: E402  (path setup above)
 from odessa_tool.normalization import (  # noqa: E402  (path setup above)
     load_variant_table,
+    normalize_place,
     person_identity_key,
 )
+from odessa_tool.sanity import parse_date  # noqa: E402  (path setup above)
 
 # Symmetric edge types: (a, b) and (b, a) are the same relationship.
 _SYMMETRIC_TYPES = frozenset({"spouse", "sibling"})
@@ -331,6 +392,35 @@ REFUSE_CU_SAME_MOTHER = "same_mother"
 REFUSE_CU_DIRECT_EDGE = "direct_edge"
 REFUSE_CU_ADJACENT_WINDOWS = "adjacent_windows"
 REFUSE_CU_SEPARATED_WINDOWS = "separated_windows"
+
+# M057/S01 cross-document family-row refusals. Stable strings -- the tests pin
+# them verbatim, and the six reachable ones print in this fixed order so a
+# zero is explained rather than omitted.
+REFUSE_CD_SAME_DOCUMENT = "same_document"
+REFUSE_CD_PARENT_SET = "parent_set"
+REFUSE_CD_YEAR_ONLY = "year_only"
+REFUSE_CD_DATE_MISMATCH = "date_mismatch"
+REFUSE_CD_PLACE_MISMATCH = "place_mismatch"
+REFUSE_CD_CO_CHILDREN = "co_children"
+REFUSE_CD_DIRECT_EDGE = "direct_edge"
+CROSS_DOCUMENT_VERDICT_MERGE = "would_merge"
+
+# The reasons the report line prints. ``parent_set`` is absent by design: it
+# is a defensive guard the grouping key makes unreachable, and printing a
+# permanently-zero bucket would suggest the census had looked for a shape it
+# cannot observe.
+_CROSS_DOCUMENT_PRINTED_REFUSALS = (
+    REFUSE_CD_SAME_DOCUMENT,
+    REFUSE_CD_YEAR_ONLY,
+    REFUSE_CD_DATE_MISMATCH,
+    REFUSE_CD_PLACE_MISMATCH,
+    REFUSE_CD_CO_CHILDREN,
+    REFUSE_CD_DIRECT_EDGE,
+)
+
+# A family-sheet row transcribed twice carries the same siblings; fewer than
+# two co-children besides the pair is not that shape.
+MIN_CROSS_DOCUMENT_CO_CHILDREN = 2
 
 # M061: a union window is only meaningful from two stated births -- one birth
 # is a point, not a childbearing window, and comparing points would count a
@@ -431,6 +521,22 @@ def read_relationships(path: Path) -> tuple[list[dict[str, str]], int]:
 
 
 @dataclass(frozen=True)
+class CrossDocumentPair:
+    """One cross-document candidate pair, with the stated data the opt-in
+    listing prints (the only name-bearing surface of the census)."""
+
+    left_id: str
+    right_id: str
+    left_given: str
+    right_given: str
+    surname: str
+    birth_date: str
+    right_birth_date: str
+    co_children: int
+    verdict: str
+
+
+@dataclass(frozen=True)
 class Census:
     people_rows: int
     relationship_rows: int
@@ -469,6 +575,15 @@ class Census:
     concurrent_union_father_candidates: int = 0
     concurrent_union_father_population: int = 0
     concurrent_union_father_refusals: dict[str, int] = field(default_factory=dict)
+    # M057/S01 cross-document family-row shape. ``pairs`` is the denominator
+    # (every cross-key same-surname/same-parents/same-year pair); the
+    # candidate count is how many of those the merge predicate accepts.
+    cross_document_row_candidates: int = 0
+    cross_document_row_pairs: int = 0
+    cross_document_row_refusals: dict[str, int] = field(default_factory=dict)
+    # Pair details for --list-cross-document-candidates only. Never rendered
+    # by format_report: the default output stays name-free and id-free.
+    cross_document_pairs: tuple[CrossDocumentPair, ...] = ()
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -1529,6 +1644,249 @@ def _concurrent_union_fathers(
     return len(candidates), population, dict(refusals), candidates
 
 
+# ---------------------------------------------------------------------------
+# Cross-document family-row candidates (M057/S01). The merge the graph pass
+# implements in M057/S02-S05 joins two differently-named person nodes only
+# when their records are one family-sheet row transcribed into two source
+# documents. This counter measures that predicate over an export, so the
+# merge has a before/after number and each refusal is explained.
+# ---------------------------------------------------------------------------
+
+
+def _documents_by_parent_child(
+    relationship_rows: list[dict[str, str]],
+) -> dict[tuple[str, str], set[str]]:
+    """(parent id, child id) -> the document urls its parent-child rows cite.
+
+    Read raw from the export (no normalisation): two rows cite one document
+    exactly when the export wrote the same url, and that is what the
+    ``same_document`` refusal rests on. A blank url is no evidence, so it
+    never joins the set -- two blank cells must not read as one document.
+    """
+    documents: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in relationship_rows:
+        if row.get("relation_type") != "parent-child":
+            continue
+        parent_id = row.get("person_a_id", "")
+        child_id = row.get("person_b_id", "")
+        url = (row.get("document_url") or "").strip()
+        if parent_id and child_id and url:
+            documents[(parent_id, child_id)].add(url)
+    return documents
+
+
+def _cross_document_date_key(text: str) -> tuple[str, str]:
+    """Grouping key for a stated birth date.
+
+    The export carries one date cell per person and it may be a full date
+    (``12 Nov 1883``), a year (``1883``) or unparseable text. Two rows are
+    comparable on the calendar they name, so a parseable date groups by its
+    stated YEAR -- the finest shared granularity a duplicate transcription
+    must agree on -- leaving a month/day disagreement to the
+    ``date_mismatch`` refusal. An unparseable cell groups only with the
+    identical text: absence of a date is not a shared date.
+    """
+    parsed = parse_date(text)
+    if parsed is None:
+        return ("unparsed", (text or "").strip().casefold())
+    return ("year", str(parsed.year))
+
+
+def _plain_identity_key(row: dict[str, str]) -> tuple[str, str] | None:
+    """The engine's canonical ``(given, surname)`` identity key for one row.
+
+    None when the row cannot carry an identity (a blank or placeholder
+    name). Two rows carry one canonical name when these tuples are equal --
+    the pair this counter must NOT classify: one name recorded twice is
+    counter 7's fragment shape, not a cross-document rename.
+    """
+    key = person_identity_key(
+        row.get("given_name", ""), row.get("surname", ""), _variant_table(),
+    )
+    if not key.is_matchable:
+        return None
+    return key.given, key.surname
+
+
+def _co_children(
+    shared_parents: frozenset[str],
+    pair_ids: tuple[str, str],
+    children_by_parent: dict[str, set[str]],
+) -> int:
+    """Distinct children of the shared parent set besides the pair itself.
+
+    A child belongs to the shared family when every shared parent is among
+    its recorded parents, so a child of one of the two is not counted.
+    """
+    parent_sets = [children_by_parent.get(parent_id, set()) for parent_id in shared_parents]
+    if not parent_sets:
+        return 0
+    common = set(parent_sets[0])
+    for other in parent_sets[1:]:
+        common &= other
+    common.difference_update(pair_ids)
+    return len(common)
+
+
+def _classify_cross_document_pair(
+    left: dict[str, str],
+    right: dict[str, str],
+    parents: dict[str, set[str]],
+    documents: dict[tuple[str, str], set[str]],
+    children_by_parent: dict[str, set[str]],
+    direct_pairs: set[tuple[str, str]],
+) -> tuple[str, int]:
+    """(verdict, co-child count) for one candidate pair.
+
+    ``would_merge`` when every condition holds; otherwise the FIRST failing
+    refusal reason, in the documented precedence order. The co-child count is
+    computed unconditionally because the opt-in listing prints it for every
+    pair, refused or not.
+    """
+    left_id = left.get("id", "")
+    right_id = right.get("id", "")
+    pair = tuple(sorted((left_id, right_id)))
+    left_parents = parents.get(left_id, set())
+    right_parents = parents.get(right_id, set())
+    shared = frozenset(left_parents & right_parents)
+    co_children = _co_children(shared, pair, children_by_parent)
+
+    # 1. same_document: a shared parent cites one document for both ids, so
+    # the two rows are the same transcription (twins or a duplicate row),
+    # not one row renamed across two sources.
+    for parent_id in sorted(shared):
+        left_docs = documents.get((parent_id, left_id), set())
+        right_docs = documents.get((parent_id, right_id), set())
+        if left_docs & right_docs:
+            return REFUSE_CD_SAME_DOCUMENT, co_children
+
+    # 2. parent_set: a defensive guard only. The grouping key already holds
+    # the parent set and rows with no recorded parent never enter the pool,
+    # so this fires only for a malformed row or a direct caller.
+    if not shared or left_parents != right_parents:
+        return REFUSE_CD_PARENT_SET, co_children
+
+    # 3. year_only: a full year+month+day is the only stated date that can
+    # positively agree, so a side without one settles nothing.
+    left_date = parse_date((left.get("birth_year") or "").strip())
+    right_date = parse_date((right.get("birth_year") or "").strip())
+    if (
+        left_date is None or right_date is None
+        or left_date.month is None or left_date.day is None
+        or right_date.month is None or right_date.day is None
+    ):
+        return REFUSE_CD_YEAR_ONLY, co_children
+
+    # 4. date_mismatch: the two full dates are not the same calendar day.
+    if (left_date.year, left_date.month, left_date.day) != (
+        right_date.year, right_date.month, right_date.day
+    ):
+        return REFUSE_CD_DATE_MISMATCH, co_children
+
+    # 5. place_mismatch: both sides state a birth place and the curated
+    # place groups do not make them one village.
+    left_place = (left.get("birth_place") or "").strip()
+    right_place = (right.get("birth_place") or "").strip()
+    if left_place and right_place:
+        if normalize_place(left_place) != normalize_place(right_place):
+            return REFUSE_CD_PLACE_MISMATCH, co_children
+
+    # 6. co_children: a family-sheet row transcribed twice carries the same
+    # siblings; fewer than two besides the pair is not that shape.
+    if co_children < MIN_CROSS_DOCUMENT_CO_CHILDREN:
+        return REFUSE_CD_CO_CHILDREN, co_children
+
+    # 7. direct_edge: the two ids are already joined in the export.
+    if pair in direct_pairs:
+        return REFUSE_CD_DIRECT_EDGE, co_children
+
+    return CROSS_DOCUMENT_VERDICT_MERGE, co_children
+
+
+def _cross_document_row_candidates(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+) -> tuple[int, int, dict[str, int], list[CrossDocumentPair]]:
+    """(would-merge, candidate pairs, refusal counts, pair details).
+
+    The denominator is every pair of persons carrying the same surname, the
+    same non-empty parent set and the same stated birth year, whose canonical
+    identity keys differ. Each such pair lands in exactly one bucket -- the
+    would-merge count or one refusal reason -- so the counts always
+    reconcile and a zero is explained. See the module docstring's counter 13
+    for the predicate and the refusal vocabulary.
+    """
+    parents = _parents_by_child(relationship_rows)
+    documents = _documents_by_parent_child(relationship_rows)
+    direct_pairs = _direct_pairs(relationship_rows)
+    children_by_parent: dict[str, set[str]] = defaultdict(set)
+    for child_id, parent_ids in parents.items():
+        for parent_id in parent_ids:
+            children_by_parent[parent_id].add(child_id)
+
+    groups: dict[
+        tuple[str, frozenset[str], tuple[str, str]], list[tuple[dict[str, str], tuple[str, str]]]
+    ] = defaultdict(list)
+    for row in people_rows:
+        person_id = row.get("id", "")
+        if not person_id:
+            continue
+        surname = (row.get("surname") or "").strip()
+        # A blank or placeholder surname is not an identity (the parser's own
+        # rule), and a family-sheet row requires stated parents: a person with
+        # none has no family row that could be shared across documents.
+        if not surname or surname.casefold() in _NOT_A_NAME:
+            continue
+        parent_set = frozenset(parents.get(person_id, ()))
+        if not parent_set:
+            continue
+        key = _plain_identity_key(row)
+        if key is None:
+            continue
+        date_key = _cross_document_date_key((row.get("birth_year") or "").strip())
+        groups[(surname.casefold(), parent_set, date_key)].append((row, key))
+
+    refusals: Counter[str] = Counter()
+    details: list[CrossDocumentPair] = []
+    pairs_total = 0
+    would_merge = 0
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        ordered = sorted(members, key=lambda member: member[0].get("id", ""))
+        for index, (left, left_key) in enumerate(ordered):
+            for right, right_key in ordered[index + 1:]:
+                if left_key == right_key:
+                    # One canonical name is counter 7's fragment shape, not a
+                    # cross-document rename.
+                    continue
+                pairs_total += 1
+                verdict, co_children = _classify_cross_document_pair(
+                    left, right, parents, documents, children_by_parent, direct_pairs,
+                )
+                if verdict == CROSS_DOCUMENT_VERDICT_MERGE:
+                    would_merge += 1
+                else:
+                    refusals[verdict] += 1
+                details.append(
+                    CrossDocumentPair(
+                        left_id=left.get("id", ""),
+                        right_id=right.get("id", ""),
+                        left_given=(left.get("given_name") or "").strip(),
+                        right_given=(right.get("given_name") or "").strip(),
+                        surname=(left.get("surname") or "").strip(),
+                        birth_date=(left.get("birth_year") or "").strip(),
+                        right_birth_date=(right.get("birth_year") or "").strip(),
+                        co_children=co_children,
+                        verdict=verdict,
+                    )
+                )
+    # Deterministic regardless of the CSVs' row order and of dict insertion
+    # order: the listing and the report are byte-identical across runs.
+    details.sort(key=lambda pair: (pair.left_id, pair.right_id))
+    return would_merge, pairs_total, dict(refusals), details
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -1586,6 +1944,12 @@ def census(
     union_split_count, union_population, union_refusals, union_ids = (
         _concurrent_union_fathers(people_rows, relationship_rows)
     )
+    (
+        cross_document_count,
+        cross_document_pairs_total,
+        cross_document_refusals,
+        cross_document_details,
+    ) = _cross_document_row_candidates(people_rows, relationship_rows)
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -1623,6 +1987,10 @@ def census(
         concurrent_union_father_candidates=union_split_count,
         concurrent_union_father_population=union_population,
         concurrent_union_father_refusals=union_refusals,
+        cross_document_row_candidates=cross_document_count,
+        cross_document_row_pairs=cross_document_pairs_total,
+        cross_document_row_refusals=cross_document_refusals,
+        cross_document_pairs=tuple(cross_document_details),
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -1693,6 +2061,17 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         _refusal_line(
             "concurrent_union_father", result.concurrent_union_father_refusals,
         ),
+        # M057/S01: the cross-document family-row counter. The two lines are
+        # verbatim from the slice plan; the refusal line always prints every
+        # reachable reason so a zero is explained rather than omitted.
+        "cross_document_row_candidates "
+        f"{result.cross_document_row_candidates} of "
+        f"{result.cross_document_row_pairs} pairs",
+        "refused: "
+        + " ".join(
+            f"{reason}={result.cross_document_row_refusals.get(reason, 0)}"
+            for reason in _CROSS_DOCUMENT_PRINTED_REFUSALS
+        ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
     if with_baseline:
@@ -1743,6 +2122,45 @@ def format_contamination_candidates(result: Census) -> str:
     lines.extend(
         f"  union-father {ref(person_id)}"
         for person_id in result.concurrent_union_father_ids
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _listing_birth(pair: CrossDocumentPair) -> str:
+    """The stated birth date text for one listing line.
+
+    One date when both sides state the same text; both sides separated by a
+    pipe when they differ, so a refused pair shows the disagreement instead
+    of one side of it. A missing date is printed as ``-``.
+    """
+    left = pair.birth_date or "-"
+    if pair.right_birth_date == pair.birth_date:
+        return left
+    return f"{left}|{pair.right_birth_date or '-'}"
+
+
+def format_cross_document_candidates(result: Census) -> str:
+    """The opt-in name-bearing listing: one line per candidate pair.
+
+    This is the ONLY surface of the census that prints a person name -- the
+    default report stays counts-only (INV-05). It is stdout-only by design:
+    the pairs describe operator state, and redirecting it into a tracked file
+    would re-expose the family the export must never put in the repository.
+    """
+    lines = [
+        "cross-document row candidates -- the only name-bearing surface "
+        "(stdout only; never commit)",
+        f"pairs: {len(result.cross_document_pairs)} "
+        f"(would_merge: {result.cross_document_row_candidates})",
+    ]
+    lines.extend(
+        "  pair "
+        f"{pair.left_id} {pair.right_id} "
+        f"given={pair.left_given}|{pair.right_given} "
+        f"surname={pair.surname} "
+        f"birth={_listing_birth(pair)} "
+        f"co_children={pair.co_children} verdict={pair.verdict}"
+        for pair in result.cross_document_pairs
     )
     return "\n".join(lines) + "\n"
 
@@ -1899,6 +2317,15 @@ def build_parser() -> argparse.ArgumentParser:
             "written to disk"
         ),
     )
+    parser.add_argument(
+        "--list-cross-document-candidates",
+        action="store_true",
+        help=(
+            "also print the cross-document family-row candidate pairs with "
+            "both given names -- the census's only name-bearing surface; "
+            "stdout only, never redirect into a tracked file (INV-05)"
+        ),
+    )
     return parser
 
 
@@ -1992,6 +2419,8 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.write(format_report(result, with_baseline=args.with_baseline))
     if args.list_contamination_candidates:
         sys.stdout.write(format_contamination_candidates(result))
+    if args.list_cross_document_candidates:
+        sys.stdout.write(format_cross_document_candidates(result))
     return 0
 
 
