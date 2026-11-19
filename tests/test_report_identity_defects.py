@@ -547,6 +547,28 @@ def test_side_file_only_export_dir_without_a_sibling_export_is_a_loud_error(
     assert "_people.csv" in err, err
 
 
+def test_byte_identical_sibling_exports_are_one_corpus_not_an_ambiguity(
+    tmp_path, capsys, monkeypatch
+):
+    """A root export plus a worktree copy of it is one corpus.
+
+    The operator's checkout and a repair milestone's worktree can hold
+    byte-identical copies of the export. Treating that as ambiguous would
+    make the slice-plan verify (``--directory odessa_results``) fail on a
+    layout that has exactly one distinct corpus; the identical copy must
+    collapse, while genuinely different exports stay refused (next test).
+    """
+    mod = _load_script()
+    repo, export_dir = _worktree_layout(tmp_path)
+    people = [_person("P1", "Otto", "Brenner", "1890")]
+    _write_export(repo / "odessa_results", people, [])
+    _write_export(repo / ".gsd-worktrees" / "copied" / "odessa_results", people, [])
+    monkeypatch.setenv("ODESSA_CENSUS_EXPORT_NOTE", "suppress")
+
+    assert mod.main(["--export-dir", str(export_dir)]) == 0
+    assert _counter(capsys.readouterr().out, "people_rows") == "1"
+
+
 def test_ambiguous_sibling_exports_are_refused_not_guessed(tmp_path, capsys):
     mod = _load_script()
     repo, export_dir = _worktree_layout(tmp_path)
@@ -1398,3 +1420,651 @@ def test_contamination_listing_is_byte_identical_across_two_runs_with_the_index(
     second = capsys.readouterr().out
     assert first == second, "the indexed contamination census is not deterministic"
     assert "borrowed_facts_by_field: death_year=1" in first
+
+
+# ---------------------------------------------------------------------------
+# Concurrent-union father counter (M061/S01). The counter measures the S02
+# split predicate offline: fathers with two recorded unions whose stated
+# childbearing windows overlap. One positive fixture exercises each clause of
+# the documented predicate; one negative fixture exercises each refusal.
+# ---------------------------------------------------------------------------
+
+
+def _concurrent_union_export(
+    union_a=("1877", "1880"),
+    union_b=("1879", "1884"),
+    *,
+    mother_a=("M1", "Dorothea", "Vogt"),
+    mother_b=("M2", "Rosina", "Keller"),
+):
+    """One father, two unions, four dated children -- the census's unit shape.
+
+    Children C1/C2 belong to union A, C3/C4 to union B. Names are
+    SYNTHETIC_POOL only (INV-05)."""
+    people = [
+        _person("F1", "Karl", "Brenner", "1856", sex="M"),
+        _person(*mother_a, sex="F"),
+        _person(*mother_b, sex="F"),
+        _person("C1", "Otto", "Brenner", union_a[0]),
+        _person("C2", "Emma", "Brenner", union_a[1]),
+        _person("C3", "Marta", "Brenner", union_b[0]),
+        _person("C4", "Wilhelm", "Brenner", union_b[1]),
+    ]
+    relationships = [
+        _edge("F1", "parent-child", "C1"),
+        _edge("M1", "parent-child", "C1"),
+        _edge("F1", "parent-child", "C2"),
+        _edge("M1", "parent-child", "C2"),
+        _edge("F1", "parent-child", "C3"),
+        _edge("M2", "parent-child", "C3"),
+        _edge("F1", "parent-child", "C4"),
+        _edge("M2", "parent-child", "C4"),
+    ]
+    return people, relationships
+
+
+def test_concurrent_union_father_counts_interleaved_births():
+    """A birth in one union strictly inside the other's window is the shape
+    M061 reads as two same-named men: union A 1877-1880, union B 1879-1884."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_export()
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 1
+    assert result.concurrent_union_father_population == 1
+    assert result.concurrent_union_father_refusals == {}
+    assert result.concurrent_union_father_ids == ("F1",)
+
+
+def test_concurrent_union_father_counts_more_than_one_shared_year_without_interleaving():
+    """Identical windows share four calendar years and no birth falls strictly
+    inside the other window, so only the second clause can count it."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_export(
+        union_a=("1877", "1880"), union_b=("1877", "1880")
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 1
+    assert result.concurrent_union_father_refusals == {}
+
+
+def test_concurrent_union_father_population_excludes_single_union_fathers():
+    """The denominator is fathers with two or more unions: a one-union father
+    is not measured at all, and a mother is never a father."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_export()
+    # Drop union B's children: the father now has one union.
+    single_people = [row for row in people if row["id"] not in ("C3", "C4")]
+    single_relationships = [
+        row for row in relationships
+        if row["person_b_id"] not in ("C3", "C4")
+    ]
+    result = mod.census(single_people, single_relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_population == 0
+    assert result.concurrent_union_father_refusals == {}
+
+
+def test_concurrent_union_father_refuses_incomplete_dates():
+    """The data-completeness refusals, in their documented precedence."""
+    mod = _load_script()
+
+    # missing_dates: no union holds a dated child at all.
+    people, relationships = _concurrent_union_export()
+    undated = [dict(row) for row in people]
+    for row in undated:
+        if row["id"] in ("C1", "C2", "C3", "C4"):
+            row["birth_year"] = ""
+    result = mod.census(undated, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_MISSING_DATES: 1}
+
+    # one_dated_child: one union holds a single dated child, so its window is
+    # a point rather than a childbearing window.
+    people, relationships = _concurrent_union_export()
+    one_dated = [dict(row) for row in people]
+    for row in one_dated:
+        if row["id"] == "C4":
+            row["birth_year"] = ""
+    result = mod.census(one_dated, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_ONE_DATED_CHILD: 1}
+
+    # unparseable_date: a stated birth cell carries no year.
+    people, relationships = _concurrent_union_export()
+    broken = [dict(row) for row in people]
+    for row in broken:
+        if row["id"] == "C1":
+            row["birth_year"] = "date not stated"
+    result = mod.census(broken, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {
+        mod.REFUSE_CU_UNPARSEABLE_DATE: 1
+    }
+
+
+def test_concurrent_union_father_refuses_structural_and_geometry_mismatches():
+    """The structural and window refusals: one shared year, a serial
+    remarriage, one woman recorded twice, and a recorded edge between the
+    two mothers."""
+    mod = _load_script()
+
+    # adjacent_windows: the second union's first child arrives the year the
+    # first union's last child was born -- the documented remarriage guard.
+    people, relationships = _concurrent_union_export(
+        union_a=("1870", "1875"), union_b=("1875", "1880")
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {
+        mod.REFUSE_CU_ADJACENT_WINDOWS: 1
+    }
+
+    # adjacent_windows, one year apart rather than touching.
+    people, relationships = _concurrent_union_export(
+        union_a=("1870", "1872"), union_b=("1873", "1876")
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_refusals == {
+        mod.REFUSE_CU_ADJACENT_WINDOWS: 1
+    }
+
+    # separated_windows: a serial remarriage with a gap wider than one year.
+    people, relationships = _concurrent_union_export(
+        union_a=("1870", "1872"), union_b=("1880", "1886")
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {
+        mod.REFUSE_CU_SEPARATED_WINDOWS: 1
+    }
+
+    # same_mother: both unions' mothers carry one canonical name -- one woman
+    # (or her same-named fragments) recorded twice, not two concurrent unions.
+    people, relationships = _concurrent_union_export(
+        mother_b=("M2", "Dorothea", "Vogt")
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_SAME_MOTHER: 1}
+
+    # direct_edge: the two union mothers are already joined in the export, so
+    # the census refuses to assert they are wives of two different men.
+    people, relationships = _concurrent_union_export()
+    relationships = relationships + [_edge("M1", "sibling", "M2")]
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_DIRECT_EDGE: 1}
+
+
+def test_concurrent_union_father_line_counts_reconcile():
+    """would-split plus every refusal equals the measured population, so a
+    zero is always explained rather than silent."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_export()
+    output = mod.format_report(mod.census(people, relationships))
+    assert _counter(output, "concurrent_union_father_candidates") == "1 of 1 fathers"
+    assert "concurrent_union_father_refusals:\n" in output, (
+        "an empty refusal map still prints its label, so a zero stays explained"
+    )
+
+    separated, separated_relationships = _concurrent_union_export(
+        union_a=("1870", "1872"), union_b=("1880", "1886")
+    )
+    output = mod.format_report(mod.census(separated, separated_relationships))
+    assert _counter(output, "concurrent_union_father_candidates") == "0 of 1 fathers"
+    assert _counter(output, "concurrent_union_father_refusals") == "separated_windows=1"
+
+
+def test_concurrent_union_father_default_report_is_name_free_and_listing_ids_only(
+    tmp_path, capsys
+):
+    mod = _load_script()
+    people, relationships = _concurrent_union_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = ["--people", str(people_path), "--relationships", str(relationships_path)]
+
+    assert mod.main(argv) == 0
+    default_output = capsys.readouterr().out
+    for leaked in ("Karl", "Brenner", "Dorothea", "Vogt", "Otto", "F1", "C1", str(tmp_path)):
+        assert leaked not in default_output, f"INV-05: report leaked {leaked!r}"
+
+    assert mod.main(argv + ["--list-contamination-candidates"]) == 0
+    listing = capsys.readouterr().out.split("contamination candidates -- ids only", 1)[1]
+    assert "union-father F1~stable-F1" in listing
+    for leaked in ("Karl", "Brenner", "Dorothea", "Vogt", "Otto"):
+        assert leaked not in listing, f"INV-05: the listing leaked {leaked!r}"
+
+
+def test_concurrent_union_father_listing_is_byte_identical_across_two_runs(
+    tmp_path, capsys
+):
+    mod = _load_script()
+    people, relationships = _concurrent_union_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+        "--list-contamination-candidates",
+    ]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    second = capsys.readouterr().out
+    assert first == second, "the concurrent-union census is not deterministic"
+
+
+def test_concurrent_union_father_refuses_a_duplicated_mother_beside_a_third_union():
+    """One woman recorded twice refuses the father even when a third union is a
+    different woman: the duplicate mother is one union's evidence, not two."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_export()
+    people = people + [
+        _person("M3", "Barbara", "Adler", sex="F"),
+        _person("C5", "Konrad", "Brenner", "1900"),
+        _person("C6", "Ida", "Brenner", "1902"),
+    ]
+    relationships = relationships + [
+        _edge("F1", "parent-child", "C5"),
+        _edge("M3", "parent-child", "C5"),
+        _edge("F1", "parent-child", "C6"),
+        _edge("M3", "parent-child", "C6"),
+    ]
+    # M2 is recorded under M1's name: the same woman twice.
+    people = [
+        _person("M2", "Dorothea", "Vogt", sex="F") if row["id"] == "M2" else row
+        for row in people
+    ]
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_population == 1
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_SAME_MOTHER: 1}
+
+
+# ---------------------------------------------------------------------------
+# Concurrent-union arithmetic and precedence (M061/S01/T02). T01's battery
+# pins each shape on its own; these pin the arithmetic the S02 split pass is
+# judged against: the exact candidate population over one export that carries
+# every bucket at once (so a zero or a would-count is never silent), the
+# precedence that keeps ``would_split + refusals == population`` true, the
+# structural skips that keep the denominator honest, and the offline /
+# name-free contract over the new listing path.
+# ---------------------------------------------------------------------------
+
+
+def _union_family_rows(
+    father: tuple[str, str],
+    mother_a: tuple[str, str, str],
+    mother_b: tuple[str, str, str],
+    children_a: tuple[tuple[str, str, str], ...],
+    children_b: tuple[tuple[str, str, str], ...],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """One father, two stated mothers, dated children per union.
+
+    Names are SYNTHETIC_POOL only (INV-05). A blank birth year is the
+    export's absence of evidence, never a guessed date."""
+    people = [
+        _person(father[0], father[1], "Brenner", "1850", sex="M"),
+        _person(*mother_a, sex="F"),
+        _person(*mother_b, sex="F"),
+    ]
+    relationships: list[dict[str, str]] = []
+    for mother_id, children in ((mother_a[0], children_a), (mother_b[0], children_b)):
+        for child_id, child_given, birth_year in children:
+            people.append(_person(child_id, child_given, "Brenner", birth_year))
+            relationships.append(_edge(father[0], "parent-child", child_id))
+            relationships.append(_edge(mother_id, "parent-child", child_id))
+    return people, relationships
+
+
+def _concurrent_union_mixed_export() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """One export carrying both would-split clauses, one father per refusal
+    reason, and three structurally impossible families that must stay outside
+    the measured population."""
+    people: list[dict[str, str]] = []
+    relationships: list[dict[str, str]] = []
+
+    def add(rows: tuple[list[dict[str, str]], list[dict[str, str]]]) -> None:
+        rows_people, rows_relationships = rows
+        people.extend(rows_people)
+        relationships.extend(rows_relationships)
+
+    # Would-split by interleaved births: A 1877-1880, B 1879-1884.
+    add(_union_family_rows(
+        ("FA", "Karl"), ("MA1", "Dorothea", "Vogt"), ("MA2", "Rosina", "Keller"),
+        (("A1", "Otto", "1877"), ("A2", "Emma", "1880")),
+        (("A3", "Marta", "1879"), ("A4", "Wilhelm", "1884")),
+    ))
+    # Would-split by more than one shared year (identical windows, no
+    # birth strictly inside the other window).
+    add(_union_family_rows(
+        ("FI", "Gustav"), ("MI1", "Sophie", "Keller"), ("MI2", "Lina", "Weber"),
+        (("I1", "Otto", "1877"), ("I2", "Emma", "1880")),
+        (("I3", "Marta", "1877"), ("I4", "Wilhelm", "1880")),
+    ))
+    # missing_dates: neither union holds a dated child.
+    add(_union_family_rows(
+        ("FB", "Sterbweiderich"), ("MB1", "Barbara", "Adler"), ("MB2", "Sophie", "Vogt"),
+        (("B1", "Ida", ""), ("B2", "Konrad", "")),
+        (("B3", "Ludwig", ""), ("B4", "Gustav", "")),
+    ))
+    # one_dated_child: union B holds a single dated child, so its window is a
+    # point rather than a childbearing window.
+    add(_union_family_rows(
+        ("FC", "Johann"), ("MC1", "Emma", "Fischer"), ("MC2", "Ida", "Braun"),
+        (("C1", "Otto", "1880"), ("C2", "Marta", "1882")),
+        (("C3", "Wilhelm", "1885"), ("C4", "Lina", "")),
+    ))
+    # adjacent_windows: the second union's first child arrives the year the
+    # first union's last child was born -- the documented remarriage guard.
+    add(_union_family_rows(
+        ("FD", "Gerhard"), ("MD1", "Anna", "Keller"), ("MD2", "Berta", "Vogt"),
+        (("D1", "Otto", "1870"), ("D2", "Emma", "1875")),
+        (("D3", "Marta", "1875"), ("D4", "Wilhelm", "1880")),
+    ))
+    # same_mother: one canonical name on two ids -- one woman recorded twice,
+    # even though the windows look concurrent.
+    add(_union_family_rows(
+        ("FE", "Heinrich"), ("ME1", "Dorothea", "Vogt"), ("ME2", "Dorothea", "Vogt"),
+        (("E1", "Otto", "1877"), ("E2", "Emma", "1880")),
+        (("E3", "Marta", "1879"), ("E4", "Wilhelm", "1884")),
+    ))
+    # direct_edge: the two mothers are already joined in the export, so
+    # concurrent windows must not be read as two wives of two men.
+    ff_people, ff_relationships = _union_family_rows(
+        ("FF", "Michael"), ("MF1", "Rosina", "Keller"), ("MF2", "Barbara", "Adler"),
+        (("F1", "Otto", "1877"), ("F2", "Emma", "1880")),
+        (("F3", "Marta", "1879"), ("F4", "Wilhelm", "1884")),
+    )
+    people.extend(ff_people)
+    relationships.extend(ff_relationships)
+    relationships.append(_edge("MF1", "sibling", "MF2"))
+    # separated_windows: a serial remarriage with a gap wider than one year.
+    add(_union_family_rows(
+        ("FG", "Peter"), ("MG1", "Anna", "Vogt"), ("MG2", "Berta", "Keller"),
+        (("G1", "Otto", "1870"), ("G2", "Emma", "1872")),
+        (("G3", "Marta", "1880"), ("G4", "Wilhelm", "1886")),
+    ))
+    # unparseable_date: a stated birth cell carries no year, so the father is
+    # refused rather than the cell being guessed away.
+    add(_union_family_rows(
+        ("FH", "Ludwig"), ("MH1", "Emma", "Adler"), ("MH2", "Ida", "Fischer"),
+        (("H1", "Otto", "date not stated"), ("H2", "Marta", "1880")),
+        (("H3", "Wilhelm", "1879"), ("H4", "Lina", "1884")),
+    ))
+
+    # Outside the denominator: a single-union father.
+    people.append(_person("FJ", "Arnold", "Brenner", "1850", sex="M"))
+    people.append(_person("MJ1", "Anna", "Braun", "1855", sex="F"))
+    for child_id, birth_year in (("J1", "1880"), ("J2", "1882")):
+        people.append(_person(child_id, "Otto", "Brenner", birth_year))
+        relationships.append(_edge("FJ", "parent-child", child_id))
+        relationships.append(_edge("MJ1", "parent-child", child_id))
+
+    # Skipped: a child with three recorded parents.
+    people.append(_person("FK", "Erwin", "Brenner", "1850", sex="M"))
+    people.append(_person("MK1", "Ida", "Adler", "1855", sex="F"))
+    people.append(_person("MK2", "Emma", "Keller", "1856", sex="F"))
+    for child_id, birth_year in (("K1", "1877"), ("K2", "1880")):
+        people.append(_person(child_id, "Otto", "Brenner", birth_year))
+        for parent_id in ("FK", "MK1", "MK2"):
+            relationships.append(_edge(parent_id, "parent-child", child_id))
+
+    # Skipped: two stated mothers and no father side.
+    people.append(_person("ML1", "Dorothea", "Fischer", "1855", sex="F"))
+    people.append(_person("ML2", "Rosina", "Weber", "1856", sex="F"))
+    people.append(_person("L1", "Otto", "Brenner", "1880"))
+    for parent_id in ("ML1", "ML2"):
+        relationships.append(_edge(parent_id, "parent-child", "L1"))
+
+    # Skipped: a stated mother is never a father, however many children.
+    people.append(_person("FM", "Dorothea", "Keller", "1855", sex="F"))
+    for child_id, birth_year in (("N1", "1877"), ("N2", "1880")):
+        people.append(_person(child_id, "Otto", "Brenner", birth_year))
+        relationships.append(_edge("FM", "parent-child", child_id))
+
+    return people, relationships
+
+
+def test_concurrent_union_population_pins_every_bucket_and_reconciles():
+    """The exact population, not just the count: two candidates and exactly
+    one father in each refusal bucket, with the arithmetic closing. A
+    compensating pair of bugs (an over-count plus a swallowed refusal) prints
+    the same total, so the ids and the per-reason map are pinned too."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_mixed_export()
+    result = mod.census(people, relationships)
+
+    assert result.concurrent_union_father_candidates == 2
+    assert result.concurrent_union_father_population == 9
+    assert result.concurrent_union_father_ids == ("FA", "FI")
+    assert result.concurrent_union_father_refusals == {
+        mod.REFUSE_CU_UNPARSEABLE_DATE: 1,
+        mod.REFUSE_CU_MISSING_DATES: 1,
+        mod.REFUSE_CU_ONE_DATED_CHILD: 1,
+        mod.REFUSE_CU_SAME_MOTHER: 1,
+        mod.REFUSE_CU_DIRECT_EDGE: 1,
+        mod.REFUSE_CU_ADJACENT_WINDOWS: 1,
+        mod.REFUSE_CU_SEPARATED_WINDOWS: 1,
+    }
+    # One bucket per father: the counts reconcile, so a zero is explained.
+    assert (
+        result.concurrent_union_father_candidates
+        + sum(result.concurrent_union_father_refusals.values())
+        == result.concurrent_union_father_population
+    )
+
+    output = mod.format_report(result)
+    assert _counter(output, "concurrent_union_father_candidates") == "2 of 9 fathers"
+    assert _counter(output, "concurrent_union_father_refusals") == (
+        "adjacent_windows=1 direct_edge=1 missing_dates=1 one_dated_child=1 "
+        "same_mother=1 separated_windows=1 unparseable_date=1"
+    )
+
+
+def _single_union_pair(a_years, b_years, *, mother_b=("MB", "Rosina", "Keller"),
+                       extra_relationships=()):
+    """One father, two unions, four children -- the precedence unit shape.
+
+    ``a_years``/``b_years`` are the two children's stated birth cells, so a
+    fixture can blank a date or hand in an unparseable cell."""
+    people, relationships = _union_family_rows(
+        ("F1", "Karl"), ("MA", "Dorothea", "Vogt"), mother_b,
+        (("C10", "Otto", a_years[0]), ("C11", "Emma", a_years[1])),
+        (("C12", "Marta", b_years[0]), ("C13", "Wilhelm", b_years[1])),
+    )
+    return people, relationships + list(extra_relationships)
+
+
+def test_concurrent_union_refusal_precedence_puts_each_father_in_one_bucket():
+    """A father can qualify for several refusals at once; the documented
+    precedence decides which one he is counted under. Without the order the
+    reconciliation would double-count, and a real corpus would show two
+    reasons for one father."""
+    mod = _load_script()
+
+    def only(a_years, b_years, expected_reason, **kwargs):
+        people, relationships = _single_union_pair(a_years, b_years, **kwargs)
+        result = mod.census(people, relationships)
+        assert result.concurrent_union_father_population == 1
+        assert result.concurrent_union_father_candidates == 0
+        assert result.concurrent_union_father_refusals == {expected_reason: 1}
+
+    # unparseable_date beats a union with no dated children at all.
+    only(("date not stated", ""), ("", ""), mod.REFUSE_CU_UNPARSEABLE_DATE)
+    # missing_dates beats same_mother: both unions barren AND one woman twice.
+    only(
+        ("", ""), ("", ""), mod.REFUSE_CU_MISSING_DATES,
+        mother_b=("MB", "Dorothea", "Vogt"),
+    )
+    # one_dated_child beats missing_dates when ONE union is barren beside a
+    # fully dated one (the barren window, not the whole father, is the gap).
+    only(("", ""), ("1879", "1884"), mod.REFUSE_CU_ONE_DATED_CHILD)
+
+    # same_mother beats direct_edge: the duplicate woman is the earlier fact.
+    people, relationships = _single_union_pair(
+        ("1877", "1880"), ("1879", "1884"),
+        mother_b=("MB", "Dorothea", "Vogt"),
+        extra_relationships=[_edge("MA", "sibling", "MB")],
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_SAME_MOTHER: 1}
+
+    # direct_edge beats concurrent geometry: the export already joins the two
+    # mothers, so the windows are not evidence of two men.
+    people, relationships = _single_union_pair(
+        ("1877", "1880"), ("1879", "1884"),
+        extra_relationships=[_edge("MA", "sibling", "MB")],
+    )
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_DIRECT_EDGE: 1}
+
+
+def test_concurrent_union_population_excludes_structurally_impossible_families():
+    """Three-parent children, two-mother children and a stated mother are not
+    two-union fathers: counting any of them would inflate the denominator and
+    make the would-split share look smaller than it is."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_mixed_export()
+    # Keep only the first would-split father and the three skipped shapes.
+    keep_children = {
+        "A1", "A2", "A3", "A4",      # FA: a genuine two-union father
+        "K1", "K2",                  # 3-parent children
+        "L1",                        # two-mother child
+        "N1", "N2",                  # stated mother's children
+    }
+    keep_people = {
+        "FA", "MA1", "MA2",          # the father and his two wives
+        "FK", "MK1", "MK2",          # 3-parent family
+        "ML1", "ML2",                # two-mother family
+        "FM",                        # stated mother
+    } | keep_children
+    people = [row for row in people if row["id"] in keep_people]
+    relationships = [
+        row for row in relationships
+        if row["person_a_id"] in keep_people and row["person_b_id"] in keep_people
+    ]
+
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_population == 1
+    assert result.concurrent_union_father_candidates == 1
+    assert result.concurrent_union_father_ids == ("FA",)
+    assert result.concurrent_union_father_refusals == {}
+
+
+def test_concurrent_union_measurement_survives_unsexed_rows():
+    """An export that never states sex still groups families (lowest id is the
+    grouping label, documented as a label only). The measurement must not
+    silently drop such families -- and must still refuse a serial remarriage
+    recorded without sex cells."""
+    mod = _load_script()
+    people = [
+        _person("A1", "Karl", "Brenner", "1850"),
+        _person("B1", "Dorothea", "Vogt", "1855"),
+        _person("B2", "Rosina", "Keller", "1856"),
+    ]
+    relationships = []
+    for index, (co_parent, years) in enumerate(
+        (("B1", ("1877", "1880")), ("B2", ("1879", "1884")))
+    ):
+        for offset, year in enumerate(years):
+            child_id = f"C{index}{offset}"
+            people.append(_person(child_id, "Otto" if offset == 0 else "Emma", "Brenner", year))
+            relationships.append(_edge("A1", "parent-child", child_id))
+            relationships.append(_edge(co_parent, "parent-child", child_id))
+
+    result = mod.census(people, relationships)
+    assert result.concurrent_union_father_candidates == 1
+    assert result.concurrent_union_father_population == 1
+    assert result.concurrent_union_father_ids == ("A1",)
+
+    # The same unsexed, widowed pair with separate windows is a serial
+    # marriage: the missing sex cells must not turn it into a would-split.
+    separated = [dict(row) for row in people]
+    for row in separated:
+        if row["id"] in ("C10", "C11"):
+            row["birth_year"] = "1870" if row["id"] == "C10" else "1872"
+        if row["id"] in ("C12", "C13"):
+            row["birth_year"] = "1880" if row["id"] == "C12" else "1886"
+    result = mod.census(separated, relationships)
+    assert result.concurrent_union_father_candidates == 0
+    assert result.concurrent_union_father_refusals == {mod.REFUSE_CU_SEPARATED_WINDOWS: 1}
+
+
+def test_concurrent_union_arithmetic_is_independent_of_row_order():
+    """The CSV row order is export noise; the census must not let it leak into
+    the ids, the refusal map or the rendered report."""
+    mod = _load_script()
+    people, relationships = _single_union_pair(("1877", "1880"), ("1879", "1884"))
+    forward = mod.census(people, relationships)
+    reversed_rows = mod.census(list(reversed(people)), list(reversed(relationships)))
+    assert reversed_rows.concurrent_union_father_ids == forward.concurrent_union_father_ids
+    assert reversed_rows.concurrent_union_father_refusals == forward.concurrent_union_father_refusals
+    assert mod.format_report(reversed_rows) == mod.format_report(forward)
+
+
+def test_concurrent_union_path_never_opens_a_socket_and_writes_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    """The new counter and its ids-only listing over the full offline
+    contract: every socket constructor poisoned, and not one file written."""
+    def _poison(*_args, **_kwargs):
+        raise AssertionError("the concurrent-union census must never open a socket")
+
+    for name in ("socket", "create_connection", "socketpair", "create_server"):
+        monkeypatch.setattr(socket, name, _poison)
+
+    mod = _load_script()
+    people, relationships = _concurrent_union_mixed_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+        "--list-contamination-candidates",
+    ]
+    before = sorted(path.name for path in tmp_path.iterdir())
+    assert mod.main(argv) == 0
+    output = capsys.readouterr().out
+    after = sorted(path.name for path in tmp_path.iterdir())
+    assert before == after, "the concurrent-union census must write nothing to disk"
+    assert _counter(output, "concurrent_union_father_candidates") == "2 of 9 fathers"
+    assert "union-father FA~stable-FA" in output
+
+
+def test_concurrent_union_mixed_export_report_is_name_free_listing_ids_only(
+    tmp_path, capsys
+):
+    """INV-05 over the mixed fixture: no given name, surname, id or path in
+    the default report, and the listing carries the would-split fathers' ids
+    only -- never a refused father's id and never a name."""
+    mod = _load_script()
+    people, relationships = _concurrent_union_mixed_export()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = ["--people", str(people_path), "--relationships", str(relationships_path)]
+
+    assert mod.main(argv) == 0
+    default_output = capsys.readouterr().out
+    for leaked in (
+        "Karl", "Gustav", "Sterbweiderich", "Johann", "Gerhard", "Heinrich",
+        "Michael", "Peter", "Ludwig", "Arnold", "Erwin", "Otto", "Emma",
+        "Marta", "Wilhelm", "Ida", "Konrad", "Sophie", "Barbara", "Dorothea",
+        "Rosina", "Anna", "Berta", "Lina", "Brenner", "Vogt", "Keller",
+        "Adler", "Weber", "Fischer", "Braun",
+        "FA", "FI", "FB", "FH", str(tmp_path),
+    ):
+        assert leaked not in default_output, f"INV-05: report leaked {leaked!r}"
+
+    assert mod.main(argv + ["--list-contamination-candidates"]) == 0
+    listing = capsys.readouterr().out.split("contamination candidates -- ids only", 1)[1]
+    union_rows = [
+        line.strip() for line in listing.splitlines() if "union-father" in line
+    ]
+    assert union_rows == [
+        "union-father FA~stable-FA",
+        "union-father FI~stable-FI",
+    ], "the listing must carry every would-split father, ids only, sorted"
+    for refused in ("FB", "FC", "FD", "FE", "FF", "FG", "FH"):
+        assert refused not in listing, f"a refused father leaked into the listing: {refused}"
+    for leaked in ("Karl", "Gustav", "Brenner", "Dorothea", "Vogt"):
+        assert leaked not in listing, f"INV-05: the listing leaked {leaked!r}"

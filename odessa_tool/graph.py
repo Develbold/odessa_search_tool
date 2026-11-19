@@ -70,6 +70,52 @@ CONFLICTING_YEAR_GAP_THRESHOLD = 18
 # is left as its own identity for a human to merge.
 MAX_CHILD_EVENT_LINK_YEARS = 18
 
+# M061/S02: a father's two recorded unions are CONCURRENT -- two same-named
+# men rather than one man with two wives -- only when both unions hold at
+# least this many dated children AND their childbearing windows either share
+# more than one calendar year or have a birth of one union strictly between
+# the earliest and latest birth of the other (interleaved births). A single
+# shared year with no interleaving is the documented remarriage guard: a
+# second wife whose first child arrives the year the first wife's last child
+# was born is adjacent, not evidence of two men. This is the same predicate
+# and threshold the M061/S01 census (``scripts/report_identity_defects.py``)
+# measured the corpus with, so the split acts on exactly the shape the
+# before/after counter counts -- the split itself is narrower (it also
+# requires both co-parents RECORDED, see the pass docstring).
+MIN_DATED_CHILDREN_PER_CONCURRENT_UNION = 2
+
+
+def _windows_share_more_than_one_year(left: list[int], right: list[int]) -> bool:
+    """Do two sorted childbearing windows share two or more calendar years?
+
+    ``left``/``right`` are sorted stated birth years (at least two each; the
+    caller enforces the union-level minimum). A window pair that does not
+    overlap yields a non-positive count and is never concurrent. Mirrors the
+    M061/S01 census's ``_windows_share_more_than_one_year``."""
+    return min(left[-1], right[-1]) - max(left[0], right[0]) + 1 >= 2
+
+
+def _windows_have_interleaved_births(left: list[int], right: list[int]) -> bool:
+    """Does a birth in one window fall strictly inside the other window?
+
+    Interleaved births are the strongest structural statement available: the
+    source records one father having children by both mothers in alternating
+    order. The strict inequalities keep a shared boundary year out -- that is
+    the remarriage guard, not concurrency. Mirrors the census's
+    ``_has_interleaved_births``."""
+    return any(right[0] < year < right[-1] for year in left) or any(
+        left[0] < year < left[-1] for year in right
+    )
+
+
+def _windows_are_concurrent(left: list[int], right: list[int]) -> bool:
+    """The documented concurrent-union predicate: more than one shared year,
+    or at least one interleaved birth. Adjacent (or boundary-touching)
+    windows refuse -- that is an ordinary remarriage."""
+    return _windows_share_more_than_one_year(
+        left, right
+    ) or _windows_have_interleaved_births(left, right)
+
 
 @dataclass(frozen=True)
 class FamilyConsistencyChange:
@@ -2878,6 +2924,7 @@ class PersonGraph:
     def reconcile_family_consistency(
         self, variant_table: VariantTable, logger: logging.Logger | None = None,
         *, reattach_death_before_family: bool = True,
+        split_concurrent_union_fathers: bool = True,
     ) -> list[FamilyConsistencyChange]:
         """Final family-consistency pass, run after fact ingestion and
         before export.
@@ -2894,7 +2941,7 @@ class PersonGraph:
         ``person_identity_key``) -- no edit distance, no new similarity
         heuristic.
 
-        Ten ordered sub-passes:
+        Eleven ordered sub-passes:
 
         1. reassign a child's duplicate/wrong-generation father to the
            father whose recorded spouse is the child's resolved mother;
@@ -2922,30 +2969,45 @@ class PersonGraph:
            conservative predicate decides again -- no tolerance is
            relaxed, no similarity measure is added -- and a duplicate that
            still carries its own family is still refused;
-        7. move a family off a death-correct same-named identity onto the
+        7. split one father's two concurrent recorded unions onto two
+           same-named identities (M061/S02): when both unions hold at least
+           two dated children and their childbearing windows overlap beyond
+           a single shared year (or interleave), the older union stays with
+           the original father and the other union's spouse edge, marriage
+           and children move to a fresh distinct same-named father. Adjacent
+           windows -- an ordinary remarriage -- refuse, and a child whose
+           second parent cell is unrecorded is never a union;
+        8. move a family off a death-correct same-named identity onto the
            adult the source records for it (M060/S06), withholding the
            family when more than one same-named identity could own it and
            minting a distinct dateless adult when none exists;
-        8. link a same-named child's separate birth and death records when
+        9. link a same-named child's separate birth and death records when
            the death falls after the birth inside a plausible child
            lifespan;
-        9. withhold parent-child edges whose parent death now precedes the
+        10. withhold parent-child edges whose parent death now precedes the
            child's birth, or whose child's birth predates the parent's other
            recorded children by more than a plausible maximum (INV-03: edge
            rejected, both people kept);
-        10. emit one DEBUG ledger line per correction -- person ids, reason
+        11. emit one DEBUG ledger line per correction -- person ids, reason
            code and stated years only, never a name or document text.
 
         Returns the recorded changes in application order. Safe to call more
         than once: every sub-pass is keyed on a still-present inconsistency,
         so a second call finds nothing left to do.
 
-        ``reattach_death_before_family`` is sub-pass 7's field rollback
+        ``reattach_death_before_family`` is sub-pass 8's field rollback
         (``config.CrawlConfig`` / ``--no-death-before-family-reattach``):
         with it False the reattachment sub-pass is skipped entirely and the
         pre-M060/S06 shape is restored exactly -- the impossible child edges
-        are still withheld by sub-pass 9 with their note, they are simply
+        are still withheld by sub-pass 10 with their note, they are simply
         never moved, and the same-named adult fragment stays split.
+
+        ``split_concurrent_union_fathers`` is sub-pass 7's field rollback
+        (``config.CrawlConfig`` / ``--no-concurrent-union-father-split``):
+        with it False no father is split and no identity minted, so the fused
+        father keeps both unions exactly as the crawl resolved them. Every
+        other sub-pass still runs, and none of them moves or empties a union
+        on its own -- a child's parent pair is only moved by this sub-pass.
         """
         log = logger or logging.getLogger(__name__)
         changes: list[FamilyConsistencyChange] = []
@@ -2957,10 +3019,12 @@ class PersonGraph:
         before_spouse_repair = len(changes)
         self._reassign_mismatched_spouse_edges(variant_table, changes, log)
         if len(changes) != before_spouse_repair:
-            # Only the spouse repair can hollow a duplicate after sub-pass 3
+            # Only the spouse repair can hollow a duplicate after sub-pass 4
             # decided it was redundant; no other sub-pass removes family
             # structure, so the re-run is gated on that repair having acted.
             self._merge_duplicate_identities(variant_table, changes, log)
+        if split_concurrent_union_fathers:
+            self._split_concurrent_union_fathers(variant_table, changes, log)
         if reattach_death_before_family:
             self._reattach_death_before_family_edges(variant_table, changes, log)
         self._link_child_birth_death_records(variant_table, changes, log)
@@ -3680,7 +3744,7 @@ class PersonGraph:
         all? An event the person's own stated birth makes impossible -- a
         marriage before ``birth + MIN_MARRIAGE_AGE_YEARS``, a child born before
         ``birth + MIN_PARENT_CHILD_GAP_YEARS`` -- is a misattributed edge the
-        chronological withhold pass rejects (sub-pass 9, INV-03), not evidence
+        chronological withhold pass rejects (sub-pass 10, INV-03), not evidence
         that part of the family is genuinely theirs.
 
         The distinction is load-bearing on the measured corpus: the 1848
@@ -3688,7 +3752,7 @@ class PersonGraph:
         1875 marriage, and reading that impossible edge as a pre-death family
         event shielded the whole family from this pass. Excluding it lets the
         pass judge the family the death actually contradicts, while the move
-        itself still leaves that edge for sub-pass 9 to reject on its own
+        itself still leaves that edge for sub-pass 10 to reject on its own
         arithmetic. An undated event stays absent, exactly as in
         ``_dated_family_event_years``.
 
@@ -3834,6 +3898,16 @@ class PersonGraph:
         if keeper_id == duplicate_id:
             return False
         if self.relation_types_between(keeper_id, duplicate_id):
+            return False
+        # M061/S02: two identities that each hold their own union, with the
+        # two unions' dated childbearing windows interleaving (or sharing more
+        # than one year), are the concurrent-union father shape the split pass
+        # deliberately created. Collapsing them would put one man's two
+        # simultaneous families back on one node -- and would silently undo
+        # ``_split_concurrent_union_fathers``, whose duplicate merge runs
+        # BEFORE it on the next reconcile call. The same conservative
+        # predicate as the split decides, so the pair stays split for a human.
+        if self._holds_concurrent_union_evidence(keeper_id, duplicate_id):
             return False
         if not self._birth_data_compatible(keeper_id, duplicate_id):
             return False
@@ -4804,6 +4878,361 @@ class PersonGraph:
         for child_id in children:
             self._move_child_edge(person_id, target_id, child_id)
         self._topology_version += 1
+
+    def _split_concurrent_union_fathers(
+        self, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Split one father's two CONCURRENT recorded unions onto two
+        same-named identities (M061/S02).
+
+        The measured shape: one name has children by two wives whose stated
+        birth years interleave, and nothing else distinguishes the men -- the
+        source gives no marriage row, no name drift and no birth data that
+        would route the second family elsewhere, so the crawl merged both
+        fathers into one Person with two wives. The children's dates are the
+        structural evidence: one man cannot have been having children by two
+        women at once, so the interleaving windows are the source's own
+        statement that two same-named men are in play.
+
+        A candidate is a Person whose ``sex`` is not stated female (the
+        census's father-side rule: a stated mother is the spouse-conflict
+        pass's shape, not this one) with EXACTLY two recorded unions. A union
+        is the ``(subject, co-parent)`` pair a child's recorded parent rows
+        spell, taken from the parent-child view; a child whose second parent
+        cell is not recorded is NEVER a union -- the engine must not mint an
+        identity out of an absent mother cell -- and a co-parent stated male
+        is refused for the same reason. Each union must hold at least
+        ``MIN_DATED_CHILDREN_PER_CONCURRENT_UNION`` dated children; a stated
+        birth cell with no parseable year refuses the whole candidate (the
+        census's ``unparseable_date`` refusal).
+
+        The documented overlap predicate (see ``_windows_are_concurrent``),
+        identical to the M061/S01 census: more than one shared calendar year,
+        or at least one birth strictly inside the other union's window. Two
+        unions whose windows only touch, are one year apart, or are further
+        apart refuse -- that is a serial remarriage, the guard this pass must
+        never relax. Two union partners carrying one canonical name, or joined
+        by any recorded edge, also refuse: that is one woman recorded twice or
+        a structurally impossible pair, never two men's wives.
+
+        The older union (earliest first dated child; ties broken by the lower
+        co-parent id, i.e. the first recorded) stays on the original father.
+        The other union's spouse edge, recorded marriage/provenance and
+        children move onto a fresh same-named identity minted by
+        ``_mint_concurrent_union_father_identity``; the machinery's existing
+        ``distinct-from-{id}`` vocabulary (via
+        ``resolve_degenerate_same_name_child_suffix``) gates the mint, so the
+        new identity is the same kind of reviewable same-name split every
+        other identity decision produces. Both fathers carry an explanatory
+        note. The pair is deliberately NOT merged back:
+        ``_duplicate_merge_allowed`` refuses a pair that holds disjoint
+        concurrent unions (``_holds_concurrent_union_evidence``), which is
+        what keeps a second reconcile call -- whose duplicate merge runs
+        BEFORE this pass -- from re-fusing them.
+
+        Idempotent: after the move the original father holds one union and
+        the new father holds one union, so neither is a candidate on the next
+        call. Bumps both D085 counters through the mint and the edge moves.
+        The ledger line is names-free: person ids only, no name, place or
+        document text (INV-05)."""
+        children_by = self._family_index()[1]
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if person_id not in self._people:
+                continue
+            person = self._people[person_id]
+            if person.sex == "F":
+                continue
+            unions = self._union_children_by_partner(person_id, children_by)
+            if len(unions) != 2:
+                # Exactly two unions: a third recorded partner makes "which
+                # union belongs to which man" a guess, so the shape stays
+                # for a human until the evidence names the pairing.
+                continue
+            first_partner, second_partner = sorted(
+                unions, key=lambda pid: int(pid[1:])
+            )
+            if self.relation_types_between(first_partner, second_partner):
+                # Two wives joined by a recorded edge is the census's
+                # ``direct_edge`` refusal: the pair is structurally
+                # impossible as two concurrent unions, so no split.
+                continue
+            if self._union_partners_share_name(
+                first_partner, second_partner, variant_table,
+            ):
+                # One woman (or her same-named fragments) recorded twice is
+                # the census's ``same_mother`` refusal.
+                continue
+            windows: dict[str, list[int]] = {}
+            for partner_id, child_ids in unions.items():
+                window = self._dated_union_window(child_ids)
+                if window is None:
+                    # Missing dates, fewer than the minimum dated children,
+                    # or an unparseable stated date: absence of evidence is
+                    # never a split signal.
+                    break
+                windows[partner_id] = window
+            if len(windows) != 2:
+                continue
+            if not _windows_are_concurrent(
+                windows[first_partner], windows[second_partner]
+            ):
+                # Adjacent, touching or separated windows are the documented
+                # remarriage guard.
+                continue
+
+            kept_partner, moved_partner = self._older_union_partner(
+                first_partner, second_partner, windows,
+            )
+            if self.resolve_degenerate_same_name_child_suffix(
+                person_id, person.primary_given, person.primary_surname,
+                variant_table,
+            ) is None:
+                # The name is not matchable (D-08), so no same-name identity
+                # can be minted for it and the split would invent noise.
+                continue
+
+            new_id = self._mint_concurrent_union_father_identity(person_id)
+            moved_children = list(unions[moved_partner])
+            self._move_spouse_edges(person_id, new_id, moved_partner)
+            for child_id in moved_children:
+                self._move_child_edge(person_id, new_id, child_id)
+            # One bump for the edge moves (D085); the mint bumped identity and
+            # topology for the node itself.
+            self._topology_version += 1
+
+            kept_window = windows[kept_partner]
+            moved_window = windows[moved_partner]
+            self._add_concurrent_union_split_notes(
+                person_id, new_id, kept_partner, moved_partner,
+                kept_window, moved_window,
+            )
+            self._record_consistency_change(
+                changes, logger,
+                action="split-concurrent-union-father",
+                reason="overlapping-childbearing-windows",
+                person_id=person_id,
+                related_ids=(new_id,),
+            )
+
+    def _union_children_by_partner(
+        self, person_id: str, children_by: dict[str, list[str]] | None = None,
+    ) -> dict[str, list[str]]:
+        """``{co-parent id: [child ids]}`` for this person's recorded unions.
+
+        A union is the pair a child's parent rows spell: the child must record
+        exactly two parents, this person and one other, and the other must not
+        be stated male (a father's union needs a female-or-unknown co-parent).
+        A child with only this person recorded has an ABSENT second parent
+        cell -- the census's unrecorded bucket, and explicitly not a union the
+        split may mint an identity from. Deterministic id order throughout.
+
+        Each child appears at most ONCE per union. ``_family_index()``'s child
+        list is built from relationship ROWS, so a child recorded by two
+        documents appears twice; counting those entries made a single dated
+        child satisfy ``MIN_DATED_CHILDREN_PER_CONCURRENT_UNION`` (M061/S05
+        finding, measured on the Karl replay where the Dorothea union held one
+        child with two evidence rows). The gate is dated CHILDREN, matching
+        the M061/S01 census, which groups by child. Deduplicating here fixes
+        both readers of this helper: the split and the duplicate-merge guard
+        (``_holds_concurrent_union_evidence``)."""
+        children = (
+            children_by.get(person_id, ())
+            if children_by is not None
+            else self._indexed_children_of(person_id)
+        )
+        unions: dict[str, list[str]] = {}
+        seen: dict[str, set[str]] = {}
+        for child_id in children:
+            co_parents = self._recorded_parents(child_id) - {person_id}
+            if len(co_parents) != 1:
+                continue
+            (partner_id,) = co_parents
+            partner = self._people.get(partner_id)
+            if partner is None or partner.sex == "M":
+                continue
+            recorded = seen.setdefault(partner_id, set())
+            if child_id in recorded:
+                continue
+            recorded.add(child_id)
+            unions.setdefault(partner_id, []).append(child_id)
+        for child_ids in unions.values():
+            child_ids.sort(key=lambda pid: int(pid[1:]))
+        return unions
+
+    def _dated_union_window(self, child_ids: list[str]) -> list[int] | None:
+        """This union's childbearing window as sorted stated birth years.
+
+        Returns None when the union cannot produce a window: a child's stated
+        birth cell carries no parseable year (the census's
+        ``unparseable_date`` refusal), or fewer than
+        ``MIN_DATED_CHILDREN_PER_CONCURRENT_UNION`` children state a year. A
+        missing date is silence, never evidence."""
+        years: list[int] = []
+        for child_id in child_ids:
+            child = self._people.get(child_id)
+            if child is None:
+                return None
+            year = _extract_year(child.birth_year)
+            if child.birth_year and year is None:
+                return None
+            if year is not None:
+                years.append(year)
+        if len(years) < MIN_DATED_CHILDREN_PER_CONCURRENT_UNION:
+            return None
+        return sorted(years)
+
+    def _union_partners_share_name(
+        self, first_id: str, second_id: str, variant_table: VariantTable,
+    ) -> bool:
+        """Do two co-parents carry one canonical matchable name?
+
+        Two union mothers who are one woman (or her same-named fragments) are
+        the census's ``same_mother`` refusal, never two concurrent unions.
+        Uses the same ``person_identity_key`` vocabulary -- and the same
+        variant table -- as every identity decision; a non-matchable key
+        (D-08) is not a shared name."""
+        first, second = self._people[first_id], self._people[second_id]
+        first_key = person_identity_key(
+            first.primary_given, first.primary_surname, variant_table,
+        )
+        second_key = person_identity_key(
+            second.primary_given, second.primary_surname, variant_table,
+        )
+        if not (first_key.is_matchable and second_key.is_matchable):
+            return False
+        return (first_key.given, first_key.surname) == (
+            second_key.given, second_key.surname,
+        )
+
+    def _older_union_partner(
+        self, first_partner: str, second_partner: str,
+        windows: dict[str, list[int]],
+    ) -> tuple[str, str]:
+        """Which union stays on the original father: ``(kept, moved)``.
+
+        The older union (earliest first dated child) stays. A tie on the
+        first year is broken by the lower co-parent id -- the first-recorded
+        union -- so the choice is deterministic and never a guess about the
+        men's ages."""
+        if (windows[first_partner][0], int(first_partner[1:])) <= (
+            windows[second_partner][0], int(second_partner[1:]),
+        ):
+            return first_partner, second_partner
+        return second_partner, first_partner
+
+    def _mint_concurrent_union_father_identity(self, person_id: str) -> str:
+        """Create the distinct same-named father the moved union belongs to.
+
+        Name spellings, sex and generation come from the original father --
+        the name the source states for both men. No vital fact is copied:
+        none of the surviving father's dates are known to describe the second
+        man, and inventing one would be a guess. Deliberately NOT added to
+        ``_identity_index``: this is the post-crawl ``distinct-from-{id}``
+        vocabulary, exactly like ``_split_off_spouse_cluster`` and
+        ``_mint_adult_identity_for_family`` -- the crawl is over and there is
+        no canonical suffix to index the duplicate spelling under (and
+        indexing ``distinct-from-P<n>`` would canonicalize a three-digit id to
+        a birth year). Bumps both D085 counters."""
+        original = self._people[person_id]
+        new_id = self._new_id()
+        new_person = Person(
+            id=new_id,
+            primary_given=original.primary_given,
+            primary_surname=original.primary_surname,
+            given_names=set(original.given_names),
+            surnames=set(original.surnames),
+            sex=original.sex,
+            depth_discovered=original.depth_discovered,
+            notes=[
+                "Identity kept distinct from another same-named person: created "
+                "for the other of two concurrent recorded unions whose dated "
+                "children interleave with the surviving identity's -- verify "
+                "this split is correct."
+            ],
+        )
+        self._people[new_id] = new_person
+        self.g.add_node(new_id)
+        if person_id in self._generation:
+            self._generation[new_id] = self._generation[person_id]
+        self._identity_version += 1
+        self._topology_version += 1
+        return new_id
+
+    def _add_concurrent_union_split_notes(
+        self, person_id: str, new_id: str,
+        kept_partner: str, moved_partner: str,
+        kept_window: list[int], moved_window: list[int],
+    ) -> None:
+        """Record on BOTH fathers why the union was split (years only).
+
+        Neither note names a document or quotes source text; like every other
+        family-consistency note it states the arithmetic that justified the
+        move so a reviewer can check it against the export."""
+        original = self._people[person_id]
+        new_father = self._people[new_id]
+        kept_partner_person = self._people[kept_partner]
+        moved_partner_person = self._people[moved_partner]
+        original_note = (
+            "Family consistency pass split this person's two recorded unions "
+            "onto two same-named identities: the union with "
+            f"{kept_partner_person.display_name()} (children born "
+            f"{kept_window[0]}-{kept_window[-1]}) and the union with "
+            f"{moved_partner_person.display_name()} (children born "
+            f"{moved_window[0]}-{moved_window[-1]}) have overlapping "
+            "childbearing windows, so one man cannot be the father of both "
+            "-- the second union's spouse and children moved to "
+            f"{new_father.display_name()} -- verify against the source "
+            "documents."
+        )
+        new_note = (
+            "Family consistency pass created this same-named identity for one "
+            "recorded union of "
+            f"{original.display_name()}: its children (born "
+            f"{moved_window[0]}-{moved_window[-1]}) interleave with the other "
+            f"union's children (born {kept_window[0]}-{kept_window[-1]}), so "
+            "the source states two same-named men rather than one man with "
+            "two wives -- verify against the source documents."
+        )
+        for recipient, note in ((original, original_note), (new_father, new_note)):
+            if note not in recipient.notes:
+                recipient.notes.append(note)
+
+    def _holds_concurrent_union_evidence(
+        self, first_id: str, second_id: str,
+    ) -> bool:
+        """Do two same-named identities hold DISJOINT concurrent unions?
+
+        This is the duplicate-merge guard the concurrent-union split needs:
+        after the split, each father owns one union and the two unions' dated
+        windows overlap, so ``_duplicate_merge_allowed`` must refuse to fuse
+        them back on the next reconcile call. The check is the split's own
+        predicate applied across the pair: each identity must hold at least
+        one union with a full dated window, the partner sets must be disjoint
+        (shared partners are one family recorded twice, the ordinary merge
+        shape), and at least one cross pair of windows must be concurrent.
+        Read-only; no counters are bumped."""
+        first_unions = self._union_children_by_partner(first_id)
+        second_unions = self._union_children_by_partner(second_id)
+        if not first_unions or not second_unions:
+            return False
+        if set(first_unions) & set(second_unions):
+            return False
+        first_windows = [
+            window
+            for children in first_unions.values()
+            if (window := self._dated_union_window(children)) is not None
+        ]
+        second_windows = [
+            window
+            for children in second_unions.values()
+            if (window := self._dated_union_window(children)) is not None
+        ]
+        return any(
+            _windows_are_concurrent(left, right)
+            for left in first_windows
+            for right in second_windows
+        )
 
     def _link_child_birth_death_records(
         self, variant_table: VariantTable,

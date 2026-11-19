@@ -192,6 +192,63 @@ def test_no_death_before_family_reattach_reaches_the_crawl_config(tmp_path, monk
 
 
 # ---------------------------------------------------------------------------
+# --no-concurrent-union-father-split (M061/S04/T01): the concurrent-union
+# father split mints a same-named father out of two overlapping unions, so it
+# carries a field rollback. On by default; the flag must reach CrawlConfig and
+# the crawl must hand it to the consistency pass.
+# ---------------------------------------------------------------------------
+
+
+def test_concurrent_union_father_split_is_on_by_default():
+    assert _parse().split_concurrent_union_fathers is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).split_concurrent_union_fathers is True
+
+
+def test_no_concurrent_union_father_split_parses_off():
+    assert _parse("--no-concurrent-union-father-split").split_concurrent_union_fathers is False
+
+
+def test_concurrent_union_father_split_rollback_is_documented():
+    # Same drift guard style as the other rollback switches: the Key options
+    # row must carry the flag and name the shape it restores.
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-concurrent-union-father-split`")
+    )
+    assert "leaves the single fused father with both unions" in row
+    assert "Do not split a father with two recorded unions" in row
+    # The prose paragraph names what splits and what refuses, not just the
+    # flag table: the rule itself must stay documented.
+    prose = readme.replace("\n", " ")
+    assert "can also split one father into two" in prose
+    assert "an ordinary remarriage is never split" in prose
+
+
+def test_no_concurrent_union_father_split_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-concurrent-union-father-split", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].split_concurrent_union_fathers is False
+
+
+# ---------------------------------------------------------------------------
 # --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
 # is the default, bfs and direct-first are selectable, the value reaches
 # CrawlConfig.search_strategy, and an invalid value is rejected before the

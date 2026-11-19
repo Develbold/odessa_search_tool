@@ -165,6 +165,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-requests", type=int, default=5000,
                         help="The budget guard the replay runs under; a fully "
                              "cached replay never spends a slot (hits are free)")
+    parser.add_argument("--max-docs-per-person", type=int, default=10,
+                        help="Per-person document-fetch cap the replay runs under "
+                             "(default 10, the crawl default). Hits beyond the cap "
+                             "are processed from their search SNIPPET instead of the "
+                             "full document text -- a different code path, so a "
+                             "replay meant to mirror a capped run must pass the same "
+                             "value.")
+    parser.add_argument("--no-concurrent-union-father-split", action="store_true",
+                        help="Replay with the M061 concurrent-union father split OFF. "
+                             "Same corpus, same cache, same requests -- only the split "
+                             "differs, which is the before/after baseline a split "
+                             "measurement needs.")
     parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
                         help="abort: fail loudly on the first cache miss; "
                              "empty404: complete the run degraded (report misses)")
@@ -176,11 +188,15 @@ def main(argv: list[str] | None = None) -> int:
         "--max-tree-search-depth", str(args.max_tree_search_depth),
         "--max-generations", str(args.max_generations),
         "--max-requests", str(args.max_requests),
+        "--max-docs-per-person", str(args.max_docs_per_person),
         "--delay", "0",  # cache reads: pacing is meaningless, no live request either way
         "--output-dir", args.output_dir,
         "--cache-dir", args.cache_dir,
         "--yes",
     ]
+
+    if args.no_concurrent_union_father_split:
+        argv_cli.append("--no-concurrent-union-father-split")
 
     _CacheOnlyReplaySession._on_miss = args.on_miss
     original = crawl.PoliteSession

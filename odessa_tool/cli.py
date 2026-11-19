@@ -85,6 +85,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "fragment stays split",
     )
     parser.add_argument(
+        "--no-concurrent-union-father-split", action="store_false",
+        dest="split_concurrent_union_fathers", default=True,
+        help="Do not split a father with two recorded unions whose childbearing "
+             "windows overlap (default: split). The split needs two unions of "
+             "at least two dated children each and refuses a serial remarriage "
+             "(adjacent or touching windows); turning it off leaves the single "
+             "fused father with both unions exactly as the crawl resolved it",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -335,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         search_discovered_parents=args.search_discovered_parents,
         exact_suffix_identity_route=args.exact_suffix_identity_route,
         reattach_death_before_family=args.reattach_death_before_family,
+        split_concurrent_union_fathers=args.split_concurrent_union_fathers,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,

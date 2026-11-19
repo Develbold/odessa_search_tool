@@ -170,6 +170,25 @@ class CrawlConfig:
     # never moved, and the adult fragment stays split). See README.md.
     reattach_death_before_family: bool = True
 
+    # M061/S04: the concurrent-union father split's field rollback. The
+    # predicate (M061/S02 sub-pass 7 of the post-crawl family-consistency
+    # pass): one person with EXACTLY two recorded unions, where a union is a
+    # child's recorded (father, co-parent) pair -- a child with an unrecorded
+    # second parent cell is never a union -- and BOTH unions hold at least two
+    # children with a parseable stated birth year. When those two childbearing
+    # windows overlap beyond a single shared calendar year (or one birth falls
+    # strictly inside the other union's window), one man cannot have fathered
+    # both sets, so the younger union's spouse edge, recorded marriage and
+    # children move onto a fresh distinct same-named identity. The remarriage
+    # guard refuses every serial shape -- windows that only touch, sit one year
+    # apart, or are further apart stay one father with two wives. This invents
+    # a father, which is as high-impact as the death-before-family move, so it
+    # needs a field rollback like ``--strategy bfs`` and
+    # ``--no-death-before-family-reattach``: ``False`` skips the split
+    # sub-pass entirely, leaving the single fused father with both unions
+    # exactly as the crawl resolved it. See README.md.
+    split_concurrent_union_fathers: bool = True
+
     # Output
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
     export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml", "csv"])

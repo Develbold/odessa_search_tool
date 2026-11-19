@@ -94,7 +94,8 @@ that it found nothing.
 
 Every pair listed by ``--list-contamination-candidates`` is printed as
 ids only -- ``P<n>`` plus a stable-id prefix -- never a name or a piece
-of document text.
+of document text. The concurrent-union father ids (counter 12) join the
+same ids-only listing.
 
 Death-before-family counter (M060/S06)
 --------------------------------------
@@ -129,6 +130,42 @@ Death-before-family counter (M060/S06)
     count, and the engine's own (unfolded) group is what the fix must widen
     separately.
 
+Concurrent-union father counter (M061/S01)
+-----------------------------------------
+
+12. ``concurrent_union_father_candidates`` -- fathers whose two recorded
+    unions have overlapping childbearing windows: the shape M061 reads as
+    two same-named men, not one man with two wives (the split pass itself
+    lands in M061/S02; this counter is the before/after measurement). A
+    *union* is the ``(father, mother)`` pair a child's recorded parent rows
+    spell; the father side is the parent whose ``sex`` cell is ``M`` or
+    unknown, and a pair of unknown-sex parents is labelled lowest-id-first
+    -- a grouping label only, never a count on its own. Printed as
+    ``<would_split> of <fathers with two or more unions> fathers``.
+
+    Each union's childbearing window is ``min..max`` of its stated child
+    birth years (the CSV carries ``birth_year`` only). A pair of unions is
+    counted as concurrent when, with BOTH unions holding at least two dated
+    children, either
+
+    * more than one calendar year is shared by the two windows, or
+    * a birth in one union falls strictly between the earliest and latest
+      birth of the other (interleaved births).
+
+    One shared year with no interleaved birth is the documented remarriage
+    guard: a second wife whose first child arrives the year the first wife's
+    last child was born is ``adjacent_windows``, not evidence of two men.
+    Refusals (a father is classified into exactly one bucket, in this
+    order, so ``would_split`` plus the refusal counts equal the father
+    population): ``unparseable_date`` (a stated birth cell carries no
+    year), ``missing_dates`` (no dated child anywhere), ``one_dated_child``
+    (some union holds fewer than two dated children), ``same_mother`` (two
+    unions' mothers carry one canonical name -- one woman, or her
+    same-named fragments, recorded twice), ``direct_edge`` (two union
+    mothers are already joined by any recorded edge), ``adjacent_windows``
+    (windows touch or are one year apart), and ``separated_windows`` (a
+    serial remarriage, windows further apart than one year).
+
 INV-05
 ------
 
@@ -161,7 +198,10 @@ ran against predates the review-index evidence read, so ``borrowed_facts``
 falls back to the relationships CSV's own snippets there.  The
 death-before-family counter (11) arrived with M060/S06 and likewise has no
 value in this table; its first measured baseline is recorded name-free in
-``docs/open_tasks.md``.
+``docs/open_tasks.md``.  The concurrent-union father counter (12) arrived
+with M061/S01 and has no value in this table either; it measures the split
+predicate the graph pass implements in M061/S02, and its first measured
+baseline is likewise recorded name-free in ``docs/open_tasks.md``.
 
 Usage
 -----
@@ -190,8 +230,10 @@ carries only the ``*_kinship.csv`` / ``*_kinship.dot`` side files the tests
 and docs tooling write -- is resolved from the one full export in a sibling
 checkout when that is unambiguous; a one-line note on stderr says so and
 ``ODESSA_CENSUS_EXPORT_NOTE=suppress`` silences it. Zero or several
-alternatives stay a loud usage error (exit 2): the census never silently
-measures nothing, because an empty corpus would print as a clean one.
+*distinct* alternatives stay a loud usage error (exit 2): the census never
+silently measures nothing, because an empty corpus would print as a clean
+one. Byte-identical copies of the same pair (the project root plus a
+worktree copied for a repair milestone) are one corpus, not alternatives.
 
 No export ships with the repository: ``odessa_results/`` is gitignored
 operator state (INV-05), so the census always runs against an export
@@ -204,6 +246,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -277,6 +320,22 @@ REFUSE_MULTIPLE_CANDIDATES = "multiple_candidates"
 REFUSE_AMBIGUOUS_SPOUSE = "ambiguous_spouse"
 REFUSE_MISSING_EVENT_DATE = "missing_event_date"
 REFUSE_NO_FAMILY_EDGES = "no_family_edges"
+
+# M061/S01 concurrent-union father refusals. One reason per father, in the
+# documented precedence order below, so would-split + refusals always equals
+# the measured father population.
+REFUSE_CU_UNPARSEABLE_DATE = "unparseable_date"
+REFUSE_CU_MISSING_DATES = "missing_dates"
+REFUSE_CU_ONE_DATED_CHILD = "one_dated_child"
+REFUSE_CU_SAME_MOTHER = "same_mother"
+REFUSE_CU_DIRECT_EDGE = "direct_edge"
+REFUSE_CU_ADJACENT_WINDOWS = "adjacent_windows"
+REFUSE_CU_SEPARATED_WINDOWS = "separated_windows"
+
+# M061: a union window is only meaningful from two stated births -- one birth
+# is a point, not a childbearing window, and comparing points would count a
+# plain remarriage as overlap.
+_MIN_DATED_CHILDREN_PER_UNION = 2
 
 REFUSE_MISSING_PARENT_IDENTITY = "missing_parent_identity"
 REFUSE_MOTHER_CONFLICT = "mother_conflict"
@@ -404,6 +463,12 @@ class Census:
     # M060/S06 death-before-family shape.
     death_before_family_reattachment: int = 0
     death_before_family_refusals: dict[str, int] = field(default_factory=dict)
+    # M061/S01 concurrent-union father shape. ``population`` is the number of
+    # fathers with two or more recorded unions -- the denominator the
+    # would-split count is measured against.
+    concurrent_union_father_candidates: int = 0
+    concurrent_union_father_population: int = 0
+    concurrent_union_father_refusals: dict[str, int] = field(default_factory=dict)
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -411,6 +476,7 @@ class Census:
     spouse_conflict_pairs: tuple[tuple[str, str], ...] = ()
     isolated_parent_cells: tuple[str, ...] = ()
     death_before_family_pairs: tuple[tuple[str, str], ...] = ()
+    concurrent_union_father_ids: tuple[str, ...] = ()
     people_stable_ids: dict[str, str] = field(default_factory=dict)
 
 
@@ -1245,6 +1311,224 @@ def _death_before_family_reattachment(
     return len(candidates), dict(refusals), candidates
 
 
+# ---------------------------------------------------------------------------
+# Concurrent-union father shapes (M061/S01). The graph split itself lands in
+# M061/S02; this counter measures the predicate over an export so the split
+# has a before/after number.
+# ---------------------------------------------------------------------------
+
+
+def _stated_sex(row: dict[str, str]) -> str:
+    """``M``/``F``/``""`` from a person row's sex cell.
+
+    The export writes ``M``/``F``/blank; anything else is unknown rather
+    than guessed."""
+    cell = (row.get("sex", "") or "").strip().casefold()
+    if cell.startswith("m"):
+        return "M"
+    if cell.startswith("f"):
+        return "F"
+    return ""
+
+
+def _birth_years_and_unparseable(
+    people_rows: list[dict[str, str]],
+) -> tuple[dict[str, int], set[str]]:
+    """(person id -> stated birth year, ids whose birth cell carries no year).
+
+    A blank cell is neither: absence of a date is not a malformed date."""
+    years: dict[str, int] = {}
+    unparseable: set[str] = set()
+    for row in people_rows:
+        person_id = row.get("id", "")
+        if not person_id:
+            continue
+        cell = (row.get("birth_year", "") or "").strip()
+        if not cell:
+            continue
+        match = _YEAR_RE.search(cell)
+        if match is None:
+            unparseable.add(person_id)
+        else:
+            years[person_id] = int(match.group(1))
+    return years, unparseable
+
+
+def _union_children_by_father(
+    parents: dict[str, set[str]],
+    sex_by_person: dict[str, str],
+) -> dict[str, dict[str, list[str]]]:
+    """father id -> {(mother id or ""): [child ids]}.
+
+    Each child contributes ONE union, so a family with two unknown-sex
+    parents is not counted twice. The father side is the parent whose sex is
+    ``M`` or unknown; two stated mothers refuse the child (there is no
+    father side to attach), and a child with more than two parents is
+    skipped entirely -- a structurally impossible family is not evidence of
+    a two-union father. A pair the export does not sex as one male plus one
+    female (both unknown, or even both male) is labelled lowest-id-first:
+    that label only groups unions, and a would-split count still requires
+    two overlapping dated windows."""
+    unions: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for child_id in sorted(parents):
+        parent_ids = sorted(parents[child_id])
+        if len(parent_ids) == 1:
+            father_id = parent_ids[0]
+            if sex_by_person.get(father_id) == "F":
+                continue
+            unions[father_id][""].append(child_id)
+            continue
+        if len(parent_ids) != 2:
+            continue
+        left, right = parent_ids
+        left_sex = sex_by_person.get(left, "")
+        right_sex = sex_by_person.get(right, "")
+        if left_sex == "F" and right_sex == "F":
+            continue
+        if right_sex == "F":
+            father_id, mother_id = left, right
+        elif right_sex == "M" and left_sex != "M":
+            father_id, mother_id = right, left
+        elif left_sex == "M" and right_sex != "M":
+            father_id, mother_id = left, right
+        else:
+            # Both sides male-or-unknown (or one stated mother already
+            # handled above): the lowest id carries the father's label.
+            father_id, mother_id = left, right
+        unions[father_id][mother_id].append(child_id)
+    return {father: dict(groups) for father, groups in unions.items()}
+
+
+def _windows_share_more_than_one_year(left: list[int], right: list[int]) -> bool:
+    """True when two sorted birth-year windows share two or more years."""
+    low = max(left[0], right[0])
+    high = min(left[-1], right[-1])
+    return high - low + 1 >= 2
+
+
+def _has_interleaved_births(left: list[int], right: list[int]) -> bool:
+    """True when a birth in one window falls strictly inside the other.
+
+    The two unions' children were born in alternating order: the source rows
+    say one father was having children by both mothers at once."""
+    return any(right[0] < year < right[-1] for year in left) or any(
+        left[0] < year < left[-1] for year in right
+    )
+
+
+def _windows_are_concurrent(left: list[int], right: list[int]) -> bool:
+    """The documented overlap predicate: more than one shared year, or an
+    interleaved birth. Adjacent windows (a single shared year with no
+    interleaving) are a remarriage, not two men."""
+    return _windows_share_more_than_one_year(left, right) or _has_interleaved_births(
+        left, right
+    )
+
+
+def _windows_are_adjacent(left: list[int], right: list[int]) -> bool:
+    """True when two non-concurrent windows touch or are one year apart.
+
+    ``gap`` is zero for windows that overlap in one year, and one for a
+    window that begins the year after the other ends."""
+    gap = max(left[0], right[0]) - min(left[-1], right[-1])
+    return gap <= 1
+
+
+def _concurrent_union_fathers(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+) -> tuple[int, int, dict[str, int], list[str]]:
+    """(would-split, father population, refusal counts, candidate father ids).
+
+    The population is every father with two or more recorded unions; each
+    such father lands in exactly one bucket -- a would-split or one refusal
+    reason -- so the counts always reconcile. See the module docstring's
+    counter 12 for the predicate and the refusal vocabulary."""
+    refusals: Counter[str] = Counter()
+    candidates: list[str] = []
+    birth_years, unparseable = _birth_years_and_unparseable(people_rows)
+    sex_by_person = {
+        row.get("id", ""): _stated_sex(row) for row in people_rows if row.get("id", "")
+    }
+    by_id = {row.get("id", ""): row for row in people_rows if row.get("id", "")}
+    parents = _parents_by_child(relationship_rows)
+    direct_pairs = _direct_pairs(relationship_rows)
+    unions_by_father = _union_children_by_father(parents, sex_by_person)
+
+    population = 0
+    for father_id in sorted(unions_by_father):
+        unions = unions_by_father[father_id]
+        if len(unions) < 2:
+            continue
+        population += 1
+        dated_by_union: dict[str, list[int]] = {}
+        all_children: list[str] = []
+        for mother_id, children in unions.items():
+            all_children.extend(children)
+            dated_by_union[mother_id] = sorted(
+                birth_years[child_id]
+                for child_id in children
+                if child_id in birth_years
+            )
+
+        if any(child_id in unparseable for child_id in all_children):
+            refusals[REFUSE_CU_UNPARSEABLE_DATE] += 1
+            continue
+        if not any(dated_by_union.values()):
+            refusals[REFUSE_CU_MISSING_DATES] += 1
+            continue
+        if any(
+            len(years) < _MIN_DATED_CHILDREN_PER_UNION
+            for years in dated_by_union.values()
+        ):
+            refusals[REFUSE_CU_ONE_DATED_CHILD] += 1
+            continue
+
+        # Two union mothers carrying one canonical name are one woman (or her
+        # same-named fragments) recorded twice, not two concurrent unions.
+        # Checked pairwise: one duplicated mother refuses the father even
+        # when a third union is a genuinely different woman.
+        mother_name_counts: Counter[tuple[str, str]] = Counter(
+            _canonical_name(by_id[mother_id])
+            for mother_id in dated_by_union
+            if mother_id in by_id and all(_canonical_name(by_id[mother_id]))
+        )
+        if any(count >= 2 for count in mother_name_counts.values()):
+            refusals[REFUSE_CU_SAME_MOTHER] += 1
+            continue
+
+        mother_ids = sorted(mother_id for mother_id in dated_by_union if mother_id)
+        if any(
+            tuple(sorted((left, right))) in direct_pairs
+            for index, left in enumerate(mother_ids)
+            for right in mother_ids[index + 1:]
+        ):
+            refusals[REFUSE_CU_DIRECT_EDGE] += 1
+            continue
+
+        mother_keys = sorted(dated_by_union)
+        pairs = [
+            (mother_keys[index], mother_keys[other])
+            for index in range(len(mother_keys))
+            for other in range(index + 1, len(mother_keys))
+        ]
+        if any(
+            _windows_are_concurrent(dated_by_union[left], dated_by_union[right])
+            for left, right in pairs
+        ):
+            candidates.append(father_id)
+            continue
+        if any(
+            _windows_are_adjacent(dated_by_union[left], dated_by_union[right])
+            for left, right in pairs
+        ):
+            refusals[REFUSE_CU_ADJACENT_WINDOWS] += 1
+            continue
+        refusals[REFUSE_CU_SEPARATED_WINDOWS] += 1
+
+    return len(candidates), population, dict(refusals), candidates
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -1299,6 +1583,9 @@ def census(
     reattach_count, reattach_refusals, reattach_pairs = _death_before_family_reattachment(
         people_rows, relationship_rows, marriage_records,
     )
+    union_split_count, union_population, union_refusals, union_ids = (
+        _concurrent_union_fathers(people_rows, relationship_rows)
+    )
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -1333,11 +1620,15 @@ def census(
         isolated_parent_cell_refusals=isolated_refusals,
         death_before_family_reattachment=reattach_count,
         death_before_family_refusals=reattach_refusals,
+        concurrent_union_father_candidates=union_split_count,
+        concurrent_union_father_population=union_population,
+        concurrent_union_father_refusals=union_refusals,
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
         isolated_parent_cells=tuple(sorted(set(isolated_ids))),
         death_before_family_pairs=tuple(sorted(set(reattach_pairs))),
+        concurrent_union_father_ids=tuple(sorted(set(union_ids))),
         people_stable_ids={
             row.get("id", ""): row.get("stable_id", "").strip()
             for row in people_rows
@@ -1396,6 +1687,12 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         _refusal_line(
             "death_before_family_reattachment", result.death_before_family_refusals,
         ),
+        "concurrent_union_father_candidates: "
+        f"{result.concurrent_union_father_candidates} of "
+        f"{result.concurrent_union_father_population} fathers",
+        _refusal_line(
+            "concurrent_union_father", result.concurrent_union_father_refusals,
+        ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
     if with_baseline:
@@ -1438,6 +1735,14 @@ def format_contamination_candidates(result: Census) -> str:
     lines.extend(
         f"  reattach {ref(person_id)} -> {ref(adult_id)}"
         for person_id, adult_id in result.death_before_family_pairs
+    )
+    lines.append(
+        "concurrent_union_father_candidates: "
+        f"{len(result.concurrent_union_father_ids)}"
+    )
+    lines.extend(
+        f"  union-father {ref(person_id)}"
+        for person_id in result.concurrent_union_father_ids
     )
     return "\n".join(lines) + "\n"
 
@@ -1482,6 +1787,35 @@ def _discover_export_inputs(directory: Path) -> tuple[Path, Path, Path | None]:
     return people, relationships, logs[-1] if logs else None
 
 
+def _file_digest(path: Path) -> str:
+    """SHA-256 of one export file, streamed so a multi-MB CSV stays cheap."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _export_pair_identity(directory: Path) -> tuple[str, str, str, str]:
+    """Content identity of the one export pair in ``directory``.
+
+    Two checkouts of the same repository can hold byte-identical copies of
+    the operator's export (the project root plus a milestone worktree, or a
+    worktree copied for a repair milestone). They are one corpus, not two
+    alternatives, so the caller collapses them instead of refusing.
+    """
+    people = _single_match(directory, "*_people.csv")
+    relationships = _single_match(directory, "*_relationships.csv")
+    if people is None or relationships is None:
+        raise ValueError(f"no single export pair in {directory}")
+    return (
+        people.name,
+        relationships.name,
+        _file_digest(people),
+        _file_digest(relationships),
+    )
+
+
 def _sibling_worktree_exports(directory: Path) -> list[Path]:
     """Export directories of the other checkouts of this repository.
 
@@ -1490,12 +1824,16 @@ def _sibling_worktree_exports(directory: Path) -> list[Path]:
     files the tests and docs tooling wrote -- the crawl's export lives in a
     sibling checkout. Resolution order is deterministic (sorted), so the
     discovered input set never depends on directory-iteration order.
+    Byte-identical copies of one export collapse to their first (also
+    sorted) location, so the caller's ambiguity check counts distinct
+    corpora only.
     """
     resolved = directory.resolve()
     candidates: list[Path] = [resolved.parent.parent.parent / "odessa_results"]
     worktree_root = resolved.parent.parent.parent / ".gsd-worktrees"
     candidates.extend(sorted(worktree_root.glob("*/odessa_results")))
     found: list[Path] = []
+    seen: set[tuple[str, str, str, str]] = set()
     for candidate in candidates:
         try:
             if candidate.resolve() == resolved or not candidate.is_dir():
@@ -1503,10 +1841,18 @@ def _sibling_worktree_exports(directory: Path) -> list[Path]:
         except OSError:
             continue
         if (
-            _single_match(candidate, "*_people.csv") is not None
-            and _single_match(candidate, "*_relationships.csv") is not None
+            _single_match(candidate, "*_people.csv") is None
+            or _single_match(candidate, "*_relationships.csv") is None
         ):
-            found.append(candidate)
+            continue
+        try:
+            identity = _export_pair_identity(candidate)
+        except (OSError, ValueError):
+            continue
+        if identity in seen:
+            continue
+        seen.add(identity)
+        found.append(candidate)
     return found
 
 
@@ -1548,8 +1894,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--list-contamination-candidates",
         action="store_true",
         help=(
-            "also print the contamination candidates as ids only "
-            "(P<n> plus a stable-id prefix); nothing is written to disk"
+            "also print the contamination candidates and concurrent-union "
+            "fathers as ids only (P<n> plus a stable-id prefix); nothing is "
+            "written to disk"
         ),
     )
     return parser

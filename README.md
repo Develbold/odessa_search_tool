@@ -103,6 +103,7 @@ Key options:
 | `--search-discovered-parents` | Extra relationship hops granted to a person named **only** by a parent cell -- a family-sheet `father:`/`mother:` grandparent row or a register Father/Mother column (default 1: one hop beyond `--max-tree-search-depth`). Such a person is otherwise created but never searched, so the children on their own family sheet are silently lost; the bound is still capped by `--max-generations` and `--max-requests`. `0` restores the pre-M042/S06 behaviour exactly (the rollback switch) |
 | `--no-exact-suffix-identity-route` | Do not route an own-birth-data fact to an existing exact-suffix same-name identity (default: route). The rule only rejoins an identity key an earlier split already minted and never changes the matching tolerance; turning it off restores the pre-M060 default routing exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-death-before-family-reattach` | Do not move a family off a death-correct same-name identity onto the source-named adult identity (default: move). The pass only acts when the stated death puts the person under the minimum marriage age and every dated family event follows that death; turning it off restores the pre-M060/S06 shape exactly -- impossible child edges are withheld with a note, never moved, and the adult fragment stays split (the rollback switch) |
+| `--no-concurrent-union-father-split` | Do not split a father with two recorded unions whose childbearing windows overlap (default: split). The split needs exactly two unions of at least two dated children each and refuses a serial remarriage, so a man who simply remarried keeps both wives; turning it off leaves the single fused father with both unions exactly as the crawl resolved it (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
@@ -1516,6 +1517,28 @@ reason=death-before-family` DEBUG line. Because that moves real marriage
 and child facts between same-named people, it has a field rollback:
 `--no-death-before-family-reattach` skips the sub-pass, leaving the
 pre-M060/S06 shape exactly as it was.
+
+The same pass can also split one father into two. When a single person
+holds **exactly two recorded unions** -- a union being the parent pair a
+child's recorded father and second parent cells spell, so a child with an
+unstated second parent is never a union -- and **each union has at least two
+dated children**, the two childbearing windows are the evidence: one man
+cannot have fathered both sets at once. If those windows share more than a
+single calendar year, or one birth falls strictly inside the other union's
+window, the younger union (the later first dated child) is the one that
+cannot be his, and its spouse edge, recorded marriage and children move
+onto a fresh distinct same-named identity. Every serial shape **refuses**:
+adjacent or touching windows, windows a year apart, unions with too few or
+undated children, a child whose second parent cell is unrecorded, two
+partners carrying one name, and two partners joined by any recorded edge
+all stay one father with both wives -- an ordinary remarriage is never
+split. The split is one name-free
+`action=split-concurrent-union-father reason=overlapping-childbearing-windows`
+DEBUG line with person ids only, and the new father carries a reviewable
+note. Because it invents a father, it has a
+field rollback: `--no-concurrent-union-father-split` skips the split
+entirely and leaves the single fused father holding both unions exactly as
+the crawl resolved them.
 
 A mention that states **no birth data of its own** (a name-only husband
 row, a remark-level marriage's spouse side, a data-less register parent or

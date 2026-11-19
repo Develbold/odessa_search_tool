@@ -6623,3 +6623,363 @@ per stated record, both grooms resolving to one identity key).
 - If the typo spelling were ever shown to be a genuinely different person
   (not a re-listing), the group is a one-line revert; INV-02 still prefers
   a conservative duplicate to a wrong merge.
+
+## 61. M061/S01 concurrent-union father census baseline: 8 of 123 fathers would split, and half of the eight rest on an unrecorded second parent (2026-11-18)
+
+Section 56 recorded the death-before-family counter and its first baseline.
+This section records the counter M061/S02 Siedkamp act on, measured on the
+operator export **before** the father-split pass exists, so the split has a
+before/after number and the candidates have been inspected once while
+nothing depends on them.
+
+**Shape.** A father's recorded children fall into two unions whose stated
+birth years interleave, or whose windows share more than one calendar year,
+while the source gives no marriage row, no name drift and no other signal
+that would tell one man's two wives apart from two same-named men.
+
+### The command
+
+The counter is counter 12 of `scripts/report_identity_defects.py`
+(`concurrent_union_father_candidates`, M061/S01 T01); the union model, the
+overlap threshold and the refusal vocabulary are documented in that module's
+docstring and pinned by `tests/test_report_identity_defects.py` (M061/S01
+T02). The census stays offline, read-only and name-free: it opens no socket,
+reads no `.odessa_cache`, writes nothing to disk, and prints no person name,
+no document text and no input filename.
+
+```bash
+python3 scripts/report_identity_defects.py --directory odessa_results
+python3 scripts/report_identity_defects.py --directory odessa_results \
+    --list-contamination-candidates     # ids only, stdout
+```
+
+In a fresh milestone worktree `odessa_results/` holds only the side files
+the tests write, so the discovery step falls back to the full export in the
+sibling checkout. The operator checkout and the repair milestone's worktree
+hold byte-identical copies of the same export pair (the repair worktree was
+staged with a copy of the operator's export); the resolver now collapses
+identical pairs (matched by both filenames and both SHA-256 digests) to one
+corpus instead of refusing them as an ambiguous set. `--directory odessa_results` therefore resolves
+the export and exits 0, with one note on stderr (`ODESSA_CENSUS_EXPORT_NOTE=suppress`
+silences it); zero or several *distinct* exports still exit 2. The collapse
+is pinned by `test_byte_identical_sibling_exports_are_one_corpus_not_an_ambiguity`
+in the test module, and the ambiguity refusal by its neighbour.
+
+Two consecutive runs are byte-identical (md5
+`e505c74e0f9b7b4365a3220851ed7af5`, 1,361 bytes, 27 lines). Exactly one
+line is environment-dependent and it is not the union counter:
+`third_parent_rejections` reads the newest `search_log_*.txt` beside the
+export, so a directory carrying run logs prints a number there (141 here)
+and a bare CSV pair prints `n/a`.
+
+### What the counter counts
+
+A *union* is the `(father, mother)` pair a child's recorded parent rows
+spell; the father side is the parent whose `sex` cell is `M` or unknown, and
+a pair of unknown-sex parents is labelled lowest-id-first as a grouping
+label only. Each union's childbearing window is `min..max` of its stated
+child birth years. Two unions are concurrent when **both** hold at least two
+dated children and either their windows share more than one calendar year or
+a birth in one falls strictly between the earliest and latest birth of the
+other. A single shared year with no interleaving is the documented
+remarriage guard (`adjacent_windows`), not evidence of two men.
+
+The population is every father with two or more recorded union buckets, and
+each such father lands in exactly one bucket -- would-split or one refusal
+reason -- so `would_split + refusals == population` always holds and a zero
+is explained rather than silent. Refusal precedence: data completeness
+(`unparseable_date`, `missing_dates`, `one_dated_child`) -> union identity
+(`same_mother`) -> edges (`direct_edge`) -> window geometry
+(`adjacent_windows`, `separated_windows`).
+
+### Measured baseline (2026-11-18)
+
+The corpus is the same operator export sections 54 and 56 measured -- 5,115
+people rows, 14,457 relationship rows, `malformed_*` zero -- so the numbers
+below are directly comparable with those baselines.
+
+| counter | measured | per-reason refusals |
+|---|---:|---|
+| `concurrent_union_father_candidates` | 8 of 123 fathers | `one_dated_child=112`, `separated_windows=2`, `missing_dates=1` |
+
+`8 + 112 + 2 + 1 = 123` reconciles exactly. The opt-in listing prints the
+eight candidate fathers as `union-father` rows carrying an id and a
+stable-id prefix and nothing else (ids-only, per INV-05); it agrees with the
+count (8 rows).
+
+### What the eight are, name-free and id-free
+
+The counter's printed number is 8, and that is the before/after number
+S02 inherits. Inspection of the eight shows the number is not eight times
+the shape above, because the union model treats "the child's second parent
+is not recorded" as a bucket of its own:
+
+- 78 of the 123 fathers' populations include that unrecorded bucket, and for
+  47 of them the bucket *is* the second union -- only one second parent is
+  actually recorded.
+- 76 fathers have two or more recorded second parents of any sex; 52 have
+  two or more recorded **female** second parents; 16 carry a bucket whose
+  second parent is recorded male, a child with two fathers the graph would
+  refuse but the CSV still spells.
+- Of the eight would-splits, four have at least one trigger pair between two
+  recorded unions (a genuine woman-versus-woman overlap), and five have a
+  trigger pair involving the unrecorded bucket, of which four have no other
+  trigger at all. The remaining candidate counted in both lists has one
+  woman-versus-woman trigger and two unrecorded-bucket triggers.
+- Two of the eight rest on a data shape rather than a second union. One
+  father's two buckets hold twelve distinct child ids with identical stated
+  years six and six -- the same six births recorded twice, once with the
+  mother edge and once without: duplicate relationship rows, not two unions.
+  Another father's overlap is manufactured by a single child whose stated
+  birth year precedes the rest of the family by a century; drop that one
+  child and the father is not a candidate at all (the pair no longer shares
+  a year or interleaves).
+
+So the honest reading of the baseline is: **8 of 123 as the counter prints
+it, 4 of 123 whose overlap is between two recorded unions**, with the gap
+catalogued above. Both numbers are recorded here because S02 has to choose
+which one it is chasing, and a split pass that acts on all eight would mint
+identities out of an absence (no recorded mother) and out of a duplicate
+edge.
+
+**The plan's own step 2 expected the single register-block shape to be the
+only would-split candidate in this export; measurement disagrees (8).** The
+expectation was stale context, not a regression: it described the one shape
+the milestone narrative had in mind, and the counter is deliberately broader
+than one shape so the before/after number can move for any of them.
+
+### Why the other 115 refuse
+
+`one_dated_child=112` is the dominant bucket by design consequence of the
+corpus, not a defect count: the export dates children sparsely, and a union
+with a single dated child cannot produce a window at all. `separated_windows=2`
+is the wide-gap serial remarriage the predicate deliberately declines, and
+`missing_dates=1` is a father with two unions and no dated child anywhere.
+`same_mother`, `direct_edge`, `adjacent_windows` and `unparseable_date` are
+zero on this export; each still has a fixture in the test module so the
+bucket cannot silently become the only tested path.
+
+### What S02 inherits
+
+- The before number is `8 of 123 fathers` exactly as printed, plus the
+  refusals above; the same command after the split pass is the "after".
+- The narrower actionable set is the four candidates whose overlap is
+  between two recorded unions. Decide in S02 whether the unrecorded bucket
+  is a union at all -- the engine must never mint an identity from a missing
+  mother cell -- and whether the census itself should stop counting it
+  (which would move those four into a refusal bucket and make the printed
+  number mean what it says).
+- The duplicate-edge candidate (twelve children, six dated years, two
+  buckets) is a duplicate-relationship-row question, not a split question;
+  `duplicate_relationship_rows` already counts the general shape (1,104
+  extra rows over 901 pairs on this export).
+- The century-early child is an INV-03 chronology question, not a
+  concurrency one; the census's `impossible_parent_child_gap` counter is
+  zero here because that check needs both births stated, and this outlier's
+  father states none.
+
+### Dependency on M060, and where the split lands
+
+The measured corpus is M060's closeout export (the same row counts as
+sections 54 and 56). The split is only meaningful on top of M060's identity
+work -- the same-name routing that stops a second document's facts landing
+on a same-named stranger is what makes "one father, two unions" a shape
+rather than a symptom of contamination. This slice measures; **M061/S02
+implements the split pass**, and its before/after is this section.
+
+### Reproduce
+
+```bash
+python3 -m pytest -q tests/test_report_identity_defects.py
+python3 scripts/report_identity_defects.py --directory odessa_results
+python3 scripts/report_identity_defects.py --directory odessa_results --list-contamination-candidates
+grep -q "concurrent_union_father_candidates" docs/open_tasks.md
+```
+
+The first command is the module's own pin; the second and third are the
+slice-plan verify and the ids-only listing. Add
+`ODESSA_CENSUS_EXPORT_NOTE=suppress` to silence the worktree-discovery note
+on stderr (stdout is unchanged either way).
+
+### M061/S05 before/after: the fused shape and the `one_dated_child` refusal (2026-11-19)
+
+The cache-only replay of the named corpus is clean: **7,018 cache hits, 0
+misses, 0 live requests, runner exit 0**, and the search log carries 0
+live-request lines. Export: **4,475 people rows / 13,175 relationship rows**
+(pre-split baseline: 4,471 / 13,174). Evidence JSON:
+`odessa_results/M061-replay-evidence.json`, SHA-256
+`3cfb737781b357f639573aee09ffce2cd1e39cb3ce83d98b6d48ac7ccf4e4026`; the
+validated export `MusterWoltdamm_Lydia.ged` hashes
+`076ab9d6d2f09b6289a75710da5c87806096395f9a2e2682f7ec7a8bbe4c1fd7`, and
+the full count block is in the gitignored
+`odessa_results/M061-export-validation.json`.
+
+**The measured shape is fused, not two fathers.** One father identity holds
+both recorded wives (2 spouse edges, 13 children). The second union is
+refused as `one_dated_child`: it holds **1 distinct dated child** (the 1884
+child) against **4 recorded parent-child rows** -- the child is recorded by
+two documents, so the union has one distinct dated child, not two. The
+split predicate counts distinct children, never evidence rows (D185), so no
+second father is minted for this family. The 1884 child is parented to the
+father and his recorded wife by the married-name mother-cell reconciliation
+(D186); it is not isolated.
+
+**No 1881-born child exists for this family or this surname anywhere in the
+export** (0 rows). The original demo's 1881 child is absent from the
+corpus; its absence is reported here and no node was invented for it.
+
+**No new duplicate shapes.** Same-named father rows: 1 (no same-year
+duplicate groups). Shared child sets: 8, duplicate parent-child rows: 482 --
+identical to the pre-split baseline (8 / 482), so the run adds none. The
+five real-corpus split actions the run recorded elsewhere are visible in the
+consistency ledger: `split-concurrent-union-father=5`, `reattach-family=5`,
+`reassign-child=3`, `reassign-death=5`, `merge-identity=114`,
+`withhold-edge=104`, `withhold-family=5`, `withhold-parent-borrow=78`.
+
+**Export gate** (`scripts/validate_gedcom.py` plus
+`scripts/m060_s06_replay_census.py`): INDI 4,475, FAM 1,254, SOUR 103,
+unique `_SID` 4,475, validator errors **0**, duplicate `_SID` **0**,
+dangling refs **0**, duplicate child families **0** (no `FAM` repeats a
+`CHIL`; no two `FAM`s carry an identical child set). The 256 duplicate
+`_STID` groups remain warnings (`_STID` is the content binding, `_SID` the
+identity). The CSV-level duplicate counter above is a different measure --
+identical child *identity* sets across parent pairs -- and its 8 groups are
+the pre-existing baseline shape, unchanged by this run. Whole-export
+impossible DEAT-before-BIRT is **6 of 4,475**, the
+pre-existing residual M060/S06 recorded as 6 of 4,456 and reported without
+gating; **0** of them are in the M061 family. Source-stated impossible dates
+are preserved with a sanity note (INV-03), so the count is reported, not
+gated.
+
+**Before/after census.** Before (section above): `8 of 123 fathers` would
+split. After the run on the replay export:
+`concurrent_union_father_candidates: 3 of 104 fathers`, refusals
+`one_dated_child=97`, `separated_windows=2`, `missing_dates=1`,
+`same_mother=1` (3+97+2+1+1 = 104). Five split actions account for the drop;
+the exports differ in size (replay 4,475 vs the baseline export), so the
+direction and the recorded refusal counts are the claim, not a controlled
+A/B.
+
+### Reproduce the S05 before/after
+
+```bash
+python3 scripts/validate_gedcom.py --json odessa_results/M061_replay/MusterWoltdamm_Lydia.ged
+python3 scripts/m060_s06_replay_census.py --export-dir odessa_results/M061_replay --json
+python3 scripts/m061_replay_census.py --export-dir odessa_results/M061_replay \
+    --father '<given>|<surname>' --expect-fused \
+    --child later='<given>|<surname>|1884' \
+    --probe-child earlier='<given>|<surname>|1881' --json
+python3 scripts/report_identity_defects.py --export-dir odessa_results/M061_replay
+```
+
+The name specs are runtime arguments and are deliberately not tracked
+(INV-05); the census prints ids, years and counts only. The GEDCOM gate
+reports the whole-export impossible-death-before-birth count without gating
+it, because that residual is pre-existing and outside this milestone's
+families (same convention as M060/S06).
+
+### M061/S05 closeout: suites green, the fused shape and its refusal stated (2026-11-19)
+
+**Targeted suites.** The seven M061 batteries
+(`test_concurrent_union_father_split`, `test_mother_cell_married_name`,
+`test_crawl_karl_family_split`, `test_report_identity_defects`,
+`test_family_consistency_event_linking`, `test_crawl_peter_Siedkamp_family`,
+`test_cli`) run **177 passed, 1 skipped**; `test_invariants.py -k inv_02`
+runs **4 passed**. The one skip is the operator-export guard in
+`test_report_identity_defects.py` (`odessa_results/` holds no top-level
+`*_people.csv` pair in this worktree -- the export lives in
+`M061_replay/` and the sibling checkout), not a failure.
+
+**Repo-wide suite.** `pytest -q` runs **3,125 passed, 7 skipped, 1
+xfailed, 0 failed** (84s). No remaining red. The seven skips are all
+operator-state guards: the INV-05 watchlist scans (no uncommitted
+`.gsd/personal_data_watchlist.txt` on a fresh worktree/clone; the always-on
+fixture-shape half of INV-05 still runs), the networked live test
+(`ODESSA_LIVE_TESTS` unset), the real-export census guard above, and the
+reviewed-corpus verdict gate (needs the operator export + warm cache).
+
+**Evidence digests.** Replay evidence
+`odessa_results/M061-replay-evidence.json` SHA-256
+`3cfb737781b357f639573aee09ffce2cd1e39cb3ce83d98b6d48ac7ccf4e4026`;
+validated export `MusterWoltdamm_Lydia.ged` SHA-256
+`076ab9d6d2f09b6289a75710da5c87806096395f9a2e2682f7ec7a8bbe4c1fd7`.
+The name-free replay block (all 18 checks true) is
+`odessa_results/M061-export-validation.json`. Clean replay counts: 7,018
+cache hits, 0 misses, 0 live requests, runner exit 0; export 4,475 people
+rows / 13,175 relationship rows (pre-split 4,471 / 13,174).
+
+**The refusal is correct, not a missing split.** The named family's second
+union holds **1 distinct dated child** (the 1884 child) against **4
+recorded parent-child rows** -- the same child recorded by two documents.
+D185 fixes the predicate to count *distinct dated children* deduped by
+child identity, never relationship rows, with
+`MIN_DATED_CHILDREN_PER_CONCURRENT_UNION = 2`. Counting rows would have
+given that union two dated children and licensed the stale two-father
+split; counting distinct children yields the measured `one_dated_child`
+refusal. The split remains proven **acting** elsewhere: the replay records
+**5 real-corpus split actions** (`split-concurrent-union-father=5`:
+P229->P4585, P235->P4586, P1481->P4587, P1963->P4588, P3778->P4589), each
+with the `distinct-from-*` review note, plus 5 `reattach-family` and 3
+`reassign-child` actions.
+
+**The 1884 parenting.** The 1884 child (P1242) has exactly two parents --
+the father P7 and his recorded wife P1238 -- placed by the married-name
+mother-cell reconciliation (D186), so it is not isolated and was not
+parented by a split. The father identity is fused: one row, two spouse
+edges (P1238, P8), 13 children. **No 1881-born child exists** for this
+surname anywhere in the export (0 rows); the original demo's 1881 child is
+reported absent, never invented. No second same-named father was minted
+for this family, and the duplicate-shape counters are unchanged from the
+pre-split baseline (shared child sets 8, duplicate parent-child rows 482).
+
+**Key files.** Engine: `odessa_tool/graph.py` (sub-pass 7
+`_split_concurrent_union_fathers`, `_mint_concurrent_union_father_identity`,
+`_move_spouse_edges`, `_holds_concurrent_union_evidence`),
+`odessa_tool/config.py` (`split_concurrent_union_fathers`),
+`odessa_tool/cli.py` (`--no-concurrent-union-father-split`),
+`odessa_tool/crawl.py` (flag forwarding),
+`odessa_tool/extraction.py`/`registers.py` (married-name mother cell).
+Measurement/evidence: `scripts/report_identity_defects.py`,
+`scripts/validate_gedcom.py`, `scripts/m060_s06_replay_census.py`,
+`scripts/m061_replay_census.py`, `scripts/reexport_cache_only.py`.
+Tests: the seven batteries above. Docs: this section, `README.md`.
+
+**Decisions.** D185 (the predicate counts distinct dated children per
+union) and D186 (married-name mother-cell reconciliation parents the 1884
+child to the recorded wife without splitting the father).
+
+**Known limitations.**
+1. *The original demo is stale.* It expects two Karl identities and an
+   1881 child parented to the second father. The measured corpus is one
+   fused father; the second union is correctly refused
+   (`one_dated_child`). Do not chase the two-Karl shape.
+2. *P4880 is absent.* The 1881 child the S03/S04 plans named as "P4880"
+   has no row in the current export (0 same-surname 1881 rows). S03's
+   fixture-level proof stands; the real-export proof for that id cannot
+   exist because the corpus no longer holds the row.
+3. *Spouse-less minted fathers.* When a split union is co-parent-only (no
+   recorded spouse edge), `_move_spouse_edges` moves nothing: the minted
+   father carries its children but no spouse edge, and
+   `_mint_concurrent_union_father_identity` copies no vital facts (no
+   birth/death date is known to describe the second man). Such a node is
+   reviewable but structurally thin; a human should pair it with the
+   recorded co-parent.
+4. *Whole-export DEAT-before-BIRT residual* is 6 of 4,475 (0 in the M061
+   family); source-stated impossible dates are preserved with a sanity
+   note (INV-03), reported not gated.
+
+**Follow-ups.**
+1. A human reviewer should confirm each of the five real-corpus split
+   actions (all carry the `distinct-from-*` verify note).
+2. The T01 evidence artifact still carries the stale demo assertions
+   (`two_father_identities: false`, `no_father_identity_holds_two_spouses:
+   false`) because it was built to the original demo. A future evidence
+   builder should replace them with fused-shape checks so a false-looking
+   claim is not misread as a failure.
+3. `scripts/m060_s06_replay_census.py::_gedcom_report` reads issue key
+   `kind` while `validate_gedcom` emits `code`, so its duplicate-`_SID`/
+   dangling counters would read 0 even when errors exist (latent; this
+   export's error list is empty). Fix under its own pin.
+4. The INV-05 watchlist scans skip on any clone without the operator
+   watchlist; they must be run on the operator machine before any
+   personal-data-sensitive commit.

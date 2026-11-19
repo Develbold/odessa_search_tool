@@ -662,6 +662,171 @@ def _corroborated_mother_cells(
     return corroborated
 
 
+def _union_child_years(
+    graph: PersonGraph, father_id: str, wife_id: str,
+) -> list[int]:
+    """Birth years of the dated children the record states for this couple
+    (both people recorded as parents of the child). Read-only."""
+    years: list[int] = []
+    for child_id in graph.children_of(father_id):
+        if wife_id not in graph.parents_of(child_id):
+            continue
+        birth = sanity.parse_date(graph.get_person(child_id).birth_year)
+        if birth is not None:
+            years.append(birth.year)
+    return years
+
+
+def _child_year_fits_union_bounds(
+    union_years: list[int], child_year: int, max_gap_years: int,
+) -> bool:
+    """Could one woman have borne both this child and the union's dated
+    children, under the machinery's own parent-child arithmetic?
+
+    A wife's birth year must sit ``MIN_PARENT_CHILD_GAP_YEARS``..
+    ``max_gap_years`` before each child she bore. The union's dated children
+    bound her birth year to ``[latest - max_gap, earliest - min_gap]``; the
+    candidate child adds its own interval. The child is placeable exactly
+    when those intervals intersect -- so a child a few years BEFORE the
+    recorded children (the measured 1881-before-1884 shape) is admissible,
+    while a child decades away is withheld. No new similarity vocabulary;
+    the same gap constants every parent-child edge is checked with."""
+    lower = max(
+        max(union_years) - max_gap_years,
+        child_year - max_gap_years,
+    )
+    upper = min(
+        min(union_years) - sanity.MIN_PARENT_CHILD_GAP_YEARS,
+        child_year - sanity.MIN_PARENT_CHILD_GAP_YEARS,
+    )
+    return lower <= upper
+
+
+def _is_married_name_cell(
+    father: Person,
+    mother_name: str | None,
+    mother_person: Person,
+    variant_table: VariantTable,
+) -> bool:
+    """Is this admission the married-name reading of the mother cell?
+
+    True when the cell's surname is the father's (so the cell was written
+    under the husband's name) while the resolved mother is recorded under a
+    DIFFERENT surname -- the exact split between ``Quirlbach, Dorothea`` and
+    the recorded ``Quellmoor, Dorothea``. Used only to tag the admit ledger
+    line; identity has already been decided by the resolution itself."""
+    mother_key = _canonical_name_key(mother_name, variant_table)
+    if mother_key is None:
+        return False
+    if mother_key[1] != _person_identity_key(father, variant_table)[1]:
+        return False
+    return _person_identity_key(mother_person, variant_table)[1] != mother_key[1]
+
+
+def _married_name_childbearing_verdict(
+    graph: PersonGraph,
+    father: Person,
+    wife: Person,
+    child_birth_year: str | None,
+) -> bool | None:
+    """Does the child's stated birth year fall inside this wife's recorded
+    childbearing window (M061/S03)? ``True``/``False`` when the record holds
+    a window, ``None`` when it holds no window evidence at all.
+
+    The window is derived the way every parent-child edge is checked: when
+    the wife states her own birth year, ``sanity.check_parent_child_birth_data``
+    is the arithmetic that decides -- the same minimum/maximum parent-child
+    gap (tighter for a stated female), the same posthumous-birth allowance
+    against a stated death. When she states no birth year, the dated children
+    she already shares with this father bound her birth year, and the child
+    must be compatible with those bounds under the same arithmetic
+    (``_child_year_fits_union_bounds``). A cell that no recorded window can
+    place is not guessed (``None``). Read-only: both the birth arithmetic and
+    the union bounds come from data already in the graph, never from a new
+    comparison vocabulary."""
+    child_birth = sanity.parse_date(child_birth_year)
+    if child_birth is None:
+        return None
+    if sanity.parse_date(wife.birth_year) is not None:
+        return sanity.check_parent_child_birth_data(wife, child_birth_year) is None
+    union_years = _union_child_years(graph, father.id, wife.id)
+    if not union_years:
+        return None
+    max_gap_years = (
+        sanity.MAX_MOTHER_CHILD_GAP_YEARS if wife.sex == "F"
+        else sanity.MAX_FATHER_CHILD_GAP_YEARS
+    )
+    return _child_year_fits_union_bounds(
+        union_years, child_birth.year, max_gap_years,
+    )
+
+
+def _married_name_mother_cell_resolution(
+    graph: PersonGraph,
+    father: Person,
+    mother_name: str,
+    mother_key: tuple[str, str],
+    child_birth_year: str | None,
+    variant_table: VariantTable,
+) -> tuple[Person | None, str | None, str | None]:
+    """Resolve a mother cell written under the husband's surname -- the
+    MARRIED name (M061/S03).
+
+    The measured shape: the 1881 register row writes the mother as
+    ``Musterberg, Dorothea`` -- the married name, not her maiden
+    ``Sterbsiek`` -- while every recorded wife of the father's name carries
+    a different surname, so the exact-couple rule above cannot see her. The
+    cell is reconciled through the father's recorded couples only when the
+    record itself supplies all three signals:
+
+    * the cell's surname is the FATHER's surname (that is what makes it a
+      married-name form rather than an unrelated spelling),
+    * exactly ONE recorded wife of the father carries the cell's given name
+      through the variant table (two same-named wives are ambiguity, and an
+      ambiguous cell is never guessed), and
+    * the child's stated birth year falls inside that wife's recorded
+      childbearing window (``_married_name_childbearing_verdict``).
+
+    Returns ``(None, None, None)`` when the cell is not a married-name shape
+    or no recorded wife carries its given name -- the caller then keeps the
+    ordinary rule untouched. A cell that names one wife the window does not
+    place is withheld as ``mother-cell-childbearing-impossible`` (the wife is
+    returned as the note's anchor); a cell with no usable window stays
+    ``mother-cell-unreconciled``. Never mints a person."""
+    father_key = _person_identity_key(father, variant_table)
+    if mother_key[1] != father_key[1]:
+        return None, None, None
+    wives = [
+        partner for partner in _recorded_couple_partners(graph, father.id)
+        if _person_identity_key(partner, variant_table)[0] == mother_key[0]
+    ]
+    if not wives:
+        return None, None, None
+    if len(wives) > 1:
+        return None, MOTHER_WITHHOLD_UNRECONCILED, (
+            f"the married-name mother cell ({mother_name}) matches "
+            f"{len(wives)} recorded wives of {father.display_name()} by given "
+            "name; an ambiguous mother cell is not guessed"
+        )
+    (wife,) = wives
+    verdict = _married_name_childbearing_verdict(
+        graph, father, wife, child_birth_year,
+    )
+    if verdict is True:
+        return wife, None, None
+    if verdict is False:
+        return wife, MOTHER_WITHHOLD_IMPOSSIBLE, (
+            "the stated mother's recorded data makes this child impossible: "
+            f"the child's birth year falls outside "
+            f"{wife.display_name()}'s recorded childbearing window"
+        )
+    return None, MOTHER_WITHHOLD_UNRECONCILED, (
+        f"the married-name mother cell ({mother_name}) matches "
+        f"{wife.display_name()} by given name, but no recorded date places "
+        "this child inside her childbearing window"
+    )
+
+
 def _register_mother_cell_resolution(
     graph: PersonGraph,
     child_birth_year: str | None,
@@ -685,15 +850,19 @@ def _register_mother_cell_resolution(
        is that wife, not a new person.
     2. The father's recorded mother is never his child's mother: the cell
        is withheld with the ``grandmother-as-mother`` reason.
-    3. An already-recorded identity under the cell's name whose stated birth
+    3. A cell written under the FATHER's surname is a married-name form: it
+       is the one recorded wife whose given name it carries, but only when
+       exactly one wife carries that given name and the child's stated year
+       falls inside her recorded childbearing window (M061/S03).
+    4. An already-recorded identity under the cell's name whose stated birth
        or death makes this child impossible is withheld as
        ``mother-cell-childbearing-impossible`` (the sanity arithmetic, not
        a new comparison).
-    4. A non-spouse mother is admitted only when another row for the same
+    5. A non-spouse mother is admitted only when another row for the same
        child and father states the same cell (corroboration), or when the
        father has no recorded partner at all (nothing to reconcile
        against).
-    5. Otherwise the cell is ``mother-cell-unreconciled``: no fresh mother
+    6. Otherwise the cell is ``mother-cell-unreconciled``: no fresh mother
        identity is minted from a bare spelling.
 
     A withheld cell returns the existing node when one anchors the
@@ -726,6 +895,20 @@ def _register_mother_cell_resolution(
                 f"the stated mother is {father.display_name()}'s recorded mother "
                 "(the child's grandmother), not the child's mother"
             )
+
+    # M061/S03: a cell written under the father's surname is the wife's
+    # MARRIED name, not an unrelated spelling. Reconcile it against the
+    # father's recorded couples by given name and childbearing window before
+    # the bare-identity and corroboration rules ever see it. The branch sits
+    # after the grandmother rule so a cell that positively names the father's
+    # own mother keeps that reading.
+    (
+        married_name_person, married_name_code, married_name_reason,
+    ) = _married_name_mother_cell_resolution(
+        graph, father, mother_name, mother_key, child_birth_year, variant_table,
+    )
+    if married_name_person is not None or married_name_code is not None:
+        return married_name_person, married_name_code, married_name_reason
 
     mother_given, mother_surname = split_full_name(mother_name)
     for person in graph.existing_identities(mother_given, mother_surname, variant_table):
@@ -2143,6 +2326,7 @@ def process_search_hit(
             mother_cell_side = "co_parent"
         mother_withhold_code: str | None = None
         mother_withhold_reason: str | None = None
+        mother_person: Person | None = None
         father_withhold_code: str | None = None
         father_withhold_reason: str | None = None
         father_generation_candidates: tuple[Person, ...] = ()
@@ -2314,6 +2498,24 @@ def process_search_hit(
             child_given, child_surname, variant_table, depth + 1,
             identity_suffix=child_identity_suffix,
         )
+        # M061/S03: the positive counterpart of the withhold ledger below --
+        # a mother cell written under the father's surname that the wife's
+        # given name and childbearing window reconciled. Name-free (ids and
+        # the reason only), so the decision is reviewable without re-running
+        # the row, exactly like the withhold line.
+        if (
+            mother_person is not None
+            and mother_withhold_reason is None
+            and father_person is not None
+            and _is_married_name_cell(
+                father_person, mother_name, mother_person, variant_table,
+            )
+        ):
+            logger.debug(
+                "[mother-cell] father=%s child=%s mother=%s decision=admit "
+                "reason=married-name-window",
+                father_person.id, child_person.id, mother_person.id,
+            )
         # M060/S04 T02: the second-family note claims the source names a
         # DISTINCT family, so it only holds when the child is the family's
         # single recorded member. A child already recorded (or recorded
@@ -4053,10 +4255,14 @@ def run_crawl(
     # death-before-family reattachment sub-pass travels with the call
     # (``--no-death-before-family-reattach`` -> False restores the pre-M060/
     # S06 shape exactly: withhold, never move). See config.CrawlConfig.
+    # M061/S04: the concurrent-union father split travels the same way
+    # (``--no-concurrent-union-father-split`` -> False skips the split, so no
+    # father is minted and the fused father keeps both unions).
     consistency_changes = graph.reconcile_family_consistency(
         variant_table,
         logger,
         reattach_death_before_family=config.reattach_death_before_family,
+        split_concurrent_union_fathers=config.split_concurrent_union_fathers,
     )
     if consistency_changes:
         logger.info(
