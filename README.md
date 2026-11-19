@@ -1916,7 +1916,11 @@ limitations -- is in `docs/open_tasks.md` section 55. A separate
 parser-yield census (`scripts/non_bessarabian_yield_census.py`) records
 what the three parsers can attribute per format: 14,135
 person-document pairs and 35,659 person facts on the 2026-11-19
-corpus, 95 of them strict blood relatives.
+corpus, 95 of them strict blood relatives. A targeted replay
+(`--search-subject`) searches the blood relatives the parsers can resolve;
+it raised covered records from 8 to 12 and showed the remaining gap is the
+export's one-provenance-pointer-per-vital-field granularity, not crawl
+order -- see F2 in the same section.
 
 ## Package layout
 

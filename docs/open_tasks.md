@@ -7552,10 +7552,10 @@ parser sees zero documents.
 **What the measured delta is.** War Records 0 -> 1 covered (not attributable
 to the parser), Gedlist Files 0 -> 0, Cemetery Records 0 -> 0. The first of
 the two owned follow-ups -- measure yield as facts attributed per format -- is
-now the census below. The second remains owned: replay at a shape that
-searches the blood relatives the parsers can resolve (the 89 + 6 pairs are
-that ceiling), recording it as a separate benchmark because it changes the
-search shape.
+now the census below. The second -- a replay at a shape that searches the
+blood relatives the parsers can resolve, recorded as a separate benchmark
+because it changes the search shape -- is recorded further down as F2, and it
+refutes its own premise.
 
 ### The yield census (2026-11-19): 14,135 attributable pairs, 1 of 95 covered
 
@@ -7585,9 +7585,11 @@ both.)
 have produced for that person. The export carries no seam marker, so this
 cannot prove which seam wrote a given fact -- but it removes "the prose path
 cited a document with no matching row" as the explanation for those pairs.
-The other side is the reach gap: **12,620 of the 13,040 EWZ pairs (97 %) and
-1,071 of the 1,095 GEDLIST pairs** are pairs the parser could attribute that
-the export never cites -- the crawl never read that document for that person.
+The other side is the attribution gap: **12,620 of the 13,040 EWZ pairs
+(97 %) and 1,071 of the 1,095 GEDLIST pairs** are pairs the parser could
+attribute that the export never cites. "Never cites" is not "never read": F2
+below measured that the crawl does parse many of them for the right person,
+and the citation is what is missing.
 
 Three readings:
 
@@ -7595,7 +7597,7 @@ Three readings:
   attributable pairs and ~272 person facts each; 12 GEDLIST documents ~91 and
   ~188. The benchmark's 8 covered records sit inside this output; the coverage
   metric sees only the strict-blood slice of it (89 of the 13,040 EWZ pairs,
-  0.7 %) and the crawl reaches 1 of those 95.
+  0.7 %) and the export attributes 1 of those 95.
 - **GEDLIST refusal rate is the next thing to look at.** EWZ refuses 7 of 130
   documents (5.4 %); GEDLIST refuses 4 of 16 (25 %) -- all
   `gedlist-sigils-unreliable`. That is fail-closed behaviour, not a defect (a
@@ -7618,6 +7620,79 @@ Reproduce:
 python3 scripts/non_bessarabian_yield_census.py            # text table
 python3 scripts/non_bessarabian_yield_census.py --json \
     > odessa_results/nb_yield.json                          # untracked record
+```
+
+### F2, the targeted replay (2026-11-19): the 95-pair ceiling is a provenance bound, not a crawl-order one
+
+**What shipped.** `--search-subject NAME` (repeatable; "Given Surname" or
+"Surname, Given"; a one-part name is refused at parse time by D-08) sets
+`CrawlConfig.search_subjects`, and `crawl.run_crawl` enqueues each one as a
+**terminal direct subject** at `max_tree_search_depth` -- the recall-seed
+contract: the person's own search runs, the relatives it finds land at
+`depth + 1` and never pass the enqueue gate. The list is deduped by canonical
+identity against the root and the recall seeds and bypasses the
+presence-avoidant recall gate (an explicit subject is an instruction to run
+that search, not a claim that a person is missing). Empty by default, so
+nothing else changes. `scripts/reexport_cache_only.py` forwards the flag, so a
+targeted replay is reproducible. Pinned by `tests/test_search_subjects.py`
+(7 tests) plus the runner's forwarding test.
+
+**The run.** Same shape as the standing benchmark (depth 1, 5 generations,
+budget 5000) plus the **53** blood relatives the census attributes (the union
+behind the 89 + 6 pairs), which collapse to **31 distinct search identities**
+-- a by-name search cannot separate two people who share a name, so the
+searchable set is smaller than the person set by construction.
+
+| stage | result |
+| --- | --- |
+| dry run (cache only, `--on-miss empty404`, 0 live requests) | 31 subjects, 8,775 cache hits, 160 misses over 20 distinct URLs |
+| live top-up | **133 live requests**, the rest replayed from cache; 588 documents stored (was 554) |
+| corpus after | 430 non-Bessarabian stored documents, 6,448 people, 79 strict blood relatives (was 83) |
+| covered records | **8 -> 12** (REG-FM 7 -> 10, EWZ 1 -> 2, GEDLIST 0, CEM 0) |
+| the attributable blood pairs | 57 stable by name + document (person ids shifted with the larger graph); **1 became covered** |
+
+The REG-FM gain is a side effect of the new documents; the targeted effect is
+one EWZ pair. The corpus moved again (records 7,283 -> 6,508, blood 83 -> 79),
+so this is a separate benchmark, not a re-baselining -- the reason it was
+specified that way.
+
+**Why the ceiling is unreachable -- measured.** Joining the run's own
+per-document lines to its "Searching for" lines shows the crawl *did* run the
+parser for the right person:
+
+- of the 81 blood-attributable pairs on the post-run export, **66 had the
+  document parsed for that exact person**, 15 were parsed only for someone
+  else, and **0 were never parsed**;
+- of the 79 uncovered pairs, 77 persons already carry provenance URLs from
+  other documents; **54** state a value absent or different from the person's
+  current value (the statement lost the merge), **23** restate a value already
+  present (the first-cited document keeps the pointer), and 2 persons carry no
+  fact rows at all;
+- the export carries **2.13 provenance-carrying fact rows per person** on
+  average (max 6) -- one pointer per vital field, first-cited wins.
+
+So the bound is the export's provenance granularity, not the search order.
+Parser statements are absorbed into the graph (33k EWZ facts) but only the
+statement that *wins* a vital field leaves a citation. The coverage benchmark
+therefore cannot register parser reach above roughly one pair per vital field
+per person, whatever the search shape. F1's "97 % unvisited" reads correctly
+as **97 % unattributed**: this run visited (parsed) 66 of 81 blood pairs and
+the export cited 2.
+
+**What this settles.** No further search-shape experiment is warranted while
+the metric is one-pointer-per-field -- it cannot see the result. Recording
+every statement's document (fact-level provenance, not winner-only) is a data
+model decision for a milestone, and it is the change that would make both
+benchmarks measure what they were built to measure. GEDLIST's 25 % refusal
+rate stands as an independent, parser-side follow-up.
+
+Reproduce (the subject list comes from the census; it is never printed):
+
+```bash
+python3 scripts/non_bessarabian_coverage.py --json > odessa_results/nb_coverage_before_f2.json
+# then the same crawl plus --search-subject for each blood person the census attributes
+python3 scripts/reexport_cache_only.py ... --search-subject "<given surname>"   # cache-only preview
+python3 scripts/non_bessarabian_coverage.py --json > odessa_results/nb_coverage_f2.json
 ```
 
 ### Named limitations
