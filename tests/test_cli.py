@@ -306,6 +306,110 @@ def test_no_cross_document_row_merge_reaches_the_crawl_config(tmp_path, monkeypa
 
 
 # ---------------------------------------------------------------------------
+# --no-childlist-row-provenance / --no-surname-harvest-guard (M063/S02): the
+# two row-provenance guards are default-ON withholds, so each carries a field
+# rollback. On by default; each --no-... flag must parse to False, reach
+# CrawlConfig, and be handed to run_crawl.
+# ---------------------------------------------------------------------------
+
+
+def test_childlist_row_provenance_is_on_by_default():
+    assert _parse().childlist_row_provenance is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).childlist_row_provenance is True
+
+
+def test_no_childlist_row_provenance_parses_off():
+    assert _parse("--no-childlist-row-provenance").childlist_row_provenance is False
+
+
+def test_no_childlist_row_provenance_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-childlist-row-provenance", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].childlist_row_provenance is False
+
+
+def test_surname_harvest_guard_is_on_by_default():
+    assert _parse().surname_harvest_guard is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).surname_harvest_guard is True
+
+
+def test_no_surname_harvest_guard_parses_off():
+    assert _parse("--no-surname-harvest-guard").surname_harvest_guard is False
+
+
+def test_no_surname_harvest_guard_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-surname-harvest-guard", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].surname_harvest_guard is False
+
+
+def test_childlist_row_provenance_rollback_is_documented():
+    # Same drift guard style as the other rollback switches: the Key options
+    # row must carry the flag and name the shape it restores, and the prose
+    # must state what is withheld and that the node (and spouse edge) stays.
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-childlist-row-provenance`")
+    )
+    assert "Do not withhold a birth fact cited by a bare child-list row" in row
+    assert "pre-M063 pass-through" in row
+    prose = readme.replace("\n", " ")
+    assert "empty surname cell followed by two or more names" in prose
+    assert "field rollback is `--no-childlist-row-provenance`" in prose
+
+
+def test_surname_harvest_guard_rollback_is_documented():
+    # Same drift guard style: the flag table row names what is restricted and
+    # the prose names the legitimate set and the count-only note.
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-surname-harvest-guard`")
+    )
+    assert "Do not restrict a person's surname set" in row
+    assert "restores today's full harvest" in row
+    prose = readme.replace("\n", " ")
+    assert "recorded marriage partner's surname" in prose
+    assert "never a surname string or person id" in prose
+    assert "field rollback is `--no-surname-harvest-guard`" in prose
+
+
+# ---------------------------------------------------------------------------
 # --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
 # is the default, bfs and direct-first are selectable, the value reaches
 # CrawlConfig.search_strategy, and an invalid value is rejected before the

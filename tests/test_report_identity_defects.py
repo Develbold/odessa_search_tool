@@ -2622,3 +2622,446 @@ def test_cross_document_mixed_corpus_report_names_nothing_and_the_listing_names_
         mod.REFUSE_CD_PLACE_MISMATCH,
     ):
         assert f"verdict={reason}" in listing, reason
+
+
+# ---------------------------------------------------------------------------
+# Child-list row fact counter (M063/S01). A bare child-list row (empty surname
+# cell, sibling context) fuses its birth fact onto a dataless spouse identity;
+# the counter measures that shape so the extraction-time guard has a
+# before/after number. Fixtures are SYNTHETIC_POOL names only (INV-05).
+# ---------------------------------------------------------------------------
+
+
+def _childlist_row_fixture(
+    *,
+    claimed_birth="1886",
+    child_birth="1896",
+    evidence_text=", Johann, Anna, Maria",
+    spouse_edge=True,
+    marriage_year=None,
+    extra_fact_evidence=(),
+):
+    """A dataless wife-1 compilation node joined to a husband by one document's
+    spouse row, carrying its only birth fact from a different family's bare
+    child-list row, plus a dated child the compilation block states.
+
+    ``claimed_birth`` is the fused fact value on the wife's people row;
+    ``evidence_text`` is the review index's per-field evidence for it;
+    ``child_birth`` is the dated child's stated birth year. ``spouse_edge``
+    and ``marriage_year`` toggle the two dated-event sources independently.
+    """
+    people = [
+        _person("H1", "Otto", "Brenner", "1860", sex="M"),
+        _person("W1", "Marta", "Kessler", claimed_birth, sex="F"),
+        _person("C1", "Anna", "Brenner", child_birth, sex="F"),
+        _person("N1", "Johann", "Vogt", "1888", sex="M"),
+        _person("N2", "Ida", "Rehberg", "1890", sex="F"),
+    ]
+    relationships = [
+        _edge("H1", "parent-child", "C1"),
+        _edge("W1", "parent-child", "C1"),
+    ]
+    if spouse_edge:
+        relationships.append(_edge("H1", "spouse", "W1", document_url="doc-a"))
+    marriages = []
+    if marriage_year is not None:
+        marriages.append(
+            {"person_a": "H1", "person_b": "W1", "marriage_year": marriage_year}
+        )
+    fact_evidence = {("W1", "birth_year"): evidence_text}
+    for person_id, field_name, text in extra_fact_evidence:
+        fact_evidence[(person_id, field_name)] = text
+    return people, relationships, marriages, fact_evidence
+
+
+def _write_childlist_review_index(directory: Path, fact_evidence, marriages, person_ids):
+    """Write the review index beside the export: the per-field evidence rows
+    the counter reads plus the recorded marriages block."""
+    import json
+
+    people_entries = []
+    for person_id in person_ids:
+        facts = [
+            {"field": field_name, "evidence_text": text}
+            for (pid, field_name), text in sorted(fact_evidence.items())
+            if pid == person_id
+        ]
+        people_entries.append({"id": person_id, "facts": facts, "warnings": []})
+    payload = {
+        "people": people_entries,
+        "marriages": [
+            {
+                "person_a": marriage["person_a"],
+                "person_b": marriage["person_b"],
+                "facts": [
+                    {
+                        "field": "marriage_year",
+                        "value": marriage["marriage_year"],
+                    }
+                ],
+            }
+            for marriage in marriages
+        ],
+    }
+    (directory / "fixture_review.json").write_text(
+        json.dumps(payload), encoding="utf-8"
+    )
+
+
+def test_childlist_row_fact_on_spouse_identity_counts_a_bare_child_list_birth():
+    """The positive shape: a dataless spouse node whose only birth fact cites
+    another family's bare child-list row, contradicting a dated child."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture()
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 1
+    assert result.childlist_row_fact_on_spouse_identity_entries == (
+        ("W1", "birth_year"),
+    )
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {}
+    assert "childlist_row_fact_on_spouse_identity: 1" in mod.format_report(result)
+    assert (
+        "childlist_row_fact_on_spouse_identity_refusals:" in mod.format_report(result)
+    )
+
+
+def test_childlist_row_fact_on_spouse_identity_counts_the_marriage_arm():
+    """A recorded marriage dated earlier than the row-claimed birth is a
+    contradiction even when no child states a birth year."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        claimed_birth="1884", child_birth="", marriage_year="1880",
+    )
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 1
+    assert result.childlist_row_fact_on_spouse_identity_entries == (
+        ("W1", "birth_year"),
+    )
+
+
+def test_childlist_row_fact_on_spouse_identity_refuses_when_the_row_names_a_person():
+    """A parseable non-empty ``Surname, Given`` cell names someone: the row is
+    not a bare child list and belongs to the borrowed-facts counter."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        evidence_text="Kessler, Marta   1886    Sterbweideenstal",
+    )
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 0
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {
+        mod.REFUSE_CL_NAMES_A_PERSON: 1
+    }
+
+
+def test_childlist_row_fact_on_spouse_identity_refuses_a_single_name_or_block():
+    """An empty surname cell alone is not a child list: one child (or a date
+    fragment, or a block snippet) is refused as not_a_child_list."""
+    mod = _load_script()
+    for text in (
+        ", Johann",
+        ", 1886",
+        "husband:   Brenner   Otto   1860   Sterbweideenstal",
+    ):
+        people, relationships, marriages, evidence = _childlist_row_fixture(
+            evidence_text=text,
+        )
+        result = mod.census(
+            people, relationships, fact_evidence=evidence, marriage_records=marriages,
+        )
+        assert result.childlist_row_fact_on_spouse_identity == 0, text
+        assert result.childlist_row_fact_on_spouse_identity_refusals == {
+            mod.REFUSE_CL_NOT_A_CHILD_LIST: 1
+        }, text
+
+
+def test_childlist_row_fact_on_spouse_identity_refuses_without_a_spouse_edge():
+    """A bare child-list row on a node holding no spouse edge lacks the
+    spouse-identity half of the shape."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        spouse_edge=False, marriage_year="1880",
+    )
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 0
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {
+        mod.REFUSE_CL_NO_SPOUSE_EDGE: 1
+    }
+
+
+def test_childlist_row_fact_on_spouse_identity_refuses_without_a_dated_event():
+    """A spouse edge with no dated child and no dated marriage cannot
+    contradict anything: the missing date is reported, not counted."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        child_birth="", marriage_year=None,
+    )
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 0
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {
+        mod.REFUSE_CL_NO_DATED_EVENT: 1
+    }
+
+
+def test_childlist_row_fact_on_spouse_identity_refuses_a_birth_the_dates_allow():
+    """A dated event exists but the row-claimed birth is compatible with it
+    (a 36-year parent/child gap): nothing is contradicted."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        claimed_birth="1860", child_birth="1896",
+    )
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 0
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {
+        mod.REFUSE_CL_DATE_AGREES: 1
+    }
+
+
+def test_childlist_row_fact_on_spouse_identity_detector_distinguishes_a_bare_row():
+    """The detector must read the empty surname cell itself: the shared
+    ``_evidence_name_cell`` answers None for BOTH an empty-surname row and a
+    block snippet, so it cannot separate the two shapes."""
+    mod = _load_script()
+    assert mod._evidence_name_cell(", Johann, Anna, Maria") is None
+    assert mod._evidence_name_cell("husband:   Brenner  Otto  1860") is None
+    assert mod._is_bare_child_list_evidence(", Johann, Anna, Maria") is True
+    assert mod._is_bare_child_list_evidence(", Johann 1886, Anna 1888") is True
+    assert mod._is_bare_child_list_evidence(", Johann") is False
+    assert mod._is_bare_child_list_evidence(", 1886") is False
+    assert mod._is_bare_child_list_evidence("Brenner, Otto 1886") is False
+    assert mod._is_bare_child_list_evidence("husband:   Brenner  Otto  1860") is False
+
+
+def test_childlist_row_fact_on_spouse_identity_reports_zero_without_an_index():
+    """The CSV export states the fact value but not the row that produced it,
+    so without a review index the counter reports zero and no refusals."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture()
+    result = mod.census(people, relationships)
+    assert result.childlist_row_fact_on_spouse_identity == 0
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {}
+    assert result.childlist_row_fact_on_spouse_identity_entries == ()
+
+
+def test_childlist_row_fact_on_spouse_identity_report_is_byte_identical_across_two_runs(
+    tmp_path, capsys
+):
+    """Determinism over the new path: the refusal map renders sorted and the
+    review index's fact order must not leak into stdout."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    _write_childlist_review_index(
+        tmp_path, evidence, marriages, [row["id"] for row in people],
+    )
+    argv = ["--people", str(people_path), "--relationships", str(relationships_path)]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    second = capsys.readouterr().out
+    assert first == second, "the child-list row fact census is not deterministic"
+    assert _counter(first, "childlist_row_fact_on_spouse_identity") == "1"
+
+
+def test_childlist_row_fact_on_spouse_identity_default_report_stays_name_free(
+    tmp_path, capsys
+):
+    """INV-05: the new counters print counts only -- no fixture name, id,
+    evidence text or input path."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        extra_fact_evidence=[
+            ("H1", "birth_year", "Brenner, Otto   1860   Sterbweideenstal"),
+        ],
+    )
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    _write_childlist_review_index(
+        tmp_path, evidence, marriages, [row["id"] for row in people],
+    )
+    assert mod.main(
+        ["--people", str(people_path), "--relationships", str(relationships_path)]
+    ) == 0
+    output = capsys.readouterr().out
+    for leaked in (
+        "Marta", "Kessler", "Otto", "Brenner", "Anna", "Johann", "Vogt",
+        "Ida", "Rehberg", "W1", "H1", str(tmp_path),
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+    assert "childlist_row_fact_on_spouse_identity: 1" in output
+
+
+def test_childlist_row_fact_on_spouse_identity_refusal_line_is_fixed_sorted():
+    """Several observed reasons render in one fixed sorted line, so two runs
+    and two machines print one text: names_a_person, no_spouse_edge,
+    not_a_child_list -- alphabetically sorted, never insertion order."""
+    mod = _load_script()
+    people, relationships, marriages, evidence = _childlist_row_fixture(
+        extra_fact_evidence=[
+            ("H1", "birth_year", "Brenner, Otto   1860   Sterbweideenstal"),
+            ("N1", "birth_year", ", Johann 1888"),
+            ("N2", "birth_year", ", Anna, Maria"),
+        ],
+    )
+    result = mod.census(
+        people, relationships, fact_evidence=evidence, marriage_records=marriages,
+    )
+    assert result.childlist_row_fact_on_spouse_identity == 1
+    assert result.childlist_row_fact_on_spouse_identity_refusals == {
+        mod.REFUSE_CL_NAMES_A_PERSON: 1,
+        mod.REFUSE_CL_NOT_A_CHILD_LIST: 1,
+        mod.REFUSE_CL_NO_SPOUSE_EDGE: 1,
+    }
+    output = mod.format_report(result)
+    assert _counter(
+        output, "childlist_row_fact_on_spouse_identity_refusals"
+    ) == "names_a_person=1 no_spouse_edge=1 not_a_child_list=1"
+
+
+# ---------------------------------------------------------------------------
+# Surname-context harvest counter (M063/S01). The person ``surnames``
+# accumulator takes family names from page neighbours; the counter measures
+# the ones that are neither the own name cell nor a recorded spouse's
+# surname. Fixtures are SYNTHETIC_POOL names only (INV-05).
+# ---------------------------------------------------------------------------
+
+
+def _surname_harvest_fixture(*, other_surnames="Vogt; Grunwald; Brenner", spouse_edge=True):
+    """A subject whose ``other_surnames`` mixes three shapes: one surname
+    harvested from a page neighbour (``Vogt``), one umlaut spelling variant of
+    the subject's own name (``Grunwald`` folds from ``Gruenwald``), and one
+    recorded spouse's surname (``Brenner``).
+
+    ``other_surnames`` and ``spouse_edge`` let each refusal test isolate one
+    bucket. The subject's primary surname stays ``Gruenwald`` throughout: the
+    primary column is legitimate and never in the population.
+    """
+    people = [
+        _person("S1", "Marta", "Gruenwald", "1880", other_surnames=other_surnames, sex="F"),
+        _person("H1", "Otto", "Brenner", "1878", sex="M"),
+        _person("N1", "Johann", "Vogt", "1850", sex="M"),
+    ]
+    relationships = [_edge("H1", "spouse", "S1")] if spouse_edge else []
+    return people, relationships
+
+
+def test_surname_context_harvest_counts_a_page_neighbour_surname():
+    """The positive shape: a surname in ``other_surnames`` that is neither the
+    subject's own name nor a recorded spouse's surname is a harvest."""
+    mod = _load_script()
+    people, relationships = _surname_harvest_fixture()
+    result = mod.census(people, relationships)
+    assert result.surname_context_harvest == 1
+    assert result.surname_context_harvest_entries == (("S1", "Vogt"),)
+    assert result.surname_context_harvest_refusals == {
+        mod.REFUSE_SH_OWN_CELL: 1,
+        mod.REFUSE_SH_SPOUSE_SURNAME: 1,
+    }
+    output = mod.format_report(result)
+    assert "surname_context_harvest: 1" in output
+    assert (
+        "surname_context_harvest_refusals: own_cell=1 spouse_surname=1" in output
+    )
+
+
+def test_surname_context_harvest_refuses_the_own_cell_umlaut_variant():
+    """``Grunwald`` is the umlaut-folded spelling of the subject's own
+    ``Gruenwald``: a variant of the own name is not a harvest."""
+    mod = _load_script()
+    people, relationships = _surname_harvest_fixture(other_surnames="Grunwald")
+    result = mod.census(people, relationships)
+    assert result.surname_context_harvest == 0
+    assert result.surname_context_harvest_entries == ()
+    assert result.surname_context_harvest_refusals == {
+        mod.REFUSE_SH_OWN_CELL: 1,
+    }
+    assert _counter(
+        mod.format_report(result), "surname_context_harvest_refusals"
+    ) == "own_cell=1"
+
+
+def test_surname_context_harvest_refuses_a_recorded_spouse_surname():
+    """A recorded marriage partner's surname is a legitimate source, so it is
+    not counted as a harvest."""
+    mod = _load_script()
+    people, relationships = _surname_harvest_fixture(other_surnames="Brenner")
+    result = mod.census(people, relationships)
+    assert result.surname_context_harvest == 0
+    assert result.surname_context_harvest_entries == ()
+    assert result.surname_context_harvest_refusals == {
+        mod.REFUSE_SH_SPOUSE_SURNAME: 1,
+    }
+
+
+def test_surname_context_harvest_spouse_without_a_recorded_edge_is_a_harvest():
+    """Without a recorded spouse edge the same surname has no recorded source:
+    the spouse bucket must depend on the edge, not on the name alone."""
+    mod = _load_script()
+    people, relationships = _surname_harvest_fixture(
+        other_surnames="Brenner", spouse_edge=False,
+    )
+    result = mod.census(people, relationships)
+    assert result.surname_context_harvest == 1
+    assert result.surname_context_harvest_entries == (("S1", "Brenner"),)
+    assert result.surname_context_harvest_refusals == {}
+
+
+def test_surname_context_harvest_ignores_a_blank_cell_and_stray_separators():
+    """Malformed input: an absent/blank ``other_surnames`` cell and stray
+    separators contribute no population, so the counter reports zero with an
+    empty refusal line rather than inventing an entry."""
+    mod = _load_script()
+    for other_surnames in ("", "  ", " ; ; ", "; "):
+        people, relationships = _surname_harvest_fixture(other_surnames=other_surnames)
+        result = mod.census(people, relationships)
+        assert result.surname_context_harvest == 0, other_surnames
+        assert result.surname_context_harvest_refusals == {}, other_surnames
+        assert result.surname_context_harvest_entries == (), other_surnames
+    output = mod.format_report(result)
+    assert "surname_context_harvest: 0" in output
+    assert "surname_context_harvest_refusals:\n" in output
+
+
+def test_surname_context_harvest_report_is_byte_identical_across_two_runs(
+    tmp_path, capsys
+):
+    """Determinism over the new path: the refusal map renders sorted and the
+    ``other_surnames`` cell order must not leak into stdout."""
+    mod = _load_script()
+    people, relationships = _surname_harvest_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = ["--people", str(people_path), "--relationships", str(relationships_path)]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    second = capsys.readouterr().out
+    assert first == second, "the surname-context harvest census is not deterministic"
+    assert _counter(first, "surname_context_harvest") == "1"
+
+
+def test_surname_context_harvest_default_report_stays_name_free(tmp_path, capsys):
+    """INV-05: the counter prints counts only -- no fixture surname, no id and
+    no input path."""
+    mod = _load_script()
+    people, relationships = _surname_harvest_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    assert mod.main(
+        ["--people", str(people_path), "--relationships", str(relationships_path)]
+    ) == 0
+    output = capsys.readouterr().out
+    for leaked in (
+        "Marta", "Gruenwald", "Grunwald", "Brenner", "Vogt", "Otto", "Johann",
+        "S1", "H1", "N1", str(tmp_path),
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+    assert "surname_context_harvest: 1" in output

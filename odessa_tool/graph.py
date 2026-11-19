@@ -581,6 +581,20 @@ def build_relationship(subject: Person, relative: Person, candidate: RelationCan
     )
 
 
+def _fold_umlaut_surname(surname: str) -> str:
+    """The census's only widening of the engine's surname key: the corpus
+    writes a German umlaut both ways -- with an ``e`` after the ``u`` or
+    without it -- so ``Gruenwald`` and ``Grunwald`` name one family.
+
+    Deliberately mirrors ``scripts/report_identity_defects.py``'s
+    ``_fold_umlaut_surname`` (``surname.replace("ue", "u")``) so the
+    M063/S02 surname-harvest guard reads the same legitimate set its S01
+    counter does. This is the only widening the guard applies; no edit
+    distance, phonetic key or other similarity measure is used (INV-02).
+    """
+    return surname.replace("ue", "u")
+
+
 class PersonGraph:
     def __init__(self, *, exact_suffix_identity_route: bool = True) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
@@ -2916,6 +2930,100 @@ class PersonGraph:
             self._marriages[new_key] = self._marriages.pop(old_key)
         if old_key in self._marriage_provenance:
             self._marriage_provenance[new_key] = self._marriage_provenance.pop(old_key)
+
+    # ------------------------------------------------------------------
+    # Post-crawl row-provenance guards (M063/S02)
+    # ------------------------------------------------------------------
+
+    def withhold_surname_harvest(
+        self, variant_table: VariantTable | None = None,
+    ) -> int:
+        """Remove every ``person.surnames`` entry that no row naming the
+        person supports, and return the number of entries removed.
+
+        The accumulator (``extraction.self_surname_aliases``, merged in
+        ``crawl.process_search_hit``) harvests ``geb. X`` / ``verh. X``
+        markers anywhere in a document, including remarks and neighbouring
+        families' rows that share a result page. The S01 census's counter 15
+        established the legitimate set: a surname is the person's OWN-CELL
+        surname when its casefold+umlaut fold matches the person's
+        ``primary_surname``, and a SPOUSE surname when its casefold matches a
+        recorded spouse's ``primary_surname``. Anything else was harvested
+        from the page context, not from a row naming this person.
+
+        Two deliberate narrowings keep this guard from undoing legitimate
+        work:
+
+        1. The ``ue`` -> ``u`` fold is the census's own widen
+           (:func:`_fold_umlaut_surname`) and the only one applied.
+        2. When a variant table is supplied, a surname it explicitly links
+           to the person's primary surname is kept too. That link is the
+           engine's sanctioned identity route (INV-02), so both spellings of
+           one family name stay on the node exactly as
+           ``tests/test_crawl_surname_variants.py`` requires; the census
+           counts those spellings as harvest because it has no variant
+           table, which is a measuring-instrument limitation, not a licence
+           to strip them from the graph.
+
+        Removing a surname is display-only: ``person.surnames`` is neither
+        the identity key nor part of ``lineage()`` reachability, and
+        ``person_stable_id`` reads only ``primary_surname``. No memo depends
+        on this set, so nothing needs a version bump. Every person whose set
+        shrinks keeps the node and gains an INV-03 note naming the removed
+        COUNT only -- never a surname string or a person id.
+
+        Spouse lookup goes through the shared family index
+        (:meth:`_indexed_spouses_of`), so the whole pass is O(people + edges)
+        -- the index is built once from the final topology, not per person.
+        """
+        removed_total = 0
+        for person in self.people():
+            own_surname = _fold_umlaut_surname(person.primary_surname.casefold())
+            spouse_surnames = {
+                self._people[spouse_id].primary_surname.casefold()
+                for spouse_id in self._indexed_spouses_of(person.id)
+                if spouse_id in self._people
+            }
+            canonical_own_surname = (
+                person_identity_key(
+                    person.primary_given, person.primary_surname, variant_table,
+                ).surname
+                if variant_table is not None
+                else None
+            )
+
+            kept: set[str] = set()
+            removed = 0
+            for surname in person.surnames:
+                folded = _fold_umlaut_surname(surname.casefold())
+                if folded == own_surname:
+                    kept.add(surname)
+                    continue
+                if surname.casefold() in spouse_surnames:
+                    kept.add(surname)
+                    continue
+                if canonical_own_surname is not None:
+                    canonical = person_identity_key(
+                        person.primary_given, surname, variant_table,
+                    ).surname
+                    if canonical == canonical_own_surname:
+                        kept.add(surname)
+                        continue
+                removed += 1
+
+            if removed:
+                person.surnames = kept
+                self.merge_person_attrs(
+                    person.id,
+                    notes=[
+                        f"Withheld {removed} surname spelling(s) harvested from "
+                        "page neighbours: only this person's own-cell surname and "
+                        "a recorded marriage partner's surname are kept (row "
+                        "provenance guard, INV-03)."
+                    ],
+                )
+                removed_total += removed
+        return removed_total
 
     # ------------------------------------------------------------------
     # Post-crawl family consistency and event linking (M050/S05 T03)

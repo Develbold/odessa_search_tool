@@ -122,6 +122,29 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "them",
     )
     parser.add_argument(
+        "--no-childlist-row-provenance", action="store_false",
+        dest="childlist_row_provenance", default=True,
+        help="Do not withhold a fact cited by a bare child-list row when it "
+             "lands on an identity already holding a spouse edge from another "
+             "document (default: withhold). A bare child-list row is an empty "
+             "surname cell followed by two or more names -- a sibling list from "
+             "some other family's sheet, which names nobody, so its birth data "
+             "must never fuse onto a spouse identity whose own row states none. "
+             "The person node is kept with an explanatory note; turning this "
+             "off restores the pre-M063 pass-through exactly",
+    )
+    parser.add_argument(
+        "--no-surname-harvest-guard", action="store_false",
+        dest="surname_harvest_guard", default=True,
+        help="Do not restrict a person's surname set to the own-cell surname "
+             "and a recorded marriage partner's surname (default: restrict). "
+             "The accumulator reads 'geb. X'/'verh. X' markers anywhere in a "
+             "document, so surnames from remarks and neighbouring families' "
+             "rows can land on the node; the guard removes those and keeps an "
+             "explanatory note. Turning this off restores today's full harvest "
+             "exactly",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -383,6 +406,8 @@ def main(argv: list[str] | None = None) -> int:
         reattach_death_before_family=args.reattach_death_before_family,
         split_concurrent_union_fathers=args.split_concurrent_union_fathers,
         merge_cross_document_rows=args.merge_cross_document_rows,
+        childlist_row_provenance=args.childlist_row_provenance,
+        surname_harvest_guard=args.surname_harvest_guard,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,

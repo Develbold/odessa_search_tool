@@ -7827,6 +7827,30 @@ guards rollback-gated and default-on; a cache-only replay shows the
 before/after with the spouse edges preserved and the withheld facts noted;
 repo-wide suite stays green.
 
+### Measured before-counts (M063/S01)
+
+First measured baseline for the two new counters, recorded name-free (counts,
+fixed-sorted per-reason refusals and the reproduction command only -- no
+person name, input path or document text):
+
+| counter | count | refusals |
+| --- | --- | --- |
+| `childlist_row_fact_on_spouse_identity` | 0 | `names_a_person=866 not_a_child_list=3303` |
+| `surname_context_harvest` | 1324 | `own_cell=2 spouse_surname=17` |
+
+The child-list counter is zero because every indexed birth-year evidence
+entry was refused as `names_a_person` or `not_a_child_list`: no bare
+child-list row reached the spouse-edge test on this export, so the refusal
+split explains the zero rather than hiding it. The surname counter counts
+`other_surnames` entries that are neither the subject's own name cell nor a
+recorded marriage partner's surname.
+
+Reproduce (offline, read-only; also the S02/S03 after-ward comparison):
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+```
+
 ### Reproduction (gitignored operator state; commands name-free)
 
 Evidence with the name-bearing detail (analysis, row extracts, document
@@ -7836,3 +7860,73 @@ The reproduction surface is the review export under `odessa_results/` and
 the cached documents under `.odessa_cache/` for
 `collections/bess/koblenz/link/leipzig.txt` (films R57neu/1394-1395) and
 `collections/bess/koblenz/link/kloest.txt` (film R57neu/1384).
+
+### Status after M063/S02 (guards landed, default-on, rollback-gated)
+
+Both guards are implemented and documented: the childlist-row
+fact-provenance withhold runs inside the fact merge (bare child-list row +
+spouse edge recorded from a different document -> vital fields withheld,
+INV-03 note, spouse edge untouched) and the surname-harvest pass runs after
+the family-consistency reconciliation (own-cell surname + recorded-marriage
+partner surname kept, everything else removed with a count-only note). Both
+carry a `CrawlConfig` field and a CLI rollback
+(`--no-childlist-row-provenance`, `--no-surname-harvest-guard`), are
+described in README's flag table and relationships prose, and are pinned by
+`tests/test_crawl_row_provenance_guards.py` plus README drift tests in
+`tests/test_cli.py`.
+
+Repo-wide suite at the end of S02: **3304 passed, 7 skipped, 1 xfailed** --
+no red, so no red-identity classification was needed. `tests/test_invariants.py`
+is green (INV-02 untouched, no similarity call introduced) and
+`scripts/scan_personal_data.py --tree` exits 0; on this worktree the scan
+skips loudly because `.gsd/personal_data_watchlist.txt` is untracked
+operator state, which the scanner documents as the expected fresh-clone
+state.
+
+The after-counts on the reference corpus (counter 14/15 re-run against a
+new export, not the gitignored `odessa_results/` of the S01 baseline) are
+the remaining S03 deliverable; the S01 before-counts above stay the
+recorded baseline.
+
+### Status after M063/S03 (cache-only replay proof, closeout)
+
+Both guards are now proven through the cache-only replay, not only against
+stubbed transport: `tests/test_cache_only_replay_proof.py` replays a
+synthetic warm cache with a raising network sentinel (live_requests=0,
+misses counted), and asserts the dataless wife-1 node keeps exactly the
+compilation's spouse edge, the distinct same-named wife with full birth
+data stays a separate identity, the row-foreign birth fact and the
+harvested neighbour surname are withheld with name-free INV-03 notes plus
+`[fact-provenance]`/`[surname-harvest]` ledger lines, and the replayed
+graph exports a `gedcom_validate`-clean file (0 errors, 0 duplicate `_SID`,
+0 dangling refs). One empty404 case pins the DEGRADED completion path and
+its miss count.
+
+Reproduction (name-free; run at the main checkout, where the warm cache
+and the review corpus live -- this worktree carries neither):
+
+```bash
+python3 scripts/reexport_cache_only.py \
+    --given <given> --surname <surname> --contact <contact> \
+    --cache-dir .odessa_cache --output-dir odessa_results --on-miss abort
+```
+
+**Owed operator step (live after-counts).** The counter 14/15 after-counts
+on the reference corpus are the remaining measurement, following the §49
+precedent: re-run the counter script against the fresh cache-only replayed
+export (offline, read-only):
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+```
+
+Until that is recorded, the S01 before-counts above stay the baseline
+(counter 14: 0; counter 15: 1324) and no after-count is claimed.
+
+Repo-wide suite at the end of S03 (fresh run after the proof module landed):
+**3315 passed, 8 skipped, 1 xfailed, 0 failed** -- no reds, so no
+red-identity classification was needed. All 8 skips and the 1 xfail are
+operator-state or optional-extra gates (INV-05 watchlist absent, live
+network env unset, no single export in `odessa_results/`, optional `pydot`
+absent, reviewed-corpus gate) plus one pre-existing self-documented xfail;
+`tests/test_invariants.py` is green (INV-02 untouched).

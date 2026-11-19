@@ -216,6 +216,36 @@ class CrawlConfig:
     # as the crawl resolved them. See README.md.
     merge_cross_document_rows: bool = True
 
+    # M063/S02 (finding 1): the childlist-row fact-provenance guard's field
+    # rollback. A bare children-list row (empty surname cell, two or more
+    # name-like tokens after it -- a sibling list, not a ``Surname, Given``
+    # name cell) cites nobody, so the source-row guard cannot see it; a given
+    # name colliding with a spouse identity's then fuses a stranger family's
+    # birth fact onto her. The guard withholds that fact when the cited row is
+    # a bare child-list row AND the resolved person already holds a spouse
+    # edge recorded from a different document, keeping the person node with an
+    # INV-03 note (never dropping it) and leaving her spouse edge alone. It is
+    # a default-ON withhold, so it needs a field rollback like
+    # ``--strategy bfs`` and ``--no-cross-document-row-merge``: ``False``
+    # restores the pre-M063 pass-through exactly (the row-foreign fact is
+    # merged as before). See README.md.
+    childlist_row_provenance: bool = True
+
+    # M063/S02 (finding 2): the surname-harvest guard's field rollback. The
+    # accumulator (``extraction.self_surname_aliases``) harvests ``geb. X`` /
+    # ``verh. X`` markers from ANYWHERE in a document, so a person's surname
+    # set picks up family names from remark text, unrelated wives' cells and
+    # neighbours sharing a result page. The post-crawl pass keeps only the
+    # person's own-cell surname (casefold + the census's ``ue`` -> ``u`` fold)
+    # and a recorded marriage partner's surname, plus any spelling the
+    # variant table explicitly links to the own-cell surname; everything else
+    # is removed with an INV-03 note naming the removed count only. Removal is
+    # display-only (the surname set is not the identity key), so it needs a
+    # field rollback like ``--strategy bfs`` and
+    # ``--no-childlist-row-provenance``: ``False`` skips the pass entirely and
+    # restores today's full harvest exactly. See README.md.
+    surname_harvest_guard: bool = True
+
     # Output
     output_dir: Path = field(default_factory=lambda: Path("odessa_results"))
     export_formats: list[str] = field(default_factory=lambda: ["gedcom", "graphml", "csv"])

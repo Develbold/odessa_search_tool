@@ -105,6 +105,8 @@ Key options:
 | `--no-death-before-family-reattach` | Do not move a family off a death-correct same-name identity onto the source-named adult identity (default: move). The pass only acts when the stated death puts the person under the minimum marriage age and every dated family event follows that death; turning it off restores the pre-M060/S06 shape exactly -- impossible child edges are withheld with a note, never moved, and the adult fragment stays split (the rollback switch) |
 | `--no-concurrent-union-father-split` | Do not split a father with two recorded unions whose childbearing windows overlap (default: split). The split needs exactly two unions of at least two dated children each and refuses a serial remarriage, so a man who simply remarried keeps both wives; turning it off leaves the single fused father with both unions exactly as the crawl resolved it (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-cross-document-row-merge` | Do not merge two differently-named nodes that are one family-sheet row transcribed by two documents (default: merge). The merge needs an identical fully-dated birth (year, month and day), an identical recorded parent set, at least two other shared children, compatible place/death/sex data, no direct edge and no single document asserting both people; turning it off leaves both transcriptions as separate nodes exactly as the crawl resolved them (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-childlist-row-provenance` | Do not withhold a birth fact cited by a bare child-list row when it lands on an identity already holding a spouse edge from a different document (default: withhold). A bare child-list row is an empty surname cell followed by two or more names -- a sibling list from some other family's sheet that names nobody -- so its birth data must never fuse onto a spouse identity whose own row states none; the person node is kept with an explanatory note and her spouse edge is untouched. Turning it off restores the pre-M063 pass-through exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-surname-harvest-guard` | Do not restrict a person's surname set to the own-cell surname and a recorded marriage partner's surname (default: restrict). The `geb. X`/`verh. X` accumulator reads markers anywhere in a document, so surnames from remarks and neighbouring families' rows can land on a node; the guard removes them, keeps the node with an explanatory note naming the count only, and never touches the identity key. Turning it off restores today's full harvest exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
@@ -1559,6 +1561,32 @@ plus structure, never edit distance. Because it collapses two real nodes
 into one, it carries a field rollback: `--no-cross-document-row-merge`
 skips the merge and leaves both transcriptions as separate nodes exactly
 as the crawl resolved them.
+
+Row provenance also decides which facts may land on a node at all. A
+**bare child-list row** -- an empty surname cell followed by two or more
+names, the sibling list of some family's sheet -- names nobody, so it
+cannot be anyone's own `Surname, Given` row. When such a row's fact
+resolves to an identity that already holds a spouse edge recorded from a
+**different document**, its vital fields are withheld instead of fused:
+the person node is kept with an explanatory `NOTE` (INV-03 -- a rejected
+fact never drops the person), her recorded spouse edge is left alone, and
+the decision is logged name-free. The guard compares no names by distance
+or similarity, only the row's exact shape and the spouse edge's document
+URL. Its field rollback is `--no-childlist-row-provenance`, which restores
+the pre-M063 pass-through exactly.
+
+The surname set a node carries is restricted the same way. The
+`geb. X`/`verh. X` extractor reads markers anywhere in a document,
+including remark text, an unrelated wife's cell and neighbouring families'
+rows that merely shared a result page. After the crawl, a surname is kept
+only when it is the person's own-cell surname (casefold plus an `ue` -> `u`
+fold) or a recorded marriage partner's surname, plus any spelling the
+variant table explicitly links to the own-cell surname; everything else is
+removed and the node carries an explanatory `NOTE` naming the removed
+count only, never a surname string or person id. Removal is display-only
+-- the surname set is not the identity key and never changes lineage. Its
+field rollback is `--no-surname-harvest-guard`, which restores today's full
+harvest exactly.
 
 A mention that states **no birth data of its own** (a name-only husband
 row, a remark-level marriage's spouse side, a data-less register parent or

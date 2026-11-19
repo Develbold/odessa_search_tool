@@ -215,6 +215,84 @@ Cross-document family-row counter (M057/S01)
     is written to disk, and its output must never be redirected into a
     tracked file (INV-05).
 
+Child-list row fact counter (M063/S01)
+--------------------------------------
+
+14. ``childlist_row_fact_on_spouse_identity`` -- birth facts whose own
+    evidence row is a bare child-list row fused onto a node that holds a
+    recorded spouse edge, where a dated event the node's own family records
+    contradicts the row-claimed birth. The bare-child-list predicate is: the
+    evidence text starts with the comma that followed an EMPTY surname cell
+    (a ``Surname, Given`` cell would mean the row names someone) AND the row
+    lists two or more name-like tokens, so it is a sibling list that names
+    none of its members as the subject. The shape this exists for is a
+    dataless wife-1 compilation node that gains its only birth fact from a
+    different family's child list, so it ends up born after its own recorded
+    marriage or younger than the plausible minimum at a recorded child's
+    birth.
+
+    The population is every ``(person_id, "birth_year")`` entry in the review
+    index -- the index is the only source carrying per-field evidence text,
+    so without one the counter reports zero and no refusal (the CSV export
+    states the fact value but not which row produced it). Each entry lands
+    in exactly one bucket, in this fixed order:
+
+    * ``names_a_person`` -- the row carries a parseable non-empty
+      ``Surname, Given`` cell, so it names someone and is not a bare child
+      list (the borrowed-facts counter's surface, not this one);
+    * ``not_a_child_list`` -- the surname cell is empty but the row does not
+      list two or more name-like tokens (a single child, a date fragment or
+      a block snippet -- none is sibling context);
+    * ``no_spouse_edge`` -- a bare child-list row, but the node holds no
+      recorded spouse edge, so the "spouse identity" half of the shape is
+      absent;
+    * ``no_dated_event`` -- a spouse edge exists but no event is dated: no
+      child of the node states a birth year and no recorded marriage states
+      a year (absence of a date cannot contradict anything);
+    * ``date_agrees`` -- a dated event exists and the row-claimed birth does
+      not contradict it.
+
+    The contradiction arithmetic mirrors counter 6
+    (``_impossible_parent_child_gaps`` / ``MIN_PARENT_CHILD_GAP_YEARS``): the
+    claimed birth contradicts a dated child's birth when the gap is less
+    than 12 years, and contradicts a recorded marriage when the marriage
+    year precedes the birth. Everything is name-free and deterministic: the
+    helper never renders the evidence text, the names in the child list or a
+    person id, and candidate entries are kept sorted. The first measured
+    baseline is recorded name-free in ``docs/open_tasks.md`` (M063/S01).
+
+Surname-context harvest counter (M063/S01)
+------------------------------------------
+
+15. ``surname_context_harvest`` -- surnames a person carries in the
+    ``other_surnames`` column that come from neither the person's own name
+    cell nor a recorded marriage. The person ``surnames`` accumulator
+    harvests family names from page neighbours (a remark's ``geb. X``, an
+    unrelated family's mother cell, a shared result page), so a surname can
+    land on a node whose own row never states it. The population is every
+    surname in each person's ``other_surnames`` cell (the CSV writer joins
+    those with ``"; "``); the primary ``surname`` column is always an
+    own-cell legitimate name and never enters the population. Each entry
+    lands in exactly one bucket, in this fixed order:
+
+    * ``own_cell`` -- the surname, casefolded, matches the person's own
+      primary surname. The comparison goes through the existing
+      ``_fold_umlaut_surname`` (``ue`` -> ``u``), so a spelling variant of
+      the subject's own name is not a harvest;
+    * ``spouse_surname`` -- the surname, casefolded, matches a recorded
+      spouse's ``surname`` (spouse edges from ``_spouse_partners`` read
+      against the people CSV): a recorded-marriage partner's maiden name is
+      a legitimate source, matching CONTEXT Guard 2.
+
+    Anything else is ``surname_context_harvest`` and records a
+    ``(person_id, surname)`` candidate. Remark-level ``geb. X`` names are NOT
+    legitimate: a remark is not a name cell, and only the own cell and a
+    recorded-marriage partner's surname are admissible sources. The
+    classification is name-free and deterministic -- it never renders the
+    surname, the subject name or an id, and candidate entries are sorted.
+    The first measured baseline is recorded name-free in
+    ``docs/open_tasks.md`` (M063/S01).
+
 INV-05
 ------
 
@@ -254,7 +332,12 @@ baseline is likewise recorded name-free in ``docs/open_tasks.md``.  The
 cross-document family-row counter (13) arrived with M057/S01 and has no
 value in this table either; it measures the merge predicate the graph pass
 implements in M057/S02-S05, and its first measured baseline is likewise
-recorded name-free in ``docs/open_tasks.md``.
+recorded name-free in ``docs/open_tasks.md``.  The child-list row fact
+counter (14) arrived with M063/S01 and has no value in this table either;
+its first measured baseline is likewise recorded name-free in
+``docs/open_tasks.md``.  The surname-context harvest counter (15) also
+arrived with M063/S01 and has no value in this table; its first measured
+baseline is recorded name-free in ``docs/open_tasks.md``.
 
 Usage
 -----
@@ -417,6 +500,20 @@ _CROSS_DOCUMENT_PRINTED_REFUSALS = (
     REFUSE_CD_CO_CHILDREN,
     REFUSE_CD_DIRECT_EDGE,
 )
+
+# M063/S01 child-list row fact counter. Stable strings -- the tests pin them
+# verbatim, and each entry lands in exactly one bucket in this documented
+# precedence order.
+REFUSE_CL_NAMES_A_PERSON = "names_a_person"
+REFUSE_CL_NOT_A_CHILD_LIST = "not_a_child_list"
+REFUSE_CL_NO_SPOUSE_EDGE = "no_spouse_edge"
+REFUSE_CL_NO_DATED_EVENT = "no_dated_event"
+REFUSE_CL_DATE_AGREES = "date_agrees"
+
+# M063/S01 surname-context harvest counter. Stable strings -- the tests pin
+# them verbatim, and each entry lands in exactly one bucket in this order.
+REFUSE_SH_OWN_CELL = "own_cell"
+REFUSE_SH_SPOUSE_SURNAME = "spouse_surname"
 
 # A family-sheet row transcribed twice carries the same siblings; fewer than
 # two co-children besides the pair is not that shape.
@@ -584,6 +681,19 @@ class Census:
     # Pair details for --list-cross-document-candidates only. Never rendered
     # by format_report: the default output stays name-free and id-free.
     cross_document_pairs: tuple[CrossDocumentPair, ...] = ()
+    # M063/S01 child-list row fact shape. ``entries`` stays off the default
+    # report (ids only) and is kept for the tests and a future listing.
+    childlist_row_fact_on_spouse_identity: int = 0
+    childlist_row_fact_on_spouse_identity_refusals: dict[str, int] = field(
+        default_factory=dict
+    )
+    childlist_row_fact_on_spouse_identity_entries: tuple[tuple[str, str], ...] = ()
+    # M063/S01 surname-context harvest shape. ``entries`` stays off the
+    # default report (it carries surnames) and is kept for the tests and a
+    # future listing.
+    surname_context_harvest: int = 0
+    surname_context_harvest_refusals: dict[str, int] = field(default_factory=dict)
+    surname_context_harvest_entries: tuple[tuple[str, str], ...] = ()
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -1887,6 +1997,202 @@ def _cross_document_row_candidates(
     return would_merge, pairs_total, dict(refusals), details
 
 
+# ---------------------------------------------------------------------------
+# Child-list row fact shape (M063/S01). A birth fact whose evidence row lists
+# siblings with an empty surname cell lands on a spouse identity; the census
+# measures that shape so the extraction-time guard has a before/after number.
+# ---------------------------------------------------------------------------
+
+
+# A child-list row is comma-separated (and, on a wrapped row, newline- or
+# semicolon-separated) name cells. Splitting on all three keeps the detector
+# independent of the exact separator the transcription used.
+_CHILD_LIST_SEPARATOR_RE = re.compile(r"[,;\n]+")
+
+
+def _looks_like_name_token(token: str) -> bool:
+    """True when a cell begins with a word that can be a personal name.
+
+    The first word must be letters (plus the hyphen or apostrophe a name
+    carries), at least two characters, with no digit -- so a date, a film
+    number or a ``keyword:`` label is not a name. Only the first word is
+    inspected: a name cell may carry a trailing date and place.
+    """
+    words = token.strip().split()
+    if not words:
+        return False
+    first = words[0]
+    if len(first) < 2 or any(character.isdigit() for character in first):
+        return False
+    return all(character.isalpha() or character in "-'" for character in first)
+
+
+def _is_bare_child_list_evidence(evidence: str) -> bool:
+    """True only for a bare child-list row: an empty surname cell followed by
+    two or more name-like tokens (sibling context).
+
+    The empty surname cell is a leading comma -- the row's first column is
+    blank, so the text starts with the separator. This detector exists
+    because ``_evidence_name_cell`` cannot supply the signal: it answers None
+    both for an empty-surname row and for a block snippet, and this counter
+    must tell those two apart (a block snippet does not start with a comma).
+    A single name after the comma is one child, not a sibling list, and is
+    likewise excluded. Deterministic and name-free: the names are never
+    rendered.
+    """
+    text = (evidence or "").strip()
+    if not text.startswith(","):
+        return False
+    segments = [
+        segment
+        for segment in _CHILD_LIST_SEPARATOR_RE.split(text[1:])
+        if segment.strip()
+    ]
+    return sum(1 for segment in segments if _looks_like_name_token(segment)) >= 2
+
+
+def _childlist_row_fact_on_spouse_identity(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+    fact_evidence: dict[tuple[str, str], str] | None = None,
+    marriage_records: list[dict[str, str]] | None = None,
+) -> tuple[int, dict[str, int], list[tuple[str, str]]]:
+    """Bare child-list-row birth facts fused onto a recorded spouse identity.
+
+    Returns (count, refusal counts, candidate ``(person id, "birth_year")``
+    pairs). The population is every ``(person_id, "birth_year")`` entry in
+    the review index -- the only source carrying per-field evidence text -- so
+    a run without an index reports zero (the CSV export states the fact value
+    but not which row produced it). Each entry lands in exactly one bucket,
+    in the documented precedence order, so the count plus the refusal counts
+    equal the population and a zero is explained. See the module docstring's
+    counter 14 for the predicate and the refusal vocabulary.
+    """
+    refusals: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    if not fact_evidence:
+        return 0, {}, []
+
+    people_by_id = {row.get("id", ""): row for row in people_rows if row.get("id")}
+    birth_year: dict[str, int] = {}
+    for row in people_rows:
+        person_id = row.get("id", "")
+        match = _YEAR_RE.search(row.get("birth_year", "") or "")
+        if person_id and match:
+            birth_year[person_id] = int(match.group(1))
+
+    # Dated child births: a parent-child row whose child states a birth year.
+    child_years: dict[str, list[int]] = defaultdict(list)
+    for row in relationship_rows:
+        if row.get("relation_type") != "parent-child":
+            continue
+        parent_id = row.get("person_a_id", "")
+        child_id = row.get("person_b_id", "")
+        if not parent_id or not child_id:
+            continue
+        stated = birth_year.get(child_id)
+        if stated is not None:
+            child_years[parent_id].append(stated)
+
+    spouses = _spouse_partners(relationship_rows)
+    marriages, _ = _spouse_records(marriage_records or [])
+
+    for (person_id, field_name), text in sorted(fact_evidence.items()):
+        if field_name != "birth_year":
+            continue
+        if person_id not in people_by_id:
+            continue
+        if _evidence_name_cell(text) is not None:
+            refusals[REFUSE_CL_NAMES_A_PERSON] += 1
+            continue
+        if not _is_bare_child_list_evidence(text):
+            refusals[REFUSE_CL_NOT_A_CHILD_LIST] += 1
+            continue
+        if not spouses.get(person_id):
+            refusals[REFUSE_CL_NO_SPOUSE_EDGE] += 1
+            continue
+        dated_children = child_years.get(person_id, [])
+        dated_marriages = [
+            year for _, year in marriages.get(person_id, []) if year is not None
+        ]
+        if not dated_children and not dated_marriages:
+            refusals[REFUSE_CL_NO_DATED_EVENT] += 1
+            continue
+        claimed_year = birth_year.get(person_id)
+        contradicts = claimed_year is not None and (
+            any(
+                child_year - claimed_year < _MIN_PARENT_CHILD_GAP_YEARS
+                for child_year in dated_children
+            )
+            or any(
+                marriage_year < claimed_year
+                for marriage_year in dated_marriages
+            )
+        )
+        if not contradicts:
+            refusals[REFUSE_CL_DATE_AGREES] += 1
+            continue
+        candidates.append((person_id, "birth_year"))
+    return len(candidates), dict(refusals), candidates
+
+
+# ---------------------------------------------------------------------------
+# Surname-context harvest (M063/S01). The person ``surnames`` accumulator
+# takes family names from page neighbours; this counts the ones that are
+# neither the person's own name cell nor a recorded marriage partner's
+# surname, so the extraction-time guard has a before/after number.
+# ---------------------------------------------------------------------------
+
+
+def _surname_context_harvest(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+) -> tuple[int, dict[str, int], list[tuple[str, str]]]:
+    """Surnames harvested from page context rather than the person's own row.
+
+    Returns (count, refusal counts, candidate ``(person id, surname)``
+    pairs). The population is every non-empty ``other_surnames`` entry; the
+    primary ``surname`` column is the own cell and is never in the
+    population. Each entry lands in exactly one bucket, in the documented
+    precedence order, so the count plus the refusal counts equal the
+    population. The classification never renders a name; the candidate list
+    is for the tests and a future listing, never the default report. See
+    the module docstring's counter 15 for the predicate.
+    """
+    refusals: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    people_by_id = {row.get("id", ""): row for row in people_rows if row.get("id")}
+    spouses = _spouse_partners(relationship_rows)
+
+    for row in sorted(people_rows, key=lambda item: item.get("id", "")):
+        person_id = row.get("id", "")
+        if not person_id:
+            continue
+        own_surname = _fold_umlaut_surname(
+            (row.get("surname") or "").strip().casefold()
+        )
+        spouse_surnames = {
+            (people_by_id[partner].get("surname") or "").strip().casefold()
+            for partner in spouses.get(person_id, ())
+            if partner in people_by_id
+        }
+        spouse_surnames.discard("")
+        # The CSV writer joins the accumulator with "; "; split on the bare
+        # separator and strip so a hand-written export is read the same way.
+        for entry in (row.get("other_surnames") or "").split(";"):
+            surname = entry.strip()
+            if not surname:
+                continue
+            if _fold_umlaut_surname(surname.casefold()) == own_surname:
+                refusals[REFUSE_SH_OWN_CELL] += 1
+                continue
+            if surname.casefold() in spouse_surnames:
+                refusals[REFUSE_SH_SPOUSE_SURNAME] += 1
+                continue
+            candidates.append((person_id, surname))
+    return len(candidates), dict(refusals), candidates
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -1950,6 +2256,18 @@ def census(
         cross_document_refusals,
         cross_document_details,
     ) = _cross_document_row_candidates(people_rows, relationship_rows)
+    (
+        childlist_count,
+        childlist_refusals,
+        childlist_entries,
+    ) = _childlist_row_fact_on_spouse_identity(
+        people_rows, relationship_rows, fact_evidence, marriage_records,
+    )
+    (
+        surname_harvest_count,
+        surname_harvest_refusals,
+        surname_harvest_entries,
+    ) = _surname_context_harvest(people_rows, relationship_rows)
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -1991,6 +2309,14 @@ def census(
         cross_document_row_pairs=cross_document_pairs_total,
         cross_document_row_refusals=cross_document_refusals,
         cross_document_pairs=tuple(cross_document_details),
+        childlist_row_fact_on_spouse_identity=childlist_count,
+        childlist_row_fact_on_spouse_identity_refusals=childlist_refusals,
+        childlist_row_fact_on_spouse_identity_entries=tuple(
+            sorted(childlist_entries)
+        ),
+        surname_context_harvest=surname_harvest_count,
+        surname_context_harvest_refusals=surname_harvest_refusals,
+        surname_context_harvest_entries=tuple(sorted(surname_harvest_entries)),
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -2071,6 +2397,20 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         + " ".join(
             f"{reason}={result.cross_document_row_refusals.get(reason, 0)}"
             for reason in _CROSS_DOCUMENT_PRINTED_REFUSALS
+        ),
+        # M063/S01: the child-list row fact counter. Counts only, never a
+        # name, an id or a piece of evidence text.
+        "childlist_row_fact_on_spouse_identity: "
+        f"{result.childlist_row_fact_on_spouse_identity}",
+        _refusal_line(
+            "childlist_row_fact_on_spouse_identity",
+            result.childlist_row_fact_on_spouse_identity_refusals,
+        ),
+        # M063/S01: the surname-context harvest counter. Counts only, never a
+        # surname, a name or an id.
+        f"surname_context_harvest: {result.surname_context_harvest}",
+        _refusal_line(
+            "surname_context_harvest", result.surname_context_harvest_refusals,
         ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]

@@ -1652,6 +1652,12 @@ def _seed_phase2_descendants(
 _CELL_GUTTER_RE = re.compile(r"\s{2,}")
 _LEADING_NAME_CELL_RE = re.compile(r"^([^,]+),\s*([^,]+)$")
 
+# M063/S02 (finding 1, counter 14): the separator set a children-list row
+# uses between its cells. Mirrors ``scripts/report_identity_defects.py``'s
+# ``_CHILD_LIST_SEPARATOR_RE`` verbatim -- the S01 census is the measuring
+# instrument, so the guard must recognise exactly the rows it counts.
+_CHILD_LIST_SEPARATOR_RE = re.compile(r"[,;\n]+")
+
 
 def _leading_name_cell_identity(
     raw_line: str, variant_table: VariantTable,
@@ -1686,6 +1692,87 @@ def _leading_name_cell_identity(
     if not key.is_matchable:
         return None
     return (key.given, key.surname)
+
+
+def _looks_like_name_token(token: str) -> bool:
+    """True when a cell begins with a word that can be a personal name.
+
+    Mirrors ``scripts/report_identity_defects.py``'s helper of the same
+    name (M063/S01 boundary contract): the first word must be letters (plus
+    the hyphen or apostrophe a name carries), at least two characters, with
+    no digit -- so a date, a film number or a ``keyword:`` label is not a
+    name. Only the first word is inspected: a name cell may carry a trailing
+    date and place. Names are never rendered, only classified.
+    """
+    words = token.strip().split()
+    if not words:
+        return False
+    first = words[0]
+    if len(first) < 2 or any(character.isdigit() for character in first):
+        return False
+    return all(character.isalpha() or character in "-'" for character in first)
+
+
+def _is_bare_child_list_evidence(evidence: str) -> bool:
+    """True only for a bare child-list row: an empty surname cell followed
+    by two or more name-like tokens (sibling context) -- M063/S02.
+
+    The empty surname cell is a leading comma: the row's first column is
+    blank, so the text starts with the separator. Deliberately the same
+    predicate as ``scripts/report_identity_defects.py``'s detector of the
+    same name, because the S01 census (counter 14) counts exactly these
+    rows and this guard must withhold exactly what it counts. A single name
+    after the comma is one child, not a sibling list, and is excluded; a
+    block snippet or a labelled row does not start with a comma and is
+    excluded too. Deterministic and name-free.
+    """
+    text = (evidence or "").strip()
+    if not text.startswith(","):
+        return False
+    segments = [
+        segment
+        for segment in _CHILD_LIST_SEPARATOR_RE.split(text[1:])
+        if segment.strip()
+    ]
+    return sum(1 for segment in segments if _looks_like_name_token(segment)) >= 2
+
+
+def _fact_row_is_bare_child_list(fact) -> bool:
+    """True when any vital field this fact supplies cites a bare child-list
+    row as its evidence (M063/S02).
+
+    The per-field evidence dict is the only place the row text survives, so
+    the check walks exactly the ``_FACT_EVIDENCE_FIELDS`` the fact supplies
+    and asks the detector above about each cited row. An empty or unparseable
+    row is honest silence and never qualifies (INV-03: a failed check rejects
+    the fact, never the person).
+    """
+    for field_name in _FACT_EVIDENCE_FIELDS:
+        if not getattr(fact, field_name, None):
+            continue
+        if _is_bare_child_list_evidence(fact.evidence.get(field_name, "")):
+            return True
+    return False
+
+
+def _fact_lands_on_recorded_spouse_identity(
+    graph: PersonGraph, person_id: str, document_url: str,
+) -> bool:
+    """True when ``person_id`` already holds a spouse edge recorded from a
+    DIFFERENT document than ``document_url`` (M063/S02).
+
+    Structural only: the edge's own ``evidence.document_url`` is compared by
+    exact string, never a name. A blank recorded URL differs from a non-blank
+    one, so a foreign row can never masquerade as the same source.
+    """
+    for rel in graph.relationships():
+        if rel.type != "spouse":
+            continue
+        if person_id not in (rel.person_a, rel.person_b):
+            continue
+        if rel.evidence.document_url != document_url:
+            return True
+    return False
 
 
 def _fact_source_names_another_person(
@@ -2030,6 +2117,69 @@ def process_search_hit(
                 notes=[
                     f"Withheld {', '.join(foreign_row_fields)} from this person: "
                     "the source row's own name cell names a different person "
+                    f"(pattern person_fact, source {pf.document_url})"
+                ],
+            )
+            continue
+        # M063/S02 (finding 1): a BARE child-list row names nobody, so the
+        # source-row guard above cannot see it -- ``_leading_name_cell_identity``
+        # returns None for an empty surname cell and the fact passes through.
+        # Yet the row is a sibling list from some OTHER family's sheet, and a
+        # given name that collides with a spouse identity's fuses the
+        # stranger's birth fact onto her: measured shape, a dataless wife 1
+        # whose own compilation row states no birth data at all.
+        #
+        # The guard withholds the fact only when BOTH halves are structural:
+        # the row this fact cites is a bare child-list row, AND the resolved
+        # person already holds a spouse edge recorded from a DIFFERENT
+        # document (a spouse identity whose own row is elsewhere). Then the
+        # row cannot be hers -- it is a children list, not her own
+        # ``Surname, Given`` row -- so the vital fields stay unmerged, the
+        # person node stays with an INV-03 note (never dropped), and her
+        # existing spouse edge is untouched. No name comparison, no
+        # distance/similarity call: INV-02-safe.
+        #
+        # ``row_name_is_fact_subject`` keeps the sibling guard's exemption:
+        # a parent-cell fact's evidence row is the CHILD's row by design, so
+        # a bare child list there names the fact's subject legitimately and
+        # must not be withheld.
+        #
+        # Default ON. The queue=None seam (the offline review replay) must
+        # never read config at all -- tests/test_crawl_replay_seam.py pins
+        # that invariant with an exploding stand-in -- so the gate
+        # short-circuits on ``queue is None`` before touching it, and the
+        # replay keeps the guard ON exactly as the live crawl does. A
+        # queue-owning caller passes a real config; ``--no-childlist-row-
+        # provenance`` (``config.childlist_row_provenance = False``) restores
+        # the pre-M063 pass-through exactly.
+        childlist_guard_on = (
+            queue is None or config is None or config.childlist_row_provenance
+        )
+        if (
+            childlist_guard_on
+            and getattr(pf, "row_name_is_fact_subject", True)
+            and _fact_row_is_bare_child_list(pf)
+            and _fact_lands_on_recorded_spouse_identity(
+                graph, fact_person.id, pf.document_url,
+            )
+        ):
+            childlist_withheld_fields = [
+                name for name in _FACT_EVIDENCE_FIELDS
+                if getattr(pf, name, None)
+            ]
+            logger.debug(
+                "[fact-provenance] action=withhold "
+                "reason=bare-child-list-row-on-spouse-identity "
+                "fields=%s pattern=person_fact",
+                ",".join(childlist_withheld_fields),
+            )
+            graph.merge_person_attrs(
+                fact_person.id,
+                notes=[
+                    f"Withheld {', '.join(childlist_withheld_fields)} from this "
+                    "person: the source row is a bare child-list row (empty "
+                    "surname cell, sibling context) from a document other than "
+                    "the one recording this person's spouse "
                     f"(pattern person_fact, source {pf.document_url})"
                 ],
             )
@@ -4312,6 +4462,20 @@ def run_crawl(
         splits,
         flagged,
     )
+
+    # M063/S02 (finding 2): post-crawl surname-harvest guard. Run after
+    # reconcile_family_consistency so every spouse edge is final -- a recorded
+    # marriage partner's surname is part of the legitimate set. The pass is
+    # display-only (the surname set is neither the identity key nor part of
+    # lineage reachability) and never drops a person. ``--no-surname-harvest-
+    # guard`` -> False skips it entirely, restoring today's full harvest.
+    if config.surname_harvest_guard:
+        removed_surnames = graph.withhold_surname_harvest(variant_table)
+        if removed_surnames:
+            logger.debug(
+                "[surname-harvest] action=withhold removed=%d",
+                removed_surnames,
+            )
 
     # M043/S01: read-only kinship census of the finished graph. Diagnostic
     # only -- it mutates nothing and can never fail the crawl (the helper
