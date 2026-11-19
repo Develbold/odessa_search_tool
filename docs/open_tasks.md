@@ -7352,3 +7352,94 @@ python3 -m pytest -q tests/test_report_identity_defects.py
 Both replay directories are gitignored operator output; the numbers above are
 what a re-run of these commands reproduces (the cache is shared and warm, so
 the replay costs no requests).
+
+## 63. BUG TICKET — M057 closed while two row-context contamination shapes it should see were measurable: a bare child-list row's birth fact fused onto a spouse identity, and person surnames harvested from page neighbours (2026-11-19)
+
+Ticket recorded from an operator analysis of the current Musterberg export
+(P1587 and its two recorded spouses). Both shapes are the *refusal side* of
+exactly the family-row provenance class M057 owns: M057's census (counter 13)
+partitions cross-key same-parents/same-date pairs, but neither shape lives in
+that partition, so M057 closed with a clean instrument while both defects
+exist and are reproduced below. Fix belongs to the same instrument first
+(measurement), then to the row-provenance guards M060/S02-S03 built.
+
+### Finding 1 — bare child-list row fused onto a spouse identity (P1588)
+
+A person node that carries a spouse edge from one compilation document
+(`leipzig.txt`, the two-wife row) also carries its **only** birth fact from a
+*bare child-list row of a different family* in a different document
+(`kloest.txt`): a row whose surname column is empty and which the crawler
+read as that person's birth (value `1884`). The node's own facts contradict
+its recorded marriage: a person born 1884 cannot be the mother in the
+compilation block that states the same node's spouse role and a dated child
+born 24 Feb 1896. The same fused node also holds a second spouse edge into
+yet another family whose real wife is a distinct same-named identity (the
+`kloest.txt` husband-row block gives that wife a full stated birth date,
+30 Sep 1885 Freudenfeld — so three same-named women exist and at least two
+are provably distinct).
+
+Measured consequences on the current export:
+
+- The fused wife node keeps the (true) wife-1 spouse edge — the event is
+  attested by the compilation itself — while carrying an impossible birth
+  fact and a foreign spouse edge.
+- The genuinely distinct Venndamm-wife identity exists separately (P2585,
+  split via its own birth data), so the split machinery worked *there* —
+  the failure is that the child-list row contributed a birth fact to the
+  wrong node at all.
+
+**Why M057's instrument missed it:** counter 13's denominator is
+cross-key same-parents/same-date *pairs*; this shape is one node carrying
+one row-foreign fact. It would also be invisible to a merge predicate —
+the correct behaviour (never attach a bare sibling-row fact to a spouse
+identity) is an extraction-time provenance rule, which the boundary map
+routes to `graph.py`/M060's `row_name_is_fact_subject` (facts whose row
+names another person are withheld; here the row names **nobody** — the
+surname cell is empty — so the existing guard passes it through).
+
+### Finding 2 — person `surnames` harvested from page neighbours (P1587)
+
+The subject node's `surnames` list contains four family names that appear in
+**no row naming the subject**: measured against the corpus, `leipzig.txt`
+contains zero rows for two of them, one appears only inside a remark naming
+a *Kalkhorst wife* ("geb. Vennstift", 1925 to Brazil) and in unrelated index
+listings, and the fourth sits in an unrelated family's mother cell on
+neighbouring film pages and in `hsearch` result rows that merely shared
+result pages with the "Kalkhorst Adam" query. The subject's real row context
+supplies only its own surname and the wife surnames of its recorded
+marriage rows; the rest is page-neighbour harvest.
+
+**Why M057's instrument missed it:** same reason — the accumulator's output
+is per-node field content, not a pair to merge, so no cross-document-row
+counter can see it.
+
+### Proposed instrument (counters 14/15, name-free, byte-identical)
+
+- `childlist_row_fact_on_spouse_identity` — a fact whose evidence row has an
+  empty surname column and a children-list shape, attached to a node holding
+  a spouse edge, where the node or the marriage carries a dated event the
+  row-claimed birth contradicts.
+- `surname_context_harvest` — a `surnames` entry for which no row naming the
+  subject carries that surname in the subject's own name cell or as the
+  subject's recorded marriage partner's maiden name.
+
+Acceptance for the fix (whoever picks this up): counters land in
+`scripts/report_identity_defects.py`; both measured before-counts on the
+current export are recorded name-free alongside the reproduction commands;
+synthetic fixtures from the synthetic pool pin both shapes (a dataless
+wife-1 compilation with a pre-remarriage child must NOT gain the foreign
+birth fact and must keep the wife-1 edge, with an INV-03 note; a subject
+surrounded by neighbour-family rows must collect only its own surnames);
+guards rollback-gated and default-on; a cache-only replay shows the
+before/after with the spouse edges preserved and the withheld facts noted;
+repo-wide suite stays green.
+
+### Reproduction (gitignored operator state; commands name-free)
+
+Evidence with the name-bearing detail (analysis, row extracts, document
+URLs and P-ids in context) is recorded untracked at
+`.gsd/forensics/issue-m057-blindspot-row-context-2026-11-19.md`.
+The reproduction surface is the review export under `odessa_results/` and
+the cached documents under `.odessa_cache/` for
+`collections/bess/koblenz/link/leipzig.txt` (films R57neu/1394-1395) and
+`collections/bess/koblenz/link/kloest.txt` (film R57neu/1384).
