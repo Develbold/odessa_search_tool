@@ -4052,6 +4052,38 @@ def run_crawl(
         # (INV-01/INV-03), never fabricated.
         queue.append((seed_given, seed_surname, config.max_tree_search_depth))
 
+    if config.search_subjects:
+        # F2 (docs/open_tasks.md section 55): explicit terminal direct
+        # subjects.  Added after the recall seeds and deduped against the root
+        # and the seeds by canonical identity, so a list that repeats either
+        # cannot search it twice.  The terminal contract is the recall seed's:
+        # enqueued at max_tree_search_depth, so relatives found by this search
+        # land at depth+1 and never pass the enqueue gate.  The
+        # presence-avoidant recall gate does not apply -- an explicit subject
+        # is an instruction to run that person's own search now, not a claim
+        # that they are missing.
+        queued_identities = {
+            person_identity_key(config.given_name, config.surname, variant_table)
+        }
+        queued_identities.update(
+            person_identity_key(seed_given, seed_surname, variant_table)
+            for seed_given, seed_surname in recall_seeds
+        )
+        explicit_subjects: list[tuple[str, str]] = []
+        for subject_given, subject_surname in config.search_subjects:
+            key = person_identity_key(subject_given, subject_surname, variant_table)
+            if key in queued_identities:
+                continue
+            queued_identities.add(key)
+            explicit_subjects.append((subject_given, subject_surname))
+        for subject_given, subject_surname in explicit_subjects:
+            queue.append((subject_given, subject_surname, config.max_tree_search_depth))
+        logger.info(
+            "Explicit search subjects: %d queued as terminal direct searches "
+            "(%d duplicate(s) skipped).",
+            len(explicit_subjects), len(config.search_subjects) - len(explicit_subjects),
+        )
+
     if state is not None:
         state.session = session
         state.graph = graph

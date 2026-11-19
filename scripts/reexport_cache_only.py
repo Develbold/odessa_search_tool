@@ -158,6 +158,8 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
     ]
     if args.no_concurrent_union_father_split:
         argv.append("--no-concurrent-union-father-split")
+    for subject in args.search_subject:
+        argv.extend(["--search-subject", subject])
     if args.no_cross_document_row_merge:
         argv.append("--no-cross-document-row-merge")
     return argv
@@ -206,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
                              "full document text -- a different code path, so a "
                              "replay meant to mirror a capped run must pass the same "
                              "value.")
+    parser.add_argument("--search-subject", action="append", default=[], metavar="NAME",
+                        help="Forwarded to the crawl: an explicit terminal direct search "
+                             "subject (repeatable; 'Given Surname' or 'Surname, Given'). A targeted "
+                             "replay names the people the ordinary traversal never searches.")
     parser.add_argument("--no-concurrent-union-father-split", action="store_true",
                         help="Replay with the M061 concurrent-union father split OFF. "
                              "Same corpus, same cache, same requests -- only the split "

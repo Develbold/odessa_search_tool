@@ -5851,7 +5851,9 @@ is open on this tree. The watchlist gate itself still reports its expected loud
   relationships-snippet fallback (used when no index is present) is what
   exercises `no_evidence`.
 
-## 55. M060/S05 cache-only replay and closeout: the same-name family is three nodes, the validator is clean, and the replay's misses are recorded beside the export (2026-11-18)
+## 64. M060/S05 cache-only replay and closeout: the same-name family is three nodes, the validator is clean, and the replay's misses are recorded beside the export (2026-11-18)
+
+(Numbered 55 when written; M054's closeout claimed 55 as well on 2026-11-19 and is the section README points at, so this record takes the next free number. No tracked file cites it by number.)
 
 Section 54 measured the "before". This is the "after" on the corrected engine,
 plus the export-side gate the slice was opened for: the GEDCOM/CSV a user
@@ -7484,6 +7486,139 @@ to git); the second prints the report plus the per-category delta against
 that baseline. Add a dated line here with the War Records / Gedlist Files /
 Cemetery Records delta. If a covered count is *lower* than the M053 baseline,
 that is a regression to revert and record, not a constant to re-copy.
+
+**Done on 2026-11-19** on the warm host; the numbers are in the next
+subsection. They are not a gain.
+
+### Measured on the warm host, 2026-11-19: covered records do not move
+
+The owed operator step above was run on the machine that holds the reviewed
+corpus. Provenance: a clean cache-only replay of the export's own shape
+(tree-search depth 1, 5 generations up, budget 5000) on `main` at `8ab3ddc`
+-- 6,337 cache hits, 0 misses, 0 live-request lines in the run's own log --
+then the audit twice, both printing the identical report (deterministic for
+this corpus). Corpus: 554 indexed documents (401 non-Bessarabian stored, 153
+Bessarabian excluded), 5,104 people, 83 strict blood relatives, 7,283
+records.
+
+| category | records | covered | uncovered |
+| --- | --- | --- | --- |
+| War Records | 3106 | 1 | 3105 |
+| Gedlist Files | 509 | 0 | 509 |
+| Cemetery Records | 185 | 0 | 185 |
+| St. Petersburg Archives | 2198 | 7 | 2191 |
+| every other non-Bessarabian category | 1285 | 0 | 1285 |
+| **total** | **7283** | **8** | **7275** |
+
+These are **not** the 2026-11-13 planning-census corpus: the export grew from
+551 to 7,283 records while the covered count fell from 34 to 8. The census
+was one export and one cache, and the numbers move when the corpus does
+(section 50 says so), so the drop is not evidence about M054 -- the
+like-for-like comparison is the A/B below, not this table against the
+census.
+
+**A/B on one cache and one engine.** Replaying the identical command with
+the three M054 parsers *unregistered* yields 5,440 records over 262 stored
+non-Bessarabian documents, **covered 8** -- the same 7 REG-FM + 1 EWZ split.
+Registered: 7,283 records, covered 8. The benchmark's covered count does not
+move. (The two runs are not document-for-document controlled: the parsers'
+facts change identity splits and hence the search set -- 4,761 people / 393
+documents with them off against 5,104 / 554 with them on -- so the record
+totals differ by design.)
+
+**The parsers do emit.** The M054-on export carries 420 distinct (person,
+EWZ document) fact pairs and 24 GEDLIST pairs (the M054-off replay carries
+290 and 19 -- the prose path also cites these documents). The run log
+records 650 EWZ document reads with 12 `ewz-columns-unreliable` refusals and
+58 GEDLIST reads with 17 `gedlist-sigils-unreliable` refusals, so both
+parsers run and refuse by name on the real corpus.
+
+**Why the metric cannot see them.** Coverage counts (strict blood relative,
+document) pairs. Run the parser over *every* such pair: of the 2,722 EWZ
+pairs it would attribute 89; of the 326 GEDLIST pairs, 6. Exactly one EWZ
+pair is covered, and a pair is already covered with the parsers off, so no
+newly covered pair is attributable to M054. The reason is structural, not a
+parser defect: the crawl reads a document for the subject whose search
+returned it (plus later free re-reads), while the coverage record pairs every
+blood relative whose name appears anywhere in the document. The
+subject-relative projection (INV-01) therefore reaches only the pairs whose
+person was actually the reader -- 89 + 6 is the ceiling on this corpus.
+
+**CEM has nothing to measure here.** All 12 Cemetery Records documents sniff
+as PROSE (11) or UNKNOWN (1) under *both* the audit's local sniffer and the
+production registry: this corpus holds no cemetery listing, so the CEM
+parser sees zero documents.
+
+**What the measured delta is.** War Records 0 -> 1 covered (not attributable
+to the parser), Gedlist Files 0 -> 0, Cemetery Records 0 -> 0. The first of
+the two owned follow-ups -- measure yield as facts attributed per format -- is
+now the census below. The second remains owned: replay at a shape that
+searches the blood relatives the parsers can resolve (the 89 + 6 pairs are
+that ceiling), recording it as a separate benchmark because it changes the
+search shape.
+
+### The yield census (2026-11-19): 14,135 attributable pairs, 1 of 95 covered
+
+`scripts/non_bessarabian_yield_census.py` is the first follow-up as an
+instrument: name-free, read-only, deterministic, 12 s on the warm corpus,
+pinned by `tests/test_non_bessarabian_yield_census.py` (11 tests). It runs the
+production parse and projection over every in-scope stored document against
+every person the graph knows and pairs a person with a document only when a
+parsed record's identity matches theirs (INV-01: the subject's own row emits).
+It calls `project_parsed_document` -- the projection split out of
+`non_bessarabian_candidates`, so the census cannot drift from the crawl's own
+seam -- and parses without the parsed-document cache, so it writes nothing.
+
+| format | documents (parsed / refused) | rows | attributable pairs | persons | person facts | blood pairs |
+| --- | --- | --- | --- | --- | --- | --- |
+| EWZ | 130 (123 / 7) | 382092 | 13040 | 2957 | 33407 | 89 |
+| GEDLIST | 16 (12 / 4) | 116182 | 1095 | 740 | 2252 | 6 |
+| CEM | 0 | 0 | 0 | 0 | 0 | 0 |
+| **total** | **146 (135 / 11)** | **498274** | **14135** | -- | **35659** | **95** |
+
+(Persons are per format and are not summed: one person may be attributable in
+both.)
+
+**The export contrast narrows the ambiguity.** Every one of the 420 EWZ and
+24 GEDLIST (person, document) pairs the export cites is attributable
+(`export_only = 0` for both): the export cites no pair the parsers could not
+have produced for that person. The export carries no seam marker, so this
+cannot prove which seam wrote a given fact -- but it removes "the prose path
+cited a document with no matching row" as the explanation for those pairs.
+The other side is the reach gap: **12,620 of the 13,040 EWZ pairs (97 %) and
+1,071 of the 1,095 GEDLIST pairs** are pairs the parser could attribute that
+the export never cites -- the crawl never read that document for that person.
+
+Three readings:
+
+- **The parsers are not the bottleneck.** 123 EWZ documents yield ~106
+  attributable pairs and ~272 person facts each; 12 GEDLIST documents ~91 and
+  ~188. The benchmark's 8 covered records sit inside this output; the coverage
+  metric sees only the strict-blood slice of it (89 of the 13,040 EWZ pairs,
+  0.7 %) and the crawl reaches 1 of those 95.
+- **GEDLIST refusal rate is the next thing to look at.** EWZ refuses 7 of 130
+  documents (5.4 %); GEDLIST refuses 4 of 16 (25 %) -- all
+  `gedlist-sigils-unreliable`. That is fail-closed behaviour, not a defect (a
+  document is refused rather than mis-segmented), but a quarter of the real
+  Gedlist documents not parsing is a measured gap worth a real-document
+  review, and it is the strongest argument for the planned `c`/`b` sigil
+  work if the refusals involve those sigils.
+- **CEM still has nothing.** Zero CEM documents, matching the coverage run
+  and the production registry.
+
+The census counts what the production registry names, so its per-format
+document counts are not the audit's: 130 EWZ documents against the audit's
+129, and 255 documents in formats with no registered parser here (76 UNKNOWN,
+68 PROSE, plus the register families). That divergence is the documented
+reason the coverage audit keeps its own local sniffing layer.
+
+Reproduce:
+
+```bash
+python3 scripts/non_bessarabian_yield_census.py            # text table
+python3 scripts/non_bessarabian_yield_census.py --json \
+    > odessa_results/nb_yield.json                          # untracked record
+```
 
 ### Named limitations
 

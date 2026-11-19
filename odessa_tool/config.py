@@ -109,6 +109,15 @@ class CrawlConfig:
     max_hits_per_category: int = 20
     max_docs_per_person: int = 10
 
+    # F2 (docs/open_tasks.md section 55): explicit terminal direct search
+    # subjects.  Each (given, surname) is searched for its own facts exactly
+    # like a review recall seed -- enqueued at max_tree_search_depth, so its
+    # relatives are recorded at depth+1 and never pass the enqueue gate -- but
+    # unlike a recall seed it bypasses the presence-avoidant gate: the operator
+    # asked for this person's own search, not for a missing person to be found.
+    # Empty by default: no subjects means byte-identical behaviour.
+    search_subjects: tuple[tuple[str, str], ...] = ()
+
     # Politeness
     request_delay_seconds: float = 1.0
     contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email

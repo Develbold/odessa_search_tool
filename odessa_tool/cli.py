@@ -12,6 +12,7 @@ from . import review_explorer
 from . import review_harness
 from .config import CrawlConfig
 from .crawl import run_crawl
+from .extraction import split_full_name
 from . import search_order
 from .csv_export import export_csv
 from .gedcom_export import (
@@ -32,6 +33,22 @@ from .tui import CrawlState, TuiUnavailable, tui_display
 # test_formats_default_includes_review). One constant so the parser's
 # default and --review-only's conflict check cannot drift apart.
 _DEFAULT_EXPORT_FORMATS = ["gedcom", "graphml", "csv", "review"]
+
+
+def _search_subject(value: str) -> tuple[str, str]:
+    """Parse one ``--search-subject`` value into ``(given, surname)``.
+
+    Accepts "Given Surname" or "Surname, Given" -- the split the parsers use --
+    and refuses a one-part name: an explicit subject needs both parts to be
+    matchable (D-08), and a surname-only phrase search would spend a request on
+    something no identity can be keyed to.
+    """
+    given, surname = split_full_name(value)
+    if not given or not surname:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a full name; use 'Given Surname' or 'Surname, Given'"
+        )
+    return given, surname
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -130,6 +147,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "e.g. --categories bessarabian; a name matching no category or more than one is an "
              "error. Each category costs 2 requests per person, so narrowing this makes a run "
              "dramatically cheaper",
+    )
+    parser.add_argument(
+        "--search-subject", action="append", default=None, type=_search_subject,
+        metavar="NAME",
+        help="Also search this person by name as a terminal direct subject (repeatable); "
+             "accepts 'Given Surname' or 'Surname, Given'. The search runs like a review "
+             "recall seed: the person's own documents are read, their relatives are never "
+             "enqueued, so the run's traversal is unchanged. The person may already be in the "
+             "graph; unlike a recall seed this list is never suppressed for being already known",
     )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
@@ -361,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,
         max_docs_per_person=args.max_docs_per_person,
+        search_subjects=tuple(args.search_subject or ()),
         categories=args.categories,
         village_filter=args.village_filter,
         output_dir=args.output_dir,

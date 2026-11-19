@@ -1909,9 +1909,14 @@ that separates `Year` and `Birth Place` with two or more spaces refuses
 `ewz-columns-unreliable` (fail-closed on a shape absent from the surveyed
 corpus); and the coverage audit's local sniffer has its own CEM signature,
 kept local so the M053 baseline stays comparable. The measured coverage
-picture -- the M053 baseline, what each parser yields, the limitations and
-the deltas still owed from a warm host -- is in `docs/open_tasks.md`
-section 55.
+picture -- the M053 baseline, the warm-host re-measurement of 2026-11-19
+(the covered-record count does not move: 8 with the parsers registered
+and 8 with them unregistered), what each parser yields, and the
+limitations -- is in `docs/open_tasks.md` section 55. A separate
+parser-yield census (`scripts/non_bessarabian_yield_census.py`) records
+what the three parsers can attribute per format: 14,135
+person-document pairs and 35,659 person facts on the 2026-11-19
+corpus, 95 of them strict blood relatives.
 
 ## Package layout
 

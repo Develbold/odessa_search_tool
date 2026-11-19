@@ -1506,6 +1506,33 @@ def _project_records(
                     )
 
 
+def project_parsed_document(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    *,
+    cache_hit: bool = False,
+) -> NonBessarabianResult:
+    """Project an already-parsed document into subject-relative facts.
+
+    The projection half of :func:`non_bessarabian_candidates`, split out for a
+    caller that already holds a parsed document and must not re-parse it (the
+    yield census projects one identity group at a time, several persons per
+    document).  The rule is unchanged: only a record that names the subject
+    emits anything (INV-01), so passing a subset of a document's records is
+    equivalent to passing all of them for a subject whose identity those
+    records carry.
+    """
+    result = NonBessarabianResult(
+        format=parsed.format,
+        refusal_reason=parsed.refusal_reason,
+        cache_hit=cache_hit,
+    )
+    if parsed.records:
+        _project_records(parsed, subject_given, subject_surname, result)
+    return result
+
+
 def non_bessarabian_candidates(
     document_text: str,
     subject_given: str,
@@ -1539,12 +1566,6 @@ def non_bessarabian_candidates(
         parser_version=parser_version,
         cache_dir=cache_dir,
     )
-    result = NonBessarabianResult(
-        format=parsed.format,
-        refusal_reason=parsed.refusal_reason,
-        cache_hit=cache_hit,
-    )
-
     if parsed.format is not DocumentFormat.UNKNOWN:
         # One line per recognised document: format, row count, cache outcome,
         # parser version and refusal reason.  The URL is provenance (the
@@ -1554,17 +1575,15 @@ def non_bessarabian_candidates(
             "parser_version=%s refusal=%s url=%s",
             parsed.format.value,
             len(parsed.records),
-            "hit" if result.cache_hit else "miss",
+            "hit" if cache_hit else "miss",
             parsed.parser_version,
             parsed.refusal_reason or "none",
             document_url,
         )
 
-    if not parsed.records:
-        return result
-
-    _project_records(parsed, subject_given, subject_surname, result)
-    return result
+    return project_parsed_document(
+        parsed, subject_given, subject_surname, cache_hit=cache_hit
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -146,6 +146,20 @@ def test_cross_document_row_merge_rollback_absent_by_default(monkeypatch, tmp_pa
     assert "--no-concurrent-union-father-split" not in captured["argv"]
 
 
+def test_search_subject_is_forwarded_to_the_cli(monkeypatch, tmp_path):
+    """F2: a targeted replay reaches the crawl's explicit-subject path, so the
+    operator list cannot be accepted by the runner and silently dropped."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    rc = _reexport.main(_runner_args(
+        tmp_path, "--search-subject", "Anna Mueller", "--search-subject", "Falk, Karl"))
+    assert rc == 0
+    argv = captured["argv"]
+    assert argv.count("--search-subject") == 2
+    assert "Anna Mueller" in argv
+    assert "Falk, Karl" in argv
+
+
 def test_live_line_scan_counts_only_non_cached_request_lines(tmp_path):
     """The post-run scan: the engine's 'GET  #N'/'POST #N' debug lines are
     live requests; '(cached)' lines are not; other log lines never count."""
