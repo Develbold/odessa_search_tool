@@ -35,9 +35,12 @@ Definitions (all fixed so two runs on one corpus print identical numbers):
   several searches is counted once.
 * **Format** -- content-sniffed with the existing register helpers
   (``registers._find_marr_header`` / ``_find_header`` / ``_find_reg_p_header``
-  and ``registers.is_columnar_register``) plus the GEDLIST legend signature.
-  Unrecognized columnar layouts are the named fallback ``OTHERH``; documents
-  with no readable text are ``UNKNOWN``.  ``odessa_tool.non_bessarabian``
+  and ``registers.is_columnar_register``) plus the GEDLIST legend signature
+  (``* = Born`` / ``+ = Died``), the EWZ film/frame/birth header signature and
+  the CEM cemetery-token signature (two of cemetery/burial/grave/interment/
+  lot/section/plot/row plus a name label).  Unrecognized columnar layouts are
+  the named fallback ``OTHERH``; documents with no readable text are
+  ``UNKNOWN``.  ``odessa_tool.non_bessarabian``
   (S02) holds the production registry, but this audit deliberately keeps its
   own sniffing layer: the documented baseline was measured with it, and the
   registry's fail-closed refusals bucket some documents differently, so
@@ -132,6 +135,7 @@ FORMAT_MARR = "MARR"
 FORMAT_REG_P = "REG-P"
 FORMAT_GEDLIST = "GEDLIST"
 FORMAT_EWZ = "EWZ"
+FORMAT_CEM = "CEM"
 FORMAT_OTHERH = "OTHERH"
 FORMAT_PROSE = "PROSE"
 FORMAT_UNKNOWN = "UNKNOWN"
@@ -141,6 +145,7 @@ FORMAT_ORDER = (
     FORMAT_REG_P,
     FORMAT_GEDLIST,
     FORMAT_EWZ,
+    FORMAT_CEM,
     FORMAT_OTHERH,
     FORMAT_PROSE,
     FORMAT_UNKNOWN,
@@ -171,6 +176,19 @@ _GEDLIST_LEGEND = ("* = Born", "+ = Died")
 
 #: How far into the document the GEDLIST legend is looked for.
 _GEDLIST_LEGEND_SCAN_LINES = 20
+
+#: The CEM cemetery-listing signature: at least two of these words must appear
+#: in the columnar header, mirroring ``odessa_tool/non_bessarabian.py``'s
+#: ``_CEM_TOKEN_RE``.  A cemetery header names plot columns, not a birth year.
+_CEM_TOKEN_RE = re.compile(
+    r"\b(?:cemetery|burial|grave|interment|lot|section|plot|row)\b",
+    re.IGNORECASE,
+)
+
+#: The name-column labels any person table must carry (MARR/REG-FM/EWZ/CEM all
+#: share them); a cemetery header with plot tokens but no name column has no
+#: person to attribute and is not a CEM document.
+_NAME_LABEL_TOKENS = ("last", "first", "name", "surname", "given")
 
 
 class CorpusAbsent(Exception):
@@ -361,6 +379,10 @@ def detect_document_format(text: str | None) -> str:
     low = (header or "").lower()
     if "film" in low and "frame" in low and ("birth" in low or "born" in low):
         return FORMAT_EWZ
+    if len(set(_CEM_TOKEN_RE.findall(low))) >= 2 and any(
+        token in low for token in _NAME_LABEL_TOKENS
+    ):
+        return FORMAT_CEM
     return FORMAT_OTHERH
 
 
@@ -376,7 +398,7 @@ def _header_index(text: str, fmt: str) -> int | None:
         return registers._find_reg_p_header(text)[0]
     if fmt == FORMAT_GEDLIST:
         return _gedlist_legend_index(text)
-    if fmt in (FORMAT_EWZ, FORMAT_OTHERH):
+    if fmt in (FORMAT_EWZ, FORMAT_CEM, FORMAT_OTHERH):
         return _columnar_header_line(text)[0]
     return None
 
@@ -397,6 +419,7 @@ def document_row_count(text: str | None, fmt: str) -> int | None:
         FORMAT_REG_P,
         FORMAT_GEDLIST,
         FORMAT_EWZ,
+        FORMAT_CEM,
         FORMAT_OTHERH,
     ):
         return None

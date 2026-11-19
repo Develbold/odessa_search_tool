@@ -16,12 +16,13 @@ output:
 * :class:`ParsedRecord` / :class:`ParsedDocument` are the format-neutral row
   model a future parser fills in.  A field left as ``None`` means "the parser
   did not read it", never "the source was blank" -- absence is honest.
-* :func:`parse_document` dispatches through :data:`_PARSERS`.  The table is
-  intentionally empty in this slice: the parser layers land in later slices,
-  so today every recognised format refuses with a named code and no facts are
-  emitted.
+* :func:`parse_document` dispatches through :data:`_PARSERS`.  The EWZ
+  resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
+  the families with a registered parser today: their documents yield
+  subject-relative birth/death (and burial) person facts, and every other
+  recognised format refuses with a named code and emits nothing.
 * :func:`non_bessarabian_candidates` is the one call ``extract_relatives``
-  makes.  With no parser registered it returns an empty
+  makes.  A format without a registered parser returns an empty
   :class:`NonBessarabianResult`, which is what keeps a default crawl
   byte-identical.
 * :func:`parse_document_cached` is the parse path the seam uses.  Parsed
@@ -137,12 +138,36 @@ REFUSAL_CONFLICTING_HEADERS = "conflicting-headers"
 REFUSAL_MISSING_ROLES = "missing-roles"
 REFUSAL_NO_PARSER = "no-parser-registered"
 REFUSAL_PARSER_ERROR = "parser-error"
+#: The document's fixed-width columns could not be established with
+#: confidence -- a parser refusal, not a registry state.
+REFUSAL_EWZ_COLUMNS = "ewz-columns-unreliable"
+#: A GEDLIST row's ``*``/``+`` sigils could not be segmented into clean
+#: sigil/value pairs -- a parser refusal, not a registry state.
+REFUSAL_GEDLIST_SIGILS = "gedlist-sigils-unreliable"
+#: The CEM cemetery listing's fixed-width columns could not be established
+#: with confidence -- a parser refusal, not a registry state.
+REFUSAL_CEM_COLUMNS = "cem-columns-unreliable"
 
 #: Refusals that describe the *registry's* state rather than the document.
 #: They are never cached: registering a parser later in the same process (or
 #: fixing a broken one) must take effect on the next call, and the cache key
 #: deliberately does not include the registry.
 _UNCACHEABLE_REFUSALS = frozenset({REFUSAL_NO_PARSER, REFUSAL_PARSER_ERROR})
+
+
+class ParsingRefusal(Exception):
+    """A parser's named, document-deterministic refusal.
+
+    Raised when a document was content-sniffed correctly but its own rows are
+    not trustworthy enough to read (for EWZ: the fixed-width columns could not
+    be established).  Unlike ``parser-error`` -- which describes a broken
+    parser, hence process state -- this names a property of the document and
+    is therefore cacheable: re-parsing the same bytes cannot change it.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -205,8 +230,8 @@ class FormatDetection:
 # format was already content-sniffed; it must not re-dispatch on the URL.
 Parser = Callable[[str], Iterable[ParsedRecord]]
 
-#: Format -> parser.  Empty in this slice: the parser layers land later, and
-#: an unknown format is never dispatched anywhere.
+#: Format -> parser.  EWZ and GEDLIST are registered at the module bottom; an
+#: unknown format is never dispatched anywhere.
 _PARSERS: dict[DocumentFormat, Parser] = {}
 
 
@@ -323,6 +348,11 @@ def _header_signature(
             missing = True  # an EWZ header missing part of its signature
         elif spouse:
             missing = True  # a spouse column with no name column
+        elif len(cem_tokens) >= 2:
+            # A cemetery-listing header whose plot/cemetery columns carry no
+            # name column has no person to attribute -- the same missing-role
+            # case as the families above (M054/S03).
+            missing = True
     return complete, ambiguous, missing
 
 
@@ -438,8 +468,12 @@ def parse_document(
     * ``UNKNOWN`` carries the detection refusal (empty document, ambiguous or
       conflicting header, missing roles);
     * a recognised format with no registered parser is
-      ``no-parser-registered`` -- the state of every format in this slice;
-    * a parser that raises, or returns something other than
+      ``no-parser-registered``;
+    * a parser that raises :class:`ParsingRefusal` refuses with that named,
+      document-deterministic reason (``ewz-columns-unreliable``,
+      ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``) and
+      contributes no records;
+    * a parser that raises anything else, or returns something other than
       :class:`ParsedRecord`, is ``parser-error`` and contributes no records.
       A half-emitted record set is never trusted.
     """
@@ -468,6 +502,25 @@ def parse_document(
 
     try:
         produced = tuple(parser(text or ""))
+    except ParsingRefusal as exc:
+        # Document-deterministic: the same bytes always refuse the same way,
+        # so this reason is cacheable (it is deliberately absent from
+        # _UNCACHEABLE_REFUSALS).  Logged at DEBUG with the URL only -- the
+        # per-document line already carries the refusal.
+        logger.debug(
+            "non-bessarabian parser refused: format=%s url=%s reason=%s",
+            fmt.value,
+            url,
+            exc.reason,
+        )
+        return ParsedDocument(
+            format=fmt,
+            parser_version=parser_version,
+            records=(),
+            refusal_reason=exc.reason,
+            header_line_index=detection.header_line_index,
+            document_url=url,
+        )
     except Exception as exc:  # fail closed: a broken parser is a refusal
         logger.warning(
             "non-bessarabian parser failed: format=%s url=%s error=%s",
@@ -507,6 +560,394 @@ def parse_document(
         header_line_index=detection.header_line_index,
         document_url=url,
     )
+
+
+# --- EWZ: the resettlement film index --------------------------------
+#
+# One person per row: a verbatim "Surname, Given" name, an optional day+month,
+# a year and birth place, film/frame provenance, and a free-text remarks cell
+# that may add a maiden name (``geb.``) or a death (``gest. <date> [place]``).
+# The document states no parents and no spouse, so this parser emits
+# birth/death person facts only -- consecutive rows sharing a film+frame
+# number are one household, but that is an inference the source never states.
+#
+# These are fixed-width tables whose columns a naive splitter misreads (see
+# docs/vital_record_formats.md section 3a: "Neu Arcis Johann" is a place and a
+# father fused, not a person), so the column geometry comes from the same
+# hybrid splitter the survey validated on ewzms131.txt.
+
+#: The EWZ header's day-month column, written "D/M".  Deliberately narrow: a
+#: generic "date" match would let a "Death Date" column be read as a birth
+#: day+month.
+_EWZ_DAY_MONTH_LABEL_RE = re.compile(r"(?:\bd\s*/\s*m\b|\bday\b|\bmonth\b)")
+_EWZ_PLACE_LABEL_RE = re.compile(r"\bplace\b")
+_EWZ_REMARKS_LABEL_RE = re.compile(r"\bremarks?\b")
+#: The year band is "Year Birth Place": the year leads, the place follows.
+_EWZ_LEADING_YEAR_RE = re.compile(r"^(?P<year>1[5-9]\d\d|20\d\d)\b")
+#: The frame is a right-aligned number ahead of the remarks in its band; the
+#: real header writes them as one single-space token ("Frame Remarks"), so a
+#: leading number is frame provenance, not part of the remark.
+_EWZ_FRAME_PREFIX_RE = re.compile(r"^\d+\s+")
+#: A death remark: ``gest. 1916 Josefstal``.  The tail stops at the next
+#: comma/semicolon so a following remark cannot be read as the death place.
+_EWZ_GEST_RE = re.compile(r"\bgest\.\s*(?P<tail>[^,;]+)", re.IGNORECASE)
+
+
+def _ewz_band_roles(labels: Sequence[str]) -> dict[str, int] | None:
+    """Map the EWZ header's bands onto the cells a row needs.
+
+    Labels are matched rather than positions: the hybrid splitter snaps
+    header offsets onto data gutters, and a label that straddles two real
+    columns is split in two ("Year Birth" | "Place"), so the band list can be
+    five or six long while naming the same roles.  The name and year bands are
+    required -- without them there is no person and no birth data to read; the
+    day-month and frame/remarks bands are optional, because their absence
+    withholds precision instead of inventing it.
+    """
+    roles: dict[str, int] = {}
+    for index, label in enumerate(labels):
+        low = label.lower()
+        if "name" not in roles and any(t in low for t in _NAME_LABEL_TOKENS):
+            roles["name"] = index
+        elif "day_month" not in roles and _EWZ_DAY_MONTH_LABEL_RE.search(low):
+            roles["day_month"] = index
+        elif "year" not in roles and "year" in low:
+            roles["year"] = index
+        elif "place" not in roles and _EWZ_PLACE_LABEL_RE.search(low):
+            roles["place"] = index
+        elif "remarks" not in roles and _EWZ_REMARKS_LABEL_RE.search(low):
+            roles["remarks"] = index
+    if "name" not in roles or "year" not in roles:
+        return None
+    return roles
+
+
+def _ewz_band(fields: Sequence[str], roles: dict[str, int], role: str) -> str:
+    """One row's cell for ``role``, or "" when the band is absent."""
+    index = roles.get(role)
+    if index is None or index >= len(fields):
+        return ""
+    return fields[index].strip()
+
+
+def _ewz_death_from_remarks(remarks: str) -> tuple[str | None, str | None]:
+    """The ``gest. <date> [place]`` reading of an EWZ remarks cell, if any.
+
+    ``extraction._split_date_place`` supplies the split, so the reading cannot
+    drift from the family-sheet parser's own date/place handling.  A
+    ``gest.`` tail that does not start with a date (``gest. Schmidtheisler``)
+    is not a death and is left unread: the maiden name is the existing
+    ``de_geb`` self-alias pattern's business, and putting a name into the
+    death_place field would be a wrong fact.
+    """
+    from .extraction import _split_date_place
+
+    match = _EWZ_GEST_RE.search(remarks)
+    if not match:
+        return None, None
+    date, place = _split_date_place(match.group("tail"))
+    if not date:
+        return None, None
+    return date, place
+
+
+def _parse_ewz_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one EWZ resettlement index into per-person records.
+
+    Fail closed.  A document whose columns cannot be established, whose name
+    or year band cannot be identified, or whose name cell comes back empty
+    refuses with ``ewz-columns-unreliable`` rather than emitting misaligned
+    people -- the failure mode the survey measured for every naive splitter
+    (section 3a).  A truncated name is emitted verbatim: INV-02 makes it a
+    distinct person for a human to merge, never a fuzzy match.
+    """
+    from .registers import _column_cuts, _cut, _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.EWZ
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_EWZ_COLUMNS)
+
+    lines = text.splitlines()
+    header = lines[detection.header_line_index]
+    # Only the rows below the header: a title line can itself look like a
+    # ``Surname, Given`` row ("Testdorf Birth Records, 1900-1910") and would
+    # otherwise corrupt the data-derived gutter map.
+    body = lines[detection.header_line_index + 1:]
+
+    established = _column_cuts(header, body)
+    if established is None:
+        raise ParsingRefusal(REFUSAL_EWZ_COLUMNS)
+    cuts, labels = established
+    roles = _ewz_band_roles(labels)
+    if roles is None:
+        raise ParsingRefusal(REFUSAL_EWZ_COLUMNS)
+
+    records: list[ParsedRecord] = []
+    for row_index, raw in enumerate(_data_rows(body)):
+        fields = _cut(raw, cuts)
+        name = _ewz_band(fields, roles, "name")
+        if not name:
+            # The row has a name shape but the name band is empty: the cuts
+            # do not line up with the data, so no cell of this row is trusted.
+            raise ParsingRefusal(REFUSAL_EWZ_COLUMNS)
+
+        day_month = _ewz_band(fields, roles, "day_month")
+        year_cell = _ewz_band(fields, roles, "year")
+        year_match = _EWZ_LEADING_YEAR_RE.match(year_cell)
+        if year_match:
+            year = year_match.group("year")
+            birth_place = year_cell[year_match.end():].strip() or None
+        else:
+            year = None
+            birth_place = year_cell or None
+        place_index = roles.get("place")
+        if (
+            not birth_place
+            and place_index is not None
+            and place_index != roles.get("year")
+        ):
+            # A header whose "Year Birth Place" label was split over two real
+            # columns keeps the place in its own band.
+            birth_place = _ewz_band(fields, roles, "place") or None
+        birth_date = " ".join(part for part in (day_month, year) if part) or None
+
+        remarks = _EWZ_FRAME_PREFIX_RE.sub(
+            "", _ewz_band(fields, roles, "remarks"), count=1
+        )
+        death_date, death_place = _ewz_death_from_remarks(remarks)
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=raw.rstrip(),
+                role="person",
+                kind="birth",
+                name=name,
+                birth_date=birth_date,
+                birth_place=birth_place,
+                death_date=death_date,
+                death_place=death_place,
+            )
+        )
+    return records
+
+
+# --- GEDLIST: the sigil-delimited person list -----------------------
+#
+# Every document in this family carries the same legend line
+# (``* = Born, + = Died, c = Christened, b = Buried``) and then one person per
+# row with the sigils themselves as the delimiter -- the only family in the
+# corpus that needs no column geometry at all (docs/vital_record_formats.md
+# section 2).  A row reads ``Surname, Given * <birth date> * <birth place>
+# + <death date> + <death place>``; the dates and places may be absent in any
+# combination, down to a bare ``Surname, Given`` name-only row.
+#
+# The document states no parents and no spouse, so this parser emits
+# birth/death person facts only: no parent-cell and no marriage field is ever
+# set, hence no parent-child or marriage edge can be inferred from GEDLIST.
+#
+# ``c`` (christened) and ``b`` (buried) are out of scope per the survey's
+# recoverable set (birth/death) and are deliberately left unread.
+
+#: A standalone sigil: whitespace on both sides, so a ``+`` inside a name or a
+#: place is not a delimiter.  The capturing group keeps the sigil in
+#: ``re.split``'s output so the value that follows it keeps its meaning.
+_GEDLIST_SIGIL_SPLIT_RE = re.compile(r"\s+([*+])\s+")
+
+
+def _parse_gedlist_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one GEDLIST sigil list into per-person records.
+
+    Fail closed.  A row whose sigils cannot be segmented into clean pairs -- an
+    empty value, a sigil the splitter left embedded in a segment (trailing or
+    adjacent sigils), or a third ``*``/``+`` -- makes the whole document refuse
+    with ``gedlist-sigils-unreliable``: a half-read row is never trusted, and
+    the family's contract is all-or-nothing (the same shape EWZ uses).
+
+    A truncated name is emitted verbatim: INV-02 makes it a distinct person
+    for a human to merge, never a fuzzy match.
+    """
+    from .registers import _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.GEDLIST
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_GEDLIST_SIGILS)
+
+    lines = text.splitlines()
+    # Only the rows below the legend: the legend line itself has the shape of
+    # a ``Surname, Given`` row (``* = Born, + = Died ...``) and a title line
+    # can too, so both would otherwise be read as people.
+    body = lines[detection.header_line_index + 1:]
+
+    records: list[ParsedRecord] = []
+    for row_index, raw in enumerate(_data_rows(body)):
+        line = raw.rstrip()
+        segments = _GEDLIST_SIGIL_SPLIT_RE.split(line)
+        # re.split with one capturing group always yields an odd-length list:
+        # name, sigil, value, sigil, value, ...
+        if len(segments) % 2 == 0:
+            raise ParsingRefusal(REFUSAL_GEDLIST_SIGILS)
+
+        name = segments[0].strip()
+        if not name or "*" in name or "+" in name:
+            raise ParsingRefusal(REFUSAL_GEDLIST_SIGILS)
+
+        birth_values: list[str] = []
+        death_values: list[str] = []
+        for sigil, value in zip(segments[1::2], segments[2::2]):
+            value = value.strip()
+            # A stray sigil means the splitter could not segment the row (a
+            # trailing sigil, or two sigils with no value between them).
+            if not value or "*" in value or "+" in value:
+                raise ParsingRefusal(REFUSAL_GEDLIST_SIGILS)
+            (birth_values if sigil == "*" else death_values).append(value)
+
+        # GEDCOM order: DATE precedes PLAC, so the first sigil value is the
+        # date and the second the place.  More than two of either is a shape
+        # this parser does not understand.
+        if len(birth_values) > 2 or len(death_values) > 2:
+            raise ParsingRefusal(REFUSAL_GEDLIST_SIGILS)
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=line,
+                role="person",
+                kind="birth",
+                name=name,
+                birth_date=birth_values[0] if birth_values else None,
+                birth_place=birth_values[1] if len(birth_values) > 1 else None,
+                death_date=death_values[0] if death_values else None,
+                death_place=death_values[1] if len(death_values) > 1 else None,
+            )
+        )
+    return records
+
+
+# --- CEM: the cemetery listing --------------------------------------
+#
+# One person per row: a verbatim "Surname, Given" name, a death/burial date
+# and the cemetery, followed by plot coordinates (Section/Lot/Row).  The
+# date and cemetery cells are kept verbatim; the projection extracts the year
+# with ``_year_of``.  The document states no parents and no spouse, so this
+# parser emits burial/death person facts only -- no parent cell and no spouse
+# field is ever set, hence no parent-child or marriage edge can be inferred.
+#
+# Section/Lot/Row are plot coordinates with no ``ParsedRecord`` field; they
+# are deliberately not emitted, while ``raw_line`` preserves the full source
+# row as evidence.
+#
+# CEM is a fixed-width table, so the column geometry comes from the same
+# hybrid splitter the survey validated on the EWZ index and the Bessarabian
+# registers (docs/vital_record_formats.md sections 3a and 3).
+
+#: The cemetery listing's death/burial DATE band.
+_CEM_DEATH_LABEL_RE = re.compile(
+    r"\b(?:death|died|burial|buried|interred)\b", re.IGNORECASE
+)
+#: The cemetery listing's PLACE band (the cemetery or grave).
+_CEM_PLACE_LABEL_RE = re.compile(r"\b(?:cemetery|grave|place)\b", re.IGNORECASE)
+
+
+def _cem_band_roles(labels: Sequence[str]) -> dict[str, int] | None:
+    """Map the CEM header's bands onto the cells a row needs.
+
+    Labels are matched rather than positions, for the same reason EWZ does:
+    the hybrid splitter snaps header offsets onto data gutters, so a label
+    that straddles two real columns is split in two and the band list can be
+    longer than the header's own tokens.  The name and death bands are
+    required -- without them there is no person and no burial data to read;
+    the cemetery band is optional, because its absence withholds a place
+    instead of inventing one.
+    """
+    roles: dict[str, int] = {}
+    for index, label in enumerate(labels):
+        low = label.lower()
+        if "name" not in roles and any(t in low for t in _NAME_LABEL_TOKENS):
+            roles["name"] = index
+        elif "death" not in roles and _CEM_DEATH_LABEL_RE.search(low):
+            roles["death"] = index
+        elif "place" not in roles and _CEM_PLACE_LABEL_RE.search(low):
+            roles["place"] = index
+    if "name" not in roles or "death" not in roles:
+        return None
+    return roles
+
+
+def _cem_band(fields: Sequence[str], roles: dict[str, int], role: str) -> str:
+    """One row's cell for ``role``, or "" when the band is absent."""
+    index = roles.get(role)
+    if index is None or index >= len(fields):
+        return ""
+    return fields[index].strip()
+
+
+def _parse_cem_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one CEM cemetery listing into per-person burial records.
+
+    Fail closed.  A document whose columns cannot be established, whose name
+    or death band cannot be identified, or whose name cell comes back empty
+    refuses with ``cem-columns-unreliable`` rather than emitting misaligned
+    people -- a half-read row is never trusted, and the same all-or-nothing
+    contract EWZ uses applies here.
+
+    A truncated name is emitted verbatim: INV-02 makes it a distinct person
+    for a human to merge, never a fuzzy match.
+    """
+    from .registers import _column_cuts, _cut, _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.CEM
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_CEM_COLUMNS)
+
+    lines = text.splitlines()
+    header = lines[detection.header_line_index]
+    # Only the rows below the header: a title line can itself look like a
+    # ``Surname, Given`` row ("Testdorf Cemetery Listings, 1950-1960") and
+    # would otherwise corrupt the data-derived gutter map.
+    body = lines[detection.header_line_index + 1:]
+
+    established = _column_cuts(header, body)
+    if established is None:
+        raise ParsingRefusal(REFUSAL_CEM_COLUMNS)
+    cuts, labels = established
+    roles = _cem_band_roles(labels)
+    if roles is None:
+        raise ParsingRefusal(REFUSAL_CEM_COLUMNS)
+
+    records: list[ParsedRecord] = []
+    for row_index, raw in enumerate(_data_rows(body)):
+        fields = _cut(raw, cuts)
+        name = _cem_band(fields, roles, "name")
+        if not name:
+            # The row has a name shape but the name band is empty: the cuts
+            # do not line up with the data, so no cell of this row is trusted.
+            raise ParsingRefusal(REFUSAL_CEM_COLUMNS)
+
+        death_cell = _cem_band(fields, roles, "death") or None
+        place_cell = _cem_band(fields, roles, "place") or None
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=raw.rstrip(),
+                role="person",
+                kind="burial",
+                name=name,
+                death_date=death_cell,
+                death_place=place_cell,
+            )
+        )
+    return records
 
 
 # ---------------------------------------------------------------------------
@@ -1078,12 +1519,12 @@ def non_bessarabian_candidates(
 ) -> NonBessarabianResult:
     """Facts about the crawl subject from a non-Bessarabian document.
 
-    Returns an empty result today: no parser is registered, so
-    ``parse_document`` refuses each recognised format with
-    ``no-parser-registered`` and the extraction call site is a no-op.  A
-    later slice registers a parser and this function starts producing facts
-    through the same subject-relative projection, with no change at the call
-    site.
+    The EWZ resettlement index, the GEDLIST sigil list and the CEM cemetery
+    listing are the formats with a registered parser today; every other
+    recognised format refuses with ``no-parser-registered`` and contributes
+    nothing.  A later slice registers another parser and this function
+    produces its facts through the same subject-relative projection, with no
+    change at the call site.
 
     ``subject_birth_year``/``subject_birth_place`` are accepted for parity
     with ``registers.register_candidates``; a format whose rows can resolve a
@@ -1124,3 +1565,24 @@ def non_bessarabian_candidates(
 
     _project_records(parsed, subject_given, subject_surname, result)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Registration
+# ---------------------------------------------------------------------------
+
+#: EWZ is the first family whose columns the survey's hybrid splitter was
+#: validated against (docs/vital_record_formats.md section 3a).  Registering it
+#: is the whole dispatch-table change: the seam, the projection, the cache and
+#: the per-document log line are format-neutral and need no per-format branch.
+register_parser(DocumentFormat.EWZ, _parse_ewz_records)
+
+#: GEDLIST needs no column geometry -- its sigils are the delimiter -- so the
+#: registration is the whole parser integration (MEM793).
+register_parser(DocumentFormat.GEDLIST, _parse_gedlist_records)
+
+#: CEM is another fixed-width table: the same hybrid splitter establishes its
+#: name/death/cemetery bands, and the format-neutral projection turns each
+#: subject row into burial/death person facts.  Registration is the whole
+#: dispatch-table change (M054/S03).
+register_parser(DocumentFormat.CEM, _parse_cem_records)

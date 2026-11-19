@@ -256,6 +256,110 @@ def _tree_snapshot(root: Path) -> tuple:
 
 
 # ---------------------------------------------------------------------------
+# Format sniffing
+# ---------------------------------------------------------------------------
+
+
+def test_committed_fixtures_are_sniffed_into_their_own_formats():
+    """The local sniffer names each committed parser fixture its own format.
+
+    The EWZ film/frame/birth and GEDLIST legend branches predate this audit's
+    CEM branch and had no direct test; pinning all three against the fixture
+    modules (not a hand-built header) is what keeps the per-format table's
+    rows honest.  Imported inside the test so a fixture-module import error
+    names the coverage audit rather than failing collection of this whole file.
+    """
+    from tests.test_non_bessarabian_cem import CEM_TEXT
+    from tests.test_non_bessarabian_ewz import EWZ_TEXT
+    from tests.test_non_bessarabian_gedlist import GEDLIST_TEXT
+
+    assert _COVERAGE.detect_document_format(EWZ_TEXT) == _COVERAGE.FORMAT_EWZ
+    assert _COVERAGE.detect_document_format(GEDLIST_TEXT) == _COVERAGE.FORMAT_GEDLIST
+    assert _COVERAGE.detect_document_format(CEM_TEXT) == _COVERAGE.FORMAT_CEM
+
+
+def test_committed_fixtures_have_their_known_data_row_counts():
+    """The row counter reads each fixture's data rows below its own header.
+
+    The counts are the fixtures' declared row totals (EWZ 6, GEDLIST 6, CEM
+    7), so a sniffer that mislocates the header -- or a missing CEM branch --
+    changes the number rather than passing silently.
+    """
+    from tests.test_non_bessarabian_cem import CEM_TEXT
+    from tests.test_non_bessarabian_ewz import EWZ_TEXT
+    from tests.test_non_bessarabian_gedlist import GEDLIST_TEXT
+
+    assert _COVERAGE.document_row_count(EWZ_TEXT, _COVERAGE.FORMAT_EWZ) == 6
+    assert _COVERAGE.document_row_count(GEDLIST_TEXT, _COVERAGE.FORMAT_GEDLIST) == 6
+    assert _COVERAGE.document_row_count(CEM_TEXT, _COVERAGE.FORMAT_CEM) == 7
+
+
+def test_format_cem_is_in_the_canonical_order_after_ewz_and_before_otherh():
+    """``FORMAT_ORDER`` is the per-format table's row order, so CEM's slot is
+    part of the deterministic-report contract."""
+    order = _COVERAGE.FORMAT_ORDER
+
+    assert _COVERAGE.FORMAT_CEM in order
+    assert order.index(_COVERAGE.FORMAT_EWZ) < order.index(_COVERAGE.FORMAT_CEM)
+    assert order.index(_COVERAGE.FORMAT_CEM) < order.index(_COVERAGE.FORMAT_OTHERH)
+
+
+#: A cemetery-token header with no name label: the plot columns are there but
+#: no column can attribute a person, so the family must not claim it.
+_CEM_NO_NAME_HEADER = (
+    "Cemetery".ljust(14)
+    + "Death".ljust(14)
+    + "Section".ljust(10)
+    + "Lot".rjust(6)
+    + "  "
+    + "Row".rjust(4)
+)
+_CEM_NO_NAME_TEXT = (
+    "Testdorf Cemetery Listings\n\n" + _CEM_NO_NAME_HEADER + "\n\n"
+    + "Testdorf     1950          A          12     3\n"
+    + "Alt Arcis    1951          A          13     4\n"
+    + "Testdorf     1952          B          14     5\n"
+)
+
+#: One cemetery token is not a signature: a header carrying only ``Section``
+#: alongside a name column is still an unrecognised columnar table.
+_ONE_CEM_TOKEN_HEADER = (
+    "Last, First".ljust(14)
+    + "Section".ljust(14)
+    + "Remarks".ljust(12)
+    + "Year".rjust(6)
+)
+_ONE_CEM_TOKEN_TEXT = (
+    "Testdorf Index\n\n" + _ONE_CEM_TOKEN_HEADER + "\n\n"
+    + "Mustermann, Anna    A             note        1902\n"
+    + "Mueller, Johann     A             note        1871\n"
+    + "Weber, Maria        B             note        1884\n"
+)
+
+
+def test_cem_branch_needs_a_name_label():
+    """Fail-closed boundary of the new branch: plot tokens without a name
+    column fall through to ``OTHERH`` rather than inventing a CEM family."""
+    assert _COVERAGE.detect_document_format(_CEM_NO_NAME_TEXT) == _COVERAGE.FORMAT_OTHERH
+
+
+def test_cem_branch_needs_at_least_two_distinct_tokens():
+    """One cemetery word among ordinary columns is not a CEM signature."""
+    assert (
+        _COVERAGE.detect_document_format(_ONE_CEM_TOKEN_TEXT)
+        == _COVERAGE.FORMAT_OTHERH
+    )
+
+
+@pytest.mark.parametrize("empty", [None, "", "   \n\t\n"])
+def test_empty_document_is_unknown_not_a_format(empty):
+    """No text never reaches a format branch: the guard returns ``UNKNOWN``
+    before ``is_columnar_register`` or the CEM regex is consulted."""
+    assert _COVERAGE.detect_document_format(empty) == _COVERAGE.FORMAT_UNKNOWN
+    assert _COVERAGE.document_row_count(empty, _COVERAGE.FORMAT_CEM) is None
+
+
+# ---------------------------------------------------------------------------
 # Full-text matching
 # ---------------------------------------------------------------------------
 

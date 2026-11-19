@@ -185,6 +185,110 @@ ALL_RECOGNISED_FIXTURES = [
     (DocumentFormat.PROSE, PROSE_TEXT),
 ]
 
+#: The recognised families that still have no registered parser.  EWZ left
+#: this set when its parser was registered (M054/S01), GEDLIST when its own
+#: was registered (M054/S02) and CEM when the cemetery listing's parser was
+#: registered (M054/S03): all three parse now, so the detection fixtures still
+#: cover them while the no-parser tests cannot.
+UNPARSED_FIXTURES = [
+    (fmt, text)
+    for fmt, text in ALL_RECOGNISED_FIXTURES
+    if fmt
+    not in (DocumentFormat.EWZ, DocumentFormat.GEDLIST, DocumentFormat.CEM)
+]
+
+#: An EWZ table typeset to the geometry documented in
+#: docs/vital_record_formats.md section 3a: 30-wide name, 7-wide ``D/M``,
+#: 48-wide ``Year Birth Place``, 16-wide ``Film`` and a ``Frame Remarks`` band
+#: whose header token is a single space apart.  The hybrid splitter needs at
+#: least five data rows, so the fixture carries five.
+EWZ_ALIGNED_HEADER = (
+    "Last, First".ljust(31)
+    + "D/M".ljust(6)
+    + "Year Birth Place".ljust(48)
+    + "Film".ljust(16)
+    + "Frame Remarks"
+)
+
+
+def _ewz_row(name, day_month, year_place, film, frame, remarks):
+    return (
+        name.ljust(30)
+        + day_month.ljust(7)
+        + year_place.ljust(48)
+        + film.ljust(16)
+        + f"{frame:>4}  {remarks}"
+    )
+
+
+EWZ_ALIGNED_TEXT = "\n".join(
+    [
+        "Testdorf Resettlement Index",
+        "",
+        EWZ_ALIGNED_HEADER,
+        "",
+        _ewz_row(
+            "Mustermann, Anna", "24 Mar", "1902 Testdorf",
+            "A3342EWZ50-E062", "2578", "geb. Falion",
+        ),
+        _ewz_row(
+            "Mueller, Johann", "15 Aug", "1871 Alt Arcis",
+            "A3342EWZ50-E061", "1698", "geb. Vogt, gest. 1916 Alt Arcis",
+        ),
+        _ewz_row(
+            "Weber, Maria", "", "1884 Testdorf",
+            "A3342EWZ50-E060", "1228", "geb. Adler, Michael's wife",
+        ),
+        _ewz_row(
+            "Adler, Karl", "7 May", "1833 Neu Arcis",
+            "A3342EWZ50-E059", "1200", "note",
+        ),
+        _ewz_row(
+            "Vogt, Christian", "23 Jun", "1881 Testdorf",
+            "A3342EWZ50-E058", "1199", "gest. 1920 Testdorf",
+        ),
+    ]
+) + "\n"
+
+#: A CEM table typeset to a strict fixed-width geometry: 24-wide name,
+#: 14-wide ``Death``, 14-wide ``Cemetery``, 10-wide ``Section``, a 6-wide
+#: right-aligned ``Lot`` and a trailing left-aligned ``Row`` band, with 2+
+#: space gutters.  The hybrid splitter needs at least five data rows.
+CEM_ALIGNED_HEADER = (
+    "Last, First".ljust(24)
+    + "Death".ljust(14)
+    + "Cemetery".ljust(14)
+    + "Section".ljust(10)
+    + "Lot".ljust(6)
+    + "  Row"
+)
+
+
+def _cem_row(name, death, cemetery, section, lot, row):
+    return (
+        name.ljust(24)
+        + death.ljust(14)
+        + cemetery.ljust(14)
+        + section.ljust(10)
+        + f"{lot:>6}"
+        + f"  {row}"
+    )
+
+
+CEM_ALIGNED_TEXT = "\n".join(
+    [
+        "Testdorf Cemetery Listings",
+        "",
+        CEM_ALIGNED_HEADER,
+        "",
+        _cem_row("Mustermann, Anna", "1 Jan 1950", "Testdorf", "A", "12", "3"),
+        _cem_row("Mueller, Johann", "2 Feb 1951", "Testdorf", "A", "13", "4"),
+        _cem_row("Weber, Maria", "1952", "Testdorf", "B", "14", "5"),
+        _cem_row("Adler, Karl", "7 May 1933", "Alt Arcis", "B", "15", "6"),
+        _cem_row("Vogt, Christian", "", "Neu Arcis", "C", "16", "7"),
+    ]
+) + "\n"
+
 
 # ---------------------------------------------------------------------------
 # Detection: one fixture per family
@@ -295,7 +399,7 @@ def test_detect_document_format_has_no_url_parameter():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("expected, text", ALL_RECOGNISED_FIXTURES)
+@pytest.mark.parametrize("expected, text", UNPARSED_FIXTURES)
 def test_no_registered_parser_returns_empty_records_with_named_refusal(
     expected, text
 ):
@@ -351,7 +455,14 @@ def test_registered_parser_is_dispatched(monkeypatch):
     assert parsed.format is DocumentFormat.REG_FM
     assert parsed.records == records
     assert parsed.refusal_reason is None
-    assert nb.registered_formats() == (DocumentFormat.REG_FM,)
+    # EWZ, GEDLIST and CEM are registered at import; the monkeypatched REG_FM
+    # parser joins them.
+    assert nb.registered_formats() == (
+        DocumentFormat.REG_FM,
+        DocumentFormat.EWZ,
+        DocumentFormat.GEDLIST,
+        DocumentFormat.CEM,
+    )
 
 
 def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
@@ -359,7 +470,269 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
     nb.register_parser(DocumentFormat.REG_FM, lambda text: ())
     assert DocumentFormat.REG_FM in nb.registered_formats()
     nb.unregister_parser(DocumentFormat.REG_FM)
-    assert nb.registered_formats() == ()
+    # EWZ's, GEDLIST's and CEM's import-time registrations are the only ones
+    # left.
+    assert nb.registered_formats() == (
+        DocumentFormat.EWZ,
+        DocumentFormat.GEDLIST,
+        DocumentFormat.CEM,
+    )
+
+
+def test_ewz_parser_is_registered_and_reads_aligned_rows():
+    """M054/S01: the dispatch-table entry is the whole change.  An EWZ table
+    typeset to the survey's geometry parses into one record per data row with
+    the row's name, birth date/place and any ``gest.`` death reading."""
+    assert DocumentFormat.EWZ in nb.registered_formats()
+    parsed = nb.parse_document(
+        EWZ_ALIGNED_TEXT, "https://example.invalid/war/ewz/link/ewzms999.txt"
+    )
+    assert parsed.format is DocumentFormat.EWZ
+    assert parsed.refusal_reason is None
+    names = [record.name for record in parsed.records]
+    assert names == [
+        "Mustermann, Anna",
+        "Mueller, Johann",
+        "Weber, Maria",
+        "Adler, Karl",
+        "Vogt, Christian",
+    ]
+    first, second, third, fourth, fifth = parsed.records
+    assert (first.birth_date, first.birth_place) == ("24 Mar 1902", "Testdorf")
+    assert (first.death_date, first.death_place) == (None, None)
+    # A blank day/month column narrows the date to the year without losing it.
+    assert (third.birth_date, third.birth_place) == ("1884", "Testdorf")
+    # gest. <date> <place> is the death reading; geb. stays unread here.
+    assert (second.death_date, second.death_place) == ("1916", "Alt Arcis")
+    assert (fifth.death_date, fifth.death_place) == ("1920", "Testdorf")
+    assert (fourth.death_date, fourth.death_place) == (None, None)
+    # One person per row, never a parent or spouse edge.
+    assert all(record.kind == "birth" for record in parsed.records)
+    assert all(
+        record.father is None and record.mother is None and record.spouse is None
+        for record in parsed.records
+    )
+
+
+def test_ewz_rows_that_cannot_be_aligned_refuse_by_name(monkeypatch):
+    """A too-short table cannot establish its columns, and the refusal is the
+    parser's own named, cacheable code rather than a generic parser-error."""
+    parsed = nb.parse_document(EWZ_TEXT, "https://example.invalid/doc.txt")
+    assert parsed.format is DocumentFormat.EWZ
+    assert parsed.records == ()
+    assert parsed.refusal_reason == nb.REFUSAL_EWZ_COLUMNS
+    assert parsed.refusal_reason not in nb._UNCACHEABLE_REFUSALS
+
+
+def test_ewz_debug_line_reports_a_real_row_count_and_no_names(caplog):
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            EWZ_ALIGNED_TEXT,
+            "Anna",
+            "Mustermann",
+            "https://example.invalid/war/ewz/link/ewzms999.txt",
+        )
+    text = caplog.text
+    assert "format=EWZ" in text
+    assert "rows=5" in text
+    assert "refusal=none" in text
+    assert "Mustermann" not in text
+    assert "Anna" not in text
+
+
+def test_gedlist_parser_is_registered_and_reads_sigil_rows():
+    """M054/S02: a GEDLIST legend plus sigil rows parses into one record per
+    data row -- the sigils are the whole delimiter, no column geometry."""
+    assert DocumentFormat.GEDLIST in nb.registered_formats()
+    parsed = nb.parse_document(
+        GEDLIST_TEXT, "https://example.invalid/gedcom/list/link/klos1.txt"
+    )
+    assert parsed.format is DocumentFormat.GEDLIST
+    assert parsed.refusal_reason is None
+    assert [record.name for record in parsed.records] == [
+        "Mustermann, Anna",
+        "Mueller, Johann",
+        "Weber, Maria",
+    ]
+    first, second, third = parsed.records
+    # Year-only birth: the first ``*`` value is the date, the second the place.
+    assert (first.birth_date, first.birth_place) == ("1807", "Testdorf")
+    assert (first.death_date, first.death_place) == ("1884", "Testdorf")
+    # A day/month date keeps its precision.
+    assert (second.birth_date, second.birth_place) == ("4 Apr 1817", "Testdorf")
+    assert (second.death_date, second.death_place) == ("20 Aug 1817", "Testdorf")
+    assert (third.birth_date, third.birth_place) == ("5 Feb 1862", "Testdorf")
+    assert (third.death_date, third.death_place) == ("10 Feb 1932", "Testdorf")
+    # One person per row, never a parent or spouse edge.
+    assert all(record.kind == "birth" for record in parsed.records)
+    assert all(record.role == "person" for record in parsed.records)
+    assert all(
+        record.father is None
+        and record.mother is None
+        and record.spouse is None
+        and record.child is None
+        for record in parsed.records
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        "Mustermann, Anna * 1807 * Testdorf *",     # trailing sigil
+        "Mustermann, Anna * 1807 *  * Testdorf",    # adjacent sigils
+        "Mustermann, Anna * 1807* Testdorf",        # sigil glued to a value
+        "Mustermann, Anna * 1 * 2 * 3",             # a third ``*``
+        "Mustermann, Anna + 1 + 2 + 3",             # a third ``+``
+    ],
+)
+def test_gedlist_rows_that_cannot_be_segmented_refuse_by_name(bad_row):
+    """A row the splitter cannot segment cleanly refuses the whole document
+    with the parser's own named, cacheable code -- never a half-read person."""
+    text = (
+        "Testdorf Village List\n\n"
+        "* = Born, + = Died, c = Christened, b = Buried\n\n"
+        "Mustermann, Anna * 1807 * Testdorf + 1884 + Testdorf\n"
+        f"{bad_row}\n"
+    )
+    parsed = nb.parse_document(text, "https://example.invalid/doc.txt")
+    assert parsed.format is DocumentFormat.GEDLIST
+    assert parsed.records == ()
+    assert parsed.refusal_reason == "gedlist-sigils-unreliable"
+    # Document-deterministic, so the parsed cache may keep it.
+    assert parsed.refusal_reason not in nb._UNCACHEABLE_REFUSALS
+
+
+def test_gedlist_bare_name_row_and_birth_only_row_parse():
+    """Zero sigils is a name-only record (all four date/place fields None); a
+    single ``*`` is a date-only birth (GEDCOM DATE precedes PLAC)."""
+    text = (
+        "Testdorf Village List\n\n"
+        "* = Born, + = Died, c = Christened, b = Buried\n\n"
+        "Mustermann, Anna * 1807 * Testdorf\n"
+        "Mueller, Johann\n"
+        "Weber, Maria\n"
+        "Adler, Karl\n"
+        "Vogt, Christian\n"
+    )
+    parsed = nb.parse_document(text, "https://example.invalid/doc.txt")
+    assert parsed.refusal_reason is None
+    assert len(parsed.records) == 5
+    first, second = parsed.records[0], parsed.records[1]
+    assert (first.birth_date, first.birth_place) == ("1807", "Testdorf")
+    assert (first.death_date, first.death_place) == (None, None)
+    assert (second.name, second.birth_date, second.birth_place) == (
+        "Mueller, Johann",
+        None,
+        None,
+    )
+    assert (second.death_date, second.death_place) == (None, None)
+
+
+def test_gedlist_debug_line_reports_a_real_row_count_and_no_names(caplog):
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            GEDLIST_TEXT,
+            "Anna",
+            "Mustermann",
+            "https://example.invalid/gedcom/list/link/klos1.txt",
+        )
+    text = caplog.text
+    assert "format=GEDLIST" in text
+    assert "rows=3" in text
+    assert "refusal=none" in text
+    assert "Mustermann" not in text
+    assert "Anna" not in text
+
+
+def test_gedlist_seam_projects_the_subject_row_only():
+    """INV-01 through the real seam: the subject's row emits a birth/death
+    PersonFact with per-field evidence; a stranger's row emits nothing."""
+    result = nb.non_bessarabian_candidates(
+        GEDLIST_TEXT,
+        "Anna",
+        "Mustermann",
+        "https://example.invalid/gedcom/list/link/klos1.txt",
+    )
+    assert result.format is DocumentFormat.GEDLIST
+    assert result.refusal_reason is None
+    assert len(result.person_facts) == 1
+    fact = result.person_facts[0]
+    assert fact.raw_name == "Mustermann, Anna"
+    assert (fact.birth_year, fact.birth_place) == ("1807", "Testdorf")
+    assert (fact.death_year, fact.death_place) == ("1884", "Testdorf")
+    assert fact.document_url == "https://example.invalid/gedcom/list/link/klos1.txt"
+    assert fact.evidence["birth_year"] == fact.evidence["death_year"]
+    assert fact.evidence["birth_year"].startswith("Mustermann, Anna")
+    assert result.parent_child_facts == []
+    assert result.marriages == []
+
+
+def test_cem_parser_is_registered_and_reads_columnar_rows():
+    """M054/S03: the dispatch-table entry is the whole change.  A CEM table
+    typeset to a strict fixed-width geometry parses into one burial record per
+    data row with the row's name, death date and cemetery."""
+    assert DocumentFormat.CEM in nb.registered_formats()
+    parsed = nb.parse_document(
+        CEM_ALIGNED_TEXT, "https://example.invalid/cem/list/link/cem1.txt"
+    )
+    assert parsed.format is DocumentFormat.CEM
+    assert parsed.refusal_reason is None
+    assert [record.name for record in parsed.records] == [
+        "Mustermann, Anna",
+        "Mueller, Johann",
+        "Weber, Maria",
+        "Adler, Karl",
+        "Vogt, Christian",
+    ]
+    first, second, third, fourth, fifth = parsed.records
+    assert (first.death_date, first.death_place) == ("1 Jan 1950", "Testdorf")
+    assert (second.death_date, second.death_place) == ("2 Feb 1951", "Testdorf")
+    # A year-only death keeps the precision the source states, verbatim.
+    assert (third.death_date, third.death_place) == ("1952", "Testdorf")
+    assert (fourth.death_date, fourth.death_place) == ("7 May 1933", "Alt Arcis")
+    # An empty death cell is a name-only burial record: absence is honest.
+    assert (fifth.death_date, fifth.death_place) == (None, "Neu Arcis")
+    # One burial per row, never a birth, parent or spouse fact.
+    assert all(record.kind == "burial" for record in parsed.records)
+    assert all(record.role == "person" for record in parsed.records)
+    assert all(
+        record.birth_date is None
+        and record.birth_place is None
+        and record.father is None
+        and record.mother is None
+        and record.spouse is None
+        and record.child is None
+        for record in parsed.records
+    )
+    # Plot coordinates have no ParsedRecord field; the raw row keeps them.
+    assert first.raw_line == CEM_ALIGNED_TEXT.splitlines()[4].rstrip()
+
+
+def test_cem_rows_that_cannot_be_aligned_refuse_by_name():
+    """A too-short table cannot establish its columns, and the refusal is the
+    parser's own named, cacheable code rather than a generic parser-error."""
+    parsed = nb.parse_document(CEM_TEXT, "https://example.invalid/doc.txt")
+    assert parsed.format is DocumentFormat.CEM
+    assert parsed.records == ()
+    assert parsed.refusal_reason == "cem-columns-unreliable"
+    assert parsed.refusal_reason == nb.REFUSAL_CEM_COLUMNS
+    assert parsed.refusal_reason not in nb._UNCACHEABLE_REFUSALS
+
+
+def test_cem_debug_line_reports_a_real_row_count_and_no_names(caplog):
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            CEM_ALIGNED_TEXT,
+            "Anna",
+            "Mustermann",
+            "https://example.invalid/cem/list/link/cem1.txt",
+        )
+    text = caplog.text
+    assert "format=CEM" in text
+    assert "rows=5" in text
+    assert "refusal=none" in text
+    assert "Mustermann" not in text
+    assert "Anna" not in text
 
 
 def test_parser_returning_the_wrong_type_is_refused(monkeypatch):
@@ -387,7 +760,7 @@ def test_parser_exception_is_refused_and_never_propagates(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("expected, text", ALL_RECOGNISED_FIXTURES)
+@pytest.mark.parametrize("expected, text", UNPARSED_FIXTURES)
 def test_candidates_are_empty_today_for_every_recognised_format(expected, text):
     result = nb.non_bessarabian_candidates(
         text, "Anna", "Mustermann", "https://example.invalid/doc.txt"

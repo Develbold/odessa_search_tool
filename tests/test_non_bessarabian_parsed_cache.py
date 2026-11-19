@@ -45,6 +45,18 @@ Mueller, Johann             2 Feb 1906   1906   Testdorf     Karl         Weber,
 Weber, Maria                3 Mar 1907   1907   Testdorf     Gustav       Adler, Elisabeth
 """
 
+#: A recognised EWZ table whose three data rows are below the hybrid
+#: splitter's minimum, so the registered EWZ parser refuses it by name.
+EWZ_SHORT_TEXT = """\
+Testdorf Resettlement Index
+
+Last, First                  D/M       Year   Birth Place        Film             Frame   Remarks
+
+Mustermann, Anna            1 Jan 1902 1902  Testdorf          A1234EWZ50-E062   2578    note
+Mueller, Johann             2 Feb 1903 1903  Testdorf          A1234EWZ50-E061   1698    note
+Weber, Maria                3 Mar 1904 1904  Testdorf          A1234EWZ50-E060   1228    note
+"""
+
 SUBJECT_RECORDS = (
     ParsedRecord(
         row_index=6,
@@ -513,6 +525,28 @@ def test_no_parser_refusal_is_never_cached(tmp_path):
     assert hit is False
     assert parser.calls == 1
     assert parsed.records == SUBJECT_RECORDS
+
+
+def test_parser_refusal_is_named_and_cached(tmp_path):
+    """A ``ParsingRefusal`` names a property of the document, not of the
+    process, so -- unlike ``no-parser-registered``/``parser-error`` -- it is
+    cached: re-reading the same bytes cannot change the answer."""
+    nb.register_parser(DocumentFormat.EWZ, nb._parse_ewz_records)
+
+    first, first_hit = nb.parse_document_cached(
+        EWZ_SHORT_TEXT, DOC_URL, cache_dir=tmp_path
+    )
+    second, second_hit = nb.parse_document_cached(
+        EWZ_SHORT_TEXT, DOC_URL, cache_dir=tmp_path
+    )
+
+    assert first.format is DocumentFormat.EWZ
+    assert first.refusal_reason == nb.REFUSAL_EWZ_COLUMNS
+    assert first.records == ()
+    assert first_hit is False
+    assert second_hit is True
+    assert second == first
+    assert (tmp_path / nb.PARSED_CACHE_DIRNAME).is_dir()
 
 
 def test_parser_error_refusal_is_never_cached(tmp_path):

@@ -1874,7 +1874,44 @@ naming the file and no table.
 
 The dated baselines, the measured post-fix delta, the remaining gaps and the
 missing-source-URL decision are in `docs/open_tasks.md` sections 50, 51 and
-52.
+52; the M054 parser closeout is section 55.
+
+### The non-Bessarabian person-fact parsers (EWZ, GEDLIST, CEM)
+
+Three non-Bessarabian formats now emit **subject-relative person facts with
+row-level provenance** instead of being fetched and discarded. They live in
+`odessa_tool/non_bessarabian.py` and dispatch through the M053 format
+registry, so documents that do not match them keep the old behaviour and the
+default crawl and export output is unchanged.
+
+- **EWZ** (resettlement film index, the War Records shape): one row per
+  person -- verbatim `Surname, Given`, a birth date and birth place, and a
+  `gest. <date> [place]` death when the remarks cell states one. A shared
+  film+frame number is the source's household arrangement, not a stated
+  relationship, so no edge is derived from it.
+- **GEDLIST** (sigil list, the Gedlist Files shape): `*` gives the birth date
+  and place, `+` the death date and place, in any combination.
+- **CEM** (cemetery listing, the Cemetery Records shape): the burial/death
+  date and the cemetery. Section/Lot/Row plot coordinates are not emitted;
+  they remain in the row's stored source line only.
+
+The shared contract is fail-closed and conservative: a document that cannot
+be read cleanly is **refused by name** (`ewz-columns-unreliable`,
+`gedlist-sigils-unreliable`, `cem-columns-unreliable`) with no facts
+emitted, never half-read; no fact is guessed; no parent-child or marriage
+edge is ever inferred; and a truncated or ambiguous name is kept verbatim as
+its own identity for a human to merge (INV-02), never fuzzy-matched.
+
+Known limitations: the GEDLIST `c` (christened) and `b` (buried) sigils are
+unread; CEM plot coordinates are not emitted and the multi-header cemetery
+compilation is refused at detection as `conflicting-headers`; an EWZ header
+that separates `Year` and `Birth Place` with two or more spaces refuses
+`ewz-columns-unreliable` (fail-closed on a shape absent from the surveyed
+corpus); and the coverage audit's local sniffer has its own CEM signature,
+kept local so the M053 baseline stays comparable. The measured coverage
+picture -- the M053 baseline, what each parser yields, the limitations and
+the deltas still owed from a warm host -- is in `docs/open_tasks.md`
+section 55.
 
 ## Package layout
 

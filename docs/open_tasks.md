@@ -7353,6 +7353,189 @@ Both replay directories are gitignored operator output; the numbers above are
 what a re-run of these commands reproduces (the cache is shared and warm, so
 the replay costs no requests).
 
+## 55. M054 non-Bessarabian person-fact parsers: EWZ, GEDLIST, CEM coverage closeout (M054/S04, 2026-11-19)
+
+Sections 50-52 measured the non-Bessarabian gap for M053 and left every
+non-St. Petersburg category 100% uncovered. M054 landed three parsers for the
+highest-yield, lowest-risk formats -- the EWZ resettlement index (War
+Records), the GEDLIST sigil list (Gedlist Files) and the CEM cemetery listing
+(Cemetery Records) -- on M053's `register_parser` seam. This is the S04
+closeout: what landed, what the audit can now name, the dated M053 baseline
+each delta is measured against, the named limitations, and the one operator
+step still owed. Name-free like every measurement record (INV-05): counts,
+category / format / refusal class names and public document paths only --
+never a person name, row text, export filename or local path.
+
+(Section number: the plan named this closeout section 53 because it was
+written to follow section 52, the M053 closeout. By the time it landed,
+sections 53 and 54 already held two later quick-task records, so it takes the
+next free number rather than renumbering history; README points here.)
+
+### What landed (S01-S03)
+
+Three fail-closed parsers in `odessa_tool/non_bessarabian.py`, registered
+through M053's `register_parser` / `_PARSERS` dispatch, so the extraction
+seam, the crawl, the CLI and every exporter are unchanged:
+
+- **EWZ** (`_parse_ewz_records`, format `EWZ`, refusal
+  `ewz-columns-unreliable`): one record per resettlement-index row -- the
+  verbatim `Surname, Given` name, a day+month+year birth date and birth
+  place, and a `gest. <date> [place]` death read from the remarks cell.
+  Consecutive rows sharing a film+frame number are one household per the
+  source's own arrangement, but the document states no such relationship, so
+  no edge is inferred from it.
+- **GEDLIST** (`_parse_gedlist_records`, format `GEDLIST`, refusal
+  `gedlist-sigils-unreliable`): one record per sigil-delimited row -- `*`
+  date and place for birth, `+` date and place for death, either or both
+  absent (down to a name-only row).
+- **CEM** (`_parse_cem_records`, format `CEM`, refusal
+  `cem-columns-unreliable`): one burial record per cemetery-listing row --
+  the verbatim name, the death/burial date and the cemetery; the plot bands
+  are left unread.
+
+All three emit **subject-relative person facts only** (INV-01): only the
+current subject's own row is projected, and no parent / mother / spouse /
+child field is ever set, so no parent-child or marriage fact -- and hence no
+relationship edge -- can be inferred from these documents. Every emitted
+field carries row-level provenance (`raw_line` plus matched-row evidence). A
+**truncated name is emitted verbatim as its own identity** (INV-02), never
+fuzzy-matched: a conservative duplicate for a human to merge beats a wrong
+merge. Refusals are named, document-deterministic and cacheable -- the
+`_UNCACHEABLE_REFUSALS` set gained nothing -- and the contract is
+all-or-nothing: one unreadable row refuses the whole document instead of
+emitting misaligned people. The M053 detection refusals (`empty-document`,
+`ambiguous-header`, `conflicting-headers`, `missing-roles`) and the `OTHERH` /
+`PROSE` buckets are unchanged.
+
+### What S04 added
+
+`scripts/non_bessarabian_coverage.py` keeps its own local sniffing layer,
+deliberately: adopting the S02 registry wholesale would move the benchmark
+rather than measure it, and the M053 baseline would stop being comparable.
+That layer had no CEM name, so cemetery documents fell through to `OTHERH`
+(or `PROSE`) and the per-format table could never show a Cemetery Records
+delta. S04 adds `FORMAT_CEM` beside `FORMAT_EWZ`, inserts it into
+`FORMAT_ORDER` between `EWZ` and `OTHERH` (the table's row order stays a
+deterministic contract), mirrors the production signature locally -- two or
+more distinct cemetery/plot tokens in the columnar header plus a name label
+-- and treats CEM as a columnar format in `_header_index` and
+`document_row_count`. `document_refusal` is untouched: CEM, like EWZ /
+GEDLIST / `OTHERH`, reports `None` there.
+
+The per-format table now names **EWZ, GEDLIST and CEM**. The per-document
+DEBUG health line (`format=<FMT> rows=<n> cache=... parser_version=...
+refusal=<reason>`, URL and counts only, no names) and the named refusal
+vocabulary from S01/S02/S03 are unchanged. No new runtime observability was
+added.
+
+`tests/test_non_bessarabian_coverage.py` gains a "Format sniffing" section
+that pins the three branches against the committed fixtures
+(`tests/test_non_bessarabian_ewz.py`, `tests/test_non_bessarabian_gedlist.py`,
+`tests/test_non_bessarabian_cem.py`): detection for each format, row counts
+6 / 6 / 7, CEM's slot in `FORMAT_ORDER`, and the branch boundaries
+(name-label, single-token, empty text). The EWZ and GEDLIST sniffer branches
+had no direct test before.
+
+### The baseline each delta is measured against (M053 planning census)
+
+Copied from section 52's reviewed-corpus table, which copies section 50's
+2026-11-13 planning measurement. **Not re-measured**: the corpus is absent
+from this worktree (see the next subsection).
+
+| category | records | covered | uncovered |
+| --- | --- | --- | --- |
+| St. Petersburg Archives | 323 | 34 | 289 |
+| War Records | 139 | 0 | 139 |
+| Gedlist Files | 26 | 0 | 26 |
+| Ship and Immigration Records | 26 | 0 | 26 |
+| other non-Bessarabian categories | 37 | 0 | 37 |
+| **total** | **551** | **34** | **517** |
+
+The Cemetery Records, Census Lists and Family Histories categories sit in
+that arithmetic residual row (37 records), so the record count the CEM parser
+can reach is small. Section 7's per-category search table measured 7 hits /
+5 documents for each of those three categories on the planning crawl, which
+is the same shape: low volume, and therefore a correspondingly small CEM
+delta -- the value there is per-document depth, not coverage percentage. No
+per-format baseline is copied here: the per-format table prints on every run
+and the M054 deltas are the before/after comparison to make, not a constant
+to freeze.
+
+### The deltas are owed, not measured here
+
+The War Records / Gedlist Files / Cemetery Records covered-uncovered deltas
+against the baseline above are **owed operator measurements**. This worktree
+holds no review export, no documents store and no warm response cache (only
+synthetic kinship artifacts), so the command prints
+`review export not found; no corpus, nothing measured` and exits 0. No
+coverage number in this section was measured here, and none was invented:
+every figure above is the M053 planning census with its provenance stated.
+
+**Owed operator step** -- from a checkout that holds the export and its warm
+cache:
+
+```bash
+python3 scripts/non_bessarabian_coverage.py --json > odessa_results/nb_coverage.json
+python3 scripts/non_bessarabian_coverage.py --compare odessa_results/nb_coverage.json
+```
+
+The first saves a `--json` baseline (untracked operator state -- never add it
+to git); the second prints the report plus the per-category delta against
+that baseline. Add a dated line here with the War Records / Gedlist Files /
+Cemetery Records delta. If a covered count is *lower* than the M053 baseline,
+that is a regression to revert and record, not a constant to re-copy.
+
+### Named limitations
+
+- **GEDLIST `c` / `b` sigils are unread.** `c` (christened) and `b` (buried)
+  are outside the survey's recoverable set for that parser; the parser emits
+  birth/death facts only, and a row carrying those sigils keeps them as
+  verbatim name text rather than segmenting them.
+- **CEM plot coordinates are not emitted.** Section / Lot / Row are plot
+  bands, not person facts: they have no `ParsedRecord` field and survive only
+  inside `raw_line` evidence.
+- **The multi-cemetery compilation does not parse.** The real compilation
+  `cemeteries/sodak/link/bonhomsd.txt` (10 headers) refuses
+  `conflicting-headers` at detection -- sections that share geometry but not
+  semantics are declined rather than guessed -- so only single-header CEM
+  listings ever reach the parser.
+- **An EWZ header separating `Year` and `Birth Place` with 2+ spaces
+  refuses** `ewz-columns-unreliable`: the bare `Year` header token snaps to
+  the gutter on the wrong side of the year value. The surveyed corpus writes
+  the single-space `Year Birth Place` token, so this is fail-closed behaviour
+  on a shape not present in that corpus -- a large unexplained War Records
+  gap in the owed measurement above should trigger a real-header review
+  rather than a parser change.
+- **A CEM header whose death band is literally `Death Place`** matches the
+  death-*date* label regex first and would read a place string as a date
+  (recorded by S03 as a real-corpus follow-up; not a shape observed in the
+  surveyed fixture).
+- **The audit's local sniffer gates columnar detection on
+  `registers.is_columnar_register`**, whose keyword list is register-flavoured
+  (`Film`/`Frame`/`Year`/`Reg`/`Pge`/`Page`/`Remarks`/`Born`/`Birth`/`Death`).
+  A cemetery header carrying none of those keywords would audit as `PROSE`
+  even though the production registry would name it CEM. This is a
+  local-sniffer artifact, not production behaviour; the committed fixtures
+  and the real CEM listings carry such a keyword.
+
+### Closeout verification (this worktree, 2026-11-19)
+
+| check | command | result |
+| --- | --- | --- |
+| whole offline suite | `python3 -m pytest -q` | 2963 passed, 8 skipped, 1 xfailed (83 s) |
+| coverage audit battery | `python3 -m pytest tests/test_non_bessarabian_coverage.py -q` | 42 passed |
+| EWZ / GEDLIST / CEM / registry batteries | `python3 -m pytest tests/test_non_bessarabian_ewz.py tests/test_non_bessarabian_gedlist.py tests/test_non_bessarabian_cem.py tests/test_non_bessarabian_format_registry.py -q` | 147 passed |
+| invariants / INV-05 guards | `python3 -m pytest tests/test_invariants.py -q` | 18 passed, 1 skipped (the watchlist-driven scan test; this worktree carries no operator watchlist) |
+| command on this worktree | `python3 scripts/non_bessarabian_coverage.py` | exit 0 with the one-line absent-corpus message (no table, no fabricated number) |
+| INV-05 tree scan | `python3 scripts/scan_personal_data.py --tree` | exits 0 with the loud "watchlist not found" skip -- the expected state on a fresh clone / worktree; the committed fixture-shape audit in `tests/test_invariants.py` is green |
+
+**Boundary.** The review export, documents store, response cache and a saved
+`--json` baseline are untracked operator state: never add them to git, never
+copy record text or person names here, and never fill these tables from a
+partial sample. The committed proof surfaces are the three parser test
+files, `tests/test_non_bessarabian_coverage.py`,
+`tests/test_non_bessarabian_format_registry.py`, and the command itself.
+
 ## 63. BUG TICKET — M057 closed while two row-context contamination shapes it should see were measurable: a bare child-list row's birth fact fused onto a spouse identity, and person surnames harvested from page neighbours (2026-11-19)
 
 Ticket recorded from an operator analysis of the current Musterberg export
