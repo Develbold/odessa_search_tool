@@ -16,23 +16,24 @@ Definitions (fixed, so two runs on one corpus print identical numbers):
   first category in sorted order).
 * **Attributable pair** -- a ``(person, document)`` pair whose document has a
   parsed record naming that person in any name cell the record states (the
-  row's own person, a stated spouse/relative, a stated child), compared
-  through the production identity function, so the subject-relative
-  projection would emit at least one person fact **or one review candidate**
-  for them (INV-01: only the subject's own statement emits).  The name cells
-  are the grouping filter, never the decision: ``project_parsed_document``
-  still decides, so a couple format whose record names both partners (Sterbhagen)
-  attributes the partner the parser filed second, exactly as the projection
-  does.
+  row's own person, a stated spouse/relative, a stated child, a stated father
+  or mother), compared through the production identity function, so the
+  subject-relative projection would emit at least one person fact **or one
+  review candidate** for them (INV-01: only the subject's own statement
+  emits).  The name cells are the grouping filter, never the decision:
+  ``project_parsed_document`` still decides, so a couple format whose record
+  names both partners (Sterbhagen) attributes the partner the parser filed second,
+  and a parent-child row (``OTHERH``/glueckbm) attributes the father and the
+  mother as well as the child, exactly as the projection does.
 * **Facts** -- the person facts the production projection emits for those
   pairs.  The census calls ``project_parsed_document``, the same function the
   crawl's seam uses, so it cannot drift from the parser.
 * **Candidates** -- the review-gate candidates the same projection emits.  A
-  candidates-only format (``SPOUSE`` M055/S02, ``Sterbhagen`` M055/S03) emits no
-  facts by design: its rows are relationship statements awaiting review, so
-  its yield is counted here and never folded into the fact totals.
-  ``candidate_pairs`` counts the distinct ``(person, document)`` pairs that
-  produced at least one candidate.
+  candidates-only format (``SPOUSE`` M055/S02, ``Sterbhagen`` M055/S03, ``OTHERH``
+  M055/S04) emits no facts by design: its rows are relationship statements
+  awaiting review, so its yield is counted here and never folded into the
+  fact totals.  ``candidate_pairs`` counts the distinct ``(person, document)``
+  pairs that produced at least one candidate.
 * **Blood subset** -- strict blood relatives from the sibling kinship CSV,
   with the coverage audit's definition (non-empty ``degree``,
   ``kinship_type != self``).  Facts and candidates are split separately.
@@ -189,6 +190,7 @@ def build_census(
         _split_full_name,
         parse_document,
         project_parsed_document,
+        record_name_cells,
         registered_formats,
     )
     from odessa_tool.review_harness import load_review_export
@@ -252,11 +254,14 @@ def build_census(
 
         groups: dict[str, list] = defaultdict(list)
         for record in parsed.records:
-            # Every name the record states, so a symmetric couple row (Sterbhagen)
-            # or a row whose partner cell names the person is eligible for
-            # grouping.  The projection still decides whether anything is
-            # emitted -- this is only the linearity filter (INV-01).
-            for raw in dict.fromkeys((record.name, record.spouse, record.child)):
+            # Every name the record states (``record_name_cells``: the row's
+            # own person, a stated spouse/relative, child, father or mother,
+            # plus the glueckbm child's implied surname), so a symmetric
+            # couple row (Sterbhagen) and a parent-child row whose parent cells name
+            # the person (the glueckbm index) are both eligible for grouping.
+            # The projection still decides whether anything is emitted -- this
+            # is only the linearity filter (INV-01).
+            for raw in record_name_cells(record):
                 if not raw:
                     continue
                 given, surname = _split_full_name(raw)

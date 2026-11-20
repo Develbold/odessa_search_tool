@@ -8250,3 +8250,192 @@ python3 scripts/non_bessarabian_yield_census.py --json \
   row.** The block structure is documented in the parser's own section
   comment and in the test module; the survey doc is a historical measurement
   and was not rewritten.
+
+## 67. M055/S04 OTHERH glueckbm parent-child and couple index: candidates behind the review gate, and the published document's real yield measured (2026-11-20)
+
+`stpete/gluc/link/glueckbm.txt` is the single richest unparsed document in
+the survey (section 55: 21,062 rows, 18,025 naming a father, a mother and
+their child). This is the S04 record: the layout parser (T01), the format
+gate and candidate projection (T02), the census change the measurement
+needed, and the measured yield -- with the corpus-level census row left owed
+for the reason section 65's SPOUSE row was owed.
+
+Name-free like every measurement record (INV-05): format names, refusal
+codes, category names, counts and the public document path only -- never a
+person name, row text, export filename or local path.
+
+### What the parser reads (T01)
+
+`odessa_tool/non_bessarabian.py::_parse_glueckbm_records` reads the six-band
+fixed-width table (`FATHER (GROOM) / MOTHER (BRIDE) / CHILD (MARRIAGE) /
+DATE / PLACE / SOURCE`) through the same hybrid splitter EWZ/CEM/SPOUSE use.
+The row states its own kind: a **birth row** carries the child and both
+parents, a **marriage row** carries the groom and bride and the document's
+literal `--- marriage ---` sentinel in the child band. Records keep the
+zero-based data-row index and the verbatim line; the parser is registered as
+`OTHERH` by a role-word signature (father + mother + child), which is why
+`PARSER_VERSION` moved 2 -> 3 in T01 (documents cached as `missing-roles`
+must be re-sniffed). Refusals are named, document-deterministic and
+cacheable: `otherh-layout-unreadable`, `glueckbm-columns-unreliable`,
+`glueckbm-sections-unreliable`.
+
+### The gate, and how a parent-child candidate is anchored (T02)
+
+`_project_records` now dispatches `DocumentFormat.OTHERH` to
+`_project_glueckbm_candidates` and returns **before any fact type is
+imported**: a glueckbm document yields zero person facts, zero parent-child
+facts, zero marriages and zero edges. Every stated pair becomes a
+`CandidateFact`:
+
+- **`kind="parent-child"`, anchored on the parent.** `subject_name` is the
+  parent cell, `role` is that cell's own label (`father` / `mother`), and
+  `relative_name` is the child. Anchoring on the parent is what keeps the
+  direction explicit (a child-anchored candidate could only say
+  `role="child"` twice and lose which parent a claim is about) and what keeps
+  one stated edge to one stable id: a row read for the child and the same row
+  read for the parent rebuild identical content, so D201 collapses the two
+  viewpoints to one claim (pinned by
+  `test_one_stated_edge_keeps_one_identity_across_viewpoints`). The row's
+  DATE/PLACE are the *child's* birth, so they land in
+  `relative_birth_year`/`relative_birth_place`.
+- **`kind="marriage"`, direction-free.** Exactly as for Sterbhagen: endpoints
+  sorted, `role="spouse"`, the stated marriage year/place from the row.
+
+INV-01 is exact: the row must name the crawl subject, and only the pair that
+includes the subject is emitted -- a father's read of a row yields his
+father-child claim, not the mother's. A pair whose two endpoints resolve to
+one identity (a child cell repeating the father's name) is skipped rather
+than queued as a claim that could only be rejected.
+
+### The child's implied surname
+
+The index prints the child's **given name only** -- measured on the published
+document: 17,945 of 17,947 child cells carry no comma (15,584 one token,
+2,301 two, 60 three, 2 four) while both parent cells always state
+`surname, given`. The surname is implied by the row and it is the father's
+stated surname, so `_glueckbm_child_name` resolves it (`father_surname,
+child`) before the child becomes an endpoint. This is a row convention read
+from the same line, not a similarity guess: INV-02's ban is on fuzzy
+identity, and no name is compared or repaired. The two cells that state their
+own surname are used verbatim.
+
+A cell whose first token is not capitalised names nobody: the real file's 550
+remaining cells are stillbirth descriptors (`stillborn son`, `not given`,
+`(infant death, daughte...`), a crossed-out `+ <name>` or a date. Those rows
+emit **no** parent-child candidate -- an endpoint that cannot become a node is
+not a reviewable claim -- which costs 3.1 % of the birth rows (and the 72
+distinct parents that appear only in such rows get no claim at all).
+
+### The census change the measurement needed
+
+`scripts/non_bessarabian_yield_census.py` grouped a document's records by its
+own name cells; its grouping now uses the new
+`non_bessarabian.record_name_cells(record)` helper, which returns every
+identity-usable cell a record states (name, spouse, child, father, mother)
+with the glueckbm child's implied surname resolved. Two effects:
+parent-child rows now attribute the father and the mother as well as the
+child (without it the format would look child-less to the census), and every
+format whose records state full names is unchanged (pinned by the existing
+SPOUSE/Sterbhagen census tests). The helper is the one home for the rule so the
+census filter and the projection cannot drift.
+
+### Measured yield on the published document, 2026-11-20
+
+Read-only, one public fetch, parsed and projected with the production code,
+counts logged only. 2,507,975 bytes / 21,097 lines.
+
+| measure | count |
+| --- | --- |
+| data rows / records / skipped rows | 21,062 / 21,061 / 1 |
+| birth records / marriage records | 17,947 / 3,114 |
+| birth rows with a resolvable child / child cell names nobody | 17,397 / 550 |
+| stated claims (parent-child / marriage / total) | 34,794 / 3,114 / 37,908 |
+| distinct person identities the document can attribute | 12,418 |
+| attributable pairs (identity -> >=1 candidate) | 12,346 |
+| candidates summed per person (parent-child / marriage / total) | 65,990 / 6,148 / 72,138 |
+| facts (person / parent-child / marriage) | 0 / 0 / 0 |
+| parse + 12.4k per-identity projections | 4.3 s |
+
+Readings:
+
+- **The index parses and projects end to end.** One skipped row of 21,062
+  (the row grammar's own counted defect), zero refusals, and 12,346 of the
+  document's 12,418 identities get at least one candidate. The 72 that get
+  none are exactly the parents whose only rows are stillbirth-descriptor rows
+  (see above), so nothing is silently dropped.
+- **`candidates` is summed per person, not a count of distinct claims** --
+  the census's own convention (Sterbhagen: 806 candidates over 642 pairs). One
+  birth row states two claims but is counted for the father, the mother and
+  the child, so the summed 72,138 is the reviewer's *queue* if every person
+  in the document were a graph person; the distinct claims are the 37,908 in
+  the row above.
+- **The reviewer load per person is ~5.8 summed candidate emissions**
+  (72,138 / 12,346). That is not 5.8 claims: one birth row states two
+  claims and is counted once for the father, once for the mother and once
+  for the child, so the distinct claims are 2 per resolvable birth row plus
+  1 per marriage row -- the 37,908 in the table. A parent-child index is
+  inherently denser than a couple list, which is why it is the strictest
+  review-gate format of the three.
+- **The corpus-level census row is owed, not measured here.** This checkout
+  carries no review export and no warm response cache, so
+  `python3 scripts/non_bessarabian_yield_census.py` prints its documented
+  `no corpus, nothing measured` line and exits 0. The table above is
+  document-level; the (person, document) pairs against the real graph and the
+  strict-blood slice need the operator corpus -- the same shape section 65's
+  SPOUSE row was owed in and section 66 closed.
+
+Reproduce the document-level measurement (public, read-only) by fetching the
+one public document and running the production path -- `parse_document`,
+then `record_name_cells` + `_split_full_name`/`_identity` to group it by
+identity, then `project_parsed_document` per identity -- logging counts only.
+The corpus-level row, from a checkout holding the export and its warm cache:
+
+```bash
+python3 scripts/non_bessarabian_yield_census.py            # text table
+python3 scripts/non_bessarabian_yield_census.py --json \
+    > odessa_results/nb_yield.json                          # untracked record
+```
+
+### Load at glueckbm scale
+
+The parser and the projection are linear and cheap: the whole published
+document (21,061 records) plus 12.4k per-identity projections took 4.3 s,
+with the projection loop itself 0.77 s. The resource that saturates first is
+the **candidate store's write path**, not the parser: `record_candidate`
+re-reads the whole JSONL file once per append to carry a prior status
+forward, which the S01 docstring already documents as quadratic. Measured on
+synthetic candidates (no personal data): 500 -> 1.1 s, 1,000 -> 3.8 s,
+2,000 -> 13.6 s, 4,000 -> 37.9 s. A single glueckbm document's 37,908
+distinct claims is ~19x the 2,000-candidate point, i.e. roughly an hour and a
+half of appends if S05 persists them one by one -- so persisting this format
+needs the batch-write (or stat-validated parse cache) escalation the store's
+own docstring names, before any per-format auto-enable decision.
+
+### Follow-ups this slice deliberately leaves open
+
+- **Registering `OTHERH` changes every other bucket document's refusal code.**
+  The `OTHERH` bucket holds ~25 one-off layouts; they now refuse as the named,
+  cacheable `otherh-layout-unreadable` instead of `no-parser-registered`
+  (which was uncacheable). That is the intended fail-closed shape, but it is
+  a visible change to the per-document log line for those documents.
+- **The 72,138 summed candidates are not persisted.** Nothing supplies a
+  gitignored `CandidateStore` path yet; S05's review explorer owns that
+  wiring. Until then the yield is visible in logs, in the census and in this
+  record.
+- **Persisting this format needs a store write-path change, not just a path.**
+  The S01 store appends one line per `record_candidate` and re-reads the file
+  each time (measured above: 2,000 candidates 13.6 s, 4,000 37.9 s). 37,908
+  distinct claims from one document is an order of magnitude past that, so
+  S05 must add a batch write or the stat-validated parse cache before
+  recording a glueckbm review queue -- and the same holds for the Sterbhagen/SPOUSE
+  loads once they are persisted.
+- **A descriptor row is a silent skip.** 550 birth rows state a child that
+  names nobody; the row is still in the source (and in the parsed records),
+  but no candidate carries it. If a reviewer ever needs "the index records a
+  stillbirth for this couple", that is a new candidate kind, not a parser
+  change.
+- **The implied child surname is a convention, not a certainty.** A child of
+  an unmarried couple could carry the mother's surname in the source; the
+  index gives no cell that says so, and the two comma-bearing child cells are
+  too few to calibrate against. If the review sample shows systematic
+  mismatches on children, the rule to revisit is here, not in the parser.

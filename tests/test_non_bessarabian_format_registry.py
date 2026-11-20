@@ -189,9 +189,10 @@ ALL_RECOGNISED_FIXTURES = [
 #: this set when its parser was registered (M054/S01), GEDLIST when its own
 #: was registered (M054/S02), CEM when the cemetery listing's parser was
 #: registered (M054/S03), SPOUSE when its candidate-only parser was registered
-#: (M055/S02) and Sterbhagen when its couple-row parser was registered (M055/S03):
-#: all five parse now, so the detection fixtures still cover them while the
-#: no-parser tests cannot.
+#: (M055/S02), Sterbhagen when its couple-row parser was registered (M055/S03) and
+#: OTHERH when the glueckbm parent-and-couple parser was registered
+#: (M055/S04): all six parse now, so the detection fixtures still cover them
+#: while the no-parser tests cannot.
 UNPARSED_FIXTURES = [
     (fmt, text)
     for fmt, text in ALL_RECOGNISED_FIXTURES
@@ -202,6 +203,7 @@ UNPARSED_FIXTURES = [
         DocumentFormat.CEM,
         DocumentFormat.SPOUSE,
         DocumentFormat.Sterbhagen,
+        DocumentFormat.OTHERH,
     )
 ]
 
@@ -463,7 +465,7 @@ def test_registered_parser_is_dispatched(monkeypatch):
     assert parsed.format is DocumentFormat.REG_FM
     assert parsed.records == records
     assert parsed.refusal_reason is None
-    # EWZ, GEDLIST, CEM, SPOUSE and Sterbhagen are registered at import; the
+    # EWZ, GEDLIST, CEM, SPOUSE, Sterbhagen and OTHERH are registered at import; the
     # monkeypatched REG_FM parser joins them.
     assert nb.registered_formats() == (
         DocumentFormat.REG_FM,
@@ -472,6 +474,7 @@ def test_registered_parser_is_dispatched(monkeypatch):
         DocumentFormat.CEM,
         DocumentFormat.SPOUSE,
         DocumentFormat.Sterbhagen,
+        DocumentFormat.OTHERH,
     )
 
 
@@ -480,14 +483,15 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
     nb.register_parser(DocumentFormat.REG_FM, lambda text: ())
     assert DocumentFormat.REG_FM in nb.registered_formats()
     nb.unregister_parser(DocumentFormat.REG_FM)
-    # EWZ's, GEDLIST's, CEM's, SPOUSE's and Sterbhagen's import-time registrations
-    # are the only ones left.
+    # EWZ's, GEDLIST's, CEM's, SPOUSE's, Sterbhagen's and OTHERH's import-time
+    # registrations are the only ones left.
     assert nb.registered_formats() == (
         DocumentFormat.EWZ,
         DocumentFormat.GEDLIST,
         DocumentFormat.CEM,
         DocumentFormat.SPOUSE,
         DocumentFormat.Sterbhagen,
+        DocumentFormat.OTHERH,
     )
 
 

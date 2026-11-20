@@ -35,12 +35,12 @@ committed pool (``scripts/scan_personal_data.py``) and every place is one of
 the invented places the suite already uses.  The column widths mirror the
 published document's header; no real family row is copied.
 
-T01 deliberately does **not** register the parser.  A glueckbm record states
-parent and couple relationships, and the generic projection would turn the
-parent cells into ``ParentChildFact`` edges -- pre-review graph state.  The
-format gate, the candidate projection and the registration are T02's work,
-which is why the last section pins that the production registry still has no
-OTHERH entry.
+T02 registers the parser and puts it behind the review gate: a glueckbm
+record is projected into ``CandidateFact`` rows (``parent-child`` for each
+stated parent pair, ``marriage`` for a couple row) and never into a
+``ParentChildFact``, a ``MarriageFact`` or a person fact.  The tests below
+pin the parser, the gate, the per-kind candidate counts and the store
+round-trip.
 """
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ import logging
 import pytest
 
 from odessa_tool import non_bessarabian as nb
+from odessa_tool.candidate_facts import candidate_stable_id
 from odessa_tool.non_bessarabian import (
     DocumentFormat,
     ParsedRecord,
@@ -280,9 +281,9 @@ GENERIC_OTHERH_TEXT = "\n".join(
 def glueckbm_parser(monkeypatch):
     """Pin the parser under test explicitly.
 
-    T01 leaves OTHERH unregistered so no pre-review edge can be derived from
-    the production dispatch table; the parse-level tests that need dispatch
-    (the cache, the seam's log line) name the parser here instead.
+    OTHERH is registered in production from T02 on; naming the parser here
+    keeps the parse-level tests independent of the dispatch table's shape (a
+    later registry change cannot silently make them exercise another parser).
     """
     monkeypatch.setitem(nb._PARSERS, DocumentFormat.OTHERH, nb._parse_glueckbm_records)
     return nb._parse_glueckbm_records
@@ -704,17 +705,366 @@ def test_the_seam_logs_format_rows_and_the_named_refusal(glueckbm_parser, caplog
 
 
 # ---------------------------------------------------------------------------
-# T01 leaves the parser unregistered: the review gate is T02's work
+# T02: registration, the review gate, and parent-child / marriage candidates
 # ---------------------------------------------------------------------------
 
 
-def test_the_parser_is_deliberately_unregistered_in_this_task():
-    """A glueckbm record states parent and couple relationships; registering
-    it before the format gate exists would let the generic projection create
-    pre-review edges.  T02 adds the gate, the candidates and the entry."""
-    assert DocumentFormat.OTHERH not in nb.registered_formats()
+def test_the_parser_is_registered_in_the_production_registry():
+    """T02's dispatch-table entry: no in-test monkeypatch is needed any more.
+
+    Registration alone cannot create an edge -- the projection gates on the
+    format before any fact type is imported (see the gate tests below) -- so
+    the entry is safe to ship.
+    """
+    assert DocumentFormat.OTHERH in nb.registered_formats()
 
     parsed = nb.parse_document(GLUECKBM_TEXT, GLUECKBM_URL)
     assert parsed.format is DocumentFormat.OTHERH
-    assert parsed.records == ()
-    assert parsed.refusal_reason == nb.REFUSAL_NO_PARSER
+    assert parsed.refusal_reason is None
+    assert len(parsed.records) == 6
+
+
+def test_a_child_subject_yields_one_candidate_per_stated_parent():
+    """A birth row states two parent-child relationships.  Read for the
+    child -- which is how a crawl climbing upward meets this index -- it
+    yields two candidates: the father's claim and the mother's, each anchored
+    on the parent with its own column label, and each naming the child with
+    the surname the row implies (the child band prints the given name only)."""
+    result = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL
+    )
+
+    assert result.format is DocumentFormat.OTHERH
+    assert result.refusal_reason is None
+    assert len(result.candidates) == 2
+    father, mother = result.candidates
+    assert (father.format, father.kind, father.role) == (
+        "OTHERH",
+        "parent-child",
+        "father",
+    )
+    assert (father.subject_name, father.relative_name) == (
+        "Mustermann, Johann",
+        "Mustermann, Christina",
+    )
+    assert (mother.kind, mother.role) == ("parent-child", "mother")
+    assert (mother.subject_name, mother.relative_name) == (
+        "Mueller, Anna",
+        "Mustermann, Christina",
+    )
+    for candidate in (father, mother):
+        # The row's DATE/PLACE are the *child's* birth, so they belong to the
+        # relative (the child), never to the parent.
+        assert (candidate.relative_birth_year, candidate.relative_birth_place) == (
+            1880,
+            "Testdorf",
+        )
+        assert candidate.subject_birth_year is None
+        assert candidate.subject_birth_place is None
+        assert candidate.marriage_year is None
+        assert candidate.marriage_place is None
+        assert candidate.document_url == GLUECKBM_URL
+        assert candidate.row_index == 0
+        assert candidate.evidence_snippet == GLUECKBM_ROWS[0]
+
+
+def test_a_parent_subject_yields_only_the_pair_that_names_them():
+    """INV-01: the row must name the crawl subject, and only the pair that
+    includes the subject is emitted -- a father's read of the row is his
+    father-child claim, not the mother's."""
+    father = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Johann", "Mustermann", GLUECKBM_URL
+    )
+    mother = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Anna", "Mueller", GLUECKBM_URL
+    )
+
+    assert [candidate.role for candidate in father.candidates] == ["father"]
+    assert [candidate.role for candidate in mother.candidates] == ["mother"]
+    assert father.candidates[0].subject_name == "Mustermann, Johann"
+    assert mother.candidates[0].subject_name == "Mueller, Anna"
+
+
+def test_one_stated_edge_keeps_one_identity_across_viewpoints():
+    """D201: the candidate is anchored on the parent, so the child's read of
+    a row and the parent's read rebuild the identical content and therefore
+    the identical stable id -- one claim for a reviewer to decide once."""
+    child_view = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL
+    ).candidates
+    father_view = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Johann", "Mustermann", GLUECKBM_URL
+    ).candidates
+
+    ids = {candidate_stable_id(candidate) for candidate in child_view}
+    assert {candidate_stable_id(candidate) for candidate in father_view} <= ids
+    assert len(ids) == 2
+
+
+def test_the_candidate_stable_id_survives_a_row_renumber():
+    """Provenance is not identity (D201)."""
+    from dataclasses import replace
+
+    first = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL
+    ).candidates[0]
+    rebuilt = replace(first, row_index=99, evidence_snippet="a re-read row")
+    assert candidate_stable_id(rebuilt) == candidate_stable_id(first)
+
+
+def test_a_repeated_row_collapses_to_one_candidate():
+    """The same claim stated twice on one page is one thing to review."""
+    text = GLUECKBM_TEXT.replace(
+        GLUECKBM_ROWS[1], GLUECKBM_ROWS[1] + "\n" + GLUECKBM_ROWS[1]
+    )
+    result = nb.non_bessarabian_candidates(
+        text, "Sterbweiderich", "Weber", GLUECKBM_URL
+    )
+    assert len(result.candidates) == 2  # father + mother, once each
+    assert [candidate.role for candidate in result.candidates] == [
+        "father",
+        "mother",
+    ]
+
+
+def test_a_marriage_row_yields_one_couple_candidate_from_either_side():
+    """The two cells are the groom and the bride with no privileged side, so
+    the endpoints are sorted and the role is direction-free -- either
+    endpoint's read produces the same candidate and the same id."""
+    groom = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Johann", "Brenner", GLUECKBM_URL
+    )
+    bride = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Anna", "Ahlberg", GLUECKBM_URL
+    )
+
+    assert len(groom.candidates) == len(bride.candidates) == 1
+    candidate = groom.candidates[0]
+    assert (candidate.kind, candidate.role) == ("marriage", "spouse")
+    assert (candidate.marriage_year, candidate.marriage_place) == (
+        1884,
+        "Testdorf",
+    )
+    # A marriage row states no child and no birth, so nothing is fabricated.
+    assert candidate.relative_birth_year is None
+    assert candidate.relative_birth_place is None
+    assert candidate.row_index == 4
+    assert candidate.evidence_snippet == GLUECKBM_ROWS[4]
+    assert candidate_stable_id(candidate) == candidate_stable_id(
+        bride.candidates[0]
+    )
+
+
+def test_a_stranger_is_never_attributed_a_claim():
+    """INV-01: a person the document never names gets nothing, and neither
+    does a same-surname person no cell names."""
+    assert nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Georg", "Ehrenhold", GLUECKBM_URL
+    ).candidates == []
+    assert nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Anna", "Mustermann", GLUECKBM_URL
+    ).candidates == []
+
+
+def test_a_child_descriptor_states_no_reviewable_parent_child_pair():
+    """The published index's child band carries stillbirth descriptors (551 of
+    its cells).  A descriptor names nobody, so a parent's read of that row
+    emits no parent-child candidate: an endpoint that cannot become a node is
+    not a reviewable claim -- and no surname is invented for it."""
+    result = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Gustav", "Adler", GLUECKBM_URL
+    )
+    assert result.candidates == []
+
+
+def test_a_self_pair_is_never_queued():
+    """A row whose child cell resolves to the father's own identity states no
+    father-child relationship a reviewer could accept, so that pair is skipped
+    instead of being queued as a claim that could only be rejected.  (The
+    mother-child pair of the same row is a real claim and is emitted -- the
+    child endpoint is the subject.)"""
+    text = "\n".join(
+        [
+            "Testdorf Glueckstal Births and Marriages, 1833-1900",
+            "",
+            GLUECKBM_HEADER,
+            "",
+            *GLUECKBM_ROWS[:5],
+            _glueckbm_row(
+                "Mustermann, Johann", "Mueller, Anna", "Johann",
+                "6 Jun 1885", "Neu Arcis", "1234567-1-001-008",
+            ),
+            "",
+        ]
+    ) + "\n"
+    result = nb.non_bessarabian_candidates(
+        text, "Johann", "Mustermann", GLUECKBM_URL
+    )
+    assert all(
+        candidate.subject_name != candidate.relative_name
+        for candidate in result.candidates
+    )
+    # Row 5's father-child pair is the skipped self pair; its mother-child
+    # pair survives because the child is the crawl subject.
+    assert [
+        (candidate.row_index, candidate.role)
+        for candidate in result.candidates
+    ] == [(0, "father"), (5, "mother")]
+
+
+def test_the_seam_emits_no_person_fact_no_parent_child_fact_and_no_marriage():
+    """The load-bearing gate: a glueckbm document is candidates-only.  Every
+    fact list the crawl folds stays empty for every kind of subject."""
+    for given, surname in (
+        ("Christina", "Mustermann"),
+        ("Johann", "Mustermann"),
+        ("Anna", "Ahlberg"),
+        ("Georg", "Ehrenhold"),
+    ):
+        result = nb.non_bessarabian_candidates(
+            GLUECKBM_TEXT, given, surname, GLUECKBM_URL
+        )
+        assert result.person_facts == []
+        assert result.parent_child_facts == []
+        assert result.marriages == []
+
+
+def test_the_extraction_seam_adds_no_fact_for_a_glueckbm_document():
+    """The caller's own level: ``extract_relatives`` folds the three fact
+    lists, so registering OTHERH must leave them all empty."""
+    from odessa_tool.extraction import extract_relatives
+
+    result = extract_relatives(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL
+    )
+
+    assert result.person_facts == []
+    assert result.parent_child_facts == []
+    assert result.marriages == []
+    assert result.relatives == []
+    assert result.sibling_facts == []
+
+
+def test_the_engine_creates_no_edge_from_a_glueckbm_document():
+    """End to end through ``crawl.process_search_hit``: the subject is the
+    only node and no relationship is recorded -- a glueckbm parent-child pair
+    or couple is a review candidate, never a pre-review edge."""
+    from odessa_tool import crawl
+    from odessa_tool.graph import PersonGraph
+    from odessa_tool.normalization import load_variant_table
+
+    logger = logging.getLogger("test_non_bessarabian_glueckbm")
+    logger.addHandler(logging.NullHandler())
+    table = load_variant_table()
+
+    graph = PersonGraph()
+    person = graph.get_or_create_person("Christina", "Mustermann", table, 0)
+    crawl.process_search_hit(
+        graph,
+        person,
+        "Christina",
+        "Mustermann",
+        GLUECKBM_TEXT,
+        GLUECKBM_URL,
+        0,
+        None,
+        table,
+        logger,
+        queue=None,
+        visited_identities=None,
+    )
+
+    assert len(list(graph.people())) == 1
+    assert list(graph.relationships()) == []
+
+
+def test_candidates_round_trip_through_the_candidate_store(tmp_path):
+    """The S01 store contract: two pending parent-child candidates for the
+    child's read, the same ids on a re-read, and a reviewer's decision
+    carried forward rather than reset."""
+    from odessa_tool.candidate_facts import CandidateStore
+
+    store = CandidateStore(tmp_path / "candidates.jsonl")
+
+    nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL,
+        candidate_store=store,
+    )
+    rows = store.projection()
+    assert len(rows) == 2
+    assert {row["kind"] for row in rows} == {"parent-child"}
+    assert {row["role"] for row in rows} == {"father", "mother"}
+    assert {row["format"] for row in rows} == {"OTHERH"}
+    assert {row["status"] for row in rows} == {"pending"}
+
+    father_id = next(row["candidate_id"] for row in rows if row["role"] == "father")
+    store.set_status(father_id, "accepted")
+
+    nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL,
+        candidate_store=store,
+    )
+    assert store.status_of(father_id) == "accepted"
+    assert len(store.projection()) == 2
+
+
+def test_no_store_means_no_write(tmp_path):
+    """The default seam call is read-only: with no store configured only the
+    parsed-document cache it was explicitly given may appear."""
+    url = GLUECKBM_URL + "/no-store"
+    nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", url, cache_dir=tmp_path
+    )
+    created = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert created, "the parsed-document cache should have written its entry"
+    assert all(nb.PARSED_CACHE_DIRNAME in path.parts for path in created), created
+    assert not any(path.suffix == ".jsonl" for path in created)
+
+
+def test_the_seam_logs_the_candidate_counts_per_kind(glueckbm_parser, caplog):
+    """The slice's verification line: format, rows, and candidate counts as
+    numbers -- total and per kind -- with no name in the log."""
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL
+        )
+    text = caplog.text
+    assert "format=OTHERH" in text
+    assert "rows=6" in text
+    assert "candidates=2" in text
+    assert "candidate_kinds=parent-child=2" in text
+    assert "Mustermann" not in text
+    assert "Christina" not in text
+
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            GLUECKBM_TEXT, "Anna", "Ahlberg", GLUECKBM_URL
+        )
+    assert "candidates=1" in caplog.text
+    assert "candidate_kinds=marriage=1" in caplog.text
+
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            GLUECKBM_TEXT, "Georg", "Ehrenhold", GLUECKBM_URL
+        )
+    assert "candidates=0" in caplog.text
+    assert "candidate_kinds=none" in caplog.text
+
+
+def test_the_cached_path_reports_the_same_candidates(tmp_path):
+    """A warm parsed-document cache replays records, not candidates: the
+    projection re-derives them, so a cache hit cannot change the review
+    queue."""
+    first = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL,
+        cache_dir=tmp_path,
+    )
+    second = nb.non_bessarabian_candidates(
+        GLUECKBM_TEXT, "Christina", "Mustermann", GLUECKBM_URL,
+        cache_dir=tmp_path,
+    )
+    assert second.cache_hit is True
+    assert second.candidates == first.candidates
+    assert [candidate_stable_id(c) for c in second.candidates] == [
+        candidate_stable_id(c) for c in first.candidates
+    ]

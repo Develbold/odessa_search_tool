@@ -291,6 +291,61 @@ def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path
         assert token not in text
 
 
+def test_a_parent_child_format_attributes_both_parents_and_the_child(tmp_path):
+    """The glueckbm index is the first format whose rows state a parent-child
+    relationship, and its rows name three people (father, mother, child).  The
+    census must group a record under *every* name cell it states, or the yield
+    would miss the parents the projection does attribute (M055/S04).
+
+    The projection still decides: the child's read yields two parent-child
+    candidates, each parent's read yields its own pair, the marriage row
+    yields one couple candidate for either endpoint, and the fact totals stay
+    zero -- the review-gate contract."""
+    from tests.test_non_bessarabian_glueckbm import GLUECKBM_TEXT
+
+    url = "https://example.invalid/stpete/gluc/link/glueckbm.txt"
+    people = [
+        _person("P1", "Christina", "Mustermann"),   # the child of row 0
+        _person("P2", "Johann", "Mustermann"),      # its father
+        _person("P3", "Anna", "Mueller"),           # its mother
+        _person("P4", "Anna", "Ahlberg"),           # marriage row's bride
+        _person("P5", "Georg", "Ehrenhold"),        # named nowhere
+    ]
+    index_path = _write_export(tmp_path, people, {url: {"text": GLUECKBM_TEXT}})
+    _write_kinship(index_path, [
+        ("P1", "Christina", "Mustermann", "1", "blood"),
+        ("P2", "Johann", "Mustermann", "2", "blood"),
+        ("P3", "Anna", "Mueller", "3", "blood"),
+        ("P4", "Anna", "Ahlberg", "4", "blood"),
+        ("P5", "Georg", "Ehrenhold", "", "self"),
+    ])
+    cache_dir = tmp_path / ".odessa_cache"
+    _write_cache(cache_dir, [("St Petersburg Births", [url])])
+
+    report = _CENSUS.build_census(index_path, cache_dir=cache_dir)
+
+    otherh = report["per_format"]["OTHERH"]
+    assert otherh["documents"] == 1
+    assert otherh["parsed_documents"] == 1
+    assert otherh["rows"] == 6
+    # Four attributable persons: child, father, mother, bride.  The stranger
+    # gets nothing -- grouping is a filter, the projection decides.
+    assert otherh["attributable_pairs"] == 4
+    assert otherh["candidate_pairs"] == 4
+    assert otherh["candidates"] == 5  # child 2 + father 1 + mother 1 + bride 1
+    assert otherh["facts"] == 0
+    assert otherh["blood_candidate_pairs"] == 4
+    assert otherh["blood_candidates"] == 5
+    assert otherh["blood_facts"] == 0
+    assert otherh["export_pairs"] == 0
+
+    text = _CENSUS.render_text(report)
+    assert "OTHERH: documents=1" in text
+    assert "candidates=5" in text
+    for token in _NAME_TOKENS:
+        assert token not in text
+
+
 # ---------------------------------------------------------------------------
 # Scope
 # ---------------------------------------------------------------------------
@@ -315,6 +370,7 @@ def test_formats_without_a_parser_are_reported_separately(tmp_path):
         "CEM",
         "EWZ",
         "GEDLIST",
+        "OTHERH",
         "Sterbhagen",
         "SPOUSE",
     ]

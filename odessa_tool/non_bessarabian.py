@@ -19,29 +19,33 @@ output:
 * :func:`parse_document` dispatches through :data:`_PARSERS`.  The EWZ
   resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
   the families that yield subject-relative birth/death (and burial) person
-  facts; the SPOUSE household index and the Sterbhagen village family list are
-  registered too but are **candidates-only** (see below); every other
-  recognised format refuses with a named code and emits nothing.  The one
-  ``OTHERH`` layout with a grammar is the glueckbm parent-and-couple index
+  facts; the SPOUSE household index, the Sterbhagen village family list and the
+  glueckbm parent-and-couple index are registered too but are
+  **candidates-only** (see below); every other recognised format refuses with
+  a named code and emits nothing.  The one ``OTHERH`` layout with a grammar
+  is the glueckbm parent-and-couple index
   (:func:`_parse_glueckbm_records`): its rows state either a child with two
   parents or a couple flagged by a literal ``--- marriage ---`` sentinel in
   the child band, so the parser reads two role vocabularies from one header
   without inferring which row is which.
-* Neither relationship family ever becomes a graph fact.  Their parsers'
-  records carry a ``spouse`` cell, which the generic projection would
-  otherwise turn into a ``MarriageFact`` -- a relationship edge taken before
-  any human reviewed it.  :func:`_project_records` therefore gates on the
-  format and projects
-  :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead: one per
-  SPOUSE row that names the crawl subject (role label, both endpoint names,
-  the stated birth data), one per Sterbhagen couple that names the subject on
-  either side (both names sorted, the stated marriage year/place), plus the
-  document URL, the row index and the verbatim evidence.  Candidates are
-  persisted only when the caller hands the seam a
+* No relationship family ever becomes a graph fact.  Their parsers' records
+  carry a ``spouse`` cell and (glueckbm) father/mother cells, which the
+  generic projection would otherwise turn into ``MarriageFact`` /
+  ``ParentChildFact`` rows -- relationship edges taken before any human
+  reviewed them.  :func:`_project_records` therefore gates on the format and
+  projects :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead:
+  one per SPOUSE row that names the crawl subject (role label, both endpoint
+  names, the stated birth data), one per Sterbhagen couple that names the subject
+  on either side (both names sorted, the stated marriage year/place), and one
+  per stated glueckbm pair -- ``kind="parent-child"`` parent-anchored with
+  the father/mother label and the child's stated birth data
+  (``kind="marriage"`` for a couple row) -- plus the document URL, the row
+  index and the verbatim evidence.  Candidates are persisted only when the
+  caller hands the seam a
   :class:`~odessa_tool.candidate_facts.CandidateStore`; with no store (the
   production crawl in this slice) they are computed, counted in the
-  per-document DEBUG line and dropped.  Nothing reaches the graph until the
-  review gate accepts a candidate (M055/S05).
+  per-document DEBUG line -- total and per kind -- and dropped.  Nothing
+  reaches the graph until the review gate accepts a candidate (M055/S05).
 * :func:`non_bessarabian_candidates` is the one call ``extract_relatives``
   makes.  A format without a registered parser returns an empty
   :class:`NonBessarabianResult`, which is what keeps a default crawl
@@ -2458,6 +2462,212 @@ def _project_Sterbhagen_candidates(
         result.candidates.append(candidate)
 
 
+def _glueckbm_child_name(child: str, father: str) -> str | None:
+    """The child cell as an identity-usable name, or ``None`` if it names
+    nobody.
+
+    The index prints the child's **given name(s) only** -- measured on the
+    published document: 17,945 of 17,947 birth rows state no surname in the
+    child band (15,584 one token, 2,301 two, 60 three, 2 four), while both
+    parent cells always state ``surname, given``.  The surname is therefore
+    implied by the row, exactly as a Bessarabian register's father cell
+    implies it (``registers.py``), and it is the father's stated surname: a
+    child of the couple takes the father's name.  This is a *document-stated*
+    row convention read from the same line, not a similarity/matching guess --
+    INV-02's ban is on fuzzy identity, and no name is compared or repaired
+    here.
+
+    A child cell that carries a comma states its own surname (the published
+    document has two such cells) and is used verbatim.  A cell whose first
+    token is not capitalised names nobody -- measured on the published file,
+    550 cells are descriptors (``stillborn son``, ``not given``, ``(infant
+    death, daughter``), a crossed-out ``+ <name>`` or a digit-leading date
+    (one further lower-case cell carries a comma and is read verbatim) -- so
+    it yields ``None`` and the row emits no parent-child candidate: an
+    endpoint that cannot become a node is not a reviewable claim.
+    """
+    tokens = child.split()
+    if not tokens:
+        return None
+    if "," in child:
+        return child
+    if not tokens[0][:1].isupper():
+        return None
+    _father_given, father_surname = _split_full_name(father)
+    if not father_surname:
+        return None
+    return f"{father_surname}, {child}"
+
+
+def record_name_cells(record: ParsedRecord) -> tuple[str, ...]:
+    """Every name cell of *record* that can identify a person.
+
+    The one home for "which names does this row state", used by the yield
+    census's linearity filter (it groups a document's records under each
+    person they name); the candidate projection applies the same resolution
+    through :func:`_glueckbm_child_name`.  Cells are returned verbatim, with
+    one resolution applied:
+
+    a glueckbm birth row prints the child's given name only, with the surname
+    implied by the row's father cell, so the *resolved* name replaces the raw
+    cell -- that is the spelling a graph person can match, and the raw
+    given-name-only cell names nobody on its own.  A cell that resolves to
+    nobody (a stillbirth descriptor, a crossed-out name) is dropped.  The
+    rule fires only on the shape that needs it -- a ``birth`` record whose
+    name cell carries no comma and whose father cell carries a surname -- so
+    every format whose records state full ``surname, given`` names is
+    unaffected.
+    """
+    cells = [record.spouse, record.child, record.father, record.mother]
+    name = record.name
+    if name and record.kind == "birth" and record.father:
+        name = _glueckbm_child_name(name, record.father)
+    if name:
+        cells.insert(0, name)
+    return tuple(cell for cell in dict.fromkeys(cells) if cell)
+
+
+def _project_glueckbm_candidates(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project glueckbm rows into review-gate parent-child and marriage
+    candidates.
+
+    A birth row states a child, a father and a mother, so it carries **two**
+    parent-child claims; a marriage row states a couple, so it carries one
+    marriage claim.  This is the one non-Bessarabian format whose rows state a
+    parent-child relationship at all, and neither claim may become a graph
+    edge before a human reviews it -- the same gate SPOUSE and Sterbhagen sit
+    behind.
+
+    Parent-child candidates are anchored on the **parent**, never on the
+    child: ``subject_name`` is the parent cell verbatim, ``role`` is that
+    cell's own label (``"father"`` / ``"mother"``) and ``relative_name`` is
+    the child.  Two reasons:
+
+    * direction is then explicit.  ``CandidateFact`` stores one role for the
+      candidate's subject, so anchoring on the child could only say
+      ``role="child"`` twice and lose which of the two parents a claim is
+      about -- the father/mother column labels are the document's own
+      statement and must survive into the review queue;
+    * one stated edge gets one identity.  Whichever endpoint the crawl was
+      reading the document for -- the child climbing upward or the parent
+      sweeping down -- the projection rebuilds the identical
+      :class:`CandidateFact`, so D201's content-derived id collapses the two
+      viewpoints to one claim a reviewer decides once.  (Had the candidate
+      been anchored on the crawl subject instead, the same edge would have
+      minted one id per viewpoint.)
+
+    INV-01 is still exact: the row must name the crawl subject, and only the
+    pair that *includes* the subject is emitted -- a row read for a father
+    yields his father-child claim, not the mother's.  A row naming somebody
+    else entirely emits nothing.
+
+    The row's DATE/PLACE are the *child's* birth, so they are stored in
+    ``relative_birth_year``/``relative_birth_place`` (the relative is the
+    child), never as the parent's.  The child cell states a given name only,
+    so its surname is resolved from the father cell by
+    :func:`_glueckbm_child_name` before it becomes an endpoint; a cell that
+    names nobody (a stillbirth descriptor, a crossed-out name, a date) emits
+    no candidate, and a pair whose two endpoints resolve to one identity
+    states no relationship (a person is not their own parent) and is skipped
+    rather than queued for a review that could only reject it.
+
+    A marriage row's two cells are the groom and the bride with no
+    privileged side, so -- exactly as for Sterbhagen -- the endpoints are stored
+    sorted and ``role`` is the direction-free ``"spouse"``, and the stated
+    marriage year/place come from the row's DATE/PLACE.  The parser reads
+    both cells into ``name``/``spouse``; this projection reads both sides for
+    the subject check and never re-derives the row's kind.
+
+    No person fact, no ``ParentChildFact`` and no ``MarriageFact`` is built
+    here.  The gate in :func:`_project_records` returns before any fact type
+    is imported, so a glueckbm document cannot reach the graph from the
+    parser path.
+    """
+    want = _identity(subject_given, subject_surname)
+    seen: set[str] = set()
+
+    def keep(candidate: CandidateFact) -> None:
+        """Append *candidate* unless this document already stated it."""
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen:
+            return
+        seen.add(candidate_id)
+        result.candidates.append(candidate)
+
+    for record in parsed.records:
+        if record.kind == "marriage":
+            if not record.name or not record.spouse:
+                continue
+            groom_given, groom_surname = _split_full_name(record.name)
+            bride_given, bride_surname = _split_full_name(record.spouse)
+            if want not in (
+                _identity(groom_given, groom_surname),
+                _identity(bride_given, bride_surname),
+            ):
+                continue
+            subject_name, relative_name = sorted(
+                (record.name, record.spouse),
+                key=lambda name: (name.casefold(), name),
+            )
+            keep(
+                CandidateFact(
+                    format=DocumentFormat.OTHERH.value,
+                    kind="marriage",
+                    role="spouse",
+                    subject_name=subject_name,
+                    relative_name=relative_name,
+                    document_url=parsed.document_url,
+                    row_index=record.row_index,
+                    evidence_snippet=record.raw_line,
+                    marriage_year=_candidate_year(record.event_date),
+                    marriage_place=record.event_place,
+                )
+            )
+            continue
+
+        child = record.name
+        if not child:
+            continue
+        child_name = _glueckbm_child_name(child, record.father or "")
+        if child_name is None:
+            continue
+        child_given, child_surname = _split_full_name(child_name)
+        child_identity = _identity(child_given, child_surname)
+        for parent_name, role in (
+            (record.father, "father"),
+            (record.mother, "mother"),
+        ):
+            if not parent_name:
+                continue
+            parent_given, parent_surname = _split_full_name(parent_name)
+            parent_identity = _identity(parent_given, parent_surname)
+            if want not in (child_identity, parent_identity):
+                continue
+            if parent_identity == child_identity:
+                # The two cells name one identity, so the row states no
+                # parent-child relationship a reviewer could accept.
+                continue
+            keep(
+                CandidateFact(
+                    format=DocumentFormat.OTHERH.value,
+                    kind="parent-child",
+                    role=role,
+                    subject_name=parent_name,
+                    relative_name=child_name,
+                    document_url=parsed.document_url,
+                    row_index=record.row_index,
+                    evidence_snippet=record.raw_line,
+                    relative_birth_year=_candidate_year(record.birth_date),
+                    relative_birth_place=record.birth_place,
+                )
+            )
+
+
 def _project_records(
     parsed: ParsedDocument,
     subject_given: str,
@@ -2472,19 +2682,23 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
-    SPOUSE and Sterbhagen are gated out before any fact is built.  Their records
-    carry a ``spouse`` cell, so the generic marriage branch below would emit a
-    ``MarriageFact`` -- a relationship edge the crawl would store before any
-    human reviewed it.  A SPOUSE or Sterbhagen document is therefore projected into
-    review candidates only (see :func:`_project_spouse_candidates` and
-    :func:`_project_Sterbhagen_candidates`); the format's contract is that nothing
-    reaches the graph until S05 applies an accepted decision.  Every other
-    format falls through to the fact projection unchanged.
+    SPOUSE, Sterbhagen and OTHERH/glueckbm are gated out before any fact is built.
+    Their records carry a ``spouse`` cell and (for glueckbm) parent cells, so
+    the generic branches below would emit a ``MarriageFact`` and
+    ``ParentChildFact`` rows -- relationship edges the crawl would store
+    before any human reviewed them.  Those formats are therefore projected
+    into review candidates only (see :func:`_project_spouse_candidates`,
+    :func:`_project_Sterbhagen_candidates` and
+    :func:`_project_glueckbm_candidates`); the format's contract is that
+    nothing reaches the graph until S05 applies an accepted decision.  Every
+    other format falls through to the fact projection unchanged.
 
     Dedup keys are the fact's own natural key, so a parser that repeats a row
-    (or a cache replay) cannot double-emit.  No surname is inferred here: a
-    parent cell is passed through exactly as the parser read it, and a
-    format that needs an implied surname must resolve it in its own parser.
+    (or a cache replay) cannot double-emit.  No surname is inferred on this
+    generic path: a parent cell is passed through exactly as the parser read
+    it, and a format that needs an implied surname resolves it in its own
+    code (the glueckbm child band does, in
+    :func:`_glueckbm_child_name`).
     """
     if parsed.format is DocumentFormat.SPOUSE:
         _project_spouse_candidates(
@@ -2494,6 +2708,12 @@ def _project_records(
 
     if parsed.format is DocumentFormat.Sterbhagen:
         _project_Sterbhagen_candidates(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
+    if parsed.format is DocumentFormat.OTHERH:
+        _project_glueckbm_candidates(
             parsed, subject_given, subject_surname, result
         )
         return
@@ -2646,9 +2866,9 @@ def project_parsed_document(
     equivalent to passing all of them for a subject whose identity those
     records carry.
 
-    A SPOUSE document yields ``result.candidates`` and no fact lists: the
-    format is behind the review gate, and the projection never turns it into
-    an edge.
+    A SPOUSE, Sterbhagen or OTHERH document yields ``result.candidates`` and no
+    fact lists: those formats are behind the review gate, and the projection
+    never turns them into an edge.
     """
     result = NonBessarabianResult(
         format=parsed.format,
@@ -2675,10 +2895,11 @@ def non_bessarabian_candidates(
     """Facts (and review candidates) about the subject from a document.
 
     The EWZ resettlement index, the GEDLIST sigil list, the CEM cemetery
-    listing, the SPOUSE household index and the Sterbhagen village family list are
-    the formats with a registered parser; every other recognised format
-    refuses with ``no-parser-registered`` and contributes nothing.  The first
-    three emit subject-relative person facts; SPOUSE and Sterbhagen emit **review
+    listing, the SPOUSE household index, the Sterbhagen village family list and the
+    glueckbm parent-and-couple index are the formats with a registered
+    parser; every other recognised format refuses with
+    ``no-parser-registered`` and contributes nothing.  EWZ, GEDLIST and CEM
+    emit subject-relative person facts; SPOUSE, Sterbhagen and OTHERH emit **review
     candidates only** -- no person fact and no relationship edge -- so
     registering them changes the parsed-document cache and the per-document
     DEBUG line but not the graph.
@@ -2713,14 +2934,27 @@ def non_bessarabian_candidates(
 
     if parsed.format is not DocumentFormat.UNKNOWN:
         # One line per recognised document: format, row count, candidate
-        # count, cache outcome, parser version and refusal reason.  The URL is
+        # count (total and per kind), cache outcome, parser version and
+        # refusal reason.  The per-kind numbers are what tells a reviewer
+        # whether a relationship format yielded parent-child claims, couple
+        # claims or both without re-reading the document.  The URL is
         # provenance (the survey's rule); names are never logged.
+        kind_counts: dict[str, int] = {}
+        for candidate in result.candidates:
+            kind_counts[candidate.kind] = kind_counts.get(candidate.kind, 0) + 1
+        logged_kinds = (
+            ",".join(
+                f"{kind}={count}" for kind, count in sorted(kind_counts.items())
+            )
+            or "none"
+        )
         logger.debug(
             "non-bessarabian document: format=%s rows=%d candidates=%d "
-            "cache=%s parser_version=%s refusal=%s url=%s",
+            "candidate_kinds=%s cache=%s parser_version=%s refusal=%s url=%s",
             parsed.format.value,
             len(parsed.records),
             len(result.candidates),
+            logged_kinds,
             "hit" if cache_hit else "miss",
             parsed.parser_version,
             parsed.refusal_reason or "none",
@@ -2770,3 +3004,19 @@ register_parser(DocumentFormat.SPOUSE, _parse_spouse_records)
 #: registration alone cannot create a marriage edge.  A Sterbhagen record also
 #: states no parent or child cell, so no parent-child edge is derivable.
 register_parser(DocumentFormat.Sterbhagen, _parse_Sterbhagen_records)
+
+#: OTHERH/glueckbm is the third format behind the review gate (M055/S04): its
+#: rows state parent-child pairs (a child with a father and a mother) and,
+#: where the child band holds the document's own ``--- marriage ---``
+#: sentinel, a couple.  Records are projected into
+#: ``CandidateFact(kind="parent-child")`` rows (parent-anchored, role
+#: ``father``/``mother``, the child and its stated birth data as the relative)
+#: and ``CandidateFact(kind="marriage")`` rows (sorted endpoints, the stated
+#: marriage data), never into a ``ParentChildFact`` or ``MarriageFact``.
+#: ``_project_records`` gates on the format before importing any fact type,
+#: so registration cannot create an edge.  ``OTHERH`` is also the bucket for
+#: every other table whose header no signature claims; those documents refuse
+#: by name (``otherh-layout-unreadable``) inside the parser, so registering it
+#: changes their refusal code from ``no-parser-registered`` to that named,
+#: document-deterministic one and nothing else.
+register_parser(DocumentFormat.OTHERH, _parse_glueckbm_records)
