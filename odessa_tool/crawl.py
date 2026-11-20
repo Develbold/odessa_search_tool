@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from . import presence
 from . import sanity
+from .candidate_facts import CandidateStore
 from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import (
@@ -1822,6 +1823,611 @@ def _fact_source_names_another_person(
             if getattr(fact, name, None)
         ]
     return []
+
+
+# Accepted-candidate application (M055/S05/T02). The non-Bessarabian
+# relationship parsers emit ``CandidateFact`` rows behind the review gate
+# (``candidate_facts.CandidateStore``); a reviewer accepts or rejects one in
+# the review explorer, and this vocabulary names what applying the accepted
+# ones did.  Nothing here is a second attribution path: an accepted row is
+# converted into the same ``RelationCandidate``/``Relationship`` shapes the
+# document path emits, then resolved and checked by the same identity,
+# sanity and structural gates.
+CANDIDATE_APPLY_APPLIED = "applied"
+CANDIDATE_APPLY_ALREADY_APPLIED = "already-applied"
+CANDIDATE_APPLY_WITHHELD = "withheld"
+CANDIDATE_APPLY_SKIPPED = "skipped"
+
+#: Name-free reason codes for the candidate-application ledger.  Gate
+#: reasons themselves may name a person (the review note on the Person
+#: carries that wording), so the log/ledger records only these codes.
+CANDIDATE_WITHHOLD_IDENTITY = "identity"
+CANDIDATE_WITHHOLD_PARTIAL_NAME = "partial-name"
+CANDIDATE_WITHHOLD_SAME_IDENTITY = "same-identity"
+CANDIDATE_WITHHOLD_UNKNOWN_KIND = "unknown-kind"
+CANDIDATE_WITHHOLD_UNKNOWN_ROLE = "unknown-role"
+CANDIDATE_WITHHOLD_SPOUSE_SEX = "spouse-sex"
+CANDIDATE_WITHHOLD_SPOUSE_CONSISTENCY = "spouse-consistency"
+CANDIDATE_WITHHOLD_SANITY = "sanity"
+CANDIDATE_WITHHOLD_STRUCTURAL = "structural"
+
+#: The ``RelationCandidate.role`` vocabulary :func:`build_relationship`
+#: reads direction from.  A parent-child candidate is anchored on the parent
+#: (see ``non_bessarabian._project_glueckbm_candidates``), so its row label
+#: maps to ``subject-is-parent-list``; the row's own father/mother wording is
+#: kept in the withheld note and the candidate's evidence.  Child labels are
+#: accepted too, in case a future parser anchors on the child instead.
+#: Anything unmapped is withheld fail-closed: guessing the direction of a
+#: parent-child claim is exactly the kind of attribution error the review
+#: gate exists to prevent.
+_CANDIDATE_PARENT_CHILD_ROLE_BY_LABEL = {
+    "father": "subject-is-parent-list",
+    "mother": "subject-is-parent-list",
+    "parent": "subject-is-parent-list",
+    "child": "subject-is-child",
+    "son": "subject-is-child",
+    "daughter": "subject-is-child",
+}
+
+#: The confidence an accepted review candidate's edge carries.  It matches
+#: the document path's fixed candidate confidence: the reviewer's accept is
+#: the authority for the claim, not a number the parser invented, and the
+#: value must stay below 1.0 so a reviewed edge is still distinguishable
+#: from a directly stated structured fact.
+_CANDIDATE_RELATIONSHIP_CONFIDENCE = 0.85
+
+
+@dataclass(frozen=True)
+class CandidateApplicationOutcome:
+    """What applying one stored review candidate decided.
+
+    ``candidate_id`` is the S01 content-derived stable id, so the ledger is
+    keyed the same way the store is (D201) and a re-run of the pass produces
+    the identical key for the identical claim.  ``decision`` is one of the
+    ``CANDIDATE_APPLY_*`` values; ``code`` is a name-free reason code safe to
+    log verbatim (INV-05's review discipline) while ``reason`` is the
+    human-readable detail for callers/tests and is never emitted to a log.
+    """
+
+    candidate_id: str
+    kind: str
+    status: str
+    decision: str
+    code: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class CandidateApplicationResult:
+    """The per-candidate ledger of one accepted-candidate application pass.
+
+    One outcome per distinct stable id, in candidate-id order (the same order
+    ``CandidateStore.projection`` serves).  ``applied`` counts the accepted
+    claims that produced (or confirmed) a graph edge this pass; a re-run
+    reports the same claims as ``already_applied`` and changes nothing.
+    """
+
+    outcomes: tuple[CandidateApplicationOutcome, ...] = ()
+
+    def by_decision(self, decision: str) -> tuple[CandidateApplicationOutcome, ...]:
+        """Every outcome whose decision equals *decision*."""
+        return tuple(o for o in self.outcomes if o.decision == decision)
+
+    @property
+    def applied(self) -> tuple[CandidateApplicationOutcome, ...]:
+        return self.by_decision(CANDIDATE_APPLY_APPLIED)
+
+    @property
+    def already_applied(self) -> tuple[CandidateApplicationOutcome, ...]:
+        return self.by_decision(CANDIDATE_APPLY_ALREADY_APPLIED)
+
+    @property
+    def withheld(self) -> tuple[CandidateApplicationOutcome, ...]:
+        return self.by_decision(CANDIDATE_APPLY_WITHHELD)
+
+    @property
+    def skipped(self) -> tuple[CandidateApplicationOutcome, ...]:
+        return self.by_decision(CANDIDATE_APPLY_SKIPPED)
+
+    def counts(self) -> dict[str, int]:
+        """Decision -> count, numbers only (safe to log verbatim)."""
+        return {
+            decision: len(self.by_decision(decision))
+            for decision in (
+                CANDIDATE_APPLY_APPLIED,
+                CANDIDATE_APPLY_ALREADY_APPLIED,
+                CANDIDATE_APPLY_WITHHELD,
+                CANDIDATE_APPLY_SKIPPED,
+            )
+        }
+
+
+def _candidate_year_text(value: object) -> str | None:
+    """A stored integer year as the ``str`` the document path carries.
+
+    ``CandidateFact`` types its event years as ``int | None`` while
+    ``RelationCandidate``/``Person``/``sanity`` all read a year string;
+    ``None`` means "the parser did not read it" and stays ``None`` (never
+    ``"None"``).
+    """
+    return None if value is None else str(value)
+
+
+def _candidate_pattern_name(row: dict) -> str:
+    """The stable ``Evidence.pattern_name`` for one accepted candidate.
+
+    Format and kind together name the parser family the reviewer accepted
+    (``non_bessarabian_spouse_spouse_candidate``,
+    ``non_bessarabian_otherh_parent_child_candidate``).  Deriving it from the
+    stored row rather than the parse run is what makes the edge's evidence
+    tuple identical on a re-run, which is the dedup key ``add_relationship``
+    uses (idempotent by construction, no second bookkeeping store).
+    """
+    format_value = str(row.get("format") or "unknown").strip().lower().replace(" ", "_")
+    kind_value = str(row.get("kind") or "unknown").strip().lower().replace("-", "_")
+    return f"non_bessarabian_{format_value}_{kind_value}_candidate"
+
+
+def _candidate_endpoint_view(
+    row: dict,
+    name_field: str,
+    birth_year_field: str,
+    birth_place_field: str,
+    relation_type: str,
+    role: str,
+    pattern_name: str,
+) -> RelationCandidate:
+    """One endpoint of a stored candidate as a document-path candidate.
+
+    ``_resolve_candidate_endpoint_identity`` reads the birth data ON the
+    ``RelationCandidate`` as the *relative's* own stated data, so each
+    endpoint of a stored ``CandidateFact`` is resolved through its own view
+    carrying that side's data.  Everything else (document, verbatim snippet,
+    relation type, direction role, pattern) is shared by both views, so the
+    endpoint guard sees the claim exactly as the document path would.
+    """
+    birth_year = _candidate_year_text(row.get(birth_year_field))
+    birth_place = row.get(birth_place_field)
+    return RelationCandidate(
+        raw_name=str(row.get(name_field) or ""),
+        relation_type=relation_type,  # type: ignore[arg-type]
+        role=role,
+        confidence=_CANDIDATE_RELATIONSHIP_CONFIDENCE,
+        pattern_name=pattern_name,
+        evidence_snippet=str(row.get("evidence_snippet") or ""),
+        document_url=str(row.get("document_url") or ""),
+        birth_year=birth_year,
+        birth_place=None if birth_place is None else str(birth_place),
+    )
+
+
+@dataclass(frozen=True)
+class _CandidatePlan:
+    """How one accepted candidate maps onto the document path's shapes."""
+
+    relation_type: str
+    role: str
+    pattern_name: str
+    document_url: str
+    marriage_year: str | None = None
+    marriage_place: str | None = None
+    #: True when the candidate row itself states the marriage, so recording
+    #: it is part of applying this decision (a ``kind == "spouse"`` row
+    #: only asserts the union and deliberately carries no marriage data).
+    states_marriage: bool = False
+
+
+def _plan_candidate(row: dict) -> tuple[_CandidatePlan | None, str]:
+    """Map one stored candidate onto a relation type, direction and evidence.
+
+    Returns ``(plan, code)``: a ``None`` plan comes with the name-free code
+    explaining the refusal (unknown kind or unmapped parent-child role), and
+    a plan comes with an empty code.  A parent-child claim whose row label is
+    not a recognised parent/child word is withheld rather than guessed --
+    direction is the one field ``build_relationship`` cannot recover later.
+    """
+    kind = str(row.get("kind") or "")
+    pattern_name = _candidate_pattern_name(row)
+    document_url = str(row.get("document_url") or "")
+    if kind == "spouse":
+        return (
+            _CandidatePlan("spouse", "subject-is-spouse", pattern_name, document_url),
+            "",
+        )
+    if kind == "parent-child":
+        role_label = str(row.get("role") or "").strip().lower()
+        role = _CANDIDATE_PARENT_CHILD_ROLE_BY_LABEL.get(role_label)
+        if role is None:
+            return None, CANDIDATE_WITHHOLD_UNKNOWN_ROLE
+        return _CandidatePlan("parent-child", role, pattern_name, document_url), ""
+    if kind == "marriage":
+        marriage_year = _candidate_year_text(row.get("marriage_year"))
+        marriage_place = row.get("marriage_place")
+        return (
+            _CandidatePlan(
+                "spouse",
+                "subject-is-spouse",
+                pattern_name,
+                document_url,
+                marriage_year=marriage_year,
+                marriage_place=None if marriage_place is None else str(marriage_place),
+                states_marriage=True,
+            ),
+            "",
+        )
+    return None, CANDIDATE_WITHHOLD_UNKNOWN_KIND
+
+
+def _resolve_candidate_endpoint(
+    graph: PersonGraph,
+    given: str,
+    surname: str,
+    variant_table: VariantTable,
+    depth: int,
+    view: RelationCandidate,
+) -> tuple[Person, str | None, str | None]:
+    """Resolve one candidate endpoint through the document path's identity rules.
+
+    Uses the same two steps the crawl's candidate seam uses:
+    ``resolve_identity_suffix`` (with the exact-birth-year variant fallback
+    the marriage loop uses) to pick a distinct same-named identity, then
+    ``_resolve_candidate_endpoint_identity`` to refuse an endpoint whose
+    recorded data contradicts the row (INV-02: no guessing between real
+    people).  Returns ``(person, withhold_code, reason)`` -- the person node
+    always exists (INV-03), and a non-None code means no edge may be built.
+    """
+    identity_suffix = graph.resolve_identity_suffix(
+        given, surname, variant_table, view.birth_year, view.birth_place,
+    ) or graph.resolve_exact_birth_year_variant(
+        given, surname, variant_table, view.birth_year,
+    )
+    person = graph.get_or_create_person(
+        given, surname, variant_table, depth + 1, identity_suffix=identity_suffix,
+    )
+    person, withhold, _ledger_reason, _identity_source = (
+        _resolve_candidate_endpoint_identity(
+            graph, given, surname, variant_table, depth, view, person,
+            # A stored CandidateFact carries no explicit register parent-pair
+            # suffix, so the route is never "by identity" in the document
+            # path's sense -- a suffix resolved from the row's own birth data
+            # is exactly the path the document side also leaves unlabelled.
+            False,
+        )
+    )
+    if withhold is not None:
+        return person, CANDIDATE_WITHHOLD_IDENTITY, withhold
+    return person, None, None
+
+
+def _note_withheld_candidate(
+    graph: PersonGraph,
+    subject: Person,
+    relative: Person,
+    plan: _CandidatePlan,
+    reason: str,
+    *,
+    both_endpoints: bool,
+) -> None:
+    """Attach the reviewable INV-03 note(s) for one withheld edge.
+
+    Same wording as the document path's refusal notes (pattern and source
+    included so a reviewer can adjudicate it); the person nodes are kept, so
+    a failed check rejects the edge, never the person.
+    """
+    relationship_label = "spouse" if plan.relation_type == "spouse" else "parent-child"
+    graph.merge_person_attrs(
+        relative.id,
+        notes=[
+            f"Not linked as {relationship_label} to {subject.display_name()}: {reason} "
+            f"(pattern {plan.pattern_name}, source {plan.document_url})"
+        ],
+    )
+    if both_endpoints:
+        graph.merge_person_attrs(
+            subject.id,
+            notes=[
+                f"Not linked as {relationship_label} to {relative.display_name()}: {reason} "
+                f"(pattern {plan.pattern_name}, source {plan.document_url})"
+            ],
+        )
+
+
+def _apply_one_candidate(
+    graph: PersonGraph,
+    row: dict,
+    variant_table: VariantTable,
+    logger: logging.Logger,
+    depth: int,
+) -> CandidateApplicationOutcome:
+    """Apply one accepted stored candidate; return its ledger outcome.
+
+    The path is the document path's, step for step: resolve both endpoints by
+    name and stated birth data (never by similarity), refuse an endpoint the
+    record contradicts, merge the relative's stated birth data, run the
+    chronological check, run the structural check, then add the edge -- or
+    withhold it with a review note and no edge (INV-03).  A marriage-stating
+    candidate additionally records the marriage, and only after both the
+    union and the marriage year passed the same checks the document path
+    runs.  A candidate that is already reflected in the graph (same stable
+    evidence tuple) reports ``already-applied`` and mutates nothing.
+    """
+    candidate_id = str(row.get("candidate_id") or "")
+    kind = str(row.get("kind") or "")
+    status = str(row.get("status") or "")
+
+    plan, code = _plan_candidate(row)
+    if plan is None:
+        return CandidateApplicationOutcome(
+            candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD, code,
+        )
+
+    subject_given, subject_surname = split_full_name(str(row.get("subject_name") or ""))
+    relative_given, relative_surname = split_full_name(str(row.get("relative_name") or ""))
+    if not (subject_given and subject_surname and relative_given and relative_surname):
+        return CandidateApplicationOutcome(
+            candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+            CANDIDATE_WITHHOLD_PARTIAL_NAME,
+            "a candidate endpoint is not a matchable full name",
+        )
+
+    subject_view = _candidate_endpoint_view(
+        row, "subject_name", "subject_birth_year", "subject_birth_place",
+        plan.relation_type, plan.role, plan.pattern_name,
+    )
+    relative_view = _candidate_endpoint_view(
+        row, "relative_name", "relative_birth_year", "relative_birth_place",
+        plan.relation_type, plan.role, plan.pattern_name,
+    )
+
+    subject, withhold_code, withhold_reason = _resolve_candidate_endpoint(
+        graph, subject_given, subject_surname, variant_table, depth, subject_view,
+    )
+    if withhold_code is not None:
+        _log_candidate_ledger(
+            logger, subject.id, subject.id, relative_view,
+            LEDGER_WITHHOLD, LEDGER_REASON_CONFLICT_UNRESOLVED,
+            "birth-data",
+        )
+        return CandidateApplicationOutcome(
+            candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+            withhold_code, withhold_reason,
+        )
+
+    relative, withhold_code, withhold_reason = _resolve_candidate_endpoint(
+        graph, relative_given, relative_surname, variant_table, depth, relative_view,
+    )
+    if withhold_code is not None:
+        _log_candidate_ledger(
+            logger, subject.id, relative.id, relative_view,
+            LEDGER_WITHHOLD, LEDGER_REASON_CONFLICT_UNRESOLVED,
+            "birth-data",
+        )
+        return CandidateApplicationOutcome(
+            candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+            withhold_code, withhold_reason,
+        )
+    _log_candidate_ledger(
+        logger, subject.id, relative.id, relative_view,
+        LEDGER_ADMIT, LEDGER_REASON_DEFAULT, "birth-data",
+    )
+
+    if subject.id == relative.id:
+        # Both endpoints resolved onto one person: the row states no
+        # relationship at all (a person is not their own parent or spouse),
+        # and a self-edge would corrupt every downstream structural family.
+        return CandidateApplicationOutcome(
+            candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+            CANDIDATE_WITHHOLD_SAME_IDENTITY,
+            "both candidate endpoints resolve to one recorded identity",
+        )
+
+    # Same merge the document path performs for an admitted relative
+    # candidate: the row's own stated birth data becomes a cited fact on the
+    # relative.  It runs before the chronological checks exactly as it does
+    # there -- an unreadable/conflicting value never overwrites the winner.
+    if relative_view.birth_year or relative_view.birth_place:
+        graph.merge_person_attrs(
+            relative.id,
+            birth_year=relative_view.birth_year,
+            birth_place=relative_view.birth_place,
+            fact_sources={
+                field_name: FactSource(relative_view.document_url, relative_view.evidence_snippet)
+                for field_name, value in (
+                    ("birth_year", relative_view.birth_year),
+                    ("birth_place", relative_view.birth_place),
+                )
+                if value
+            } or None,
+        )
+
+    if plan.relation_type == "spouse":
+        # The document path's soft spouse guards, in its order.  A split is
+        # deliberately NOT performed here: splitting an identity is identity
+        # surgery the crawl's own spouse loop owns, and a post-crawl review
+        # application withholds the union for a human instead (INV-03, and the
+        # review gate exists precisely to keep such a decision human).
+        sex_violation = sanity.check_spouse_sex(subject, relative)
+        if sex_violation is not None:
+            _note_withheld_candidate(
+                graph, subject, relative, plan, sex_violation.reason,
+                both_endpoints=False,
+            )
+            return CandidateApplicationOutcome(
+                candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+                CANDIDATE_WITHHOLD_SPOUSE_SEX, sex_violation.reason,
+            )
+        conflict = (
+            graph.concurrent_spouse_conflict(subject.id, relative.id)
+            or graph.concurrent_spouse_conflict(relative.id, subject.id)
+        )
+        if conflict is not None:
+            reason = (
+                "an already recorded spouse has a childbearing window that "
+                "overlaps this proposed union"
+            )
+            _note_withheld_candidate(
+                graph, subject, relative, plan, reason, both_endpoints=True,
+            )
+            return CandidateApplicationOutcome(
+                candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+                CANDIDATE_WITHHOLD_SPOUSE_CONSISTENCY, reason,
+            )
+        if _third_spouse_cap_applies(graph, subject, relative):
+            reason = (
+                f"already linked to {MAX_DISTINCT_SPOUSES} distinct spouses and no "
+                "childbearing overlap or birth-year conflict justifies a split -- a "
+                "further spouse is very likely another same-named person fused into this one"
+            )
+            _note_withheld_candidate(
+                graph, subject, relative, plan, reason, both_endpoints=True,
+            )
+            return CandidateApplicationOutcome(
+                candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+                CANDIDATE_WITHHOLD_SPOUSE_CONSISTENCY, reason,
+            )
+
+    rel = build_relationship(subject, relative, relative_view)
+
+    violation: sanity.SanityViolation | None = None
+    gate_code = CANDIDATE_WITHHOLD_SANITY
+    if plan.relation_type == "parent-child":
+        violation = sanity.check_parent_child(
+            graph.get_person(rel.person_a), graph.get_person(rel.person_b),
+        )
+    else:
+        # A spouse candidate's union is checked against the marriage the graph
+        # already records for the pair; a marriage-stating candidate checks
+        # against its own stated year.  Either way the same check the document
+        # path runs guards the edge before it is added.
+        marriage_year = plan.marriage_year
+        if marriage_year is None:
+            recorded = graph.recorded_marriage(subject.id, relative.id)
+            marriage_year = recorded[0] if recorded is not None else None
+        if marriage_year is not None:
+            violation = sanity.check_marriage(subject, relative, marriage_year)
+
+    if violation is None:
+        structural_reason = graph.check_structural_integrity(
+            rel.person_a, rel.person_b, rel.type,
+        )
+        if structural_reason:
+            violation = sanity.SanityViolation(structural_reason)
+            gate_code = CANDIDATE_WITHHOLD_STRUCTURAL
+
+    if violation is not None:
+        _note_withheld_candidate(
+            graph, subject, relative, plan, violation.reason,
+            both_endpoints=plan.relation_type == "spouse",
+        )
+        return CandidateApplicationOutcome(
+            candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+            gate_code, violation.reason,
+        )
+
+    existing = graph.relationship_from_evidence(
+        rel.person_a, rel.person_b, rel.type,
+        rel.evidence.document_url, rel.evidence.pattern_name,
+    )
+    if existing is not None:
+        decision = CANDIDATE_APPLY_ALREADY_APPLIED
+    else:
+        graph.add_relationship(rel)
+        decision = CANDIDATE_APPLY_APPLIED
+
+    if plan.states_marriage and (plan.marriage_year or plan.marriage_place):
+        graph.record_marriage(
+            subject.id, relative.id, plan.marriage_year, plan.marriage_place,
+            fact_sources={
+                field_name: FactSource(relative_view.document_url, relative_view.evidence_snippet)
+                for field_name, value in (
+                    ("marriage_year", plan.marriage_year),
+                    ("marriage_place", plan.marriage_place),
+                )
+                if value
+            } or None,
+        )
+
+    return CandidateApplicationOutcome(
+        candidate_id, kind, status, decision, "ok",
+    )
+
+
+def apply_accepted_candidates(
+    graph: PersonGraph,
+    store: CandidateStore,
+    variant_table: VariantTable,
+    logger: logging.Logger,
+    *,
+    depth: int = 0,
+) -> CandidateApplicationResult:
+    """Fold a review store's ACCEPTED candidates into *graph* through the gates.
+
+    ``store`` is a ``candidate_facts.CandidateStore`` (anything exposing the
+    same ``projection()`` also works).  Only rows whose status is ``accepted``
+    are applied; ``pending`` and ``rejected`` rows are counted and skipped
+    without touching the graph at all -- no node, no edge, no GEDCOM record
+    (the milestone's rejected-candidate guarantee).
+
+    Each accepted row becomes a ``RelationCandidate`` of the same relation
+    type and direction the document path emits, and then goes through the
+    same identity resolution, chronological sanity check and structural check
+    before ``add_relationship`` is called.  A gate refusal keeps both Person
+    nodes and adds the reviewable INV-03 note, never the edge.  A marriage
+    row additionally records the marriage, and only after the union and its
+    stated year passed those checks.
+
+    Idempotent by construction: the candidate id is content-derived and
+    stable across re-crawls (D201), and the edge's evidence tuple is derived
+    from that same row, so ``add_relationship``'s dedup returns without
+    mutating on a second pass.  A re-run therefore reports
+    ``already-applied`` and leaves the graph byte-identical; no separate
+    "applied" bookkeeping store is needed.
+
+    Adds nodes and edges only: the pass never enqueues a search and never
+    touches the request budget or the cache, so folding a reviewed decision
+    into a crawl costs no requests (INV-04's budget is untouched).
+
+    Logging is counts and machine codes only -- candidate ids, formats, kinds
+    and decision codes, never a name and never a snippet (INV-05's review
+    discipline).  The per-person notes the gates leave on the graph carry the
+    human wording, as they do on the document path.
+    """
+    outcomes: list[CandidateApplicationOutcome] = []
+    seen: set[str] = set()
+    rows = sorted(store.projection(), key=lambda row: str(row.get("candidate_id") or ""))
+    for row in rows:
+        candidate_id = str(row.get("candidate_id") or "")
+        if not candidate_id or candidate_id in seen:
+            # The projection is one row per id; the guard makes the pass
+            # robust to a looser store and keeps the ledger one-line-per-claim.
+            continue
+        seen.add(candidate_id)
+        status = str(row.get("status") or "")
+        kind = str(row.get("kind") or "")
+        if status != "accepted":
+            outcome = CandidateApplicationOutcome(
+                candidate_id, kind, status, CANDIDATE_APPLY_SKIPPED,
+                f"status-{status or 'unknown'}",
+            )
+        else:
+            outcome = _apply_one_candidate(graph, row, variant_table, logger, depth)
+        logger.debug(
+            "[candidate-apply] candidate=%s kind=%s status=%s decision=%s code=%s",
+            outcome.candidate_id, outcome.kind, outcome.status,
+            outcome.decision, outcome.code,
+        )
+        outcomes.append(outcome)
+
+    result = CandidateApplicationResult(tuple(outcomes))
+    counts = result.counts()
+    logger.info(
+        "Accepted-candidate application: candidates=%d applied=%d already=%d "
+        "withheld=%d skipped=%d",
+        len(outcomes), counts[CANDIDATE_APPLY_APPLIED],
+        counts[CANDIDATE_APPLY_ALREADY_APPLIED], counts[CANDIDATE_APPLY_WITHHELD],
+        counts[CANDIDATE_APPLY_SKIPPED],
+    )
+    return result
 
 
 def process_search_hit(
@@ -4083,6 +4689,7 @@ def run_crawl(
     document_texts: dict[str, str] | None = None,
     snippet_texts: dict[str, str] | None = None,
     inherited_document_urls: set[str] | None = None,
+    candidate_store: CandidateStore | None = None,
 ) -> PersonGraph:
     """Search the starting person, follow their relatives, and return the
     graph. ``state``, when given, is populated with live references to
@@ -4115,6 +4722,15 @@ def run_crawl(
     ``replayed_not_fetched``.  Same populate-set pattern as the dicts:
     None allocates a fresh set (zero change for existing callers);
     otherwise the caller's set is populated for the run's duration.
+
+    ``candidate_store`` (M055/S05/T02) is an optional
+    ``candidate_facts.CandidateStore``.  None -- every caller today -- is a
+    byte-identical crawl.  When given, its ACCEPTED relationship candidates
+    are folded into the graph after the crawl loop and before the post-crawl
+    passes (see :func:`apply_accepted_candidates`); pending and rejected
+    rows add nothing, and every accepted row passes the same identity,
+    sanity and structural gates the document path uses.  The pass is
+    read-only on the store and idempotent on a re-run.
 
     D076/D090: before any request is spent, the run reads the review-verdicts
     sidecar that belongs to its own export base
@@ -4431,6 +5047,28 @@ def run_crawl(
         session.request_count,
         session.cache_hit_count,
     )
+
+    # M055/S05/T02: fold the review gate's ACCEPTED candidates into the graph
+    # before the post-crawl passes run, so a reviewed relationship is
+    # reconciled, split and exported exactly like one the document path
+    # emitted.  ``candidate_store`` is None for every caller that has not
+    # wired a store (no store means byte-identical behaviour); when given,
+    # only accepted rows are applied and each still passes the same identity,
+    # sanity and structural gates.  A crawl re-run re-records the same stable
+    # candidate ids, so the pass reports ``already-applied`` and adds nothing.
+    if candidate_store is not None:
+        application = apply_accepted_candidates(
+            graph, candidate_store, variant_table, logger,
+        )
+        counts = application.counts()
+        logger.info(
+            "Review candidates applied: %d applied, %d already recorded, "
+            "%d withheld by a gate, %d skipped (not accepted).",
+            counts[CANDIDATE_APPLY_APPLIED],
+            counts[CANDIDATE_APPLY_ALREADY_APPLIED],
+            counts[CANDIDATE_APPLY_WITHHELD],
+            counts[CANDIDATE_APPLY_SKIPPED],
+        )
 
     # M035/S02: post-crawl fused-spouse pass. Run only after the crawl
     # is complete so the split sees every spouse edge and can never

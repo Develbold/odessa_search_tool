@@ -5,7 +5,9 @@ for the non-Bessarabian relationship formats (``SPOUSE``, ``Sterbhagen``,
 ``OTHERH``) emit a :class:`CandidateFact` for every relationship the source
 text states, and a human later accepts or rejects it in the review explorer.
 Nothing here is applied to the graph -- the module is annotation-only and
-never mutates a ``PersonGraph`` or any other artefact.
+never mutates a ``PersonGraph`` or any other artefact.  Application is a
+separate, gate-reusing pass over an accepted decision:
+``crawl.apply_accepted_candidates`` (M055/S05/T02).
 
 Stdlib-only by design (D200): this module imports no ``odessa_tool`` module,
 so the S02-S04 parsers can ``from .candidate_facts import CandidateFact``

@@ -2473,15 +2473,61 @@ class PersonGraph:
                 )
         return None
 
-    def add_relationship(self, rel: Relationship) -> None:
-        for _, data in self.g.get_edge_data(rel.person_a, rel.person_b, default={}).items():
+    def relationship_from_evidence(
+        self,
+        person_a_id: str,
+        person_b_id: str,
+        rel_type: RelationType,
+        document_url: str,
+        pattern_name: str,
+    ) -> Relationship | None:
+        """The edge this exact evidence already produced, or None.
+
+        :meth:`add_relationship` treats a re-emitted claim as the same edge
+        when the endpoints, type, document and pattern all match, so a
+        re-crawl (or a re-applied review decision) never duplicates one
+        source claim.  This is that dedup predicate, exposed so a caller can
+        tell "would add a new edge" from "already recorded" *before*
+        mutating the graph (M055/S05/T02: the accepted-candidate pass is
+        idempotent by construction, and reports which case it hit).  Like
+        ``add_relationship``, the lookup is direction-sensitive for
+        parent-child edges and endpoint-order-sensitive for the symmetric
+        kinds -- callers pass the pair exactly as :func:`build_relationship`
+        canonicalized it.
+        """
+        for _, data in self.g.get_edge_data(person_a_id, person_b_id, default={}).items():
             existing: Relationship = data["rel"]
             if (
-                existing.type == rel.type
-                and existing.evidence.document_url == rel.evidence.document_url
-                and existing.evidence.pattern_name == rel.evidence.pattern_name
+                existing.type == rel_type
+                and existing.evidence.document_url == document_url
+                and existing.evidence.pattern_name == pattern_name
             ):
-                return  # already recorded from this exact evidence
+                return existing
+        return None
+
+    def recorded_marriage(
+        self, person_a_id: str, person_b_id: str
+    ) -> tuple[str | None, str | None] | None:
+        """The ``(year, place)`` recorded for this pair, or None.
+
+        Reads the same pair-keyed store :meth:`record_marriage` writes.  A
+        review candidate applied after the crawl can therefore run
+        ``sanity.check_marriage`` against a marriage an earlier document
+        already established -- exactly what the crawl's own spouse loop
+        does through its ``marriage_by_pair`` index (M055/S05/T02).
+
+        Pair order is irrelevant (the key is a frozenset); an unrecorded
+        pair returns None rather than an empty tuple, so "no marriage"
+        never looks like "a marriage with no data".
+        """
+        return self._marriages.get(frozenset({person_a_id, person_b_id}))
+
+    def add_relationship(self, rel: Relationship) -> None:
+        if self.relationship_from_evidence(
+            rel.person_a, rel.person_b, rel.type,
+            rel.evidence.document_url, rel.evidence.pattern_name,
+        ) is not None:
+            return  # already recorded from this exact evidence
         undirected = rel.type in ("spouse", "sibling")
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
