@@ -21,7 +21,12 @@ output:
   the families that yield subject-relative birth/death (and burial) person
   facts; the SPOUSE household index and the Sterbhagen village family list are
   registered too but are **candidates-only** (see below); every other
-  recognised format refuses with a named code and emits nothing.
+  recognised format refuses with a named code and emits nothing.  The one
+  ``OTHERH`` layout with a grammar is the glueckbm parent-and-couple index
+  (:func:`_parse_glueckbm_records`): its rows state either a child with two
+  parents or a couple flagged by a literal ``--- marriage ---`` sentinel in
+  the child band, so the parser reads two role vocabularies from one header
+  without inferring which row is which.
 * Neither relationship family ever becomes a graph fact.  Their parsers'
   records carry a ``spouse`` cell, which the generic projection would
   otherwise turn into a ``MarriageFact`` -- a relationship edge taken before
@@ -62,7 +67,11 @@ specific reason code) rather than guessing when:
 
 A document with text but no recognisable table is ``PROSE``; a table whose
 header matches no known signature is ``OTHERH``.  Neither is a refusal: they
-are the survey's own buckets, and no parser claims them.
+are the survey's own buckets.  The glueckbm header is claimed as ``OTHERH``
+explicitly (its three role labels are the signature), so that one bucket
+layout reaches a parser instead of the ``missing-roles`` refusal it used to
+collect -- and a document carrying a second section's header beside it is
+refused as ``conflicting-headers`` rather than read as one grammar.
 
 The URL is carried through ``ParsedDocument`` for logging and cache identity
 only.  It never selects a format -- the survey measured URL dispatch to be
@@ -102,7 +111,12 @@ logger = logging.getLogger("odessa")
 #: under version 1, and a cache hit returns the cached classification without
 #: re-sniffing, so the bump is what lets the new detection (and the Sterbhagen
 #: parser behind it) ever see them.
-PARSER_VERSION = "2"
+#: 3 -- M055/S04 recognises the glueckbm index's FATHER / MOTHER / CHILD
+#: header as ``OTHERH`` instead of refusing it as ``missing-roles``.  Those
+#: documents were cached under version 2 with a cacheable ``missing-roles``
+#: refusal, so without the bump a warm cache would keep the classification
+#: (and the parser) from ever seeing them.
+PARSER_VERSION = "3"
 
 #: How far into a document the column header is looked for.
 _HEADER_SCAN_LINES = 60
@@ -178,6 +192,36 @@ _YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
 #: A line that is exactly one year (a compilation's per-person year line).
 _Sterbhagen_YEAR_LINE_RE = re.compile(r"^(?:1[5-9]\d\d|20\d\d)\??$")
 
+#: The glueckbm index's three role bands.  Its header reads
+#: ``FATHER (GROOM)   MOTHER (BRIDE)   CHILD (MARRIAGE)``: the parenthesised
+#: alternates name the same three cells' roles in a marriage row, which is
+#: what lets one column geometry carry two row semantics without guessing.
+_GLUECKBM_ROLE_WORDS = ("father", "mother", "child")
+
+#: Words a column-header line of this family (or a neighbouring table's
+#: header) carries.  A columnar line with at least two of them is another
+#: section's header, not one of the index's wide data rows -- the
+#: detection-side half of the multi-section refusal.
+_GLUECKBM_HEADER_WORDS = _GLUECKBM_ROLE_WORDS + (
+    "date",
+    "place",
+    "source",
+    "groom",
+    "bride",
+)
+
+#: The literal child-cell sentinel a marriage row carries instead of a child's
+#: name (``--- marriage ---``).  Tolerant of the dash count, spacing and case
+#: the corpus's own spelling varies by; a cell that only *looks* like a marker
+#: is refused, never read as a child named "marriage".
+_GLUECKBM_MARRIAGE_SENTINEL_RE = re.compile(
+    r"^-{2,}\s*marriage\s*-{2,}$", re.IGNORECASE
+)
+
+#: A standalone dashed rule: a section boundary when it carries a word, a
+#: plain divider when it is dashes only.
+_GLUECKBM_SECTION_RULE_RE = re.compile(r"^-{2,}\s*\S")
+
 
 class DocumentFormat(str, Enum):
     """A document's layout family, as content-sniffed from the document."""
@@ -223,6 +267,20 @@ REFUSAL_Sterbhagen_LAYOUT = "Sterbhagen-layout-unreliable"
 #: The document states fewer couple rows than ``_Sterbhagen_MIN_ROWS``, so it is not
 #: a village family list this parser may read.
 REFUSAL_Sterbhagen_TOO_FEW_ROWS = "Sterbhagen-too-few-rows"
+#: The OTHERH bucket's document is not the one layout this parser reads: the
+#: bucket is ~25 one-off tables, and only the glueckbm index has a grammar here.
+#: A bucket-level refusal, so an OTHERH document this parser cannot read is
+#: named as such rather than mislabelled with the glueckbm grammar's own codes.
+REFUSAL_OTHERH_LAYOUT = "otherh-layout-unreadable"
+#: The glueckbm index's column bands could not be established (the hybrid
+#: splitter failed, a role band is missing or duplicated, or no row stated a
+#: readable relationship) -- a parser refusal, not a registry state.
+REFUSAL_GLUECKBM_COLUMNS = "glueckbm-columns-unreliable"
+#: The glueckbm index's row/section semantics could not be established: a
+#: standalone section rule, a repeated section header, or a child cell that
+#: looks like the marriage marker but is not one.  Guessing which section a
+#: row belongs to would stamp the wrong event kind onto it.
+REFUSAL_GLUECKBM_SECTIONS = "glueckbm-sections-unreliable"
 
 #: Refusals that describe the *registry's* state rather than the document.
 #: They are never cached: registering a parser later in the same process (or
@@ -372,6 +430,27 @@ def _columnar_header_lines(lines: Sequence[str]) -> list[tuple[int, str]]:
     return found
 
 
+def _is_glueckbm_header(low: str) -> bool:
+    """Does this (lower-cased) line state the glueckbm role triple?
+
+    Detection's job here is only to claim the header: the parser re-checks
+    the full six-band shape before reading a row, so a line that merely
+    names the three roles is offered to that grammar rather than guessed at.
+    """
+    return all(word in low for word in _GLUECKBM_ROLE_WORDS)
+
+
+def _looks_like_a_header_line(low: str) -> bool:
+    """Is this columnar line a table header rather than one wide data row?
+
+    The glueckbm index's data rows never carry two of the header's own
+    words, so this is what tells a second section's header (or an appended
+    table) apart from the rows detection must ignore.  Used only to confirm
+    that a document with a glueckbm header has no other section's header.
+    """
+    return sum(1 for word in _GLUECKBM_HEADER_WORDS if word in low) >= 2
+
+
 def _header_signature(
     low: str,
 ) -> tuple[set[DocumentFormat], bool, bool]:
@@ -456,6 +535,13 @@ def detect_document_format_details(text: str | None) -> FormatDetection:
     ]
 
     columnar = _columnar_header_lines(lines)
+    # The glueckbm index is the one OTHERH layout with a parser (registered by
+    # the review-gate task).  Its header names FATHER, MOTHER and CHILD but no
+    # generic name label, so the role-pair rule below would otherwise refuse
+    # it as missing-roles -- the reason the survey's own sniffer missed it.
+    glueckbm_headers = [
+        i for i, line in columnar if _is_glueckbm_header(line.lower())
+    ]
 
     matches: dict[DocumentFormat, list[int]] = {}
     ambiguous_index: int | None = None
@@ -479,6 +565,29 @@ def detect_document_format_details(text: str | None) -> FormatDetection:
         return FormatDetection(
             DocumentFormat.UNKNOWN, ambiguous_index, REFUSAL_AMBIGUOUS_HEADER
         )
+
+    if glueckbm_headers:
+        # One header claims one row grammar.  A second glueckbm header, another
+        # table's header or any known family's header in the same document is a
+        # compilation whose section boundaries this parser cannot establish,
+        # so detection refuses rather than reading the second section as the
+        # first (the child-index document's own lesson).
+        competing = [
+            i
+            for i, line in columnar
+            if i not in glueckbm_headers
+            and _looks_like_a_header_line(line.lower())
+        ]
+        if len(glueckbm_headers) > 1 or competing or matches:
+            first = min(
+                glueckbm_headers
+                + competing
+                + [index for indexes in matches.values() for index in indexes]
+            )
+            return FormatDetection(
+                DocumentFormat.UNKNOWN, first, REFUSAL_CONFLICTING_HEADERS
+            )
+        return FormatDetection(DocumentFormat.OTHERH, glueckbm_headers[0])
 
     if len(matches) > 1:
         first = min(index for indexes in matches.values() for index in indexes)
@@ -551,7 +660,9 @@ def parse_document(
       document-deterministic reason (``ewz-columns-unreliable``,
       ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``,
       ``spouse-columns-unreliable``, ``Sterbhagen-layout-unreliable``,
-      ``Sterbhagen-too-few-rows``) and contributes no records;
+      ``Sterbhagen-too-few-rows``, ``otherh-layout-unreadable``,
+      ``glueckbm-columns-unreliable``, ``glueckbm-sections-unreliable``) and
+      contributes no records;
     * a parser that raises anything else, or returns something other than
       :class:`ParsedRecord`, is ``parser-error`` and contributes no records.
       A half-emitted record set is never trusted.
@@ -1549,6 +1660,257 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
         # Detection agreed this is a village family list, yet the blocks do not
         # yield the minimum number of couples: the layout was not established.
         raise ParsingRefusal(REFUSAL_Sterbhagen_TOO_FEW_ROWS)
+    return records
+
+
+# --- OTHERH / glueckbm: the dual-role parent-and-couple index ----------
+#
+# ``stpete/gluc/link/glueckbm.txt`` is the single richest unparsed document
+# in the cache (docs/vital_record_formats.md section 1: 21,062 rows, 18,025
+# naming a father, a mother and their child).  Its header states six
+# fixed-width columns and, unusually, two role vocabularies per cell::
+#
+#     FATHER (GROOM)   MOTHER (BRIDE)   CHILD (MARRIAGE)   DATE   PLACE   SOURCE
+#
+# A **birth row** uses the first vocabulary: FATHER and MOTHER name the
+# child's parents, CHILD names the child, and DATE/PLACE are the birth's.
+# A **marriage row** uses the second: the first two cells name the GROOM and
+# BRIDE (the header's own alternates), and the CHILD cell holds a literal
+# ``--- marriage ---`` sentinel instead of a name, with DATE/PLACE the
+# marriage's.  The row itself states which it is -- the sentinel is the
+# document's own marker, not an inference from position or date -- so the
+# parser reads both vocabularies without guessing.
+#
+# The format states no source outside the SOURCE cell (the film/item/page
+# string), which stays in the verbatim row.  It is a *relationship* layout:
+# birth rows state two parent-child relationships, marriage rows a couple.
+# A record is therefore projected into review-gate candidates only (M055/S04
+# T02), never into a fact or an edge from the parser path.
+#
+# Geometry comes from the same hybrid splitter EWZ/CEM/SPOUSE use, because
+# this is a fixed-width table whose rows fill their columns (the survey's
+# section 3a finding).  A row that states no readable child, or a parent cell
+# that is not a ``surname, given`` name, is counted and skipped rather than
+# refusing the whole document: the real file carries a handful of such rows
+# out of 21,062, and discarding every other row over one defect is the Sterbhagen
+# over-strictness lesson.  The document-level failures -- no column bands, no
+# usable rows, a section rule or a repeated header -- are the named refusals.
+
+
+def _glueckbm_band_roles(labels: Sequence[str]) -> dict[str, int] | None:
+    """Map the glueckbm header's bands onto the cells a row needs.
+
+    Labels are matched rather than positions, for the same reason EWZ, CEM
+    and SPOUSE do: the hybrid splitter snaps header offsets onto data
+    gutters, so a label that straddles two real columns can arrive split in
+    two.  Exactly one father/groom band, one mother/bride band, one
+    child/marriage band and one date band are required; a duplicate band of
+    any of them makes which cell is which ambiguous, so the document refuses
+    rather than picking one.  Place and source are optional (a row may state
+    neither); any other band is not read and stays in the verbatim row.
+    """
+    roles: dict[str, int] = {}
+
+    def claim(role: str, index: int) -> bool:
+        if role in roles:
+            return False
+        roles[role] = index
+        return True
+
+    for index, label in enumerate(labels):
+        low = label.lower()
+        if "father" in low or "groom" in low:
+            if not claim("father", index):
+                return None
+        elif "mother" in low or "bride" in low:
+            if not claim("mother", index):
+                return None
+        elif "child" in low or "marriage" in low:
+            if not claim("child", index):
+                return None
+        elif "date" in low or "year" in low:
+            if not claim("date", index):
+                return None
+        elif "place" in low:
+            if not claim("place", index):
+                return None
+        elif "source" in low or "film" in low or "page" in low:
+            if not claim("source", index):
+                return None
+    if not {"father", "mother", "child", "date"} <= roles.keys():
+        return None
+    return roles
+
+
+def _glueckbm_band(
+    fields: Sequence[str], roles: dict[str, int], role: str
+) -> str:
+    """One row's cell for ``role``, or "" when the band is absent."""
+    index = roles.get(role)
+    if index is None or index >= len(fields):
+        return ""
+    return fields[index].strip()
+
+
+def _glueckbm_is_marker_like(cell: str) -> bool:
+    """Does the child cell look like a marriage marker rather than a name?
+
+    Only a cell that opens with a dash run or names ``marriage`` is
+    marker-like; the sentinel itself is :func:`_glueckbm_is_marker`.
+    """
+    folded = cell.casefold()
+    return folded.startswith("--") or "marriage" in folded
+
+
+def _glueckbm_is_marker(cell: str) -> bool:
+    """Is the child cell exactly the document's marriage sentinel?"""
+    return bool(_GLUECKBM_MARRIAGE_SENTINEL_RE.match(cell.strip()))
+
+
+def _glueckbm_is_section_rule(stripped: str) -> bool:
+    """A standalone dashed line that names a section (``--- marriage ---``).
+
+    A rule of dashes only is the table's drawing and is ignored; one carrying
+    a word opens or ends a section, which switches the row semantics this
+    format states per row.  That boundary is not established by this parser.
+    """
+    return bool(_GLUECKBM_SECTION_RULE_RE.match(stripped))
+
+
+def _parse_glueckbm_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one glueckbm parent-and-couple index into records.
+
+    A **birth row** yields ``role="child"``, ``kind="birth"``, ``name`` =
+    the child, ``father``/``mother`` as stated, and ``birth_date``/
+    ``birth_place`` from the date/place cells.  A **marriage row** yields
+    ``role="spouse"`` (a couple has no privileged side, exactly as in Sterbhagen),
+    ``kind="marriage"``, ``name`` = the groom cell, ``spouse`` = the bride
+    cell, and ``event_date``/``event_place``.  Every record keeps the row's
+    zero-based data-row index and its verbatim line, so a reviewer sees the
+    claim where the document printed it.
+
+    Fail closed on the document, skip only the row.  A parser handed a
+    document that is not OTHERH, or an OTHERH table of another layout,
+    refuses as ``otherh-layout-unreadable``.  A glueckbm-shaped header whose
+    six bands cannot be established (or which yields no readable row)
+    refuses as ``glueckbm-columns-unreliable``.  A standalone section rule, a
+    repeated section header, or a child cell that looks like the marriage
+    marker but is not one refuses as ``glueckbm-sections-unreliable`` -- the
+    row's event kind would otherwise be a guess.  A row the row grammar reads
+    but whose cells are incomplete (no child, or a parent cell that is not a
+    name) is skipped and counted, never repaired; a line the row grammar does
+    not read at all is left in the source, uncounted.
+    """
+    from .registers import _column_cuts, _cut, _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.OTHERH
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_OTHERH_LAYOUT)
+
+    lines = text.splitlines()
+    header = lines[detection.header_line_index]
+    if not _is_glueckbm_header(header.lower()):
+        # An OTHERH table of one of the bucket's other ~25 layouts.
+        raise ParsingRefusal(REFUSAL_OTHERH_LAYOUT)
+
+    body = lines[detection.header_line_index + 1:]
+    normalised_header = " ".join(header.split())
+    for raw in body:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if (
+            _glueckbm_is_section_rule(stripped)
+            or " ".join(stripped.split()) == normalised_header
+        ):
+            # A second section's header or a section rule: the document states
+            # more than one row grammar under this geometry, and the boundary
+            # between them is not something this parser can establish.
+            raise ParsingRefusal(REFUSAL_GLUECKBM_SECTIONS)
+
+    established = _column_cuts(header, body)
+    if established is None:
+        raise ParsingRefusal(REFUSAL_GLUECKBM_COLUMNS)
+    cuts, labels = established
+    roles = _glueckbm_band_roles(labels)
+    if roles is None:
+        raise ParsingRefusal(REFUSAL_GLUECKBM_COLUMNS)
+
+    records: list[ParsedRecord] = []
+    skipped = 0
+    for row_index, raw in enumerate(_data_rows(body)):
+        fields = _cut(raw, cuts)
+        father = _glueckbm_band(fields, roles, "father")
+        mother = _glueckbm_band(fields, roles, "mother")
+        child = _glueckbm_band(fields, roles, "child")
+        date = _glueckbm_band(fields, roles, "date") or None
+        place = _glueckbm_band(fields, roles, "place") or None
+
+        # This index states both parent cells in the same ``surname, given``
+        # form every row of the real file uses.  A row that states no child,
+        # or a parent cell that is not a name, states no relationship this
+        # parser can read: count it and move on, never repair it.
+        if (
+            not father
+            or "," not in father
+            or not mother
+            or "," not in mother
+            or not child
+        ):
+            skipped += 1
+            continue
+
+        if _glueckbm_is_marker_like(child):
+            if not _glueckbm_is_marker(child):
+                # A mangled marker must never become a child named "marriage".
+                raise ParsingRefusal(REFUSAL_GLUECKBM_SECTIONS)
+            records.append(
+                ParsedRecord(
+                    row_index=row_index,
+                    raw_line=raw.rstrip(),
+                    role="spouse",
+                    kind="marriage",
+                    name=father,
+                    spouse=mother,
+                    event_date=date,
+                    event_place=place,
+                )
+            )
+            continue
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=raw.rstrip(),
+                role="child",
+                kind="birth",
+                name=child,
+                father=father,
+                mother=mother,
+                birth_date=date,
+                birth_place=place,
+            )
+        )
+
+    if not records:
+        # Detection claimed the layout, yet no row states a readable
+        # relationship: the columns were not established in practice (the same
+        # all-or-nothing floor SPOUSE sets when every spouse cell is blank).
+        raise ParsingRefusal(REFUSAL_GLUECKBM_COLUMNS)
+
+    if skipped:
+        # Row-level skips are observability, never a name: the count says how
+        # much of the document was not readable, the verbatim rows stay in the
+        # source for a human.
+        logger.debug(
+            "glueckbm: %d of %d data row(s) stated no readable child or "
+            "parent cell and were skipped",
+            skipped,
+            skipped + len(records),
+        )
     return records
 
 
