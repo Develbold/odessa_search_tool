@@ -20,7 +20,10 @@ output:
   resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
   the families with a registered parser today: their documents yield
   subject-relative birth/death (and burial) person facts, and every other
-  recognised format refuses with a named code and emits nothing.
+  recognised format refuses with a named code and emits nothing.  The SPOUSE
+  household-index parser is defined here as well; the candidate-emission task
+  (M055/S02) owns its registry entry, so until then a SPOUSE document still
+  refuses with ``no-parser-registered``.
 * :func:`non_bessarabian_candidates` is the one call ``extract_relatives``
   makes.  A format without a registered parser returns an empty
   :class:`NonBessarabianResult`, which is what keeps a default crawl
@@ -147,6 +150,9 @@ REFUSAL_GEDLIST_SIGILS = "gedlist-sigils-unreliable"
 #: The CEM cemetery listing's fixed-width columns could not be established
 #: with confidence -- a parser refusal, not a registry state.
 REFUSAL_CEM_COLUMNS = "cem-columns-unreliable"
+#: The SPOUSE household index's fixed-width columns could not be established
+#: with confidence -- a parser refusal, not a registry state.
+REFUSAL_SPOUSE_COLUMNS = "spouse-columns-unreliable"
 
 #: Refusals that describe the *registry's* state rather than the document.
 #: They are never cached: registering a parser later in the same process (or
@@ -471,8 +477,8 @@ def parse_document(
       ``no-parser-registered``;
     * a parser that raises :class:`ParsingRefusal` refuses with that named,
       document-deterministic reason (``ewz-columns-unreliable``,
-      ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``) and
-      contributes no records;
+      ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``,
+      ``spouse-columns-unreliable``) and contributes no records;
     * a parser that raises anything else, or returns something other than
       :class:`ParsedRecord`, is ``parser-error`` and contributes no records.
       A half-emitted record set is never trusted.
@@ -947,6 +953,263 @@ def _parse_cem_records(text: str) -> Iterable[ParsedRecord]:
                 death_place=place_cell,
             )
         )
+    return records
+
+
+# --- SPOUSE: the name + spouse household index ----------------------
+#
+# One person per row: a verbatim "Surname, Given" name, the name of that
+# person's spouse, and -- in the families that state them -- the person's own
+# birth date/place.  ``docs/vital_record_formats.md`` section 1 measures the
+# family as "one person + one named spouse" (9 docs, 76,257 rows); it does not
+# record a per-row role column, so the subject's role label is the label the
+# document itself gives the person column ("person" for a plain
+# ``Last, First`` band, ``husband``/``wife``/... when the band says so) and an
+# optional explicit ``Relation``/``Role`` column overrides it per row.
+#
+# The row is a *relationship statement*, not an event: ``kind`` is
+# ``"spouse"`` even when the table also carries a marriage year.  A stated
+# marriage year/place is deliberately left unread (the same choice CEM makes
+# for its plot coordinates); ``raw_line`` preserves the whole source row as
+# evidence, and a marriage event claim is not this format's to make.
+#
+# SPOUSE is a fixed-width table, so the column geometry comes from the same
+# hybrid splitter the survey validated on the EWZ index and the Bessarabian
+# registers (docs/vital_record_formats.md sections 3a and 3).  A spouse cell
+# that is blank states no spouse for that person -- absence is honest and the
+# record keeps the person.  A document whose *whole* spouse band is blank did
+# not establish its columns, so it refuses rather than emitting rows with no
+# relationship in them.
+
+#: The SPOUSE family's spouse-name band.  Matched before the name band so a
+#: ``Spouse`` label can never be read as the row's own person.
+_SPOUSE_SPOUSE_LABEL_RE = re.compile(r"\bspouse\b", re.IGNORECASE)
+#: The SPOUSE family's birth band(s).  "Birth Year" is the date, "Birth
+#: Place" the place, and a combined "Year Birth Place" label is split per
+#: row through ``extraction._split_date_place`` so the reading cannot drift
+#: from the family-sheet parser's own date/place handling.
+_SPOUSE_BIRTH_LABEL_RE = re.compile(r"\b(?:birth|born)\b", re.IGNORECASE)
+_SPOUSE_DATE_LABEL_RE = re.compile(
+    r"\b(?:date|year|day|month)\b", re.IGNORECASE
+)
+_SPOUSE_PLACE_LABEL_RE = re.compile(
+    r"\b(?:place|town|village|parish)\b", re.IGNORECASE
+)
+#: An explicit per-row role column.  Deliberately narrow: "Status" can be a
+#: marital status or a residence status, not the subject's relation.
+_SPOUSE_ROLE_LABEL_RE = re.compile(
+    r"\b(?:relation|relationship|role)\b", re.IGNORECASE
+)
+#: The role words a person-band label can carry ("Husband Last, First").
+_SPOUSE_ROLE_WORD_RE = re.compile(
+    r"\b(?:husband|wife|widow|widower)\b", re.IGNORECASE
+)
+#: The role label a document that names no role states.  The generic
+#: ``ParsedRecord`` vocabulary's own default -- never a guessed husband/wife.
+_SPOUSE_DEFAULT_ROLE = "person"
+
+
+def _normalize_spouse_role_label(text: str | None) -> str | None:
+    """One role label as a stable lower-case token (whitespace collapsed)."""
+    if not text:
+        return None
+    normalized = " ".join(text.split()).casefold()
+    return normalized or None
+
+
+def _spouse_band_roles(labels: Sequence[str]) -> dict[str, int] | None:
+    """Map the SPOUSE header's bands onto the cells a row needs.
+
+    Labels are matched rather than positions, for the same reason EWZ and CEM
+    do: the hybrid splitter snaps header offsets onto data gutters, so a label
+    that straddles two real columns is split in two and the band list can be
+    longer than the header's own tokens.
+
+    Exactly one person-name band and exactly one spouse-name band are
+    required -- two of either makes which endpoint is which ambiguous, so the
+    document refuses instead of picking one.  A label naming *spouse birth*
+    data (``Spouse Birth Year``) is not the spouse-name band and is left
+    unread: the row model has one birth data set, and this format only states
+    the subject's own.  Every other optional band (birth date/place, role)
+    is at most one; a duplicate is the same ambiguity and refuses.
+    """
+    roles: dict[str, int] = {}
+    name_bands: list[int] = []
+
+    def claim(role: str, index: int) -> bool:
+        if role in roles:
+            return False
+        roles[role] = index
+        return True
+
+    for index, label in enumerate(labels):
+        low = label.lower()
+        if _SPOUSE_SPOUSE_LABEL_RE.search(low):
+            if _SPOUSE_BIRTH_LABEL_RE.search(low):
+                # "Spouse Birth Year" / "Spouse Birth Place": this format
+                # does not carry the relative's birth data, and the band must
+                # not be mistaken for the spouse's name.
+                continue
+            if not claim("spouse", index):
+                return None
+            continue
+        if _SPOUSE_ROLE_LABEL_RE.search(low):
+            if not claim("role", index):
+                return None
+            continue
+        if _SPOUSE_BIRTH_LABEL_RE.search(low):
+            has_place = bool(_SPOUSE_PLACE_LABEL_RE.search(low))
+            has_date = bool(_SPOUSE_DATE_LABEL_RE.search(low))
+            if has_place and has_date:
+                role = "birth_combined"
+            elif has_place:
+                role = "birth_place"
+            elif has_date:
+                role = "birth_date"
+            else:
+                # A bare "Birth" column may hold either half.
+                role = "birth_combined"
+            if not claim(role, index):
+                return None
+            continue
+        if any(token in low for token in _NAME_LABEL_TOKENS):
+            name_bands.append(index)
+            continue
+        # Anything else (marriage date/place, film/frame, notes) is not read
+        # by this parser; ``raw_line`` still preserves it as evidence.
+
+    if len(name_bands) != 1 or "spouse" not in roles:
+        return None
+    name_index = name_bands[0]
+    if roles["spouse"] == name_index:
+        return None
+    roles["name"] = name_index
+    return roles
+
+
+def _spouse_band(fields: Sequence[str], roles: dict[str, int], role: str) -> str:
+    """One row's cell for ``role``, or "" when the band is absent."""
+    index = roles.get(role)
+    if index is None or index >= len(fields):
+        return ""
+    return fields[index].strip()
+
+
+def _spouse_default_role(labels: Sequence[str], roles: dict[str, int]) -> str | None:
+    """The subject's role label for rows whose role column states none.
+
+    Derived from the person-band label itself ("Husband Last, First" ->
+    ``husband``); a plain name band yields ``person`` rather than guessing a
+    sex from the name.  ``None`` means the header could not supply a label,
+    which only happens when the band list drifted -- the caller refuses.
+    """
+    index = roles.get("name")
+    if index is None or index >= len(labels):
+        return None
+    match = _SPOUSE_ROLE_WORD_RE.search(labels[index])
+    return match.group(0).lower() if match else _SPOUSE_DEFAULT_ROLE
+
+
+def _spouse_birth(
+    fields: Sequence[str], roles: dict[str, int]
+) -> tuple[str | None, str | None]:
+    """The subject's stated (birth date, birth place), either or both None.
+
+    A separate date and place band is read verbatim.  A combined band is
+    split through ``extraction._split_date_place`` -- the family-sheet
+    parser's own helper -- so a date is never passed off as a place.
+    """
+    date = _spouse_band(fields, roles, "birth_date") or None
+    place = _spouse_band(fields, roles, "birth_place") or None
+    combined = _spouse_band(fields, roles, "birth_combined")
+    if combined:
+        from .extraction import _split_date_place
+
+        combined_date, combined_place = _split_date_place(combined)
+        date = date or combined_date
+        place = place or combined_place
+    return date, place
+
+
+def _parse_spouse_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one SPOUSE household index into per-person spouse records.
+
+    Each record carries both endpoint names (``name`` and ``spouse``), the
+    subject's role label, the row's zero-based index and its verbatim line.
+    A blank spouse cell states no spouse for that person and is emitted as
+    ``spouse=None`` -- never borrowed from a neighbour and never guessed.
+
+    Fail closed.  A document whose columns cannot be established, whose
+    person or spouse band cannot be identified unambiguously, whose name cell
+    comes back empty, or whose spouse band is empty in every row refuses with
+    ``spouse-columns-unreliable`` and contributes no records: a half-read row
+    is never trusted, and the same all-or-nothing contract EWZ, GEDLIST and
+    CEM use applies here.
+
+    A truncated name is emitted verbatim: INV-02 makes it a distinct person
+    for a human to merge, never a fuzzy match.
+    """
+    from .registers import _column_cuts, _cut, _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.SPOUSE
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+
+    lines = text.splitlines()
+    header = lines[detection.header_line_index]
+    # Only the rows below the header: a title line can itself look like a
+    # ``Surname, Given`` row ("Testdorf Household Index, 1900-1910") and would
+    # otherwise corrupt the data-derived gutter map.
+    body = lines[detection.header_line_index + 1:]
+
+    established = _column_cuts(header, body)
+    if established is None:
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+    cuts, labels = established
+    roles = _spouse_band_roles(labels)
+    if roles is None:
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+    default_role = _spouse_default_role(labels, roles)
+    if default_role is None:
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+
+    records: list[ParsedRecord] = []
+    rows_with_a_spouse = 0
+    for row_index, raw in enumerate(_data_rows(body)):
+        fields = _cut(raw, cuts)
+        name = _spouse_band(fields, roles, "name")
+        if not name:
+            # The row has a name shape but the name band is empty: the cuts
+            # do not line up with the data, so no cell of this row is trusted.
+            raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+
+        spouse = _spouse_band(fields, roles, "spouse") or None
+        if spouse:
+            rows_with_a_spouse += 1
+
+        role = _normalize_spouse_role_label(_spouse_band(fields, roles, "role"))
+        birth_date, birth_place = _spouse_birth(fields, roles)
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=raw.rstrip(),
+                role=role or default_role,
+                kind="spouse",
+                name=name,
+                spouse=spouse,
+                birth_date=birth_date,
+                birth_place=birth_place,
+            )
+        )
+
+    if not rows_with_a_spouse:
+        # Every spouse cell was blank: the spouse band was not established,
+        # so this is the geometry refusal, not a document of unmarried people.
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
     return records
 
 
