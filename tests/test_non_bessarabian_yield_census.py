@@ -245,6 +245,52 @@ def test_a_candidates_only_format_is_measured_through_candidate_counters(tmp_pat
         assert token not in text
 
 
+def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path):
+    """A Sterbhagen couple is symmetric: the block names two people and either may
+    be the crawl subject.  The census must therefore see the person the parser
+    filed as ``spouse`` too -- grouping on the row's subject cell alone would
+    undercount the real Village Compilations yield by half (M055/S03).
+
+    The projection still decides: the partner gets a candidate, the fact
+    totals stay zero, and a person the document never names is not a pair."""
+    from tests.test_non_bessarabian_Sterbhagen import Sterbhagen_TEXT
+
+    url = "https://example.invalid/villages/link/renz1.txt"
+    people = [
+        _person("P1", "Anna", "Ahlberg"),
+        # Named only as the first block's partner, never as a block subject.
+        _person("P2", "Johann", "Brenner"),
+        _person("P3", "Georg", "Ehrenhold"),
+    ]
+    index_path = _write_export(tmp_path, people, {url: {"text": Sterbhagen_TEXT}})
+    _write_kinship(index_path, [
+        ("P1", "Anna", "Ahlberg", "1", "blood"),
+        ("P2", "Johann", "Brenner", "2", "blood"),
+        ("P3", "Georg", "Ehrenhold", "", "self"),
+    ])
+    cache_dir = tmp_path / ".odessa_cache"
+    _write_cache(cache_dir, [("Village Compilations", [url])])
+
+    report = _CENSUS.build_census(index_path, cache_dir=cache_dir)
+
+    rens = report["per_format"]["Sterbhagen"]
+    assert rens["documents"] == 1
+    assert rens["parsed_documents"] == 1
+    assert rens["rows"] == 6
+    assert rens["attributable_pairs"] == 2
+    assert rens["candidate_pairs"] == 2
+    assert rens["candidates"] == 2
+    assert rens["facts"] == 0
+    assert rens["blood_candidates"] == 2
+    assert rens["blood_candidate_pairs"] == 2
+    assert rens["blood_facts"] == 0
+
+    text = _CENSUS.render_text(report)
+    assert "Sterbhagen: documents=1" in text
+    for token in _NAME_TOKENS:
+        assert token not in text
+
+
 # ---------------------------------------------------------------------------
 # Scope
 # ---------------------------------------------------------------------------
@@ -269,6 +315,7 @@ def test_formats_without_a_parser_are_reported_separately(tmp_path):
         "CEM",
         "EWZ",
         "GEDLIST",
+        "Sterbhagen",
         "SPOUSE",
     ]
     assert report["per_format"]["CEM"]["documents"] == 0

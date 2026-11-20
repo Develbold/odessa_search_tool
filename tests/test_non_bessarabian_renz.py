@@ -57,6 +57,8 @@ import logging
 import pytest
 
 from odessa_tool import non_bessarabian as nb
+from odessa_tool.candidate_facts import CandidateStore, candidate_stable_id
+from odessa_tool.extraction import extract_relatives
 from odessa_tool.non_bessarabian import (
     DocumentFormat,
     ParsedRecord,
@@ -231,12 +233,11 @@ Sterbhagen_NO_SPOUSE_TEXT = "\n".join(
 
 @pytest.fixture
 def Sterbhagen_parser(monkeypatch):
-    """Register the parser under test for this test only.
+    """Pin the parser under test explicitly.
 
-    T01 leaves the production registry untouched on purpose (the format gate
-    and its candidate projection are T02's work), so every parse-level test
-    names the dependency it is exercising instead of relying on import-time
-    state.
+    T02 registered Sterbhagen in the production registry, so this fixture is a
+    dependency pin rather than a switch: it names the parser each parse-level
+    test is exercising instead of relying on import-time state.
     """
     monkeypatch.setitem(nb._PARSERS, DocumentFormat.Sterbhagen, nb._parse_Sterbhagen_records)
     return nb._parse_Sterbhagen_records
@@ -554,17 +555,229 @@ def test_the_seam_logs_format_rows_and_the_named_refusal(Sterbhagen_parser, capl
 
 
 # ---------------------------------------------------------------------------
-# T01 stops at the parser: the production registry has no Sterbhagen entry yet
+# T02: production registration, couple candidates through the review gate
 # ---------------------------------------------------------------------------
 
 
-def test_the_parser_is_deliberately_unregistered_in_t01():
-    """A Sterbhagen record carries a ``spouse`` cell, and the generic projection
-    would turn it into a ``MarriageFact`` -- an edge before review.  T02 adds
-    the format gate and the candidate projection; until then the parser must
-    not be reachable from a production parse."""
-    assert DocumentFormat.Sterbhagen not in nb.registered_formats()
+def test_the_parser_is_registered_in_the_production_registry():
+    """T02's dispatch-table entry: no in-test monkeypatch is needed any more."""
+    assert DocumentFormat.Sterbhagen in nb.registered_formats()
 
     parsed = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL)
-    assert parsed.records == ()
-    assert parsed.refusal_reason == nb.REFUSAL_NO_PARSER
+    assert parsed.format is DocumentFormat.Sterbhagen
+    assert parsed.refusal_reason is None
+    assert len(parsed.records) == 6
+
+
+def test_the_seam_emits_one_marriage_candidate_per_couple_naming_the_subject():
+    """A couple block that names the subject becomes exactly one candidate:
+    both names, the stated marriage data, the URL, the couple index and the
+    verbatim block as evidence."""
+    result = nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
+
+    assert result.format is DocumentFormat.Sterbhagen
+    assert result.refusal_reason is None
+    assert len(result.candidates) == 1
+    candidate = result.candidates[0]
+    assert (candidate.format, candidate.kind, candidate.role) == (
+        "Sterbhagen",
+        "marriage",
+        "spouse",
+    )
+    assert candidate.subject_name == "Anna Ahlberg"
+    assert candidate.relative_name == "Johann Brenner"
+    assert candidate.document_url == Sterbhagen_URL
+    assert candidate.row_index == 0
+    assert candidate.evidence_snippet.splitlines() == [
+        "Anna Ahlberg",
+        "1880",
+        "        oo",
+        "                Johann Brenner",
+        "                1878",
+    ]
+    # The compilation states no marriage event for this couple, and the
+    # per-person year lines are deliberately unread.
+    assert candidate.marriage_year is None
+    assert candidate.marriage_place is None
+    assert candidate.subject_birth_year is None
+    assert candidate.relative_birth_year is None
+
+
+def test_the_stated_marriage_data_reaches_the_candidate():
+    """A year/place stated after the couple sigil is the one position the
+    document puts marriage data in, so it is read into ``marriage_*``."""
+    candidate = nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Jakob", "Ahlberg", Sterbhagen_URL
+    ).candidates[0]
+
+    assert (candidate.marriage_year, candidate.marriage_place) == (1873, "Testdorf")
+    # The two names are stored sorted, so the filed subject is not always
+    # ``subject_name`` -- the couple is symmetric and the role is direction-free.
+    assert (candidate.subject_name, candidate.relative_name) == (
+        "Elisabetha Vogt",
+        "Jakob Ahlberg",
+    )
+
+
+def test_either_spouse_yields_the_same_candidate_id():
+    """A village family list states a couple, not a subject-relative row: the
+    person filed second is attributed too, and both projections of one couple
+    produce one id (D201)."""
+    anna = nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
+    johann = nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Johann", "Brenner", Sterbhagen_URL)
+
+    assert len(anna.candidates) == len(johann.candidates) == 1
+    assert candidate_stable_id(anna.candidates[0]) == candidate_stable_id(
+        johann.candidates[0]
+    )
+
+
+def test_one_couple_read_in_both_row_orders_yields_one_candidate():
+    """The document's inline shape can state the same couple twice, reversed.
+    Sorting the two endpoint names (and the direction-free role) makes the
+    stored candidate identical, and the stable id collapses the pair to one
+    claim a reviewer decides once."""
+    text = "\n".join(
+        [
+            "Testdorf Village Families",
+            "",
+            "Mustermann, Anna oo Mueller, Johann",
+            "Mueller, Johann oo Mustermann, Anna",
+            "Weber, Maria oo Adler, Karl",
+            "",
+        ]
+    ) + "\n"
+
+    result = nb.non_bessarabian_candidates(text, "Anna", "Mustermann", Sterbhagen_URL)
+    assert len(result.candidates) == 1
+    candidate = result.candidates[0]
+    assert sorted((candidate.subject_name, candidate.relative_name)) == [
+        "Mueller, Johann",
+        "Mustermann, Anna",
+    ]
+
+
+def test_the_candidate_stable_id_survives_a_row_renumber():
+    """Provenance is not identity (D201): a re-crawl that re-reads the same
+    couple at a different index rebuilds the identical candidate id."""
+    from dataclasses import replace
+
+    first = nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL
+    ).candidates[0]
+    rebuilt = replace(first, row_index=99, evidence_snippet="a re-read block")
+    assert candidate_stable_id(rebuilt) == candidate_stable_id(first)
+
+
+def test_a_stranger_is_never_attributed_a_couple():
+    """INV-01: only a couple that names the subject emits.  A person who
+    appears nowhere in the document gets no candidate, and neither does a
+    same-surname person the blocks never name."""
+    assert nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Georg", "Ehrenhold", Sterbhagen_URL
+    ).candidates == []
+    assert nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Anna", "Brenner", Sterbhagen_URL
+    ).candidates == []
+
+
+def test_candidates_round_trip_through_the_candidate_store(tmp_path):
+    """The S01 store contract: one pending candidate, the same id on a re-read,
+    and a reviewer's decision carried forward rather than reset."""
+    store = CandidateStore(tmp_path / "candidates.jsonl")
+
+    nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL, candidate_store=store
+    )
+    rows = store.projection()
+    assert len(rows) == 1
+    record = rows[0]
+    assert record["format"] == "Sterbhagen"
+    assert record["kind"] == "marriage"
+    assert record["role"] == "spouse"
+    assert record["subject_name"] == "Anna Ahlberg"
+    assert record["relative_name"] == "Johann Brenner"
+    assert record["document_url"] == Sterbhagen_URL
+    assert record["row_index"] == 0
+    assert record["marriage_year"] is None
+    assert record["marriage_place"] is None
+    assert record["status"] == "pending"
+
+    candidate_id = record["candidate_id"]
+    store.set_status(candidate_id, "accepted")
+
+    nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL, candidate_store=store
+    )
+    assert store.status_of(candidate_id) == "accepted"
+    assert len(store.projection()) == 1
+
+
+def test_no_store_means_no_write(tmp_path):
+    """The default seam call is read-only: with no store configured only the
+    parsed-document cache it was explicitly given may appear."""
+    url = Sterbhagen_URL + "/no-store"
+    nb.non_bessarabian_candidates(
+        Sterbhagen_TEXT, "Anna", "Ahlberg", url, cache_dir=tmp_path
+    )
+    created = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert created, "the parsed-document cache should have written its entry"
+    assert all(nb.PARSED_CACHE_DIRNAME in path.parts for path in created), created
+    assert not any(path.suffix == ".jsonl" for path in created)
+
+
+def test_the_extraction_seam_adds_no_marriage_fact_for_a_Sterbhagen_document():
+    """The load-bearing gate at the caller's own level: the three fact lists
+    the crawl folds stay empty, so registering Sterbhagen changes no graph state."""
+    result = extract_relatives(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
+
+    assert result.person_facts == []
+    assert result.parent_child_facts == []
+    assert result.marriages == []
+    assert result.relatives == []
+    assert result.sibling_facts == []
+
+
+def test_the_engine_creates_no_edge_from_a_Sterbhagen_document():
+    """End to end through ``crawl.process_search_hit``: the subject is the only
+    node and no relationship is recorded -- a Sterbhagen couple is a review
+    candidate, never a pre-review marriage edge."""
+    from odessa_tool import crawl
+    from odessa_tool.graph import PersonGraph
+    from odessa_tool.normalization import load_variant_table
+
+    logger = logging.getLogger("test_non_bessarabian_Sterbhagen")
+    logger.addHandler(logging.NullHandler())
+    table = load_variant_table()
+
+    graph = PersonGraph()
+    person = graph.get_or_create_person("Anna", "Ahlberg", table, 0)
+    crawl.process_search_hit(
+        graph,
+        person,
+        "Anna",
+        "Ahlberg",
+        Sterbhagen_TEXT,
+        Sterbhagen_URL,
+        0,
+        None,
+        table,
+        logger,
+        queue=None,
+        visited_identities=None,
+    )
+
+    assert len(list(graph.people())) == 1
+    assert list(graph.relationships()) == []
+
+
+def test_the_seam_logs_the_candidate_count(Sterbhagen_parser, caplog):
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
+    assert "format=Sterbhagen" in caplog.text
+    assert "rows=6" in caplog.text
+    assert "candidates=1" in caplog.text
+
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Georg", "Ehrenhold", Sterbhagen_URL)
+    assert "candidates=0" in caplog.text

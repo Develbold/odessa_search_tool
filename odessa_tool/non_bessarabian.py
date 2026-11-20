@@ -19,21 +19,24 @@ output:
 * :func:`parse_document` dispatches through :data:`_PARSERS`.  The EWZ
   resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
   the families that yield subject-relative birth/death (and burial) person
-  facts; the SPOUSE household index is registered too but is
-  **candidates-only** (see below); every other recognised format refuses with
-  a named code and emits nothing.
-* The SPOUSE family never becomes a graph fact.  Its parser's records carry a
-  ``spouse`` cell, which the generic projection would otherwise turn into a
-  ``MarriageFact`` -- a relationship edge taken before any human reviewed it.
-  :func:`_project_records` therefore gates on ``DocumentFormat.SPOUSE`` and
-  projects :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead:
-  one per row that names the crawl subject, with the subject's role label,
-  both endpoint names, the stated birth data, the document URL, the row index
-  and the verbatim line.  Candidates are persisted only when the caller hands
-  the seam a :class:`~odessa_tool.candidate_facts.CandidateStore`; with no
-  store (every production caller in this slice) they are computed, counted in
-  the per-document DEBUG line and dropped.  Nothing reaches the graph until
-  the review gate accepts a candidate (M055/S05).
+  facts; the SPOUSE household index and the Sterbhagen village family list are
+  registered too but are **candidates-only** (see below); every other
+  recognised format refuses with a named code and emits nothing.
+* Neither relationship family ever becomes a graph fact.  Their parsers'
+  records carry a ``spouse`` cell, which the generic projection would
+  otherwise turn into a ``MarriageFact`` -- a relationship edge taken before
+  any human reviewed it.  :func:`_project_records` therefore gates on the
+  format and projects
+  :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead: one per
+  SPOUSE row that names the crawl subject (role label, both endpoint names,
+  the stated birth data), one per Sterbhagen couple that names the subject on
+  either side (both names sorted, the stated marriage year/place), plus the
+  document URL, the row index and the verbatim evidence.  Candidates are
+  persisted only when the caller hands the seam a
+  :class:`~odessa_tool.candidate_facts.CandidateStore`; with no store (the
+  production crawl in this slice) they are computed, counted in the
+  per-document DEBUG line and dropped.  Nothing reaches the graph until the
+  review gate accepts a candidate (M055/S05).
 * :func:`non_bessarabian_candidates` is the one call ``extract_relatives``
   makes.  A format without a registered parser returns an empty
   :class:`NonBessarabianResult`, which is what keeps a default crawl
@@ -1904,8 +1907,8 @@ class NonBessarabianResult:
     path produces them, so the caller folds them with no type-specific
     handling.  ``candidates`` holds review-gate candidates instead: a
     relationship-bearing row the source states but no human has accepted yet
-    (SPOUSE today).  Candidates are never facts -- the caller that folds the
-    three lists ignores them, which is what keeps a registered
+    (SPOUSE and Sterbhagen today).  Candidates are never facts -- the caller that
+    folds the three lists ignores them, which is what keeps a registered
     candidates-only parser from adding a graph edge.
 
     ``format``/``refusal_reason`` are the per-document observability record;
@@ -1962,10 +1965,10 @@ def _split_full_name(raw: str | None) -> tuple[str, str]:
     return split_full_name(raw)
 
 
-def _candidate_birth_year(date: str | None) -> int | None:
+def _candidate_year(date: str | None) -> int | None:
     """The four-digit year of a stated date as a candidate's ``int``.
 
-    ``CandidateFact`` types its birth years as ``int | None`` while the
+    ``CandidateFact`` types its event years as ``int | None`` while the
     record model keeps the document's date verbatim; this is the one place
     the two vocabularies meet, and a date that states no year stays ``None``
     (absence is honest, never ``0``).
@@ -2020,8 +2023,71 @@ def _project_spouse_candidates(
             document_url=parsed.document_url,
             row_index=record.row_index,
             evidence_snippet=record.raw_line,
-            subject_birth_year=_candidate_birth_year(record.birth_date),
+            subject_birth_year=_candidate_year(record.birth_date),
             subject_birth_place=record.birth_place,
+        )
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen:
+            continue
+        seen.add(candidate_id)
+        result.candidates.append(candidate)
+
+
+def _project_Sterbhagen_candidates(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project Sterbhagen couple rows into review-gate marriage candidates.
+
+    A Sterbhagen record states a couple, not a subject-relative person claim, so
+    either endpoint may be the crawl subject -- a graph person who appears
+    only as the block's spouse still has a couple stated about them.  That is
+    the one place this projection differs from the SPOUSE one (which can only
+    anchor on the row's subject cell): a village family list is symmetric.
+
+    The two names are stored sorted (case-insensitive, verbatim spellings) so
+    the stored record is identical whichever endpoint the parser filed first,
+    and ``role`` is the direction-free ``"spouse"`` the parser sets -- both
+    are what make one couple yield one stable id regardless of row order
+    (D201); :func:`candidate_stable_id` canonicalizes the two endpoints for
+    ``kind == "marriage"``.
+
+    A marriage year/place stated after the couple sigil is the one piece of
+    event data the compilation carries, so it is read into ``marriage_*``.
+    The per-person year lines stay unread (the document never says which
+    event they belong to) and remain in the verbatim evidence.
+    """
+    want = _identity(subject_given, subject_surname)
+    seen: set[str] = set()
+
+    for record in parsed.records:
+        if not record.name or not record.spouse:
+            continue
+        given, surname = _split_full_name(record.name)
+        spouse_given, spouse_surname = _split_full_name(record.spouse)
+        if want not in (
+            _identity(given, surname),
+            _identity(spouse_given, spouse_surname),
+        ):
+            continue
+
+        subject_name, relative_name = sorted(
+            (record.name, record.spouse),
+            key=lambda name: (name.casefold(), name),
+        )
+        candidate = CandidateFact(
+            format=DocumentFormat.Sterbhagen.value,
+            kind="marriage",
+            role=record.role or "spouse",
+            subject_name=subject_name,
+            relative_name=relative_name,
+            document_url=parsed.document_url,
+            row_index=record.row_index,
+            evidence_snippet=record.raw_line,
+            marriage_year=_candidate_year(record.event_date),
+            marriage_place=record.event_place,
         )
         candidate_id = candidate_stable_id(candidate)
         if candidate_id in seen:
@@ -2044,14 +2110,14 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
-    SPOUSE is gated out before any fact is built.  Its records carry a
-    ``spouse`` cell, so the generic marriage branch below would emit a
+    SPOUSE and Sterbhagen are gated out before any fact is built.  Their records
+    carry a ``spouse`` cell, so the generic marriage branch below would emit a
     ``MarriageFact`` -- a relationship edge the crawl would store before any
-    human reviewed it.  A SPOUSE document is therefore projected into review
-    candidates only (see :func:`_project_spouse_candidates`); the format's
-    contract is that nothing reaches the graph until S05 applies an accepted
-    decision.  Every other format falls through to the fact projection
-    unchanged.
+    human reviewed it.  A SPOUSE or Sterbhagen document is therefore projected into
+    review candidates only (see :func:`_project_spouse_candidates` and
+    :func:`_project_Sterbhagen_candidates`); the format's contract is that nothing
+    reaches the graph until S05 applies an accepted decision.  Every other
+    format falls through to the fact projection unchanged.
 
     Dedup keys are the fact's own natural key, so a parser that repeats a row
     (or a cache replay) cannot double-emit.  No surname is inferred here: a
@@ -2060,6 +2126,12 @@ def _project_records(
     """
     if parsed.format is DocumentFormat.SPOUSE:
         _project_spouse_candidates(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
+    if parsed.format is DocumentFormat.Sterbhagen:
+        _project_Sterbhagen_candidates(
             parsed, subject_given, subject_surname, result
         )
         return
@@ -2241,12 +2313,13 @@ def non_bessarabian_candidates(
     """Facts (and review candidates) about the subject from a document.
 
     The EWZ resettlement index, the GEDLIST sigil list, the CEM cemetery
-    listing and the SPOUSE household index are the formats with a registered
-    parser; every other recognised format refuses with
-    ``no-parser-registered`` and contributes nothing.  The first three emit
-    subject-relative person facts; SPOUSE emits **review candidates only** --
-    no person fact and no relationship edge -- so registering it changes the
-    parsed-document cache and the per-document DEBUG line but not the graph.
+    listing, the SPOUSE household index and the Sterbhagen village family list are
+    the formats with a registered parser; every other recognised format
+    refuses with ``no-parser-registered`` and contributes nothing.  The first
+    three emit subject-relative person facts; SPOUSE and Sterbhagen emit **review
+    candidates only** -- no person fact and no relationship edge -- so
+    registering them changes the parsed-document cache and the per-document
+    DEBUG line but not the graph.
 
     ``candidate_store`` is the S01
     :class:`~odessa_tool.candidate_facts.CandidateStore` that persists review
@@ -2326,3 +2399,12 @@ register_parser(DocumentFormat.CEM, _parse_cem_records)
 #: load-bearing invariant.  Candidates are only persisted when the seam is
 #: handed a ``CandidateStore``; the graph is untouched either way.
 register_parser(DocumentFormat.SPOUSE, _parse_spouse_records)
+
+#: Sterbhagen is the second format behind the review gate (M055/S03): a village
+#: family list states a *couple*, so its records are projected into
+#: ``CandidateFact(kind="marriage")`` rows -- both endpoints, the stated
+#: marriage data and the verbatim block -- and never into a ``MarriageFact``.
+#: The projection gates on the format itself (see ``_project_records``), so
+#: registration alone cannot create a marriage edge.  A Sterbhagen record also
+#: states no parent or child cell, so no parent-child edge is derivable.
+register_parser(DocumentFormat.Sterbhagen, _parse_Sterbhagen_records)

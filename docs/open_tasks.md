@@ -8088,6 +8088,12 @@ measurement. If any refused document dominates, the refusal is the next
 thing to investigate (the GEDLIST 25 % refusal in section 55 is the
 precedent).
 
+**Measured on 2026-11-20** -- section 66's run closes this row: SPOUSE
+`documents=1 parsed=1 refused=0 rows=1,395 candidate_pairs=109
+candidates=123 blood_candidate_pairs=2 blood_candidates=2 facts=0`. The
+corpus holds one of the survey's nine Ship/Immigration documents; that is a
+corpus fact, not a refusal.
+
 ### Follow-ups this slice deliberately left open
 
 - **Populate the store from a crawl.** The seam accepts a `CandidateStore`
@@ -8101,3 +8107,146 @@ precedent).
 - **Shared splitter limitation.** Like EWZ/CEM, the parser requires the
   person name to begin at column 0 (`registers._data_rows`); a SPOUSE
   document whose name column is not first refuses rather than guesses.
+
+## 66. M055/S03 Sterbhagen village family lists: couple candidates behind the review gate, and the real Village Compilations yield measured (2026-11-20)
+
+The Sterbhagen Compilations (the `Village Compilations` category) are the second
+non-Bessarabian format whose rows state a *relationship*, so it is the
+second one that must not be applied without review. This is the S03 record:
+the parser (T01), the format gate and candidate projection (T02), the census
+change the measurement needed, and the measured yield -- which also closes
+the SPOUSE row section 65 left owed.
+
+Name-free like every measurement record (INV-05): format names, refusal
+codes, category names, counts and public document paths only -- never a
+person name, row text, export filename or local path.
+
+### What the parser reads (T01)
+
+`odessa_tool/non_bessarabian.py::_parse_Sterbhagen_records` reads the real block
+layout, not the survey's one-line form: a surname-section marker
+(`-AHLWoltdamm-`), the subject at column 0, an optional year line, an indented
+`oo` / `-1-oo` / `-2-oo` couple sigil, the indented spouse, its optional year
+line, the `. . .` block rule. One `ParsedRecord` per couple: both names
+verbatim, `kind="marriage"`, a direction-free `role="spouse"`, the zero-based
+couple index and the verbatim *block* as evidence. The inline comma form
+(`Surname, Given oo Surname, Given`) still detects and parses as the same
+record, so the registry fixture's shape is preserved.
+
+Marriage data is read only from a tail stated after the sigil
+(`oo 1873 Testdorf`) -- the one position the document puts it in. The
+per-person year lines are deliberately **unread**: the compilation never says
+which event a year belongs to, and the blocks disprove the obvious guesses
+(one couple's stated years 1922 and 1879 cannot both be marriages), so the
+years stay in the evidence. Records state no parent and no child, so no
+parent-child edge is derivable. Refusals are named, document-deterministic
+and cacheable: `Sterbhagen-layout-unreliable` (a marker with no subject or no
+spouse line, unreadable inline sides, a non-Sterbhagen document handed straight to
+the parser) and `Sterbhagen-too-few-rows`. `PARSER_VERSION` moved 1 -> 2 in T01
+because detection broadened to documents a v1 cache had stored as `PROSE`.
+
+### The load-bearing gate, and why Sterbhagen is symmetric
+
+A record carrying `spouse` is what the generic projection turns into a
+`MarriageFact` -- a relationship edge. `_project_records` now dispatches
+`DocumentFormat.Sterbhagen` to `_project_Sterbhagen_candidates` and returns **before any
+fact type is imported**, so a Sterbhagen document yields zero person facts, zero
+parent-child facts, zero marriages and zero edges. Candidates carry the S01
+`CandidateFact` shape (`format="Sterbhagen"`, `kind="marriage"`, `role="spouse"`,
+both names, the stated `marriage_year`/`marriage_place`, URL, couple index,
+verbatim block) and a content-derived stable id (D201). They are persisted
+only when the seam is handed a `CandidateStore`; the production crawl passes
+none, so it computes, counts in the per-document DEBUG line and drops them.
+
+The one place Sterbhagen differs from SPOUSE is **symmetry**. A SPOUSE row names
+the subject in its own cell and the relationship in a spouse column, so only
+that row's person is attributable (INV-01). A village family list states a
+*couple*: the block's filing subject has no privileged side, so either
+endpoint may be the crawl subject and both get a candidate. The two names
+are stored sorted (case-insensitively, spellings verbatim) and `role` is
+direction-free, so the stored record -- and the stable id, which canonicalizes
+the endpoints for `kind="marriage"` -- is identical whichever endpoint the
+parser filed first. Pinned by `tests/test_non_bessarabian_Sterbhagen.py` (33 tests:
+both row orders -> one candidate, either spouse -> one id, renumbered row ->
+same id, store round trip with an accepted status carried forward,
+`extract_relatives` fact lists empty, `crawl.process_search_hit` leaves one
+node and no relationship).
+
+### The census change the measurement needed
+
+`scripts/non_bessarabian_yield_census.py` grouped a document's records by
+`record.name` alone. That was correct for every format until now (a row
+attributes its own person) but it makes a symmetric couple format look half
+as productive as it is: the partner the parser filed second could never be
+grouped, so their couple was never projected. The grouping now considers
+every name cell a record states (`name`, `spouse`, `child`) -- a linearity
+filter only; `project_parsed_document` still decides what is emitted, so
+SPOUSE's subject-relative semantics and every existing format's numbers are
+unchanged (pinned by the existing SPOUSE census test, whose
+partner-only person still gets no pair). Measured effect on this corpus's
+Sterbhagen documents: **139 attributable pairs / 277 candidates** under the old
+grouping; **642 pairs / 806 candidates** under the symmetric one. 503 pairs
+(78 %) come from the partner side -- the number the census would otherwise
+have missed.
+
+### Measured yield on the warm corpus, 2026-11-20
+
+Corpus: the reviewed export that holds the warm response cache -- 430 stored
+documents in scope (158 Bessarabian-only excluded), 5,104 graph persons,
+83 strict blood relatives. Offline, read-only, parses without the
+parsed-document cache, writes nothing, 25 s.
+
+| format | documents (parsed / refused) | rows | pairs | persons | facts | candidate pairs | candidates | blood pairs | blood candidates |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Sterbhagen | 9 (9 / 0) | 5,686 | 642 | 412 | 0 | 642 | 806 | 4 | 4 |
+| SPOUSE | 1 (1 / 0) | 1,395 | 109 | 109 | 0 | 109 | 123 | 2 | 2 |
+
+(`rows` for a relationship format counts *records* -- Sterbhagen couple blocks,
+SPOUSE data rows -- not physical lines. `pairs` and `candidates` are summed
+per person, so one person named in several couples yields several
+candidates; 806 candidates over 642 pairs means the same person recurs in
+more than one couple.)
+
+Readings:
+
+- **The village compilations parse.** 9 of 9 documents, 5,686 couple
+  records, **zero refusals** -- the block grammar T01 reverse-engineered from
+  the published files holds on every document in this corpus. Average yield
+  is ~71 attributable person-document pairs and ~90 candidates per document.
+- **The blood slice is tiny, as section 55 predicted.** 4 blood pairs / 3
+  blood persons -- the same provenance bound the EWZ/GEDLIST numbers show
+  (the crawl reads a document for the subject whose search returned it, while
+  the census pairs every graph person the document names). The value is in
+  the review queue, not in the benchmark's covered count.
+- **`export_pairs=0` is expected, not a gap.** A candidates-only format
+  writes no fact, so the export has nothing to cite; the 642 census-only
+  pairs are the review-gate yield that has never been applied.
+- **SPOUSE is now measured** (section 65's owed row): 1 document, 1,395 rows,
+  109 pairs, 123 candidates, 2 blood pairs. Its 1 document against the
+  survey's 9 means this corpus holds one of them; that is a corpus fact, not
+  a parser refusal (0 refused).
+- **CEM still has nothing** (0 documents), unchanged from M054.
+
+Reproduce (from a checkout holding the export and its warm cache; both are
+operator state and never tracked):
+
+```bash
+python3 scripts/non_bessarabian_yield_census.py            # text table
+python3 scripts/non_bessarabian_yield_census.py --json \
+    > odessa_results/nb_yield.json                          # untracked record
+```
+
+### Follow-ups this slice deliberately leaves open
+
+- **806 candidates is the reviewer load the store has to carry.** Nothing
+  persists them yet: no CLI/config path supplies a gitignored
+  `CandidateStore` path (S05's review explorer owns that wiring). Until then
+  the yield is visible in logs and in the census, not in a review queue.
+- **The 60-line header scan is untested beyond 9 documents.** Detection's
+  marker scan is bounded by `_HEADER_SCAN_LINES`; every document here puts
+  its first marker at line 27-30, so the bound is comfortable but not
+  measured against a long front matter.
+- **`docs/vital_record_formats.md` still describes Sterbhagen as one couple per
+  row.** The block structure is documented in the parser's own section
+  comment and in the test module; the survey doc is a historical measurement
+  and was not rewritten.

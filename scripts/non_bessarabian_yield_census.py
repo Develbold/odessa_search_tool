@@ -15,18 +15,24 @@ Definitions (fixed, so two runs on one corpus print identical numbers):
   own scoping rule: a URL under any other category counts once, under the
   first category in sorted order).
 * **Attributable pair** -- a ``(person, document)`` pair whose document has a
-  parsed record naming that person, compared through the production identity
-  function, so the subject-relative projection would emit at least one person
-  fact **or one review candidate** for them (INV-01: only the subject's own
-  row emits).
+  parsed record naming that person in any name cell the record states (the
+  row's own person, a stated spouse/relative, a stated child), compared
+  through the production identity function, so the subject-relative
+  projection would emit at least one person fact **or one review candidate**
+  for them (INV-01: only the subject's own statement emits).  The name cells
+  are the grouping filter, never the decision: ``project_parsed_document``
+  still decides, so a couple format whose record names both partners (Sterbhagen)
+  attributes the partner the parser filed second, exactly as the projection
+  does.
 * **Facts** -- the person facts the production projection emits for those
   pairs.  The census calls ``project_parsed_document``, the same function the
   crawl's seam uses, so it cannot drift from the parser.
 * **Candidates** -- the review-gate candidates the same projection emits.  A
-  candidates-only format (``SPOUSE``, M055/S02) emits no facts by design: its
-  rows are relationship statements awaiting review, so its yield is counted
-  here and never folded into the fact totals.  ``candidate_pairs`` counts the
-  distinct ``(person, document)`` pairs that produced at least one candidate.
+  candidates-only format (``SPOUSE`` M055/S02, ``Sterbhagen`` M055/S03) emits no
+  facts by design: its rows are relationship statements awaiting review, so
+  its yield is counted here and never folded into the fact totals.
+  ``candidate_pairs`` counts the distinct ``(person, document)`` pairs that
+  produced at least one candidate.
 * **Blood subset** -- strict blood relatives from the sibling kinship CSV,
   with the coverage audit's definition (non-empty ``degree``,
   ``kinship_type != self``).  Facts and candidates are split separately.
@@ -246,12 +252,17 @@ def build_census(
 
         groups: dict[str, list] = defaultdict(list)
         for record in parsed.records:
-            if not record.name:
-                continue
-            given, surname = _split_full_name(record.name)
-            key = _identity(given, surname)
-            if key in identities:
-                groups[key].append(record)
+            # Every name the record states, so a symmetric couple row (Sterbhagen)
+            # or a row whose partner cell names the person is eligible for
+            # grouping.  The projection still decides whether anything is
+            # emitted -- this is only the linearity filter (INV-01).
+            for raw in dict.fromkeys((record.name, record.spouse, record.child)):
+                if not raw:
+                    continue
+                given, surname = _split_full_name(raw)
+                key = _identity(given, surname)
+                if key in identities:
+                    groups[key].append(record)
 
         for key, records in groups.items():
             # Handing the projection only the records whose identity matches

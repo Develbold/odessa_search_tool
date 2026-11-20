@@ -2421,9 +2421,9 @@ def extract_relatives(
     across the subjects who read the same document.  ``None`` -- every
     direct caller, and a crawl with the cache disabled -- means no parsed
     entry is read or written.  The seam's registered parsers are the only
-    source of non-Bessarabian facts here, and the one candidates-only format
-    (SPOUSE) contributes no fact at all, so this call cannot add a graph edge
-    the family-sheet or register path did not already produce.
+    source of non-Bessarabian facts here, and the candidates-only formats
+    (SPOUSE, Sterbhagen) contribute no fact at all, so this call cannot add a graph
+    edge the family-sheet or register path did not already produce.
     """
     result = ExtractionResult()
     if not document_text:
