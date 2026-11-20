@@ -14,6 +14,14 @@ The load-bearing assertions:
   when it sits beyond the 1,500-char ``SearchHit.snippet`` cap;
 * coverage is provenance -- a person fact's ``document_url`` or a
   relationship's ``evidence.document_url`` covers the pair;
+* ``--statement-mode`` swaps only the provenance definition: coverage then
+  reads each person's ``statements[].document_url`` (parser reach, losing
+  claims included) plus the unchanged relationship evidence, so statement
+  coverage is a strict superset of winner coverage over an identical record
+  set and its ``covered`` can approach what the engine actually parsed (the
+  F2 shape: winner 12 of 81 blood pairs, statement ~66) without moving the
+  standing winner baseline; the record carries a top-level ``mode`` and
+  ``--compare`` refuses a cross-mode baseline;
 * a stored document with no fact or edge for the person stays uncovered;
 * a strict blood relative's source URL with no readable stored text is a
   record, is listed as a missing source URL, and is reported as absent from
@@ -73,6 +81,12 @@ _SHIP_URL = "https://example.invalid/collections/ship/passenger_list.txt"
 _REL_URL = "https://example.invalid/collections/church/relationship.txt"
 _BESS_URL = "https://example.invalid/collections/bess/family_sheet.txt"
 
+#: A second document naming P1 whose claim LOST the merge: it never appears
+#: in ``facts`` (winner provenance), only in ``statements`` (parser reach).
+#: This is the F2 shape at n=1 -- the gap statement mode exists to measure.
+_SECOND_URL = "https://example.invalid/collections/census/second_list.txt"
+_SECOND_TEXT = "Jakob Moosbeck appears in a later census listing.\n"
+
 #: The prose text of each stored document.  The filler pushes the second
 #: person's name past offset 1,500 so a snippet-based matcher would miss it.
 _SNIPPET_CAP = 1500
@@ -104,15 +118,23 @@ def _person(
     *,
     facts: list[dict] | None = None,
     sources: list[str] | None = None,
+    statements: list[dict] | None = None,
 ) -> dict:
     """One review-index person entry, shaped like review_export._person_entry's
-    name/fact/source fields (only the fields the audit reads)."""
+    name/fact/source/statement fields (only the fields the audit reads).
+
+    ``statements`` is the additive schema-2 list (D193): one entry per
+    distinct ``(field, value, document_url)`` claim, winner flag included.
+    An entry without it carries an empty list, which is what "no statement
+    provenance recorded" honestly means.
+    """
     return {
         "id": person_id,
         "primary_given": given,
         "primary_surname": surname,
         "facts": list(facts or []),
         "sources": list(sources or []),
+        "statements": list(statements or []),
     }
 
 
@@ -149,11 +171,17 @@ def _write_export(
     people: list[dict],
     documents: dict[str, dict],
     relationships: list[dict] | None = None,
+    schema_version: int = 1,
 ) -> Path:
-    """Write one schema_version 1 review index plus its documents store."""
+    """Write one review index plus its documents store.
+
+    ``schema_version`` defaults to 1 (the standing winner-mode fixtures); the
+    statement-mode fixtures pass 2, the schema that adds ``statements``.  The
+    audit's loader accepts both.
+    """
     documents_dir, entries = _document_store(root, documents)
     index = {
-        "schema_version": 1,
+        "schema_version": schema_version,
         "subject": {"given": "Lydia", "surname": "Achterberg"},
         "documents_dir": documents_dir,
         "people": people,
@@ -242,6 +270,47 @@ def _main_fixture(root: Path) -> tuple[Path, Path]:
         ("St. Petersburg Archives", [_STPETE_URL]),
         ("War Records", [_WAR_URL]),
         ("Ship and Immigration", [_SHIP_URL]),
+    ])
+    return index_path, cache_dir
+
+
+def _statement_fixture(root: Path) -> tuple[Path, Path]:
+    """A one-person, two-document disagreement -- the F2 shape in miniature.
+
+    P1 is a strict blood relative whose name is in both stored documents.
+    Document A supplies the derived (winning) ``birth_year`` fact and is
+    cited by the winning statement; document B carries a losing claim
+    (``1851`` against ``1850``), so it is invisible to winner provenance and
+    visible only to statement provenance.
+    """
+    people = [_person(
+        "P1", "Jakob", "Moosbeck",
+        facts=[{"field": "birth_year", "value": "1850",
+                "document_url": _STPETE_URL}],
+        sources=[_STPETE_URL, _SECOND_URL],
+        statements=[
+            {"field": "birth_year", "value": "1850",
+             "document_url": _STPETE_URL, "document": "document_0.json",
+             "statement_id": "P1/birth_year/0",
+             "stable_id": "stable/P1/birth_year/0",
+             "winner": True, "evidence": []},
+            {"field": "birth_year", "value": "1851",
+             "document_url": _SECOND_URL, "document": "document_1.json",
+             "statement_id": "P1/birth_year/1",
+             "stable_id": "stable/P1/birth_year/1",
+             "winner": False, "evidence": []},
+        ],
+    )]
+    documents = {
+        _STPETE_URL: {"text": _STPETE_TEXT},
+        _SECOND_URL: {"text": _SECOND_TEXT},
+    }
+    index_path = _write_export(root, people, documents, schema_version=2)
+    _write_kinship(index_path, [("P1", "Jakob", "Moosbeck", "1", "blood")])
+    cache_dir = root / ".odessa_cache"
+    _write_cache(cache_dir, [
+        ("St. Petersburg Archives", [_STPETE_URL]),
+        ("Census Records", [_SECOND_URL]),
     ])
     return index_path, cache_dir
 
@@ -452,6 +521,277 @@ def test_relationship_evidence_document_url_counts_as_covered(tmp_path):
     assert report["totals"]["records"] == 2
     assert report["totals"]["covered"] == 2
     assert report["totals"]["uncovered"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Statement-mode coverage (--statement-mode): parser reach, not derived winner
+# ---------------------------------------------------------------------------
+
+
+def test_statement_mode_counts_the_losing_statements_document(tmp_path):
+    """The F2 shape at n=1: winner provenance sees only the winning document,
+    statement provenance also sees the document whose value lost the merge.
+
+    The record set is identical -- statement mode moves the numerator, never
+    the denominator -- so the two modes' ``covered`` numbers are comparable
+    and the movement is exactly the losing claims.
+    """
+    index_path, cache_dir = _statement_fixture(tmp_path)
+
+    winner = _COVERAGE.build_report(index_path, cache_dir=cache_dir)
+    statement = _COVERAGE.build_report(
+        index_path, cache_dir=cache_dir, statement_mode=True,
+    )
+
+    assert winner["mode"] == "winner"
+    assert winner["totals"]["records"] == 2
+    assert winner["totals"]["covered"] == 1
+    assert winner["totals"]["uncovered"] == 1
+
+    assert statement["mode"] == "statement"
+    assert statement["totals"]["records"] == winner["totals"]["records"]
+    assert statement["totals"]["covered"] == 2
+    assert statement["totals"]["uncovered"] == 0
+
+
+def test_statement_coverage_is_a_strict_superset_of_winner_coverage(tmp_path):
+    """Over one corpus winner coverage is strictly smaller, and the extra
+    document lands in its own category's ``covered`` count."""
+    index_path, cache_dir = _statement_fixture(tmp_path)
+
+    winner = _COVERAGE.build_report(index_path, cache_dir=cache_dir)
+    statement = _COVERAGE.build_report(
+        index_path, cache_dir=cache_dir, statement_mode=True,
+    )
+
+    assert winner["totals"]["covered"] < statement["totals"]["covered"]
+    assert winner["totals"]["uncovered"] > statement["totals"]["uncovered"]
+    # A (St. Petersburg Archives) is covered in both; B (Census Records) only
+    # by statement provenance -- the losing statement's document.
+    assert winner["per_category"]["St. Petersburg Archives"]["covered"] == 1
+    assert winner["per_category"]["Census Records"]["covered"] == 0
+    assert winner["per_category"]["Census Records"]["uncovered"] == 1
+    assert statement["per_category"]["St. Petersburg Archives"]["covered"] == 1
+    assert statement["per_category"]["Census Records"]["covered"] == 1
+    assert statement["per_category"]["Census Records"]["uncovered"] == 0
+
+
+def test_relationship_evidence_still_covers_both_endpoints_in_statement_mode(tmp_path):
+    """Relationships carry no statements, so statement mode keeps the same
+    evidence loop: one edge document still covers both endpoints."""
+    people = [
+        _person("P1", "Jakob", "Moosbeck", sources=[_REL_URL]),
+        _person("P2", "Adele", "Farnwald", sources=[_REL_URL]),
+    ]
+    relationship = {
+        "type": "sibling",
+        "person_a": "P1",
+        "person_b": "P2",
+        "evidence": {"document_url": _REL_URL},
+    }
+    index_path = _write_export(
+        tmp_path, people, {_REL_URL: {"text": _REL_TEXT}}, [relationship],
+        schema_version=2,
+    )
+    _write_kinship(index_path, [
+        ("P1", "Jakob", "Moosbeck", "1", "blood"),
+        ("P2", "Adele", "Farnwald", "1", "blood"),
+    ])
+    cache_dir = tmp_path / ".odessa_cache"
+    _write_cache(cache_dir, [("War Records", [_REL_URL])])
+
+    report = _COVERAGE.build_report(
+        index_path, cache_dir=cache_dir, statement_mode=True,
+    )
+
+    assert report["mode"] == "statement"
+    assert report["totals"]["records"] == 2
+    assert report["totals"]["covered"] == 2
+    assert report["totals"]["uncovered"] == 0
+
+
+def test_statement_mode_ignores_malformed_and_empty_statement_entries(tmp_path):
+    """A non-object statement, or one with an empty ``document_url``,
+    contributes nothing -- parser reach never counts an unusable claim."""
+    people = [_person(
+        "P1", "Jakob", "Moosbeck",
+        sources=[_SECOND_URL],
+        statements=[
+            "not a statement object",
+            {"field": "birth_year", "document_url": ""},
+            {"field": "birth_year", "value": "1851",
+             "document_url": _SECOND_URL},
+        ],
+    )]
+    index_path = _write_export(
+        tmp_path, people, {_SECOND_URL: {"text": _SECOND_TEXT}}, schema_version=2,
+    )
+    _write_kinship(index_path, [("P1", "Jakob", "Moosbeck", "1", "blood")])
+    cache_dir = tmp_path / ".odessa_cache"
+    _write_cache(cache_dir, [("Census Records", [_SECOND_URL])])
+
+    report = _COVERAGE.build_report(
+        index_path, cache_dir=cache_dir, statement_mode=True,
+    )
+
+    # One record (P1/_SECOND_URL) and exactly one usable statement.
+    assert report["totals"]["records"] == 1
+    assert report["totals"]["covered"] == 1
+    assert report["totals"]["uncovered"] == 0
+
+
+def test_schema_1_export_has_no_statement_reach_in_statement_mode(tmp_path):
+    """Honest absence: a schema-1 export records no statements, so statement
+    mode reports parser reach as 0 rather than reusing the winner's facts."""
+    people = [_person(
+        "P1", "Jakob", "Moosbeck",
+        facts=[{"field": "birth_year", "value": "1850",
+                "document_url": _SECOND_URL}],
+        sources=[_SECOND_URL],
+    )]
+    index_path = _write_export(
+        tmp_path, people, {_SECOND_URL: {"text": _SECOND_TEXT}},
+    )
+    _write_kinship(index_path, [("P1", "Jakob", "Moosbeck", "1", "blood")])
+    cache_dir = tmp_path / ".odessa_cache"
+    _write_cache(cache_dir, [("Census Records", [_SECOND_URL])])
+
+    winner = _COVERAGE.build_report(index_path, cache_dir=cache_dir)
+    statement = _COVERAGE.build_report(
+        index_path, cache_dir=cache_dir, statement_mode=True,
+    )
+
+    assert winner["totals"]["covered"] == 1
+    assert statement["totals"]["covered"] == 0
+    assert statement["totals"]["uncovered"] == 1
+
+
+def test_statement_mode_cli_emits_its_mode_and_totals(tmp_path, capsys):
+    """``--statement-mode`` changes the record it prints and stamps the mode;
+    the default run keeps winner mode and its unchanged ``covered``."""
+    index_path, cache_dir = _statement_fixture(tmp_path)
+    base = ["--index", str(index_path), "--cache-dir", str(cache_dir), "--json"]
+
+    assert _COVERAGE.main(base) == 0
+    winner = json.loads(capsys.readouterr().out)
+    assert winner["mode"] == "winner"
+    assert winner["totals"]["covered"] == 1
+    assert winner["totals"]["uncovered"] == 1
+
+    assert _COVERAGE.main(base + ["--statement-mode"]) == 0
+    statement = json.loads(capsys.readouterr().out)
+    assert statement["mode"] == "statement"
+    assert statement["totals"]["records"] == winner["totals"]["records"]
+    assert statement["totals"]["covered"] == 2
+    assert statement["totals"]["uncovered"] == 0
+
+    # Text mode names the mode too, and stays name-free.
+    assert _COVERAGE.main([
+        "--index", str(index_path), "--cache-dir", str(cache_dir),
+        "--statement-mode",
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "statement mode" in out
+    for name in _NAMES:
+        assert name not in out
+
+
+def test_compare_rejects_a_cross_mode_baseline(tmp_path, capsys):
+    """A winner baseline cannot be compared with a statement run (or the
+    reverse): the definition changed, so the delta would be fiction."""
+    index_path, cache_dir = _statement_fixture(tmp_path)
+    base = ["--index", str(index_path), "--cache-dir", str(cache_dir), "--json"]
+
+    assert _COVERAGE.main(base) == 0
+    winner_baseline = _write_baseline(
+        tmp_path, json.loads(capsys.readouterr().out), name="winner.json",
+    )
+    assert _COVERAGE.main(
+        base + ["--statement-mode", "--compare", str(winner_baseline)]
+    ) == _COVERAGE.EXIT_INPUT_ERROR == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "mode" in captured.err and "'winner'" in captured.err
+    assert len(captured.err.strip().splitlines()) == 1
+
+    assert _COVERAGE.main(base + ["--statement-mode"]) == 0
+    statement_baseline = _write_baseline(
+        tmp_path, json.loads(capsys.readouterr().out), name="statement.json",
+    )
+    assert _COVERAGE.main(
+        base + ["--compare", str(statement_baseline)]
+    ) == _COVERAGE.EXIT_INPUT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "mode" in captured.err and "'statement'" in captured.err
+    assert len(captured.err.strip().splitlines()) == 1
+
+
+def test_statement_mode_compare_with_its_own_baseline_reports_zero(tmp_path, capsys):
+    """Same-mode comparison still works: statement baseline, statement run,
+    zero delta -- the mode gate does not disable comparison."""
+    index_path, cache_dir = _statement_fixture(tmp_path)
+    base = [
+        "--index", str(index_path), "--cache-dir", str(cache_dir),
+        "--json", "--statement-mode",
+    ]
+
+    assert _COVERAGE.main(base) == 0
+    baseline_path = _write_baseline(tmp_path, json.loads(capsys.readouterr().out))
+
+    assert _COVERAGE.main(base + ["--compare", str(baseline_path)]) == 0
+    record = json.loads(capsys.readouterr().out)
+
+    assert record["mode"] == "statement"
+    assert record["totals"]["covered"] == 2
+    for key in ("records", "covered", "uncovered"):
+        assert record["baseline_delta"]["totals"][key] == {
+            "before": record["totals"][key],
+            "after": record["totals"][key],
+            "delta": 0,
+        }
+
+
+def test_baseline_without_a_mode_key_reads_as_winner(tmp_path, capsys):
+    """``mode`` is additive: a baseline saved before statement mode carries
+    none and compares as the winner-mode record it is."""
+    index_path, cache_dir = _statement_fixture(tmp_path)
+    base = ["--index", str(index_path), "--cache-dir", str(cache_dir), "--json"]
+
+    assert _COVERAGE.main(base) == 0
+    legacy = json.loads(capsys.readouterr().out)
+    del legacy["mode"]
+    legacy_path = _write_baseline(tmp_path, legacy)
+
+    assert _COVERAGE.main(base + ["--compare", str(legacy_path)]) == 0
+    record = json.loads(capsys.readouterr().out)
+    assert record["mode"] == "winner"
+    assert record["baseline_delta"]["totals"]["covered"]["delta"] == 0
+
+    # The same legacy baseline is still refused against a statement run.
+    assert _COVERAGE.main(
+        base + ["--statement-mode", "--compare", str(legacy_path)]
+    ) == 2
+    err = capsys.readouterr().err
+    assert "mode" in err
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_baseline_with_an_unknown_mode_exits_two(tmp_path, capsys):
+    """A ``mode`` outside the two coverage modes is a foreign record, not a
+    guessable one."""
+    index_path, cache_dir = _statement_fixture(tmp_path)
+    base = ["--index", str(index_path), "--cache-dir", str(cache_dir), "--json"]
+
+    assert _COVERAGE.main(base) == 0
+    record = json.loads(capsys.readouterr().out)
+    record["mode"] = "parser"
+    baseline_path = _write_baseline(tmp_path, record)
+
+    assert _COVERAGE.main(base + ["--compare", str(baseline_path)]) == 2
+    err = capsys.readouterr().err
+    assert "is not a coverage mode" in err
+    assert len(err.strip().splitlines()) == 1
 
 
 def test_non_blood_person_name_match_is_not_a_record(tmp_path):
@@ -969,8 +1309,9 @@ def test_report_record_schema_is_stable(tmp_path):
 
     assert report["schema_version"] == 1
     assert set(report) == {
-        "schema_version", "corpus", "totals", "per_category", "per_format",
-        "refusals", "missing_source_urls", "source_urls_not_in_index",
+        "schema_version", "mode", "corpus", "totals", "per_category",
+        "per_format", "refusals", "missing_source_urls",
+        "source_urls_not_in_index",
     }
     assert set(report["totals"]) == {
         "records", "name_matches", "source_records_without_text", "covered",

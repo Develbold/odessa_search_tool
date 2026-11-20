@@ -229,7 +229,7 @@ _MARRIAGE_FACT_FIELDS = ("marriage_year", "marriage_place")
 _SUBJECT_IS_CHILD_ROLES = frozenset({"subject-is-child", "father-is-object", "mother-is-object"})
 _SUBJECT_IS_PARENT_ROLES = frozenset({"subject-is-parent-list"})
 
-# A schema_version 1 index holds exactly these relationship types -- the
+# A schema_version 1 or 2 index holds exactly these relationship types -- the
 # same bucket check the explorer's adjacency builder enforces.
 _RELATIONSHIP_TYPES = frozenset({"parent-child", "spouse", "sibling"})
 
@@ -354,10 +354,10 @@ def load_review_export(index_path: Path | str) -> ReviewExport:
     if not isinstance(index, dict):
         raise ValueError(f"{index_path}: review index is not a JSON object")
     version = index.get("schema_version")
-    if version != 1:
+    if version not in (1, 2):
         raise ValueError(
             f"{index_path}: unsupported schema_version {version!r} -- this harness "
-            "replays schema_version 1 review exports only (regenerate the export)"
+            "replays schema_version 1 and 2 review exports only (regenerate the export)"
         )
     documents_dir_name = index.get("documents_dir")
     if (
@@ -388,7 +388,7 @@ def load_review_export(index_path: Path | str) -> ReviewExport:
         if rel["type"] not in _RELATIONSHIP_TYPES:
             raise ValueError(
                 f"{index_path}: relationship {rel.get('fact_id')!r} has unsupported type "
-                f"{rel['type']!r} -- a schema_version 1 index holds only parent-child, "
+                f"{rel['type']!r} -- a schema_version 1 or 2 index holds only parent-child, "
                 "spouse and sibling edges"
             )
     for marriage in index["marriages"]:

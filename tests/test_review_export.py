@@ -18,6 +18,7 @@ the always-on fixture-shape audit enforces this."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -515,7 +516,9 @@ def test_fact_ids_unique_across_people_relationships_and_marriages(tmp_path: Pat
 def test_empty_graph_and_empty_text_stores_produce_a_valid_index(tmp_path: Path):
     summary, index_path, documents_dir = _export(PersonGraph(), tmp_path)
     index = _read_index(index_path)
-    assert index["schema_version"] == 1
+    # Schema 2 (M065/S02, D193): ``facts`` keeps its derived-winner shape
+    # and every person entry gains an additive ``statements`` list.
+    assert index["schema_version"] == 2
     assert index["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
     assert index["people"] == []
     assert index["relationships"] == []
@@ -696,15 +699,16 @@ def test_render_failure_degrades_to_absent_and_never_aborts(tmp_path: Path):
 
 
 def test_graphs_summary_counts_and_schema_version_with_graph_entries(tmp_path: Path):
-    """(d) Summary graphs counts present/absent, and SCHEMA_VERSION stays 1
-    even when graph entries are present."""
+    """(d) Summary graphs counts present/absent, and SCHEMA_VERSION is 2
+    (D193: additive ``statements`` beside the unchanged ``facts``) even
+    when graph entries are present."""
     summary, index_path, _ = _export(
         _build_graph(), tmp_path,
         document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
     )
     index = _read_index(index_path)
 
-    assert index["schema_version"] == 1
+    assert index["schema_version"] == 2
     # Every person has a "graph" key when the step ran
     for person in index["people"]:
         assert "graph" in person
@@ -818,8 +822,9 @@ def test_linked_gedcom_stamp_true_and_false_for_every_person(tmp_path: Path):
     )
     index = _read_index(index_path)
 
-    # Additive-only: SCHEMA_VERSION stays 1, exactly like S01's graphs fields.
-    assert index["schema_version"] == 1
+    # Schema 2 (D193): the links stamp stays additive on top of the
+    # statements shape; the two loaders accept 1 and 2 alike.
+    assert index["schema_version"] == 2
 
     stamped = {pe["id"]: pe["linked_gedcom"] for pe in index["people"]}
     assert stamped == {"P1": True, "P2": True, "P3": True, "P4": False}
@@ -1343,3 +1348,99 @@ def test_plain_people_facts_are_unchanged_by_the_death_context_addition(
     ]
     assert [f["field"] for f in _person(index, "P3")["facts"]] == ["death_year"]
     assert [f["field"] for f in _person(index, "P2")["facts"]] == ["sex"]
+
+
+# -- schema 2: additive per-person statements (M065/S02, D193) ----------
+
+
+def test_schema_2_stamps_the_additive_statements_list_on_every_person(
+    tmp_path: Path,
+):
+    """Schema 2 keeps ``facts`` as derived winners and adds a ``statements``
+    list per person: the raw stated text, the citing document's store
+    filename (or None), both ids, a ``winner`` bool and its evidence rows.
+    Every person carries the key -- an empty list for a statement-less
+    person -- exactly as every person carries ``facts``."""
+    _summary, index_path, documents_dir = _export(
+        _build_graph(),
+        tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    index = _read_index(index_path)
+    assert index["schema_version"] == 2
+
+    for entry in index["people"]:
+        assert "statements" in entry, f"person {entry['id']} carries no statements key"
+        assert isinstance(entry["statements"], list)
+    assert _person(index, "P4")["statements"] == []  # no claims -> present, empty
+
+    wilhelm = _person(index, "P1")
+    # The two documented claims, in arrival order: birth_year then birth_place.
+    assert [s["field"] for s in wilhelm["statements"]] == ["birth_year", "birth_place"]
+    birth = wilhelm["statements"][0]
+    assert set(birth) == {
+        "field", "value", "document_url", "document",
+        "statement_id", "stable_id", "winner", "evidence",
+    }
+    # The raw STATED text, never a normalized scalar.
+    assert birth["value"] == "1891"
+    assert birth["document_url"] == URL_FAMILY
+    assert birth["document"] == _document_entry(index, URL_FAMILY)["document"]
+    assert (documents_dir / birth["document"]).exists()
+    assert birth["statement_id"] == "P1:S1"
+    assert birth["stable_id"].startswith("F") and len(birth["stable_id"]) == 17
+    assert birth["winner"] is True
+    assert birth["evidence"] == [{"evidence_text": "b. 1891", "note": ""}]
+    # Exactly one statement wins each field of the exported derived fact.
+    for fact in wilhelm["facts"]:
+        winners = [
+            s for s in wilhelm["statements"]
+            if s["field"] == fact["field"] and s["winner"]
+        ]
+        assert len(winners) == 1, f"{fact['field']} has {len(winners)} winners"
+        assert winners[0]["value"] == fact["value"]
+
+    # A provenance-less claim: empty document_url, no store file, no evidence.
+    jakob_death = _person(index, "P3")["statements"][0]
+    assert jakob_death["field"] == "death_year"
+    assert jakob_death["document_url"] == ""
+    assert jakob_death["document"] is None
+    assert jakob_death["evidence"] == []
+    assert jakob_death["winner"] is True
+
+    # A cited-but-textless document keeps its URL and exports document None.
+    anna_sex = _person(index, "P2")["statements"][0]
+    assert anna_sex["document_url"] == URL_ABSENT
+    assert anna_sex["document"] is None
+
+
+def test_schema_2_only_adds_schema_version_and_statements(tmp_path: Path):
+    """``statements`` is purely additive: strip the key from every person
+    and fold schema_version back to 1 and nothing else moves -- the
+    derived-winner ``facts``, relationships, marriages, documents and the
+    self-containment paths stay byte-identical to the schema-2 export
+    (D193)."""
+    _summary, index_path, _documents_dir = _export(
+        _build_graph(),
+        tmp_path,
+        document_texts={URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
+        snippet_texts={URL_UNFETCHED: SNIPPET_TEXT},
+    )
+    index = _read_index(index_path)
+    stripped = copy.deepcopy(index)
+    stripped["schema_version"] = 1
+    for entry in stripped["people"]:
+        entry.pop("statements")
+
+    assert stripped["schema_version"] == 1 and index["schema_version"] == 2
+    for section in (
+        "subject", "documents_dir", "relationships", "marriages",
+        "documents", "graphs_dir",
+    ):
+        assert stripped[section] == index[section], f"{section} moved"
+    for before, after in zip(stripped["people"], index["people"]):
+        assert before == {k: v for k, v in after.items() if k != "statements"}, (
+            f"person {after['id']} differs beyond the statements key"
+        )
+        assert "facts" in before and isinstance(before["facts"], list)

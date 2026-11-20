@@ -290,6 +290,15 @@ writes a self-contained review session into `--output-dir`:
   `marriage/P1/P4/marriage_year`). The ids are deterministic -- the same
   input produces the same ids -- so a review tool or replay harness can
   record a verdict against a fact id and find the same fact again later.
+  Since `schema_version` 2 the index also carries, beside each person's
+  derived `facts` (still one winning value per field, with that winner's
+  citation), a `statements` list: one entry per distinct
+  `(field, value, document)` claim the crawl read, in arrival order, with
+  the raw stated text (never a normalized scalar), the citing document,
+  its matched evidence rows, the statement's in-run and cross-crawl ids,
+  and a `winner` flag naming the claim that supplied that field's derived
+  value. A document that disagrees is therefore visible instead of
+  silently losing the merge.
 - `<base>_review_documents/` -- one stdlib-JSON file per document the
   crawl processed, named `sha1(url).json`. Each file holds the raw
   response text of the document (`kind: "document"`); for a cited URL
@@ -1894,6 +1903,35 @@ record, and the missing source URLs as added/removed/unchanged. With
 `--json --compare` the same delta is attached under an additive
 `baseline_delta` key, leaving the record itself intact. The baseline path is
 never echoed in the body.
+
+**`--statement-mode` reports parser reach instead of the derived winner.**
+By default `covered` is winner-based: a record counts when its URL supplied a
+person fact that won the merge (or a relationship's evidence). That is the
+standing M053 baseline and the number the F2 `covered 8 -> 12` records were
+measured with, so it does not move. `--statement-mode` recomputes `covered`
+from each person's `statements` instead -- every document the engine recorded
+a *claim* for, losing claims included (schema 2, D193) -- plus the unchanged
+relationship evidence, since relationships carry no statements:
+
+```bash
+python3 scripts/non_bessarabian_coverage.py --statement-mode
+python3 scripts/non_bessarabian_coverage.py --statement-mode --json \
+    > odessa_results/nb_coverage_statement.json
+```
+
+The record set (denominator) is identical in both modes; only the numerator
+moves, so the two `covered` numbers are comparable. Statement coverage is a
+strict superset of winner coverage, and the difference is exactly the losing
+claims' documents. This is the statement-provenance follow-up to F2: winner
+mode counts **12 of 81** blood pairs, while the F2 run parsed the document
+for that exact person in **~66 of 81** -- the export's one-pointer-per-vital-
+field granularity hid the rest. The mode is recorded as a top-level `mode`
+field (`winner` | `statement`) in the `--json` record; a baseline saved in
+one mode carries it, and `--compare` across the two modes exits `2` with one
+error line naming the mismatch (a record with no `mode` key reads as
+`winner`, the mode it was measured in). See the statement-mode re-derivation
+subsection in `docs/open_tasks.md` section 55 for the owed real-corpus
+numbers.
 
 Exit codes: `0` when a report was printed (a machine without the corpus
 also exits 0 with an explicit "no corpus" line instead of printing a

@@ -121,6 +121,23 @@ digest re-keyed on that stable id.  ``fact_id`` keeps embedding P<n> and
 stays the in-run handle (D150); consumers that need a cross-crawl
 identity read ``stable_fact_id`` and treat ``fact_id`` as before.
 
+Schema 2 -- fact-level statement provenance (M065/S02, D193): the index
+keeps ``facts`` exactly as it was (one derived WINNING value per field,
+with that winner's citation) and adds a per-person ``statements`` list
+beside it.  One entry per distinct ``(field, value, document_url)``
+claim the crawl read, in arrival order, carrying the raw stated text
+(never a normalized scalar), the documents-store filename for the citing
+document (or None -- honest absence, the same rule facts use), the
+in-run ``statement_id`` and cross-crawl ``stable_id``, a ``winner`` bool
+naming the one statement whose value supplied that field's derived
+scalar, and the matched evidence rows (``evidence_text``/``note``).  The
+list is always present, empty for a person with no statements, so a
+reader never has to distinguish "absent key" from "no claims".  Nothing
+else moves: ``_VITAL_FIELDS``, the facts assembly, ``_cited_urls``, the
+documents store and the marriage/relationship entries are untouched, so
+the only differences from a schema-1 export are ``schema_version`` and
+the additive ``statements`` key.
+
 Documents store assembly: every URL in document_texts (kind="document",
 whether or not any fact cites it) UNION every cited URL found in
 snippet_texts (kind="snippet" -- the text the engine actually processed
@@ -152,7 +169,14 @@ from .graph_export import (
 )
 from .models import FactSource
 
-SCHEMA_VERSION = 1
+#: Review index schema.  Version 2 (M065/S02, D193) is ADDITIVE: ``facts``
+#: keeps its derived-winner shape and meaning, and every person entry gains
+#: a ``statements`` list carrying each document's own claim (field, raw
+#: stated text, document, evidence rows, winner flag).  Readers that only
+#: want the derived values read ``facts`` exactly as before; the two
+#: loaders that gate on this number (review_harness.load_review_export and
+#: review_explorer.ReviewSession.load) accept 1 and 2 alike.
+SCHEMA_VERSION = 2
 
 #: Canonical order of the per-person ``export_types`` list (M052/S06).
 #: The six GEDCOM scope memberships the review index can stamp: ``full``
@@ -348,6 +372,36 @@ def _provenance_fields(
     }
 
 
+def _statement_entry(
+    person, statement, filename_by_url: dict[str, str]
+) -> dict:
+    """One document's claim about one vital field, as index JSON (D193).
+
+    ``value`` is the raw STATED text (:meth:`FactStatement.value_text`),
+    never a normalized scalar -- a death_context statement therefore reads
+    exactly like the ``death_context`` fact's ``display_value()`` string,
+    and a birth year stays whatever the document wrote.  ``winner`` is the
+    only link to the derived ``facts`` row: True for the one statement
+    whose value supplies that field's scalar, False for every loser, so a
+    reviewer can see the disagreement the merge resolved without a second
+    lookup.  ``document`` is the documents-store filename or None (honest
+    absence, the same rule facts use) and ``evidence`` lists the matched
+    rows this claim was read from (empty for a source-less copy)."""
+    return {
+        "field": statement.field,
+        "value": statement.value_text(),
+        "document_url": statement.document_url,
+        "document": _document_ref(statement.document_url, filename_by_url),
+        "statement_id": statement.statement_id,
+        "stable_id": statement.stable_id,
+        "winner": person.winner.get(statement.field) == statement.statement_id,
+        "evidence": [
+            {"evidence_text": source.evidence_text, "note": source.note}
+            for source in statement.evidence
+        ],
+    }
+
+
 def _warning_entries(
     person, filename_by_url: dict[str, str], stable_id: str
 ) -> list[dict]:
@@ -434,6 +488,13 @@ def _person_entry(
         "warnings": _warning_entries(person, filename_by_url, stable_id),
         "sources": list(person.sources),
         "facts": facts,
+        # Additive (D193): every person entry carries the per-document
+        # claims in arrival order -- always present, empty list included,
+        # exactly like ``facts`` itself.  ``facts`` above is untouched.
+        "statements": [
+            _statement_entry(person, statement, filename_by_url)
+            for statement in person.statements.values()
+        ],
     }
 
 
@@ -633,8 +694,8 @@ def export_review(
     (a review-only export). When set, every person entry -- linked and
     unlinked alike -- is stamped with "linked_gedcom": <bool> (True and
     False, not only True). When None, the field is written nowhere and
-    the index stays byte-identical to the pre-S03 shape. SCHEMA_VERSION
-    stays 1: additive-only, exactly like the S01 graphs fields.
+    the index stays byte-identical to the pre-S03 shape.  The field is
+    additive in exactly the way the S01 graphs fields are.
 
     ``replayed_not_fetched_urls`` (T03) names the held full-text
     documents inherited from the previous export by the held-text
@@ -653,7 +714,14 @@ def export_review(
     scopes that contain the person (``full`` therefore appears on every
     person, a disconnected one carries only ``full``); when None the field
     is written nowhere and the index stays byte-identical to the pre-S06
-    shape.  Additive: SCHEMA_VERSION stays 1.
+    shape.  Additive on top of the schema-2 shape.
+
+    Every person entry ALWAYS carries ``statements`` (D193, schema 2):
+    one entry per ``(field, value, document_url)`` claim in arrival order,
+    with the raw stated text, the documents-store filename (or None), the
+    statement/stable ids, a ``winner`` bool linking it to the derived
+    ``facts`` row, and its evidence rows.  ``facts`` is unchanged -- still
+    the derived winning value per field with its winning citation.
 
     Returns {"documents", "snippet", "absent", "people",
     "relationships", "marriages", "graphs", "graphs_rendered",

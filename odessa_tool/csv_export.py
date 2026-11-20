@@ -7,9 +7,46 @@ FAM/INDI model. Two files: one row per person, one row per relationship
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 from .graph import PersonGraph
+from .models import Person
+
+
+#: The five per-field statement-source columns appended after ``sources``
+#: (D196). ``sex`` is deliberately excluded from the widened CSV: the
+#: review export's statement block covers it, and the CSV reviewer only
+#: needs the dated factual fields that can disagree.
+_STATEMENT_SOURCE_FIELDS: tuple[str, ...] = (
+    "birth_year",
+    "birth_place",
+    "death_year",
+    "death_place",
+    "death_context",
+)
+
+
+def _statement_sources_cell(person: Person, field_name: str) -> str:
+    """One field's statements as a JSON array in arrival order (D196).
+
+    Each entry names the stating document, the raw stated text and whether
+    that statement currently supplies the derived scalar.  Evidence text is
+    deliberately omitted (D196) -- the statements are here to let a reviewer
+    see agreement/disagreement per field, not to duplicate the GEDCOM TEXT
+    payload.  ``value`` is the raw stated text (never a normalized scalar,
+    MEM990), so a ``death_context`` renders as its ``display_value()``
+    string.  Arrival order is canonical (D193), so no ``sort_keys``.
+    """
+    entries = [
+        {
+            "url": statement.document_url,
+            "value": statement.value_text(),
+            "winner": person.winner.get(field_name) == statement.statement_id,
+        }
+        for statement in person.statements_for(field_name)
+    ]
+    return json.dumps(entries, ensure_ascii=False)
 
 
 def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structural_fam: float) -> None:
@@ -45,6 +82,7 @@ def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structu
             "father", "mother", "spouses",
             "sex", "birth_year", "birth_place", "death_year", "death_place",
             "depth_discovered", "notes", "sources",
+            *[f"{field}_sources" for field in _STATEMENT_SOURCE_FIELDS],
         ])
         for person in sorted(graph.people(), key=lambda p: p.id):
             writer.writerow([
@@ -72,6 +110,7 @@ def _write_people_csv(graph: PersonGraph, path: Path, min_confidence_for_structu
                 # as authoritative as a clean record.
                 " | ".join(person.notes),
                 "; ".join(person.sources),
+                *[_statement_sources_cell(person, field) for field in _STATEMENT_SOURCE_FIELDS],
             ])
 
 

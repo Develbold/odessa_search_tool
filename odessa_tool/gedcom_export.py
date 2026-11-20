@@ -335,6 +335,59 @@ def write_gedcom(
             lines.append(f"{level + 1} DATA")
             _add_text(lines, level + 2, "TEXT", evidence_text)
 
+    def _emit_statement_citations(
+        lines: list[str], level: int, person: Person, fields: list[str],
+    ) -> None:
+        """Cite every document that stated one of ``fields`` (M065/S03).
+
+        ``_emit_citations`` can only cite the WINNING value, because
+        ``fact_provenance`` holds one ``FactSource`` per field. The
+        statement store (D195) keeps every claim, so a losing document's
+        claim stays visible here: a reviewer in Gramps sees that three
+        documents state this birth year, not just the one whose value won.
+
+        Dedup is identical to ``_emit_citations`` -- one citation per
+        distinct ``(document_url, evidence_text)`` pair across all the
+        fields of one fact block -- so a single-document graph still emits
+        exactly one citation and the ``@S<n>@`` numbering is unchanged.
+
+        Three shapes, matching the store's own semantics:
+
+        * a SOURCE-LESS statement (empty ``document_url`` -- a
+          provenance-less copy or a value with no document) cites nothing:
+          honest absence, never a fabricated SOUR;
+        * a statement with evidence rows contributes one pair per row
+          ``(document_url, evidence_text)``, so a claim corroborated by two
+          rows on the same sheet yields two visible citations;
+        * a statement with a document but no evidence rows contributes
+          ``(document_url, "")`` -- the empty ``TEXT`` line is the D028
+          visible gap, not a dropped citation.
+
+        Arrival order is canonical (D193): fields in the caller's order,
+        then ``statements_for`` order within each field.
+        """
+        seen: list[tuple[str, str]] = []
+        for field in fields:
+            for statement in person.statements_for(field):
+                url = statement.document_url
+                if not url:
+                    continue
+                if statement.evidence:
+                    for fact_source in statement.evidence:
+                        pair = (url, fact_source.evidence_text)
+                        if pair not in seen:
+                            seen.append(pair)
+                else:
+                    pair = (url, "")
+                    if pair not in seen:
+                        seen.append(pair)
+        for url, evidence_text in seen:
+            snum = _register_source(url)
+            lines.append(f"{level} SOUR @S{snum}@")
+            lines.append(f"{level + 1} PAGE {_escape(url)}")
+            lines.append(f"{level + 1} DATA")
+            _add_text(lines, level + 2, "TEXT", evidence_text)
+
     lines: list[str] = []
 
     # HEAD
@@ -385,14 +438,16 @@ def write_gedcom(
                 lines.extend(kinship_tags)
         if person.sex in ("M", "F"):
             lines.append(f"1 SEX {person.sex}")
-            _emit_citations(lines, 2, person.fact_provenance, ["sex"])
+            _emit_statement_citations(lines, 2, person, ["sex"])
         if person.birth_year or person.birth_place:
             lines.append("1 BIRT")
             if person.birth_year:
                 lines.append(f"2 DATE {_format_gedcom_date(person.birth_year)}")
             if person.birth_place:
                 lines.append(f"2 PLAC {_escape(person.birth_place)}")
-            _emit_citations(lines, 2, person.fact_provenance, ["birth_year", "birth_place"])
+            _emit_statement_citations(
+                lines, 2, person, ["birth_year", "birth_place"],
+            )
         if person.death_year or person.death_place or person.death_context is not None:
             lines.append("1 DEAT")
             if person.death_year:
@@ -416,8 +471,8 @@ def write_gedcom(
                     # The verbatim remark, not the parsed reading: it is
                     # what a reviewer re-checks against the document.
                     _add_text(lines, 2, "NOTE", context_source.evidence_text)
-            _emit_citations(
-                lines, 2, person.fact_provenance,
+            _emit_statement_citations(
+                lines, 2, person,
                 ["death_year", "death_place", "death_context"],
             )
 

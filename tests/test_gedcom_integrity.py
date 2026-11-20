@@ -105,8 +105,14 @@ def _build_graph() -> tuple[PersonGraph, dict[str, object]]:
     disconnected = _p(graph, "Emil", "Vogt")
 
     # A cited vital fact, so the export carries a level-2 ``SOUR @S1@``.
-    father.birth_year = "1870"
-    father.fact_provenance["birth_year"] = FactSource(SHEET_URL, BIRTH_ROW)
+    # Written through the statement funnel (M065/S03): the writer cites
+    # ``person.statements_for``, so a direct ``fact_provenance`` assignment
+    # would be a citation no document-backed statement supports.
+    graph.merge_person_attrs(
+        father.id,
+        fact_sources={"birth_year": FactSource(SHEET_URL, BIRTH_ROW)},
+        birth_year="1870",
+    )
 
     graph.add_relationship(_rel("spouse", father, mother))
     graph.add_relationship(_rel("parent-child", father, root))

@@ -24,10 +24,27 @@ Definitions (all fixed so two runs on one corpus print identical numbers):
   relative's ``sources`` URL that has no stored text.  The second kind keeps
   a source the graph recorded but the export cannot replay visible as an
   uncovered record instead of silently dropping it.
-* **Covered** -- the pair's document URL appears as a person fact's
-  ``document_url`` or as a relationship's ``evidence.document_url``.  A
-  covered record is evidence the current engine already turned that document
-  into a fact or edge for that person.
+* **Covered** -- two modes, identical record set, different provenance:
+
+  - *winner* (the default) -- the pair's document URL appears as a person
+    fact's ``document_url`` or as a relationship's ``evidence.document_url``.
+    A covered record is evidence the current engine already turned that
+    document into a *derived* fact (the value that won the merge) or an edge
+    for that person.  This is the standing baseline.
+  - *statement* (``--statement-mode``) -- the pair's document URL appears as
+    any of the person's ``statements[].document_url`` (schema 2, D193: every
+    document the engine recorded a claim for, winners and losers alike), plus
+    the same relationship ``evidence.document_url`` (relationships carry no
+    statements).  This is parser reach: how many records the engine actually
+    parsed for that person, whether or not the value survived the merge.
+    Statement coverage is a superset of winner coverage, so the gap between
+    the two is exactly the losing claims' documents -- the F2 shape (winner
+    counts 12 of 81 blood pairs while the run parsed ~66 for the right
+    person, D195).
+
+  The default stays winner-based so the standing M053 baseline and the F2
+  ``covered 8 -> 12`` records remain comparable; a ``--compare`` across the
+  two modes is refused (the record carries a top-level ``mode`` for that).
 * **Bessarabian** -- a document URL that the cache maps only under the
   ``Bessarabian Collection`` category is excluded; it is the population the
   parsers already cover.  A URL mapped under at least one other category is
@@ -71,6 +88,8 @@ Usage::
         --cache-dir .odessa_cache
     python scripts/non_bessarabian_coverage.py --json \\
         > baseline.json                 # save a baseline
+    python scripts/non_bessarabian_coverage.py --statement-mode --json \\
+        > statement_baseline.json       # same corpus, parser-reach coverage
     python scripts/non_bessarabian_coverage.py --compare baseline.json
 
 The report body is the standing benchmark: it is byte-identical for two runs
@@ -487,6 +506,38 @@ def build_covered_pairs(export) -> set[tuple[str, str]]:
     return covered
 
 
+def build_covered_pairs_statement_mode(export) -> set[tuple[str, str]]:
+    """Every ``(person_id, document_url)`` pair the export parsed a claim for.
+
+    Sibling of :func:`build_covered_pairs` for ``--statement-mode``: coverage
+    here is parser reach, so it reads the schema-2 per-person ``statements``
+    list -- a document that supplied a *losing* claim still proves the engine
+    parsed it for that person, and the derived-winner ``facts`` list cannot
+    see it.  Relationships carry no statements, so the evidence loop is the
+    same one winner mode uses and covers both endpoints.
+
+    A schema-1 export (or a hand-built one) simply has no ``statements`` key:
+    the person then contributes nothing beyond relationship evidence, which is
+    the honest reading of "no statement provenance recorded".
+    """
+    covered: set[tuple[str, str]] = set()
+    for person_id, person in export.people_by_id.items():
+        for statement in person.get("statements") or []:
+            if not isinstance(statement, dict):
+                continue
+            url = statement.get("document_url")
+            if url:
+                covered.add((person_id, url))
+    for rel in export.index.get("relationships") or []:
+        url = (rel.get("evidence") or {}).get("document_url")
+        if not url:
+            continue
+        for endpoint in (rel.get("person_a"), rel.get("person_b")):
+            if endpoint:
+                covered.add((endpoint, url))
+    return covered
+
+
 def _empty_group() -> dict:
     return {
         "documents": 0,
@@ -521,12 +572,20 @@ def build_report(
     index_path: Path | str,
     kinship_csv: Path | str | None = None,
     cache_dir: Path | str | None = None,
+    statement_mode: bool = False,
 ) -> dict:
     """Measure the corpus and return the name-free report dict.
 
     Raises :class:`CorpusAbsent` when the index, kinship CSV or response cache
     is not present (``main`` prints an explicit message and exits 0); raises
     ``OSError``/``ValueError`` for a present-but-unreadable input (exit 2).
+
+    ``statement_mode`` swaps only the coverage provenance
+    (:func:`build_covered_pairs_statement_mode` instead of
+    :func:`build_covered_pairs`); the record set, every aggregation and every
+    other key are identical, so the two modes report the same denominator and
+    a comparable ``covered``.  The chosen mode is stamped into the record as
+    ``mode`` because a saved baseline is only comparable within one mode.
 
     Reads every input read-only.  The report carries no paths, names or row
     text -- only counts, category/format names and public URLs.
@@ -645,7 +704,11 @@ def build_report(
                 _add_document(per_format[FORMAT_UNKNOWN], None, None, None)
 
     all_records = records | source_records
-    covered_pairs = build_covered_pairs(export)
+    covered_pairs = (
+        build_covered_pairs_statement_mode(export)
+        if statement_mode
+        else build_covered_pairs(export)
+    )
     covered = all_records & covered_pairs
     uncovered = all_records - covered_pairs
     stored_pairs = {(pid, url) for pid, url in all_records if documents.get(url, {}).get("text") is not None}
@@ -675,6 +738,7 @@ def build_report(
 
     report = {
         "schema_version": SCHEMA_VERSION,
+        "mode": "statement" if statement_mode else "winner",
         "corpus": {
             "cache_available": True,
             "documents_stored": sum(
@@ -725,14 +789,21 @@ def _is_count(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def load_baseline(path: Path | str) -> dict:
+def load_baseline(path: Path | str, expected_mode: str = "winner") -> dict:
     """Read and validate one ``--json`` baseline record.
 
     Raises :class:`BaselineUnreadable` (exit 2, one line naming the file) for
     a missing/unreadable file, corrupt JSON, a non-object, a record without
-    the comparison keys, a foreign ``schema_version``, or a counter that is
-    not a non-negative int.  Validation happens before the corpus is measured
-    so a broken baseline never yields a plausible-looking delta.
+    the comparison keys, a foreign ``schema_version``, a record from the other
+    coverage mode, or a counter that is not a non-negative int.  Validation
+    happens before the corpus is measured so a broken baseline never yields a
+    plausible-looking delta.
+
+    ``mode`` is additive, so a baseline written before statement mode carries
+    none and reads as ``"winner"`` -- the mode it was measured in.  Comparing
+    a statement-mode run against a winner-mode baseline (or vice versa) would
+    print a real-looking coverage jump that is pure definition change, so it
+    fails closed instead.
     """
     path = Path(path)
     try:
@@ -757,6 +828,17 @@ def load_baseline(path: Path | str) -> dict:
             f"{path}: baseline schema_version {record['schema_version']!r} "
             f"cannot be compared with schema {SCHEMA_VERSION} "
             "(regenerate the baseline with this script)"
+        )
+    mode = record.get("mode", "winner")
+    if not isinstance(mode, str) or mode not in ("winner", "statement"):
+        raise BaselineUnreadable(
+            f"{path}: baseline mode {mode!r} is not a coverage mode "
+            "(expected 'winner' or 'statement')"
+        )
+    if mode != expected_mode:
+        raise BaselineUnreadable(
+            f"{path}: baseline mode {mode!r} cannot be compared with a "
+            f"{expected_mode!r}-mode run (save the baseline in the same mode)"
         )
     if not isinstance(record["totals"], dict):
         raise BaselineUnreadable(f"{path}: baseline totals is not a JSON object")
@@ -873,7 +955,8 @@ def render_text(report: dict) -> str:
     corpus = report["corpus"]
     totals = report["totals"]
     lines: list[str] = [
-        f"Non-Bessarabian coverage audit (name-free; schema {report['schema_version']})",
+        f"Non-Bessarabian coverage audit (name-free; schema {report['schema_version']}; "
+        f"{report.get('mode', 'winner')} mode)",
         "",
         "Corpus",
         f"  stored documents: {corpus['documents_stored']}",
@@ -1047,6 +1130,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "missing source URLs); the baseline path is never echoed in the body"
         ),
     )
+    parser.add_argument(
+        "--statement-mode",
+        action="store_true",
+        dest="statement_mode",
+        help=(
+            "recompute 'covered' from each person's statements (parser reach: "
+            "every document the engine recorded a claim for, losing claims "
+            "included) instead of the derived-winner facts; the default "
+            "winner mode stays the standing baseline, and --compare refuses a "
+            "cross-mode baseline"
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -1059,10 +1154,11 @@ def _one_line(exc: BaseException) -> str:
 def main(argv: list[str] | None = None) -> int:
     """Run the audit and print the report; returns the process exit code."""
     args = _parse_args(argv)
+    mode = "statement" if args.statement_mode else "winner"
     baseline = None
     if args.compare:
         try:
-            baseline = load_baseline(args.compare)
+            baseline = load_baseline(args.compare, expected_mode=mode)
         except BaselineUnreadable as exc:
             print(f"{SUMMARY_PREFIX} cannot read baseline: {_one_line(exc)}", file=sys.stderr)
             return EXIT_INPUT_ERROR
@@ -1074,6 +1170,7 @@ def main(argv: list[str] | None = None) -> int:
             args.index,
             kinship_csv=args.kinship_csv,
             cache_dir=cache_dir,
+            statement_mode=args.statement_mode,
         )
     except CorpusAbsent as exc:
         print(f"{SUMMARY_PREFIX} {_one_line(exc)}")

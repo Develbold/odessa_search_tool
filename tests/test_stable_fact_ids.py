@@ -19,7 +19,9 @@ The promises pinned here:
     re-derives person/warning ids from an owner ``stable_id`` when the
     explicit field is absent, and answers "" (never a match) for a legacy
     entry that carries neither;
-(e) ``SCHEMA_VERSION`` and every pre-existing fact id stay unchanged.
+(e) every pre-existing fact id stays unchanged (the index schema is 2
+    since M065/S02, D193 -- an additive per-person ``statements`` list;
+    the fact ids this file pins are unaffected).
 
 Synthetic names and invented dates only (INV-05); every name is drawn from
 ``scripts/scan_personal_data.py``'s committed synthetic pool.
@@ -170,7 +172,7 @@ def _stable_fact_ids(index: dict) -> set[str]:
 def test_person_entry_carries_the_graph_stable_id(tmp_path: Path):
     graph = _build_graph()
     index = _export(graph, tmp_path / "run")
-    assert index["schema_version"] == 1
+    assert index["schema_version"] == 2  # M065/S02 (D193): additive statements
     for person in graph.people():
         entry = _person(index, graph.person_stable_id(person))
         assert entry["id"] == person.id

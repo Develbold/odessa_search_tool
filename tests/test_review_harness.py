@@ -987,9 +987,46 @@ def test_non_object_index_rejected(tmp_path):
 
 def test_future_schema_version_rejected(tmp_path):
     path = tmp_path / "future_review.json"
-    path.write_text(json.dumps({"schema_version": 2, "documents_dir": "docs"}), encoding="utf-8")
+    path.write_text(json.dumps({"schema_version": 3, "documents_dir": "docs"}), encoding="utf-8")
     with pytest.raises(ValueError, match="schema_version"):
         rh.load_review_export(path)
+
+
+def test_schema_version_2_accepted(tmp_path):
+    """D193: schema_version 2 is the additive-statements shape -- the
+    loader must accept it (the ``statements`` key is additive and ignored
+    here) while still accepting schema_version 1."""
+    path = tmp_path / "v2_review.json"
+    path.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+            "documents_dir": "docs",
+            "people": [
+                {
+                    "id": "P1", "primary_given": "Wilhelm",
+                    "primary_surname": "Gruneberg",
+                    "facts": [
+                        {"field": "birth_year", "fact_id": "P1/birth_year",
+                         "value": "1895", "document_url": None},
+                    ],
+                    "statements": [
+                        {"field": "birth_year", "value": "1895",
+                         "document_url": None, "document": None,
+                         "statement_id": "S1", "stable_id": "abc123",
+                         "winner": True, "evidence": []},
+                    ],
+                },
+            ],
+            "relationships": [],
+            "marriages": [],
+            "documents": [],
+        }),
+        encoding="utf-8",
+    )
+    export = rh.load_review_export(path)
+    assert export.index["schema_version"] == 2
+    assert export.people_by_id["P1"]["statements"][0]["winner"] is True
 
 
 @pytest.mark.parametrize("bad_dir", ["..", "sub/dir", "", 12])

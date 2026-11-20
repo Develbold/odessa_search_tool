@@ -441,7 +441,9 @@ def test_default_run_stamps_linked_gedcom_membership_matching_the_linked_gedcom(
             f"person {person['id']} entry carries no linked_gedcom stamp"
         )
         assert isinstance(person["linked_gedcom"], bool)
-    assert index["schema_version"] == 1, "additive-only: SCHEMA_VERSION stays 1"
+    # Schema 2 (M065/S02, D193): additive ``statements`` per person beside
+    # the unchanged ``facts``; both loaders accept schema_version 1 and 2.
+    assert index["schema_version"] == 2, "schema 2: additive statements per person"
 
     # The linked-true set is exactly the linked GEDCOM's INDI contents.
     true_names = {

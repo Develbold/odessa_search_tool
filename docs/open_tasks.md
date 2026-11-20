@@ -7746,6 +7746,59 @@ partial sample. The committed proof surfaces are the three parser test
 files, `tests/test_non_bessarabian_coverage.py`,
 `tests/test_non_bessarabian_format_registry.py`, and the command itself.
 
+### Statement-mode coverage (M065/S05): the re-derivation F2 predicted, with the real-corpus numbers still owed
+
+F2 settled that the coverage bound was provenance granularity, not crawl
+order: the export kept one citation per vital field (first-cited/winning
+claim wins), so the benchmark could not see the 66 of 81 blood pairs the run
+had parsed for the right person. D195 predicted the fix: a coverage view that
+reads every recorded statement's document, not just the derived winner's.
+M065/S05 adds exactly that as `--statement-mode` on
+`scripts/non_bessarabian_coverage.py`.
+
+- The default stays winner-based (`mode: "winner"`): `covered` is the same
+  M053 baseline, and the F2 `covered 8 -> 12` records stay comparable.
+- `--statement-mode` (`mode: "statement"`) recomputes `covered` from each
+  person's `statements[].document_url` plus the unchanged relationship
+  evidence. The record set is identical in both modes, so only the numerator
+  moves; statement coverage is a strict superset of winner coverage, and the
+  difference is the losing claims' documents.
+- The `--json` record gains a top-level `mode` field, and `--compare` refuses
+  a cross-mode baseline (exit 2, one line naming the mismatch). A baseline
+  without a `mode` key reads as `winner`, the mode it was measured in.
+
+**The real-corpus re-derivation is owed and operator-owned.** This worktree
+carries no review export, documents store or response cache, so the numbers
+below are the F2 figures and the prediction, **not** a fresh measurement;
+nothing here is re-derived locally and MEM945's rule applies -- do not fill
+this in from a partial sample or a guess. On the F2 corpus the expectation is:
+
+| mode | covered blood-relative person-document records |
+| --- | --- |
+| winner (default) | **12** of 81 (unchanged; the F2 number) |
+| statement (`--statement-mode`) | expected to approach **66** of 81 -- the pairs the F2 run parsed for the right person (D195) |
+
+The exact reproduction sequence on the warm host holding that corpus (both
+runs read-only, both name-free; the saved records are untracked operator
+state):
+
+```bash
+python3 scripts/non_bessarabian_coverage.py --json \
+    > odessa_results/nb_coverage_statement_winner.json
+python3 scripts/non_bessarabian_coverage.py --statement-mode --json \
+    > odessa_results/nb_coverage_statement_reach.json
+```
+
+The first record should keep `totals.covered` at 12 (`mode: "winner"`); the
+second should report `mode: "statement"` with a covered count approaching 66.
+If it does not, the gap is in the statements' document provenance, not in the
+mode, and should be investigated before the number is recorded anywhere.
+Record the two files (or their totals and the corpus shape) beside the F2
+record in this section once measured; until then this remains an owed
+warm-host step. The semantics themselves are pinned offline by
+`tests/test_non_bessarabian_coverage.py` (synthetic two-document
+disagreement fixtures, cross-mode refusal, schema-1 back-compat).
+
 ## 63. BUG TICKET — M057 closed while two row-context contamination shapes it should see were measurable: a bare child-list row's birth fact fused onto a spouse identity, and person surnames harvested from page neighbours (2026-11-19)
 
 Ticket recorded from an operator analysis of the current Musterberg export

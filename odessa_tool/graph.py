@@ -19,7 +19,17 @@ from typing import Iterable, Literal
 import networkx as nx
 
 from . import person_identity
-from .models import Evidence, FactSource, FamilyGroup, Person, RelationCandidate, RelationType, Relationship
+from .models import (
+    STATEMENT_FIELDS,
+    Evidence,
+    FactSource,
+    FactStatement,
+    FamilyGroup,
+    Person,
+    RelationCandidate,
+    RelationType,
+    Relationship,
+)
 
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
 from .normalization import (
@@ -1742,6 +1752,45 @@ class PersonGraph:
             f"{verdict}.{unclear_sentence} Verify against the source documents."
         )
 
+    def _record_statement(
+        self,
+        person: "Person",
+        field_name: str,
+        value: object,
+        new_source: "FactSource | None",
+    ) -> "FactStatement":
+        """Append one arriving document's claim to the person's statement
+        store (M065/S01, D195).
+
+        Called before the merge's winner policy runs, so a value that
+        loses -- a less precise date, a conflicting place, a losing
+        plurality challenger, a split identity's rejected place -- is
+        still recorded with the document that stated it.  Appending never
+        moves the winner; the caller points the field separately and only
+        when today's policy would have stored that value.
+
+        The statement's value is the spelling the field itself stores:
+        places use their canonical naming (the same `canonical_place` the
+        first-set write applies), every other field its raw value.  A
+        claim arriving without a `FactSource` is recorded source-less
+        (empty `document_url`), exactly the provenance-less copy
+        semantics today's write had.
+        """
+        if field_name in _PLACE_FIELDS:
+            model_value = canonical_place(value)
+            if not model_value:
+                model_value = value
+        else:
+            model_value = value
+        document_url = new_source.document_url if new_source is not None else ""
+        evidence = (new_source,) if new_source is not None else ()
+        return person._append_statement(
+            field_name,
+            model_value,
+            document_url=document_url,
+            evidence=evidence,
+        )
+
     def _apply_date_plurality(
         self,
         person: "Person",
@@ -1788,6 +1837,13 @@ class PersonGraph:
         if label is None:
             return None
         challenger_url = new_source.document_url if new_source else None
+        # The challenger's own statement: merge_person_attrs appended it
+        # before calling here, so this resolves the recorded claim rather
+        # than minting a second one.  A caller that reached here without
+        # that append still gets a correct record through the same helper.
+        challenger_statement = self._record_statement(
+            person, field_name, new_value, new_source
+        )
         self._add_date_tally(person_id, field_name, new_value, challenger_url)
 
         incumbent_year = _extract_year(existing)
@@ -1819,7 +1875,7 @@ class PersonGraph:
             values_str = ", ".join(_fmt(v) for v in sorted_vals)
 
             if challenger_count > incumbent_count:
-                setattr(person, field_name, new_value)
+                person._set_winner(field_name, challenger_statement.statement_id)
                 if new_source is not None:
                     person.fact_provenance[field_name] = new_source
                 verdict = f"swapped to plurality value {new_value!r}"
@@ -1879,7 +1935,7 @@ class PersonGraph:
         values_str = ", ".join(_fmt(v) for v in sorted_vals)
 
         if challenger_votes > incumbent_votes:
-            setattr(person, field_name, new_value)
+            person._set_winner(field_name, challenger_statement.statement_id)
             if new_source is not None:
                 person.fact_provenance[field_name] = new_source
             verdict = (
@@ -1931,20 +1987,38 @@ class PersonGraph:
             # exported without a SOUR citation rather than a fabricated one.
             new_source = fact_sources.get(field_name) if fact_sources else None
             existing = getattr(person, field_name, None)
+            if field_name not in STATEMENT_FIELDS:
+                # A plain scalar beside the derived vitals (today only
+                # death_kind, which duplicates death_context.kind). It has
+                # no statement store and keeps today's first-set
+                # assignment; a second value never overwrote it anyway
+                # (its label is absent from _CONFLICT_FIELD_LABELS, so the
+                # conflict/plurality branches below produce nothing).
+                if not existing:
+                    setattr(person, field_name, value)
+                continue
+            # M065/S01: record the arriving document's claim before the
+            # winner policy runs, so a value that loses -- a less precise
+            # date, a conflicting place, a losing plurality challenger, a
+            # split identity's rejected place -- stays on the record with
+            # the document that stated it (D195). Appending never moves
+            # the winner; the branches below do, exactly where today's
+            # write happened.
+            incoming = self._record_statement(
+                person, field_name, value, new_source
+            )
             if not existing:
                 # Places are stored under their canonical naming (the
                 # first-listed spelling from the curated place groups), so
                 # the export names a village the way the reviewed list
-                # declares it. Person names are NOT canonicalized here --
-                # they keep their source spelling.
+                # declares it -- _record_statement appended exactly that
+                # spelling as the winner's value. Person names are NOT
+                # canonicalized here: they keep their source spelling.
                 if field_name in _PLACE_FIELDS:
-                    stored = canonical_place(value)
                     note = _place_merge_note(field_name, value)
                     if note and note not in person.notes:
                         person.notes.append(note)
-                else:
-                    stored = value
-                setattr(person, field_name, stored)
+                person._set_winner(field_name, incoming.statement_id)
                 if new_source is not None:
                     person.fact_provenance[field_name] = new_source
                     if field_name in _DATE_FIELDS:
@@ -1968,7 +2042,7 @@ class PersonGraph:
                     old_tally = f_tallies.pop(existing, set())
                     old_tally.add(new_source.document_url)
                     f_tallies[value] = old_tally
-                setattr(person, field_name, value)
+                person._set_winner(field_name, incoming.statement_id)
                 if new_source is not None:
                     person.fact_provenance[field_name] = new_source
                 # A refiner without provenance of its own leaves the
@@ -2827,6 +2901,12 @@ class PersonGraph:
         matching memo."""
         original = self._people[person_id]
         new_id = self._new_id()
+        # The vitals keywords ARE the statement path (M065/S01): Person's
+        # constructor translates each inherited value into a SOURCE-LESS
+        # statement (empty document_url) and points the winner at it, which
+        # is exactly the split's provenance-less copy semantics.  The
+        # original keeps every documented claim, so documented provenance is
+        # partitioned across the split rather than duplicated onto it.
         new_person = Person(
             id=new_id,
             primary_given=original.primary_given,
@@ -3427,6 +3507,41 @@ class PersonGraph:
                 death_year=str(death.year),
             )
 
+    @staticmethod
+    def _move_field_statements(
+        source: "Person", target: "Person", field_name: str,
+    ) -> None:
+        """Move every recorded claim for one statement-backed field from
+        ``source`` to ``target`` (M065/S01, D195).
+
+        The claims keep their document and evidence -- the death's citing
+        documents travel with the fact -- and the target adopts the
+        source's winner only when the target states no value of its own.
+        The source then FORGETS the field's statements, not merely its
+        pointer: the caller established the death is not the source's, so a
+        later derived read must not resurrect it.
+        """
+        source_winner = source.winner_statement(field_name)
+        adopt_winner = target.winner.get(field_name) is None
+        for statement in source.statements_for(field_name):
+            target._append_statement(
+                statement.field,
+                statement.value,
+                document_url=statement.document_url,
+                evidence=statement.evidence,
+            )
+        source._forget_statements(field_name)
+        if adopt_winner and source_winner is not None:
+            adopted = target.statements.get(
+                (
+                    source_winner.field,
+                    source_winner.value,
+                    source_winner.document_url,
+                )
+            )
+            if adopted is not None:
+                target._set_winner(field_name, adopted.statement_id)
+
     def _transfer_death_facts(self, source_id: str, target_id: str) -> list[str]:
         """Move a stated death (year, place, context, kind) and everything
         that cites it from one identity to another, returning the field names
@@ -3449,9 +3564,19 @@ class PersonGraph:
             if getattr(source, field) is not None
         ]
         for field in moved_fields:
-            if getattr(target, field) is None:
-                setattr(target, field, getattr(source, field))
-            setattr(source, field, None)
+            if field in STATEMENT_FIELDS:
+                # A statement-backed death field travels as its recorded
+                # claims (M065/S01, D195): every document that stated the
+                # death now cites the person the death belongs to, and the
+                # target adopts the winner only when it states no value of
+                # its own -- a stated target value is never overwritten.
+                self._move_field_statements(source, target, field)
+            else:
+                # death_kind is a plain field beside the derived
+                # death_context; it copies first-set like before.
+                if getattr(target, field) is None:
+                    setattr(target, field, getattr(source, field))
+                setattr(source, field, None)
         for field in moved_fields:
             provenance = source.fact_provenance.pop(field, None)
             if provenance is not None and field not in target.fact_provenance:
@@ -3491,9 +3616,15 @@ class PersonGraph:
         death = parse_date(person.death_year)
         if death is None:
             return None
-        for field in ("death_year", "death_place", "death_context", "death_kind"):
-            setattr(person, field, None)
+        # Remove the withheld claims rather than demoting their winner
+        # (M065/S01, D195): the graph proved this death is not the person's,
+        # so a later derived read must not resurrect it from a lower-priority
+        # statement.  death_kind is the plain field beside death_context.
+        for field in ("death_year", "death_place", "death_context"):
+            person._forget_statements(field)
             person.fact_provenance.pop(field, None)
+        person.death_kind = None
+        person.fact_provenance.pop("death_kind", None)
         self._date_tallies.pop(person_id, None)
         # A death-disagreement note describes a fact that is no longer here.
         person.notes = [
@@ -4152,6 +4283,56 @@ class PersonGraph:
                     keeper_id, duplicate_id, "duplicate-identity", changes, logger,
                 )
 
+    @staticmethod
+    def _move_identity_statements(
+        keeper: "Person", duplicate: "Person",
+    ) -> tuple[int, int]:
+        """Move every statement the duplicate holds onto the keeper and
+        adopt the duplicate's winner for a field the keeper does not state
+        (M065/S01, D195).
+
+        Returns ``(appended, deduped)`` counts -- the name-free quantity the
+        identity merge's DEBUG line reports.  A claim the keeper already
+        holds (same ``(field, value, document)`` key) is deduped there, with
+        the duplicate's matched evidence rows unioned into it; a claim only
+        the duplicate held is appended with its document and evidence.  The
+        keeper's incumbent pointer always wins: a field is re-pointed only
+        when the keeper has no winner, and then at the keeper's own statement
+        for the duplicate's winning claim (ids are per-person, so the
+        duplicate's id is never transplanted).
+        """
+        appended = 0
+        deduped = 0
+        for statement in list(duplicate.statements.values()):
+            key = (statement.field, statement.value, statement.document_url)
+            existed = key in keeper.statements
+            keeper._append_statement(
+                statement.field,
+                statement.value,
+                document_url=statement.document_url,
+                evidence=statement.evidence,
+            )
+            if existed:
+                deduped += 1
+            else:
+                appended += 1
+        for field_name in STATEMENT_FIELDS:
+            if keeper.winner.get(field_name) is not None:
+                continue
+            duplicate_winner = duplicate.winner_statement(field_name)
+            if duplicate_winner is None:
+                continue
+            adopted = keeper.statements.get(
+                (
+                    duplicate_winner.field,
+                    duplicate_winner.value,
+                    duplicate_winner.document_url,
+                )
+            )
+            if adopted is not None:
+                keeper._set_winner(field_name, adopted.statement_id)
+        return appended, deduped
+
     def _merge_identity(
         self, keeper_id: str, duplicate_id: str, reason: str,
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
@@ -4227,13 +4408,28 @@ class PersonGraph:
         if self._parent_child_graph.has_node(duplicate_id):
             self._parent_child_graph.remove_node(duplicate_id)
 
-        # Fill gaps on the keeper from the duplicate.
-        for field in (
-            "birth_year", "birth_place", "death_year", "death_place",
-            "death_context", "death_kind", "sex",
-        ):
-            if getattr(keeper, field) is None and getattr(duplicate, field) is not None:
-                setattr(keeper, field, getattr(duplicate, field))
+        # Move the duplicate's statements onto the keeper (M065/S01, D195):
+        # every (field, value, document) claim the duplicate held is now a
+        # claim the surviving identity holds, deduped on the same key with
+        # the evidence tuple unioned, and each field the keeper did not
+        # already supply adopts the duplicate's winner.  The keeper's
+        # incumbent is decided first, so a value the keeper already states
+        # is never displaced -- exactly the old first-set fill's value
+        # semantics, but a value that LOST on the duplicate (a coarse date,
+        # a conflicting place) moves across as a recorded claim instead of
+        # vanishing with the node.
+        appended, deduped = self._move_identity_statements(keeper, duplicate)
+        if keeper.death_kind is None and duplicate.death_kind is not None:
+            # death_kind is a plain field beside the derived death_context;
+            # it copies first-set like before.
+            keeper.death_kind = duplicate.death_kind
+        logger.debug(
+            "[statements] action=merge-identity person=%s appended=%d "
+            "deduped=%d",
+            keeper_id,
+            appended,
+            deduped,
+        )
         for field in (
             "birth_year", "birth_place", "death_year", "death_place",
             "death_context", "sex",

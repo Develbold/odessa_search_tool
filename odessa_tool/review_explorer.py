@@ -28,7 +28,8 @@ The contract is structural, not a matter of defaults:
 Stores:
 
 - Documents store: a sibling directory named by the ``documents_dir`` key
-  in the index (required; every schema_version 1 export has this key).
+  in the index (required; every schema_version 1 and 2 export has this
+  key).
 - Graphs store (legacy, optional): a sibling directory named by the
   ``graphs_dir`` key in an older index.  A file that exists there is
   served byte-identically, so a pre-existing store and the pre-M008
@@ -255,7 +256,7 @@ def _graph_content_type(name: str) -> str:
 _ALLOWED_HOST_NAMES = frozenset({"127.0.0.1", "localhost"})
 
 _PARENT_CHILD = "parent-child"
-#: A schema_version 1 index holds exactly these relationship types (the
+#: A schema_version 1 or 2 index holds exactly these relationship types (the
 #: exporter writes what PersonGraph.relationships() holds); anything else
 #: is a loud load error, never a guessed bucket.
 _SYMMETRIC_BUCKETS = {"spouse": "spouses", "sibling": "siblings"}
@@ -450,10 +451,10 @@ class ReviewSession:
         if not isinstance(index, dict):
             raise ValueError(f"{index_path}: review index is not a JSON object")
         version = index.get("schema_version")
-        if version != 1:
+        if version not in (1, 2):
             raise ValueError(
                 f"{index_path}: unsupported schema_version {version!r} -- this explorer "
-                "serves schema_version 1 review exports only (regenerate the export)"
+                "serves schema_version 1 and 2 review exports only (regenerate the export)"
             )
         documents_dir_name = index.get("documents_dir")
         if (
@@ -716,7 +717,7 @@ class ReviewSession:
             else:
                 raise ValueError(
                     f"{self.index_path}: relationship {rel.get('fact_id')!r} has unsupported "
-                    f"type {rel_type!r} -- a schema_version 1 index holds only parent-child, "
+                    f"type {rel_type!r} -- a schema_version 1 or 2 index holds only parent-child, "
                     "spouse and sibling edges"
                 )
         return adjacency
@@ -2940,6 +2941,11 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .verdict-cell { min-width: 160px; }
 .verdict-badge { display: inline-block; font-size: 0.78rem; font-weight: bold; padding: 0.1rem 0.3rem; border-radius: 3px; margin-right: 0.3rem; }
 .verdict-correct { background: #d4f4dd; color: #1a6630; }
+/* M065 S04 (R112): the winner marker on the additive statement view --
+   the one stated value the derived fact kept, in the same green as the
+   correct-verdict badge.  Strictly data-driven: only a truthy
+   stmt.winner renders it. */
+.winner-badge { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; border-radius: 3px; background: #d4f4dd; color: #1a6630; border: 1px solid #9fae91; }
 .verdict-incorrect { background: #f4d4d4; color: #6b1a1a; }
 .verdict-comment-text { font-size: 0.78rem; color: #4a3f2f; font-style: italic; display: block; margin-bottom: 0.2rem; }
 .verdict-input { font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 100px; }
@@ -3769,6 +3775,80 @@ function factsTable(facts, personId, factKind) {
   return table;
 }
 
+/* M065 S04 (R112): one statement's evidence rows, rendered through the
+   shared evidenceCell shape (a <code> matched snippet plus its parser
+   note).  The first row goes inline; any further rows become .note
+   lines, so a claim matched in two documents still shows every snippet.
+   Text only -- every node is built with el()/textContent. */
+function statementEvidence(evidenceList) {
+  var rows = (evidenceList || []).filter(function (ev) {
+    return !!ev && (typeof ev.evidence_text === "string" || !!ev.note);
+  });
+  var cell = el("td");
+  if (!rows.length) {
+    // The export keeps an empty list for a source-less claim: honest absence.
+    cell.appendChild(el("span", "note", "no evidence text"));
+    return cell;
+  }
+  var first = evidenceCell(rows[0].evidence_text, rows[0].note);
+  while (first.firstChild) { cell.appendChild(first.firstChild); }
+  rows.slice(1).forEach(function (ev) {
+    var text = (typeof ev.evidence_text === "string" && ev.evidence_text.length > 0)
+      ? ev.evidence_text
+      : "(empty evidence text)";
+    cell.appendChild(el("div", "note", ev.note ? text + " — " + ev.note : text));
+  });
+  return cell;
+}
+
+/* M065 S04 (R112): the additive per-person statement table.  Every stated
+   value a document claimed for a vital field, with its own document and
+   evidence, beside the derived `facts` winners table.  The winner cell
+   carries the badge strictly when the export marks stmt.winner true. */
+function statementsTable(statements) {
+  var table = document.createElement("table");
+  var head = document.createElement("tr");
+  ["field", "value", "evidence text", "document", "winner"].forEach(function (label) {
+    head.appendChild(el("th", null, label));
+  });
+  table.appendChild(head);
+  statements.forEach(function (stmt) {
+    var row = document.createElement("tr");
+    var fieldCell = el("td", null, stmt.field);
+    if (stmt.statement_id) { fieldCell.appendChild(el("div", "fact-id", stmt.statement_id)); }
+    row.appendChild(fieldCell);
+    row.appendChild(el("td", null, stmt.value));
+    var evidenceList = stmt.evidence || [];
+    row.appendChild(statementEvidence(evidenceList));
+    var firstEvidenceText = evidenceList.length ? evidenceList[0].evidence_text : null;
+    row.appendChild(provenanceCell(stmt.document, stmt.document_url, firstEvidenceText));
+    var winnerCell = el("td");
+    if (stmt.winner) {
+      var badge = el("span", "winner-badge", "winner");
+      badge.title = "the value the derived fact kept";
+      winnerCell.appendChild(badge);
+    }
+    row.appendChild(winnerCell);
+    table.appendChild(row);
+  });
+  return table;
+}
+
+/* The additive section itself: every person entry carries `statements`
+   (S02), so a person whose documents disagree shows both stated values
+   and both saying documents.  A pre-S02 payload carries no key and
+   degrades to the honest empty note -- never a thrown error. */
+function statementSection(statements) {
+  var box = el("div");
+  box.appendChild(el("h3", null, "all statements"));
+  if (!statements || !statements.length) {
+    box.appendChild(el("p", "hint", "no statements recorded"));
+    return box;
+  }
+  box.appendChild(statementsTable(statements));
+  return box;
+}
+
 /* The honest did-not-load note shared by both graph shapes: an <img>
    whose file 404s (the onerror path) and an SVG whose fetch or parse
    failed (the inline path below) degrade to the same note -- the
@@ -3975,6 +4055,11 @@ function renderPerson(person) {
   } else {
     view.appendChild(el("p", "hint", "no vital facts with values were derived"));
   }
+  /* M065 S04 (R112): the additive statement view sits beside the derived
+     winners, so a reviewer sees every stated value and the disagreement
+     the merge resolved.  A payload without the additive key degrades to
+     the empty-state note, never an error. */
+  view.appendChild(statementSection(person.statements || []));
   view.appendChild(graphSection(person));
   var family = person.family || {};
   view.appendChild(familySection("parents", family.parents || [], person.id));

@@ -343,7 +343,7 @@ def _snapshot(root: Path) -> list[tuple[str, int, int]]:
 def test_session_payload_counts_and_headers(server):
     status, headers, payload = _json(server.base + "/api/session")
     assert status == 200
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 2  # export_review writes schema 2 (D193)
     assert payload["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
     assert payload["counts"] == {
         "people": 4,
@@ -1404,13 +1404,35 @@ def test_load_errors_before_any_bind(server, tmp_path: Path):
         build_server(corrupt, 0)
 
     index = json.loads(server.index_path.read_text(encoding="utf-8"))
-    index["schema_version"] = 2
+    index["schema_version"] = 3
     future = tmp_path / "future_review.json"
     future.write_text(json.dumps(index), encoding="utf-8")
     with pytest.raises(ValueError, match="schema_version"):
         ReviewSession.load(future)
     with pytest.raises(ValueError, match="future_review.json"):
         build_server(future, 0)
+
+
+def test_schema_version_2_loads(server, tmp_path: Path):
+    """D193: the explorer also serves the additive-statements schema 2;
+    the ``statements`` key is additive and the session exposes it in the
+    raw index unchanged."""
+    index = json.loads(server.index_path.read_text(encoding="utf-8"))
+    index["schema_version"] = 2
+    for person in index["people"]:
+        person["statements"] = [
+            {"field": "birth_year", "value": "1895", "document_url": None,
+             "document": None, "statement_id": "S1", "stable_id": "abc123",
+             "winner": True, "evidence": []},
+        ]
+    v2 = tmp_path / "v2_review.json"
+    v2.write_text(json.dumps(index), encoding="utf-8")
+
+    session = ReviewSession.load(v2)
+    assert session.schema_version == 2
+    assert session.index["people"][0]["statements"][0]["winner"] is True
+    first_id = session.people[0]["id"]
+    assert session.people_by_id[first_id]["statements"][0]["statement_id"] == "S1"
 
 
 def test_taken_port_raises_oserror_naming_the_port(server):

@@ -26,7 +26,16 @@ from .kinship import (
     write_kinship_csv,
     write_kinship_dot,
 )
-from .models import Evidence, FactSource, Person, RelationCandidate, Relationship, SearchHit
+from .models import (
+    Evidence,
+    FactSource,
+    Person,
+    RelationCandidate,
+    Relationship,
+    SearchHit,
+    reset_statement_write_counts,
+    statement_write_counts,
+)
 from .normalization import (
     VariantTable,
     load_variant_table,
@@ -4127,6 +4136,10 @@ def run_crawl(
     graph = PersonGraph(
         exact_suffix_identity_route=config.exact_suffix_identity_route,
     )
+    # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
+    # one run's count starts here and the single summary line at the end of
+    # this run reports only this run's writes (never names, never values).
+    reset_statement_write_counts()
     variant_table = load_variant_table()
 
     # D076/D090: consume the review verdicts sidecar belonging to this run's
@@ -4522,4 +4535,15 @@ def run_crawl(
                 "Kinship graph files failed (%s: %s); continuing without them.",
                 type(exc).__name__, exc,
             )
+    # M065/S01/T04: one DEBUG line per run (per process) closing the funnel's
+    # tally -- how many claims this run added versus how many write attempts
+    # deduped onto a claim already recorded.  Counts only: no person, no
+    # field, no value (INV-05 review discipline), so it is safe to leave on
+    # at any verbosity and cheap enough to always emit.
+    appended, deduped = statement_write_counts()
+    logger.debug(
+        "[statements] action=summary appended=%d deduped=%d",
+        appended,
+        deduped,
+    )
     return graph
