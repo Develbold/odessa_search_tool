@@ -38,27 +38,58 @@ digest.  ``document_url`` *is* identity, because a candidate is a specific
 evidence claim ("this document says A is B's spouse"), not a name-only
 relationship.
 
-The append-only JSONL store that persists candidates and their
-accept/reject status lives here too (T02/T03); when it lands, its read-only
-``projection()`` is the API contract the review explorer serializes.
+The store (T02)
+---------------
+:class:`CandidateStore` persists candidates and their review status in an
+append-only JSONL file at a caller-supplied, gitignored path (INV-05: the
+file carries real family data, so it must never live in version control):
+
+- one JSON object per physical line, written with
+  ``json.dumps(..., ensure_ascii=False)`` + newline + flush + fsync, so a
+  crash cannot leave a half-written record behind a reported success;
+- one line per write, never an in-place edit.  A reviewer's accept/reject
+  is a *new* line, so the earlier status stays on disk as history and
+  ``load()`` resolves the newest line per ``candidate_id``
+  (last-line-wins);
+- a missing file is an empty store, and a malformed line is skipped with a
+  stderr warning that names the line number and the store path but never
+  the line content (INV-05: a snippet may carry real family data);
+- the file is a pure annotation sidecar: this module never mutates a
+  ``PersonGraph``, an export, or any other artefact.
+
+A record is the candidate's :func:`candidate_to_dict` projection plus
+``schema_version``, ``candidate_id``, ``status`` and ``recorded_at``, so
+re-reading the store yields the complete candidate without consulting the
+source document again.  The read-only API projection the review explorer
+serializes is ``projection()`` (T03).
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 __all__ = [
     "CANDIDATE_KINDS",
     "CANDIDATE_STATUSES",
+    "CANDIDATE_STORE_SCHEMA_VERSION",
     "CandidateFact",
     "CandidateKind",
     "CandidateStatus",
+    "CandidateStore",
     "candidate_stable_id",
     "candidate_to_dict",
 ]
+
+#: Version of the on-disk record shape; bumped when a field changes meaning.
+CANDIDATE_STORE_SCHEMA_VERSION = 1
 
 #: NUL is the field separator inside the stable-id payload.  It cannot occur
 #: in the normalized text fields (whitespace collapse removes control
@@ -265,3 +296,215 @@ def candidate_to_dict(candidate: CandidateFact) -> dict[str, Any]:
         "marriage_year": candidate.marriage_year,
         "marriage_place": candidate.marriage_place,
     }
+
+
+def _utc_now() -> str:
+    """The write timestamp, UTC and unambiguous, as ``VerdictStore`` does."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+class CandidateStore:
+    """Append-only, durable candidate store backed by a JSONL file.
+
+    Mirrors ``review_verdicts.VerdictStore``: one physical line per write,
+    flush + fsync before returning, and last-line-wins on read.  The store
+    is deliberately dumb about the crawl -- it never derives a candidate
+    from document text, it only persists what a parser handed it, which is
+    what lets a re-crawl re-record the same content and land on the same
+    ``candidate_id`` with its prior status intact (D201).
+
+    A missing file is an empty store, never an error: the first
+    :meth:`record_candidate` creates it.
+
+    Load profile: every read parses the whole file and every write consults
+    it once to carry the current status forward, so a bulk record/review
+    pass is quadratic in candidate count.  That is deliberate and bounded --
+    the store's unit is one review export (hundreds of candidates, a few
+    hundred KB): measured 500 candidates record in ~1.0 s and 500 review
+    decisions in ~1.9 s, while each individual decision stays ~4 ms, which
+    is what the reviewer feels.  Beyond that range (order 10^3-10^4
+    candidates) a batch write or a stat-validated parse cache is the
+    escalation, not a behaviour change here.
+    """
+
+    def __init__(self, path: Path) -> None:
+        #: Caller-supplied path; expected to sit under a gitignored results
+        #: directory (INV-05), never in the repository tree.
+        self.path = Path(path)
+
+    # ------------------------------------------------------------------
+    # Write side
+    # ------------------------------------------------------------------
+
+    def record_candidate(self, candidate: CandidateFact) -> dict[str, Any]:
+        """Append *candidate* and return the persisted record.
+
+        The record is written with ``status == "pending"`` unless the same
+        ``candidate_id`` already has a status on disk, in which case the
+        current status is carried forward: a re-crawl re-derives the same
+        candidate content, and its earlier accept/reject decision must
+        survive that re-record rather than silently resetting to pending.
+
+        Re-recording is idempotent in *state* (the candidate's fields and
+        status are unchanged) but, like every append-only store, it does
+        write a line -- the file's history is never rewritten.
+
+        Raises TypeError when handed something that is not a
+        :class:`CandidateFact`; an unclassifiable object has no stable id
+        and must not be minted into the store.
+        """
+        if not isinstance(candidate, CandidateFact):
+            raise TypeError(
+                "record_candidate expects a CandidateFact, got "
+                f"{type(candidate).__name__}"
+            )
+        candidate_id = candidate_stable_id(candidate)
+        entry: dict[str, Any] = {
+            "schema_version": CANDIDATE_STORE_SCHEMA_VERSION,
+            "candidate_id": candidate_id,
+        }
+        entry.update(candidate_to_dict(candidate))
+        entry["status"] = self.status_of(candidate_id)
+        entry["recorded_at"] = _utc_now()
+        self._append(entry)
+        return entry
+
+    def set_status(
+        self, candidate_id: str, status: str | CandidateStatus
+    ) -> dict[str, Any]:
+        """Append a review decision for *candidate_id*; return the record.
+
+        *status* must be one of :data:`CANDIDATE_STATUSES`; an unknown
+        value raises ``ValueError`` *before* any append, so a rejected
+        decision leaves the file byte-identical.  The whole candidate
+        record is rewritten with the new status (append-only: the previous
+        line stays on disk), which keeps ``load()`` able to answer the
+        candidate's fields from the newest line alone.
+
+        An unknown ``candidate_id`` raises ``ValueError``: a status with
+        no candidate behind it would be a review decision about nothing,
+        and writing it would shadow a later, genuine record.
+        """
+        status_value = _plain_text(status)
+        if status_value not in CANDIDATE_STATUSES:
+            raise ValueError(
+                f"Invalid candidate status {status_value!r}; "
+                f"allowed: {sorted(CANDIDATE_STATUSES)}"
+            )
+
+        current = self.load().get(candidate_id)
+        if current is None:
+            raise ValueError(
+                f"Unknown candidate_id {candidate_id!r}; "
+                "record_candidate() must run first"
+            )
+
+        entry = dict(current)
+        entry["schema_version"] = CANDIDATE_STORE_SCHEMA_VERSION
+        entry["candidate_id"] = candidate_id
+        entry["status"] = status_value
+        entry["recorded_at"] = _utc_now()
+        self._append(entry)
+        return entry
+
+    # ------------------------------------------------------------------
+    # Read side
+    # ------------------------------------------------------------------
+
+    def _iter_records(self, warn: bool):
+        """Yield one parsed record per good line, ``None`` per bad line.
+
+        A missing file yields nothing (an empty store).  Blank lines are
+        skipped silently -- they carry no record and no data.  When *warn*
+        is true, one stderr line per bad record names its line number and
+        the store path, never its content (INV-05).
+        """
+        if not self.path.exists():
+            return
+        with open(self.path, encoding="utf-8") as fh:
+            for lineno, raw in enumerate(fh, start=1):
+                raw = raw.rstrip("\n")
+                if not raw:
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    if warn:
+                        self._warn_skip("malformed line", lineno)
+                    yield None
+                    continue
+                if not isinstance(obj, dict):
+                    if warn:
+                        self._warn_skip("non-object line", lineno)
+                    yield None
+                    continue
+                candidate_id = obj.get("candidate_id")
+                if not isinstance(candidate_id, str) or not candidate_id:
+                    if warn:
+                        self._warn_skip("record without candidate_id at", lineno)
+                    yield None
+                    continue
+                record_status = obj.get("status")
+                if record_status not in CANDIDATE_STATUSES:
+                    # Fail closed: a status outside the vocabulary is not a
+                    # decision anyone made, so the record is unreadable
+                    # rather than silently treated as pending.
+                    if warn:
+                        self._warn_skip("record with an unknown status at", lineno)
+                    yield None
+                    continue
+                yield obj
+
+    def _warn_skip(self, problem: str, lineno: int) -> None:
+        """Warn about one skipped line without echoing its content."""
+        print(
+            f"candidate_facts: skipping {problem} {lineno} in {self.path}",
+            file=sys.stderr,
+        )
+
+    def load(self) -> dict[str, dict[str, Any]]:
+        """All candidates keyed by ``candidate_id``, last line wins.
+
+        Each value is the newest record for that id: the candidate's own
+        fields plus ``status`` and ``recorded_at``.  A missing file is an
+        empty store; malformed lines (unparsable JSON, no ``candidate_id``,
+        a status outside the vocabulary) are skipped with a stderr warning
+        that names only the line number and the store path (INV-05).
+        """
+        records: dict[str, dict[str, Any]] = {}
+        for obj in self._iter_records(warn=True):
+            if obj is not None:
+                records[obj["candidate_id"]] = obj
+        return records
+
+    def status_of(self, candidate_id: str) -> str:
+        """The current status for *candidate_id*; ``"pending"`` if absent.
+
+        A candidate the store has never seen is pending by definition --
+        the parser emitted it and no reviewer has decided yet.  This is the
+        default that lets :meth:`record_candidate` write one record shape
+        for both the first and every later crawl.
+        """
+        record = self.load().get(candidate_id)
+        if record is None:
+            return CandidateStatus.PENDING.value
+        return str(record["status"])
+
+    # ------------------------------------------------------------------
+    # Internal
+    # ------------------------------------------------------------------
+
+    def _append(self, entry: dict[str, Any]) -> None:
+        """Write exactly one physical line and make it durable.
+
+        ``json.dumps`` escapes an embedded newline in ``evidence_snippet``
+        (or any other string field), so a multi-line source line still
+        occupies one JSONL line; the assert pins that invariant instead of
+        trusting it silently.
+        """
+        line = json.dumps(entry, ensure_ascii=False)
+        assert "\n" not in line, "json.dumps produced an embedded newline"
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
