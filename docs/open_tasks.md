@@ -7983,3 +7983,121 @@ operator-state or optional-extra gates (INV-05 watchlist absent, live
 network env unset, no single export in `odessa_results/`, optional `pydot`
 absent, reviewed-corpus gate) plus one pre-existing self-documented xfail;
 `tests/test_invariants.py` is green (INV-02 untouched).
+
+## 65. M055/S02 spouse candidates behind the review gate: the parser is registered, the census can see a candidates-only format, and the real Ship/Immigration yield stays owed (2026-11-20)
+
+The SPOUSE household index (`docs/vital_record_formats.md` section 1: 9
+documents, 76,257 rows on the survey corpus, living under the Ship and
+Immigration category) is the first relationship-bearing non-Bessarabian
+format, and therefore the first one that must not be applied. This is the
+S02 record: what the parser/candidate split is, the gate that makes
+registration safe, the census extension that makes a candidates-only format
+measurable, and the one measurement this worktree could not take.
+
+Name-free like every measurement record (INV-05): format names, refusal
+codes, counts and public document paths only -- never a person name, row
+text, export filename or local path.
+
+### What the parser emits, and why it is not a fact
+
+`odessa_tool/non_bessarabian.py::_parse_spouse_records` (T01) reads one
+record per data row: both endpoint names verbatim, the subject's role label
+as the document states it (an explicit `Relation`/`Role` cell, else a role
+word in the person-band label, else the honest `person`), the row index, the
+verbatim line and the subject's stated birth data. A row is a **relationship
+statement**, so `kind="spouse"`; a stated marriage year/place is deliberately
+unread (`event_date`/`event_place` stay `None`), so no marriage-event claim
+is manufactured. Refusals are named, document-deterministic and cacheable:
+`spouse-columns-unreliable` covers unestablishable geometry, two name bands,
+an empty person cell and an all-blank spouse band.
+
+### The load-bearing gate
+
+A `ParsedRecord` carrying `spouse` is what the generic projection turns into
+a `MarriageFact` -- a relationship edge. Registering the SPOUSE parser
+without a gate would therefore have added spouse edges to every crawl before
+any human looked at them (captured as L278/MEM1024 during T01).
+`_project_records` now dispatches on the format: `DocumentFormat.SPOUSE`
+goes to `_project_spouse_candidates` and returns before any fact type is
+imported, so a SPOUSE document cannot produce a person fact, a parent-child
+fact or a marriage. The candidates carry the S01 `CandidateFact` shape
+(`format="SPOUSE"`, `kind="spouse"`, role, both endpoints, birth data, URL,
+row index, verbatim evidence) and a content-derived stable id (D201), so a
+re-crawl renumbers rows and still lands on the same candidate.
+
+INV-01 is unchanged: only a row that names the crawl subject emits a
+candidate. A row naming somebody else is that person's statement about the
+subject and its role label is the *other* person's role, so replaying it as
+the subject's would invent a role the document never gave them; a subject row
+with a blank spouse cell states no relationship and emits nothing.
+
+Candidates are persisted only when a caller hands the seam a
+`CandidateStore` (`non_bessarabian_candidates(..., candidate_store=...)`);
+no production caller supplies one in this slice, so a crawl computes,
+counts and drops them -- the graph is untouched either way. The per-document
+DEBUG line gained `candidates=N`, so the review-gate yield is visible per
+document. Pinned by `tests/test_non_bessarabian_spouse.py` (32 tests,
+including end-to-end `extract_relatives` and `crawl.process_search_hit`
+assertions that the subject stays the only node, no relationship is recorded
+and the document's stated birth data is not folded onto the subject) and by
+the registry's registration/refusal test.
+
+### The census now sees a candidates-only format
+
+`scripts/non_bessarabian_yield_census.py` measures what the registered
+parsers attribute per format. A candidates-only parser emits no person facts,
+so before this change SPOUSE would have reported zero yield however well it
+parsed. Schema 2 adds four counters per format -- `candidates`,
+`candidate_pairs`, `blood_candidates`, `blood_candidate_pairs` -- and defines
+an attributable pair as one where the projection emits **at least one fact
+or one candidate**; the fact totals stay facts-only, so the census can never
+imply the parser wrote a person fact. Pinned by
+`tests/test_non_bessarabian_yield_census.py` (12 tests), including a SPOUSE
+corpus whose candidate counters are exact and whose fact counters are zero.
+
+### The Ship/Immigration yield is owed, not measured here
+
+This worktree holds no review export, no documents store and no warm
+response cache (only synthetic kinship artifacts), so
+`python3 scripts/non_bessarabian_yield_census.py` prints
+
+```
+non_bessarabian_yield_census: review export not found; no corpus, nothing measured (pass --index from the crawl's --output-dir)
+```
+
+and exits 0. No Ship/Immigration number is claimed here and none was
+invented. The last measured corpus (section 55's census, 2026-11-19) held
+**130 EWZ + 16 GEDLIST documents with zero SPOUSE parser**; the format was
+not measurable then, so this is a new row in the table, not a delta against
+a previous SPOUSE number.
+
+**Owed operator step** -- from a checkout that holds the export and its warm
+cache (offline, read-only, counts only):
+
+```bash
+python3 scripts/non_bessarabian_yield_census.py            # text table
+python3 scripts/non_bessarabian_yield_census.py --json \
+    > odessa_results/nb_yield.json                          # untracked record
+```
+
+Record the dated `SPOUSE` row: `documents`, `parsed`/`refused` (with the
+`spouse-columns-unreliable` split), `rows`, `candidate_pairs`, `candidates`
+and the `blood_*` pair. The Ship and Immigration category is where the
+survey found the family; the census reports by format, so that row is the
+measurement. If any refused document dominates, the refusal is the next
+thing to investigate (the GEDLIST 25 % refusal in section 55 is the
+precedent).
+
+### Follow-ups this slice deliberately left open
+
+- **Populate the store from a crawl.** The seam accepts a `CandidateStore`
+  and records through it, but no CLI/config path supplies the gitignored
+  store path yet; S05's review explorer owns that wiring (it is the same
+  change that gives the explorer its read surface).
+- **Reciprocal rows are not doubled.** A document that lists the couple in
+  both directions yields one candidate per subject row; the subject-relative
+  projection anchors on the subject's own row, and a row where the subject
+  appears only in the spouse cell is left to that row's own subject.
+- **Shared splitter limitation.** Like EWZ/CEM, the parser requires the
+  person name to begin at column 0 (`registers._data_rows`); a SPOUSE
+  document whose name column is not first refuses rather than guesses.

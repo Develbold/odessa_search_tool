@@ -18,12 +18,22 @@ output:
   did not read it", never "the source was blank" -- absence is honest.
 * :func:`parse_document` dispatches through :data:`_PARSERS`.  The EWZ
   resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
-  the families with a registered parser today: their documents yield
-  subject-relative birth/death (and burial) person facts, and every other
-  recognised format refuses with a named code and emits nothing.  The SPOUSE
-  household-index parser is defined here as well; the candidate-emission task
-  (M055/S02) owns its registry entry, so until then a SPOUSE document still
-  refuses with ``no-parser-registered``.
+  the families that yield subject-relative birth/death (and burial) person
+  facts; the SPOUSE household index is registered too but is
+  **candidates-only** (see below); every other recognised format refuses with
+  a named code and emits nothing.
+* The SPOUSE family never becomes a graph fact.  Its parser's records carry a
+  ``spouse`` cell, which the generic projection would otherwise turn into a
+  ``MarriageFact`` -- a relationship edge taken before any human reviewed it.
+  :func:`_project_records` therefore gates on ``DocumentFormat.SPOUSE`` and
+  projects :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead:
+  one per row that names the crawl subject, with the subject's role label,
+  both endpoint names, the stated birth data, the document URL, the row index
+  and the verbatim line.  Candidates are persisted only when the caller hands
+  the seam a :class:`~odessa_tool.candidate_facts.CandidateStore`; with no
+  store (every production caller in this slice) they are computed, counted in
+  the per-document DEBUG line and dropped.  Nothing reaches the graph until
+  the review gate accepts a candidate (M055/S05).
 * :func:`non_bessarabian_candidates` is the one call ``extract_relatives``
   makes.  A format without a registered parser returns an empty
   :class:`NonBessarabianResult`, which is what keeps a default crawl
@@ -70,6 +80,10 @@ from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
+
+# Cycle-free by D200: candidate_facts imports no odessa_tool module, so the
+# parsers can import the candidate model here without a circular import.
+from .candidate_facts import CandidateFact, candidate_stable_id
 
 logger = logging.getLogger("odessa")
 
@@ -185,7 +199,9 @@ class ParsedRecord:
     built from it can cite a verbatim evidence snippet.  ``role`` says what
     the row is about (``"person"`` unless a format needs otherwise), and
     ``kind`` names the record's event class (``"birth"``, ``"death"``,
-    ``"marriage"``, ``"burial"``, ...) when the document states one.
+    ``"marriage"``, ``"burial"``, ``"spouse"``, ...) when the document states
+    one.  ``kind="spouse"`` marks a relationship statement: the SPOUSE seam
+    turns such a record into a review candidate, never a graph edge.
     """
 
     row_index: int
@@ -1563,16 +1579,23 @@ def parsed_cache_stats() -> dict[str, int]:
 class NonBessarabianResult:
     """Facts for the crawl subject from a non-Bessarabian document.
 
-    The three lists hold the same fact types ``extraction.FamilySheetResult``
-    carries, in the same order the register path produces them, so the caller
-    folds them with no type-specific handling.  ``format``/``refusal_reason``
-    are the per-document observability record; ``cache_hit`` is set by the
-    parsed-document cache when one is enabled.
+    The three fact lists hold the same fact types
+    ``extraction.FamilySheetResult`` carries, in the same order the register
+    path produces them, so the caller folds them with no type-specific
+    handling.  ``candidates`` holds review-gate candidates instead: a
+    relationship-bearing row the source states but no human has accepted yet
+    (SPOUSE today).  Candidates are never facts -- the caller that folds the
+    three lists ignores them, which is what keeps a registered
+    candidates-only parser from adding a graph edge.
+
+    ``format``/``refusal_reason`` are the per-document observability record;
+    ``cache_hit`` is set by the parsed-document cache when one is enabled.
     """
 
     person_facts: list = field(default_factory=list)
     parent_child_facts: list = field(default_factory=list)
     marriages: list = field(default_factory=list)
+    candidates: list[CandidateFact] = field(default_factory=list)
     format: DocumentFormat = DocumentFormat.UNKNOWN
     refusal_reason: str | None = None
     cache_hit: bool = False
@@ -1619,6 +1642,74 @@ def _split_full_name(raw: str | None) -> tuple[str, str]:
     return split_full_name(raw)
 
 
+def _candidate_birth_year(date: str | None) -> int | None:
+    """The four-digit year of a stated date as a candidate's ``int``.
+
+    ``CandidateFact`` types its birth years as ``int | None`` while the
+    record model keeps the document's date verbatim; this is the one place
+    the two vocabularies meet, and a date that states no year stays ``None``
+    (absence is honest, never ``0``).
+    """
+    year = _year_of(date)
+    return int(year) if year else None
+
+
+def _project_spouse_candidates(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project SPOUSE records into review-gate spouse candidates.
+
+    INV-01 applies exactly as it does to person facts: only a row that names
+    the crawl subject emits anything.  A row naming somebody else is that
+    person's statement about the subject, and its role label is the *other*
+    person's role -- replaying it as the subject's would attribute a role the
+    document never gave them.  A row whose subject cell names the subject but
+    whose spouse cell is blank states no relationship and emits no candidate.
+
+    One candidate per row (never one per couple): the row index and the
+    verbatim line are the reviewer's provenance, and the stable id is
+    content-derived, so a re-crawl that renumbers rows lands on the same id
+    (D201).  Two rows with identical content collapse to one candidate --
+    the store keys them on the same id, and a reviewer should not decide the
+    same claim twice.
+
+    Deliberately unread: the marriage year/place columns.  The row states a
+    spouse relationship, so ``kind`` is ``"spouse"`` and the candidate's
+    ``marriage_*`` fields stay ``None`` -- no marriage event claim is
+    manufactured from a spouse index (the same choice the parser makes).
+    """
+    want = _identity(subject_given, subject_surname)
+    seen: set[str] = set()
+
+    for record in parsed.records:
+        if not record.name or not record.spouse:
+            continue
+        given, surname = _split_full_name(record.name)
+        if _identity(given, surname) != want:
+            continue
+
+        candidate = CandidateFact(
+            format=DocumentFormat.SPOUSE.value,
+            kind="spouse",
+            role=record.role or _SPOUSE_DEFAULT_ROLE,
+            subject_name=record.name,
+            relative_name=record.spouse,
+            document_url=parsed.document_url,
+            row_index=record.row_index,
+            evidence_snippet=record.raw_line,
+            subject_birth_year=_candidate_birth_year(record.birth_date),
+            subject_birth_place=record.birth_place,
+        )
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen:
+            continue
+        seen.add(candidate_id)
+        result.candidates.append(candidate)
+
+
 def _project_records(
     parsed: ParsedDocument,
     subject_given: str,
@@ -1633,11 +1724,26 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
+    SPOUSE is gated out before any fact is built.  Its records carry a
+    ``spouse`` cell, so the generic marriage branch below would emit a
+    ``MarriageFact`` -- a relationship edge the crawl would store before any
+    human reviewed it.  A SPOUSE document is therefore projected into review
+    candidates only (see :func:`_project_spouse_candidates`); the format's
+    contract is that nothing reaches the graph until S05 applies an accepted
+    decision.  Every other format falls through to the fact projection
+    unchanged.
+
     Dedup keys are the fact's own natural key, so a parser that repeats a row
     (or a cache replay) cannot double-emit.  No surname is inferred here: a
     parent cell is passed through exactly as the parser read it, and a
     format that needs an implied surname must resolve it in its own parser.
     """
+    if parsed.format is DocumentFormat.SPOUSE:
+        _project_spouse_candidates(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
     from .extraction import MarriageFact, ParentChildFact, PersonFact
 
     url = parsed.document_url
@@ -1785,6 +1891,10 @@ def project_parsed_document(
     emits anything (INV-01), so passing a subset of a document's records is
     equivalent to passing all of them for a subject whose identity those
     records carry.
+
+    A SPOUSE document yields ``result.candidates`` and no fact lists: the
+    format is behind the review gate, and the projection never turns it into
+    an edge.
     """
     result = NonBessarabianResult(
         format=parsed.format,
@@ -1806,15 +1916,27 @@ def non_bessarabian_candidates(
     subject_birth_place: str | None = None,
     cache_dir: Path | str | None = None,
     parser_version: str = PARSER_VERSION,
+    candidate_store=None,
 ) -> NonBessarabianResult:
-    """Facts about the crawl subject from a non-Bessarabian document.
+    """Facts (and review candidates) about the subject from a document.
 
-    The EWZ resettlement index, the GEDLIST sigil list and the CEM cemetery
-    listing are the formats with a registered parser today; every other
-    recognised format refuses with ``no-parser-registered`` and contributes
-    nothing.  A later slice registers another parser and this function
-    produces its facts through the same subject-relative projection, with no
-    change at the call site.
+    The EWZ resettlement index, the GEDLIST sigil list, the CEM cemetery
+    listing and the SPOUSE household index are the formats with a registered
+    parser; every other recognised format refuses with
+    ``no-parser-registered`` and contributes nothing.  The first three emit
+    subject-relative person facts; SPOUSE emits **review candidates only** --
+    no person fact and no relationship edge -- so registering it changes the
+    parsed-document cache and the per-document DEBUG line but not the graph.
+
+    ``candidate_store`` is the S01
+    :class:`~odessa_tool.candidate_facts.CandidateStore` that persists review
+    candidates.  ``None`` (every production caller in this slice) computes
+    the candidates, reports their count and writes nothing; a caller that
+    owns a store gets every candidate recorded in the store's append-only,
+    status-carrying form.  Recording is the last step so the per-document
+    line is emitted even if the store's write fails, and a write failure
+    propagates: the review gate must not silently drop a candidate it was
+    asked to keep.
 
     ``subject_birth_year``/``subject_birth_place`` are accepted for parity
     with ``registers.register_candidates``; a format whose rows can resolve a
@@ -1829,24 +1951,32 @@ def non_bessarabian_candidates(
         parser_version=parser_version,
         cache_dir=cache_dir,
     )
+
+    result = project_parsed_document(
+        parsed, subject_given, subject_surname, cache_hit=cache_hit
+    )
+
     if parsed.format is not DocumentFormat.UNKNOWN:
-        # One line per recognised document: format, row count, cache outcome,
-        # parser version and refusal reason.  The URL is provenance (the
-        # survey's rule); names are never logged.
+        # One line per recognised document: format, row count, candidate
+        # count, cache outcome, parser version and refusal reason.  The URL is
+        # provenance (the survey's rule); names are never logged.
         logger.debug(
-            "non-bessarabian document: format=%s rows=%d cache=%s "
-            "parser_version=%s refusal=%s url=%s",
+            "non-bessarabian document: format=%s rows=%d candidates=%d "
+            "cache=%s parser_version=%s refusal=%s url=%s",
             parsed.format.value,
             len(parsed.records),
+            len(result.candidates),
             "hit" if cache_hit else "miss",
             parsed.parser_version,
             parsed.refusal_reason or "none",
             document_url,
         )
 
-    return project_parsed_document(
-        parsed, subject_given, subject_surname, cache_hit=cache_hit
-    )
+    if candidate_store is not None:
+        for candidate in result.candidates:
+            candidate_store.record_candidate(candidate)
+
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1868,3 +1998,11 @@ register_parser(DocumentFormat.GEDLIST, _parse_gedlist_records)
 #: subject row into burial/death person facts.  Registration is the whole
 #: dispatch-table change (M054/S03).
 register_parser(DocumentFormat.CEM, _parse_cem_records)
+
+#: SPOUSE is registered behind the review gate (M055/S02): its records are
+#: projected into ``CandidateFact(kind="spouse")`` rows and never into facts.
+#: The projection gates on the format itself (see ``_project_records``), so
+#: registration alone cannot create a relationship edge -- the slice's
+#: load-bearing invariant.  Candidates are only persisted when the seam is
+#: handed a ``CandidateStore``; the graph is untouched either way.
+register_parser(DocumentFormat.SPOUSE, _parse_spouse_records)

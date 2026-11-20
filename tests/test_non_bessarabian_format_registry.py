@@ -187,14 +187,20 @@ ALL_RECOGNISED_FIXTURES = [
 
 #: The recognised families that still have no registered parser.  EWZ left
 #: this set when its parser was registered (M054/S01), GEDLIST when its own
-#: was registered (M054/S02) and CEM when the cemetery listing's parser was
-#: registered (M054/S03): all three parse now, so the detection fixtures still
+#: was registered (M054/S02), CEM when the cemetery listing's parser was
+#: registered (M054/S03) and SPOUSE when its candidate-only parser was
+#: registered (M055/S02): all four parse now, so the detection fixtures still
 #: cover them while the no-parser tests cannot.
 UNPARSED_FIXTURES = [
     (fmt, text)
     for fmt, text in ALL_RECOGNISED_FIXTURES
     if fmt
-    not in (DocumentFormat.EWZ, DocumentFormat.GEDLIST, DocumentFormat.CEM)
+    not in (
+        DocumentFormat.EWZ,
+        DocumentFormat.GEDLIST,
+        DocumentFormat.CEM,
+        DocumentFormat.SPOUSE,
+    )
 ]
 
 #: An EWZ table typeset to the geometry documented in
@@ -455,13 +461,14 @@ def test_registered_parser_is_dispatched(monkeypatch):
     assert parsed.format is DocumentFormat.REG_FM
     assert parsed.records == records
     assert parsed.refusal_reason is None
-    # EWZ, GEDLIST and CEM are registered at import; the monkeypatched REG_FM
-    # parser joins them.
+    # EWZ, GEDLIST, CEM and SPOUSE are registered at import; the
+    # monkeypatched REG_FM parser joins them.
     assert nb.registered_formats() == (
         DocumentFormat.REG_FM,
         DocumentFormat.EWZ,
         DocumentFormat.GEDLIST,
         DocumentFormat.CEM,
+        DocumentFormat.SPOUSE,
     )
 
 
@@ -470,12 +477,13 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
     nb.register_parser(DocumentFormat.REG_FM, lambda text: ())
     assert DocumentFormat.REG_FM in nb.registered_formats()
     nb.unregister_parser(DocumentFormat.REG_FM)
-    # EWZ's, GEDLIST's and CEM's import-time registrations are the only ones
-    # left.
+    # EWZ's, GEDLIST's, CEM's and SPOUSE's import-time registrations are the
+    # only ones left.
     assert nb.registered_formats() == (
         DocumentFormat.EWZ,
         DocumentFormat.GEDLIST,
         DocumentFormat.CEM,
+        DocumentFormat.SPOUSE,
     )
 
 
@@ -730,9 +738,23 @@ def test_cem_debug_line_reports_a_real_row_count_and_no_names(caplog):
     text = caplog.text
     assert "format=CEM" in text
     assert "rows=5" in text
+    assert "candidates=0" in text
     assert "refusal=none" in text
     assert "Mustermann" not in text
     assert "Anna" not in text
+
+
+def test_spouse_parser_is_registered_and_dispatches_the_registry_fixture():
+    """M055/S02: the dispatch-table entry exists, so a SPOUSE table is now
+    handed to the parser instead of refusing ``no-parser-registered``.  This
+    registry fixture has three data rows -- too few for the hybrid splitter --
+    so the parser's own named refusal proves it ran."""
+    assert DocumentFormat.SPOUSE in nb.registered_formats()
+    parsed = nb.parse_document(SPOUSE_TEXT, "https://example.invalid/doc.txt")
+    assert parsed.format is DocumentFormat.SPOUSE
+    assert parsed.records == ()
+    assert parsed.refusal_reason == nb.REFUSAL_SPOUSE_COLUMNS
+    assert parsed.refusal_reason not in nb._UNCACHEABLE_REFUSALS
 
 
 def test_parser_returning_the_wrong_type_is_refused(monkeypatch):
@@ -836,9 +858,14 @@ def test_a_registered_parser_projects_subject_relative_facts(monkeypatch):
 
 
 def test_projection_emits_a_marriage_when_the_subject_is_either_side(monkeypatch):
+    """The generic marriage projection still works for a format that is not
+    behind the review gate.  SPOUSE is deliberately the one format the gate
+    excludes (see ``test_spouse_records_become_candidates_not_marriages``),
+    so this test pins the shared behaviour on REG_FM.
+    """
     monkeypatch.setitem(
         nb._PARSERS,
-        DocumentFormat.SPOUSE,
+        DocumentFormat.REG_FM,
         lambda text: (
             ParsedRecord(
                 row_index=0,
@@ -853,7 +880,7 @@ def test_projection_emits_a_marriage_when_the_subject_is_either_side(monkeypatch
         ),
     )
     result = nb.non_bessarabian_candidates(
-        SPOUSE_TEXT, "Anna", "Mustermann", "https://example.invalid/doc.txt"
+        REG_FM_TEXT, "Anna", "Mustermann", "https://example.invalid/doc.txt"
     )
     assert len(result.marriages) == 1
     marriage = result.marriages[0]
@@ -861,6 +888,29 @@ def test_projection_emits_a_marriage_when_the_subject_is_either_side(monkeypatch
     assert marriage.spouse_b == "Mueller, Johann"
     assert marriage.marriage_year == "1930"
     assert marriage.marriage_place == "Testdorf"
+
+
+def test_spouse_records_become_candidates_not_marriages():
+    """M055/S02's load-bearing gate: a SPOUSE record carries a ``spouse``
+    cell, but the seam must emit a review candidate and **no** marriage fact
+    (and no person fact), so registering the parser cannot create a graph
+    edge before a reviewer accepts it.
+    """
+    from tests.test_non_bessarabian_spouse import SPOUSE_TEXT as ALIGNED_TEXT
+
+    result = nb.non_bessarabian_candidates(
+        ALIGNED_TEXT, "Anna", "Mustermann", "https://example.invalid/doc.txt"
+    )
+    assert result.format is DocumentFormat.SPOUSE
+    assert result.refusal_reason is None
+    assert result.marriages == []
+    assert result.person_facts == []
+    assert result.parent_child_facts == []
+    assert len(result.candidates) == 1
+    candidate = result.candidates[0]
+    assert (candidate.format, candidate.kind) == ("SPOUSE", "spouse")
+    assert candidate.subject_name == "Mustermann, Anna"
+    assert candidate.relative_name == "Mueller, Johann"
 
 
 def test_projection_deduplicates_repeated_rows(monkeypatch):
@@ -898,6 +948,7 @@ def test_debug_line_names_format_rows_cache_version_and_refusal(caplog):
     assert "non-bessarabian document" in text
     assert "format=REG-FM" in text
     assert "rows=0" in text
+    assert "candidates=0" in text
     assert "cache=miss" in text
     assert "parser_version=1" in text
     assert "refusal=no-parser-registered" in text

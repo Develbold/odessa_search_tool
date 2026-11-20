@@ -1980,13 +1980,22 @@ picture -- the M053 baseline, the warm-host re-measurement of 2026-11-19
 and 8 with them unregistered), what each parser yields, and the
 limitations -- is in `docs/open_tasks.md` section 55. A separate
 parser-yield census (`scripts/non_bessarabian_yield_census.py`) records
-what the three parsers can attribute per format: 14,135
+what the registered parsers can attribute per format: 14,135
 person-document pairs and 35,659 person facts on the 2026-11-19
 corpus, 95 of them strict blood relatives. A targeted replay
 (`--search-subject`) searches the blood relatives the parsers can resolve;
 it raised covered records from 8 to 12 and showed the remaining gap is the
 export's one-provenance-pointer-per-vital-field granularity, not crawl
 order -- see F2 in the same section.
+
+The **SPOUSE** household index (the Ship and Immigration shape) is registered
+behind the relationship review gate rather than as a fact parser: it emits
+review candidates (`CandidateFact`, one per row that names the subject) and
+never a person fact or relationship edge. The census's schema 2 counts those
+candidates (`candidates`, `candidate_pairs`, and the blood subset) beside the
+fact counters, so a candidates-only format is measurable. The parser, the
+gate and the owed real-corpus yield are recorded in `docs/open_tasks.md`
+section 65.
 
 ## Package layout
 

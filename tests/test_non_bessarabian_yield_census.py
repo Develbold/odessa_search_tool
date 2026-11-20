@@ -20,6 +20,9 @@ The load-bearing assertions:
   cite a document with no matching row for its person (prose path), so
   ``export_only`` is nonzero and the census never claims that pair;
 * a refused document counts its named refusal and attributes nothing;
+* a candidates-only format (SPOUSE) is measured through the candidate
+  counters: candidates and candidate pairs are counted, facts stay zero, and
+  the document still counts as an attributable pair;
 * Bessarabian-only documents are out of scope and formats without a
   registered parser are reported separately, not silently dropped;
 * the report and the ``--json`` record are deterministic across builds and
@@ -196,6 +199,52 @@ def test_refused_document_counts_its_named_refusal_and_attributes_nothing(tmp_pa
     assert cem["facts"] == 0
 
 
+def test_a_candidates_only_format_is_measured_through_candidate_counters(tmp_path):
+    """SPOUSE emits review candidates, not facts (M055/S02).  Its yield is
+    therefore the candidate counters: each subject row is one candidate, the
+    pair is still attributable, and the fact totals stay zero -- the census
+    must never imply the parser wrote a person fact."""
+    from tests.test_non_bessarabian_spouse import SPOUSE_TEXT
+
+    url = "https://example.invalid/ships/link/spouse1.txt"
+    people = [
+        _person("P1", "Anna", "Mustermann"),
+        _person("P2", "Johann", "Mueller"),
+        # Appears only in somebody else's spouse cell, never as a row.
+        _person("P3", "Magdalena", "Kessler"),
+    ]
+    index_path = _write_export(tmp_path, people, {url: {"text": SPOUSE_TEXT}})
+    _write_kinship(index_path, [
+        ("P1", "Anna", "Mustermann", "1", "blood"),
+        ("P2", "Johann", "Mueller", "", "self"),
+        ("P3", "Magdalena", "Kessler", "2", "blood"),
+    ])
+    cache_dir = tmp_path / ".odessa_cache"
+    _write_cache(cache_dir, [("Ship Records", [url])])
+
+    report = _CENSUS.build_census(index_path, cache_dir=cache_dir)
+
+    spouse = report["per_format"]["SPOUSE"]
+    assert spouse["documents"] == 1
+    assert spouse["parsed_documents"] == 1
+    assert spouse["rows"] == 7
+    # Anna's row and Johann's row each state the couple once.
+    assert spouse["attributable_pairs"] == 2
+    assert spouse["candidate_pairs"] == 2
+    assert spouse["candidates"] == 2
+    # No person fact is manufactured from a review candidate.
+    assert spouse["facts"] == 0
+    assert spouse["blood_candidate_pairs"] == 1
+    assert spouse["blood_candidates"] == 1
+    assert spouse["blood_facts"] == 0
+
+    text = _CENSUS.render_text(report)
+    assert "SPOUSE: documents=1" in text
+    assert "candidates=2" in text
+    for token in _NAME_TOKENS:
+        assert token not in text
+
+
 # ---------------------------------------------------------------------------
 # Scope
 # ---------------------------------------------------------------------------
@@ -216,7 +265,12 @@ def test_formats_without_a_parser_are_reported_separately(tmp_path):
     report = _census(tmp_path)
 
     assert report["unparsed_formats"] == {"PROSE": 1}
-    assert report["corpus"]["registered_formats"] == ["CEM", "EWZ", "GEDLIST"]
+    assert report["corpus"]["registered_formats"] == [
+        "CEM",
+        "EWZ",
+        "GEDLIST",
+        "SPOUSE",
+    ]
     assert report["per_format"]["CEM"]["documents"] == 0
 
 
@@ -248,7 +302,7 @@ def test_report_and_json_are_deterministic_and_name_free(tmp_path):
 def test_json_record_has_the_pinned_schema(tmp_path):
     report = _census(tmp_path)
 
-    assert report["schema_version"] == 1
+    assert report["schema_version"] == 2
     assert set(report) == {"schema_version", "corpus", "per_format", "unparsed_formats"}
     assert set(report["per_format"]["EWZ"]) == {
         "documents",
@@ -259,9 +313,13 @@ def test_json_record_has_the_pinned_schema(tmp_path):
         "attributable_pairs",
         "attributable_persons",
         "facts",
+        "candidate_pairs",
+        "candidates",
         "blood_pairs",
         "blood_persons",
         "blood_facts",
+        "blood_candidate_pairs",
+        "blood_candidates",
         "export_pairs",
         "export_attributable_pairs",
         "export_only_pairs",

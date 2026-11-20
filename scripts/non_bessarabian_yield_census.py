@@ -17,13 +17,19 @@ Definitions (fixed, so two runs on one corpus print identical numbers):
 * **Attributable pair** -- a ``(person, document)`` pair whose document has a
   parsed record naming that person, compared through the production identity
   function, so the subject-relative projection would emit at least one person
-  fact for them (INV-01: only the subject's own row emits).
+  fact **or one review candidate** for them (INV-01: only the subject's own
+  row emits).
 * **Facts** -- the person facts the production projection emits for those
   pairs.  The census calls ``project_parsed_document``, the same function the
   crawl's seam uses, so it cannot drift from the parser.
+* **Candidates** -- the review-gate candidates the same projection emits.  A
+  candidates-only format (``SPOUSE``, M055/S02) emits no facts by design: its
+  rows are relationship statements awaiting review, so its yield is counted
+  here and never folded into the fact totals.  ``candidate_pairs`` counts the
+  distinct ``(person, document)`` pairs that produced at least one candidate.
 * **Blood subset** -- strict blood relatives from the sibling kinship CSV,
   with the coverage audit's definition (non-empty ``degree``,
-  ``kinship_type != self``).
+  ``kinship_type != self``).  Facts and candidates are split separately.
 
 The **export contrast** block separates what the export cites from what the
 census can attribute.  A fact's ``document_url`` is provenance only; the
@@ -77,7 +83,9 @@ from scripts.non_bessarabian_coverage import (  # noqa: E402
 )
 
 #: The JSON record's schema.  Bump it only for a breaking key/shape change.
-SCHEMA_VERSION = 1
+#: 2 -- M055/S02 adds the candidate counters (a candidates-only format must be
+#: measurable); a schema-1 record has no ``candidates`` keys.
+SCHEMA_VERSION = 2
 
 #: The census's own line prefix, distinct from the coverage audit's, so an
 #: operator scanning a log can tell which instrument spoke.
@@ -96,9 +104,13 @@ def _empty_format_bucket() -> dict:
         "pairs": set(),
         "persons": set(),
         "facts": 0,
+        "candidate_pairs": set(),
+        "candidates": 0,
         "blood_pairs": set(),
         "blood_persons": set(),
         "blood_facts": 0,
+        "blood_candidate_pairs": set(),
+        "blood_candidates": 0,
         "export_pairs": set(),
     }
 
@@ -249,16 +261,23 @@ def build_census(
             for person_id in identities[key]:
                 given, surname = person_names[person_id]
                 result = project_parsed_document(subset, given, surname)
-                emitted = len(result.person_facts)
-                if not emitted:
+                emitted_facts = len(result.person_facts)
+                emitted_candidates = len(result.candidates)
+                if not (emitted_facts or emitted_candidates):
                     continue
                 bucket["pairs"].add((person_id, url))
                 bucket["persons"].add(person_id)
-                bucket["facts"] += emitted
+                bucket["facts"] += emitted_facts
+                if emitted_candidates:
+                    bucket["candidate_pairs"].add((person_id, url))
+                    bucket["candidates"] += emitted_candidates
                 if person_id in known_blood:
                     bucket["blood_pairs"].add((person_id, url))
                     bucket["blood_persons"].add(person_id)
-                    bucket["blood_facts"] += emitted
+                    bucket["blood_facts"] += emitted_facts
+                    if emitted_candidates:
+                        bucket["blood_candidate_pairs"].add((person_id, url))
+                        bucket["blood_candidates"] += emitted_candidates
 
     # The export's own citations, attributed to a format by the document the
     # fact names -- provenance only, never a claim about which seam wrote it.
@@ -286,9 +305,13 @@ def build_census(
             "attributable_pairs": len(pairs),
             "attributable_persons": len(bucket["persons"]),
             "facts": bucket["facts"],
+            "candidate_pairs": len(bucket["candidate_pairs"]),
+            "candidates": bucket["candidates"],
             "blood_pairs": len(bucket["blood_pairs"]),
             "blood_persons": len(bucket["blood_persons"]),
             "blood_facts": bucket["blood_facts"],
+            "blood_candidate_pairs": len(bucket["blood_candidate_pairs"]),
+            "blood_candidates": bucket["blood_candidates"],
             "export_pairs": len(export_pairs),
             "export_attributable_pairs": len(export_pairs & pairs),
             "export_only_pairs": len(export_pairs - pairs),
@@ -331,8 +354,11 @@ def render_text(report: dict) -> str:
             f"parsed={group['parsed_documents']} refused={group['refused_documents']} "
             f"rows={group['rows']} pairs={group['attributable_pairs']} "
             f"persons={group['attributable_persons']} facts={group['facts']} "
+            f"candidate_pairs={group['candidate_pairs']} "
+            f"candidates={group['candidates']} "
             f"blood_pairs={group['blood_pairs']} blood_persons={group['blood_persons']} "
-            f"blood_facts={group['blood_facts']}"
+            f"blood_facts={group['blood_facts']} "
+            f"blood_candidates={group['blood_candidates']}"
         )
     lines.append("")
     lines.append("Refusals by format")

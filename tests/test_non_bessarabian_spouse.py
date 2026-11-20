@@ -28,9 +28,12 @@ spouse relationship, not a marriage event, so ``kind`` is ``"spouse"`` and
 ``event_date``/``event_place`` stay ``None``.  ``raw_line`` keeps the whole
 source row as evidence.
 
-Registration is T02's job.  These tests register the parser in-test through
-``_PARSERS`` so the default crawl output stays byte-identical and the
-registry's ``UNPARSED_FIXTURES`` contract keeps its meaning until T02.
+T01 added the parser; T02 registers it in the production registry and
+projects its records into review-gate candidates (M055/S01's
+``CandidateFact`` / ``CandidateStore``).  The candidate half of this file
+pins the load-bearing guarantee: a SPOUSE document yields candidates and
+**no** person fact, marriage fact, relationship edge or graph node beyond the
+subject -- registering the parser cannot bypass the review gate.
 """
 
 from __future__ import annotations
@@ -41,6 +44,8 @@ import pytest
 
 from odessa_tool import non_bessarabian as nb
 from odessa_tool import registers
+from odessa_tool.candidate_facts import CandidateStore, candidate_stable_id
+from odessa_tool.extraction import extract_relatives
 from odessa_tool.non_bessarabian import (
     DocumentFormat,
     ParsedRecord,
@@ -225,10 +230,12 @@ SPOUSE_ROLE_WORD_TEXT = "\n".join(
 
 @pytest.fixture
 def spouse_parser(monkeypatch):
-    """Register the parser for this test only.
+    """Name the parser under test explicitly.
 
-    T01 adds the parser; T02 owns the production registration, so the
-    default ``registered_formats()`` contract stays untouched here.
+    The production registry already registers it (T02), so this is a no-op in
+    behaviour; keeping it makes each parser-level test state its dependency
+    instead of relying on import-time state, and the separate registration
+    test pins that the import-time entry really exists.
     """
     monkeypatch.setitem(nb._PARSERS, DocumentFormat.SPOUSE, nb._parse_spouse_records)
     return nb._parse_spouse_records
@@ -487,3 +494,251 @@ def test_the_seam_logs_the_named_refusal(spouse_parser, caplog):
     assert "format=SPOUSE" in text
     assert "rows=0" in text
     assert f"refusal={REFUSAL_SPOUSE_COLUMNS}" in text
+
+
+# ---------------------------------------------------------------------------
+# T02: production registration, candidates through the review gate
+# ---------------------------------------------------------------------------
+
+
+def test_the_parser_is_registered_in_the_production_registry():
+    """T02's dispatch-table entry: no in-test monkeypatch is needed any more."""
+    assert DocumentFormat.SPOUSE in nb.registered_formats()
+    parsed = nb.parse_document(SPOUSE_TEXT, SPOUSE_URL)
+    assert parsed.refusal_reason is None
+    assert len(parsed.records) == len(SPOUSE_ROWS)
+
+
+def test_the_seam_emits_one_candidate_per_subject_row_with_provenance():
+    """A row that names the subject becomes exactly one candidate carrying the
+    document's own role label, both endpoints, the subject's stated birth data,
+    the URL, the row index and the verbatim line."""
+    result = nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL
+    )
+
+    assert result.format is DocumentFormat.SPOUSE
+    assert result.refusal_reason is None
+    assert len(result.candidates) == 1
+    candidate = result.candidates[0]
+    assert (candidate.format, candidate.kind, candidate.role) == (
+        "SPOUSE",
+        "spouse",
+        "person",
+    )
+    assert candidate.subject_name == "Mustermann, Anna"
+    assert candidate.relative_name == "Mueller, Johann"
+    assert candidate.document_url == SPOUSE_URL
+    assert candidate.row_index == 0
+    assert candidate.evidence_snippet == SPOUSE_BODY[0].rstrip()
+    assert (candidate.subject_birth_year, candidate.subject_birth_place) == (
+        1905,
+        "Testdorf",
+    )
+    # The format states nothing about the relative's birth or a marriage event.
+    assert candidate.relative_birth_year is None
+    assert candidate.relative_birth_place is None
+    assert candidate.marriage_year is None
+    assert candidate.marriage_place is None
+
+
+def test_the_candidate_ids_stable_id_survives_a_row_renumber():
+    """Provenance is not identity (D201): a re-crawl that re-reads the same row
+    at a different index rebuilds the identical candidate id."""
+    from dataclasses import replace
+
+    first = nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL
+    ).candidates[0]
+    rebuilt = replace(
+        first,
+        row_index=99,
+        evidence_snippet="a re-read snippet with different spacing",
+    )
+    assert candidate_stable_id(rebuilt) == candidate_stable_id(first)
+
+
+def test_the_documents_role_label_flows_into_the_candidate():
+    """An explicit relation column is the subject's own label; the fallback is
+    the person-band word, never a guessed husband/wife."""
+    wife = nb.non_bessarabian_candidates(
+        SPOUSE_ROLE_TEXT, "Maria", "Weber", SPOUSE_URL
+    ).candidates[0]
+    assert wife.role == "wife"
+
+    person = nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL
+    ).candidates[0]
+    assert person.role == "person"
+
+
+def test_a_blank_spouse_cell_and_a_stranger_row_emit_no_candidate():
+    """A blank spouse cell states no relationship; a row naming somebody else
+    is that person's statement, not the subject's (INV-01)."""
+    vogt = nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Christian", "Vogt", SPOUSE_URL
+    )
+    assert vogt.candidates == []
+
+    # Magdalena appears only in somebody else's spouse cell, never as a row.
+    stranger = nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Magdalena", "Kessler", SPOUSE_URL
+    )
+    assert stranger.candidates == []
+
+
+def test_duplicate_rows_collapse_to_one_candidate():
+    """Two rows with identical content are one claim: the content-derived id
+    is the same, so a reviewer decides it once."""
+    header = (
+        "Last, First".ljust(24)
+        + "Birth Year".ljust(14)
+        + "Spouse".ljust(24)
+        + "Marriage Year"
+    )
+    row = (
+        "Mustermann, Anna".ljust(24)
+        + "1905".ljust(14)
+        + "Mueller, Johann".ljust(24)
+        + "1930"
+    )
+    text = "\n".join(["Testdorf Household Index", "", header, "", *([row] * 5)]) + "\n"
+
+    result = nb.non_bessarabian_candidates(
+        text, "Anna", "Mustermann", SPOUSE_URL
+    )
+    assert len(result.candidates) == 1
+
+
+def test_candidates_round_trip_through_the_candidate_store(tmp_path):
+    """The S01 store contract: one pending candidate per row, the same id on a
+    re-crawl, and a reviewer's decision carried forward rather than reset."""
+    store = CandidateStore(tmp_path / "candidates.jsonl")
+
+    nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL, candidate_store=store
+    )
+    rows = store.projection()
+    assert len(rows) == 1
+    record = rows[0]
+    assert record["format"] == "SPOUSE"
+    assert record["kind"] == "spouse"
+    assert record["role"] == "person"
+    assert record["subject_name"] == "Mustermann, Anna"
+    assert record["relative_name"] == "Mueller, Johann"
+    assert record["document_url"] == SPOUSE_URL
+    assert record["row_index"] == 0
+    assert record["evidence_snippet"] == SPOUSE_BODY[0].rstrip()
+    assert record["subject_birth_year"] == 1905
+    assert record["status"] == "pending"
+
+    candidate_id = record["candidate_id"]
+    store.set_status(candidate_id, "accepted")
+
+    # A second pass over the same document re-derives the identical candidate.
+    nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL, candidate_store=store
+    )
+    assert store.status_of(candidate_id) == "accepted"
+    assert len(store.projection()) == 1
+
+
+def test_no_store_means_no_write(tmp_path):
+    """The default seam call is read-only: with no store configured it writes
+    no candidate file at all (the pre-review-gate state).  Only the
+    parsed-document cache it was explicitly given may appear."""
+    url = SPOUSE_URL + "/no-store"
+    nb.non_bessarabian_candidates(
+        SPOUSE_TEXT, "Anna", "Mustermann", url, cache_dir=tmp_path
+    )
+    created = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert created, "the parsed-document cache should have written its entry"
+    assert all(
+        nb.PARSED_CACHE_DIRNAME in path.parts for path in created
+    ), created
+    assert not any(path.suffix == ".jsonl" for path in created)
+
+
+def test_the_extraction_seam_adds_no_fact_for_a_spouse_document():
+    """M055/S02's gate at the caller's own level: the three fact lists the
+    crawl folds stay empty, so registering the parser changes no graph state."""
+    result = extract_relatives(SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL)
+
+    assert result.person_facts == []
+    assert result.parent_child_facts == []
+    assert result.marriages == []
+    assert result.relatives == []
+    assert result.sibling_facts == []
+
+
+def test_the_engine_creates_no_edge_and_no_person_fact_from_a_spouse_document():
+    """End to end through ``crawl.process_search_hit``: the subject is the only
+    node, no relationship is recorded, and the document's stated birth data is
+    not folded onto the subject (it is a review candidate, not a fact)."""
+    from odessa_tool import crawl
+    from odessa_tool.graph import PersonGraph
+    from odessa_tool.normalization import load_variant_table
+
+    logger = logging.getLogger("test_non_bessarabian_spouse")
+    logger.addHandler(logging.NullHandler())
+    table = load_variant_table()
+
+    graph = PersonGraph()
+    person = graph.get_or_create_person("Anna", "Mustermann", table, 0)
+    crawl.process_search_hit(
+        graph,
+        person,
+        "Anna",
+        "Mustermann",
+        SPOUSE_TEXT,
+        SPOUSE_URL,
+        0,
+        None,
+        table,
+        logger,
+        queue=None,
+        visited_identities=None,
+    )
+
+    assert len(list(graph.people())) == 1
+    assert list(graph.relationships()) == []
+    subject = graph.get_person("P1")
+    assert subject.birth_year is None
+    assert subject.birth_place is None
+
+
+def test_the_seam_logs_the_candidate_count(spouse_parser, caplog):
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            SPOUSE_TEXT, "Anna", "Mustermann", SPOUSE_URL
+        )
+    assert "candidates=1" in caplog.text
+
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        nb.non_bessarabian_candidates(
+            SPOUSE_TOO_SHORT_TEXT, "Anna", "Mustermann", SPOUSE_URL
+        )
+    assert "candidates=0" in caplog.text
+
+
+def test_a_store_write_failure_propagates_and_the_log_line_still_ran(
+    tmp_path, caplog
+):
+    """Q5: the candidate store is a filesystem dependency.  A missing parent
+    directory aborts the write rather than dropping the candidates silently,
+    and the per-document line (which precedes the write) already reported what
+    the document yielded."""
+    store = CandidateStore(tmp_path / "missing-directory" / "candidates.jsonl")
+
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        with pytest.raises(FileNotFoundError):
+            nb.non_bessarabian_candidates(
+                SPOUSE_TEXT,
+                "Anna",
+                "Mustermann",
+                SPOUSE_URL,
+                candidate_store=store,
+            )
+
+    assert "candidates=1" in caplog.text
+    assert not store.path.exists()
