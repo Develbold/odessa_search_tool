@@ -950,7 +950,7 @@ def test_debug_line_names_format_rows_cache_version_and_refusal(caplog):
     assert "rows=0" in text
     assert "candidates=0" in text
     assert "cache=miss" in text
-    assert "parser_version=1" in text
+    assert f"parser_version={nb.PARSER_VERSION}" in text
     assert "refusal=no-parser-registered" in text
     # The slice's log line is provenance, never personal data.
     assert "Mustermann" not in text

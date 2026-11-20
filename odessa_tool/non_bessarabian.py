@@ -89,9 +89,17 @@ logger = logging.getLogger("odessa")
 
 #: Parser-version stamp for the records this module produces.  Bump it when a
 #: registered parser changes what a record means (field mapping, row
-#: selection, kind derivation) -- the parsed-document cache keys on it, so a
+#: selection, kind derivation) **or when detection changes which format a
+#: document is classified as** -- the parsed-document cache keys on it, so a
 #: bump invalidates every entry without touching the response cache.
-PARSER_VERSION = "1"
+#:
+#: 2 -- M055/S03 broadened Sterbhagen detection to the real Sterbhagen-compilation shape
+#: (a standalone ``oo`` / ``-1-oo`` couple marker on its own line, as well as
+#: the inline ``A, B oo C, D`` row).  Those documents were cached as ``PROSE``
+#: under version 1, and a cache hit returns the cached classification without
+#: re-sniffing, so the bump is what lets the new detection (and the Sterbhagen
+#: parser behind it) ever see them.
+PARSER_VERSION = "2"
 
 #: How far into a document the column header is looked for.
 _HEADER_SCAN_LINES = 60
@@ -112,7 +120,7 @@ _MIN_COLUMN_GAPS = 3
 #: happens to be wide.
 _MIN_TABLE_ROWS = 2
 
-#: How many ``oo`` rows make a document a Sterbhagen village family list.
+#: How many ``oo`` couple rows make a document a Sterbhagen village family list.
 _Sterbhagen_MIN_ROWS = 3
 
 #: Column-label tokens that name the record's person.  A known role family
@@ -127,8 +135,45 @@ _CEM_TOKEN_RE = re.compile(
     r"\b(?:cemetery|burial|grave|interment|lot|section|plot|row)\b",
     re.IGNORECASE,
 )
+#: The inline couple row the survey's sniffing rule names: two
+#: ``Surname, Given`` names around the ``oo`` marriage sigil on one line.
 _Sterbhagen_ROW_RE = re.compile(r"\S,\s.*\boo\b\s.*?,\s")
+
+#: The real Sterbhagen-compilation shape's couple marker: ``oo`` alone on its own
+#: (indented) line, with an optional marriage ordinal for a second or third
+#: marriage (``-1-oo``, ``-2-oo``) and an optional stated marriage date/place
+#: tail.  The two names live on the lines around it, not on it.
+_Sterbhagen_MARKER_RE = re.compile(r"^\s*(?:-\d+-)?oo\b(?P<tail>.*)$")
+
+#: A couple row written inline, names on both sides of the sigil.  Detection
+#: keeps the narrower ``_Sterbhagen_ROW_RE`` (the survey's own rule); the parser
+#: accepts any two name-shaped sides of an inline ``oo`` so a document that
+#: detection already called Sterbhagen is never refused over comma style.
+_Sterbhagen_INLINE_RE = re.compile(r"^(?P<left>\S.*?)\s+\boo\b\s+(?P<right>\S.*?)\s*$")
+
+#: The ascii rule/filler line between family blocks (``. . . . . .``): a run
+#: of dots/dashes/stars only.  Ignored, never parsed; a lone ``.`` is filler
+#: too, so a block is never broken by the drawing's own tail.
+_Sterbhagen_FILLER_RE = re.compile(r"^[\s.\-\u2013\u2014_*]+$")
+
+#: A surname-section marker (``-AHLWoltdamm-``): starts a new section, so the
+#: previous section's last subject is not carried across into it.
+_Sterbhagen_SECTION_RE = re.compile(r"^\s*-\S+-\s*$")
+
+#: Characters that never occur in a person-name line but do occur in a
+#: compilation's prose front matter (dates, publisher notes, addresses).  A
+#: candidate subject/spouse line carrying one is not a name, so the parser
+#: refuses rather than attributing a couple to a sentence.  Name-position
+#: punctuation the real files do carry is deliberately allowed: middle
+#: initials (``Karl J. Dornfeld``), hyphenated surnames, the ``?``
+#: unknown-given marker, parenthesised known-as names and the one bracketed
+#: alternative spelling (``Dina [Contradinka] Karendranko``).
+_Sterbhagen_NAME_REJECT_CHARS = frozenset("0123456789:;,@{}'\"\\|&+=<>!*#$%^~`")
+
 _YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
+
+#: A line that is exactly one year (a compilation's per-person year line).
+_Sterbhagen_YEAR_LINE_RE = re.compile(r"^(?:1[5-9]\d\d|20\d\d)\??$")
 
 
 class DocumentFormat(str, Enum):
@@ -167,6 +212,14 @@ REFUSAL_CEM_COLUMNS = "cem-columns-unreliable"
 #: The SPOUSE household index's fixed-width columns could not be established
 #: with confidence -- a parser refusal, not a registry state.
 REFUSAL_SPOUSE_COLUMNS = "spouse-columns-unreliable"
+#: The Sterbhagen village family list's couple blocks could not be established with
+#: confidence -- a marker with no name line before it, a marker with no spouse
+#: line after it, a line that is not a name -- a parser refusal, not a
+#: registry state.
+REFUSAL_Sterbhagen_LAYOUT = "Sterbhagen-layout-unreliable"
+#: The document states fewer couple rows than ``_Sterbhagen_MIN_ROWS``, so it is not
+#: a village family list this parser may read.
+REFUSAL_Sterbhagen_TOO_FEW_ROWS = "Sterbhagen-too-few-rows"
 
 #: Refusals that describe the *registry's* state rather than the document.
 #: They are never cached: registering a parser later in the same process (or
@@ -396,7 +449,7 @@ def detect_document_format_details(text: str | None) -> FormatDetection:
     rens_rows = [
         i
         for i, line in enumerate(lines[:_HEADER_SCAN_LINES])
-        if _Sterbhagen_ROW_RE.search(line)
+        if _Sterbhagen_ROW_RE.search(line) or _Sterbhagen_MARKER_RE.match(line)
     ]
 
     columnar = _columnar_header_lines(lines)
@@ -494,7 +547,8 @@ def parse_document(
     * a parser that raises :class:`ParsingRefusal` refuses with that named,
       document-deterministic reason (``ewz-columns-unreliable``,
       ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``,
-      ``spouse-columns-unreliable``) and contributes no records;
+      ``spouse-columns-unreliable``, ``Sterbhagen-layout-unreliable``,
+      ``Sterbhagen-too-few-rows``) and contributes no records;
     * a parser that raises anything else, or returns something other than
       :class:`ParsedRecord`, is ``parser-error`` and contributes no records.
       A half-emitted record set is never trusted.
@@ -1226,6 +1280,272 @@ def _parse_spouse_records(text: str) -> Iterable[ParsedRecord]:
         # Every spouse cell was blank: the spouse band was not established,
         # so this is the geometry refusal, not a document of unmarried people.
         raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+    return records
+
+
+# --- Sterbhagen: the village family list ----------------------------------
+#
+# The Sterbhagen Compilations (the ``Village Compilations`` category) are a
+# block-structured list, not a table: one family block per couple, separated
+# by an ascii rule, grouped into surname sections.  The shape, measured on
+# the public ``villages/link/danz-*.txt`` / ``gueld-*.txt`` / ``hoff-*.txt``
+# files (docs/vital_record_formats.md section 1), is::
+#
+#     -AHLWoltdamm-                     <- surname section marker
+#
+#     Anna Ahlberg                  <- subject, at column 0, "Given Surname"
+#     1880                          <- the subject's own stated year (optional)
+#             oo                    <- the couple sigil, indented; ``-1-oo`` /
+#                                     ``-2-oo`` when a person married twice
+#                     Johann Brenner   <- spouse, indented further
+#                     1878             <- the spouse's own stated year (optional)
+#     . . . . . . . . . . . . . . . . . . . . . . . . .   <- block rule
+#
+# A document whose rows are written inline (``Mustermann, Anna oo Mueller,
+# Johann``) is the same statement on one line and is read as the same record.
+#
+# **The year beside each person is deliberately not read as birth, marriage or
+# death data.**  The compilation states a year but never says which event it
+# belongs to, and the rows disprove the obvious guess: one couple's stated
+# years 1922 and 1879 cannot both be marriage years.  Reading it as a birth
+# year would be a guess, so it stays where the reviewer can see it -- in
+# ``raw_line``, verbatim.  What the parser *does* read as marriage data is a
+# year/place stated *after the couple sigil* (``oo 1873 Testdorf``), which is
+# the one position the document puts it in.
+#
+# The format states no parents and no children, so no parent-child edge can be
+# inferred from a Sterbhagen record.  Two names and a couple sigil are a
+# *relationship statement*: the seam turns Sterbhagen records into review-gate
+# candidates only (M055/S03/T02), never a ``MarriageFact``.
+
+
+def _Sterbhagen_is_filler(raw: str) -> bool:
+    """An ascii rule/filler line (``. . . .``, ``----``): never parsed."""
+    return bool(_Sterbhagen_FILLER_RE.match(raw))
+
+
+def _Sterbhagen_is_year_line(stripped: str) -> bool:
+    """A line that is exactly one year -- a per-person stated year."""
+    return bool(_Sterbhagen_YEAR_LINE_RE.match(stripped))
+
+
+def _Sterbhagen_is_name_line(stripped: str, *, allow_comma: bool = False) -> bool:
+    """Does this (stripped) line have the shape of a person-name line?
+
+    A person line carries at least one letter and none of
+    :data:`_Sterbhagen_NAME_REJECT_CHARS` -- the digits and sentence punctuation the
+    compilation's copyright/publisher front matter carries -- while the name
+    punctuation the real files do use (hyphen, middle initial, ``?`` unknown
+    given name, parentheses, brackets) stays allowed.  A line that fails this
+    is never used as a subject or a spouse: the parser refuses rather than
+    attributing a couple to a sentence (fail closed).
+
+    ``allow_comma`` is set for an inline couple row, where the ``Surname,
+    Given`` spelling puts the name's own comma inside the field.
+    """
+    if not stripped:
+        return False
+    reject = _Sterbhagen_NAME_REJECT_CHARS - {","} if allow_comma else _Sterbhagen_NAME_REJECT_CHARS
+    if any(ch in reject for ch in stripped):
+        return False
+    # A name line carries at least one letter.  A single token is accepted
+    # verbatim -- the real files state given-name-only entries (``Christina``)
+    # and ``?`` for an unknown given name, and dropping the row or inventing a
+    # surname split would be worse than passing the text to the reviewer.
+    return any(ch.isalpha() for ch in stripped)
+
+
+def _Sterbhagen_marriage_data(tail: str) -> tuple[str | None, str | None]:
+    """The (year, place) a statement after the couple sigil carries.
+
+    ``oo 1873 Testdorf`` -> ``("1873", "Testdorf")``; ``oo Testdorf`` -> the
+    place alone.  The values are kept verbatim -- the projection extracts the
+    year with ``_year_of`` -- and a tail that states neither is ``(None,
+    None)`` rather than an invented value.
+    """
+    tail = tail.strip()
+    if not tail:
+        return None, None
+    match = _YEAR_RE.search(tail)
+    if match:
+        place = " ".join(
+            (tail[: match.start()] + " " + tail[match.end():]).split()
+        ).strip(" ,;")
+        return match.group(1), (place or None)
+    return None, tail
+
+
+def _Sterbhagen_block_spouse(
+    lines: Sequence[str], marker_index: int
+) -> tuple[str, int] | None:
+    """The spouse line a couple marker introduces, and the block's end index.
+
+    The spouse is the next non-blank line and must be indented: an unindented
+    line belongs to the next family block, not to this couple.  An optional
+    indented year line directly after it is consumed as part of the block but
+    deliberately not read (see the section comment).  ``None`` means the
+    marker states no spouse -- the block cannot be established.
+    """
+    j = marker_index + 1
+    while j < len(lines) and not lines[j].strip():
+        j += 1
+    if j >= len(lines):
+        return None
+    raw = lines[j]
+    if raw == raw.lstrip():
+        return None
+    if _Sterbhagen_MARKER_RE.match(raw) or _Sterbhagen_is_filler(raw):
+        return None
+    if not _Sterbhagen_is_name_line(raw.strip()):
+        return None
+    end = j + 1
+    k = end
+    while k < len(lines) and not lines[k].strip():
+        k += 1
+    if (
+        k < len(lines)
+        and lines[k] != lines[k].lstrip()
+        and _Sterbhagen_is_year_line(lines[k].strip())
+    ):
+        end = k + 1
+    return raw, end
+
+
+def _Sterbhagen_evidence(lines: Sequence[str], start: int, end: int) -> str:
+    """The block's source lines, verbatim, blank edges trimmed.
+
+    A couple is stated across several physical lines, so the reviewer's
+    evidence is the contiguous block rather than one line -- the names, the
+    stated years and the sigil exactly as the compilation printed them.
+    """
+    block = list(lines[start:end])
+    while block and not block[0].strip():
+        block.pop(0)
+    while block and not block[-1].strip():
+        block.pop()
+    return "\n".join(block).rstrip()
+
+
+def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one Sterbhagen village family list into per-couple records.
+
+    Each record carries the two names verbatim (``name`` is the person the
+    block is filed under, ``spouse`` the partner), ``kind="marriage"`` and a
+    direction-free ``role="spouse"`` (a couple has no groom/bride side in
+    this format), any marriage date/place stated after the couple sigil, the
+    zero-based couple index and the verbatim block as evidence.
+
+    Fail closed, all-or-nothing, like EWZ/GEDLIST/CEM/SPOUSE: a marker with no
+    name line before it, a marker with no spouse line after it, or a couple row
+    whose names cannot be read refuses by a named, document-deterministic
+    reason and contributes no records.  A document that yields fewer than
+    ``_Sterbhagen_MIN_ROWS`` couples refuses as well.  A truncated or variant
+    spelling is emitted verbatim -- INV-02 makes it a distinct person for a
+    human to merge, never a fuzzy match.
+    """
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.Sterbhagen
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+
+    lines = text.splitlines()
+    records: list[ParsedRecord] = []
+    # The person a following couple marker is filed under, and where that
+    # person's own statement starts (a first marriage's evidence starts at the
+    # name line; a later marriage's starts at its own marker).
+    subject: str | None = None
+    subject_start: int | None = None
+
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+
+        if not stripped or _Sterbhagen_is_filler(raw):
+            i += 1
+            continue
+
+        if _Sterbhagen_SECTION_RE.match(raw):
+            # A new surname section: the previous section's subject must not
+            # be carried into it.
+            subject = None
+            subject_start = None
+            i += 1
+            continue
+
+        marker = _Sterbhagen_MARKER_RE.match(raw)
+        if marker:
+            if subject is None:
+                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+            spouse_block = _Sterbhagen_block_spouse(lines, i)
+            if spouse_block is None:
+                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+            spouse_raw, end = spouse_block
+            event_date, event_place = _Sterbhagen_marriage_data(marker.group("tail"))
+            records.append(
+                ParsedRecord(
+                    row_index=len(records),
+                    raw_line=_Sterbhagen_evidence(
+                        lines,
+                        subject_start if subject_start is not None else i,
+                        end,
+                    ),
+                    role="spouse",
+                    kind="marriage",
+                    name=subject,
+                    spouse=spouse_raw.strip(),
+                    event_date=event_date,
+                    event_place=event_place,
+                )
+            )
+            # A later ``-2-oo`` belongs to the same person; its evidence
+            # starts at its own marker rather than replaying the first block.
+            subject_start = None
+            i = end
+            continue
+
+        inline = _Sterbhagen_INLINE_RE.match(raw)
+        if inline:
+            left = inline.group("left").strip()
+            right = inline.group("right").strip()
+            if not _Sterbhagen_is_name_line(left, allow_comma=True) or not _Sterbhagen_is_name_line(
+                right, allow_comma=True
+            ):
+                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+            records.append(
+                ParsedRecord(
+                    row_index=len(records),
+                    raw_line=raw.rstrip(),
+                    role="spouse",
+                    kind="marriage",
+                    name=left,
+                    spouse=right,
+                )
+            )
+            i += 1
+            continue
+
+        if _Sterbhagen_is_year_line(stripped):
+            # A per-person year line: deliberately unread (see section note).
+            i += 1
+            continue
+
+        if raw == raw.lstrip() and _Sterbhagen_is_name_line(stripped):
+            subject = stripped
+            subject_start = i
+            i += 1
+            continue
+
+        # Any other line (the compilation's front matter, a stray note) is
+        # not part of a couple block; the next name line replaces the subject.
+        i += 1
+
+    if len(records) < _Sterbhagen_MIN_ROWS:
+        # Detection agreed this is a village family list, yet the blocks do not
+        # yield the minimum number of couples: the layout was not established.
+        raise ParsingRefusal(REFUSAL_Sterbhagen_TOO_FEW_ROWS)
     return records
 
 
