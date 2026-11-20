@@ -60,8 +60,37 @@ file carries real family data, so it must never live in version control):
 A record is the candidate's :func:`candidate_to_dict` projection plus
 ``schema_version``, ``candidate_id``, ``status`` and ``recorded_at``, so
 re-reading the store yields the complete candidate without consulting the
-source document again.  The read-only API projection the review explorer
-serializes is ``projection()`` (T03).
+source document again.
+
+Read-only API projection (the explorer contract)
+-----------------------------------------------
+:meth:`CandidateStore.projection` is what the review explorer's HTTP layer
+serializes (S05).  It returns a ``list[dict]`` -- JSON-serializable as-is --
+with exactly one entry per stored candidate, **sorted by ``candidate_id``**,
+so two projections of one store produce byte-identical JSON.  A missing
+store file projects as ``[]`` (never an error).
+
+Each entry carries ``candidate_id`` (``str``, the 40-hex
+:func:`candidate_stable_id`) together with every
+:func:`candidate_to_dict` field, unchanged: ``format`` (``str``, the
+``DocumentFormat`` value), ``kind`` (``str``, one of
+:data:`CANDIDATE_KINDS`), ``role`` (``str``), ``subject_name`` (``str``),
+``relative_name`` (``str``), ``document_url`` (``str``), ``row_index``
+(``int``), ``evidence_snippet`` (``str``), ``subject_birth_year``
+(``int | None``), ``subject_birth_place`` (``str | None``),
+``relative_birth_year`` (``int | None``), ``relative_birth_place``
+(``str | None``), ``marriage_year`` (``int | None``) and ``marriage_place``
+(``str | None``).  A ``None`` means "the parser did not read it" for the
+last seven; ``marriage_*`` is meaningful only for ``kind == "marriage"``.
+The store then adds ``status`` (``str``, one of :data:`CANDIDATE_STATUSES`:
+``"pending"``, ``"accepted"``, ``"rejected"``) and ``recorded_at``
+(``str``, the ISO-8601 UTC timestamp of the newest line for that id).
+
+The projection never fabricates a value and never invents a status: every
+field comes verbatim from the newest stored record.  It opens no outbound
+connection and **writes nothing** -- projecting is a pure read of the JSONL
+file, so loading a review page can never mutate the store, the graph, or
+any other artefact (this module stays annotation-only).
 """
 
 from __future__ import annotations
@@ -271,6 +300,27 @@ def candidate_stable_id(candidate: CandidateFact) -> str:
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
+#: The candidate fields in projection order.  :func:`candidate_to_dict`
+#: and :meth:`CandidateStore.projection` both read this one tuple, so the
+#: on-disk record and the API contract cannot drift apart.
+_CANDIDATE_FIELD_NAMES: tuple[str, ...] = (
+    "format",
+    "kind",
+    "role",
+    "subject_name",
+    "relative_name",
+    "document_url",
+    "row_index",
+    "evidence_snippet",
+    "subject_birth_year",
+    "subject_birth_place",
+    "relative_birth_year",
+    "relative_birth_place",
+    "marriage_year",
+    "marriage_place",
+)
+
+
 def candidate_to_dict(candidate: CandidateFact) -> dict[str, Any]:
     """Serialize a candidate to the review projection shape.
 
@@ -280,22 +330,7 @@ def candidate_to_dict(candidate: CandidateFact) -> dict[str, Any]:
     absent: status belongs to the store (a candidate is pending until a
     reviewer decides), so the projection adds it per stored candidate.
     """
-    return {
-        "format": candidate.format,
-        "kind": candidate.kind,
-        "role": candidate.role,
-        "subject_name": candidate.subject_name,
-        "relative_name": candidate.relative_name,
-        "document_url": candidate.document_url,
-        "row_index": candidate.row_index,
-        "evidence_snippet": candidate.evidence_snippet,
-        "subject_birth_year": candidate.subject_birth_year,
-        "subject_birth_place": candidate.subject_birth_place,
-        "relative_birth_year": candidate.relative_birth_year,
-        "relative_birth_place": candidate.relative_birth_place,
-        "marriage_year": candidate.marriage_year,
-        "marriage_place": candidate.marriage_place,
-    }
+    return {field: getattr(candidate, field) for field in _CANDIDATE_FIELD_NAMES}
 
 
 def _utc_now() -> str:
@@ -476,6 +511,38 @@ class CandidateStore:
             if obj is not None:
                 records[obj["candidate_id"]] = obj
         return records
+
+    def projection(self) -> list[dict[str, Any]]:
+        """The read-only API projection the review explorer serializes.
+
+        One dict per stored candidate, sorted by ``candidate_id`` (so two
+        projections of one store are byte-identical), each carrying the
+        :func:`candidate_to_dict` fields plus ``candidate_id``, ``status``
+        and ``recorded_at`` from the newest line.  The module docstring is
+        the field-by-field contract; S05's HTTP layer must serialize this
+        shape unchanged.
+
+        Pure read: :meth:`load` opens the file ``"r"`` and this method
+        writes nothing, creates nothing, and mutates no candidate state.
+        A missing file projects as ``[]`` rather than raising, so a first
+        run before any candidate was recorded still serves an empty page.
+
+        Values are taken verbatim from the stored record -- never
+        re-derived from a ``CandidateFact`` and never defaulted to anything
+        but the documented ``None`` -- so a consumer can trust that what it
+        sees is what a reviewer's decision was recorded against.  The one
+        non-content field is ``recorded_at``, the wall clock of the newest
+        write; it is per-store, not part of candidate identity.
+        """
+        rows: list[dict[str, Any]] = []
+        for candidate_id, record in sorted(self.load().items()):
+            row: dict[str, Any] = {"candidate_id": candidate_id}
+            for field in _CANDIDATE_FIELD_NAMES:
+                row[field] = record.get(field)
+            row["status"] = record["status"]
+            row["recorded_at"] = record.get("recorded_at")
+            rows.append(row)
+        return rows
 
     def status_of(self, candidate_id: str) -> str:
         """The current status for *candidate_id*; ``"pending"`` if absent.
