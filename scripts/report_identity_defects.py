@@ -293,6 +293,66 @@ Surname-context harvest counter (M063/S01)
     The first measured baseline is recorded name-free in
     ``docs/open_tasks.md`` (M063/S01).
 
+Hollow same-name duplicate counter (M064/S01)
+---------------------------------------------
+
+16. ``hollow_duplicate_pairs`` -- same-named duplicate pairs where exactly one
+    side is *hollow*: a node whose ``sources`` cell is empty (``person.sources``
+    holds no document url) while it still states a birth year. ``Hollow`` here
+    means SOURCE-LESS -- deliberately not the graph's
+    ``_has_no_vital_facts``: a hollow twin may state a birth year, a death
+    year or a place and still carry no evidence for any of them. The shape
+    this exists for is a source-less twin restating a sourced node's birth
+    year (28 clean on the M063 duplicate scan of the current export), a
+    source-less twin carrying a borrowed death (4 contaminated),
+    fully-sourced same-birth pairs (3 ambiguous), and zero-source-only
+    clusters (110, measured and never merged).
+
+    The population is every pair of distinct ids sharing BOTH the engine's
+    ``person_identity_key`` (widened by the census's documented ``ue`` ->
+    ``u`` fold, so both umlaut spellings name one family) AND an EXACT stated
+    birth year. The year comparison is exact -- never
+    ``_birth_data_compatible``'s typo tolerance, which is exactly what lets
+    one family's fact land on a same-named stranger. A row with no parseable
+    birth year never enters the population. Each pair lands in exactly one
+    bucket, in this fixed precedence order:
+
+    * ``stable_id_equal`` -- both ids carry the same non-empty stable id:
+      one node exported twice, not two;
+    * ``direct_edge`` -- the pair is already joined by a recorded edge, so
+      nothing would move;
+    * ``both_source_less`` -- both sides are hollow: the zero-source-only
+      cluster shape, measured and never merged (110 on the M063 scan);
+    * ``ambiguous`` -- both sides are sourced: two fully-evidenced
+      same-named people stating one birth year, which no source-less-twin
+      rejoin may touch;
+    * ``contaminated`` -- exactly one side hollow and that side states a
+      death datum (``death_year``, ``death_place`` or ``death_context``) its
+      sourced keeper does not positively agree with: a borrowed/foreign
+      death, the shape that must never be moved onto the keeper;
+    * ``clean`` -- otherwise: exactly one side hollow and every death datum it
+      states agrees with the sourced keeper's, so its vital data is a subset
+      of the keeper's and the twin is a rejoin candidate.
+
+    Printed as ``hollow_duplicate_pairs: <clean> clean, <contaminated>
+    contaminated, <ambiguous> ambiguous`` followed by the fixed
+    ``hollow_duplicate_pairs_refusals:`` line. Places compare through the
+    curated ``normalize_place`` table and death context through its casefolded
+    cell, so a house style is not mistaken for a borrowed fact. The counter is
+    name-free, id-free and deterministic; candidate id pairs are kept in an
+    internal field for the tests only, mirroring counters 14/15.
+
+    The ``sources``-cell-empty reading is the primary definition of hollow.
+    On an export written once M065 lands the per-field ``*_sources`` cells
+    (JSON carrying ``url`` and ``winner``) are the more precise source-less-
+    fact signal; if a measured count drifts from the documented 28/4/3/110,
+    re-examine that switch before trusting the drift. The first measured run
+    on the operator export (M064/S01) resolved a corpus written BEFORE those
+    per-field cells existed, so ``sources``-cell emptiness was the only
+    operable signal there and the primary definition stands by default; the
+    measured numbers and the divergence from the M063 scan are recorded
+    name-free in ``docs/open_tasks.md``.
+
 INV-05
 ------
 
@@ -337,7 +397,11 @@ counter (14) arrived with M063/S01 and has no value in this table either;
 its first measured baseline is likewise recorded name-free in
 ``docs/open_tasks.md``.  The surname-context harvest counter (15) also
 arrived with M063/S01 and has no value in this table; its first measured
-baseline is recorded name-free in ``docs/open_tasks.md``.
+baseline is recorded name-free in ``docs/open_tasks.md``.  The hollow
+same-name duplicate counter (16) arrived with M064/S01 and has no value in
+this table either; it measures the shape the duplicate-merge rework and the
+source-less mint guard claim before/after numbers against, and its first
+measured baseline is likewise recorded name-free in ``docs/open_tasks.md``.
 
 Usage
 -----
@@ -514,6 +578,12 @@ REFUSE_CL_DATE_AGREES = "date_agrees"
 # them verbatim, and each entry lands in exactly one bucket in this order.
 REFUSE_SH_OWN_CELL = "own_cell"
 REFUSE_SH_SPOUSE_SURNAME = "spouse_surname"
+
+# M064/S01 hollow same-name duplicate counter. Stable strings -- the tests pin
+# them verbatim. ``REFUSE_STABLE_ID_EQUAL`` and ``REFUSE_DIRECT_EDGE`` are
+# reused verbatim from the split-fragment counter (7): the same two refusals
+# apply to a pair that is one node or already joined by an edge.
+REFUSE_HD_BOTH_SOURCE_LESS = "both_source_less"
 
 # A family-sheet row transcribed twice carries the same siblings; fewer than
 # two co-children besides the pair is not that shape.
@@ -694,6 +764,15 @@ class Census:
     surname_context_harvest: int = 0
     surname_context_harvest_refusals: dict[str, int] = field(default_factory=dict)
     surname_context_harvest_entries: tuple[tuple[str, str], ...] = ()
+    # M064/S01 hollow same-name duplicate shape. ``hollow`` means SOURCE-LESS:
+    # the twin's ``sources`` cell is empty while it still states a birth year.
+    # ``entries`` stays off the default report (ids only) and is kept for the
+    # tests and a future listing, mirroring counters 14/15.
+    hollow_duplicate_pairs_clean: int = 0
+    hollow_duplicate_pairs_contaminated: int = 0
+    hollow_duplicate_pairs_ambiguous: int = 0
+    hollow_duplicate_pairs_refusals: dict[str, int] = field(default_factory=dict)
+    hollow_duplicate_pairs_entries: tuple[tuple[str, str], ...] = ()
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -2193,6 +2272,128 @@ def _surname_context_harvest(
     return len(candidates), dict(refusals), candidates
 
 
+# ---------------------------------------------------------------------------
+# Hollow same-name duplicate counter (M064/S01). A hollow node is SOURCE-LESS:
+# its ``sources`` cell is empty while it still states a birth year. This counts
+# the same-named duplicate pairs with exactly one hollow side, so the rejoin
+# predicate (S02) and the source-less mint guard (S03) have a before/after
+# number.
+# ---------------------------------------------------------------------------
+
+
+def _stated_death(row: dict[str, str]) -> tuple[int | None, str, str]:
+    """(stated death year, normalized death place, casefolded death context).
+
+    The place goes through the curated ``normalize_place`` table for the same
+    reason counter 13 uses it: two house spellings of one village are one
+    village, and a measuring instrument must not read a spelling difference as
+    a borrowed fact. An absent place normalizes to the empty string.
+    """
+    match = _YEAR_RE.search(row.get("death_year", "") or "")
+    return (
+        int(match.group(1)) if match else None,
+        normalize_place((row.get("death_place") or "").strip()),
+        (row.get("death_context") or "").strip().casefold(),
+    )
+
+
+def _is_source_less(row: dict[str, str]) -> bool:
+    """True when the person's ``sources`` cell names no document url.
+
+    This is the census's definition of *hollow*: the CSV's ``sources`` column
+    is the flat list of documents that produced the node, so an empty cell
+    means nothing in the export evidences any fact the node states. It is
+    deliberately NOT the graph's ``_has_no_vital_facts`` -- a hollow twin here
+    still states a birth year (that is the whole shape).
+    """
+    return not (row.get("sources") or "").strip()
+
+
+def _hollow_states_a_foreign_death(
+    hollow: dict[str, str], keeper: dict[str, str]
+) -> bool:
+    """True when the source-less twin states a death datum its sourced keeper
+    does not positively agree with -- a borrowed/foreign death.
+
+    A datum the keeper simply does not state is not agreement: absence of
+    evidence cannot confirm a fact, which is exactly how a death from a
+    different family lands on the hollow node. Agreement is exact (the same
+    stated year, the same normalized place, the same context text), never a
+    tolerance."""
+    hollow_year, hollow_place, hollow_context = _stated_death(hollow)
+    keeper_year, keeper_place, keeper_context = _stated_death(keeper)
+    if hollow_year is not None and hollow_year != keeper_year:
+        return True
+    if hollow_place and hollow_place != keeper_place:
+        return True
+    if hollow_context and hollow_context != keeper_context:
+        return True
+    return False
+
+
+def _hollow_duplicate_pairs(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+) -> tuple[int, int, int, dict[str, int], list[tuple[str, str]]]:
+    """Clean / contaminated / ambiguous hollow same-name duplicate pairs.
+
+    Returns ``(clean, contaminated, ambiguous, refusals, candidate id pairs)``.
+    The population is every pair of distinct ids sharing BOTH the census
+    identity key and an EXACT stated birth year; each pair lands in exactly one
+    bucket, in the documented precedence order, so the three counts plus the
+    refusals always equal the pair population. Name-free and deterministic:
+    groups are iterated in sorted key order and members in id order, so no
+    dict/set iteration order reaches the output. The id pairs are kept for the
+    tests and a future listing, never the default report.
+    """
+    refusals: Counter[str] = Counter()
+    candidates: list[tuple[str, str]] = []
+    clean = contaminated = ambiguous = 0
+    direct_pairs = _direct_pairs(relationship_rows)
+
+    groups: dict[tuple[str, str, int], list[dict[str, str]]] = defaultdict(list)
+    for row in people_rows:
+        if not row.get("id"):
+            continue
+        key = _census_identity_key(row)
+        if key is None:
+            continue
+        stated_year, _ = _stated_birth(row)
+        if stated_year is None:
+            continue
+        groups[(key[0], key[1], stated_year)].append(row)
+
+    for group_key in sorted(groups):
+        members = sorted(groups[group_key], key=lambda item: item.get("id", ""))
+        for index, left in enumerate(members):
+            for right in members[index + 1:]:
+                left_id = left.get("id", "")
+                right_id = right.get("id", "")
+                left_stable = (left.get("stable_id") or "").strip()
+                right_stable = (right.get("stable_id") or "").strip()
+                if left_stable and left_stable == right_stable:
+                    refusals[REFUSE_STABLE_ID_EQUAL] += 1
+                    continue
+                if tuple(sorted((left_id, right_id))) in direct_pairs:
+                    refusals[REFUSE_DIRECT_EDGE] += 1
+                    continue
+                left_hollow = _is_source_less(left)
+                right_hollow = _is_source_less(right)
+                if left_hollow and right_hollow:
+                    refusals[REFUSE_HD_BOTH_SOURCE_LESS] += 1
+                    continue
+                if not left_hollow and not right_hollow:
+                    ambiguous += 1
+                    continue
+                hollow, keeper = (left, right) if left_hollow else (right, left)
+                if _hollow_states_a_foreign_death(hollow, keeper):
+                    contaminated += 1
+                    continue
+                clean += 1
+                candidates.append(tuple(sorted((left_id, right_id))))
+    return clean, contaminated, ambiguous, dict(refusals), candidates
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -2268,6 +2469,13 @@ def census(
         surname_harvest_refusals,
         surname_harvest_entries,
     ) = _surname_context_harvest(people_rows, relationship_rows)
+    (
+        hollow_clean,
+        hollow_contaminated,
+        hollow_ambiguous,
+        hollow_refusals,
+        hollow_entries,
+    ) = _hollow_duplicate_pairs(people_rows, relationship_rows)
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -2317,6 +2525,11 @@ def census(
         surname_context_harvest=surname_harvest_count,
         surname_context_harvest_refusals=surname_harvest_refusals,
         surname_context_harvest_entries=tuple(sorted(surname_harvest_entries)),
+        hollow_duplicate_pairs_clean=hollow_clean,
+        hollow_duplicate_pairs_contaminated=hollow_contaminated,
+        hollow_duplicate_pairs_ambiguous=hollow_ambiguous,
+        hollow_duplicate_pairs_refusals=hollow_refusals,
+        hollow_duplicate_pairs_entries=tuple(sorted(hollow_entries)),
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -2411,6 +2624,15 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         f"surname_context_harvest: {result.surname_context_harvest}",
         _refusal_line(
             "surname_context_harvest", result.surname_context_harvest_refusals,
+        ),
+        # M064/S01: the hollow same-name duplicate counter. Counts only, never
+        # a name, an id, a source url or a path.
+        "hollow_duplicate_pairs: "
+        f"{result.hollow_duplicate_pairs_clean} clean, "
+        f"{result.hollow_duplicate_pairs_contaminated} contaminated, "
+        f"{result.hollow_duplicate_pairs_ambiguous} ambiguous",
+        _refusal_line(
+            "hollow_duplicate_pairs", result.hollow_duplicate_pairs_refusals,
         ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]

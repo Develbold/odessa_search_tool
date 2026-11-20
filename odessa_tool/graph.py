@@ -33,6 +33,7 @@ from .models import (
 
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
 from .normalization import (
+    PersonKey,
     VariantTable,
     canonical_place,
     normalize_display_casing,
@@ -71,6 +72,18 @@ _GENERATION_DELTA: dict[str, int] = {"parent-child": -1, "spouse": 0, "sibling":
 # the same Person more than this far apart are more likely two different
 # same-named people than a typo or Julian/Gregorian calendar drift.
 CONFLICTING_YEAR_GAP_THRESHOLD = 18
+
+# The vital facts identity decisions compare, with the label a note or ledger
+# may name (never the stated value). One ordered tuple so ``_has_vital_facts``,
+# the agreeing-subset test (``_states_only_agreed_vital_facts``) and the
+# withheld-restatement note cannot drift apart on what counts as a vital fact.
+_VITAL_FIELD_LABELS: tuple[tuple[str, str], ...] = (
+    ("birth_year", "birth year"),
+    ("birth_place", "birth place"),
+    ("death_year", "death year"),
+    ("death_place", "death place"),
+    ("death_context", "death context"),
+)
 
 # A child's birth and death records may be linked when the death falls
 # inside this many years of the birth. The point is a record pair that
@@ -606,14 +619,27 @@ def _fold_umlaut_surname(surname: str) -> str:
 
 
 class PersonGraph:
-    def __init__(self, *, exact_suffix_identity_route: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        exact_suffix_identity_route: bool = True,
+        source_less_mint_guard: bool = True,
+    ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
         default) ``resolve_identity_suffix`` rejoins a fact that states its
         own birth data to an already-existing identity indexed under exactly
         that canonical suffix; with it False the pre-M060 default path is
-        restored exactly -- the fact lands on the default identity."""
+        restored exactly -- the fact lands on the default identity.
+
+        ``source_less_mint_guard`` is the M064/S03 mint guard's field rollback
+        (see ``config.CrawlConfig``): with it True (the default) a fact that
+        carries no source document cannot mint a competing identity -- the
+        split is withheld and the fact routes to the existing default
+        identity with an INV-03 note; with it False the pre-M064 minting is
+        restored exactly (the source-less fact splits off its own node)."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
+        self.source_less_mint_guard = source_less_mint_guard
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -835,6 +861,7 @@ class PersonGraph:
         self, given: str, surname: str, variant_table: VariantTable,
         birth_year: str | None, birth_place: str | None,
         death_year: str | None = None, death_place: str | None = None,
+        *, source_less: bool = False,
     ) -> str | None:
         """Would merging a fact with this birth_year/birth_place into the
         *existing* default (unsuffixed) person under (given, surname)
@@ -908,7 +935,42 @@ class PersonGraph:
         note-level disagreement. When either identity is birth-anchored
         the M047/S03 policy still applies: name + birth data already
         agree, so a death datapoint disagreement is a reviewable note,
-        never a split."""
+        never a split.
+
+        ``source_less`` (M064/S03) marks a fact that carries NO source
+        document of its own for the vital data it states -- the caller's
+        ``FactSource``/``document_url`` is absent, so the datapoint is a
+        claim nothing in the record evidences. With the graph's
+        ``source_less_mint_guard`` on (the default) such a fact may not
+        mint a competing identity: on the conflict path it stays on the
+        existing default identity, that identity receives an INV-03 note
+        explaining the withheld split, and one name-free DEBUG ledger line
+        records the two ids. ``source_less_mint_guard=False`` restores the
+        pre-M064 minting exactly (the fact splits off its own node). A
+        sourced fact (``source_less=False``, every existing caller) is
+        untouched. The D074 record-context data is deliberately NOT
+        source-less: the record does state it, in another block, and its
+        routing/minting behaviour is the reviewed M010 contract.
+
+        The same guard covers the AGREEING fact (M064/S03 T02), keyed on
+        data rather than provenance: when the fact's stated birth data
+        positively agrees with the default identity
+        (``_fact_positively_agrees_with_variant`` -- every stated pair
+        conflict-free, at least one equal) that agreement is evidence of
+        the same person, so no competing identity is minted. The one
+        reachable shape is a name with no birth year on either side and a
+        shared birth place whose dated death events differ (the R099
+        shape): birth agreement and the death event disagree, so the
+        agreement is ambiguous, the split is withheld with an INV-03 note
+        and the disagreement lands as the ordinary M047/S03 reviewable
+        note. R099's death-register reach (no birth data stated on either
+        side, nothing to agree on) is untouched. This mirrors M032's
+        precedent, where a positively agreeing birth datum already gates
+        the death-before-birth split off. A fact whose birth data merely
+        agrees in the no-conflict sense keeps its historic routing (the
+        default identity, silently -- the guard has nothing to withhold).
+        ``source_less_mint_guard=False`` restores the pre-M064 split for
+        this half as well."""
         if not birth_year and not birth_place and not death_year and not death_place:
             return None
         given = normalize_display_casing(given)
@@ -972,6 +1034,13 @@ class PersonGraph:
         # tests/test_identity_death_only_split.py (birth-anchored, note only)
         # and tests/test_identity_death_event_split.py (death-event-anchored,
         # split), plus tests/test_review_replay.py's Heinrich fixture.
+        #
+        # M064/S03 T02: the split fires as this signal says, but the mint guard
+        # down the conflict path may withhold it when the fact's birth data
+        # positively agrees with the default (a shared birth place, no birth
+        # year on either side) -- see _withhold_agreeing_mint. A death-register
+        # fact stating no birth data at all has nothing to agree on, so R099's
+        # own reach is untouched.
         birth_agrees_with_default = _fact_positively_agrees_with_variant(
             existing, birth_year, birth_place,
         )
@@ -1051,7 +1120,145 @@ class PersonGraph:
         ]
         if len(agreeing) == 1:
             return self._log_identity_rejoined(agreeing[0])
-        return _canonical_identity_suffix(birth_year or birth_place or death_year or death_place)
+        minted_suffix = _canonical_identity_suffix(
+            birth_year or birth_place or death_year or death_place
+        )
+        # The agreeing-fact half (M064/S03 T02). ``birth_agrees_with_default``
+        # is exactly ``_fact_positively_agrees_with_variant`` against the
+        # default identity -- the M032 precedent's own predicate. It is the
+        # primary decision: a fact whose stated birth data positively agrees
+        # with the default identity is not evidence of a second person, so it
+        # may not mint a competing identity even when some other stated datum
+        # pulls the other way. Checked before the provenance signal because
+        # the data agreement would withhold the split for a sourced fact too;
+        # the source-less case only ever adds provenance to the same refusal.
+        if self.source_less_mint_guard and birth_agrees_with_default:
+            return self._withhold_agreeing_mint(
+                key, existing, minted_suffix, birth_year, death_year,
+            )
+        if self.source_less_mint_guard and source_less:
+            return self._withhold_source_less_mint(
+                key, existing, minted_suffix, birth_year, death_year,
+            )
+        return minted_suffix
+
+    def _withhold_agreeing_mint(
+        self,
+        key: PersonKey,
+        existing: Person,
+        minted_suffix: str | None,
+        birth_year: str | None,
+        death_year: str | None = None,
+    ) -> str | None:
+        """The M064/S03 agreeing-fact mint guard's decision, in one place.
+
+        The fact's stated birth data positively agrees with the default
+        identity -- every pair both sides state is conflict-free under
+        ``_describe_conflict`` and at least one stated pair is EQUAL under the
+        machinery's own comparison (the same extracted year, or
+        ``normalize_place``-equal place). That agreement is evidence of the
+        SAME person, so the competing identity the conflict would have minted
+        is withheld and the fact stays on the default.
+
+        The one reachable shape is the R099 death-event disagreement: a name
+        that states no birth year on either side and the same birth place, but
+        two differently dated death events. Two signals point opposite ways --
+        the birth datum agrees, the dated death event does not -- so the
+        agreement is AMBIGUOUS, and this method withholds the split with an
+        INV-03 note rather than guessing either way (M032's precedent: a
+        positively agreeing birth datum already gates the death-before-birth
+        split off the same way). The death disagreement then lands as the
+        ordinary M047/S03 reviewable note through ``merge_person_attrs``.
+        R099's own reach is untouched where the two identities state no
+        positively agreeing birth datum at all (the death-register shape: no
+        birth data on either side): there is nothing to agree on, so the
+        death event stays the only anchor and the split stands.
+
+        The note names the withheld split only (stated years never appear in
+        it), and one DEBUG ledger line reports the reason and the two ids --
+        ``person`` is the identity that keeps the fact, ``related`` the
+        already-existing identity (if any) the mint would have landed on.
+        The note is appended once (a repeat mention leaves it single) while
+        the ledger line is emitted once per suppressed mint.
+
+        Returns ``None`` -- the routing decision, not a suffix: the caller
+        lands on the default identity. INV-03's shape (the rejected split,
+        never the person) and INV-02's: no name comparison and no similarity
+        measure is involved, only the machinery's own data comparisons."""
+        related_id = (
+            self._identity_index.get((key.given, key.surname, minted_suffix))
+            if minted_suffix
+            else None
+        )
+        related_id = related_id if related_id != existing.id else None
+        note = (
+            "A birth datapoint positively agrees with this identity while "
+            "another stated datum disagrees; the competing same-name split it "
+            "would have minted was withheld and the fact kept here -- verify "
+            "against the source documents."
+        )
+        if note not in existing.notes:
+            existing.notes.append(note)
+        logger.debug(
+            "[identity-mint-guard] action=route reason=ambiguous-birth-agreement "
+            "person=%s related=%s birth=%s death=%s",
+            existing.id,
+            related_id or "-",
+            _extract_year(birth_year) or "-",
+            _extract_year(death_year) or "-",
+        )
+        return None
+
+    def _withhold_source_less_mint(
+        self,
+        key: PersonKey,
+        existing: Person,
+        minted_suffix: str | None,
+        birth_year: str | None,
+        death_year: str | None = None,
+    ) -> str | None:
+        """The M064/S03 source-less mint guard's decision, in one place.
+
+        A conflict against the default identity would split the fact off
+        onto a fresh canonical suffix. When that fact carries no source
+        document, the split is withheld: the fact routes to the default
+        identity exactly as it would without the conflict, the default gets
+        an INV-03 note naming the withheld split (ids and stated years
+        only, never a name, a place value or source text), and one DEBUG
+        ledger line reports the reason and the two ids -- ``person`` is the
+        identity that keeps the fact, ``related`` the already-existing
+        identity (if any) the mint would have landed on. The note is appended
+        once (a repeat mention leaves it single) while the ledger line is
+        emitted once per suppressed mint, so the number of withheld splits
+        stays directly countable from the log.
+
+        Returns ``None`` -- the routing decision, not a suffix: the caller
+        lands on the default identity. This is INV-03's shape (the rejected
+        split, never the person) and INV-02's: no name comparison and no
+        similarity measure is involved, only the fact's missing source."""
+        related_id = (
+            self._identity_index.get((key.given, key.surname, minted_suffix))
+            if minted_suffix
+            else None
+        )
+        related_id = related_id if related_id != existing.id else None
+        note = (
+            "A source-less birth datapoint (no citing document) conflicted with "
+            "this identity; the competing same-name split it would have minted "
+            "was withheld and the fact kept here -- verify against the source "
+            "documents."
+        )
+        if note not in existing.notes:
+            existing.notes.append(note)
+        logger.debug(
+            "[identity-mint-guard] action=route reason=source-less-mint "
+            "person=%s related=%s birth=%s death=%s",
+            existing.id,
+            related_id or "-",
+            _extract_year(birth_year) or "-",
+            _extract_year(death_year) or "-",
+        )
+        return None
 
     def _split_off_variants(self, given_key: str, surname_key: str) -> list[tuple[str, Person]]:
         """The (canonical suffix, person) pairs of every split-off identity
@@ -3130,7 +3337,7 @@ class PersonGraph:
         ``person_identity_key``) -- no edit distance, no new similarity
         heuristic.
 
-        Twelve ordered sub-passes:
+        Thirteen ordered sub-passes:
 
         1. reassign a child's duplicate/wrong-generation father to the
            father whose recorded spouse is the child's resolved mother;
@@ -3187,7 +3394,11 @@ class PersonGraph:
            child's birth, or whose child's birth predates the parent's other
            recorded children by more than a plausible maximum (INV-03: edge
            rejected, both people kept);
-        12. emit one DEBUG ledger line per correction -- person ids, reason
+        12. note each same-name pair the duplicate merge (sub-pass 4) leaves
+           split because one side states a vital datum the other lacks -- an
+           INV-03 note on both nodes naming the field labels only, plus one
+           DEBUG ledger line with action/reason and ids -- and
+        13. emit one DEBUG ledger line per correction -- person ids, reason
            code and stated years only, never a name or document text.
 
         Returns the recorded changes in application order. Safe to call more
@@ -3240,6 +3451,9 @@ class PersonGraph:
             self._reattach_death_before_family_edges(variant_table, changes, log)
         self._link_child_birth_death_records(variant_table, changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
+        # Last, so the notes describe the surviving identities rather than a
+        # pair a later sub-pass went on to merge or move.
+        self._note_withheld_duplicate_restatements(variant_table, log)
         return changes
 
     @staticmethod
@@ -3914,9 +4128,8 @@ class PersonGraph:
 
     @staticmethod
     def _has_vital_facts(person: Person) -> bool:
-        return bool(
-            person.birth_year or person.birth_place or person.death_year
-            or person.death_place or person.death_context
+        return any(
+            getattr(person, field_name) for field_name, _label in _VITAL_FIELD_LABELS
         )
 
     def _has_no_vital_facts(self, person_id: str) -> bool:
@@ -4126,6 +4339,223 @@ class PersonGraph:
                 return True
         return False
 
+    def _states_only_agreed_vital_facts(
+        self, subset_id: str, superset_id: str,
+    ) -> bool:
+        """Is ``subset_id``'s vital data an agreeing restatement of
+        ``superset_id``'s?
+
+        True only when the subset states at least one vital field and every
+        field it states is ALSO stated by the other side with an agreeing
+        reading, compared at the same field granularity ("birth year",
+        "birth place", ...) ``_has_vital_facts`` uses and through the
+        machinery's own comparisons (``_extract_year``, ``normalize_place``,
+        ``DeathContext.display_value``).
+
+        The asymmetry is the point (M064/S02): a bare restatement of the
+        survivor's data adds no account of a second person, so it must not
+        be counted as a competing data-bearing identity. A field the subset
+        states and the other side does not -- a borrowed death, a foreign
+        death place, a second war context -- is a datum the survivor lacks,
+        i.e. new information about a person: not a restatement, and
+        ``False``. A same-year date at higher precision ("21 Feb 1882"
+        against "1882") is the same field reading, not a second datum.
+        """
+        subset = self._people[subset_id]
+        superset = self._people[superset_id]
+        stated = 0
+        for field_name, _label in _VITAL_FIELD_LABELS:
+            value = getattr(subset, field_name)
+            if not value:
+                continue
+            stated += 1
+            other = getattr(superset, field_name)
+            if not other:
+                return False
+            if not self._vital_values_agree(field_name, value, other):
+                return False
+        return stated > 0
+
+    @staticmethod
+    def _vital_values_agree(field_name: str, left, right) -> bool:
+        """Do two STATED vital values read as the same datum?
+
+        The machinery's own comparisons, never a similarity measure: years
+        through ``_extract_year`` (a same-year higher-precision date is the
+        same reading), places through ``normalize_place``, a war context
+        through ``DeathContext.display_value``. A field with no comparison
+        here is not agreement -- fail closed rather than assume."""
+        if field_name in ("birth_year", "death_year"):
+            left_year = _extract_year(left)
+            right_year = _extract_year(right)
+            return (
+                left_year is not None
+                and right_year is not None
+                and left_year == right_year
+            )
+        if field_name in ("birth_place", "death_place"):
+            return normalize_place(left) == normalize_place(right)
+        if field_name == "death_context":
+            return left.display_value() == right.display_value()
+        return False
+
+    def _restatement_blocked_by_new_data(
+        self, first_id: str, second_id: str, group_ids: list[str],
+    ) -> list[str]:
+        """The one-sided vital facts that keep this same-name pair split.
+
+        Returns the labels of the vital fields ONE side states and the other
+        does not, when the pair is the M064/S02 near miss of the agreeing
+        restatement: both sides are data-bearing, every field they BOTH state
+        agrees under the machinery's own comparisons, they share no parent
+        and no relative, and not both hold a family -- yet one side also
+        states a datum the other lacks (a borrowed death, a foreign place),
+        so the pair is two accounts of a person rather than one restated.
+
+        Empty list for every other shape: a contradiction (two different
+        stated birth years), a pair with a parent or a shared spouse/child,
+        a pair where both sides hold their own family (refused for
+        redundancy, not for data), a pair whose fields do not overlap at all
+        (no agreement to restate), and a group holding a third distinct
+        account. Read-only; the reconcile pass turns a non-empty answer into
+        the INV-03 note and the DEBUG ledger line.
+        """
+        if first_id == second_id:
+            return []
+        if self.relation_types_between(first_id, second_id):
+            return []
+        first, second = self._people[first_id], self._people[second_id]
+        if not (
+            self._has_vital_facts(first) and self._has_vital_facts(second)
+        ):
+            return []
+        if self.parents_of(first_id) or self.parents_of(second_id):
+            return []
+        if self._shares_family_neighbor(first_id, second_id):
+            return []
+        if (
+            self._has_family_structure(first_id)
+            and self._has_family_structure(second_id)
+        ):
+            return []
+        shared = 0
+        one_sided: list[str] = []
+        for field_name, label in _VITAL_FIELD_LABELS:
+            left = getattr(first, field_name)
+            right = getattr(second, field_name)
+            if left and right:
+                if not self._vital_values_agree(field_name, left, right):
+                    return []
+                shared += 1
+            elif left or right:
+                one_sided.append(label)
+        if not shared or not one_sided:
+            return []
+        # A third data-bearing identity that is not a restatement of either
+        # side is a second account: the pair is refused for THAT reason, so a
+        # note blaming one-sided data would name the wrong cause.
+        for person_id in group_ids:
+            if person_id in (first_id, second_id):
+                continue
+            if not self._has_vital_facts(self._people[person_id]):
+                continue
+            if self._states_only_agreed_vital_facts(person_id, first_id):
+                continue
+            if self._states_only_agreed_vital_facts(person_id, second_id):
+                continue
+            return []
+        return one_sided
+
+    @staticmethod
+    def _withheld_restatement_note(field_labels: list[str]) -> str:
+        """The INV-03 note for a same-name pair the merge keeps split because
+        one side states a vital datum the other lacks.
+
+        Names the field labels and never a name, a place value or a document
+        path: the note must be safe to paste into a bug report verbatim
+        (INV-05), and the pair is same-named so a name would not disambiguate
+        them anyway."""
+        stated = ", ".join(field_labels)
+        return (
+            "Identity kept distinct from another same-named person: their "
+            "stated vital facts agree on every field both state, but one "
+            "side also states something the other does not "
+            f"({stated}) -- new information about a person, not a "
+            "restatement of one -- verify against the source documents."
+        )
+
+    def _note_withheld_duplicate_restatements(
+        self, variant_table: VariantTable, logger: logging.Logger,
+    ) -> None:
+        """Record, on both nodes, why a near-miss same-name pair stays split.
+
+        ``_merge_duplicate_identities`` refuses to collapse a duplicate that
+        adds a vital datum the keeper lacks; without this pass that refusal
+        is silent and a reviewer sees two same-named nodes with no reason.
+        INV-03 shape: the people stay, the WITHHELD merge gets the note. The
+        DEBUG ledger line carries ids, the action/reason and the stated years
+        only (the ordinary ``[family-consistency]`` vocabulary), so the
+        refusal is as observable as a merge. Only a newly appended note logs,
+        so a second reconcile call on an unchanged graph is quiet.
+        """
+        for group_ids in self._identity_groups(variant_table):
+            present = [pid for pid in group_ids if pid in self._people]
+            for index, first_id in enumerate(present):
+                for second_id in present[index + 1:]:
+                    field_labels = self._restatement_blocked_by_new_data(
+                        first_id, second_id, present,
+                    )
+                    if not field_labels:
+                        continue
+                    note = self._withheld_restatement_note(field_labels)
+                    noted = False
+                    for person_id in (first_id, second_id):
+                        person = self._people[person_id]
+                        if note in person.notes:
+                            continue
+                        person.notes.append(note)
+                        noted = True
+                    if not noted:
+                        continue
+                    logger.debug(
+                        "[family-consistency] action=withhold-merge "
+                        "reason=duplicate-vital-datum person=%s related=%s "
+                        "birth=%s death=%s",
+                        first_id,
+                        second_id,
+                        self._people[first_id].birth_year or "-",
+                        self._people[first_id].death_year or "-",
+                    )
+
+    def _one_agreeing_vital_account(
+        self, first_id: str, second_id: str, data_bearing: list[str],
+    ) -> bool:
+        """Are this group's data-bearing identities ONE account plus its
+        agreeing restatements?
+
+        The pair must itself stand in the restatement relation (one side
+        states only vital data the other also states), and every OTHER
+        data-bearing identity in the group must restate one of the pair.
+        Then there is no choice between two accounts of different people --
+        only one account exists -- which is the licence the bare-hollow
+        refusal (INV-02) exists to withhold. A third identity stating a
+        datum the pair does not (a different birth place, a foreign death)
+        is a distinct account, so the pair stays refused."""
+        if not (
+            self._states_only_agreed_vital_facts(first_id, second_id)
+            or self._states_only_agreed_vital_facts(second_id, first_id)
+        ):
+            return False
+        for person_id in data_bearing:
+            if person_id in (first_id, second_id):
+                continue
+            if self._states_only_agreed_vital_facts(person_id, first_id):
+                continue
+            if self._states_only_agreed_vital_facts(person_id, second_id):
+                continue
+            return False
+        return True
+
     def _death_data_compatible(self, a_id: str, b_id: str) -> bool:
         """Two identities may be one person only when they do not state two
         different dated death events (the R099 split signal). A missing side
@@ -4156,7 +4586,10 @@ class PersonGraph:
         the keeper. With no parent pair and no shared relative, a hollow
         duplicate is only collapsed when the name has a single data-bearing
         identity -- otherwise the choice between real people would be a
-        guess (INV-02)."""
+        guess (INV-02) -- except for the one evidenced shape where the two
+        data-bearing identities are one account and its agreeing
+        restatement (``_states_only_agreed_vital_facts``: the duplicate
+        states only vital data the keeper also states)."""
         if keeper_id == duplicate_id:
             return False
         if self.relation_types_between(keeper_id, duplicate_id):
@@ -4226,9 +4659,18 @@ class PersonGraph:
             return False
         if not parents and not shares_neighbor:
             data_bearing = [pid for pid in group_ids if self._has_vital_facts(self._people[pid])]
-            if len(data_bearing) > 1:
+            if len(data_bearing) > 1 and not self._one_agreeing_vital_account(
+                keeper_id, duplicate_id, data_bearing,
+            ):
                 # A bare same-name node beside two data-bearing people is not
-                # enough evidence to pick which one it restates.
+                # enough evidence to pick which one it restates. M064/S02:
+                # the refusal is lifted only when the group holds ONE account
+                # plus agreeing restatements of it (a duplicate whose own
+                # vital data is a subset of the other side's, on every field
+                # it states) -- a restatement adds no account of a second
+                # person, while a twin that ADDS a datum the other side lacks
+                # (a borrowed death, a foreign place) is refused by the subset
+                # helper itself.
                 return False
         redundant = (
             self._has_no_vital_facts(keeper_id)

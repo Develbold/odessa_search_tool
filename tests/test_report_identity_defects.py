@@ -3065,3 +3065,451 @@ def test_surname_context_harvest_default_report_stays_name_free(tmp_path, capsys
     ):
         assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
     assert "surname_context_harvest: 1" in output
+
+
+# ---------------------------------------------------------------------------
+# Hollow same-name duplicate counter (M064/S01). A hollow node is SOURCE-LESS:
+# its ``sources`` cell is empty while it still states a birth year. The counter
+# measures the same-named duplicate pairs with exactly one hollow side, split
+# into clean / contaminated / ambiguous with a fixed refusal line. Fixtures are
+# SYNTHETIC_POOL names only (INV-05).
+# ---------------------------------------------------------------------------
+
+
+def _hollow_pair_fixture(**overrides):
+    """Two same-named people stating one exact birth year, one hollow.
+
+    Every default makes the CLEAN shape: ``H1`` is sourced, ``H2`` is hollow
+    (empty ``sources`` cell) and states nothing the keeper lacks. Each keyword
+    override isolates one bucket or one refusal, so a test never has to reason
+    about two shapes at once.
+    """
+    values = {
+        "twin_id": "H2",
+        "twin_birth": "1884",
+        "twin_sources": "",
+        "twin_stable_id": None,
+        "twin_death_year": "",
+        "twin_death_place": "",
+        "twin_death_context": "",
+        "keeper_id": "H1",
+        "keeper_birth": "1884",
+        "keeper_sources": "doc-a",
+        "keeper_stable_id": None,
+        "keeper_death_year": "",
+        "keeper_death_place": "",
+        "keeper_death_context": "",
+        "twin_surname": "Kessler",
+        "keeper_surname": "Kessler",
+        "given": "Marta",
+        "edge": None,
+    }
+    values.update(overrides)
+
+    keeper = _person(
+        values["keeper_id"],
+        values["given"],
+        values["keeper_surname"],
+        values["keeper_birth"],
+        sources=values["keeper_sources"],
+        death_year=values["keeper_death_year"],
+        death_place=values["keeper_death_place"],
+        death_context=values["keeper_death_context"],
+    )
+    twin = _person(
+        values["twin_id"],
+        values["given"],
+        values["twin_surname"],
+        values["twin_birth"],
+        sources=values["twin_sources"],
+        death_year=values["twin_death_year"],
+        death_place=values["twin_death_place"],
+        death_context=values["twin_death_context"],
+    )
+    if values["keeper_stable_id"] is not None:
+        keeper["stable_id"] = values["keeper_stable_id"]
+    if values["twin_stable_id"] is not None:
+        twin["stable_id"] = values["twin_stable_id"]
+    relationships = []
+    if values["edge"]:
+        relationships.append(_edge(keeper["id"], values["edge"], twin["id"]))
+    return [keeper, twin], relationships
+
+
+def _hollow_multi_bucket_fixture():
+    """Six two-person groups, one per counter-16 bucket, SYNTHETIC_POOL only.
+
+    Six pairs in the population: one clean, one contaminated, one ambiguous,
+    and one refusal each of both_source_less / stable_id_equal / direct_edge --
+    so the three counts plus the refusal counts must equal six.
+    """
+    people = [
+        # clean: a source-less twin restating a sourced node's birth year
+        _person("C1", "Marta", "Kessler", "1884", sources="doc-a"),
+        _person("C2", "Marta", "Kessler", "1884", sources=""),
+        # contaminated: the hollow twin carries a borrowed death
+        _person("D1", "Anna", "Kessler", "1879", sources="doc-a"),
+        _person("D2", "Anna", "Kessler", "1879", sources="", death_year="1901"),
+        # ambiguous: both sides sourced
+        _person("A1", "Johann", "Kessler", "1860", sources="doc-a"),
+        _person("A2", "Johann", "Kessler", "1860", sources="doc-b"),
+        # both source-less: the zero-source-only cluster shape
+        _person("B1", "Otto", "Kessler", "1855", sources=""),
+        _person("B2", "Otto", "Kessler", "1855", sources=""),
+        # one node exported twice
+        _person("S1", "Ida", "Kessler", "1870", sources="doc-a"),
+        _person("S2", "Ida", "Kessler", "1870", stable_id="stable-S1"),
+        # already joined by an edge
+        _person("E1", "Jakob", "Kessler", "1866", sources="doc-a"),
+        _person("E2", "Jakob", "Kessler", "1866", sources=""),
+    ]
+    relationships = [_edge("E1", "spouse", "E2")]
+    return people, relationships
+
+
+def test_hollow_duplicate_pairs_counts_a_clean_source_less_twin():
+    """The positive shape: a source-less twin stating only the keeper's own
+    birth year is a rejoin candidate."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture()
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 1
+    assert result.hollow_duplicate_pairs_contaminated == 0
+    assert result.hollow_duplicate_pairs_ambiguous == 0
+    assert result.hollow_duplicate_pairs_refusals == {}
+    assert result.hollow_duplicate_pairs_entries == (("H1", "H2"),)
+    output = mod.format_report(result)
+    assert "hollow_duplicate_pairs: 1 clean, 0 contaminated, 0 ambiguous" in output
+    assert "hollow_duplicate_pairs_refusals:\n" in output
+
+
+def test_hollow_duplicate_pairs_does_not_call_a_sourced_pair_clean():
+    """Two sourced same-birth nodes are ambiguous, never a clean rejoin."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(twin_sources="doc-b")
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 0
+    assert result.hollow_duplicate_pairs_ambiguous == 1
+    assert result.hollow_duplicate_pairs_entries == ()
+
+
+def test_hollow_duplicate_pairs_counts_a_borrowed_death_as_contaminated():
+    """The hollow twin states a death its sourced keeper does not: a borrowed
+    death, the shape that must never be moved onto the keeper."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(twin_death_year="1901")
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_contaminated == 1
+    assert result.hollow_duplicate_pairs_clean == 0
+    assert result.hollow_duplicate_pairs_entries == ()
+
+
+def test_hollow_duplicate_pairs_counts_a_borrowed_death_place_and_context():
+    """All three death datums are read, not only the year."""
+    mod = _load_script()
+    cases = [
+        {"twin_death_place": "Neu Arcis", "keeper_death_place": "Alt Arcis"},
+        {"twin_death_place": "Neu Arcis"},
+        {"twin_death_context": "typhus"},
+    ]
+    for overrides in cases:
+        people, relationships = _hollow_pair_fixture(**overrides)
+        result = mod.census(people, relationships)
+        assert result.hollow_duplicate_pairs_contaminated == 1, overrides
+        assert result.hollow_duplicate_pairs_clean == 0, overrides
+
+
+def test_hollow_duplicate_pairs_does_not_call_an_agreeing_death_contaminated():
+    """A death the keeper states identically is the keeper's own fact restated:
+    the twin stays clean."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(
+        twin_death_year="1901", keeper_death_year="1901",
+        twin_death_place="Neu Arcis", keeper_death_place="Neu Arcis",
+    )
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 1
+    assert result.hollow_duplicate_pairs_contaminated == 0
+
+
+def test_hollow_duplicate_pairs_refuses_both_source_less():
+    """Two hollow nodes are the zero-source-only cluster shape: measured and
+    never merged, so the pair is refused rather than counted."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(twin_sources="", keeper_sources="")
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 0
+    assert result.hollow_duplicate_pairs_refusals == {
+        mod.REFUSE_HD_BOTH_SOURCE_LESS: 1,
+    }
+
+
+def test_hollow_duplicate_pairs_refuses_one_node_exported_twice():
+    """A shared non-empty stable id means one node, not two."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(twin_stable_id="stable-H1")
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 0
+    assert result.hollow_duplicate_pairs_refusals == {
+        mod.REFUSE_STABLE_ID_EQUAL: 1,
+    }
+
+
+def test_hollow_duplicate_pairs_refuses_a_pair_already_joined_by_an_edge():
+    """An edge already joins the pair, so nothing would move."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(edge="spouse")
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 0
+    assert result.hollow_duplicate_pairs_refusals == {mod.REFUSE_DIRECT_EDGE: 1}
+
+
+def test_hollow_duplicate_pairs_precedence_puts_identity_and_edges_first():
+    """Same stable id + both hollow + an edge classifies as stable_id_equal;
+    both hollow + an edge classifies as direct_edge -- never both_source_less."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(
+        twin_sources="", keeper_sources="", twin_stable_id="stable-H1", edge="spouse",
+    )
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_refusals == {
+        mod.REFUSE_STABLE_ID_EQUAL: 1,
+    }
+    people, relationships = _hollow_pair_fixture(
+        twin_sources="", keeper_sources="", edge="spouse",
+    )
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_refusals == {mod.REFUSE_DIRECT_EDGE: 1}
+
+
+def test_hollow_duplicate_pairs_groups_on_an_exact_birth_year():
+    """MEM831: the year comparison is exact. One year apart is not the shape,
+    and an unparseable/absent year never enters the population."""
+    mod = _load_script()
+    for overrides in ({"twin_birth": "1885"}, {"twin_birth": ""}, {"keeper_birth": ""}):
+        people, relationships = _hollow_pair_fixture(**overrides)
+        result = mod.census(people, relationships)
+        assert result.hollow_duplicate_pairs_clean == 0, overrides
+        assert result.hollow_duplicate_pairs_contaminated == 0, overrides
+        assert result.hollow_duplicate_pairs_ambiguous == 0, overrides
+        assert result.hollow_duplicate_pairs_refusals == {}, overrides
+
+
+def test_hollow_duplicate_pairs_reads_a_year_out_of_a_stated_date():
+    """A stated date still yields its year through the shared ``_YEAR_RE``, so
+    a full date on one side and a bare year on the other are one group."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(twin_birth="1884-03-17")
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 1
+
+
+def test_hollow_duplicate_pairs_uses_the_documented_umlaut_fold():
+    """The census widens the engine key by the ``ue`` -> ``u`` fold, so both
+    spellings of one family are one group (the fold never decides a count)."""
+    mod = _load_script()
+    people, relationships = _hollow_pair_fixture(
+        keeper_surname="Huegeldorf", twin_surname="Hugeldorf",
+    )
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 1
+
+
+def test_hollow_duplicate_pairs_ignores_a_row_without_an_identity():
+    """A blank or placeholder name is not an identity: the row never enters a
+    group, so the counter reports zero with an empty refusal line."""
+    mod = _load_script()
+    for overrides in (
+        {"given": ""},
+        {"given": "?"},
+        {"twin_surname": ""},
+    ):
+        people, relationships = _hollow_pair_fixture(**overrides)
+        result = mod.census(people, relationships)
+        assert result.hollow_duplicate_pairs_clean == 0, overrides
+        assert result.hollow_duplicate_pairs_refusals == {}, overrides
+
+
+def test_hollow_duplicate_pairs_partitions_the_population_and_prints_fixed_lines():
+    """Every pair lands in exactly one bucket: the three counts plus the
+    refusals equal the measured pairs, and the refusal line renders sorted."""
+    mod = _load_script()
+    people, relationships = _hollow_multi_bucket_fixture()
+    result = mod.census(people, relationships)
+    assert result.hollow_duplicate_pairs_clean == 1
+    assert result.hollow_duplicate_pairs_contaminated == 1
+    assert result.hollow_duplicate_pairs_ambiguous == 1
+    assert result.hollow_duplicate_pairs_refusals == {
+        mod.REFUSE_HD_BOTH_SOURCE_LESS: 1,
+        mod.REFUSE_STABLE_ID_EQUAL: 1,
+        mod.REFUSE_DIRECT_EDGE: 1,
+    }
+    measured = (
+        result.hollow_duplicate_pairs_clean
+        + result.hollow_duplicate_pairs_contaminated
+        + result.hollow_duplicate_pairs_ambiguous
+        + sum(result.hollow_duplicate_pairs_refusals.values())
+    )
+    assert measured == 6
+    output = mod.format_report(result)
+    assert _counter(output, "hollow_duplicate_pairs") == (
+        "1 clean, 1 contaminated, 1 ambiguous"
+    )
+    assert _counter(output, "hollow_duplicate_pairs_refusals") == (
+        "both_source_less=1 direct_edge=1 stable_id_equal=1"
+    )
+
+
+def test_hollow_duplicate_pairs_report_is_byte_identical_across_two_runs(
+    tmp_path, capsys
+):
+    """Determinism over the new path: the group/refusal iteration order must
+    not leak into stdout."""
+    mod = _load_script()
+    people, relationships = _hollow_multi_bucket_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    argv = ["--people", str(people_path), "--relationships", str(relationships_path)]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    second = capsys.readouterr().out
+    assert first == second, "the hollow duplicate census is not deterministic"
+    assert _counter(first, "hollow_duplicate_pairs") == (
+        "1 clean, 1 contaminated, 1 ambiguous"
+    )
+
+
+def test_hollow_duplicate_pairs_default_report_stays_name_free(tmp_path, capsys):
+    """INV-05: the counter prints counts only -- no fixture name, given name,
+    id, stable id, source url or input path."""
+    mod = _load_script()
+    people, relationships = _hollow_multi_bucket_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    assert mod.main(
+        ["--people", str(people_path), "--relationships", str(relationships_path)]
+    ) == 0
+    output = capsys.readouterr().out
+    for leaked in (
+        "Marta", "Anna", "Johann", "Otto", "Ida", "Jakob", "Kessler",
+        "doc-a", "doc-b", "stable-",
+        "C1", "C2", "D1", "D2", "A1", "A2", "B1", "B2",
+        "S1", "S2", "E1", "E2", str(tmp_path),
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+    assert "hollow_duplicate_pairs: 1 clean, 1 contaminated, 1 ambiguous" in output
+
+
+# ---------------------------------------------------------------------------
+# The recorded baseline in docs/open_tasks.md section 65 (M064/S01/T02)
+# ---------------------------------------------------------------------------
+
+_OPEN_TASKS_PATH = (
+    Path(__file__).resolve().parent.parent / "docs" / "open_tasks.md"
+)
+_SCANNER_PATH = (
+    Path(__file__).resolve().parent.parent / "scripts" / "scan_personal_data.py"
+)
+_HOLLOW_SECTION_HEADING = "## 65. M064/S01 hollow same-name duplicate census"
+
+
+def _open_tasks_section(heading: str) -> str:
+    """Slice one ``## N.`` record out of docs/open_tasks.md by heading level.
+
+    Slicing by level (rather than "everything after the heading") keeps a
+    later section from masking a truncated record; raising here is the
+    intended failure when the record is renamed or deleted.
+    """
+    lines = _OPEN_TASKS_PATH.read_text(encoding="utf-8").splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.startswith(heading)),
+        None,
+    )
+    assert start is not None, (
+        f"docs/open_tasks.md no longer has a {heading!r} record"
+    )
+    level = len(lines[start]) - len(lines[start].lstrip("#"))
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        match = re.match(r"^(#{1,6})\s", lines[i])
+        if match and len(match.group(1)) <= level:
+            end = i
+            break
+    section = "\n".join(lines[start:end]).strip()
+    assert len(section.splitlines()) > 20, (
+        "the counter-16 baseline record was truncated"
+    )
+    return section
+
+
+def _load_docs_scanner():
+    """Load the INV-05 scanner exactly as tests/test_invariants.py does."""
+    spec = importlib.util.spec_from_file_location(
+        "_m064_docs_scan_personal_data", _SCANNER_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_open_tasks_records_the_counter_16_baseline_and_reproduction():
+    """The before-counts live somewhere durable: the count line, the fixed
+    refusal line and the reproduction command must all survive edits."""
+    section = _open_tasks_section(_HOLLOW_SECTION_HEADING)
+    assert re.search(
+        r"`?hollow_duplicate_pairs`?\s*\|\s*`?\d+ clean, \d+ contaminated, "
+        r"\d+ ambiguous",
+        section,
+    ), "the recorded baseline dropped the clean/contaminated/ambiguous split"
+    assert re.search(r"`?both_source_less=\d+", section), (
+        "the recorded refusals must keep the source-less twin bucket"
+    )
+    assert "python3 scripts/report_identity_defects.py --export-dir odessa_results" in section, (
+        "the reproduction command must stay verbatim so the after-count runs it"
+    )
+    assert "ODESSA_CENSUS_EXPORT_NOTE=suppress" in section, (
+        "the deterministic double-run recipe must stay recorded"
+    )
+    lowered = section.lower()
+    for phrase in ("before-count", "after-count"):
+        assert phrase in lowered, (
+            f"the record must keep the {phrase} discipline explicit"
+        )
+
+
+def test_open_tasks_counter_16_record_is_structurally_name_free():
+    """INV-05: counts, fixed-sorted reasons and a gitignored directory name
+    only -- no person name, P-id, export filename, url or absolute path."""
+    section = _open_tasks_section(_HOLLOW_SECTION_HEADING)
+    for marker in ("http://", "https://", "www.", "@", "/home/", "document_text"):
+        assert marker not in section, (
+            f"the counter-16 record must not carry {marker!r} (INV-05)"
+        )
+    assert not re.search(r"\bP\d{2,}\b", section), (
+        "the counter-16 record must not render a person id"
+    )
+    scanner = _load_docs_scanner()
+    row_names = scanner.extract_row_names(section)
+    assert row_names == [], (
+        "the counter-16 record contains a name-shaped row; keep only counts "
+        f"and refusal reasons. Found: {[str(o) for o in row_names]}"
+    )
+
+
+def test_open_tasks_counter_16_record_passes_the_operator_watchlist_when_present():
+    """The operator machine holds the uncommitted INV-05 watchlist; a fresh
+    clone does not, so the structural checks above are the always-on half."""
+    scanner = _load_docs_scanner()
+    watchlist = scanner.load_watchlist()
+    if watchlist is None or watchlist.is_empty:
+        pytest.skip("no operator INV-05 watchlist present; structural half only")
+    hits = scanner.scan_text(
+        _open_tasks_section(_HOLLOW_SECTION_HEADING),
+        watchlist,
+        source="docs/open_tasks.md",
+    )
+    assert hits == [], (
+        "the counter-16 record hits the INV-05 watchlist "
+        f"({len(hits)} hit(s)); keep it name-free"
+    )

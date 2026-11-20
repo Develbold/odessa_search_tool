@@ -38,12 +38,19 @@ issued (the sentinel session makes one structurally impossible anyway);
 as searched-but-empty persons -- and the printed miss count must be
 reported with that export, never presented as a clean replay.
 
-A/B measurement switches: ``--no-concurrent-union-father-split`` (M061)
-and ``--no-cross-document-row-merge`` (M057) are forwarded to the crawl
-unchanged. Same corpus, same cache, same requests -- only the named pass
-differs -- so a "before" replay with the switch and an "after" replay
-without it isolate that pass's effect without depending on the operator
-export's own engine vintage.
+A/B measurement switches: ``--no-concurrent-union-father-split`` (M061),
+``--no-cross-document-row-merge`` (M057) and ``--no-source-less-mint-guard``
+(M064/S03) are forwarded to the crawl unchanged. Same corpus, same cache,
+same requests -- only the named pass differs -- so a "before" replay with the
+switch and an "after" replay without it isolate that pass's effect without
+depending on the operator export's own engine vintage.
+
+``--report-json PATH`` writes the run's own provenance as one name-free JSON
+object (exit code, cache hit/miss counts, live-request counts, the search
+log's live-request line count, the log's filename, the miss sample count).
+It is written on an aborted run too, so a consumer never has to scrape
+stdout; ``scripts/m064_replay_census.py`` reads it when present and falls
+back to the printed lines otherwise. Write it to a gitignored location.
 
 Usage:
   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
@@ -59,6 +66,7 @@ runtime arguments; nothing real is embedded here. All output files go to
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -162,6 +170,8 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
         argv.extend(["--search-subject", subject])
     if args.no_cross_document_row_merge:
         argv.append("--no-cross-document-row-merge")
+    if args.no_source_less_mint_guard:
+        argv.append("--no-source-less-mint-guard")
     return argv
 
 
@@ -223,6 +233,15 @@ def main(argv: list[str] | None = None) -> int:
                              "differs, which is the before/after baseline a merge "
                              "measurement needs (the flag itself is the crawl's "
                              "--no-cross-document-row-merge rollback).")
+    parser.add_argument("--no-source-less-mint-guard", action="store_true",
+                        help="Replay with the M064/S03 source-less mint guard OFF. "
+                             "Same corpus, same cache, same requests -- only the guard "
+                             "differs, so the pre-M064 minting behaviour is the "
+                             "before half of an A/B measurement (the flag itself is "
+                             "the crawl's --no-source-less-mint-guard rollback).")
+    parser.add_argument("--report-json", type=Path, default=None,
+                        help="write the run's name-free provenance as JSON here "
+                             "(written on an aborted run too; gitignored location)")
     parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
                         help="abort: fail loudly on the first cache miss; "
                              "empty404: complete the run degraded (report misses)")
@@ -241,11 +260,13 @@ def main(argv: list[str] | None = None) -> int:
 
     crawl.PoliteSession = _Capturing  # type: ignore[attr-defined]
     rc = 0
+    aborted = False
     try:
         rc = cli.main(argv_cli)
     except CacheMissError as exc:
         print(f"reexport_cache_only: ABORTED on cache miss: {exc}")
         rc = 1
+        aborted = True
     finally:
         crawl.PoliteSession = original  # type: ignore[attr-defined]
 
@@ -273,6 +294,28 @@ def main(argv: list[str] | None = None) -> int:
             break
     for line in review_lines:
         print(f"reexport_cache_only: {line}")
+
+    if args.report_json is not None:
+        # Name-free provenance only: counts, the log's filename and the miss
+        # sample count -- never a URL, a query body or a person name (INV-05).
+        # Written before the exit decision so an aborted run carries its own
+        # explanation as data, not just as text a consumer must scrape.
+        report = {
+            "exit": rc,
+            "cache_hits": session.cache_hit_count if session is not None else None,
+            "cache_misses": session.cache_misses if session is not None else None,
+            "live_requests": 0 if session is not None else None,
+            "search_log_live_request_lines": live,
+            "search_log": log_path.name,
+            "missed_samples": len(session.missed_urls) if session is not None else 0,
+            "on_miss": args.on_miss,
+            "aborted": aborted,
+        }
+        target = Path(args.report_json)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print("reexport_cache_only: report json written")
 
     if rc != 0 or live != 0 or (session is not None and session.cache_misses and
                                 args.on_miss == "abort"):

@@ -231,6 +231,22 @@ class CrawlConfig:
     # merged as before). See README.md.
     childlist_row_provenance: bool = True
 
+    # M064/S03: the source-less mint guard's field rollback. A fact that
+    # carries NO source document of its own for the vital data it states (its
+    # ``document_url`` is empty -- the honest-absence shape the models allow)
+    # has nothing in the record to evidence its datapoint. Today such a fact
+    # that conflicts with the existing default identity mints a competing
+    # same-name node: the hollow same-name twin the M064/S01 census measures.
+    # The guard withholds that split -- the fact routes to the default
+    # identity, which receives an INV-03 note and one name-free
+    # ``[identity-mint-guard]`` DEBUG line naming the two ids -- so a
+    # source-less datapoint can never create a competing identity. It is
+    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-childlist-row-provenance``: ``False`` restores the pre-M064
+    # minting exactly (the source-less fact splits off its own node). See
+    # README.md's identity-matching section.
+    source_less_mint_guard: bool = True
+
     # M063/S02 (finding 2): the surname-harvest guard's field rollback. The
     # accumulator (``extraction.self_surname_aliases``) harvests ``geb. X`` /
     # ``verh. X`` markers from ANYWHERE in a document, so a person's surname

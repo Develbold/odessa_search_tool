@@ -103,6 +103,23 @@ FATHER_WITHHOLD_AMBIGUOUS = "father-generation-ambiguous"
 FATHER_REASON_SUPERSEDED = "father-generation-superseded"
 
 
+def _fact_carries_no_source_document(document_url: str | None) -> bool:
+    """Does this fact carry NO source document of its own (M064/S03)?
+
+    The models allow a fact built without provenance -- ``document_url``
+    defaults to the empty string, documented as honest absence rather than a
+    fabricated citation. Such a fact's vital datapoint is a claim nothing in
+    the record evidences, which is exactly what the source-less mint guard
+    must not let split off a competing same-name identity. A fact with a URL
+    (every extraction-produced fact on a live crawl) answers False, so the
+    guard leaves its identity resolution untouched.
+
+    Deliberately NOT about D074 record-context data: the record does state
+    that data, in another block, and its routing/minting behaviour is the
+    reviewed M010 contract (``tests/test_record_context_identity.py``)."""
+    return not document_url
+
+
 def _candidate_identity_birth_data(
     candidate: RelationCandidate,
 ) -> tuple[str | None, str | None]:
@@ -2008,6 +2025,11 @@ def process_search_hit(
         identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
             pf.death_year, pf.death_place,
+            # M064/S03: a fact built without provenance (empty document_url)
+            # states a datapoint nothing in the record evidences; the graph's
+            # source-less mint guard withholds the competing identity such a
+            # fact would otherwise mint.
+            source_less=_fact_carries_no_source_document(pf.document_url),
         )
         if (
             not pf.identity_suffix
@@ -2034,6 +2056,7 @@ def process_search_hit(
             ):
                 parent_suffix = graph.resolve_identity_suffix(
                     parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                    source_less=_fact_carries_no_source_document(pf.document_url),
                 )
                 parent_person = graph.get_or_create_person(
                     parent_given, parent_surname, variant_table, depth + 1,
@@ -2332,6 +2355,9 @@ def process_search_hit(
         if subject_relationship_conflict:
             subject_row_suffix = graph.resolve_identity_suffix(
                 given, surname, variant_table, subject_birth_year, subject_birth_place,
+                # M064/S03: a subject row built without provenance cannot mint a
+                # competing identity from its unevidenced datapoint.
+                source_less=_fact_carries_no_source_document(subject_fact.document_url),
             )
             if subject_row_suffix is not None:
                 document_subject = graph.get_or_create_person(
@@ -2537,6 +2563,9 @@ def process_search_hit(
                 identity_suffix=(
                     graph.resolve_identity_suffix(
                         parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                        # M064/S03: a parent-child fact without provenance
+                        # cannot mint from its unevidenced datapoint.
+                        source_less=_fact_carries_no_source_document(pcf.document_url),
                     )
                     or graph.resolve_exact_birth_year_variant(
                         parent_given, parent_surname, variant_table, parent_birth_year,
@@ -2640,6 +2669,8 @@ def process_search_hit(
             pcf.child_identity_suffix
             or graph.resolve_identity_suffix(
                 child_given, child_surname, variant_table, child_birth_year, child_birth_place,
+                # M064/S03: the same source-less mint guard for the child side.
+                source_less=_fact_carries_no_source_document(pcf.document_url),
             )
             or (
                 graph.resolve_child_identity_suffix_for_parent_conflict(
@@ -3040,6 +3071,9 @@ def process_search_hit(
             identity_suffix=(
                 graph.resolve_identity_suffix(
                     a_given, a_surname, variant_table, a_birth_year, a_birth_place,
+                    # M064/S03: a marriage fact without provenance cannot mint
+                    # a competing identity from its unevidenced datapoint.
+                    source_less=_fact_carries_no_source_document(mf.document_url),
                 )
                 or graph.resolve_exact_birth_year_variant(
                     a_given, a_surname, variant_table, a_birth_year,
@@ -3051,6 +3085,7 @@ def process_search_hit(
             identity_suffix=(
                 graph.resolve_identity_suffix(
                     b_given, b_surname, variant_table, b_birth_year, b_birth_place,
+                    source_less=_fact_carries_no_source_document(mf.document_url),
                 )
                 or graph.resolve_exact_birth_year_variant(
                     b_given, b_surname, variant_table, b_birth_year,
@@ -3168,6 +3203,9 @@ def process_search_hit(
         # suffix, dated register rows included.
         candidate_suffix = candidate.identity_suffix or graph.resolve_identity_suffix(
             rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
+            # M064/S03: a candidate fact with no provenance URL cannot mint a
+            # competing identity from its unevidenced datapoint.
+            source_less=_fact_carries_no_source_document(candidate.document_url),
         )
         routed_by_identity = candidate.identity_suffix is not None
         relative = graph.get_or_create_person(
@@ -3454,14 +3492,21 @@ def process_search_hit(
             a_given, a_surname, variant_table, depth + 1,
             identity_suffix=(
                 sf.sibling_a_identity_suffix
-                or graph.resolve_identity_suffix(a_given, a_surname, variant_table, a_birth_year, a_birth_place)
+                or graph.resolve_identity_suffix(
+                    a_given, a_surname, variant_table, a_birth_year, a_birth_place,
+                    # M064/S03: the same source-less mint guard, sibling side.
+                    source_less=_fact_carries_no_source_document(sf.document_url),
+                )
             ),
         )
         sibling_b = graph.get_or_create_person(
             b_given, b_surname, variant_table, depth + 1,
             identity_suffix=(
                 sf.sibling_b_identity_suffix
-                or graph.resolve_identity_suffix(b_given, b_surname, variant_table, b_birth_year, b_birth_place)
+                or graph.resolve_identity_suffix(
+                    b_given, b_surname, variant_table, b_birth_year, b_birth_place,
+                    source_less=_fact_carries_no_source_document(sf.document_url),
+                )
             ),
         )
         # M042/S04 (D2): a sibling fact whose bare name resolved onto a
@@ -4135,6 +4180,11 @@ def run_crawl(
     # default routing exactly). See config.CrawlConfig.
     graph = PersonGraph(
         exact_suffix_identity_route=config.exact_suffix_identity_route,
+        # M064/S03: the source-less mint guard is a graph setting too, so its
+        # field rollback travels with the graph every resolve call passes
+        # through (``--no-source-less-mint-guard`` -> ``False`` restores the
+        # pre-M064 minting exactly). See config.CrawlConfig.
+        source_less_mint_guard=config.source_less_mint_guard,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of

@@ -7983,3 +7983,234 @@ operator-state or optional-extra gates (INV-05 watchlist absent, live
 network env unset, no single export in `odessa_results/`, optional `pydot`
 absent, reviewed-corpus gate) plus one pre-existing self-documented xfail;
 `tests/test_invariants.py` is green (INV-02 untouched).
+
+## 65. M064/S01 hollow same-name duplicate census (counter 16): 65 clean, 8 contaminated, 1 ambiguous on the current export, with the two refusal buckets explaining the rest (2026-11-20)
+
+Baseline for the hollow same-name duplicate shape M064/S02 reworks (the
+duplicate-merge predicate) and M064/S03 guards (the source-less mint path).
+The shape is a same-named twin that is **hollow** -- its `sources` cell is
+empty (no document url on the node) while it still states a birth year --
+standing beside a sourced node in the same identity group at the exact same
+stated birth year. A *clean* hollow twin's vital data is a subset of the
+sourced keeper's; a *contaminated* one states a death datum (year, place or
+context) the sourced side does not positively agree with, i.e. a borrowed
+death; *ambiguous* is both sides sourced. The counter groups by the census
+identity key plus **exact** stated birth year (never the typo-tolerant
+`_birth_data_compatible`), so it counts same-birth duplicates only.
+
+Measured on the current export, name-free (counts and fixed-sorted refusal
+reasons only -- no person name, P-id, input path or document text):
+
+| counter | count | refusals |
+| --- | --- | --- |
+| `hollow_duplicate_pairs` | 65 clean, 8 contaminated, 1 ambiguous | `both_source_less=107 stable_id_equal=292` |
+
+The two refusal buckets explain the remainder of the pair population rather
+than hiding it: `both_source_less` is a pair of hollow twins (no sourced
+keeper to be a duplicate *of* -- measured, never merged, and out of scope for
+S02), and `stable_id_equal` is a node exported twice under one stable id
+(one person, not two). Precedence is fixed, so the three counts plus the two
+refusals always partition every same-key same-birth pair.
+
+Corpus shape, worth reading before treating the clean count as a small,
+tidy defect list: 4,890 of the 5,104 people rows on this export carry an
+empty `sources` cell, so *hollow* is the common case here and the clean
+bucket is the subset that also found a sourced twin at the same birth year.
+
+**Divergence from the M063 duplicate scan.** The M063 scan of the same
+shape reported 28 clean / 4 contaminated / 3 ambiguous and 110 zero-source
+clusters. The partition differs because that scan had no `stable_id_equal`
+bucket and no exact-year grouping of the same population: measured on this
+export, the `both_source_less` count (107) is within 3 of the M063 figure
+(110), which is the evidence that both describe one corpus partitioned
+differently rather than two corpora. The values above are the measured
+counter-16 output and replace the M063 scan figures as the recorded
+baseline; no reconciliation is invented.
+
+Reproduce (offline, read-only; also the S02/S03 after-ward comparison),
+byte-identical across two consecutive runs:
+
+```bash
+python3 scripts/report_identity_defects.py --export-dir odessa_results
+```
+
+A worktree whose `odessa_results/` holds only the `*_kinship.csv` side files
+resolves the one full export in a sibling checkout and says so on stderr;
+`ODESSA_CENSUS_EXPORT_NOTE=suppress` silences that note. Pin the output
+without touching the repository (INV-05):
+
+```bash
+a=$(ODESSA_CENSUS_EXPORT_NOTE=suppress python3 scripts/report_identity_defects.py --export-dir odessa_results)
+b=$(ODESSA_CENSUS_EXPORT_NOTE=suppress python3 scripts/report_identity_defects.py --export-dir odessa_results)
+[ "$a" = "$b" ] && printf '%s\n' "$a" | grep -E '^hollow_duplicate_pairs'
+```
+
+**Before/after discipline.** These are S01 before-counts. S02/S03 re-run
+the same command against a fresh export and record their own after-counts
+beside this baseline; until such a run exists no after-count is claimed and
+these numbers stay the reference. The census is name-free by construction --
+stdout only, nothing written to disk, and the candidate id pairs it computes
+stay in an internal test-only field, never in the report.
+
+M064/S04's closeout record (section 66) wires this counter into the
+cache-only replay instrument and pins its reporting contract. The real-corpus
+replay is still the owed operator run, so these remain the reference numbers:
+no after-count is claimed in section 66 either.
+
+## 66. M064/S04 cache-only replay proof and closeout: the replay instrument, its GEDCOM gate, and the owed operator run (2026-11-20)
+
+M064/S04 is the milestone's closing slice (hollow same-name duplicate rejoin
+and source-less mint guard). This section records the **instrument and its
+pinned contract** -- the replay census driver, its verdict vocabulary, the
+before-counts it reads and the structural gate it applies. The real-corpus
+after-counts are the owed operator run stated at the end; no after-count is
+claimed here. Everything below is a count, a fixed-sorted reason string or a
+command (INV-05: no person name, id, export filename or document text).
+
+### What the replay census measures
+
+`scripts/m064_replay_census.py` drives the milestone's cache-only replay
+(`scripts/reexport_cache_only.py`, unchanged measurement path) or re-reports
+an already captured run, and prints three blocks from one run:
+
+1. **Replay provenance, turned into a verdict.** The runner's own accounting
+   lines (cache hits, cache misses, the sentinel session's live-request count,
+   the search log's live-request line count, the abort marker) become one of
+   three verdicts: `CLEAN` (zero misses, zero live requests, zero
+   live-request log lines), `DEGRADED` (a served cache miss -- the export is
+   measured, never called clean, and no check is gated), `FAILED` (abort, any
+   live request or live-request log line, or unreadable provenance -- never
+   clean by omission). Exit codes: 0 clean and every gate held, 1 failed or a
+   failed gate, 2 bad input or could-not-measure, 3 degraded.
+2. **The hollow-pair census, before and after.** Counter 16 of
+   `scripts/report_identity_defects.py` (M064/S01, section 65) run over the
+   baseline export and the replayed export with the same instrument: clean /
+   contaminated / ambiguous, the fixed-sorted refusals, the delta, the
+   population each side was measured over, the three INV-03 note row counters
+   and the S02/S03 ledger reason counts. The only collapse gate is
+   `after_clean_zero`; ambiguous and contaminated counts are reported with
+   deltas, not gated -- a both-sourced pair can legitimately merge when it has
+   a family-structure asymmetry, and a fresh replay can re-measure a different
+   population than the baseline.
+3. **The replayed GEDCOM gate.** The replayed export's own `<base>.ged` (the
+   file the crawl writes beside `<base>_people.csv`; a larger scoped sibling
+   such as `<base>_linked.ged` is not the artifact the claim is about) is read
+   back with `odessa_tool.gedcom_validate.validate_gedcom` (M052/S03), and the
+   "no duplicate child families" claim is measured on the same text with the
+   M060/S06 instrument. `after_gedcom_clean` is the milestone's structural
+   claim -- validator `ok` **and** 0 duplicate `_SID`, 0 dangling references,
+   0 duplicate child families -- and it is gated on a `CLEAN` replay. Repeated
+   `_STID` groups stay validator warnings (`_STID` is the content binding,
+   `_SID` the identity). A `CLEAN`-provenance replay whose export carries no
+   GEDCOM is **could-not-measure** (exit 2), never clean by omission, and the
+   GEDCOM filename is never printed: unlike the search log it carries the
+   subject's surname.
+
+Pinned by 43 tests in `tests/test_m064_replay_census.py` (up from 31 at T01;
+42 pass and one skips on a fresh clone, where the operator INV-05 watchlist is
+absent): the three verdicts and their abort / live-request / live-line /
+unreadable paths, note and ledger counting, run and analysis modes,
+determinism, name-freedom, and the new GEDCOM block -- valid file, duplicate
+`_SID`, dangling reference, duplicate child families, missing GEDCOM,
+unreadable GEDCOM, canonical-name discovery against a larger broken sibling,
+and degraded/failed replays that still print a dirty GEDCOM while gating
+nothing. Two of the 43 guard this section's own record, and an unwritable
+`--write-json` path is pinned as could-not-measure (2) rather than a red.
+
+### The measured before-counts (M064/S01, section 65)
+
+| counter | before |
+| --- | --- |
+| `hollow_duplicate_pairs` | 65 clean, 8 contaminated, 1 ambiguous |
+| `hollow_duplicate_pairs_refusals` | `both_source_less=107 stable_id_equal=292` |
+
+### The three expected shapes, and what each one is gated on
+
+1. **Clean** -- a source-less twin restates its sourced keeper's vital data
+   and shares no parent or child: collapses to one node, so `clean` is 0
+   after. Gated by `after_clean_zero`; this is the one claim counter 16
+   measures directly.
+2. **Contaminated** -- the hollow twin states a death datum (year, place or
+   context) the sourced keeper does not agree with, i.e. a borrowed death:
+   withheld, with the S02 INV-03 note on both nodes and one name-free
+   `[family-consistency] action=withhold-merge reason=duplicate-vital-datum`
+   ledger line. Reported (note row counts and the contaminated delta), not
+   gated.
+3. **Ambiguous** -- both sides sourced, so the split stays for a human:
+   reported, never gated. On this export the bucket is **1** pair, not the 3
+   the earlier M063 duplicate scan quoted; section 65 records why (that scan
+   had no `stable_id_equal` bucket and no exact-year grouping), and no pair is
+   invented to reach three.
+
+### Reproduce (name-free)
+
+Run mode drives the replay and censuses its output. It belongs on the main
+checkout, where the warm response cache and the reviewed corpus live; the
+output directory must be gitignored, and `--on-miss empty404` completes a
+degraded run instead of aborting:
+
+```bash
+python3 scripts/m064_replay_census.py \
+    --given <given> --surname <surname> --contact <contact> \
+    --output-dir odessa_results/M064_S04_replay \
+    --cache-dir .odessa_cache \
+    --baseline-export-dir odessa_results \
+    --max-tree-search-depth 2 --max-generations 5 --max-requests 5000 \
+    --on-miss empty404 \
+    --write-json odessa_results/M064_S04_replay/census.json
+```
+
+`--max-tree-search-depth` must match the crawl that produced the baseline
+export for a like-for-like before/after; a depth the cache does not cover
+turns the run `DEGRADED` and is reported as such, never as a clean replay.
+
+Analysis mode re-reports an already captured run without replaying (the
+captured `--report-json` from the runner, or its printed stdout):
+
+```bash
+python3 scripts/m064_replay_census.py \
+    --export-dir odessa_results/M064_S04_replay \
+    --baseline-export-dir odessa_results \
+    --replay-json odessa_results/M064_S04_replay/m064_replay_provenance.json
+```
+
+A run is accepted on its own verdict: `CLEAN` plus `after_clean_zero=true`
+and `after_gedcom_clean=true` is the acceptance evidence. A `DEGRADED` verdict
+is recorded with its miss count and gates nothing. A `CLEAN` verdict whose
+recorded population is empty (`after_people_rows=0`, `gedcom indi=0`) is a
+vacuous pass, not evidence: record the population beside the counts and treat
+an empty export as no proof.
+
+### Suite status (this worktree, 2026-11-20)
+
+- Targeted M064 battery, all four slices
+  (`test_m064_replay_census`, `test_reexport_cache_only`,
+  `test_report_identity_defects`, `test_duplicate_merge_predicate`,
+  `test_identity_mint_guard`, `test_gedcom_validate`,
+  `test_cache_only_replay_proof`, `test_invariants`): **283 passed, 4
+  skipped**.
+- T02's own battery (`test_m064_replay_census` + `test_gedcom_validate`):
+  **70 passed, 1 skipped** (43 + 28 collected).
+- Repo-wide offline suite with the INV-05 watchlist test deselected, as the
+  slice plan specifies: **3561 passed, 8 skipped, 1 deselected, 1 xfailed** --
+  **0 failed**, so no red was left to classify by identity. The skips and the
+  xfail are the standing operator-state and optional-extra gates (INV-05
+  watchlist absent on a fresh clone, live-network env unset, no single export
+  in the worktree, optional graph extras absent) plus one pre-existing
+  self-documented xfail.
+
+### Owed operator step (explicit, not claimed as done)
+
+**No after-counts are claimed.** This worktree carries no response cache, and
+a probe against the reachable operator cache served 1 cache hit against 32
+misses for this subject -- `DEGRADED` by construction -- so its
+budget-truncated export is not evidence of collapse and is not reported as
+one. The real replay runs on the main checkout with the warm cache and the
+command above; until its numbers are recorded here, section 65's before-counts
+stay the reference and the milestone's collapse/withhold/spare-the-split
+claims rest on the S02/S03 graph-level and crawl-seam batteries, the
+cache-only replay proof module, and this instrument's pinned reporting
+contract. Record the run as a new dated subsection beside these numbers
+(name-free: verdict, hit/miss/live counts, population, before/after census,
+the three note row counters, the ledger reason counts and the GEDCOM gate), and
+state the miss count if it is `DEGRADED`.

@@ -145,6 +145,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "exactly",
     )
     parser.add_argument(
+        "--no-source-less-mint-guard", action="store_false",
+        dest="source_less_mint_guard", default=True,
+        help="Do not withhold the identity split a source-less birth fact would "
+             "mint (default: withhold). A fact that carries no source document "
+             "of its own has nothing in the record evidencing its datapoint, so "
+             "it must not create a competing same-name node: it stays on the "
+             "existing default identity with an explanatory note (INV-03). "
+             "Turning this off restores today's minting exactly -- the "
+             "source-less fact splits off its own identity",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -408,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         merge_cross_document_rows=args.merge_cross_document_rows,
         childlist_row_provenance=args.childlist_row_provenance,
         surname_harvest_guard=args.surname_harvest_guard,
+        source_less_mint_guard=args.source_less_mint_guard,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,
