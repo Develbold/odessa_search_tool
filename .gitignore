@@ -33,6 +33,9 @@ odessa_results
 open_problem.md
 .gsd/
 *_review_verdicts.jsonl
+# The M055 candidate sidecar: the parsers' review queue carries real family
+# rows (names, places, verbatim evidence), so it must never be tracked either.
+*_review_candidates.jsonl
 .planning/milestone.lock
 
 # ── GSD baseline (auto-generated) ──

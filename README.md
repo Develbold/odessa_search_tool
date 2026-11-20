@@ -492,6 +492,19 @@ the export:
   the ledger. The Facts tab offers the same `clear stale` action on stale
   verdict rows. An id that is neither a current fact nor a recorded
   verdict stays an honest 400.
+- **Review the relationship candidates.** The **Candidates** tab
+  (`?tab=candidates`) lists the pre-review relationship candidates the
+  SPOUSE, Sterbhagen and OTHERH parsers emit -- one row per stated spouse,
+  parent-child or marriage claim that names the search subject -- grouped
+  by format and then by kind.  Each row shows the stated role, both
+  endpoints with any stated birth/marriage data, the verbatim evidence
+  line and a link to the stored document it was read from, and its
+  review state.  **accept** and **reject** append one decision line to
+  the candidate sidecar `<base>_review_candidates.jsonl` (a gitignored
+  sibling of the review index); a decision never edits the export and is
+  never applied to the graph from the explorer itself.  The candidate
+  route is read-only (`GET /api/candidates` serves the same grouped
+  projection); a missing sidecar is an empty queue.
 - **Open a stored document** to read the response text itself, with the
   fact's evidence snippet highlighted where it really appears -- matched
   verbatim first, then whitespace-normalized when only spacing differs.
@@ -511,11 +524,13 @@ Guarantees, all structural rather than defaults:
   request whose Host header is not 127.0.0.1 or localhost. There is no
   option to expose it to other machines -- a review session is nobody
   else's business.
-- **One write path.** The review index and the documents store are
-  opened read-only and never modified.  The one write path is the
-  verdict sidecar (`<base>_review_verdicts.jsonl`); it is gitignored
-  and append-only.  No other export file -- GEDCOM, CSV, GraphML -- is
-  ever touched.
+- **Two write paths, both sidecars.** The review index and the documents
+  store are opened read-only and never modified.  The only files the
+  explorer ever writes are the verdict sidecar
+  (`<base>_review_verdicts.jsonl`) and the candidate sidecar
+  (`<base>_review_candidates.jsonl`); both are gitignored and
+  append-only.  No other export file -- GEDCOM, CSV, GraphML -- is ever
+  touched.
 - **It never issues a request.** The explorer is stdlib-only and holds no
   client-network code; the only network activity is it *listening* on
   127.0.0.1. The page it serves references no external URLs either -- no

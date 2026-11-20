@@ -114,6 +114,7 @@ __all__ = [
     "CandidateStatus",
     "CandidateStore",
     "candidate_stable_id",
+    "candidate_store_path_for_index",
     "candidate_to_dict",
 ]
 
@@ -338,6 +339,30 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def candidate_store_path_for_index(index_path: Path) -> Path:
+    """Derive the candidate JSONL sidecar path from a ``_review.json`` index.
+
+    ``GruneWoltdamm_Wilhelm_review.json`` ->
+    ``GruneWoltdamm_Wilhelm_review_candidates.jsonl``
+
+    The same convention ``review_verdicts.store_path_for_index`` uses for the
+    verdict sidecar: a sibling of the index, never escaping its parent
+    directory, and a name an operator can guess from the export.  If the
+    index name does not end in ``_review.json`` the fallback appends
+    ``_candidates.jsonl`` to the stem.
+
+    The store carries real family data, so the caller must keep it under a
+    gitignored results directory (INV-05) -- like the verdict sidecar, it is
+    named after a gitignored artifact, never a tracked one.
+    """
+    index_path = Path(index_path)
+    name = index_path.name
+    if name.endswith("_review.json"):
+        stem = name[: -len("_review.json")]
+        return index_path.parent / f"{stem}_review_candidates.jsonl"
+    return index_path.parent / f"{index_path.stem}_candidates.jsonl"
+
+
 class CandidateStore:
     """Append-only, durable candidate store backed by a JSONL file.
 
@@ -366,6 +391,11 @@ class CandidateStore:
         #: Caller-supplied path; expected to sit under a gitignored results
         #: directory (INV-05), never in the repository tree.
         self.path = Path(path)
+
+    @classmethod
+    def for_index(cls, index_path: Path) -> "CandidateStore":
+        """The store annotating one review export (the sibling sidecar)."""
+        return cls(candidate_store_path_for_index(index_path))
 
     # ------------------------------------------------------------------
     # Write side
