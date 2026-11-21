@@ -1,7 +1,7 @@
 """P4880 (the isolated 1881 child) and the second-family note (M060/S04 T02).
 
 The measured shape: a register row states a child's father as a bare cell
-(``Karl``) and the mother as ``Musterberg, Dorothea`` -- the MARRIED name, the
+(``Karl``) and the mother as ``Quirlbach, Dorothea`` -- the MARRIED name, the
 father's own surname -- while the recorded Karl's wife carries a different
 surname. Read together the two cells name a couple that is not any recorded
 family of that name: a second family of a same-named father. M060

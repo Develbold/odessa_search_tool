@@ -42,9 +42,9 @@ person in every replay since.
 Usage:
   python3 scripts/m061_replay_census.py --export-dir odessa_results/M061_replay \
       --baseline-export-dir ../../odessa_results/M060_S06_replay_d4 \
-      --father 'Karl|Musterberg' \
-      --child later='Karoline|Musterberg|1884' \
-      --probe-child earlier='Johann|Musterberg|1881' --json
+      --father 'Karl|Quirlbach' \
+      --child later='Karoline|Quirlbach|1884' \
+      --probe-child earlier='Johann|Quirlbach|1881' --json
 
 Exit codes: 0 every gated check held; 1 a gated check failed; 2 bad input.
 

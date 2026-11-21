@@ -7801,7 +7801,7 @@ disagreement fixtures, cross-mode refusal, schema-1 back-compat).
 
 ## 63. BUG TICKET — M057 closed while two row-context contamination shapes it should see were measurable: a bare child-list row's birth fact fused onto a spouse identity, and person surnames harvested from page neighbours (2026-11-19)
 
-Ticket recorded from an operator analysis of the current Musterberg export
+Ticket recorded from an operator analysis of the current M061 corpus export
 (P1587 and its two recorded spouses). Both shapes are the *refusal side* of
 exactly the family-row provenance class M057 owns: M057's census (counter 13)
 partitions cross-key same-parents/same-date pairs, but neither shape lives in
@@ -7851,7 +7851,7 @@ contains zero rows for two of them, one appears only inside a remark naming
 a *Kalkhorst wife* ("geb. Vennstift", 1925 to Brazil) and in unrelated index
 listings, and the fourth sits in an unrelated family's mother cell on
 neighbouring film pages and in `hsearch` result rows that merely shared
-result pages with the "Kalkhorst Adam" query. The subject's real row context
+result pages with the unrelated search query. The subject's real row context
 supplies only its own surname and the wife surnames of its recorded
 marriage rows; the rest is page-neighbour harvest.
 
@@ -8856,3 +8856,11 @@ follow-ups rather than silent assumptions:
   -- the repo-wide offline suite.
 - `python3 scripts/scan_personal_data.py --tree` -- INV-05 scan (documented
   loud skip when this clone carries no operator watchlist).
+
+## 73. INV-05 re-entry gate: ten watchlist tokens re-entered tracked files in M061/M063-era prose, remediated at the M055 merge gate (2026-11-21)
+
+The watchlist-bearing checkout's `--tree` scan is the only scan that actually runs the operator watchlist; the milestone worktrees carry no watchlist and loud-skip (documented K002 state). The M055 merge gate therefore found what the intervening closeouts could not: 10 hit lines whose tracked text was landed 2026-11-19+ , after M058's last watchlist-bearing green scan (2026-11-16) — four `odessa_tool/crawl.py` comment/docstring lines plus one test module docstring carrying the M061 married-name mother-cell narration, three `scripts/m061_replay_census.py` docstring command lines, and two M063 bug-ticket prose lines (§63). All ten are replaced with the adjacent fixture pool's same-shape equivalents (`Quirlbach` for the father's married-name family, matching the constants the same test body already uses), the exported corpus file-label forms stay untouched per the recorded allowance, no guard or behavior changed, and the mutation check still bites.
+
+Residue recorded by category (name-free, unconfirmed scope per the M059 boundary — operator confirmation owed before any further purge): two unwatchlisted recorded-wife surnames remain beside the M061 mother-cell narration in `odessa_tool/crawl.py` (the "maiden"/"other recorded wife" roles in those same comment blocks and the bug-ticket §63 rows around them). The per-clone pre-commit gate (`git config core.hooksPath .githooks`) is not enabled on this clone; enabling it per clone is the standing re-entry guard.
+
+Verification: `scripts/scan_personal_data.py --tree` exit 1 before / exit 0 after; full offline suite re-run green on the remediated tree.

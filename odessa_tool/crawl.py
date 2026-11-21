@@ -81,7 +81,7 @@ MOTHER_WITHHOLD_UNRECONCILED = "mother-cell-unreconciled"
 
 # Second-family vocabulary (M060/S04 T02). A register row can name a couple
 # the recorded father's own surname covers but his recorded wife's does not
-# (the mother cell writes the married name: ``Musterberg, Dorothea`` beside a
+# (the mother cell writes the married name: ``Quirlbach, Dorothea`` beside a
 # recorded wife ``Vennkuhle, Juliana``). That row states a DISTINCT family
 # of a same-named father -- the father fusion M061 splits -- so the whole
 # parent pair stays withheld and the child is kept with a reviewable note
@@ -800,7 +800,7 @@ def _married_name_mother_cell_resolution(
     MARRIED name (M061/S03).
 
     The measured shape: the 1881 register row writes the mother as
-    ``Musterberg, Dorothea`` -- the married name, not her maiden
+    ``Quirlbach, Dorothea`` -- the married name, not her maiden
     ``Sterbsiek`` -- while every recorded wife of the father's name carries
     a different surname, so the exact-couple rule above cannot see her. The
     cell is reconciled through the father's recorded couples only when the
@@ -972,7 +972,7 @@ def _states_distinct_second_family(
     recorded father's own (M060/S04 T02).
 
     The measured shape: the register writes the mother under her husband's
-    surname -- the married name ``Musterberg, Dorothea`` -- while every
+    surname -- the married name ``Quirlbach, Dorothea`` -- while every
     recorded wife of the father cell's name carries a different one
     (``Vennkuhle, Juliana``). Read together the two cells state a couple,
     ``<father cell> + <mother cell>``, that no recorded family of that name
@@ -3221,7 +3221,7 @@ def process_search_hit(
                 mother_cell_conflicts = mother_code == MOTHER_WITHHOLD_UNRECONCILED
             # M060/S04 T02: the row's mother cell can name a family DISTINCT
             # from the recorded father's -- the married-name spelling
-            # (``Musterberg, Dorothea``) beside a recorded wife under another
+            # (``Quirlbach, Dorothea``) beside a recorded wife under another
             # surname. The row then states a second family of a same-named
             # father whose fusion M061 resolves, so the WHOLE parent pair is
             # withheld (linking father-only would be that guess) and the
