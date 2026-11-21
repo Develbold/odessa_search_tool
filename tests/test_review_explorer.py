@@ -1555,8 +1555,8 @@ def test_shell_references_only_implemented_api_routes():
     for literal in literals:
         assert literal.startswith(
             ("/api/session", "/api/people", "/api/documents", "/api/verdicts", "/api/recalls",
-             "/api/graphs/", "/api/open", "/api/relationships", "/api/verdict-summary",
-             "/api/timeline")
+             "/api/graphs/", "/api/open", "/api/relationships", "/api/candidates",
+             "/api/verdict-summary", "/api/timeline")
         ), f"shell references an unimplemented API route: {literal}"
     # The shell must actively reference all three verdict routes and all
     # three recall routes (S04: POST, DELETE and the boot GET).
@@ -4396,17 +4396,21 @@ def _tab_bar_zone() -> str:
     return shell[start:end]
 
 
-def test_shell_tab_bar_is_six_anchor_links_not_buttons():
-    """The six top-level tabs are real <a href="?tab=..."> anchors (openable
+def test_shell_tab_bar_is_seven_anchor_links_not_buttons():
+    """The seven top-level tabs are real <a href="?tab=..."> anchors (openable
     in a new tab), never <button> elements: the tab bar region holds exactly
-    the six tab links and no button."""
+    the seven tab links and no button.  The M055 Candidates tab is the
+    seventh; the six M049 tabs are unchanged."""
     bar = _tab_bar_zone()
-    for name in ("people", "open", "documents", "relationships", "summary", "discovery"):
+    for name in (
+        "people", "open", "documents", "relationships", "candidates",
+        "summary", "discovery",
+    ):
         assert f'href="?tab={name}"' in bar, f"?tab={name} anchor missing"
         assert f'id="tab-{name}"' in bar
     # Each is an anchor carrying the tab-btn class (the active class toggling
     # in switchTab still reads getElementById("tab-people") etc.).
-    assert bar.count("<a href=") == 6
+    assert bar.count("<a href=") == 7
     assert "<button" not in bar
     assert 'class="tab-btn' in bar
 
@@ -4441,7 +4445,8 @@ def test_shell_routing_param_constants_are_pinned():
     assert 'var DISCOVERY_SCROLL_Y_PARAM = "sy"' in shell
     assert 'var EXPANDED_PARAM = "ex"' in shell
     # The known-tab set is the single source of truth the validation reads.
-    assert 'var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"]' in shell
+    assert 'var KNOWN_TABS = ["people", "open", "documents", "relationships", ' \
+        '"candidates", "summary", "discovery"]' in shell
 
 
 def test_shell_drifted_filter_chip_is_wired():
@@ -4553,13 +4558,17 @@ def test_shell_static_anchor_hrefs_are_minimal_full_state_is_serialized():
 
 
 def test_shell_url_routing_reachable_over_live_server(server):
-    """Launch smoke: GET / serves the routed shell (the six tab anchors and the
-    routing params are present in the served bytes), and the root route stays
-    read-only -- every write verb answers 405, so navigation never writes."""
+    """Launch smoke: GET / serves the routed shell (the seven tab anchors and
+    the routing params are present in the served bytes), and the root route
+    stays read-only -- every write verb answers 405, so navigation never
+    writes."""
     status, headers, body = _get(server.base + "/")
     assert status == 200
     html = body.decode("utf-8")
-    for name in ("people", "open", "documents", "relationships", "summary", "discovery"):
+    for name in (
+        "people", "open", "documents", "relationships", "candidates",
+        "summary", "discovery",
+    ):
         assert f'href="?tab={name}"' in html
     assert 'id="route-note"' in html
     assert "history.pushState" in html

@@ -68,7 +68,8 @@ Weber, Maria          3 Mar 1932   1932  Testdorf   Adler, Karl         1234567 
 """
 
 #: A clean REG-FM table: detection names it, and a registered parser can read
-#: it.  No parser is registered by default.
+#: it.  REG-FM has no parser registered by default (EWZ/GEDLIST/CEM/SPOUSE
+#: are the import-time registrations), so tests install one when needed.
 REG_FM_TEXT = """\
 Testdorf Birth Records, 1900-1910
 

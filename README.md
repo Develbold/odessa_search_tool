@@ -493,6 +493,19 @@ the export:
   the ledger. The Facts tab offers the same `clear stale` action on stale
   verdict rows. An id that is neither a current fact nor a recorded
   verdict stays an honest 400.
+- **Review the relationship candidates.** The **Candidates** tab
+  (`?tab=candidates`) lists the pre-review relationship candidates the
+  SPOUSE, Sterbhagen and OTHERH parsers emit -- one row per stated spouse,
+  parent-child or marriage claim that names the search subject -- grouped
+  by format and then by kind.  Each row shows the stated role, both
+  endpoints with any stated birth/marriage data, the verbatim evidence
+  line and a link to the stored document it was read from, and its
+  review state.  **accept** and **reject** append one decision line to
+  the candidate sidecar `<base>_review_candidates.jsonl` (a gitignored
+  sibling of the review index); a decision never edits the export and is
+  never applied to the graph from the explorer itself.  The candidate
+  route is read-only (`GET /api/candidates` serves the same grouped
+  projection); a missing sidecar is an empty queue.
 - **Open a stored document** to read the response text itself, with the
   fact's evidence snippet highlighted where it really appears -- matched
   verbatim first, then whitespace-normalized when only spacing differs.
@@ -512,11 +525,13 @@ Guarantees, all structural rather than defaults:
   request whose Host header is not 127.0.0.1 or localhost. There is no
   option to expose it to other machines -- a review session is nobody
   else's business.
-- **One write path.** The review index and the documents store are
-  opened read-only and never modified.  The one write path is the
-  verdict sidecar (`<base>_review_verdicts.jsonl`); it is gitignored
-  and append-only.  No other export file -- GEDCOM, CSV, GraphML -- is
-  ever touched.
+- **Two write paths, both sidecars.** The review index and the documents
+  store are opened read-only and never modified.  The only files the
+  explorer ever writes are the verdict sidecar
+  (`<base>_review_verdicts.jsonl`) and the candidate sidecar
+  (`<base>_review_candidates.jsonl`); both are gitignored and
+  append-only.  No other export file -- GEDCOM, CSV, GraphML -- is ever
+  touched.
 - **It never issues a request.** The explorer is stdlib-only and holds no
   client-network code; the only network activity is it *listening* on
   127.0.0.1. The page it serves references no external URLs either -- no
@@ -2011,13 +2026,39 @@ picture -- the M053 baseline, the warm-host re-measurement of 2026-11-19
 and 8 with them unregistered), what each parser yields, and the
 limitations -- is in `docs/open_tasks.md` section 55. A separate
 parser-yield census (`scripts/non_bessarabian_yield_census.py`) records
-what the three parsers can attribute per format: 14,135
+what the registered parsers can attribute per format: 14,135
 person-document pairs and 35,659 person facts on the 2026-11-19
 corpus, 95 of them strict blood relatives. A targeted replay
 (`--search-subject`) searches the blood relatives the parsers can resolve;
 it raised covered records from 8 to 12 and showed the remaining gap is the
 export's one-provenance-pointer-per-vital-field granularity, not crawl
 order -- see F2 in the same section.
+
+The **SPOUSE** household index (the Ship and Immigration shape) is registered
+behind the relationship review gate rather than as a fact parser: it emits
+review candidates (`CandidateFact`, one per row that names the subject) and
+never a person fact or relationship edge. The census's schema 3 counts those
+candidates (`candidates`, `candidate_pairs`, `candidate_kinds` and the blood
+subset) beside all three fact counters (`facts` for person facts,
+`parent_child_facts` and `marriages`), so a candidates-only format is
+measurable and a future relationship-fact parser cannot be invisible. The
+parser, the gate and the owed real-corpus yield are recorded in
+`docs/open_tasks.md` sections 65-67.
+
+The same census prints the **per-format precision gate** over the review
+explorer's candidate sidecar (`<base>_review_candidates.jsonl`, or
+`--candidate-store`). Precision is `accepted / (accepted + rejected)`;
+pending decisions are counted but are not evidence. A format may auto-enable
+(apply its candidates without per-candidate review) only with **at least 30
+decided candidates and precision of at least 98 %**
+(`AUTO_ENABLE_MIN_DECIDED` / `AUTO_ENABLE_MIN_PRECISION` in the script). A
+format below the decision count is *owed* a reviewed sample and is never
+auto-enabled by default; one rejection in thirty (96.7 %) already blocks. A
+missing sidecar is an empty reviewed sample, not an error, and the table
+carries counts and verdicts only -- never a name, row, document URL or path
+(INV-05). **No format auto-enables today**: this checkout holds no reviewed
+sample, so SPOUSE, Sterbhagen and OTHERH are owed one, as recorded in
+`docs/open_tasks.md` section 68.
 
 ## Package layout
 

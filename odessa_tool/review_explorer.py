@@ -15,11 +15,13 @@ The contract is structural, not a matter of defaults:
   header is not 127.0.0.1/localhost is refused with 403 (a
   DNS-rebinding guard, checked before any route runs).
 - The review index and documents store remain read-only and are never
-  modified.  The ONLY write path is the verdict sidecar, owned entirely
-  by ``review_verdicts.VerdictStore``; it is a gitignored sibling file
-  next to the index (MEM046).  A full request session that makes no
-  verdict writes changes no byte on disk (pinned by a narrowed
-  directory-snapshot test in the suite).
+  modified.  There are exactly two write paths, both gitignored sibling
+  sidecars next to the index: the verdict sidecar, owned entirely by
+  ``review_verdicts.VerdictStore`` (MEM046), and the M055 candidate
+  sidecar, appended to only by an accept/reject decision (one status line
+  per decision, never an in-place edit).  A full request session that
+  makes no verdict or candidate write changes no byte on disk (pinned by
+  a narrowed directory-snapshot test in the suite).
 - Never issues a request: the module imports no client-network module
   and opens no outbound connection of any kind (pinned by a source-level
   test); the only network activity is ``http.server`` listening on
@@ -38,6 +40,14 @@ Stores:
   family on demand from the review index (``review_graph_render``,
   imported lazily so this module stays stdlib-only at import time).
   Nothing is written to the export directory by a render.
+- Candidate store (M055/S05, optional): the append-only JSONL sidecar
+  ``<base>_review_candidates.jsonl`` sibling to the index, written by the
+  non-Bessarabian parsers through ``candidate_facts.CandidateStore``.
+  This module reads it with its own restated reader (the source pin
+  allows exactly one project import, ``review_verdicts``) and appends one
+  status line per reviewer decision.  A missing file is an empty queue,
+  never an error; malformed lines are skipped loudly without echoing
+  their content (INV-05).
 
 Endpoints:
 
@@ -124,6 +134,24 @@ Endpoints:
                                 evidence snippet, fact_id(s) and the current
                                 verdict state; marriage rows carry per-field
                                 (marriage_year / marriage_place) verdicts
+- ``GET /api/candidates``      the Candidates tab queue (M055/S05): the S01
+                                candidate projection grouped format-then-kind,
+                                every row carrying its role, both endpoint
+                                names, the verbatim evidence snippet, the
+                                document URL and its stored filename, its
+                                status and recorded-at, plus total and
+                                per-group pending/accepted/rejected counts.
+                                Read-only; a missing candidate store answers
+                                an honest empty queue.
+- ``POST /api/candidates/<id>`` body ``{status: "accepted"|"rejected"|
+                                "pending"}``; host + same-origin + JSON guards
+                                exactly like the verdict writes, vocabulary and
+                                candidate-id checks before any append, then one
+                                status line appended to the candidate store;
+                                answers the stored record with status 200.
+                                Unknown id or status is an honest 400 that
+                                leaves the store byte-identical; a write
+                                failure is a 500 naming the store path only.
 - ``GET /api/verdicts``         resolved (non-cleared) verdicts as a JSON
                                 object keyed by fact_id
 - ``POST /api/verdicts``        body ``{fact_id, verdict, comment,
@@ -211,11 +239,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -288,6 +318,34 @@ _EXPORT_TYPE_ORDER = (
     "kinship",
 )
 
+#: The M055 candidate vocabulary and projection field order, restated
+#: from ``candidate_facts`` (the S01 store module).  The explorer must not
+#: reach into the package (the source-pin test allows exactly one project
+#: import, the verdict sidecar), so the same restatement discipline as
+#: ``_EXPORT_TYPE_ORDER``/``_RELATIONSHIP_KINDS`` applies: tests pin these
+#: three tuples against ``candidate_facts.CANDIDATE_KINDS``,
+#: ``CANDIDATE_STATUSES`` and ``_CANDIDATE_FIELD_NAMES`` so the served
+#: projection cannot drift from the stored record it reads.
+_CANDIDATE_KINDS = ("spouse", "parent-child", "marriage")
+_CANDIDATE_STATUSES = frozenset({"pending", "accepted", "rejected"})
+#: The candidate fields in S01 projection order, verbatim.
+_CANDIDATE_FIELD_NAMES = (
+    "format",
+    "kind",
+    "role",
+    "subject_name",
+    "relative_name",
+    "document_url",
+    "row_index",
+    "evidence_snippet",
+    "subject_birth_year",
+    "subject_birth_place",
+    "relative_birth_year",
+    "relative_birth_place",
+    "marriage_year",
+    "marriage_place",
+)
+
 _ERROR_ECHO_LIMIT = 120
 _BODY_CAP = 65536  # 64 KiB -- cap for POST request bodies
 
@@ -304,6 +362,89 @@ def _echo(text: str, limit: int = _ERROR_ECHO_LIMIT) -> str:
     """The offending token for an honest error body, length-capped so a
     junk path cannot flood an error message."""
     return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _candidate_store_path_for_index(index_path: Path) -> Path:
+    """The candidate sidecar sitting next to one review export (M055/S05).
+
+    Restates ``candidate_facts.candidate_store_path_for_index`` -- the
+    explorer cannot import it (source pin), so the test suite pins the two
+    derivations equal, the same drift pin ``_GRAPH_NAME_RE`` carries:
+
+    ``GruneWoltdamm_Wilhelm_review.json`` ->
+    ``GruneWoltdamm_Wilhelm_review_candidates.jsonl``
+
+    Always a sibling of the index (never escaping its parent), and a
+    gitignored artifact by convention (INV-05: the file carries real
+    family data).
+    """
+    name = index_path.name
+    if name.endswith("_review.json"):
+        stem = name[: -len("_review.json")]
+        return index_path.parent / f"{stem}_review_candidates.jsonl"
+    return index_path.parent / f"{index_path.stem}_candidates.jsonl"
+
+
+def _read_candidate_records(path: Path) -> dict[str, dict]:
+    """The newest stored record per ``candidate_id`` (last line wins).
+
+    Mirrors ``candidate_facts.CandidateStore.load`` byte-for-byte in
+    behaviour: a missing file is an empty store; blank lines are skipped
+    silently; a malformed line -- unparsable JSON, a non-object, no
+    ``candidate_id``, or a status outside the vocabulary -- is skipped
+    fail-closed with exactly one stderr warning that names the line number
+    and the store path but never the line content (INV-05: a row's
+    evidence snippet carries real family data).
+    """
+    records: dict[str, dict] = {}
+    if not path.exists():
+        return records
+    with open(path, encoding="utf-8") as fh:
+        for lineno, raw in enumerate(fh, start=1):
+            raw = raw.rstrip("\n")
+            if not raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                print(
+                    f"review_explorer: skipping malformed candidate line {lineno} "
+                    f"in {path}",
+                    file=sys.stderr,
+                )
+                continue
+            if not isinstance(obj, dict):
+                print(
+                    f"review_explorer: skipping non-object candidate line {lineno} "
+                    f"in {path}",
+                    file=sys.stderr,
+                )
+                continue
+            candidate_id = obj.get("candidate_id")
+            if not isinstance(candidate_id, str) or not candidate_id:
+                print(
+                    "review_explorer: skipping candidate record without "
+                    f"candidate_id at {lineno} in {path}",
+                    file=sys.stderr,
+                )
+                continue
+            if obj.get("status") not in _CANDIDATE_STATUSES:
+                print(
+                    "review_explorer: skipping candidate record with an unknown "
+                    f"status at {lineno} in {path}",
+                    file=sys.stderr,
+                )
+                continue
+            records[candidate_id] = obj
+    return records
+
+
+def _candidate_status_counts(rows: list[dict]) -> dict[str, int]:
+    """Total/pending/accepted/rejected counts over projection rows."""
+    counts = {"total": len(rows), "pending": 0, "accepted": 0, "rejected": 0}
+    for row in rows:
+        counts[row["status"]] += 1
+    return counts
 
 
 @dataclass
@@ -432,6 +573,19 @@ class ReviewSession:
         # the index behind them is immutable for the session's lifetime.
         self._fact_identity_index_cache: dict[str, dict[str, list[str]]] | None = None
         self.verdicts: review_verdicts.VerdictStore | None = None
+        #: The M055 candidate sidecar (S05): read through the projection and
+        #: appended to only by an accept/reject decision.  Derived from the
+        #: index path exactly like the verdict sidecar; a missing file is an
+        #: empty queue, never an error.
+        self.candidates_path: Path = _candidate_store_path_for_index(
+            Path(index_path)
+        )
+        #: Serializes a candidate decision's read-then-append under the
+        #: server's handler threads, so two reviewer clicks can never
+        #: interleave a status line.  (The store itself is append-only, so
+        #: a torn line would be skipped loudly rather than corrupting a
+        #: decision -- this lock keeps that from happening at all.)
+        self._candidate_write_lock = threading.Lock()
 
     @classmethod
     def load(cls, index_path: Path | str) -> "ReviewSession":
@@ -1147,6 +1301,148 @@ class ReviewSession:
             _RELATIONSHIP_KINDS.index(row["kind"]), row["pair_name"]
         ))
         return rows
+
+    # -- candidate queue (M055/S05) ------------------------------------
+
+    def candidate_projection(self) -> list[dict]:
+        """The S01 candidate projection, read verbatim from the sidecar.
+
+        One row per stored candidate, sorted by ``candidate_id``, holding
+        every :data:`_CANDIDATE_FIELD_NAMES` field exactly as stored plus
+        the row's ``status`` and ``recorded_at``.  Nothing is re-derived
+        and nothing is defaulted: a reader sees what the reviewer's
+        decision was recorded against.  A missing store is an empty
+        projection; malformed lines are skipped with an INV-05-safe
+        warning (line number and path only).
+        """
+        rows: list[dict] = []
+        for candidate_id, record in sorted(
+            _read_candidate_records(self.candidates_path).items()
+        ):
+            row: dict = {"candidate_id": candidate_id}
+            for field_name in _CANDIDATE_FIELD_NAMES:
+                row[field_name] = record.get(field_name)
+            row["status"] = record["status"]
+            row["recorded_at"] = record.get("recorded_at")
+            rows.append(row)
+        return rows
+
+    def candidates_payload(self) -> dict:
+        """The Candidates tab queue: the projection grouped format then kind.
+
+        Shape (pinned by the test suite -- this is the explorer's own
+        read-only contract around S01's projection, not a second store):
+
+        - ``schema_version``: 1
+        - ``counts``: total/pending/accepted/rejected over every candidate,
+          plus ``formats``/``kinds`` (distinct values present)
+        - ``groups``: one entry per format (alphabetical), each with its own
+          status counts and a ``kinds`` list in :data:`_CANDIDATE_KINDS`
+          order, each kind carrying its own status counts and the
+          projection rows verbatim (sorted by ``candidate_id``)
+        - ``documents``: document URL -> the served documents-store filename
+          (``sha1(url).json``), so the panel can link each candidate's
+          verbatim evidence to its stored document without guessing a
+          digest client-side
+
+        A missing or empty store answers zero counts and no groups -- an
+        honest empty queue, never an error.
+        """
+        rows = self.candidate_projection()
+        documents: dict[str, str] = {}
+        groups_by_format: dict[str, dict[str, list[dict]]] = {}
+        for row in rows:
+            document_url = row.get("document_url")
+            if isinstance(document_url, str) and document_url:
+                documents[document_url] = (
+                    f"{hashlib.sha1(document_url.encode('utf-8')).hexdigest()}.json"
+                )
+            format_name = row.get("format") or ""
+            kind_name = row.get("kind") or ""
+            groups_by_format.setdefault(format_name, {}).setdefault(
+                kind_name, []
+            ).append(row)
+
+        groups: list[dict] = []
+        for format_name in sorted(groups_by_format):
+            kinds: list[dict] = []
+            # Known kinds in vocabulary order, then anything else the store
+            # holds -- an unrecognised kind is still shown, never silently
+            # dropped from a queue that exists to surface what was stored.
+            kind_order = list(_CANDIDATE_KINDS) + sorted(
+                kind
+                for kind in groups_by_format[format_name]
+                if kind not in _CANDIDATE_KINDS
+            )
+            for kind_name in kind_order:
+                kind_rows = groups_by_format[format_name].get(kind_name)
+                if not kind_rows:
+                    continue
+                kinds.append({
+                    "kind": kind_name,
+                    "counts": _candidate_status_counts(kind_rows),
+                    "candidates": kind_rows,
+                })
+            format_rows = [
+                row
+                for kind_rows in groups_by_format[format_name].values()
+                for row in kind_rows
+            ]
+            groups.append({
+                "format": format_name,
+                "counts": _candidate_status_counts(format_rows),
+                "kinds": kinds,
+            })
+
+        counts = _candidate_status_counts(rows)
+        counts["formats"] = len(groups_by_format)
+        counts["kinds"] = len({row.get("kind") for row in rows})
+        return {
+            "schema_version": 1,
+            "counts": counts,
+            "groups": groups,
+            "documents": documents,
+        }
+
+    def set_candidate_status(self, candidate_id: str, status: str) -> dict:
+        """Append one accept/reject decision; return the stored record.
+
+        Mirrors ``candidate_facts.CandidateStore.set_status``: the status
+        must be in :data:`_CANDIDATE_STATUSES` and the candidate must
+        already exist, both checked **before** any append, so a refused
+        decision leaves the file byte-identical.  The whole candidate
+        record is rewritten with the new status (append-only: history is
+        never edited), which keeps last-line-wins able to answer the
+        candidate's fields from the newest line alone.
+
+        Raises ``ValueError`` for an unknown status or candidate id and
+        lets an ``OSError`` from the write propagate to the handler (which
+        answers an honest 500 -- the review gate must not silently drop a
+        decision it was asked to keep).
+        """
+        if status not in _CANDIDATE_STATUSES:
+            raise ValueError(
+                f"Invalid candidate status {_echo(status)!r}; "
+                f"allowed: {', '.join(sorted(_CANDIDATE_STATUSES))}"
+            )
+        with self._candidate_write_lock:
+            current = _read_candidate_records(self.candidates_path).get(candidate_id)
+            if current is None:
+                raise ValueError(
+                    f"Unknown candidate_id {_echo(candidate_id)!r}; "
+                    "only a stored candidate can be decided"
+                )
+            entry = dict(current)
+            entry["candidate_id"] = candidate_id
+            entry["status"] = status
+            entry["recorded_at"] = datetime.now(timezone.utc).isoformat()
+            line = json.dumps(entry, ensure_ascii=False)
+            assert "\n" not in line, "json.dumps produced an embedded newline"
+            with open(self.candidates_path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        return entry
 
     def document_read(self, name: str) -> tuple[int, str | None, bytes]:
         """(status, error_message, body) for GET /api/documents/<name>.
@@ -2283,6 +2579,13 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             if segments == ["", "api", "recalls"]:
                 self._handle_post_recalls()
                 return
+            if (
+                len(segments) == 4
+                and segments[1] == "api"
+                and segments[2] == "candidates"
+            ):
+                self._handle_post_candidate_status(segments[3])
+                return
             self._method_not_allowed()
         except OSError:
             pass
@@ -2427,6 +2730,22 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
         if segments == ["", "api", "relationships"]:
             self._send_json(self.session.relationships_payload())
             return
+        if segments == ["", "api", "candidates"]:
+            try:
+                payload = self.session.candidates_payload()
+            except OSError:
+                # do_GET treats a bare OSError as a dead browser connection;
+                # an unreadable candidate store is not that -- answer the
+                # honest 500 and name the path, never the row content.
+                self.log_error(
+                    "candidate store unreadable at %s", self.session.candidates_path
+                )
+                self._send_json_error(
+                    500, "the candidate store could not be read"
+                )
+                return
+            self._send_json(payload)
+            return
         if segments == ["", "api", "timeline"]:
             self._send_json(self.session.timeline_payload())
             return
@@ -2437,6 +2756,7 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             "/api/people/stable/<id>, "
             "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
             "/api/recalls, /api/open, /api/verdict-summary, /api/relationships, "
+            "/api/candidates (GET) and /api/candidates/<id> (POST), "
             "/api/timeline",
         )
 
@@ -2518,6 +2838,48 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             self._send_json_error(400, "request body must be a JSON object")
             return False, None
         return True, body
+
+    def _handle_post_candidate_status(self, candidate_id: str) -> None:
+        """POST /api/candidates/<id>: append one accept/reject decision.
+
+        The body is ``{"status": "accepted"|"rejected"}`` (the full
+        candidate vocabulary is accepted, so a reviewer can also reset to
+        ``pending``, exactly like the store's own ``set_status``).  Guards
+        run in the same order as every other write route: host, same
+        origin, JSON body, then the vocabulary and the candidate id -- so
+        a refused decision never touches the store.  A write failure is an
+        honest 500 naming the store path only, never the row content.
+        """
+        if not self._check_write_guards():
+            return
+        ok, body = self._read_json_body()
+        if not ok:
+            return
+        status = body.get("status", "")
+        if not isinstance(status, str) or status not in _CANDIDATE_STATUSES:
+            self._send_json_error(
+                400,
+                f"status is required and must be one of "
+                f"{', '.join(sorted(_CANDIDATE_STATUSES))} "
+                f"(got {_echo(status if isinstance(status, str) else type(status).__name__)!r})",
+            )
+            return
+        try:
+            record = self.session.set_candidate_status(candidate_id, status)
+        except ValueError as exc:
+            self._send_json_error(400, str(exc))
+            return
+        except OSError:
+            self.log_error(
+                "candidate store write failed for %s", self.session.candidates_path
+            )
+            self._send_json_error(
+                500,
+                "the candidate store could not be written -- the decision was "
+                "not recorded",
+            )
+            return
+        self._send_json(record)
 
     def _handle_post_verdicts(self) -> None:
         if not self._check_write_guards():
@@ -2854,12 +3216,16 @@ def serve(args: argparse.Namespace) -> int:
     counts = server.session.session_payload()["counts"]
     documents = counts["documents"]
     verdict_count = len(server.session.verdicts.resolved())
+    candidate_counts = server.session.candidates_payload()["counts"]
     print(f"serving review explorer at http://127.0.0.1:{port} (Ctrl-C to stop)")
     print(
         f"  {counts['people']} people, {counts['relationships']} relationships, "
         f"{counts['marriages']} marriages; documents: {documents['document']} stored, "
         f"{documents['snippet']} snippet, {documents['absent']} cited without text, "
-        f"{documents['truncated']} truncated; {verdict_count} verdicts loaded"
+        f"{documents['truncated']} truncated; {verdict_count} verdicts loaded; "
+        f"{candidate_counts['total']} candidates "
+        f"({candidate_counts['pending']} pending, {candidate_counts['accepted']} "
+        f"accepted, {candidate_counts['rejected']} rejected)"
     )
     try:
         server.serve_forever()
@@ -3029,6 +3395,32 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .relationship-field { border-top: 1px solid #e2dccd; margin-top: 0.3rem; padding-top: 0.3rem; }
 .relationship-field-line { font-size: 0.87rem; margin: 0.1rem 0; }
 .relationship-verdict { margin-top: 0.2rem; }
+/* Candidates tab (M055/S05): the review queue for the relationship
+   candidates the non-Bessarabian parsers emit.  Grouped format then
+   kind; each row shows the role, both endpoints, the verbatim evidence
+   and a link to the stored document, with accept/reject controls that
+   append a decision line to the candidate sidecar. */
+#candidates-pane { display: none; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow-y: auto; }
+#candidates-pane.active { display: flex; }
+.candidate-format { margin: 0.9rem 0 0.4rem; font-weight: bold; color: #4a4a3a; }
+.candidate-kind { margin: 0.5rem 0 0.3rem; font-size: 0.8rem; text-transform: uppercase; color: #6b6353; }
+.candidate-row { background: #fff; border: 1px solid #d8d2c4; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.4rem; }
+.candidate-row-header { display: block; margin-bottom: 0.3rem; }
+.candidate-role { font-weight: bold; }
+.candidate-status { font-size: 0.78rem; margin-left: 0.5rem; color: #6b6353; }
+.candidate-status-pending { color: #7a5a1f; }
+.candidate-status-accepted { color: #2c5a2c; }
+.candidate-status-rejected { color: #7a2c2c; }
+.candidate-endpoints { margin: 0.15rem 0; font-size: 0.87rem; }
+.candidate-evidence { white-space: pre-wrap; word-break: break-word; background: #f8f6ef; border: 1px solid #e2dccd; border-radius: 4px; padding: 0.4rem 0.5rem; font-size: 0.8rem; margin: 0.3rem 0; }
+.candidate-document { font-size: 0.82rem; margin: 0.15rem 0; }
+.candidate-actions { margin-top: 0.25rem; }
+.candidate-decision { font: inherit; font-size: 0.8rem; padding: 0.15rem 0.6rem; border: 1px solid #b9b29f; border-radius: 4px; background: #e8e4da; cursor: pointer; margin-right: 0.3rem; }
+.candidate-decision:hover { background: #f0ece0; }
+.candidate-decision.active { font-weight: bold; }
+.candidate-decision-accepted.active { background: #d9e8d3; }
+.candidate-decision-rejected.active { background: #f0d7d3; }
+.candidate-err { color: #7a2c2c; font-size: 0.8rem; margin-left: 0.4rem; }
 /* Verdict summary tab (M019 S01): per-kind review-progress rollup.
    Each number is a link that drills into the Open facts tab filtered to
    that kind + state; the kind chips are the open-facts pane's kind
@@ -3081,6 +3473,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <a href="?tab=open" id="tab-open" class="tab-btn">Facts</a>
 <a href="?tab=documents" id="tab-documents" class="tab-btn">Documents</a>
 <a href="?tab=relationships" id="tab-relationships" class="tab-btn">Relationships</a>
+<a href="?tab=candidates" id="tab-candidates" class="tab-btn">Candidates</a>
 <a href="?tab=summary" id="tab-summary" class="tab-btn">Verdict summary</a>
 <a href="?tab=discovery" id="tab-discovery" class="tab-btn">Discovery</a>
 </div>
@@ -3136,6 +3529,11 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <div class="open-header"><strong id="relationships-count">0 relationships</strong><span class="hint"> — every relationship edge and recorded marriage couple, grouped by kind then pair; filter by kind below</span><span id="relationships-shown"></span></div>
 <div id="relationship-chips" class="open-chip-row"></div>
 <div id="relationships-list"></div>
+</div>
+<div id="candidates-pane">
+<div class="open-header"><strong id="candidates-count">0 candidates</strong><span class="hint"> — relationship candidates from the non-Bessarabian formats, grouped by format then kind; each row shows its role, both endpoints, the verbatim evidence and a link to the stored document, with accept/reject controls that append a decision to the candidate store</span><span id="candidates-shown"></span></div>
+<div id="candidates-list"></div>
+<p id="candidates-empty" class="open-hint" hidden>no candidates</p>
 </div>
 <div id="summary-pane">
 <div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; correct and incorrect counts list the judged facts behind them below the table, while recall, still open and cleared open the matching rows in the Facts tab</span></div>
@@ -4289,24 +4687,28 @@ function switchTab(name) {
   var openBtn = document.getElementById("tab-open");
   var documentsBtn = document.getElementById("tab-documents");
   var relationshipsBtn = document.getElementById("tab-relationships");
+  var candidatesBtn = document.getElementById("tab-candidates");
   var summaryBtn = document.getElementById("tab-summary");
   var discoveryBtn = document.getElementById("tab-discovery");
   var layout = document.getElementById("layout");
   var openPane = document.getElementById("open-facts-pane");
   var documentsPane = document.getElementById("documents-pane");
   var relationshipsPane = document.getElementById("relationships-pane");
+  var candidatesPane = document.getElementById("candidates-pane");
   var summaryPane = document.getElementById("summary-pane");
   var discoveryPane = document.getElementById("discovery-pane");
   peopleBtn.classList.remove("active");
   openBtn.classList.remove("active");
   documentsBtn.classList.remove("active");
   relationshipsBtn.classList.remove("active");
+  candidatesBtn.classList.remove("active");
   summaryBtn.classList.remove("active");
   discoveryBtn.classList.remove("active");
   layout.classList.remove("hidden");
   openPane.classList.remove("active");
   documentsPane.classList.remove("active");
   relationshipsPane.classList.remove("active");
+  candidatesPane.classList.remove("active");
   summaryPane.classList.remove("active");
   discoveryPane.classList.remove("active");
   if (name === "open") {
@@ -4324,6 +4726,11 @@ function switchTab(name) {
     layout.classList.add("hidden");
     relationshipsPane.classList.add("active");
     renderRelationships();
+  } else if (name === "candidates") {
+    candidatesBtn.classList.add("active");
+    layout.classList.add("hidden");
+    candidatesPane.classList.add("active");
+    renderCandidates();
   } else if (name === "summary") {
     summaryBtn.classList.add("active");
     layout.classList.add("hidden");
@@ -4841,7 +5248,7 @@ var _EXPORT_TYPE_ORDER = [
   "full", "linked", "blood-relatives", "blood-spouse-parents",
   "blood-spouse-parents-closure", "kinship"
 ];
-var KNOWN_TABS = ["people", "open", "documents", "relationships", "summary", "discovery"];
+var KNOWN_TABS = ["people", "open", "documents", "relationships", "candidates", "summary", "discovery"];
 
 /* The full routing snapshot: tab, selected person, Open-facts filters,
    Discovery orientation and expanded nodes.  Only non-default values are
@@ -5242,6 +5649,193 @@ function buildRelationshipField(row, field) {
   }
   box.appendChild(relationshipVerdictControl(field.fact_id, row.person_a, "marriage"));
   return box;
+}
+
+/* Candidates tab (M055/S05): the review queue for the relationship
+   candidates the non-Bessarabian parsers emit.  The payload is already
+   grouped format-then-kind server-side; each row shows the role, both
+   endpoints (with any stated birth/marriage data), the verbatim evidence
+   snippet, a link to the stored document and the current status, plus
+   accept/reject controls that POST one decision and re-render.  Every
+   value reaches the page through el()/textContent -- the evidence is
+   verbatim site text, never markup. */
+
+/* The last /api/candidates payload; a successful decision updates the
+   matching row in place (status + recorded_at) and re-renders from this
+   cache, so the counts and the row can never disagree. */
+var candidatesPayload = null;
+
+function candidateStatusClass(status) {
+  return "candidate-status candidate-status-" + status;
+}
+
+function candidateEndpointText(row) {
+  var parts = [];
+  if (row.subject_name) { parts.push(row.subject_name); }
+  if (row.subject_birth_year !== null && row.subject_birth_year !== undefined) {
+    parts.push("b. " + row.subject_birth_year);
+  }
+  if (row.subject_birth_place) { parts.push(row.subject_birth_place); }
+  return parts.join(" ");
+}
+
+function candidateRelativeText(row) {
+  var parts = [];
+  if (row.relative_name) { parts.push(row.relative_name); }
+  if (row.relative_birth_year !== null && row.relative_birth_year !== undefined) {
+    parts.push("b. " + row.relative_birth_year);
+  }
+  if (row.relative_birth_place) { parts.push(row.relative_birth_place); }
+  return parts.join(" ");
+}
+
+function candidateDocumentCell(row) {
+  var line = el("div", "candidate-document");
+  var url = row.document_url || "";
+  var name = candidatesPayload && candidatesPayload.documents
+    ? candidatesPayload.documents[url] : null;
+  if (name) {
+    var link = el("a", "doc-link", "open stored document");
+    link.setAttribute("href", "/api/documents/" + encodeURIComponent(name));
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener");
+    line.appendChild(link);
+    line.appendChild(document.createTextNode(" — " + url));
+  } else {
+    line.appendChild(document.createTextNode("document: " + (url || "none")));
+  }
+  return line;
+}
+
+function submitCandidateDecision(row, status, errEl) {
+  errEl.textContent = "";
+  fetch("/api/candidates/" + encodeURIComponent(row.candidate_id), {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({status: status})
+  }).then(function (resp) {
+    return resp.json().then(function (payload) {
+      return {status: resp.status, payload: payload};
+    });
+  }).then(function (result) {
+    if (result.status === 200) {
+      /* Re-fetch rather than patching the cached row: the server derives
+         every count from the store, so one GET is what keeps the queue's
+         counts and its rows from ever disagreeing. */
+      renderCandidates();
+    } else {
+      errEl.textContent = (result.payload && result.payload.error)
+        ? result.payload.error : "decision failed (status " + result.status + ")";
+    }
+  }).catch(function () {
+    errEl.textContent = "decision failed: network error";
+  });
+}
+
+function buildCandidateRow(row) {
+  var box = el("div", "candidate-row");
+  var header = el("div", "candidate-row-header");
+  header.appendChild(el("span", "candidate-role", row.role || "(no role)"));
+  header.appendChild(el(
+    "span", candidateStatusClass(row.status), row.status || "unknown"
+  ));
+  box.appendChild(header);
+
+  var endpoints = el("div", "candidate-endpoints");
+  endpoints.appendChild(el("strong", null, candidateEndpointText(row) || "(no subject)"));
+  var connector = row.kind === "parent-child" ? " parent of " : " with ";
+  endpoints.appendChild(document.createTextNode(connector));
+  endpoints.appendChild(el("strong", null, candidateRelativeText(row) || "(no relative)"));
+  if (row.marriage_year !== null && row.marriage_year !== undefined) {
+    endpoints.appendChild(document.createTextNode(" — married " + row.marriage_year));
+  }
+  if (row.marriage_place) {
+    endpoints.appendChild(document.createTextNode(" at " + row.marriage_place));
+  }
+  box.appendChild(endpoints);
+
+  if (row.evidence_snippet) {
+    box.appendChild(el("div", "candidate-evidence", row.evidence_snippet));
+  } else {
+    box.appendChild(el("div", "candidate-evidence hint", "no evidence text"));
+  }
+  box.appendChild(candidateDocumentCell(row));
+  if (row.row_index !== null && row.row_index !== undefined) {
+    box.appendChild(el("div", "fact-id", "row " + row.row_index));
+  }
+
+  var actions = el("div", "candidate-actions");
+  var errEl = el("span", "candidate-err");
+  ["accepted", "rejected"].forEach(function (status) {
+    var active = row.status === status ? " active" : "";
+    var button = actionButton(status, function () {
+      submitCandidateDecision(row, status, errEl);
+    }, "candidate-decision candidate-decision-" + status + active);
+    button.setAttribute("aria-pressed", row.status === status ? "true" : "false");
+    actions.appendChild(button);
+  });
+  actions.appendChild(errEl);
+  box.appendChild(actions);
+  return box;
+}
+
+function renderCandidatesList() {
+  var listEl = document.getElementById("candidates-list");
+  var countEl = document.getElementById("candidates-count");
+  var emptyEl = document.getElementById("candidates-empty");
+  var shownEl = document.getElementById("candidates-shown");
+  listEl.textContent = "";
+  countEl.textContent = "";
+  shownEl.textContent = "";
+  emptyEl.hidden = true;
+  if (candidatesPayload === null) { return; }
+  var counts = candidatesPayload.counts || {};
+  var total = counts.total || 0;
+  countEl.textContent = total + " candidate" + (total === 1 ? "" : "s")
+    + " — " + (counts.pending || 0) + " pending, "
+    + (counts.accepted || 0) + " accepted, "
+    + (counts.rejected || 0) + " rejected";
+  var groups = candidatesPayload.groups || [];
+  if (!groups.length) {
+    emptyEl.hidden = false;
+    return;
+  }
+  groups.forEach(function (group) {
+    var formatCounts = group.counts || {};
+    listEl.appendChild(el(
+      "div", "candidate-format",
+      (group.format || "(unknown format)") + " (" + (formatCounts.total || 0) + ")"
+    ));
+    (group.kinds || []).forEach(function (kindGroup) {
+      var kindCounts = kindGroup.counts || {};
+      listEl.appendChild(el(
+        "div", "candidate-kind",
+        (kindGroup.kind || "(unknown kind)") + " (" + (kindCounts.total || 0) + ")"
+      ));
+      (kindGroup.candidates || []).forEach(function (row) {
+        listEl.appendChild(buildCandidateRow(row));
+      });
+    });
+  });
+}
+
+function renderCandidates() {
+  var listEl = document.getElementById("candidates-list");
+  var countEl = document.getElementById("candidates-count");
+  var emptyEl = document.getElementById("candidates-empty");
+  listEl.textContent = "";
+  countEl.textContent = "";
+  emptyEl.hidden = true;
+  getJSON("/api/candidates").then(function (result) {
+    if (result.status !== 200) {
+      listEl.appendChild(el("p", "missing", "could not load candidates"));
+      return;
+    }
+    candidatesPayload = result.payload || {counts: {}, groups: [], documents: {}};
+    renderCandidatesList();
+  }).catch(function () {
+    listEl.appendChild(el("p", "missing", "could not load candidates"));
+  });
 }
 
 /* Verdict summary tab (M019 S01 T02): a read-only rollup of review

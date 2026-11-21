@@ -18,9 +18,34 @@ output:
   did not read it", never "the source was blank" -- absence is honest.
 * :func:`parse_document` dispatches through :data:`_PARSERS`.  The EWZ
   resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
-  the families with a registered parser today: their documents yield
-  subject-relative birth/death (and burial) person facts, and every other
-  recognised format refuses with a named code and emits nothing.
+  the families that yield subject-relative birth/death (and burial) person
+  facts; the SPOUSE household index, the Sterbhagen village family list and the
+  glueckbm parent-and-couple index are registered too but are
+  **candidates-only** (see below); every other recognised format refuses with
+  a named code and emits nothing.  The one ``OTHERH`` layout with a grammar
+  is the glueckbm parent-and-couple index
+  (:func:`_parse_glueckbm_records`): its rows state either a child with two
+  parents or a couple flagged by a literal ``--- marriage ---`` sentinel in
+  the child band, so the parser reads two role vocabularies from one header
+  without inferring which row is which.
+* No relationship family ever becomes a graph fact.  Their parsers' records
+  carry a ``spouse`` cell and (glueckbm) father/mother cells, which the
+  generic projection would otherwise turn into ``MarriageFact`` /
+  ``ParentChildFact`` rows -- relationship edges taken before any human
+  reviewed them.  :func:`_project_records` therefore gates on the format and
+  projects :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead:
+  one per SPOUSE row that names the crawl subject (role label, both endpoint
+  names, the stated birth data), one per Sterbhagen couple that names the subject
+  on either side (both names sorted, the stated marriage year/place), and one
+  per stated glueckbm pair -- ``kind="parent-child"`` parent-anchored with
+  the father/mother label and the child's stated birth data
+  (``kind="marriage"`` for a couple row) -- plus the document URL, the row
+  index and the verbatim evidence.  Candidates are persisted only when the
+  caller hands the seam a
+  :class:`~odessa_tool.candidate_facts.CandidateStore`; with no store (the
+  production crawl in this slice) they are computed, counted in the
+  per-document DEBUG line -- total and per kind -- and dropped.  Nothing
+  reaches the graph until the review gate accepts a candidate (M055/S05).
 * :func:`non_bessarabian_candidates` is the one call ``extract_relatives``
   makes.  A format without a registered parser returns an empty
   :class:`NonBessarabianResult`, which is what keeps a default crawl
@@ -46,7 +71,11 @@ specific reason code) rather than guessing when:
 
 A document with text but no recognisable table is ``PROSE``; a table whose
 header matches no known signature is ``OTHERH``.  Neither is a refusal: they
-are the survey's own buckets, and no parser claims them.
+are the survey's own buckets.  The glueckbm header is claimed as ``OTHERH``
+explicitly (its three role labels are the signature), so that one bucket
+layout reaches a parser instead of the ``missing-roles`` refusal it used to
+collect -- and a document carrying a second section's header beside it is
+refused as ``conflicting-headers`` rather than read as one grammar.
 
 The URL is carried through ``ParsedDocument`` for logging and cache identity
 only.  It never selects a format -- the survey measured URL dispatch to be
@@ -68,13 +97,30 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
+# Cycle-free by D200: candidate_facts imports no odessa_tool module, so the
+# parsers can import the candidate model here without a circular import.
+from .candidate_facts import CandidateFact, candidate_stable_id
+
 logger = logging.getLogger("odessa")
 
 #: Parser-version stamp for the records this module produces.  Bump it when a
 #: registered parser changes what a record means (field mapping, row
-#: selection, kind derivation) -- the parsed-document cache keys on it, so a
+#: selection, kind derivation) **or when detection changes which format a
+#: document is classified as** -- the parsed-document cache keys on it, so a
 #: bump invalidates every entry without touching the response cache.
-PARSER_VERSION = "1"
+#:
+#: 2 -- M055/S03 broadened Sterbhagen detection to the real Sterbhagen-compilation shape
+#: (a standalone ``oo`` / ``-1-oo`` couple marker on its own line, as well as
+#: the inline ``A, B oo C, D`` row).  Those documents were cached as ``PROSE``
+#: under version 1, and a cache hit returns the cached classification without
+#: re-sniffing, so the bump is what lets the new detection (and the Sterbhagen
+#: parser behind it) ever see them.
+#: 3 -- M055/S04 recognises the glueckbm index's FATHER / MOTHER / CHILD
+#: header as ``OTHERH`` instead of refusing it as ``missing-roles``.  Those
+#: documents were cached under version 2 with a cacheable ``missing-roles``
+#: refusal, so without the bump a warm cache would keep the classification
+#: (and the parser) from ever seeing them.
+PARSER_VERSION = "3"
 
 #: How far into a document the column header is looked for.
 _HEADER_SCAN_LINES = 60
@@ -95,7 +141,7 @@ _MIN_COLUMN_GAPS = 3
 #: happens to be wide.
 _MIN_TABLE_ROWS = 2
 
-#: How many ``oo`` rows make a document a Sterbhagen village family list.
+#: How many ``oo`` couple rows make a document a Sterbhagen village family list.
 _Sterbhagen_MIN_ROWS = 3
 
 #: Column-label tokens that name the record's person.  A known role family
@@ -110,8 +156,75 @@ _CEM_TOKEN_RE = re.compile(
     r"\b(?:cemetery|burial|grave|interment|lot|section|plot|row)\b",
     re.IGNORECASE,
 )
+#: The inline couple row the survey's sniffing rule names: two
+#: ``Surname, Given`` names around the ``oo`` marriage sigil on one line.
 _Sterbhagen_ROW_RE = re.compile(r"\S,\s.*\boo\b\s.*?,\s")
+
+#: The real Sterbhagen-compilation shape's couple marker: ``oo`` alone on its own
+#: (indented) line, with an optional marriage ordinal for a second or third
+#: marriage (``-1-oo``, ``-2-oo``) and an optional stated marriage date/place
+#: tail.  The two names live on the lines around it, not on it.
+_Sterbhagen_MARKER_RE = re.compile(r"^\s*(?:-\d+-)?oo\b(?P<tail>.*)$")
+
+#: A couple row written inline, names on both sides of the sigil.  Detection
+#: keeps the narrower ``_Sterbhagen_ROW_RE`` (the survey's own rule); the parser
+#: accepts any two name-shaped sides of an inline ``oo`` so a document that
+#: detection already called Sterbhagen is never refused over comma style.
+_Sterbhagen_INLINE_RE = re.compile(r"^(?P<left>\S.*?)\s+\boo\b\s+(?P<right>\S.*?)\s*$")
+
+#: The ascii rule/filler line between family blocks (``. . . . . .``): a run
+#: of dots/dashes/stars only.  Ignored, never parsed; a lone ``.`` is filler
+#: too, so a block is never broken by the drawing's own tail.
+_Sterbhagen_FILLER_RE = re.compile(r"^[\s.\-\u2013\u2014_*]+$")
+
+#: A surname-section marker (``-AHLWoltdamm-``): starts a new section, so the
+#: previous section's last subject is not carried across into it.
+_Sterbhagen_SECTION_RE = re.compile(r"^\s*-\S+-\s*$")
+
+#: Characters that never occur in a person-name line but do occur in a
+#: compilation's prose front matter (dates, publisher notes, addresses).  A
+#: candidate subject/spouse line carrying one is not a name, so the parser
+#: refuses rather than attributing a couple to a sentence.  Name-position
+#: punctuation the real files do carry is deliberately allowed: middle
+#: initials (``Karl J. Dornfeld``), hyphenated surnames, the ``?``
+#: unknown-given marker, parenthesised known-as names and the one bracketed
+#: alternative spelling (``Dina [Contradinka] Karendranko``).
+_Sterbhagen_NAME_REJECT_CHARS = frozenset("0123456789:;,@{}'\"\\|&+=<>!*#$%^~`")
+
 _YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
+
+#: A line that is exactly one year (a compilation's per-person year line).
+_Sterbhagen_YEAR_LINE_RE = re.compile(r"^(?:1[5-9]\d\d|20\d\d)\??$")
+
+#: The glueckbm index's three role bands.  Its header reads
+#: ``FATHER (GROOM)   MOTHER (BRIDE)   CHILD (MARRIAGE)``: the parenthesised
+#: alternates name the same three cells' roles in a marriage row, which is
+#: what lets one column geometry carry two row semantics without guessing.
+_GLUECKBM_ROLE_WORDS = ("father", "mother", "child")
+
+#: Words a column-header line of this family (or a neighbouring table's
+#: header) carries.  A columnar line with at least two of them is another
+#: section's header, not one of the index's wide data rows -- the
+#: detection-side half of the multi-section refusal.
+_GLUECKBM_HEADER_WORDS = _GLUECKBM_ROLE_WORDS + (
+    "date",
+    "place",
+    "source",
+    "groom",
+    "bride",
+)
+
+#: The literal child-cell sentinel a marriage row carries instead of a child's
+#: name (``--- marriage ---``).  Tolerant of the dash count, spacing and case
+#: the corpus's own spelling varies by; a cell that only *looks* like a marker
+#: is refused, never read as a child named "marriage".
+_GLUECKBM_MARRIAGE_SENTINEL_RE = re.compile(
+    r"^-{2,}\s*marriage\s*-{2,}$", re.IGNORECASE
+)
+
+#: A standalone dashed rule: a section boundary when it carries a word, a
+#: plain divider when it is dashes only.
+_GLUECKBM_SECTION_RULE_RE = re.compile(r"^-{2,}\s*\S")
 
 
 class DocumentFormat(str, Enum):
@@ -147,6 +260,31 @@ REFUSAL_GEDLIST_SIGILS = "gedlist-sigils-unreliable"
 #: The CEM cemetery listing's fixed-width columns could not be established
 #: with confidence -- a parser refusal, not a registry state.
 REFUSAL_CEM_COLUMNS = "cem-columns-unreliable"
+#: The SPOUSE household index's fixed-width columns could not be established
+#: with confidence -- a parser refusal, not a registry state.
+REFUSAL_SPOUSE_COLUMNS = "spouse-columns-unreliable"
+#: The Sterbhagen village family list's couple blocks could not be established with
+#: confidence -- a marker with no name line before it, a marker with no spouse
+#: line after it, a line that is not a name -- a parser refusal, not a
+#: registry state.
+REFUSAL_Sterbhagen_LAYOUT = "Sterbhagen-layout-unreliable"
+#: The document states fewer couple rows than ``_Sterbhagen_MIN_ROWS``, so it is not
+#: a village family list this parser may read.
+REFUSAL_Sterbhagen_TOO_FEW_ROWS = "Sterbhagen-too-few-rows"
+#: The OTHERH bucket's document is not the one layout this parser reads: the
+#: bucket is ~25 one-off tables, and only the glueckbm index has a grammar here.
+#: A bucket-level refusal, so an OTHERH document this parser cannot read is
+#: named as such rather than mislabelled with the glueckbm grammar's own codes.
+REFUSAL_OTHERH_LAYOUT = "otherh-layout-unreadable"
+#: The glueckbm index's column bands could not be established (the hybrid
+#: splitter failed, a role band is missing or duplicated, or no row stated a
+#: readable relationship) -- a parser refusal, not a registry state.
+REFUSAL_GLUECKBM_COLUMNS = "glueckbm-columns-unreliable"
+#: The glueckbm index's row/section semantics could not be established: a
+#: standalone section rule, a repeated section header, or a child cell that
+#: looks like the marriage marker but is not one.  Guessing which section a
+#: row belongs to would stamp the wrong event kind onto it.
+REFUSAL_GLUECKBM_SECTIONS = "glueckbm-sections-unreliable"
 
 #: Refusals that describe the *registry's* state rather than the document.
 #: They are never cached: registering a parser later in the same process (or
@@ -179,7 +317,9 @@ class ParsedRecord:
     built from it can cite a verbatim evidence snippet.  ``role`` says what
     the row is about (``"person"`` unless a format needs otherwise), and
     ``kind`` names the record's event class (``"birth"``, ``"death"``,
-    ``"marriage"``, ``"burial"``, ...) when the document states one.
+    ``"marriage"``, ``"burial"``, ``"spouse"``, ...) when the document states
+    one.  ``kind="spouse"`` marks a relationship statement: the SPOUSE seam
+    turns such a record into a review candidate, never a graph edge.
     """
 
     row_index: int
@@ -294,6 +434,27 @@ def _columnar_header_lines(lines: Sequence[str]) -> list[tuple[int, str]]:
     return found
 
 
+def _is_glueckbm_header(low: str) -> bool:
+    """Does this (lower-cased) line state the glueckbm role triple?
+
+    Detection's job here is only to claim the header: the parser re-checks
+    the full six-band shape before reading a row, so a line that merely
+    names the three roles is offered to that grammar rather than guessed at.
+    """
+    return all(word in low for word in _GLUECKBM_ROLE_WORDS)
+
+
+def _looks_like_a_header_line(low: str) -> bool:
+    """Is this columnar line a table header rather than one wide data row?
+
+    The glueckbm index's data rows never carry two of the header's own
+    words, so this is what tells a second section's header (or an appended
+    table) apart from the rows detection must ignore.  Used only to confirm
+    that a document with a glueckbm header has no other section's header.
+    """
+    return sum(1 for word in _GLUECKBM_HEADER_WORDS if word in low) >= 2
+
+
 def _header_signature(
     low: str,
 ) -> tuple[set[DocumentFormat], bool, bool]:
@@ -374,10 +535,17 @@ def detect_document_format_details(text: str | None) -> FormatDetection:
     rens_rows = [
         i
         for i, line in enumerate(lines[:_HEADER_SCAN_LINES])
-        if _Sterbhagen_ROW_RE.search(line)
+        if _Sterbhagen_ROW_RE.search(line) or _Sterbhagen_MARKER_RE.match(line)
     ]
 
     columnar = _columnar_header_lines(lines)
+    # The glueckbm index is the one OTHERH layout with a parser (registered by
+    # the review-gate task).  Its header names FATHER, MOTHER and CHILD but no
+    # generic name label, so the role-pair rule below would otherwise refuse
+    # it as missing-roles -- the reason the survey's own sniffer missed it.
+    glueckbm_headers = [
+        i for i, line in columnar if _is_glueckbm_header(line.lower())
+    ]
 
     matches: dict[DocumentFormat, list[int]] = {}
     ambiguous_index: int | None = None
@@ -401,6 +569,29 @@ def detect_document_format_details(text: str | None) -> FormatDetection:
         return FormatDetection(
             DocumentFormat.UNKNOWN, ambiguous_index, REFUSAL_AMBIGUOUS_HEADER
         )
+
+    if glueckbm_headers:
+        # One header claims one row grammar.  A second glueckbm header, another
+        # table's header or any known family's header in the same document is a
+        # compilation whose section boundaries this parser cannot establish,
+        # so detection refuses rather than reading the second section as the
+        # first (the child-index document's own lesson).
+        competing = [
+            i
+            for i, line in columnar
+            if i not in glueckbm_headers
+            and _looks_like_a_header_line(line.lower())
+        ]
+        if len(glueckbm_headers) > 1 or competing or matches:
+            first = min(
+                glueckbm_headers
+                + competing
+                + [index for indexes in matches.values() for index in indexes]
+            )
+            return FormatDetection(
+                DocumentFormat.UNKNOWN, first, REFUSAL_CONFLICTING_HEADERS
+            )
+        return FormatDetection(DocumentFormat.OTHERH, glueckbm_headers[0])
 
     if len(matches) > 1:
         first = min(index for indexes in matches.values() for index in indexes)
@@ -471,7 +662,10 @@ def parse_document(
       ``no-parser-registered``;
     * a parser that raises :class:`ParsingRefusal` refuses with that named,
       document-deterministic reason (``ewz-columns-unreliable``,
-      ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``) and
+      ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``,
+      ``spouse-columns-unreliable``, ``Sterbhagen-layout-unreliable``,
+      ``Sterbhagen-too-few-rows``, ``otherh-layout-unreadable``,
+      ``glueckbm-columns-unreliable``, ``glueckbm-sections-unreliable``) and
       contributes no records;
     * a parser that raises anything else, or returns something other than
       :class:`ParsedRecord`, is ``parser-error`` and contributes no records.
@@ -950,6 +1144,780 @@ def _parse_cem_records(text: str) -> Iterable[ParsedRecord]:
     return records
 
 
+# --- SPOUSE: the name + spouse household index ----------------------
+#
+# One person per row: a verbatim "Surname, Given" name, the name of that
+# person's spouse, and -- in the families that state them -- the person's own
+# birth date/place.  ``docs/vital_record_formats.md`` section 1 measures the
+# family as "one person + one named spouse" (9 docs, 76,257 rows); it does not
+# record a per-row role column, so the subject's role label is the label the
+# document itself gives the person column ("person" for a plain
+# ``Last, First`` band, ``husband``/``wife``/... when the band says so) and an
+# optional explicit ``Relation``/``Role`` column overrides it per row.
+#
+# The row is a *relationship statement*, not an event: ``kind`` is
+# ``"spouse"`` even when the table also carries a marriage year.  A stated
+# marriage year/place is deliberately left unread (the same choice CEM makes
+# for its plot coordinates); ``raw_line`` preserves the whole source row as
+# evidence, and a marriage event claim is not this format's to make.
+#
+# SPOUSE is a fixed-width table, so the column geometry comes from the same
+# hybrid splitter the survey validated on the EWZ index and the Bessarabian
+# registers (docs/vital_record_formats.md sections 3a and 3).  A spouse cell
+# that is blank states no spouse for that person -- absence is honest and the
+# record keeps the person.  A document whose *whole* spouse band is blank did
+# not establish its columns, so it refuses rather than emitting rows with no
+# relationship in them.
+
+#: The SPOUSE family's spouse-name band.  Matched before the name band so a
+#: ``Spouse`` label can never be read as the row's own person.
+_SPOUSE_SPOUSE_LABEL_RE = re.compile(r"\bspouse\b", re.IGNORECASE)
+#: The SPOUSE family's birth band(s).  "Birth Year" is the date, "Birth
+#: Place" the place, and a combined "Year Birth Place" label is split per
+#: row through ``extraction._split_date_place`` so the reading cannot drift
+#: from the family-sheet parser's own date/place handling.
+_SPOUSE_BIRTH_LABEL_RE = re.compile(r"\b(?:birth|born)\b", re.IGNORECASE)
+_SPOUSE_DATE_LABEL_RE = re.compile(
+    r"\b(?:date|year|day|month)\b", re.IGNORECASE
+)
+_SPOUSE_PLACE_LABEL_RE = re.compile(
+    r"\b(?:place|town|village|parish)\b", re.IGNORECASE
+)
+#: An explicit per-row role column.  Deliberately narrow: "Status" can be a
+#: marital status or a residence status, not the subject's relation.
+_SPOUSE_ROLE_LABEL_RE = re.compile(
+    r"\b(?:relation|relationship|role)\b", re.IGNORECASE
+)
+#: The role words a person-band label can carry ("Husband Last, First").
+_SPOUSE_ROLE_WORD_RE = re.compile(
+    r"\b(?:husband|wife|widow|widower)\b", re.IGNORECASE
+)
+#: The role label a document that names no role states.  The generic
+#: ``ParsedRecord`` vocabulary's own default -- never a guessed husband/wife.
+_SPOUSE_DEFAULT_ROLE = "person"
+
+
+def _normalize_spouse_role_label(text: str | None) -> str | None:
+    """One role label as a stable lower-case token (whitespace collapsed)."""
+    if not text:
+        return None
+    normalized = " ".join(text.split()).casefold()
+    return normalized or None
+
+
+def _spouse_band_roles(labels: Sequence[str]) -> dict[str, int] | None:
+    """Map the SPOUSE header's bands onto the cells a row needs.
+
+    Labels are matched rather than positions, for the same reason EWZ and CEM
+    do: the hybrid splitter snaps header offsets onto data gutters, so a label
+    that straddles two real columns is split in two and the band list can be
+    longer than the header's own tokens.
+
+    Exactly one person-name band and exactly one spouse-name band are
+    required -- two of either makes which endpoint is which ambiguous, so the
+    document refuses instead of picking one.  A label naming *spouse birth*
+    data (``Spouse Birth Year``) is not the spouse-name band and is left
+    unread: the row model has one birth data set, and this format only states
+    the subject's own.  Every other optional band (birth date/place, role)
+    is at most one; a duplicate is the same ambiguity and refuses.
+    """
+    roles: dict[str, int] = {}
+    name_bands: list[int] = []
+
+    def claim(role: str, index: int) -> bool:
+        if role in roles:
+            return False
+        roles[role] = index
+        return True
+
+    for index, label in enumerate(labels):
+        low = label.lower()
+        if _SPOUSE_SPOUSE_LABEL_RE.search(low):
+            if _SPOUSE_BIRTH_LABEL_RE.search(low):
+                # "Spouse Birth Year" / "Spouse Birth Place": this format
+                # does not carry the relative's birth data, and the band must
+                # not be mistaken for the spouse's name.
+                continue
+            if not claim("spouse", index):
+                return None
+            continue
+        if _SPOUSE_ROLE_LABEL_RE.search(low):
+            if not claim("role", index):
+                return None
+            continue
+        if _SPOUSE_BIRTH_LABEL_RE.search(low):
+            has_place = bool(_SPOUSE_PLACE_LABEL_RE.search(low))
+            has_date = bool(_SPOUSE_DATE_LABEL_RE.search(low))
+            if has_place and has_date:
+                role = "birth_combined"
+            elif has_place:
+                role = "birth_place"
+            elif has_date:
+                role = "birth_date"
+            else:
+                # A bare "Birth" column may hold either half.
+                role = "birth_combined"
+            if not claim(role, index):
+                return None
+            continue
+        if any(token in low for token in _NAME_LABEL_TOKENS):
+            name_bands.append(index)
+            continue
+        # Anything else (marriage date/place, film/frame, notes) is not read
+        # by this parser; ``raw_line`` still preserves it as evidence.
+
+    if len(name_bands) != 1 or "spouse" not in roles:
+        return None
+    name_index = name_bands[0]
+    if roles["spouse"] == name_index:
+        return None
+    roles["name"] = name_index
+    return roles
+
+
+def _spouse_band(fields: Sequence[str], roles: dict[str, int], role: str) -> str:
+    """One row's cell for ``role``, or "" when the band is absent."""
+    index = roles.get(role)
+    if index is None or index >= len(fields):
+        return ""
+    return fields[index].strip()
+
+
+def _spouse_default_role(labels: Sequence[str], roles: dict[str, int]) -> str | None:
+    """The subject's role label for rows whose role column states none.
+
+    Derived from the person-band label itself ("Husband Last, First" ->
+    ``husband``); a plain name band yields ``person`` rather than guessing a
+    sex from the name.  ``None`` means the header could not supply a label,
+    which only happens when the band list drifted -- the caller refuses.
+    """
+    index = roles.get("name")
+    if index is None or index >= len(labels):
+        return None
+    match = _SPOUSE_ROLE_WORD_RE.search(labels[index])
+    return match.group(0).lower() if match else _SPOUSE_DEFAULT_ROLE
+
+
+def _spouse_birth(
+    fields: Sequence[str], roles: dict[str, int]
+) -> tuple[str | None, str | None]:
+    """The subject's stated (birth date, birth place), either or both None.
+
+    A separate date and place band is read verbatim.  A combined band is
+    split through ``extraction._split_date_place`` -- the family-sheet
+    parser's own helper -- so a date is never passed off as a place.
+    """
+    date = _spouse_band(fields, roles, "birth_date") or None
+    place = _spouse_band(fields, roles, "birth_place") or None
+    combined = _spouse_band(fields, roles, "birth_combined")
+    if combined:
+        from .extraction import _split_date_place
+
+        combined_date, combined_place = _split_date_place(combined)
+        date = date or combined_date
+        place = place or combined_place
+    return date, place
+
+
+def _parse_spouse_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one SPOUSE household index into per-person spouse records.
+
+    Each record carries both endpoint names (``name`` and ``spouse``), the
+    subject's role label, the row's zero-based index and its verbatim line.
+    A blank spouse cell states no spouse for that person and is emitted as
+    ``spouse=None`` -- never borrowed from a neighbour and never guessed.
+
+    Fail closed.  A document whose columns cannot be established, whose
+    person or spouse band cannot be identified unambiguously, whose name cell
+    comes back empty, or whose spouse band is empty in every row refuses with
+    ``spouse-columns-unreliable`` and contributes no records: a half-read row
+    is never trusted, and the same all-or-nothing contract EWZ, GEDLIST and
+    CEM use applies here.
+
+    A truncated name is emitted verbatim: INV-02 makes it a distinct person
+    for a human to merge, never a fuzzy match.
+    """
+    from .registers import _column_cuts, _cut, _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.SPOUSE
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+
+    lines = text.splitlines()
+    header = lines[detection.header_line_index]
+    # Only the rows below the header: a title line can itself look like a
+    # ``Surname, Given`` row ("Testdorf Household Index, 1900-1910") and would
+    # otherwise corrupt the data-derived gutter map.
+    body = lines[detection.header_line_index + 1:]
+
+    established = _column_cuts(header, body)
+    if established is None:
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+    cuts, labels = established
+    roles = _spouse_band_roles(labels)
+    if roles is None:
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+    default_role = _spouse_default_role(labels, roles)
+    if default_role is None:
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+
+    records: list[ParsedRecord] = []
+    rows_with_a_spouse = 0
+    for row_index, raw in enumerate(_data_rows(body)):
+        fields = _cut(raw, cuts)
+        name = _spouse_band(fields, roles, "name")
+        if not name:
+            # The row has a name shape but the name band is empty: the cuts
+            # do not line up with the data, so no cell of this row is trusted.
+            raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+
+        spouse = _spouse_band(fields, roles, "spouse") or None
+        if spouse:
+            rows_with_a_spouse += 1
+
+        role = _normalize_spouse_role_label(_spouse_band(fields, roles, "role"))
+        birth_date, birth_place = _spouse_birth(fields, roles)
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=raw.rstrip(),
+                role=role or default_role,
+                kind="spouse",
+                name=name,
+                spouse=spouse,
+                birth_date=birth_date,
+                birth_place=birth_place,
+            )
+        )
+
+    if not rows_with_a_spouse:
+        # Every spouse cell was blank: the spouse band was not established,
+        # so this is the geometry refusal, not a document of unmarried people.
+        raise ParsingRefusal(REFUSAL_SPOUSE_COLUMNS)
+    return records
+
+
+# --- Sterbhagen: the village family list ----------------------------------
+#
+# The Sterbhagen Compilations (the ``Village Compilations`` category) are a
+# block-structured list, not a table: one family block per couple, separated
+# by an ascii rule, grouped into surname sections.  The shape, measured on
+# the public ``villages/link/danz-*.txt`` / ``gueld-*.txt`` / ``hoff-*.txt``
+# files (docs/vital_record_formats.md section 1), is::
+#
+#     -AHLWoltdamm-                     <- surname section marker
+#
+#     Anna Ahlberg                  <- subject, at column 0, "Given Surname"
+#     1880                          <- the subject's own stated year (optional)
+#             oo                    <- the couple sigil, indented; ``-1-oo`` /
+#                                     ``-2-oo`` when a person married twice
+#                     Johann Brenner   <- spouse, indented further
+#                     1878             <- the spouse's own stated year (optional)
+#     . . . . . . . . . . . . . . . . . . . . . . . . .   <- block rule
+#
+# A document whose rows are written inline (``Mustermann, Anna oo Mueller,
+# Johann``) is the same statement on one line and is read as the same record.
+#
+# **The year beside each person is deliberately not read as birth, marriage or
+# death data.**  The compilation states a year but never says which event it
+# belongs to, and the rows disprove the obvious guess: one couple's stated
+# years 1922 and 1879 cannot both be marriage years.  Reading it as a birth
+# year would be a guess, so it stays where the reviewer can see it -- in
+# ``raw_line``, verbatim.  What the parser *does* read as marriage data is a
+# year/place stated *after the couple sigil* (``oo 1873 Testdorf``), which is
+# the one position the document puts it in.
+#
+# The format states no parents and no children, so no parent-child edge can be
+# inferred from a Sterbhagen record.  Two names and a couple sigil are a
+# *relationship statement*: the seam turns Sterbhagen records into review-gate
+# candidates only (M055/S03/T02), never a ``MarriageFact``.
+
+
+def _Sterbhagen_is_filler(raw: str) -> bool:
+    """An ascii rule/filler line (``. . . .``, ``----``): never parsed."""
+    return bool(_Sterbhagen_FILLER_RE.match(raw))
+
+
+def _Sterbhagen_is_year_line(stripped: str) -> bool:
+    """A line that is exactly one year -- a per-person stated year."""
+    return bool(_Sterbhagen_YEAR_LINE_RE.match(stripped))
+
+
+def _Sterbhagen_is_name_line(stripped: str, *, allow_comma: bool = False) -> bool:
+    """Does this (stripped) line have the shape of a person-name line?
+
+    A person line carries at least one letter and none of
+    :data:`_Sterbhagen_NAME_REJECT_CHARS` -- the digits and sentence punctuation the
+    compilation's copyright/publisher front matter carries -- while the name
+    punctuation the real files do use (hyphen, middle initial, ``?`` unknown
+    given name, parentheses, brackets) stays allowed.  A line that fails this
+    is never used as a subject or a spouse: the parser refuses rather than
+    attributing a couple to a sentence (fail closed).
+
+    ``allow_comma`` is set for an inline couple row, where the ``Surname,
+    Given`` spelling puts the name's own comma inside the field.
+    """
+    if not stripped:
+        return False
+    reject = _Sterbhagen_NAME_REJECT_CHARS - {","} if allow_comma else _Sterbhagen_NAME_REJECT_CHARS
+    if any(ch in reject for ch in stripped):
+        return False
+    # A name line carries at least one letter.  A single token is accepted
+    # verbatim -- the real files state given-name-only entries (``Christina``)
+    # and ``?`` for an unknown given name, and dropping the row or inventing a
+    # surname split would be worse than passing the text to the reviewer.
+    return any(ch.isalpha() for ch in stripped)
+
+
+def _Sterbhagen_marriage_data(tail: str) -> tuple[str | None, str | None]:
+    """The (year, place) a statement after the couple sigil carries.
+
+    ``oo 1873 Testdorf`` -> ``("1873", "Testdorf")``; ``oo Testdorf`` -> the
+    place alone.  The values are kept verbatim -- the projection extracts the
+    year with ``_year_of`` -- and a tail that states neither is ``(None,
+    None)`` rather than an invented value.
+    """
+    tail = tail.strip()
+    if not tail:
+        return None, None
+    match = _YEAR_RE.search(tail)
+    if match:
+        place = " ".join(
+            (tail[: match.start()] + " " + tail[match.end():]).split()
+        ).strip(" ,;")
+        return match.group(1), (place or None)
+    return None, tail
+
+
+def _Sterbhagen_block_spouse(
+    lines: Sequence[str], marker_index: int
+) -> tuple[str, int] | None:
+    """The spouse line a couple marker introduces, and the block's end index.
+
+    The spouse is the next non-blank line and must be indented: an unindented
+    line belongs to the next family block, not to this couple.  An optional
+    indented year line directly after it is consumed as part of the block but
+    deliberately not read (see the section comment).  ``None`` means the
+    marker states no spouse -- the block cannot be established.
+    """
+    j = marker_index + 1
+    while j < len(lines) and not lines[j].strip():
+        j += 1
+    if j >= len(lines):
+        return None
+    raw = lines[j]
+    if raw == raw.lstrip():
+        return None
+    if _Sterbhagen_MARKER_RE.match(raw) or _Sterbhagen_is_filler(raw):
+        return None
+    if not _Sterbhagen_is_name_line(raw.strip()):
+        return None
+    end = j + 1
+    k = end
+    while k < len(lines) and not lines[k].strip():
+        k += 1
+    if (
+        k < len(lines)
+        and lines[k] != lines[k].lstrip()
+        and _Sterbhagen_is_year_line(lines[k].strip())
+    ):
+        end = k + 1
+    return raw, end
+
+
+def _Sterbhagen_evidence(lines: Sequence[str], start: int, end: int) -> str:
+    """The block's source lines, verbatim, blank edges trimmed.
+
+    A couple is stated across several physical lines, so the reviewer's
+    evidence is the contiguous block rather than one line -- the names, the
+    stated years and the sigil exactly as the compilation printed them.
+    """
+    block = list(lines[start:end])
+    while block and not block[0].strip():
+        block.pop(0)
+    while block and not block[-1].strip():
+        block.pop()
+    return "\n".join(block).rstrip()
+
+
+def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one Sterbhagen village family list into per-couple records.
+
+    Each record carries the two names verbatim (``name`` is the person the
+    block is filed under, ``spouse`` the partner), ``kind="marriage"`` and a
+    direction-free ``role="spouse"`` (a couple has no groom/bride side in
+    this format), any marriage date/place stated after the couple sigil, the
+    zero-based couple index and the verbatim block as evidence.
+
+    Fail closed, all-or-nothing, like EWZ/GEDLIST/CEM/SPOUSE: a marker with no
+    name line before it, a marker with no spouse line after it, or a couple row
+    whose names cannot be read refuses by a named, document-deterministic
+    reason and contributes no records.  A document that yields fewer than
+    ``_Sterbhagen_MIN_ROWS`` couples refuses as well.  A truncated or variant
+    spelling is emitted verbatim -- INV-02 makes it a distinct person for a
+    human to merge, never a fuzzy match.
+    """
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.Sterbhagen
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+
+    lines = text.splitlines()
+    records: list[ParsedRecord] = []
+    # The person a following couple marker is filed under, and where that
+    # person's own statement starts (a first marriage's evidence starts at the
+    # name line; a later marriage's starts at its own marker).
+    subject: str | None = None
+    subject_start: int | None = None
+
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+
+        if not stripped or _Sterbhagen_is_filler(raw):
+            i += 1
+            continue
+
+        if _Sterbhagen_SECTION_RE.match(raw):
+            # A new surname section: the previous section's subject must not
+            # be carried into it.
+            subject = None
+            subject_start = None
+            i += 1
+            continue
+
+        marker = _Sterbhagen_MARKER_RE.match(raw)
+        if marker:
+            if subject is None:
+                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+            spouse_block = _Sterbhagen_block_spouse(lines, i)
+            if spouse_block is None:
+                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+            spouse_raw, end = spouse_block
+            event_date, event_place = _Sterbhagen_marriage_data(marker.group("tail"))
+            records.append(
+                ParsedRecord(
+                    row_index=len(records),
+                    raw_line=_Sterbhagen_evidence(
+                        lines,
+                        subject_start if subject_start is not None else i,
+                        end,
+                    ),
+                    role="spouse",
+                    kind="marriage",
+                    name=subject,
+                    spouse=spouse_raw.strip(),
+                    event_date=event_date,
+                    event_place=event_place,
+                )
+            )
+            # A later ``-2-oo`` belongs to the same person; its evidence
+            # starts at its own marker rather than replaying the first block.
+            subject_start = None
+            i = end
+            continue
+
+        inline = _Sterbhagen_INLINE_RE.match(raw)
+        if inline:
+            left = inline.group("left").strip()
+            right = inline.group("right").strip()
+            if not _Sterbhagen_is_name_line(left, allow_comma=True) or not _Sterbhagen_is_name_line(
+                right, allow_comma=True
+            ):
+                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+            records.append(
+                ParsedRecord(
+                    row_index=len(records),
+                    raw_line=raw.rstrip(),
+                    role="spouse",
+                    kind="marriage",
+                    name=left,
+                    spouse=right,
+                )
+            )
+            i += 1
+            continue
+
+        if _Sterbhagen_is_year_line(stripped):
+            # A per-person year line: deliberately unread (see section note).
+            i += 1
+            continue
+
+        if raw == raw.lstrip() and _Sterbhagen_is_name_line(stripped):
+            subject = stripped
+            subject_start = i
+            i += 1
+            continue
+
+        # Any other line (the compilation's front matter, a stray note) is
+        # not part of a couple block; the next name line replaces the subject.
+        i += 1
+
+    if len(records) < _Sterbhagen_MIN_ROWS:
+        # Detection agreed this is a village family list, yet the blocks do not
+        # yield the minimum number of couples: the layout was not established.
+        raise ParsingRefusal(REFUSAL_Sterbhagen_TOO_FEW_ROWS)
+    return records
+
+
+# --- OTHERH / glueckbm: the dual-role parent-and-couple index ----------
+#
+# ``stpete/gluc/link/glueckbm.txt`` is the single richest unparsed document
+# in the cache (docs/vital_record_formats.md section 1: 21,062 rows, 18,025
+# naming a father, a mother and their child).  Its header states six
+# fixed-width columns and, unusually, two role vocabularies per cell::
+#
+#     FATHER (GROOM)   MOTHER (BRIDE)   CHILD (MARRIAGE)   DATE   PLACE   SOURCE
+#
+# A **birth row** uses the first vocabulary: FATHER and MOTHER name the
+# child's parents, CHILD names the child, and DATE/PLACE are the birth's.
+# A **marriage row** uses the second: the first two cells name the GROOM and
+# BRIDE (the header's own alternates), and the CHILD cell holds a literal
+# ``--- marriage ---`` sentinel instead of a name, with DATE/PLACE the
+# marriage's.  The row itself states which it is -- the sentinel is the
+# document's own marker, not an inference from position or date -- so the
+# parser reads both vocabularies without guessing.
+#
+# The format states no source outside the SOURCE cell (the film/item/page
+# string), which stays in the verbatim row.  It is a *relationship* layout:
+# birth rows state two parent-child relationships, marriage rows a couple.
+# A record is therefore projected into review-gate candidates only (M055/S04
+# T02), never into a fact or an edge from the parser path.
+#
+# Geometry comes from the same hybrid splitter EWZ/CEM/SPOUSE use, because
+# this is a fixed-width table whose rows fill their columns (the survey's
+# section 3a finding).  A row that states no readable child, or a parent cell
+# that is not a ``surname, given`` name, is counted and skipped rather than
+# refusing the whole document: the real file carries a handful of such rows
+# out of 21,062, and discarding every other row over one defect is the Sterbhagen
+# over-strictness lesson.  The document-level failures -- no column bands, no
+# usable rows, a section rule or a repeated header -- are the named refusals.
+
+
+def _glueckbm_band_roles(labels: Sequence[str]) -> dict[str, int] | None:
+    """Map the glueckbm header's bands onto the cells a row needs.
+
+    Labels are matched rather than positions, for the same reason EWZ, CEM
+    and SPOUSE do: the hybrid splitter snaps header offsets onto data
+    gutters, so a label that straddles two real columns can arrive split in
+    two.  Exactly one father/groom band, one mother/bride band, one
+    child/marriage band and one date band are required; a duplicate band of
+    any of them makes which cell is which ambiguous, so the document refuses
+    rather than picking one.  Place and source are optional (a row may state
+    neither); any other band is not read and stays in the verbatim row.
+    """
+    roles: dict[str, int] = {}
+
+    def claim(role: str, index: int) -> bool:
+        if role in roles:
+            return False
+        roles[role] = index
+        return True
+
+    for index, label in enumerate(labels):
+        low = label.lower()
+        if "father" in low or "groom" in low:
+            if not claim("father", index):
+                return None
+        elif "mother" in low or "bride" in low:
+            if not claim("mother", index):
+                return None
+        elif "child" in low or "marriage" in low:
+            if not claim("child", index):
+                return None
+        elif "date" in low or "year" in low:
+            if not claim("date", index):
+                return None
+        elif "place" in low:
+            if not claim("place", index):
+                return None
+        elif "source" in low or "film" in low or "page" in low:
+            if not claim("source", index):
+                return None
+    if not {"father", "mother", "child", "date"} <= roles.keys():
+        return None
+    return roles
+
+
+def _glueckbm_band(
+    fields: Sequence[str], roles: dict[str, int], role: str
+) -> str:
+    """One row's cell for ``role``, or "" when the band is absent."""
+    index = roles.get(role)
+    if index is None or index >= len(fields):
+        return ""
+    return fields[index].strip()
+
+
+def _glueckbm_is_marker_like(cell: str) -> bool:
+    """Does the child cell look like a marriage marker rather than a name?
+
+    Only a cell that opens with a dash run or names ``marriage`` is
+    marker-like; the sentinel itself is :func:`_glueckbm_is_marker`.
+    """
+    folded = cell.casefold()
+    return folded.startswith("--") or "marriage" in folded
+
+
+def _glueckbm_is_marker(cell: str) -> bool:
+    """Is the child cell exactly the document's marriage sentinel?"""
+    return bool(_GLUECKBM_MARRIAGE_SENTINEL_RE.match(cell.strip()))
+
+
+def _glueckbm_is_section_rule(stripped: str) -> bool:
+    """A standalone dashed line that names a section (``--- marriage ---``).
+
+    A rule of dashes only is the table's drawing and is ignored; one carrying
+    a word opens or ends a section, which switches the row semantics this
+    format states per row.  That boundary is not established by this parser.
+    """
+    return bool(_GLUECKBM_SECTION_RULE_RE.match(stripped))
+
+
+def _parse_glueckbm_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one glueckbm parent-and-couple index into records.
+
+    A **birth row** yields ``role="child"``, ``kind="birth"``, ``name`` =
+    the child, ``father``/``mother`` as stated, and ``birth_date``/
+    ``birth_place`` from the date/place cells.  A **marriage row** yields
+    ``role="spouse"`` (a couple has no privileged side, exactly as in Sterbhagen),
+    ``kind="marriage"``, ``name`` = the groom cell, ``spouse`` = the bride
+    cell, and ``event_date``/``event_place``.  Every record keeps the row's
+    zero-based data-row index and its verbatim line, so a reviewer sees the
+    claim where the document printed it.
+
+    Fail closed on the document, skip only the row.  A parser handed a
+    document that is not OTHERH, or an OTHERH table of another layout,
+    refuses as ``otherh-layout-unreadable``.  A glueckbm-shaped header whose
+    six bands cannot be established (or which yields no readable row)
+    refuses as ``glueckbm-columns-unreliable``.  A standalone section rule, a
+    repeated section header, or a child cell that looks like the marriage
+    marker but is not one refuses as ``glueckbm-sections-unreliable`` -- the
+    row's event kind would otherwise be a guess.  A row the row grammar reads
+    but whose cells are incomplete (no child, or a parent cell that is not a
+    name) is skipped and counted, never repaired; a line the row grammar does
+    not read at all is left in the source, uncounted.
+    """
+    from .registers import _column_cuts, _cut, _data_rows
+
+    detection = detect_document_format_details(text)
+    if (
+        detection.format is not DocumentFormat.OTHERH
+        or detection.header_line_index is None
+    ):
+        raise ParsingRefusal(REFUSAL_OTHERH_LAYOUT)
+
+    lines = text.splitlines()
+    header = lines[detection.header_line_index]
+    if not _is_glueckbm_header(header.lower()):
+        # An OTHERH table of one of the bucket's other ~25 layouts.
+        raise ParsingRefusal(REFUSAL_OTHERH_LAYOUT)
+
+    body = lines[detection.header_line_index + 1:]
+    normalised_header = " ".join(header.split())
+    for raw in body:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if (
+            _glueckbm_is_section_rule(stripped)
+            or " ".join(stripped.split()) == normalised_header
+        ):
+            # A second section's header or a section rule: the document states
+            # more than one row grammar under this geometry, and the boundary
+            # between them is not something this parser can establish.
+            raise ParsingRefusal(REFUSAL_GLUECKBM_SECTIONS)
+
+    established = _column_cuts(header, body)
+    if established is None:
+        raise ParsingRefusal(REFUSAL_GLUECKBM_COLUMNS)
+    cuts, labels = established
+    roles = _glueckbm_band_roles(labels)
+    if roles is None:
+        raise ParsingRefusal(REFUSAL_GLUECKBM_COLUMNS)
+
+    records: list[ParsedRecord] = []
+    skipped = 0
+    for row_index, raw in enumerate(_data_rows(body)):
+        fields = _cut(raw, cuts)
+        father = _glueckbm_band(fields, roles, "father")
+        mother = _glueckbm_band(fields, roles, "mother")
+        child = _glueckbm_band(fields, roles, "child")
+        date = _glueckbm_band(fields, roles, "date") or None
+        place = _glueckbm_band(fields, roles, "place") or None
+
+        # This index states both parent cells in the same ``surname, given``
+        # form every row of the real file uses.  A row that states no child,
+        # or a parent cell that is not a name, states no relationship this
+        # parser can read: count it and move on, never repair it.
+        if (
+            not father
+            or "," not in father
+            or not mother
+            or "," not in mother
+            or not child
+        ):
+            skipped += 1
+            continue
+
+        if _glueckbm_is_marker_like(child):
+            if not _glueckbm_is_marker(child):
+                # A mangled marker must never become a child named "marriage".
+                raise ParsingRefusal(REFUSAL_GLUECKBM_SECTIONS)
+            records.append(
+                ParsedRecord(
+                    row_index=row_index,
+                    raw_line=raw.rstrip(),
+                    role="spouse",
+                    kind="marriage",
+                    name=father,
+                    spouse=mother,
+                    event_date=date,
+                    event_place=place,
+                )
+            )
+            continue
+
+        records.append(
+            ParsedRecord(
+                row_index=row_index,
+                raw_line=raw.rstrip(),
+                role="child",
+                kind="birth",
+                name=child,
+                father=father,
+                mother=mother,
+                birth_date=date,
+                birth_place=place,
+            )
+        )
+
+    if not records:
+        # Detection claimed the layout, yet no row states a readable
+        # relationship: the columns were not established in practice (the same
+        # all-or-nothing floor SPOUSE sets when every spouse cell is blank).
+        raise ParsingRefusal(REFUSAL_GLUECKBM_COLUMNS)
+
+    if skipped:
+        # Row-level skips are observability, never a name: the count says how
+        # much of the document was not readable, the verbatim rows stay in the
+        # source for a human.
+        logger.debug(
+            "glueckbm: %d of %d data row(s) stated no readable child or "
+            "parent cell and were skipped",
+            skipped,
+            skipped + len(records),
+        )
+    return records
+
+
 # ---------------------------------------------------------------------------
 # Parsed-document cache
 # ---------------------------------------------------------------------------
@@ -1300,16 +2268,23 @@ def parsed_cache_stats() -> dict[str, int]:
 class NonBessarabianResult:
     """Facts for the crawl subject from a non-Bessarabian document.
 
-    The three lists hold the same fact types ``extraction.FamilySheetResult``
-    carries, in the same order the register path produces them, so the caller
-    folds them with no type-specific handling.  ``format``/``refusal_reason``
-    are the per-document observability record; ``cache_hit`` is set by the
-    parsed-document cache when one is enabled.
+    The three fact lists hold the same fact types
+    ``extraction.FamilySheetResult`` carries, in the same order the register
+    path produces them, so the caller folds them with no type-specific
+    handling.  ``candidates`` holds review-gate candidates instead: a
+    relationship-bearing row the source states but no human has accepted yet
+    (SPOUSE and Sterbhagen today).  Candidates are never facts -- the caller that
+    folds the three lists ignores them, which is what keeps a registered
+    candidates-only parser from adding a graph edge.
+
+    ``format``/``refusal_reason`` are the per-document observability record;
+    ``cache_hit`` is set by the parsed-document cache when one is enabled.
     """
 
     person_facts: list = field(default_factory=list)
     parent_child_facts: list = field(default_factory=list)
     marriages: list = field(default_factory=list)
+    candidates: list[CandidateFact] = field(default_factory=list)
     format: DocumentFormat = DocumentFormat.UNKNOWN
     refusal_reason: str | None = None
     cache_hit: bool = False
@@ -1356,6 +2331,343 @@ def _split_full_name(raw: str | None) -> tuple[str, str]:
     return split_full_name(raw)
 
 
+def _candidate_year(date: str | None) -> int | None:
+    """The four-digit year of a stated date as a candidate's ``int``.
+
+    ``CandidateFact`` types its event years as ``int | None`` while the
+    record model keeps the document's date verbatim; this is the one place
+    the two vocabularies meet, and a date that states no year stays ``None``
+    (absence is honest, never ``0``).
+    """
+    year = _year_of(date)
+    return int(year) if year else None
+
+
+def _project_spouse_candidates(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project SPOUSE records into review-gate spouse candidates.
+
+    INV-01 applies exactly as it does to person facts: only a row that names
+    the crawl subject emits anything.  A row naming somebody else is that
+    person's statement about the subject, and its role label is the *other*
+    person's role -- replaying it as the subject's would attribute a role the
+    document never gave them.  A row whose subject cell names the subject but
+    whose spouse cell is blank states no relationship and emits no candidate.
+
+    One candidate per row (never one per couple): the row index and the
+    verbatim line are the reviewer's provenance, and the stable id is
+    content-derived, so a re-crawl that renumbers rows lands on the same id
+    (D201).  Two rows with identical content collapse to one candidate --
+    the store keys them on the same id, and a reviewer should not decide the
+    same claim twice.
+
+    Deliberately unread: the marriage year/place columns.  The row states a
+    spouse relationship, so ``kind`` is ``"spouse"`` and the candidate's
+    ``marriage_*`` fields stay ``None`` -- no marriage event claim is
+    manufactured from a spouse index (the same choice the parser makes).
+    """
+    want = _identity(subject_given, subject_surname)
+    seen: set[str] = set()
+
+    for record in parsed.records:
+        if not record.name or not record.spouse:
+            continue
+        given, surname = _split_full_name(record.name)
+        if _identity(given, surname) != want:
+            continue
+
+        candidate = CandidateFact(
+            format=DocumentFormat.SPOUSE.value,
+            kind="spouse",
+            role=record.role or _SPOUSE_DEFAULT_ROLE,
+            subject_name=record.name,
+            relative_name=record.spouse,
+            document_url=parsed.document_url,
+            row_index=record.row_index,
+            evidence_snippet=record.raw_line,
+            subject_birth_year=_candidate_year(record.birth_date),
+            subject_birth_place=record.birth_place,
+        )
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen:
+            continue
+        seen.add(candidate_id)
+        result.candidates.append(candidate)
+
+
+def _project_Sterbhagen_candidates(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project Sterbhagen couple rows into review-gate marriage candidates.
+
+    A Sterbhagen record states a couple, not a subject-relative person claim, so
+    either endpoint may be the crawl subject -- a graph person who appears
+    only as the block's spouse still has a couple stated about them.  That is
+    the one place this projection differs from the SPOUSE one (which can only
+    anchor on the row's subject cell): a village family list is symmetric.
+
+    The two names are stored sorted (case-insensitive, verbatim spellings) so
+    the stored record is identical whichever endpoint the parser filed first,
+    and ``role`` is the direction-free ``"spouse"`` the parser sets -- both
+    are what make one couple yield one stable id regardless of row order
+    (D201); :func:`candidate_stable_id` canonicalizes the two endpoints for
+    ``kind == "marriage"``.
+
+    A marriage year/place stated after the couple sigil is the one piece of
+    event data the compilation carries, so it is read into ``marriage_*``.
+    The per-person year lines stay unread (the document never says which
+    event they belong to) and remain in the verbatim evidence.
+    """
+    want = _identity(subject_given, subject_surname)
+    seen: set[str] = set()
+
+    for record in parsed.records:
+        if not record.name or not record.spouse:
+            continue
+        given, surname = _split_full_name(record.name)
+        spouse_given, spouse_surname = _split_full_name(record.spouse)
+        if want not in (
+            _identity(given, surname),
+            _identity(spouse_given, spouse_surname),
+        ):
+            continue
+
+        subject_name, relative_name = sorted(
+            (record.name, record.spouse),
+            key=lambda name: (name.casefold(), name),
+        )
+        candidate = CandidateFact(
+            format=DocumentFormat.Sterbhagen.value,
+            kind="marriage",
+            role=record.role or "spouse",
+            subject_name=subject_name,
+            relative_name=relative_name,
+            document_url=parsed.document_url,
+            row_index=record.row_index,
+            evidence_snippet=record.raw_line,
+            marriage_year=_candidate_year(record.event_date),
+            marriage_place=record.event_place,
+        )
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen:
+            continue
+        seen.add(candidate_id)
+        result.candidates.append(candidate)
+
+
+def _glueckbm_child_name(child: str, father: str) -> str | None:
+    """The child cell as an identity-usable name, or ``None`` if it names
+    nobody.
+
+    The index prints the child's **given name(s) only** -- measured on the
+    published document: 17,945 of 17,947 birth rows state no surname in the
+    child band (15,584 one token, 2,301 two, 60 three, 2 four), while both
+    parent cells always state ``surname, given``.  The surname is therefore
+    implied by the row, exactly as a Bessarabian register's father cell
+    implies it (``registers.py``), and it is the father's stated surname: a
+    child of the couple takes the father's name.  This is a *document-stated*
+    row convention read from the same line, not a similarity/matching guess --
+    INV-02's ban is on fuzzy identity, and no name is compared or repaired
+    here.
+
+    A child cell that carries a comma states its own surname (the published
+    document has two such cells) and is used verbatim.  A cell whose first
+    token is not capitalised names nobody -- measured on the published file,
+    550 cells are descriptors (``stillborn son``, ``not given``, ``(infant
+    death, daughter``), a crossed-out ``+ <name>`` or a digit-leading date
+    (one further lower-case cell carries a comma and is read verbatim) -- so
+    it yields ``None`` and the row emits no parent-child candidate: an
+    endpoint that cannot become a node is not a reviewable claim.
+    """
+    tokens = child.split()
+    if not tokens:
+        return None
+    if "," in child:
+        return child
+    if not tokens[0][:1].isupper():
+        return None
+    _father_given, father_surname = _split_full_name(father)
+    if not father_surname:
+        return None
+    return f"{father_surname}, {child}"
+
+
+def record_name_cells(record: ParsedRecord) -> tuple[str, ...]:
+    """Every name cell of *record* that can identify a person.
+
+    The one home for "which names does this row state", used by the yield
+    census's linearity filter (it groups a document's records under each
+    person they name); the candidate projection applies the same resolution
+    through :func:`_glueckbm_child_name`.  Cells are returned verbatim, with
+    one resolution applied:
+
+    a glueckbm birth row prints the child's given name only, with the surname
+    implied by the row's father cell, so the *resolved* name replaces the raw
+    cell -- that is the spelling a graph person can match, and the raw
+    given-name-only cell names nobody on its own.  A cell that resolves to
+    nobody (a stillbirth descriptor, a crossed-out name) is dropped.  The
+    rule fires only on the shape that needs it -- a ``birth`` record whose
+    name cell carries no comma and whose father cell carries a surname -- so
+    every format whose records state full ``surname, given`` names is
+    unaffected.
+    """
+    cells = [record.spouse, record.child, record.father, record.mother]
+    name = record.name
+    if name and record.kind == "birth" and record.father:
+        name = _glueckbm_child_name(name, record.father)
+    if name:
+        cells.insert(0, name)
+    return tuple(cell for cell in dict.fromkeys(cells) if cell)
+
+
+def _project_glueckbm_candidates(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project glueckbm rows into review-gate parent-child and marriage
+    candidates.
+
+    A birth row states a child, a father and a mother, so it carries **two**
+    parent-child claims; a marriage row states a couple, so it carries one
+    marriage claim.  This is the one non-Bessarabian format whose rows state a
+    parent-child relationship at all, and neither claim may become a graph
+    edge before a human reviews it -- the same gate SPOUSE and Sterbhagen sit
+    behind.
+
+    Parent-child candidates are anchored on the **parent**, never on the
+    child: ``subject_name`` is the parent cell verbatim, ``role`` is that
+    cell's own label (``"father"`` / ``"mother"``) and ``relative_name`` is
+    the child.  Two reasons:
+
+    * direction is then explicit.  ``CandidateFact`` stores one role for the
+      candidate's subject, so anchoring on the child could only say
+      ``role="child"`` twice and lose which of the two parents a claim is
+      about -- the father/mother column labels are the document's own
+      statement and must survive into the review queue;
+    * one stated edge gets one identity.  Whichever endpoint the crawl was
+      reading the document for -- the child climbing upward or the parent
+      sweeping down -- the projection rebuilds the identical
+      :class:`CandidateFact`, so D201's content-derived id collapses the two
+      viewpoints to one claim a reviewer decides once.  (Had the candidate
+      been anchored on the crawl subject instead, the same edge would have
+      minted one id per viewpoint.)
+
+    INV-01 is still exact: the row must name the crawl subject, and only the
+    pair that *includes* the subject is emitted -- a row read for a father
+    yields his father-child claim, not the mother's.  A row naming somebody
+    else entirely emits nothing.
+
+    The row's DATE/PLACE are the *child's* birth, so they are stored in
+    ``relative_birth_year``/``relative_birth_place`` (the relative is the
+    child), never as the parent's.  The child cell states a given name only,
+    so its surname is resolved from the father cell by
+    :func:`_glueckbm_child_name` before it becomes an endpoint; a cell that
+    names nobody (a stillbirth descriptor, a crossed-out name, a date) emits
+    no candidate, and a pair whose two endpoints resolve to one identity
+    states no relationship (a person is not their own parent) and is skipped
+    rather than queued for a review that could only reject it.
+
+    A marriage row's two cells are the groom and the bride with no
+    privileged side, so -- exactly as for Sterbhagen -- the endpoints are stored
+    sorted and ``role`` is the direction-free ``"spouse"``, and the stated
+    marriage year/place come from the row's DATE/PLACE.  The parser reads
+    both cells into ``name``/``spouse``; this projection reads both sides for
+    the subject check and never re-derives the row's kind.
+
+    No person fact, no ``ParentChildFact`` and no ``MarriageFact`` is built
+    here.  The gate in :func:`_project_records` returns before any fact type
+    is imported, so a glueckbm document cannot reach the graph from the
+    parser path.
+    """
+    want = _identity(subject_given, subject_surname)
+    seen: set[str] = set()
+
+    def keep(candidate: CandidateFact) -> None:
+        """Append *candidate* unless this document already stated it."""
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen:
+            return
+        seen.add(candidate_id)
+        result.candidates.append(candidate)
+
+    for record in parsed.records:
+        if record.kind == "marriage":
+            if not record.name or not record.spouse:
+                continue
+            groom_given, groom_surname = _split_full_name(record.name)
+            bride_given, bride_surname = _split_full_name(record.spouse)
+            if want not in (
+                _identity(groom_given, groom_surname),
+                _identity(bride_given, bride_surname),
+            ):
+                continue
+            subject_name, relative_name = sorted(
+                (record.name, record.spouse),
+                key=lambda name: (name.casefold(), name),
+            )
+            keep(
+                CandidateFact(
+                    format=DocumentFormat.OTHERH.value,
+                    kind="marriage",
+                    role="spouse",
+                    subject_name=subject_name,
+                    relative_name=relative_name,
+                    document_url=parsed.document_url,
+                    row_index=record.row_index,
+                    evidence_snippet=record.raw_line,
+                    marriage_year=_candidate_year(record.event_date),
+                    marriage_place=record.event_place,
+                )
+            )
+            continue
+
+        child = record.name
+        if not child:
+            continue
+        child_name = _glueckbm_child_name(child, record.father or "")
+        if child_name is None:
+            continue
+        child_given, child_surname = _split_full_name(child_name)
+        child_identity = _identity(child_given, child_surname)
+        for parent_name, role in (
+            (record.father, "father"),
+            (record.mother, "mother"),
+        ):
+            if not parent_name:
+                continue
+            parent_given, parent_surname = _split_full_name(parent_name)
+            parent_identity = _identity(parent_given, parent_surname)
+            if want not in (child_identity, parent_identity):
+                continue
+            if parent_identity == child_identity:
+                # The two cells name one identity, so the row states no
+                # parent-child relationship a reviewer could accept.
+                continue
+            keep(
+                CandidateFact(
+                    format=DocumentFormat.OTHERH.value,
+                    kind="parent-child",
+                    role=role,
+                    subject_name=parent_name,
+                    relative_name=child_name,
+                    document_url=parsed.document_url,
+                    row_index=record.row_index,
+                    evidence_snippet=record.raw_line,
+                    relative_birth_year=_candidate_year(record.birth_date),
+                    relative_birth_place=record.birth_place,
+                )
+            )
+
+
 def _project_records(
     parsed: ParsedDocument,
     subject_given: str,
@@ -1370,11 +2682,42 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
+    SPOUSE, Sterbhagen and OTHERH/glueckbm are gated out before any fact is built.
+    Their records carry a ``spouse`` cell and (for glueckbm) parent cells, so
+    the generic branches below would emit a ``MarriageFact`` and
+    ``ParentChildFact`` rows -- relationship edges the crawl would store
+    before any human reviewed them.  Those formats are therefore projected
+    into review candidates only (see :func:`_project_spouse_candidates`,
+    :func:`_project_Sterbhagen_candidates` and
+    :func:`_project_glueckbm_candidates`); the format's contract is that
+    nothing reaches the graph until S05 applies an accepted decision.  Every
+    other format falls through to the fact projection unchanged.
+
     Dedup keys are the fact's own natural key, so a parser that repeats a row
-    (or a cache replay) cannot double-emit.  No surname is inferred here: a
-    parent cell is passed through exactly as the parser read it, and a
-    format that needs an implied surname must resolve it in its own parser.
+    (or a cache replay) cannot double-emit.  No surname is inferred on this
+    generic path: a parent cell is passed through exactly as the parser read
+    it, and a format that needs an implied surname resolves it in its own
+    code (the glueckbm child band does, in
+    :func:`_glueckbm_child_name`).
     """
+    if parsed.format is DocumentFormat.SPOUSE:
+        _project_spouse_candidates(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
+    if parsed.format is DocumentFormat.Sterbhagen:
+        _project_Sterbhagen_candidates(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
+    if parsed.format is DocumentFormat.OTHERH:
+        _project_glueckbm_candidates(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
     from .extraction import MarriageFact, ParentChildFact, PersonFact
 
     url = parsed.document_url
@@ -1522,6 +2865,10 @@ def project_parsed_document(
     emits anything (INV-01), so passing a subset of a document's records is
     equivalent to passing all of them for a subject whose identity those
     records carry.
+
+    A SPOUSE, Sterbhagen or OTHERH document yields ``result.candidates`` and no
+    fact lists: those formats are behind the review gate, and the projection
+    never turns them into an edge.
     """
     result = NonBessarabianResult(
         format=parsed.format,
@@ -1543,15 +2890,29 @@ def non_bessarabian_candidates(
     subject_birth_place: str | None = None,
     cache_dir: Path | str | None = None,
     parser_version: str = PARSER_VERSION,
+    candidate_store=None,
 ) -> NonBessarabianResult:
-    """Facts about the crawl subject from a non-Bessarabian document.
+    """Facts (and review candidates) about the subject from a document.
 
-    The EWZ resettlement index, the GEDLIST sigil list and the CEM cemetery
-    listing are the formats with a registered parser today; every other
-    recognised format refuses with ``no-parser-registered`` and contributes
-    nothing.  A later slice registers another parser and this function
-    produces its facts through the same subject-relative projection, with no
-    change at the call site.
+    The EWZ resettlement index, the GEDLIST sigil list, the CEM cemetery
+    listing, the SPOUSE household index, the Sterbhagen village family list and the
+    glueckbm parent-and-couple index are the formats with a registered
+    parser; every other recognised format refuses with
+    ``no-parser-registered`` and contributes nothing.  EWZ, GEDLIST and CEM
+    emit subject-relative person facts; SPOUSE, Sterbhagen and OTHERH emit **review
+    candidates only** -- no person fact and no relationship edge -- so
+    registering them changes the parsed-document cache and the per-document
+    DEBUG line but not the graph.
+
+    ``candidate_store`` is the S01
+    :class:`~odessa_tool.candidate_facts.CandidateStore` that persists review
+    candidates.  ``None`` (every production caller in this slice) computes
+    the candidates, reports their count and writes nothing; a caller that
+    owns a store gets every candidate recorded in the store's append-only,
+    status-carrying form.  Recording is the last step so the per-document
+    line is emitted even if the store's write fails, and a write failure
+    propagates: the review gate must not silently drop a candidate it was
+    asked to keep.
 
     ``subject_birth_year``/``subject_birth_place`` are accepted for parity
     with ``registers.register_candidates``; a format whose rows can resolve a
@@ -1566,24 +2927,45 @@ def non_bessarabian_candidates(
         parser_version=parser_version,
         cache_dir=cache_dir,
     )
+
+    result = project_parsed_document(
+        parsed, subject_given, subject_surname, cache_hit=cache_hit
+    )
+
     if parsed.format is not DocumentFormat.UNKNOWN:
-        # One line per recognised document: format, row count, cache outcome,
-        # parser version and refusal reason.  The URL is provenance (the
-        # survey's rule); names are never logged.
+        # One line per recognised document: format, row count, candidate
+        # count (total and per kind), cache outcome, parser version and
+        # refusal reason.  The per-kind numbers are what tells a reviewer
+        # whether a relationship format yielded parent-child claims, couple
+        # claims or both without re-reading the document.  The URL is
+        # provenance (the survey's rule); names are never logged.
+        kind_counts: dict[str, int] = {}
+        for candidate in result.candidates:
+            kind_counts[candidate.kind] = kind_counts.get(candidate.kind, 0) + 1
+        logged_kinds = (
+            ",".join(
+                f"{kind}={count}" for kind, count in sorted(kind_counts.items())
+            )
+            or "none"
+        )
         logger.debug(
-            "non-bessarabian document: format=%s rows=%d cache=%s "
-            "parser_version=%s refusal=%s url=%s",
+            "non-bessarabian document: format=%s rows=%d candidates=%d "
+            "candidate_kinds=%s cache=%s parser_version=%s refusal=%s url=%s",
             parsed.format.value,
             len(parsed.records),
+            len(result.candidates),
+            logged_kinds,
             "hit" if cache_hit else "miss",
             parsed.parser_version,
             parsed.refusal_reason or "none",
             document_url,
         )
 
-    return project_parsed_document(
-        parsed, subject_given, subject_surname, cache_hit=cache_hit
-    )
+    if candidate_store is not None:
+        for candidate in result.candidates:
+            candidate_store.record_candidate(candidate)
+
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1605,3 +2987,36 @@ register_parser(DocumentFormat.GEDLIST, _parse_gedlist_records)
 #: subject row into burial/death person facts.  Registration is the whole
 #: dispatch-table change (M054/S03).
 register_parser(DocumentFormat.CEM, _parse_cem_records)
+
+#: SPOUSE is registered behind the review gate (M055/S02): its records are
+#: projected into ``CandidateFact(kind="spouse")`` rows and never into facts.
+#: The projection gates on the format itself (see ``_project_records``), so
+#: registration alone cannot create a relationship edge -- the slice's
+#: load-bearing invariant.  Candidates are only persisted when the seam is
+#: handed a ``CandidateStore``; the graph is untouched either way.
+register_parser(DocumentFormat.SPOUSE, _parse_spouse_records)
+
+#: Sterbhagen is the second format behind the review gate (M055/S03): a village
+#: family list states a *couple*, so its records are projected into
+#: ``CandidateFact(kind="marriage")`` rows -- both endpoints, the stated
+#: marriage data and the verbatim block -- and never into a ``MarriageFact``.
+#: The projection gates on the format itself (see ``_project_records``), so
+#: registration alone cannot create a marriage edge.  A Sterbhagen record also
+#: states no parent or child cell, so no parent-child edge is derivable.
+register_parser(DocumentFormat.Sterbhagen, _parse_Sterbhagen_records)
+
+#: OTHERH/glueckbm is the third format behind the review gate (M055/S04): its
+#: rows state parent-child pairs (a child with a father and a mother) and,
+#: where the child band holds the document's own ``--- marriage ---``
+#: sentinel, a couple.  Records are projected into
+#: ``CandidateFact(kind="parent-child")`` rows (parent-anchored, role
+#: ``father``/``mother``, the child and its stated birth data as the relative)
+#: and ``CandidateFact(kind="marriage")`` rows (sorted endpoints, the stated
+#: marriage data), never into a ``ParentChildFact`` or ``MarriageFact``.
+#: ``_project_records`` gates on the format before importing any fact type,
+#: so registration cannot create an edge.  ``OTHERH`` is also the bucket for
+#: every other table whose header no signature claims; those documents refuse
+#: by name (``otherh-layout-unreadable``) inside the parser, so registering it
+#: changes their refusal code from ``no-parser-registered`` to that named,
+#: document-deterministic one and nothing else.
+register_parser(DocumentFormat.OTHERH, _parse_glueckbm_records)

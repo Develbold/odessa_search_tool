@@ -480,7 +480,7 @@ def test_open_facts_tab_visible_label_is_facts_route_unchanged():
     assert 'id="open-rows"' in SHELL
     assert 'id="open-notes"' in SHELL
     assert 'var KNOWN_TABS = ["people", "open", ' \
-        '"documents", "relationships", "summary", "discovery"];' in SHELL
+        '"documents", "relationships", "candidates", "summary", "discovery"];' in SHELL
     assert "var OPEN_ROW_STATES" in SHELL
     assert "function openRowState(row)" in SHELL
     assert '"badge badge-judged"' in SHELL

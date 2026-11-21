@@ -711,6 +711,12 @@ def test_review_serve_ctrl_c_is_a_clean_exit_0(tmp_path, monkeypatch, capsys):
             self.session = types.SimpleNamespace(
                 session_payload=lambda: {"counts": counts},
                 verdicts=types.SimpleNamespace(resolved=lambda: {}),
+                candidates_payload=lambda: {
+                    "counts": {
+                        "total": 2, "pending": 2, "accepted": 0, "rejected": 0,
+                        "formats": 1, "kinds": 1,
+                    }
+                },
             )
             self.server_address = ("127.0.0.1", 8765)
             self.closed = False
@@ -731,6 +737,7 @@ def test_review_serve_ctrl_c_is_a_clean_exit_0(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "serving review explorer at http://127.0.0.1:8765" in out
     assert "1 people" in out  # counts line, metadata only
+    assert "2 candidates (2 pending, 0 accepted, 0 rejected)" in out
 
 
 # ---------------------------------------------------------------------------
