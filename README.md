@@ -2006,11 +2006,28 @@ order -- see F2 in the same section.
 The **SPOUSE** household index (the Ship and Immigration shape) is registered
 behind the relationship review gate rather than as a fact parser: it emits
 review candidates (`CandidateFact`, one per row that names the subject) and
-never a person fact or relationship edge. The census's schema 2 counts those
-candidates (`candidates`, `candidate_pairs`, and the blood subset) beside the
-fact counters, so a candidates-only format is measurable. The parser, the
-gate and the owed real-corpus yield are recorded in `docs/open_tasks.md`
-section 65.
+never a person fact or relationship edge. The census's schema 3 counts those
+candidates (`candidates`, `candidate_pairs`, `candidate_kinds` and the blood
+subset) beside all three fact counters (`facts` for person facts,
+`parent_child_facts` and `marriages`), so a candidates-only format is
+measurable and a future relationship-fact parser cannot be invisible. The
+parser, the gate and the owed real-corpus yield are recorded in
+`docs/open_tasks.md` sections 65-67.
+
+The same census prints the **per-format precision gate** over the review
+explorer's candidate sidecar (`<base>_review_candidates.jsonl`, or
+`--candidate-store`). Precision is `accepted / (accepted + rejected)`;
+pending decisions are counted but are not evidence. A format may auto-enable
+(apply its candidates without per-candidate review) only with **at least 30
+decided candidates and precision of at least 98 %**
+(`AUTO_ENABLE_MIN_DECIDED` / `AUTO_ENABLE_MIN_PRECISION` in the script). A
+format below the decision count is *owed* a reviewed sample and is never
+auto-enabled by default; one rejection in thirty (96.7 %) already blocks. A
+missing sidecar is an empty reviewed sample, not an error, and the table
+carries counts and verdicts only -- never a name, row, document URL or path
+(INV-05). **No format auto-enables today**: this checkout holds no reviewed
+sample, so SPOUSE, Sterbhagen and OTHERH are owed one, as recorded in
+`docs/open_tasks.md` section 68.
 
 ## Package layout
 

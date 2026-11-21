@@ -8439,3 +8439,190 @@ own docstring names, before any per-format auto-enable decision.
   index gives no cell that says so, and the two comma-bearing child cells are
   too few to calibrate against. If the review sample shows systematic
   mismatches on children, the rule to revisit is here, not in the parser.
+
+## 68. M055/S05 review gate closeout: the explorer, the gate-reusing apply pass, the schema-3 census and the precision table -- no format auto-enables without a reviewed sample (2026-11-21)
+
+This closes M055. The relationship-bearing non-Bessarabian formats (SPOUSE,
+Sterbhagen, OTHERH/glueckbm) now emit review candidates, the review explorer lists
+and decides them, an accepted decision is applied through the crawl's own
+identity/sanity/structural gates, and the parser-yield census measures each
+format against a documented auto-enable threshold. This is the S05 record:
+what the explorer and the apply pass add (T01/T02), the census extension and
+precision gate (T03), the per-format ledger, which formats may auto-enable
+today, and the operator sample this checkout cannot supply.
+
+Name-free like every measurement record (INV-05): format names, kinds,
+refusal/reason codes, counts, ratios and public document paths only -- never
+a person name, row text, export filename or local path. The precision table
+is printed by the census; it is never embedded in a log line with names.
+
+### The review explorer's candidate queue (S05/T01)
+
+The explorer gained a read-only `GET /api/candidates` route and a seventh
+**Candidates** tab (`?tab=candidates`). The route serves the S01 projection
+grouped format-then-kind, with per-group counts and a document-URL ->
+stored-document map, so the panel can show each candidate's role, both
+endpoints, the verbatim evidence and a link to the stored document. Accept
+and reject append one validated decision line to the candidate sidecar
+`<base>_review_candidates.jsonl` (a gitignored sibling of the review index);
+a decision never edits the export and the explorer never applies it to the
+graph. The six pre-existing tabs, their routes and payloads are unchanged.
+Pinned by `tests/test_review_explorer_candidates.py`.
+
+### The apply pass reuses the document path's gates (S05/T02)
+
+`crawl.apply_accepted_candidates(graph, store, variant_table, logger)` folds
+accepted rows in after the crawl loop and before
+`split_fused_spouses`/`reconcile_family_consistency`, so a reviewed edge is
+reconciled and exported like any other. Each accepted row becomes the
+document path's own shape (`RelationCandidate`/`Relationship`, or a
+`MarriageFact`-equivalent recorded union keyed on the evidence tuple); both
+endpoints pass `resolve_identity_suffix`/`resolve_exact_birth_year_variant`,
+then the same same-sex guard, concurrent-spouse window conflict,
+third-spouse cap, `sanity.check_parent_child` / `sanity.check_marriage` and
+`graph.check_structural_integrity`. A refusal keeps both Person nodes and
+the same reviewable INV-03 note the document path leaves; the edge is never
+added. Pending and rejected rows mint no node, edge, marriage or GEDCOM
+line, and re-application is a no-op keyed by the candidate's content-derived
+stable id (D207). Parent-child rows are parent-anchored, so their label maps
+to `subject-is-parent-list`; an unmapped label is withheld fail-closed.
+Pinned by `tests/test_candidate_application.py` (19 tests, including a real
+`run_crawl` with stubbed transport).
+
+### The census now counts relationship facts, candidate kinds and precision (S05/T03)
+
+`scripts/non_bessarabian_yield_census.py` (schema 3) previously summed only
+`person_facts` as `facts`. The projection has three fact lists, so the census
+now reports them separately per format:
+
+- `facts` -- person facts (unchanged meaning);
+- `parent_child_facts` -- the parent-child facts the generic projection
+  emits (`0` for every registered format today, because EWZ/GEDLIST/CEM state
+  no relationship and SPOUSE/Sterbhagen/OTHERH are candidates-only);
+- `marriages` -- the marriage facts the generic projection emits (also `0`
+  for every registered format today);
+
+plus the blood subset of each (`blood_facts`,
+`blood_parent_child_facts`, `blood_marriages`). The counters exist so a
+future relationship-fact parser is measurable instead of silently invisible,
+and the attributable-pair rule now counts any of the three fact lists (a row
+that only states a parent-child fact still makes its pair attributable).
+
+Candidates are now also broken down **per kind**: `candidate_kinds` is
+`{"spouse": n, "parent-child": n, "marriage": n}` (zeros included, an
+unknown kind appended rather than dropped), with
+`blood_candidate_kinds` beside it. That is the reviewer queue's actual
+shape: Sterbhagen contributes `marriage`, SPOUSE `spouse`, OTHERH both
+`parent-child` (two per birth row) and `marriage`.
+
+The census prints a **precision table** built from the reviewed sample: the
+candidate sidecar's newest status per candidate (`--candidate-store`, default
+the review index's sibling `_review_candidates.jsonl`). Precision is
+`accepted / (accepted + rejected)`; a pending row is counted but is not
+evidence either way. A missing sidecar is an empty reviewed sample, never an
+error; a present but unreadable one exits 2 like every other unreadable
+input. The census still writes nothing and issues no request.
+
+### The documented auto-enable threshold
+
+A format may auto-enable -- apply its candidates without per-candidate review
+-- only when the reviewed sample holds **at least 30 decided candidates** and
+its precision is **at least 98 %**
+(`AUTO_ENABLE_MIN_DECIDED` / `AUTO_ENABLE_MIN_PRECISION` in the script, and
+`threshold` in the JSON record). The bar is deliberately strict: a review
+gate exists to keep unverified relationship edges out of the graph, so one
+rejection in thirty (96.7 %) is already below it. Verdicts are:
+
+- `yes` -- decided >= 30 and precision >= 0.98 (`meets-threshold`);
+- `no` -- decided >= 30 and precision < 0.98 (`below-threshold`);
+- `owed` -- fewer than 30 decided (`too-few-decisions`) or none
+  (`no-reviewed-sample`); never auto-enabled by default;
+- `not-applicable` -- the format emitted no candidate in the census and none
+  is stored (`no-candidates`), which is the fact parsers' case.
+
+The lists `auto_enabled_formats`, `blocked_formats`, `owed_formats` and
+`inapplicable_formats` are the audit's answer, and the text report prints
+them beside the table.
+
+### Per-format ledger: candidate counts, acceptance, precision, auto-enable
+
+The candidate counts below are the measurements recorded in sections 66-67 on
+the operator corpus (same corpus shape, prior dates); this worktree holds no
+review export and no warm cache, so it re-measured nothing and claims
+nothing new. The reviewed sample is **empty in this checkout** -- no candidate
+sidecar exists -- so acceptance is `0 decided`, precision is not measured,
+and every candidate-bearing format is `owed` a sample.
+
+| format | candidates (source) | decided | accepted | rejected | precision | auto-enable |
+| --- | --- | --- | --- | --- | --- | --- |
+| SPOUSE | 123 over 109 pairs (section 66, corpus) | 0 | 0 | 0 | not measured | **owed** (`no-reviewed-sample`) |
+| Sterbhagen | 806 over 642 pairs (section 66, corpus) | 0 | 0 | 0 | not measured | **owed** (`no-reviewed-sample`) |
+| OTHERH | 72,138 summed / 12,346 pairs (section 67, document-level; corpus row owed) | 0 | 0 | 0 | not measured | **owed** (`no-reviewed-sample`) |
+| EWZ / GEDLIST / CEM | 0 (person-fact parsers; no relationship rows) | 0 | 0 | 0 | n/a | not applicable (`no-candidates`) |
+
+**Formats that do auto-enable today: none.** **Formats that do not:**
+SPOUSE, Sterbhagen and OTHERH are owed a reviewed sample and are held to manual
+review; EWZ, GEDLIST and CEM emit no candidate, so the gate does not apply.
+No format can auto-enable from this record, and none is claimed to.
+
+### The owed operator sample (corpus absent here)
+
+This checkout carries no review export, no documents store and no warm
+response cache, so the census prints its documented line and exits 0:
+
+```
+non_bessarabian_yield_census: review export not found; no corpus, nothing measured (pass --index from the crawl's --output-dir)
+```
+
+From a checkout that holds the export and its warm cache (offline, read-only,
+counts only):
+
+```bash
+# 1. corpus census (schema 3): candidate counts per format and kind
+python3 scripts/non_bessarabian_yield_census.py
+python3 scripts/non_bessarabian_yield_census.py --json > odessa_results/nb_yield.json
+
+# 2. review the queue (the sidecar is the sample the gate consumes)
+odessa-tool review-serve odessa_results/<base>_review.json
+
+# 3. the same census with the reviewed sidecar: per-format precision + verdicts
+python3 scripts/non_bessarabian_yield_census.py \
+    --candidate-store odessa_results/<base>_review_candidates.jsonl
+```
+
+Record the dated per-format row: candidate count (and kind split), decided /
+accepted / rejected, precision and the verdict the census prints. **Owed:**
+at least 30 decided candidates per format before any `yes` is possible; until
+then the table must keep saying `owed`.
+
+Two wiring gaps make step 2 depend on operator-provided state, and both are
+follow-ups rather than silent assumptions:
+
+- **Nothing threads a candidate store through a plain crawl yet.** The seam
+  accepts one (`non_bessarabian_candidates(..., candidate_store=...)` and
+  `run_crawl(..., candidate_store=store)`), but `extraction.extract_relatives`
+  and the CLI pass none, so a production crawl computes, logs and drops the
+  candidates (their per-document DEBUG line carries total and per-kind
+  counts). The explorer serves an existing sidecar; it does not mine one.
+  Wiring the store path through `extract_relatives`/`cli.py` is the next
+  operator-facing change, and it should also settle the S01 store's quadratic
+  write path at glueckbm scale (section 67: ~37,908 claims per document).
+- **The apply pass is reachable programmatically, not from the CLI.** An
+  accepted sidecar is applied by `run_crawl(..., candidate_store=store)`; no
+  flag exposes it yet. Until then the reviewed sample can be collected and
+  measured, but applying it to an export is a code-level step.
+
+### Verification for this slice
+
+- `.venv/bin/pytest -q tests/test_non_bessarabian_yield_census.py` --
+  20 passed (14 prior + 6 new: relationship-fact counters, the
+  attributable-pair rule, the precision gate/verdicts, the inclusive/strict
+  threshold boundaries, and pending rows not deciding).
+- `.venv/bin/pytest -q tests/test_review_explorer_candidates.py
+  tests/test_candidate_application.py` -- the explorer and apply batteries
+  from T01/T02 remain green.
+- `.venv/bin/pytest -q --deselect
+  tests/test_invariants.py::test_inv_05_no_real_personal_data_in_tracked_files`
+  -- the repo-wide offline suite.
+- `python3 scripts/scan_personal_data.py --tree` -- INV-05 scan (documented
+  loud skip when this clone carries no operator watchlist).
