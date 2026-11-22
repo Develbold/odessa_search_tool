@@ -1,6 +1,6 @@
 """Same-name split regression battery (M067/S04 T01).
 
-The measured corpus is the Lydia Musterberg crawl's same-name split review:
+The measured corpus is the recorded crawl's same-name split review:
 **28 wrongly-split clusters (61 nodes, 53 blood relatives)** and **16
 correctly-split groups**. M067 made ``PersonGraph``'s identity key
 birth/death data only (matching ``person_identity.stable_person_id``), so a

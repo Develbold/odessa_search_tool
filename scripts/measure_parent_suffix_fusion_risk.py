@@ -37,8 +37,8 @@ key, while ``split_clusters`` counts the name-key groups with two or more
 people.  A cluster with three people contributes three pairs but one
 cluster.
 
-Recorded corpus context (M067 roadmap): the pre-change Lydia Musterberg
-export measures **28 same-name split clusters (61 nodes)**, and D211
+Recorded corpus context (M067 roadmap): the pre-change measured export
+measures **28 same-name split clusters (61 nodes)**, and D211
 records that **18 of those 28** share an identical ``stable_id``.  This
 script is the instrument that partitions those 28 by cause; it does not
 hard-code the corpus or its counts, so it stays valid for any export and

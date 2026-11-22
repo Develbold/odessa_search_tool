@@ -9231,15 +9231,15 @@ people would option B wrongly fuse?**
 
 ### Context
 
-The same-name split review (`odessa_results/MusterWoltdamm_Lydia_same_name_split_review.md`,
-re-derived and verified 2026-11-22) measured 28 wrongly-split clusters (61
-nodes, 53 blood relatives) in the Lydia Musterberg crawl. The dominant
+The same-name split review (held in the operator's untracked export
+directory, re-derived and verified 2026-11-22) measured 28 wrongly-split
+clusters (61 nodes, 53 blood relatives) in the measured crawl. The dominant
 signature — 12 of 28 clusters — is a sourced copy plus one or more unsourced
 copies whose only difference is a missing parent edge or a parent-cell shift
-(mother in the father column, e.g. Andreas Musterberg P291 `fa Johann Musterberg /
-mo Julianna Braun` vs P2131 `fa Julianna Braun / mo -`). A few more split on
-birth-year variance (Magdalena 1906/1908, Pauline 1907/1908) or place variance
-(Otto Siedstift Sterbweideenstal vs Boblinoje).
+(a mother recorded in the father column, so one copy names a different father
+while the other omits the mother). A few more split on birth-year variance
+(one pair 1906 vs 1908, another 1907 vs 1908) or place variance (a stated
+place differing between two villages).
 
 Option B is to make the live `PersonGraph` identity key parent-insensitive —
 key purely on `(name, birth_year, birth_place, death_year, death_place)`,
