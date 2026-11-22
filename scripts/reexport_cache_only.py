@@ -47,10 +47,13 @@ depending on the operator export's own engine vintage.
 
 ``--report-json PATH`` writes the run's own provenance as one name-free JSON
 object (exit code, cache hit/miss counts, live-request counts, the search
-log's live-request line count, the log's filename, the miss sample count).
-It is written on an aborted run too, so a consumer never has to scrape
-stdout; ``scripts/m064_replay_census.py`` reads it when present and falls
-back to the printed lines otherwise. Write it to a gitignored location.
+log's live-request line count, the log's filename, the miss sample count,
+``misses_served`` and a producer-side ``degraded`` boolean that is true
+exactly when at least one miss was served). It is written on an aborted run
+too, so a consumer never has to scrape stdout; ``scripts/m064_replay_census.py``
+reads it when present and falls back to the printed lines otherwise, and
+``scripts/m062_emigration_census.py`` refuses a report whose ``degraded`` flag
+contradicts the counts it carries. Write it to a gitignored location.
 
 Usage:
   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
@@ -173,6 +176,43 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
     if args.no_source_less_mint_guard:
         argv.append("--no-source-less-mint-guard")
     return argv
+
+
+def _build_report(
+    *, rc: int, session: "_CacheOnlyReplaySession | None", live: int,
+    log_name: str, on_miss: str, aborted: bool,
+) -> dict:
+    """The runner's name-free provenance payload.
+
+    Kept as a function so a consumer's contract is testable without driving a
+    whole crawl. Two derived fields make the producer's reading explicit
+    instead of leaving every consumer to re-derive it:
+
+    * ``misses_served`` -- cache misses that were answered with the 404-like
+      empty response (so the run completed partially). An aborted run served
+      none: it stopped at the first miss.
+    * ``degraded`` -- true exactly when at least one miss was served. A
+      ``--on-miss empty404`` replay is therefore marked degraded by its own
+      producer, so a consumer cannot mistake completion for a clean replay.
+
+    Counts and reason strings only -- never a URL, a query body or a person
+    name (INV-05).
+    """
+    misses = session.cache_misses if session is not None else None
+    misses_served = 0 if (session is None or aborted) else (misses or 0)
+    return {
+        "exit": rc,
+        "cache_hits": session.cache_hit_count if session is not None else None,
+        "cache_misses": misses,
+        "live_requests": 0 if session is not None else None,
+        "search_log_live_request_lines": live,
+        "search_log": log_name,
+        "missed_samples": len(session.missed_urls) if session is not None else 0,
+        "on_miss": on_miss,
+        "aborted": aborted,
+        "misses_served": misses_served,
+        "degraded": bool(misses_served > 0),
+    }
 
 
 def _newest_search_log(output_dir: Path) -> Path:
@@ -300,17 +340,14 @@ def main(argv: list[str] | None = None) -> int:
         # sample count -- never a URL, a query body or a person name (INV-05).
         # Written before the exit decision so an aborted run carries its own
         # explanation as data, not just as text a consumer must scrape.
-        report = {
-            "exit": rc,
-            "cache_hits": session.cache_hit_count if session is not None else None,
-            "cache_misses": session.cache_misses if session is not None else None,
-            "live_requests": 0 if session is not None else None,
-            "search_log_live_request_lines": live,
-            "search_log": log_path.name,
-            "missed_samples": len(session.missed_urls) if session is not None else 0,
-            "on_miss": args.on_miss,
-            "aborted": aborted,
-        }
+        report = _build_report(
+            rc=rc,
+            session=session,
+            live=live,
+            log_name=log_path.name,
+            on_miss=args.on_miss,
+            aborted=aborted,
+        )
         target = Path(args.report_json)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(

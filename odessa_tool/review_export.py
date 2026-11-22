@@ -138,6 +138,17 @@ documents store and the marriage/relationship entries are untouched, so
 the only differences from a schema-1 export are ``schema_version`` and
 the additive ``statements`` key.
 
+M062/S02 keeps that same derived-winner shape and uses it for emigration:
+a person with a children-row migration remark carries an
+``emigration_destination`` fact beside the vital rows (one derived value,
+its verbatim row as evidence), plus the claim itself in ``statements``.
+The field is emitted outside ``_VITAL_FIELDS`` -- that tuple mirrors the
+recall vocabulary -- exactly like ``death_context``, and the fact's
+``fact_id`` / ``stable_fact_id`` put it on the same verdict path as every
+other fact.  ``_cited_urls`` now also collects each statement's citing
+document, so a LOOSING claim still resolves its document-link: only the
+winner's citation reaches ``fact_provenance``.
+
 Documents store assembly: every URL in document_texts (kind="document",
 whether or not any fact cites it) UNION every cited URL found in
 snippet_texts (kind="snippet" -- the text the engine actually processed
@@ -234,8 +245,14 @@ def _document_filename(url: str) -> str:
 
 def _cited_urls(graph: PersonGraph) -> set[str]:
     """Every document URL any exported item attributes a value to: person
-    vital-fact provenance, relationship evidence, and recorded marriage
-    provenance.
+    vital-fact provenance, relationship evidence, recorded marriage
+    provenance, and every statement's own citing document.
+
+    The statement leg matters for a claim that LOST the merge: only the
+    winner's citation reaches ``fact_provenance``, so a conflicting second
+    document is named by its statement alone (M062/S02 renders that loser
+    row with its document link, so its URL must enter the store rather
+    than be dropped as uncited).
 
     The empty string is not a URL: a FactSource with no document_url
     means "no document known", never "a document at ''" -- cited-url
@@ -245,6 +262,9 @@ def _cited_urls(graph: PersonGraph) -> set[str]:
         for source in person.fact_provenance.values():
             if source.document_url:
                 urls.add(source.document_url)
+        for statement in person.statements.values():
+            if statement.document_url:
+                urls.add(statement.document_url)
     for rel in graph.relationships():
         if rel.evidence.document_url:
             urls.add(rel.evidence.document_url)
@@ -473,6 +493,23 @@ def _person_entry(
             "stable_fact_id": f"{stable_id}/death_context",
             **_provenance_fields(
                 person.fact_provenance.get("death_context"), filename_by_url
+            ),
+        })
+    # M062/S02: an emigration remark is a statement-backed derived value,
+    # so it gets a fact row of its own -- with a fact_id, the same verdict
+    # path the vital facts use.  Like death_context it is emitted here and
+    # deliberately NOT added to _VITAL_FIELDS, which mirrors the recall/
+    # vital vocabulary.  The value is the winning destination as the
+    # document wrote it; the citation is the verbatim children-row line.
+    if person.emigration_destination:
+        facts.append({
+            "field": "emigration_destination",
+            "value": person.emigration_destination,
+            "fact_id": f"{person.id}/emigration_destination",
+            "stable_fact_id": f"{stable_id}/emigration_destination",
+            **_provenance_fields(
+                person.fact_provenance.get("emigration_destination"),
+                filename_by_url,
             ),
         })
     return {

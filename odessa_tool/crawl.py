@@ -51,9 +51,12 @@ from .tui import CrawlState, Phase
 # The PersonFact fields that can carry provenance (R016) -- the same
 # vocabulary extraction.py's per-field evidence dict is keyed by.
 # ``death_context`` joins them (M045/S01) so a war-death reading cites the
-# verbatim remark in the same per-field provenance as the dated facts.
+# verbatim remark in the same per-field provenance as the dated facts;
+# ``emigration_destination`` (M062/S01) does the same for a children-row
+# migration remark, citing the verbatim row.
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
+    "emigration_destination",
 )
 
 # Candidate-ledger vocabulary (M050/S03). The ledger is a DEBUG-only
@@ -2872,6 +2875,11 @@ def process_search_hit(
             # provenance recorded through fact_sources.
             death_context=pf.death_context,
             death_kind=(pf.death_context.kind if pf.death_context else None),
+            # M062/S01: a children-row migration remark ("to Canada" /
+            # "nach Caucasus") is where the person went, not a birthplace,
+            # so it arrives as its own statement-backed field -- the row's
+            # verbatim line is cited through fact_sources above.
+            emigration_destination=pf.emigration_destination,
             fact_sources=fact_sources or None,
         )
         if pf.death_context is not None:

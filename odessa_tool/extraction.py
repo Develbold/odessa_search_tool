@@ -199,11 +199,42 @@ _FIELD_SPLIT_RE = re.compile(r"\s{2,}")
 # special case in ``_PersonRow`` emission below).
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
+    "emigration_destination",
 )
 # What a remarks cell opens with: "d." died, "m." married, "b." born,
 # "geb."/"verh." maiden/married name. Used to tell a remarks column that
 # has slid left apart from a genuine birth date/place cell.
 _REMARK_PREFIX_RE = re.compile(r"(?i)^(?:d|m|b|geb|verh|gest)\.\s")
+
+# A children-row migration remark (M062/S01): the whole cell reads
+# "to Canada" / "nach Caucasus" -- it says where the person went, not where
+# they were born, so it must not become a birth_place. Anchored on the WHOLE
+# cell (and later on a whole remarks field), never a substring: a real place
+# such as "Tarutino, Caucasus" or an ordinary prose remark merely containing
+# the word "to" keeps its current reading. The destination is the rest of
+# the cell as the document wrote it, so "to South America" stays one value.
+_EMIGRATION_REMARK_RE = re.compile(r"(?i)^(?:to|nach)\s+(?P<destination>\S.*)$")
+
+
+def _emigration_destination(text: str) -> str | None:
+    """Return the destination of a migration remark, or None.
+
+    ``_EMIGRATION_REMARK_RE`` alone also matches prose that happens to open
+    with the marker word -- "to be confirmed", "nach dem Krieg verzogen".
+    These records name destinations as proper nouns ("to Canada", "nach
+    Caucasus", "to South America"), so the destination's first character
+    must be uppercase. A lowercase continuation is prose, and the cell keeps
+    the reading it had before emigration facts existed (a birth_place or an
+    ignored remarks field) rather than gaining a fabricated destination.
+    """
+    match = _EMIGRATION_REMARK_RE.match(text.strip())
+    if not match:
+        return None
+    destination = match.group("destination").strip()
+    if not destination or not destination[0].isupper():
+        return None
+    return destination
+
 
 _MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
 _DATE_SPAN_RE = re.compile(rf"^(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}}\b", re.IGNORECASE)
@@ -367,6 +398,11 @@ class _PersonRow:
     spouse_remark_name: str | None = None
     spouse_death_year: str | None = None
     spouse_death_place: str | None = None
+    # A children-row emigration remark (M062/S01): the cell said "to
+    # Canada" / "nach Caucasus", so this row states where the person went
+    # instead of a birthplace. ``birth_place`` stays None for such a row and
+    # the verbatim source line (``raw``) is the claim's evidence.
+    emigration_destination: str | None = None
 
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
@@ -433,20 +469,40 @@ def _row_from_fields(
     # the whole run as remarks and leave the birth fields empty.
     birth_year: str | None = None
     birth_place: str | None = None
+    emigration_destination: str | None = None
     if rest and not _REMARK_PREFIX_RE.match(rest[0]):
-        birth_year, birth_place = _split_date_place(rest[0])
-        remarks = rest[1:]
-        # A remarks cell set off by a single space rather than a column
-        # gutter never splits into its own field -- it stays glued to the
-        # birth cell, where _split_date_place reads it as the place. Move
-        # it only when it actually parses as a dated remark: "b. Warsaw"
-        # (German "bei Warsaw") and "M. Neustadt" are abbreviated place
-        # names, not remarks, and have to stay where they are.
-        if birth_place and _parse_remarks(birth_place):
-            remarks = [birth_place, *remarks]
-            birth_place = None
+        # A migration remark in the birth cell (M062/S01): the cell states
+        # where this person went, so it is not a birthplace at all. Keep the
+        # destination and leave both birth fields empty rather than folding
+        # "to Canada" into birth_place.
+        emigration_destination = _emigration_destination(rest[0])
+        if emigration_destination is not None:
+            remarks = rest[1:]
+        else:
+            birth_year, birth_place = _split_date_place(rest[0])
+            remarks = rest[1:]
+            # A remarks cell set off by a single space rather than a column
+            # gutter never splits into its own field -- it stays glued to the
+            # birth cell, where _split_date_place reads it as the place. Move
+            # it only when it actually parses as a dated remark: "b. Warsaw"
+            # (German "bei Warsaw") and "M. Neustadt" are abbreviated place
+            # names, not remarks, and have to stay where they are.
+            if birth_place and _parse_remarks(birth_place):
+                remarks = [birth_place, *remarks]
+                birth_place = None
     else:
-        remarks = rest
+        remarks = list(rest)
+    # A migration remark can also occupy a remarks slot after a genuine birth
+    # cell ("1855 Tarutino   to Canada"). The same whole-field anchor applies:
+    # only a field that IS the migration remark is consumed, and the birth data
+    # the row states alongside it stays exactly as parsed.
+    if emigration_destination is None:
+        for _index, _field_text in enumerate(remarks):
+            destination = _emigration_destination(_field_text)
+            if destination is not None:
+                emigration_destination = destination
+                del remarks[_index]
+                break
     death_year: str | None = None
     death_place: str | None = None
     marriage_year: str | None = None
@@ -488,6 +544,7 @@ def _row_from_fields(
         spouse_remark_name=spouse_remark_name,
         spouse_death_year=spouse_death_year,
         spouse_death_place=spouse_death_place,
+        emigration_destination=emigration_destination,
     )
 
 
@@ -643,10 +700,34 @@ def _parsed_family_sheets(
     like the other parse memos (tests/conftest.py's autouse fixture, D-07;
     MEM134).
     """
-    return tuple(
+    parsed = tuple(
         (tuple(block_lines), _parse_family_group_sheet_block(block_lines))
         for block_lines in _segment_family_group_sheets(document_text)
     )
+    # M062/S01 observability: one DEBUG count per document (this parse is
+    # memoized on the document text, so the line is emitted once per distinct
+    # document, not once per subject who reads it). Counts only -- no names,
+    # no place strings (INV-05 review discipline). A recognised remark always
+    # suppresses exactly one birth_place cell, because the classifier clears
+    # the row's birth_place as it records the destination.
+    recognised = sum(
+        1
+        for _block_lines, sheet in parsed
+        if sheet is not None
+        for row in (
+            *sheet.husbands, *sheet.wives, *sheet.children,
+            *sheet.extra_grandparents,
+            sheet.husband_father, sheet.husband_mother,
+            sheet.wife_father, sheet.wife_mother,
+        )
+        if row is not None and row.emigration_destination
+    )
+    if recognised:
+        _log.debug(
+            "Emigration remarks: recognised=%d suppressed_birth_place=%d",
+            recognised, recognised,
+        )
+    return parsed
 
 
 def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
@@ -1069,6 +1150,12 @@ class PersonFact:
     # and is never folded into ``death_year``: a missing-in-action remark
     # is a disappearance, not a dated death.
     death_context: DeathContext | None = None
+    # A children-row emigration remark (M062/S01): "to Canada" /
+    # "nach Caucasus" states where this person went, not where they were
+    # born. The destination is carried here (never as ``birth_place``) and
+    # the verbatim row is cited through
+    # ``evidence["emigration_destination"]``.
+    emigration_destination: str | None = None
 
 
 @dataclass
@@ -1465,6 +1552,7 @@ def _family_sheet_candidates(
                         document_url=document_url, evidence=row_evidence,
                         context_birth_year=context_birth_year, context_birth_place=context_birth_place,
                         death_context=row.death_context,
+                        emigration_destination=row.emigration_destination,
                     )
                 )
                 return
@@ -1488,6 +1576,7 @@ def _family_sheet_candidates(
                         document_url=document_url,
                         evidence=row_evidence,
                         death_context=row.death_context,
+                        emigration_destination=row.emigration_destination,
                     )
                 )
 
@@ -2603,6 +2692,9 @@ def extract_relatives(
                 context_birth_year=merged_ctx_year,
                 context_birth_place=merged_ctx_place,
                 death_context=existing.death_context or pf.death_context,
+                emigration_destination=(
+                    existing.emigration_destination or pf.emigration_destination
+                ),
             )
     result.person_facts.extend(facts_by_key.values())
     result.person_facts.extend(unmerged_facts)

@@ -3176,6 +3176,12 @@ class PersonGraph:
             # the split does not silently drop what the source stated.
             death_context=original.death_context if inherit_vitals else None,
             death_kind=original.death_kind if inherit_vitals else None,
+            # M062/S01: an emigration remark is a stated fact like any other
+            # vital; copy it on the same inherit_vitals rule so a split
+            # identity does not lose where the document said they went.
+            emigration_destination=(
+                original.emigration_destination if inherit_vitals else None
+            ),
             notes=list(original.notes),
             sources=list(original.sources),
             depth_discovered=original.depth_discovered,

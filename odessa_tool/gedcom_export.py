@@ -11,10 +11,18 @@ Everything else (low-confidence candidates, and sibling relationships,
 which GEDCOM has no standalone tag for) is recorded as a NOTE on the
 individuals involved instead -- visible for manual review in Gramps, but
 never silently asserted as fact.
+
+Emigration: each distinct destination a person's documents state becomes
+one ``EMIG`` event (M062/S03) -- ``TYPE`` carries the destination (GEDCOM
+5.5.1 has no dedicated destination tag), ``PLAC`` the place the row itself
+recorded when it states one, ``NOTE`` the verbatim row, and one ``SOUR``
+per stating document.  A person with no emigration statement emits no
+EMIG block, so their record stays byte-identical.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -26,9 +34,19 @@ from .kinship import (
     kinship_dot_member_ids,
     kinship_of,
 )
-from .models import Person, Relationship
+from .models import FactStatement, Person, Relationship
+
+# Child of the application logger the CLI configures (``odessa`` in
+# ``logging_setup``), so the per-file EMIG count is visible in a real run's
+# console/file handler as well as under caplog.  A module-scoped
+# ``__name__`` logger (``odessa_tool.gedcom_export``) would propagate to
+# the unconfigured root and silently drop the INFO line.
+_log = logging.getLogger("odessa.gedcom_export")
 
 _MAX_LINE_VALUE_LEN = 200
+
+#: GEDCOM 5.5.1 event tag for a stated emigration (M062/S03).
+_EMIG_TAG = "EMIG"
 
 _MONTH_ABBREVS = {
     "jan": "JAN", "feb": "FEB", "mar": "MAR", "apr": "APR", "may": "MAY", "jun": "JUN",
@@ -104,6 +122,79 @@ def _add_text(lines: list[str], level: int, tag: str, text: str) -> None:
                 lines.append(f"{level + 1} CONT {chunk}")
             else:
                 lines.append(f"{level + 1} CONC {chunk}")
+
+
+def _emigration_destination_groups(
+    person: Person,
+) -> list[tuple[str, list[FactStatement]]]:
+    """Group the person's emigration claims by destination (M062/S03).
+
+    One GEDCOM EMIG event is one *claim*: the same destination stated by
+    two documents is one event that cites both documents (the multi-SOUR
+    shape M065/S03 established for facts), while two documents stating
+    different destinations stay two events -- a person either went to one
+    place or the documents disagree, and collapsing the disagreement into
+    one event would hide it exactly as the single-winner citation used to.
+
+    Groups keep arrival order (D193): the order the destinations first
+    appear in ``person.statements_for``.  A statement with an empty
+    destination text cannot be rendered as ``Emigration to`` and is
+    skipped; the crawl's merge policy never stores one, so that guard is
+    only for a hand-built store.
+    """
+    groups: dict[str, list[FactStatement]] = {}
+    order: list[str] = []
+    for statement in person.statements_for("emigration_destination"):
+        destination = statement.value_text()
+        if not destination:
+            continue
+        if destination not in groups:
+            groups[destination] = []
+            order.append(destination)
+        groups[destination].append(statement)
+    return [(destination, groups[destination]) for destination in order]
+
+
+def _emigration_recorded_place(
+    person: Person, statements: list[FactStatement],
+) -> str | None:
+    """The place the emigration row itself recorded, if it stated one.
+
+    A children row may state a genuine place beside the migration remark
+    (``1855 Tarutino   to Canada``): extraction keeps both claims, and
+    both cite the same verbatim row.  The row is the join key -- a
+    ``birth_place`` statement that cites one of this group's rows, from
+    the same document, is the place this EMIG event records.  Matching on
+    the document URL alone would be too loose: another row of the same
+    family sheet can state a different place for a different fact.
+
+    The common ``to Canada`` cell states no place at all, so the event
+    carries no PLAC line rather than a fabricated one.
+
+    A birth place is the departure place a GEDCOM EMIG event names --
+    the destination is already the event's TYPE -- so the place recorded
+    on the row travels with the claim instead of being thrown away.
+    """
+    rows: set[str] = set()
+    urls: set[str] = set()
+    for statement in statements:
+        if statement.document_url:
+            urls.add(statement.document_url)
+        for source in statement.evidence:
+            if source.evidence_text:
+                rows.add(source.evidence_text)
+    if not rows:
+        return None
+    for birth in person.statements_for("birth_place"):
+        if birth.document_url not in urls:
+            continue
+        if any(
+            source.evidence_text in rows
+            for source in birth.evidence
+            if source.evidence_text
+        ):
+            return birth.value_text() or None
+    return None
 
 
 def _format_provenance(rel: Relationship, relation_phrase: str) -> str:
@@ -335,6 +426,50 @@ def write_gedcom(
             lines.append(f"{level + 1} DATA")
             _add_text(lines, level + 2, "TEXT", evidence_text)
 
+    def _emit_citations_for_statements(
+        lines: list[str], level: int, statements: list[FactStatement],
+    ) -> None:
+        """Cite every document behind an explicit statement set (M065/S03).
+
+        The shared body of the multi-SOUR path: one citation per distinct
+        ``(document_url, evidence_text)`` pair, in arrival order.  The
+        field-driven :func:`_emit_statement_citations` and the emigration
+        emitter both call this, so there is exactly one citation
+        mechanism in the writer.
+
+        Three shapes, matching the store's own semantics:
+
+        * a SOURCE-LESS statement (empty ``document_url`` -- a
+          provenance-less copy or a value with no document) cites nothing:
+          honest absence, never a fabricated SOUR;
+        * a statement with evidence rows contributes one pair per row
+          ``(document_url, evidence_text)``, so a claim corroborated by two
+          rows on the same sheet yields two visible citations;
+        * a statement with a document but no evidence rows contributes
+          ``(document_url, "")`` -- the empty ``TEXT`` line is the D028
+          visible gap, not a dropped citation.
+        """
+        seen: list[tuple[str, str]] = []
+        for statement in statements:
+            url = statement.document_url
+            if not url:
+                continue
+            if statement.evidence:
+                for fact_source in statement.evidence:
+                    pair = (url, fact_source.evidence_text)
+                    if pair not in seen:
+                        seen.append(pair)
+            else:
+                pair = (url, "")
+                if pair not in seen:
+                    seen.append(pair)
+        for url, evidence_text in seen:
+            snum = _register_source(url)
+            lines.append(f"{level} SOUR @S{snum}@")
+            lines.append(f"{level + 1} PAGE {_escape(url)}")
+            lines.append(f"{level + 1} DATA")
+            _add_text(lines, level + 2, "TEXT", evidence_text)
+
     def _emit_statement_citations(
         lines: list[str], level: int, person: Person, fields: list[str],
     ) -> None:
@@ -351,42 +486,15 @@ def write_gedcom(
         fields of one fact block -- so a single-document graph still emits
         exactly one citation and the ``@S<n>@`` numbering is unchanged.
 
-        Three shapes, matching the store's own semantics:
-
-        * a SOURCE-LESS statement (empty ``document_url`` -- a
-          provenance-less copy or a value with no document) cites nothing:
-          honest absence, never a fabricated SOUR;
-        * a statement with evidence rows contributes one pair per row
-          ``(document_url, evidence_text)``, so a claim corroborated by two
-          rows on the same sheet yields two visible citations;
-        * a statement with a document but no evidence rows contributes
-          ``(document_url, "")`` -- the empty ``TEXT`` line is the D028
-          visible gap, not a dropped citation.
-
         Arrival order is canonical (D193): fields in the caller's order,
         then ``statements_for`` order within each field.
         """
-        seen: list[tuple[str, str]] = []
-        for field in fields:
-            for statement in person.statements_for(field):
-                url = statement.document_url
-                if not url:
-                    continue
-                if statement.evidence:
-                    for fact_source in statement.evidence:
-                        pair = (url, fact_source.evidence_text)
-                        if pair not in seen:
-                            seen.append(pair)
-                else:
-                    pair = (url, "")
-                    if pair not in seen:
-                        seen.append(pair)
-        for url, evidence_text in seen:
-            snum = _register_source(url)
-            lines.append(f"{level} SOUR @S{snum}@")
-            lines.append(f"{level + 1} PAGE {_escape(url)}")
-            lines.append(f"{level + 1} DATA")
-            _add_text(lines, level + 2, "TEXT", evidence_text)
+        statements = [
+            statement
+            for field in fields
+            for statement in person.statements_for(field)
+        ]
+        _emit_citations_for_statements(lines, level, statements)
 
     lines: list[str] = []
 
@@ -403,6 +511,7 @@ def write_gedcom(
     _add_text(lines, 1, "NAME", submitter_name)
 
     # INDI records
+    emigration_events_written = 0
     for person in people:
         xref = indi_xref[person.id]
         lines.append(f"0 {xref} INDI")
@@ -476,6 +585,35 @@ def write_gedcom(
                 ["death_year", "death_place", "death_context"],
             )
 
+        # M062/S03: one EMIG event per distinct destination the person's
+        # documents state.  The destination is the TYPE (GEDCOM 5.5.1 has
+        # no dedicated destination field), the row's recorded place -- when
+        # it stated one -- is PLAC, the verbatim row is NOTE, and the
+        # multi-SOUR path cites every document that stated it.  A person
+        # with no emigration statement emits nothing here, so their record
+        # is byte-identical to the pre-M062 writer's.
+        for destination, emigration_statements in _emigration_destination_groups(person):
+            lines.append(f"1 {_EMIG_TAG}")
+            _add_text(lines, 2, "TYPE", f"Emigration to {destination}")
+            recorded_place = _emigration_recorded_place(
+                person, emigration_statements,
+            )
+            if recorded_place:
+                _add_text(lines, 2, "PLAC", recorded_place)
+            # One NOTE per distinct verbatim row, so two documents that
+            # agree on the destination still show the wording each used.
+            note_rows: list[str] = []
+            for statement in emigration_statements:
+                for source in statement.evidence:
+                    if source.evidence_text and source.evidence_text not in note_rows:
+                        note_rows.append(source.evidence_text)
+            for row_text in note_rows:
+                _add_text(lines, 2, "NOTE", row_text)
+            _emit_citations_for_statements(
+                lines, 2, emigration_statements,
+            )
+            emigration_events_written += 1
+
         for fam_id in famc_of_child.get(person.id, []):
             lines.append(f"1 FAMC {fam_xref[fam_id]}")
         for fam_id in fams_of_parent.get(person.id, []):
@@ -527,6 +665,17 @@ def write_gedcom(
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # M062/S03 observability: the count of EMIG events this file carries.
+    # A number only -- no person, place or destination (INV-05 review
+    # discipline, the same rule the extraction count line follows).  A run
+    # with no emigration stays quiet at INFO; the zero is still on the
+    # DEBUG record for a file-handler run.
+    if emigration_events_written:
+        _log.info(
+            "GEDCOM emigration events written: %d", emigration_events_written,
+        )
+    else:
+        _log.debug("GEDCOM emigration events written: 0")
 
 
 def gedcom_blood_relatives_ids(graph: PersonGraph, root_id: str) -> set[str]:

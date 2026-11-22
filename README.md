@@ -271,6 +271,38 @@ never writes the file.
 python3 scripts/validate_gedcom.py odessa_results/<base>*.ged
 ```
 
+### Emigration remarks
+
+A children-row cell that reads `to <Destination>` (or `nach <Destination>`)
+-- `to Canada`, `nach Kaukasus` -- is an **emigration remark, not a birth
+place**. The extractor stores it as an `emigration_destination` fact with
+the verbatim register row as evidence, so it never lands in `birth_place`.
+A genuine `<Village>, Caucasus` birth place and a `d. <year> in Siberia`
+death place keep their existing reading; only the remark shape migrates.
+
+Where it surfaces:
+
+- The review explorer renders an `emigration` section beside the derived
+  facts -- one correctable row per document claim (destination, verbatim
+  row, citing document, winner badge), with a `conflicting destinations`
+  badge when the documents disagree. The derived fact is corrected through
+  the same verdict route as the vital facts.
+- The GEDCOM export writes one `1 EMIG` event per distinct stated
+  destination: `2 TYPE Emigration to <destination>`, `2 NOTE` per verbatim
+  row, the shared `2 SOUR` citations, and `2 PLAC` only when that same row
+  recorded a departure place. A person with no emigration statement is
+  exported byte-identically to before.
+
+A corpus-wide audit is `scripts/m062_emigration_census.py`: it reads a
+replay's review export (counts only, no names) and prints the destination
+class distribution, the `to <Destination>` birth-place leak check over the
+review index, the people CSV and the GEDCOM `2 PLAC` values, and the
+replay's own cache/live-request provenance. A replay that served cache
+misses is reported `DEGRADED` with its miss count and its measurements
+suppressed -- a partial corpus is never printed as a corpus figure. The
+recorded distribution and the owed operator run are in
+[`docs/open_tasks.md`](docs/open_tasks.md) section 74.
+
 ### The review export
 
 When `review` is among `--formats` (it is by default), the run also

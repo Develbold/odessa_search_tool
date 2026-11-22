@@ -1138,11 +1138,17 @@ def test_runner_writes_its_provenance_json_on_an_aborted_run(tmp_path, capsys):
     assert payload["live_requests"] == 0
     assert payload["search_log_live_request_lines"] == 0
     # Name-free: counts, the log filename and a miss sample count only.
+    # M062/S04 adds the producer's own ``misses_served`` and ``degraded``
+    # fields (the emigration census refuses a report whose flag contradicts
+    # its counts); they are still counts/booleans, never a name or a URL.
     assert set(payload) == {
         "exit", "cache_hits", "cache_misses", "live_requests",
         "search_log_live_request_lines", "search_log", "missed_samples",
-        "on_miss", "aborted",
+        "on_miss", "aborted", "misses_served", "degraded",
     }
+    # An aborted replay stopped before answering any miss.
+    assert payload["misses_served"] == 0
+    assert payload["degraded"] is False
     assert payload["search_log"].startswith("search_log_")
 
 

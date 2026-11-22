@@ -63,7 +63,7 @@ class DeathContext:
         return f"{self.war}|{self.kind}|{self.year or ''}"
 
 
-#: The six vital fields whose value is DERIVED from the statement store
+#: The scalar fields whose value is DERIVED from the statement store
 #: (``Person.statements`` + ``Person.winner``) rather than stored on the
 #: Person.  ``death_kind`` is deliberately absent: it is a plain field
 #: beside the derived ``death_context`` (it duplicates
@@ -73,6 +73,14 @@ class DeathContext:
 #: ``_assign_scalar`` path that funnels into it) -- a direct attribute
 #: assignment outside ``models.py`` is rejected by the source scan in
 #: ``tests/test_fact_statements.py``.
+#:
+#: ``emigration_destination`` (M062/S01) joins the vital fields: a
+#: children-row remark shaped ``to Canada`` / ``nach Caucasus`` states
+#: where the child went, not where they were born, so it needs a
+#: statement slot of its own beside ``birth_place`` rather than being
+#: folded into it.  Its value is the destination text as the document
+#: wrote it; the matched row is the statement's evidence, exactly like
+#: every other claim.
 STATEMENT_FIELDS: tuple[str, ...] = (
     "birth_year",
     "birth_place",
@@ -80,6 +88,7 @@ STATEMENT_FIELDS: tuple[str, ...] = (
     "death_place",
     "sex",
     "death_context",
+    "emigration_destination",
 )
 
 
@@ -208,7 +217,7 @@ class Person:
     of truth for a stated value -- keyed by ``(field, value,
     document_url)`` and holding a :class:`FactStatement` per distinct
     claim -- and ``winner`` maps each field to the ``statement_id`` that
-    currently supplies the scalar.  The six fields in
+    currently supplies the scalar.  The fields in
     :data:`STATEMENT_FIELDS` are properties resolving through that
     pointer (their setters exist only for the provenance-less compatibility
     path below); ``death_kind`` stays a plain field beside them.  One
@@ -279,6 +288,7 @@ class Person:
         death_place: Optional[str] = None,
         death_context: Optional[DeathContext] = None,
         death_kind: Optional[str] = None,
+        emigration_destination: Optional[str] = None,
         notes: Optional[list[str]] = None,
         sources: Optional[list[str]] = None,
         depth_discovered: int = 0,
@@ -314,6 +324,7 @@ class Person:
             ("death_year", death_year),
             ("death_place", death_place),
             ("death_context", death_context),
+            ("emigration_destination", emigration_destination),
         ):
             if value is not None and value != "":
                 self._assign_scalar(field_name, value)
@@ -395,6 +406,18 @@ class Person:
     @death_context.setter
     def death_context(self, value: Optional[DeathContext]) -> None:
         self._assign_scalar("death_context", value)
+
+    @property
+    def emigration_destination(self) -> Optional[str]:
+        """Where a children-row emigration remark says the child went
+        (M062/S01): the destination text the document stated, or None.
+        A distinct field from ``birth_place`` -- a row shaped
+        ``to Canada`` is a migration remark, never a birthplace."""
+        return self._derived("emigration_destination")
+
+    @emigration_destination.setter
+    def emigration_destination(self, value: Optional[str]) -> None:
+        self._assign_scalar("emigration_destination", value)
 
     # -- the one statement funnel ---------------------------------------
 

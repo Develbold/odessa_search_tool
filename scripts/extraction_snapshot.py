@@ -51,12 +51,21 @@ def snapshot_extraction(
     extraction fact and never reach an export, so they are always dropped
     from the snapshot: they must not churn the byte-stable extraction
     contract the two original fixture entries are pinned on.
+
+    ``PersonFact.emigration_destination`` (M062/S01) is an additive
+    optional field on the same contract as ``death_context``: omitted while
+    None, so every pre-M062 golden entry keeps its exact bytes and the key
+    appears only when a children-row migration remark was recognized.
     """
     result = extract_relatives(document_text, subject_given, subject_surname, document_url)
     payload = asdict(result)
     for fact in payload.get("person_facts", []):
         if fact.get("death_context") is None:
             fact.pop("death_context", None)
+        # M062/S01: an additive optional field on the same contract -- a
+        # pre-M062 document states no emigration, so its bytes stay stable.
+        if fact.get("emigration_destination") is None:
+            fact.pop("emigration_destination", None)
         # M060/S02: ``row_name_is_fact_subject`` is crawl ROUTING metadata
         # (which cell of the row named this fact's person), not an
         # extraction fact: it never reaches an export and must not churn

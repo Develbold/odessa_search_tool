@@ -8864,3 +8864,201 @@ The watchlist-bearing checkout's `--tree` scan is the only scan that actually ru
 Residue recorded by category (name-free, unconfirmed scope per the M059 boundary — operator confirmation owed before any further purge): two unwatchlisted recorded-wife surnames remain beside the M061 mother-cell narration in `odessa_tool/crawl.py` (the "maiden"/"other recorded wife" roles in those same comment blocks and the bug-ticket §63 rows around them). The per-clone pre-commit gate (`git config core.hooksPath .githooks`) is not enabled on this clone; enabling it per clone is the standing re-entry guard.
 
 Verification: `scripts/scan_personal_data.py --tree` exit 1 before / exit 0 after; full offline suite re-run green on the remediated tree.
+
+## 74. M062/S04 emigration census and closeout: the instrument, the recorded destination reference, the zero-birth-place check, the explorer/GEDCOM UAT results, and the owed operator replay (2026-11-22)
+
+M062 made a children-row migration remark (`to Canada` / `nach Kaukasus`) a
+first-class `emigration_destination` fact instead of a `birth_place` value,
+rendered it in the review explorer and exported it as a GEDCOM 5.5.1 `EMIG`
+event. This section is the milestone's closeout record: what the census
+instrument measures, the roadmap's recorded distribution it compares
+against, the UAT results already executed in this worktree, and the
+**operator replay that is still owed** because this checkout carries no
+corpus. Everything below is a class name, a count, a command or a fixed
+reason string (INV-05: no person name, id, export filename or document
+text).
+
+### What the census measures
+
+`scripts/m062_emigration_census.py` reads one replay's review export and
+prints, counts only:
+
+1. **Destination class distribution.** Every `emigration_destination`
+   statement is classified through one documented map into the six classes
+   the roadmap measured plus an `unmapped` bucket. It prints statement,
+   person and document counts per class, the distinct wording count, and
+   the derived/winner/undocumented statement counts. Raw destination
+   wordings are read but never printed.
+2. **The zero-`to <Destination>`-birth-place check.** Every `birth_place`
+   value on every available surface is scanned for the migration marker:
+   the review index's statements and derived facts, the people CSV's
+   `birth_place` column and the GEDCOM `2 PLAC` values. The marker regex is
+   word-bounded (`to`/`nach` + a word), so `Toronto`/`Nachod` never match.
+   An absent CSV or GEDCOM surface prints `n/a` and is excluded from the
+   total, never counted as clean.
+3. **Replay provenance.** The cache-only runner's `--report-json` payload
+   (or captured stdout) is read through the project's shared M064
+   provenance instrument. `CLEAN` = exit 0, zero live requests, zero
+   live-request log lines, zero cache misses; `DEGRADED` = completed with
+   at least one served miss; `FAILED` = abort, live request, missing or
+   inconsistent provenance.
+
+**A DEGRADED or FAILED replay prints its miss count and suppresses every
+measurement** (`null` in `--json`). A partial-corpus distribution would look
+exactly like a corpus figure, so it is never printed as one — that is the
+slice's verification contract, not an omission.
+
+Exit codes: 0 CLEAN with every check held; 1 FAILED or a failed check; 2 bad
+input; 3 DEGRADED.
+
+### The recorded destination reference (roadmap measurement, not re-measured here)
+
+The M062 roadmap's corpus survey measured ~159 shaped children-row remarks
+across 39 documents. The census embeds that recorded distribution as an
+informational reference (`MEASURED_CLASS_DISTRIBUTION`) and prints it, with
+a per-class delta, beside a clean replay's counts — **reported, never
+gated**, because a replay's population depends on its subject and request
+budget:
+
+| destination class | shaped rows (recorded) |
+| --- | --- |
+| America | 97 |
+| Caucasus | 14 |
+| Canada | 12 |
+| USA | 11 |
+| Siberia | 6 |
+| Brazil | 5 |
+| **six named classes, total** | **145** |
+
+The roadmap's ~159 shaped-row total is larger than the 145 named by the
+six classes, so up to 14 shaped rows fall outside the reviewed class
+vocabulary; the census reports exactly those as `unmapped` rather than
+guessing them into a class. The corpus shape the reference was measured on
+is **39 documents, ~159 shaped children-row remarks**; a replay's own
+population (people/documents the export covers) is printed in the report's
+`index` line and must be recorded beside the census figures so a small
+export is never read as a small prevalence.
+
+```
+expected_class_reference: America=97 Caucasus=14 Canada=12 USA=11 Siberia=6 Brazil=5 named_total=145 ...
+```
+
+### The zero-birth-place check: what is proven and what is owed
+
+- **Proven offline over synthetic exports** (S03 UAT-06, gsd_uat_exec
+  `4d3b1a83-4969-4eff-ae60-e44177c1415f`): driven through the real crawl
+  orchestrator with only the network seams stubbed, a remark-only children
+  row produces no `birth_place`/`birth_year` at model level, no statement
+  value carries the remark, and no `2 PLAC to <Destination>` survives. The
+  scan had emigration TYPE/NOTE and citation content to exclude, so it was
+  not vacuous; a separate probe proved the pre-M062 positional read yields
+  `birth_place='to Canada'` (the failure this milestone removes). The
+  boundary row stating both a place and a remark keeps the birthplace and
+  gains the EMIG departure place (S03 UAT-07).
+- **Owed corpus-wide**: the census performs the same scan over a real
+  replay's review index, people CSV and GEDCOM. Nothing in this checkout
+  can stand in for that run.
+
+### Explorer UAT results (S02, verdict PASS, 9/9 checks)
+
+Executed in this worktree on 2026-11-22 (`62-02-ASSESSMENT.md`):
+
+| check | mode | result | evidence |
+| --- | --- | --- | --- |
+| full offline suite | runtime | PASS | 3851 passed, 4 skipped, 1 xfailed (skip gates documented) |
+| explorer emigration + statement batteries | runtime | PASS | 28 passed (`tests/test_review_explorer_emigration.py`, `tests/test_review_explorer_statements.py`) |
+| docs/explorer battery | runtime | PASS | 7 passed (`tests/test_docs_review_explorer.py`) |
+| served data path: the export carries the emigration fact and both claims | runtime | PASS | 5 named tests; index fact has `fact_id`/`stable_fact_id`, statements keep both claims with exactly one winner |
+| correction through the shared verdict route | runtime | PASS | `POST /api/verdicts` on `<person>/emigration_destination`; `/api/open` reports it judged |
+| browser: conflict fixture renders the section | browser | PASS | heading + verbatim Canada/Caucasus rows + per-row document links + one winner badge + `conflicting destinations` tooltip; bystander silent; screenshots in `.artifacts/browser/2026-11-22T15-06-*` |
+| browser: correction surface reachable | browser | PASS | standard verdict controls present; correct→clear cycle left the page functional |
+| render pins over the served shell | runtime | PASS | 8 pinned tests (row/column shape, data-driven winner, statement-derived disagree flag, silent without statements, no markup from data) |
+| count surfacing | runtime | PASS | per-person statement list carries the rows; per-document DEBUG line stays numbers-only |
+
+### GEDCOM UAT results (S03, verdict PASS, 9/9 checks)
+
+Re-executed live in this worktree (`62-03-ASSESSMENT.md`, every row an
+`gsd_uat_exec` evidence id):
+
+| check | result | evidence |
+| --- | --- | --- |
+| EMIG block shape, single document | PASS | one `1 EMIG` / `2 TYPE Emigration to Canada` / `2 PLAC Wittenberg` / verbatim `2 NOTE` / `2 SOUR` with `3 PAGE` + `4 TEXT` |
+| multi-document same destination | PASS | one event, two `2 SOUR`, one `2 NOTE` per distinct verbatim row |
+| validator end to end | PASS | tracked `scripts/validate_gedcom.py` subprocess: exit 0, `ok=true`, `errors==[]`, zero `dangling_*`, `INDI=1`/`SOUR=2` |
+| unchanged person byte-identity | PASS | byte-identical to the pre-change golden; no `EMIG` |
+| unchanged beside an emigrant | PASS | mixed-export INDI block byte-identical to the standalone golden |
+| no destination in birth places/fact values | PASS | zero `to`/`nach` wording in fact values outside EMIG and outside the citation subtree; non-vacuity proven |
+| place AND remark on one row | PASS | birthplace kept (`Wittenberg`) and `2 TYPE Emigration to Canada` with `2 PLAC Wittenberg` |
+| observability | PASS | one numbers-only `GEDCOM emigration events written: N` INFO line per written file, landing in `search_log_*.txt`; zero only at DEBUG |
+| GEDCOM battery + full suite | PASS | 74 passed across the five GEDCOM files; full suite 3866 passed / 4 skipped / 1 xfailed; INV-05 tree scan 0 hits |
+
+### Reproduce (name-free): the operator's two-step run
+
+The census never touches the network; the operator's warm-cache replay is
+the single network-touching step, and it writes its own provenance report:
+
+```bash
+# 1. cache-only replay (main checkout: warm .odessa_cache + reviewed corpus)
+python3 scripts/reexport_cache_only.py \
+    --given <given> --surname <surname> --contact <contact> \
+    --output-dir odessa_results/M062_replay \
+    --cache-dir .odessa_cache \
+    --max-tree-search-depth 2 --max-generations 5 --max-requests 5000 \
+    --on-miss empty404 \
+    --report-json odessa_results/M062_replay/m062_replay_provenance.json
+
+# 2. the census over that replay's own export
+python3 scripts/m062_emigration_census.py \
+    --export-dir odessa_results/M062_replay \
+    --replay-json odessa_results/M062_replay/m062_replay_provenance.json \
+    --write-json odessa_results/M062_replay/m062_census.json
+```
+
+Acceptance is the run's own verdict: `CLEAN` plus
+`birth_place_leaks_zero=true` is the evidence. A `DEGRADED` run is recorded
+with its miss count and gates nothing. A `CLEAN` run whose export has zero
+emigration statements prints an explicit warning and is not evidence of a
+zero-prevalence corpus.
+
+### Owed operator step (explicit, not claimed as done)
+
+**No fresh-replay census number is claimed here.** This worktree carries no
+`.odessa_cache` and no `*_review.json`; `odessa_results/` holds only graph
+CSVs and DOT files. The instrument is proven over synthetic exports
+(a CLEAN run prints its distribution and `total=0` leak check; a DEGRADED
+run prints `verdict=DEGRADED cache_misses=N` and suppresses every
+measurement), and the roadmap's recorded distribution above is the only
+corpus figure in this record. Record the operator run as a dated subsection
+beside it — verdict, hit/miss/live counts, the per-class distribution with
+its delta against the reference, the leak-check total with each measured
+surface, and the population the export covers.
+
+### Verification for this slice (this worktree, 2026-11-22)
+
+- `.venv/bin/pytest -q tests/test_m062_emigration_census.py` — 52 passed
+  (49 at T01 + 3 T02 tests pinning the recorded reference distribution, its
+  report line and its JSON payload).
+- `.venv/bin/pytest -q tests/test_reexport_cache_only.py` — 14 passed (the
+  runner payload the census reads, including the producer-side `degraded`
+  flag).
+- `.venv/bin/pytest -q --deselect
+  tests/test_invariants.py::test_inv_05_no_real_personal_data_in_tracked_files`
+  — **3922 passed, 4 skipped, 1 deselected, 1 xfailed, 0 failed** (95.5s).
+  The four skips are the standing documented gates (optional graph extras
+  absent, the live-network env gate unset, the exactly-one-export census
+  gate, the operator-owed ground-truth corpus gate). The deselected INV-05
+  node was classified separately: this worktree **does** carry the
+  operator watchlist (35 rows), the node passes on its own (1 passed),
+  and `python3 scripts/scan_personal_data.py --tree` reports **0 hit(s) —
+  clean** (exit 0). There is no INV-05 red to classify; the deselect is
+  the slice plan's explicit invocation, not a masking of a failure.
+- `.venv/bin/pytest -q tests/test_docs_gedcom_scopes.py
+  tests/test_docs_relationship_audit.py tests/test_docs_review_continuity.py
+  tests/test_docs_review_explorer.py tests/test_docs_search_order.py` — 49
+  passed (the doc/explorer regression batteries, unchanged by this
+  section).
+
+Evidence ids for those closeout runs (name-free): census battery
+`c27a527a`, cache-only runner `82e0509c`, repo-wide suite `6d23f703`,
+docs battery `389062dd`, INV-05 guard node `31053847`, tree scan
+`424cebbd`.

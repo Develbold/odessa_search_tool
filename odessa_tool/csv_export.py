@@ -14,16 +14,20 @@ from .graph import PersonGraph
 from .models import Person
 
 
-#: The five per-field statement-source columns appended after ``sources``
+#: The per-field statement-source columns appended after ``sources``
 #: (D196). ``sex`` is deliberately excluded from the widened CSV: the
 #: review export's statement block covers it, and the CSV reviewer only
-#: needs the dated factual fields that can disagree.
+#: needs the dated factual fields that can disagree. ``death_context`` and
+#: ``emigration_destination`` (M062/S01) are included because both are
+#: compound/non-date claims a reviewer must be able to compare per
+#: document, exactly like the dated facts.
 _STATEMENT_SOURCE_FIELDS: tuple[str, ...] = (
     "birth_year",
     "birth_place",
     "death_year",
     "death_place",
     "death_context",
+    "emigration_destination",
 )
 
 

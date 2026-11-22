@@ -3312,6 +3312,11 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
    correct-verdict badge.  Strictly data-driven: only a truthy
    stmt.winner renders it. */
 .winner-badge { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; border-radius: 3px; background: #d4f4dd; color: #1a6630; border: 1px solid #9fae91; }
+/* M062 S02: a person whose documents state DIFFERENT emigration
+   destinations is flagged at the section heading -- the reviewer must see
+   that the derived value resolved a conflict, not that the documents
+   agreed.  Rendered strictly when the served statement values disagree. */
+.disagree-badge { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.35rem; border-radius: 3px; background: #f4e8d4; color: #7a3d1e; border: 1px solid #c9a06a; margin-left: 0.5rem; }
 .verdict-incorrect { background: #f4d4d4; color: #6b1a1a; }
 .verdict-comment-text { font-size: 0.78rem; color: #4a3f2f; font-style: italic; display: block; margin-bottom: 0.2rem; }
 .verdict-input { font-size: 0.78rem; border: 1px solid #b9b29f; border-radius: 3px; padding: 0.15rem 0.3rem; width: 100px; }
@@ -4247,6 +4252,64 @@ function statementSection(statements) {
   return box;
 }
 
+/* M062 S02: a person's emigration remarks, rendered as their own rows
+   beside the derived facts (the same store the export serves -- no second
+   parser, S01 owns the extraction).  The destination is the statement's
+   own stated value, the evidence cell carries the verbatim children-row
+   line, and the document cell is the shared clickable provenance.  The
+   winner badge marks the one claim the derived emigration_destination
+   fact kept, exactly as the vital statement table does. */
+function emigrationStatements(person) {
+  return (person.statements || []).filter(function (stmt) {
+    return !!stmt && stmt.field === "emigration_destination";
+  });
+}
+
+function emigrationSection(person) {
+  var box = el("div", "emigration-section");
+  var statements = emigrationStatements(person);
+  if (!statements.length) { return box; }
+  var heading = el("h3", null, "emigration");
+  /* Distinct stated destinations, in arrival order.  A person whose
+     documents name two different destinations gets the flag; the flag is
+     derived only from the served statements, never from the winner. */
+  var destinations = [];
+  statements.forEach(function (stmt) {
+    var value = (stmt.value === undefined || stmt.value === null) ? "" : String(stmt.value);
+    if (value && destinations.indexOf(value) === -1) { destinations.push(value); }
+  });
+  if (destinations.length > 1) {
+    var flag = el("span", "disagree-badge", "conflicting destinations");
+    flag.title = "documents state different destinations: " + destinations.join(", ");
+    heading.appendChild(flag);
+  }
+  box.appendChild(heading);
+  var table = document.createElement("table");
+  var head = document.createElement("tr");
+  ["destination", "evidence text", "document", "winner"].forEach(function (label) {
+    head.appendChild(el("th", null, label));
+  });
+  table.appendChild(head);
+  statements.forEach(function (stmt) {
+    var row = document.createElement("tr");
+    row.appendChild(el("td", null, stmt.value));
+    var evidenceList = stmt.evidence || [];
+    row.appendChild(statementEvidence(evidenceList));
+    var firstEvidenceText = evidenceList.length ? evidenceList[0].evidence_text : null;
+    row.appendChild(provenanceCell(stmt.document, stmt.document_url, firstEvidenceText));
+    var winnerCell = el("td");
+    if (stmt.winner) {
+      var badge = el("span", "winner-badge", "winner");
+      badge.title = "the destination the derived fact kept";
+      winnerCell.appendChild(badge);
+    }
+    row.appendChild(winnerCell);
+    table.appendChild(row);
+  });
+  box.appendChild(table);
+  return box;
+}
+
 /* The honest did-not-load note shared by both graph shapes: an <img>
    whose file 404s (the onerror path) and an SVG whose fetch or parse
    failed (the inline path below) degrade to the same note -- the
@@ -4453,6 +4516,11 @@ function renderPerson(person) {
   } else {
     view.appendChild(el("p", "hint", "no vital facts with values were derived"));
   }
+  /* M062 S02: emigration claims get their own section first -- the
+     derived emigration_destination fact above is correctable through the
+     same verdict controls as a vital, and these rows show every stated
+     destination with its verbatim row and document. */
+  view.appendChild(emigrationSection(person));
   /* M065 S04 (R112): the additive statement view sits beside the derived
      winners, so a reviewer sees every stated value and the disagreement
      the merge resolved.  A payload without the additive key degrades to

@@ -21,7 +21,7 @@ claims and winner, and withholding removes claims so a withdrawn value
 cannot reappear.
 
 Scope at T04: enforcement and observability -- a source scan fails any
-production module that assigns one of the six statement fields directly
+production module that assigns one of the statement fields directly
 (the funnel is the only writer), the M063 emission guards are pinned to keep
 a withheld value out of both the statement list and the winner pointer, and
 the funnel's process-wide appended/deduped tally supplies one DEBUG summary
@@ -91,6 +91,7 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
         death_year="1982",
         death_place="Stuttgart",
         death_context=ctx,
+        emigration_destination="Canada",
     )
 
     assert person.sex == "F"
@@ -99,6 +100,7 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
     assert person.death_year == "1982"
     assert person.death_place == "Stuttgart"
     assert person.death_context is ctx
+    assert person.emigration_destination == "Canada"
 
     for field_name in STATEMENT_FIELDS:
         statements = person.statements_for(field_name)
@@ -180,7 +182,7 @@ def test_constructor_rebuilds_the_statement_index_for_a_prebuilt_store():
 # statement grain and dedup (D195)
 # ----------------------------------------------------------------------
 
-def test_statement_fields_constant_is_the_derived_six():
+def test_statement_fields_constant_is_the_derived_set():
     assert STATEMENT_FIELDS == (
         "birth_year",
         "birth_place",
@@ -188,10 +190,11 @@ def test_statement_fields_constant_is_the_derived_six():
         "death_place",
         "sex",
         "death_context",
+        "emigration_destination",
     )
 
 
-def test_the_six_statement_fields_are_properties_not_dataclass_fields():
+def test_the_statement_fields_are_properties_not_dataclass_fields():
     # The properties must not collide with dataclass fields: a declared field
     # of the same name would be assigned by __init__ and the descriptor would
     # silently lose the statement store.
@@ -1293,7 +1296,7 @@ def test_source_scan_ignores_reads_and_other_fields():
 
 
 def test_no_production_module_assigns_a_statement_field_directly():
-    """Every write to the six derived fields goes through the funnel.
+    """Every write to the derived statement fields goes through the funnel.
 
     ``models.py`` owns the property setters and the funnel itself, so it is
     the one exempt file.  Tests are exempt because they exercise the public

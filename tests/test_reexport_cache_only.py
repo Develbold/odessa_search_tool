@@ -14,6 +14,7 @@ document URL is example.invalid.
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import sys
 from pathlib import Path
@@ -297,3 +298,74 @@ def test_full_crawl_fully_covered_completes_with_zero_live_requests(monkeypatch,
     assert session.cache_hit_count == 2  # one per name order
     # The root is the only person: the empty results page yields no relatives.
     assert len(list(graph.people())) == 1
+
+
+# ----------------------------------------------------------------------
+# M062/S04 T01: the report payload states the producer's own verdict. A
+# ``--on-miss empty404`` replay completes with exit 0 even though it served
+# cache misses; a consumer must not have to re-derive "this run is degraded"
+# from the numbers alone (the M062 emigration census reads it, and refuses a
+# report whose flag contradicts its counts).
+# ----------------------------------------------------------------------
+
+class _FakeSession:
+    def __init__(self, hits=0, misses=0, sampled=0):
+        self.cache_hit_count = hits
+        self.cache_misses = misses
+        self.missed_urls = [f"POST https://example.invalid/{i}" for i in range(sampled)]
+
+
+def _build_report(**overrides):
+    kwargs = dict(
+        rc=0, session=_FakeSession(hits=12), live=0,
+        log_name="search_log_20260101_000000.txt", on_miss="abort", aborted=False,
+    )
+    kwargs.update(overrides)
+    return _reexport._build_report(**kwargs)
+
+
+def test_build_report_clean_replay_is_not_degraded():
+    report = _build_report()
+    assert report["cache_hits"] == 12
+    assert report["misses_served"] == 0
+    assert report["degraded"] is False
+
+
+def test_build_report_served_misses_mark_the_run_degraded():
+    report = _build_report(
+        session=_FakeSession(hits=4, misses=3, sampled=3), on_miss="empty404")
+    assert report["cache_misses"] == 3
+    assert report["misses_served"] == 3
+    assert report["degraded"] is True
+
+
+def test_build_report_aborted_run_served_no_miss():
+    """An aborted replay stopped at the first miss: no miss was answered."""
+    report = _build_report(
+        rc=1, session=_FakeSession(hits=0, misses=1, sampled=1), aborted=True)
+    assert report["cache_misses"] == 1
+    assert report["misses_served"] == 0
+    assert report["degraded"] is False
+    assert report["aborted"] is True
+
+
+def test_build_report_without_a_session_is_not_degraded():
+    report = _build_report(session=None)
+    assert report["cache_hits"] is None
+    assert report["cache_misses"] is None
+    assert report["misses_served"] == 0
+    assert report["degraded"] is False
+
+
+def test_report_json_written_by_main_carries_the_degraded_fields(monkeypatch, tmp_path):
+    """The extracted payload reaches the file main() writes (the wiring, not
+    just the helper)."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    report_path = tmp_path / "provenance.json"
+    rc = _reexport.main(_runner_args(tmp_path, "--report-json", str(report_path)))
+    assert rc == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["degraded"] is False
+    assert report["misses_served"] == 0
+    assert report["on_miss"] == "abort"
