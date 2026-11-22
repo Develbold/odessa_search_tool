@@ -170,6 +170,80 @@ def _extract_year(text: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+#: Identity-suffix vocabulary that encodes a STRUCTURAL decision rather
+#: than a birth/death datum. Kept as an explicit list, never inferred from
+#: shape: canonicalization stays a fixed vocabulary, not a heuristic
+#: (INV-02). ``register-parents ...`` is a register's Father/Mother pair
+#: (registers.py), ``parents-...`` the retired parent-pair disagreement
+#: token (kept in the vocabulary so a stale index can never read it as a
+#: birth year), and ``distinct-from-...`` the same-name self-parent
+#: collision.
+_STRUCTURAL_IDENTITY_SUFFIX_PREFIXES = (
+    "register-parents ",
+    "parents-",
+    "distinct-from-",
+)
+
+#: The structural token that encodes a PARENT-COLUMN DISAGREEMENT only.
+#: ``parents-<parent>-<parent>`` was minted by
+#: ``resolve_child_identity_suffix_for_parent_conflict`` before M067/S02
+#: T02; that mint is gone (a parent pair is not identity data), and
+#: ``_identity_index_suffix`` already drops the token (T01), so the mention
+#: merges onto the existing identity and the disagreement is handled at the
+#: relationship layer instead (INV-03: reject the edge, never the person).
+#: The vocabulary is kept because a stale/imported index may still hold one,
+#: and the routing resolvers must never select such an identity for a
+#: parent-column reason. ``register-parents ...`` is deliberately NOT in
+#: this set -- a date-less register row has no other disambiguator, which is
+#: the milestone's explicit no-birth-data sibling exception (S03).
+_PARENT_PAIR_IDENTITY_SUFFIX_PREFIX = "parents-"
+
+#: One fixed prefix for the reviewable INV-03 note a parent-cell
+#: disagreement leaves on the identity that survives (M067/S02 T02).
+#: Stable vocabulary so the review export and tests can recognize the note
+#: without scraping free text.
+_PARENT_DISAGREEMENT_NOTE_PREFIX = "Parent cells disagree"
+
+
+def _is_parent_pair_identity_suffix(value: str | None) -> bool:
+    """Is this suffix a parent-PAIR disagreement token (``parents-...``)?"""
+    if not value:
+        return False
+    return value.strip().lower().startswith(_PARENT_PAIR_IDENTITY_SUFFIX_PREFIX)
+
+
+#: The one structural token that is still identity data: a date-less
+#: register row's own Father/Mother pair (registers.py). ``parents-...`` is
+#: the retired parent-pair DISAGREEMENT token; this is the register parent
+#: COLUMN, which must keep separating two same-named people that have no
+#: birth data at all (M067/S03, INV-02's forbidden-fusion direction).
+_REGISTER_PARENTS_IDENTITY_SUFFIX_PREFIX = "register-parents "
+
+
+def _is_register_parents_identity_suffix(value: str | None) -> bool:
+    """Is this suffix a register parent-COLUMN token (``register-parents ...``)?
+
+    The one parent-based suffix that is still identity data (M067/S02 T01).
+    Distinguishing it from ``_is_parent_pair_identity_suffix`` matters at
+    the routing resolvers: the retired parent-pair token must never pick
+    between people, while this token is exactly the register-only
+    disambiguator two birthless same-named people can differ by (S03).
+    """
+    if not value:
+        return False
+    return value.strip().lower().startswith(_REGISTER_PARENTS_IDENTITY_SUFFIX_PREFIX)
+
+
+def _states_any_birth_data(person: Person) -> bool:
+    """Does this person state a birth year or birth place at all?
+
+    The same predicate the M067 fusion-risk census applies (a death date is
+    not birth data): the register parent column is required as identity
+    data only when BOTH sides state none (S03).
+    """
+    return bool(person.birth_year or person.birth_place)
+
+
 def _canonical_identity_suffix(value: str | None) -> str | None:
     """The identity index's one canonical form for an identity suffix.
 
@@ -193,13 +267,78 @@ def _canonical_identity_suffix(value: str | None) -> str | None:
     arrived in. No edit distance, ever (INV-02): canonicalization only
     ever merges suffixes whose underlying birth data was already equal
     under exactly these comparisons, and it is idempotent --
-    canonicalizing twice yields the same string."""
+    canonicalizing twice yields the same string.
+
+    The machinery's own structural tokens are the one other case
+    (M067/S02). Their marker is normalized but PRESERVED, and their payload
+    is normalized like a place: this keeps the token opaque -- never read as
+    a birth year -- while staying idempotent, so a stored structural suffix
+    can be handed back through this function (the variant-scan and rejoin
+    paths do exactly that) without changing shape. The measured case is
+    ``distinct-from-P1880``, whose three-digit node id would otherwise
+    canonicalize to the birth year "1880" and collide with a real datum.
+    """
     if value is None:
         return None
+    text = value.strip()
+    lowered = text.lower()
+    for marker in _STRUCTURAL_IDENTITY_SUFFIX_PREFIXES:
+        if lowered.startswith(marker):
+            rest = text[len(marker):]
+            return marker + (normalize_place(rest) if rest else "")
     year = _extract_year(value)
     if year is not None:
         return str(year)
     return normalize_place(value)
+
+
+def _identity_index_suffix(value: str | None) -> str | None:
+    """The disambiguator ``get_or_create_person`` actually indexes under.
+
+    The identity key's data component is birth/death data only, matching
+    ``person_identity.stable_person_id``'s content key: birth year, birth
+    place, death year, death place -- never a register parent column. A
+    parent-PAIR disagreement token therefore does not become an index key
+    (M067/S02 T01): the mention that carries it joins the existing default
+    identity, and the disagreement is a relationship-layer decision
+    (INV-03), not a reason to split one person into two nodes.
+
+    Two structural tokens remain index keys, and both stay opaque (see
+    ``_canonical_identity_suffix``) so they can never be read as a datum:
+
+    - ``register-parents ...`` -- the register's own Father/Mother pair,
+      which is the ONLY disambiguator a date-less register row has. This
+      is the milestone's explicit no-birth-data sibling exception
+      (M067/S03), so dropping it would fuse two real, same-named people
+      (INV-02's forbidden direction).
+    - ``distinct-from-...`` -- the same-name self-parent collision split,
+      where a person cannot be their own parent; merging it would break
+      the structural invariant the split exists to protect.
+    """
+    if _is_parent_pair_identity_suffix(value):
+        return None
+    return _canonical_identity_suffix(value)
+
+
+def _birth_death_identity_suffix(
+    birth_year: str | None,
+    birth_place: str | None,
+    death_year: str | None,
+    death_place: str | None,
+) -> str | None:
+    """The canonical identity suffix a fact's OWN birth/death data states.
+
+    One home for the derivation ``resolve_identity_suffix`` returns and
+    ``get_or_create_person`` indexes: fields are consulted in
+    ``stable_person_id``'s order (birth year, birth place, death year,
+    death place), the first stated one is canonicalized, and a fact that
+    states none yields ``None`` (no disambiguator, the default identity).
+    Only birth/death data can enter the identity key here -- no parent
+    column, no node id, no document text."""
+    for value in (birth_year, birth_place, death_year, death_place):
+        if value:
+            return _canonical_identity_suffix(value)
+    return None
 
 
 def _distinct_dated_death_events(
@@ -814,7 +953,23 @@ class PersonGraph:
         # birth data at different shapes (a full date vs the bare year,
         # a place with punctuation noise), and indexing the raw string
         # would mint one Person per stated shape for one real person.
-        index_key = (key.given, key.surname, _canonical_identity_suffix(identity_suffix))
+        #
+        # The index's data component is birth/death data only (M067/S02):
+        # _identity_index_suffix drops a parent-PAIR disagreement token
+        # (`parents-...`), so a parent-cell shift no longer mints a second
+        # node for one person -- the mention joins the existing identity and
+        # the disagreement is left to the relationship layer. The register
+        # parent-column token and the self-parent collision token remain
+        # index keys, opaque, exactly as documented there.
+        index_suffix = _identity_index_suffix(identity_suffix)
+        index_key = (key.given, key.surname, index_suffix)
+        if identity_suffix and index_suffix is None:
+            # Observability for the dropped structural token: no name, no
+            # id, no parent value -- one fixed reason code (INV-05).
+            logger.debug(
+                "[identity-key] action=drop-suffix kind=parent-pair "
+                "reason=not-birth-death-data",
+            )
 
         # D-08 / INV-02: a key missing either name part is non-matchable.
         # Never read from or write to _identity_index for such a key; two
@@ -837,7 +992,7 @@ class PersonGraph:
             surnames={surname},
             depth_discovered=depth,
         )
-        if identity_suffix:
+        if index_suffix:
             person.notes.append(
                 "Identity kept distinct from another same-named person (disambiguated by birth/"
                 "death data or register parent columns) -- verify this split is correct."
@@ -863,19 +1018,25 @@ class PersonGraph:
         death_year: str | None = None, death_place: str | None = None,
         *, source_less: bool = False,
     ) -> str | None:
-        """Would merging a fact with this birth_year/birth_place into the
-        *existing* default (unsuffixed) person under (given, surname)
-        create the same kind of conflict merge_person_attrs would flag
-        with a note? If so, return an identity suffix for the caller to
-        pass to get_or_create_person instead -- routing this fact, and
-        any relationship built from the same document, to a distinct Person
-        rather than silently blending two different same-named people
-        across unrelated source documents (a note alone doesn't stop
-        their families' relationships from merging into one node).
+        """Would merging a fact with this birth_year/birth_place (or its
+        death data) into the *existing* default (unsuffixed) person under
+        (given, surname) create the same kind of conflict
+        merge_person_attrs would flag with a note? If so, return an
+        identity suffix for the caller to pass to get_or_create_person
+        instead -- routing this fact, and any relationship built from the
+        same document, to a distinct Person rather than silently blending
+        two different same-named people across unrelated source documents
+        (a note alone doesn't stop their families' relationships from
+        merging into one node).
 
-        The returned suffix is always canonical
-        (_canonical_identity_suffix), so repeat mentions of the same
-        split-off person hash to the same index key however their birth
+        The returned suffix is always birth/death data and always
+        canonical (_birth_death_identity_suffix over birth year, birth
+        place, death year, death place -- the same four canonical parts
+        ``person_identity.stable_person_id`` keys on). A parent column, a
+        parent-pair disagreement or a node id can never become the suffix
+        here: those are relationship-layer signals (INV-03), not identity
+        data (M067/S02 T01). Canonical form means repeat mentions of the
+        same split-off person hash to the same index key however their
         data happens to be stated -- the full date "22 Sep 1899" and the
         bare year "1899", or a place stated with case/punctuation noise,
         are one split identity, not one node per stated shape.
@@ -1068,8 +1229,8 @@ class PersonGraph:
             )
         )
         if not conflicts_with_default:
-            # Exact-suffix rejoin (M060/S03). The fact's OWN stated birth
-            # data can itself be the disambiguator an already-split-off
+            # Exact-suffix rejoin (M060/S03). The fact's OWN stated birth/
+            # death data can itself be the disambiguator an already-split-off
             # identity is indexed under: when that exact index key exists
             # and names a different person, this fact is a repeat mention
             # of that person, and returning the suffix rejoins it. This is
@@ -1087,7 +1248,11 @@ class PersonGraph:
             # (_canonical_identity_suffix), the same form
             # get_or_create_person indexed, so this compares the
             # machinery's own vocabulary and never an edit distance
-            # (INV-02). ``exact_suffix_identity_route=False`` skips the
+            # (INV-02). Deliberately scoped to the fact's OWN BIRTH data:
+            # M060/S03 excludes death data from this route (pinned by
+            # tests/test_identity_exact_suffix.py), because a death-only
+            # mention is not the birth anchor that split an identity off.
+            # ``exact_suffix_identity_route=False`` skips the
             # lookup entirely, restoring the pre-M060 default path exactly
             # (the field rollback switch; see config.CrawlConfig).
             if self.exact_suffix_identity_route and (birth_year or birth_place):
@@ -1120,8 +1285,8 @@ class PersonGraph:
         ]
         if len(agreeing) == 1:
             return self._log_identity_rejoined(agreeing[0])
-        minted_suffix = _canonical_identity_suffix(
-            birth_year or birth_place or death_year or death_place
+        minted_suffix = _birth_death_identity_suffix(
+            birth_year, birth_place, death_year, death_place,
         )
         # The agreeing-fact half (M064/S03 T02). ``birth_agrees_with_default``
         # is exactly ``_fact_positively_agrees_with_variant`` against the
@@ -1428,7 +1593,7 @@ class PersonGraph:
         if not key.is_matchable:
             return False
         existing_id = self._identity_index.get(
-            (key.given, key.surname, _canonical_identity_suffix(identity_suffix)),
+            (key.given, key.surname, _identity_index_suffix(identity_suffix)),
         )
         if existing_id is None:
             return False
@@ -1473,12 +1638,11 @@ class PersonGraph:
         a row stated with more than one co-parent contributes nothing.
 
         Deliberately NOT included: the pair the row was BORN into (a child
-        row's father/mother cells). That pair is already the evidence of the
-        existing parent-pair split (``resolve_child_identity_suffix_for_parent_conflict``,
-        which acts on a full stated pair against recorded parents), and
-        re-deciding it here minted identities on every register row whose
-        parent cells merely spelled a recorded parent differently -- measured
-        on the warm cache. One signal, one home.
+        row's father/mother cells). Deciding that here minted identities on
+        every register row whose parent cells merely spelled a recorded parent
+        differently -- measured on the warm cache. One signal, one home: a
+        parent-cell disagreement is a relationship-layer note (M067/S02 T02,
+        ``record_parent_disagreement_note``), never an identity suffix.
 
         ``identity_suffix`` names the identity the row would otherwise join
         -- ``None`` for the default, or the suffix ``resolve_identity_suffix``
@@ -1522,7 +1686,10 @@ class PersonGraph:
         second variant scan of our own). Otherwise the suffix is the row's
         stated year in canonical form -- the same shape
         ``resolve_identity_suffix`` mints -- so repeat
-        mentions of the same split person land on one node.
+        mentions of the same split person land on one node. The suffix is
+        ALWAYS the row's own birth data (M067/S02): the stated family is only
+        the predicate that makes the year difference evidence, never the
+        suffix, so no parent column can become an identity key here.
 
         ``exact_suffix_identity_route=False`` disables this with the rest of
         the M060/S03 routing (the field rollback): no identity is minted and
@@ -1537,7 +1704,7 @@ class PersonGraph:
         if not key.is_matchable:
             return None
         target_id = self._identity_index.get(
-            (key.given, key.surname, _canonical_identity_suffix(identity_suffix)),
+            (key.given, key.surname, _identity_index_suffix(identity_suffix)),
         )
         if target_id is None:
             return None
@@ -1614,6 +1781,8 @@ class PersonGraph:
         self, given: str, surname: str, variant_table: VariantTable,
         parent_id: str, birth_year: str | None, birth_place: str | None,
         parent_pair_ids: tuple[str, ...] | None = None,
+        *,
+        note_single_parent: bool = False,
     ) -> str | None:
         """A child-specific companion to resolve_identity_suffix, catching
         a case that check alone misses: two different children sharing a
@@ -1654,25 +1823,33 @@ class PersonGraph:
         relationships built from this document were left with nothing to
         attach to).
 
-        M042/S04 adds the record's own parent PAIR as a second, equally
-        non-heuristic signal (``parent_pair_ids``: the distinct parent ids
-        the fact's own sheet/row states for this child). When that pair is
-        provably different from the parents already recorded on the default
-        identity (every id is a resolved, distinct Person), the fact is a
-        different family's statement about this name -- the pair itself is
-        the evidence, exactly as a register's Father/Mother columns already
-        split same-named rows (registers._parent_pair_suffix). A pair that
-        is merely incomplete (one resolvable parent) is never a pair and
-        keeps the old rejection (absence of evidence). When both signals
-        are absent the method returns None, so the caller keeps today's
-        would_exceed_max_parents rejection unchanged (no guessing).
+        M042/S04 added the record's own parent PAIR as a second signal
+        (``parent_pair_ids``: the distinct parent ids the fact's own
+        sheet/row states for this child). M067/S02 T02 retired its identity
+        role: a parent pair is not birth/death data, so it can no longer
+        mint -- or rejoin -- an identity. The pair is now only what the
+        INV-03 note names when the disagreement is recorded on the identity
+        that survives (see ``record_parent_disagreement_note``).
 
-        The split is bounded to one identity per (name, parent pair): an
-        already-minted split-off identity whose recorded parent set equals
-        the fact's pair is preferred and its suffix returned, otherwise the
-        suffix is keyed on the parents' canonical names (canonicalized by
-        get_or_create_person), so repeat mentions rejoin it and no recursive
-        split can occur."""
+        So the rule is exactly INV-02's: only the fact's OWN birth/death
+        data may split the child off. When the vital data agrees (or neither
+        side states any), a 3rd distinct parent is ambiguous on its own --
+        it may still be the same child compiled from two overlapping records
+        -- and the caller's ``would_exceed_max_parents`` rejection handles it
+        correctly by leaving the extra parent unlinked, with the
+        parent-cell disagreement recorded as a reviewable note on the person
+        that stays (INV-03: reject the relationship, never the person).
+
+        M067/S02 T03: the note is not limited to a COMPLETE stated pair. A
+        parent cell can shift so that only ONE parent is stated (the other
+        blank); the surviving cell then names a parent that disagrees with
+        the recorded pair just as a shifted pair does. ``note_single_parent``
+        is the caller's statement that this fact's own parent claim has
+        ALREADY been rejected structurally by the 3rd-parent gate (crawl's
+        fact loop), so the single stated parent earns the same note. It
+        defaults to False because the per-candidate child-identity probe
+        calls this method once per candidate parent; recording there would
+        attach one note per candidate, which T02 deliberately avoided."""
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
@@ -1689,34 +1866,40 @@ class PersonGraph:
         place_differs = existing_place is not None and new_place is not None and existing_place != new_place
 
         fact_pair = frozenset(parent_pair_ids or ())
-        pair_differs = False
+        recorded = self._recorded_parents(existing_id)
         if len(fact_pair) >= MAX_PARENTS_PER_CHILD:
-            recorded = self._recorded_parents(existing_id)
+            stated_ids = fact_pair
             pair_differs = fact_pair != recorded
+        else:
+            # An INCOMPLETE stated set -- one parent cell blank or shifted
+            # into the other column -- names one parent. The
+            # would_exceed_max_parents gate above already proves it is a 3rd
+            # distinct parent, but the note is recorded only when the caller
+            # says this fact's claim was structurally rejected (see
+            # ``note_single_parent``).
+            stated_ids = frozenset((parent_id,))
+            pair_differs = note_single_parent and bool(stated_ids - recorded)
 
-        if not (year_differs or place_differs or pair_differs):
-            return None
-        if pair_differs:
-            # Bound the split to one identity per (name, parent pair): an
-            # existing split-off identity already carrying exactly this
-            # pair is the same child mentioned again, not a new one.
-            for suffix, person in self._split_off_variants(key.given, key.surname):
-                recorded_pair = self._recorded_parents(person.id)
-                if recorded_pair == fact_pair:
-                    return suffix
-            # Key the suffix on the parents' canonical NAMES (the registers'
-            # "register-parents ..." vocabulary), not their numeric ids:
-            # _canonical_identity_suffix reads a 3-4 digit run as a birth
-            # year, so "parents-P100-P101" would canonicalize to "100" and
-            # collide with another pair once ids reach three digits.
-            pair_names = sorted(
-                normalize_name(
-                    f"{self._people[pid].primary_given} {self._people[pid].primary_surname}"
+        # M067/S02 T02: only the fact's own birth/death data may split the
+        # child off. A parent-cell disagreement on its own is a relationship
+        # decision, so the 3rd parent stays rejected by the caller's
+        # would_exceed_max_parents gate and the disagreement is recorded as
+        # an INV-03 note on the identity that survives.
+        if not (year_differs or place_differs):
+            if pair_differs:
+                self.record_parent_disagreement_note(
+                    existing_id,
+                    stated_parent_ids=stated_ids,
+                    recorded_parent_ids=recorded,
                 )
-                for pid in fact_pair
-            )
-            return "parents-" + "-".join(pair_names)
-        return birth_year or birth_place or f"distinct-from-{existing_id}"
+            return None
+        # Key the split on the datum that actually differs: a stated year
+        # that merely MATCHES the default cannot distinguish the identity
+        # (it would hash to the same index key), so a place-only difference
+        # must be keyed on the place.
+        if year_differs:
+            return birth_year
+        return birth_place
 
     def resolve_parent_identity_suffix_for_co_parent(
         self, given: str, surname: str, variant_table: VariantTable,
@@ -1740,7 +1923,15 @@ class PersonGraph:
         default itself already being the co-parent's spouse all return
         None, which leaves today's rejection untouched. No name
         heuristics, no edit distance -- the record's stated couple is the
-        whole signal."""
+        whole signal.
+
+        M067/S02 T02: this method only ROUTES among identities that already
+        exist, and since T01 those can only be distinguished by birth/death
+        data, the register parent-column exception, or the structural
+        self-parent token. A retired ``parents-...`` parent-pair token can no
+        longer name an identity, so it is never a routing candidate (a
+        parent-cell disagreement is a note on the surviving identity, never a
+        reason to pick another node)."""
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
@@ -1753,7 +1944,9 @@ class PersonGraph:
         candidates = [
             (suffix, person)
             for suffix, person in self._split_off_variants(key.given, key.surname)
-            if person.id in co_spouses and person.id != co_parent_id
+            if person.id in co_spouses
+            and person.id != co_parent_id
+            and not _is_parent_pair_identity_suffix(suffix)
         ]
         if len(candidates) != 1:
             return None
@@ -1778,7 +1971,34 @@ class PersonGraph:
         parent with ``other_id`` -- the parent-pair data, not a guess,
         supports it being the stated sibling. Exactly one candidate
         returns its suffix; zero or several return None, leaving the
-        caller's existing rejection path untouched (INV-02/INV-03)."""
+        caller's existing rejection path untouched (INV-02/INV-03).
+
+        M067/S02 T02: a retired ``parents-...`` parent-pair token is never a
+        candidate -- it no longer names an identity (T01 drops it at the
+        index), and a parent-cell disagreement must not choose between two
+        people.
+
+        M067/S03: a ``register-parents ...`` candidate is PARENT-BASED, so it
+        is kept only for the one case INV-02 still requires it -- two
+        same-named people whose only distinguishing data is their recorded
+        parent column. That means neither side may state any birth data
+        (a death date is not birth data, matching the fusion-risk census)
+        and the two recorded parent columns must differ. Two consequences,
+        both intended:
+
+        * two birthless same-named people with different registered parent
+          columns still route onto their own parent-keyed identities, so
+          register-only same-name siblings never fuse; and
+        * a birth-anchored same-name pair REJOINS (None) even when a
+          parent-keyed identity shares a parent with ``other_id`` -- its
+          birth data already separates real people, so a parent column
+          must not split one person into two (a parent-cell shift is S02's
+          merge, not a routing decision).
+
+        Candidates distinguished by birth/death data or by the structural
+        self-parent token keep the shared-parent rule unchanged, so a
+        sibling read from a bare name cell still lands on its minted
+        same-named child (the M042/S04 D2 shape)."""
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
@@ -1788,17 +2008,105 @@ class PersonGraph:
         other_parents = set(pcg.predecessors(other_id)) if pcg.has_node(other_id) else set()
         if not other_parents:
             return None
+        other_person = self._people.get(other_id)
+        other_birthless = (
+            other_person is not None and not _states_any_birth_data(other_person)
+        )
         candidates: list[tuple[str, Person]] = []
         for suffix, person in self._split_off_variants(key.given, key.surname):
             if person.id in (current_id, other_id):
                 continue
-            person_parents = set(pcg.predecessors(person.id)) if pcg.has_node(person.id) else set()
-            if not (person_parents & other_parents):
+            if _is_parent_pair_identity_suffix(suffix):
                 continue
-            candidates.append((suffix, person))
+            person_parents = set(pcg.predecessors(person.id)) if pcg.has_node(person.id) else set()
+            parent_based = _is_register_parents_identity_suffix(suffix)
+            if parent_based and (not other_birthless or _states_any_birth_data(person)):
+                # The S03 boundary: a birth-anchored pair is separated by its
+                # own birth/death data, so the parent column never picks
+                # between its identities -- the sibling side rejoins.
+                continue
+            if person_parents & other_parents:
+                candidates.append((suffix, person))
+                continue
+            if parent_based and person_parents and other_parents:
+                # The date-less sibling carve-out: the two record DIFFERENT
+                # parent columns and no birth data on either side, so each
+                # column's identity is the only thing keeping them apart.
+                candidates.append((suffix, person))
         if len(candidates) != 1:
             return None
         return candidates[0][0]
+
+    def record_parent_disagreement_note(
+        self,
+        person_id: str,
+        *,
+        stated_parent_ids: Iterable[str] = (),
+        recorded_parent_ids: Iterable[str] | None = None,
+        context: str | None = None,
+    ) -> str | None:
+        """Record one reviewable INV-03 note for a parent-cell disagreement.
+
+        M067/S02: a parent column (or a parent pair) is not identity data, so
+        a disagreement between the parents a record states and the parents
+        already recorded cannot split one person into two nodes. The
+        relationship claim is withheld instead -- the caller returns no
+        identity suffix, or the structural gate rejects the 3rd parent -- and
+        the identity that survives carries this note naming both sides, so a
+        reviewer can see WHY the extra parents are missing without re-running
+        the row.
+
+        ``recorded_parent_ids=None`` reads the parents currently recorded on
+        the person (the usual case); pass an explicit set when the caller is
+        describing a disagreement that is not yet recorded. Returns the note
+        text, or ``None`` when ``person_id`` is unknown. Notes are
+        deduplicated, so replaying the same disagreement adds nothing.
+        """
+        person = self._people.get(person_id)
+        if person is None:
+            return None
+        recorded = (
+            self._recorded_parents(person_id)
+            if recorded_parent_ids is None
+            else frozenset(recorded_parent_ids)
+        )
+        stated_text = self._parent_names_text(stated_parent_ids)
+        recorded_text = self._parent_names_text(recorded)
+        note = (
+            f"{_PARENT_DISAGREEMENT_NOTE_PREFIX} for {person.display_name()}: "
+            f"the record states parents {stated_text or 'none'}, but "
+            f"{recorded_text or 'none'} are already recorded -- the conflicting "
+            "parent relationship is withheld, never the person "
+            "(parent-column disagreement, INV-03)."
+        )
+        if context:
+            note += f" Source {context}."
+        if note not in person.notes:
+            person.notes.append(note)
+            # Name-free ledger line, ids only (INV-05): a real crawl can count
+            # how often a parent-cell disagreement was absorbed as a note.
+            logger.debug(
+                "[identity-key] action=note-parent-disagreement person=%s "
+                "stated=%s recorded=%s",
+                person_id,
+                ",".join(sorted(stated_parent_ids)) or "-",
+                ",".join(sorted(recorded)) or "-",
+            )
+        return note
+
+    def _parent_names_text(self, parent_ids: Iterable[str]) -> str:
+        """The display names of these parent ids, sorted ("A Mueller + B Weber").
+
+        Only used to build the human-readable parent-disagreement note, so a
+        reviewer can see the two sides a source disagrees on. Unknown ids are
+        skipped rather than raising -- a note is best-effort review metadata.
+        """
+        names = sorted(
+            person.display_name()
+            for pid in parent_ids
+            if (person := self._people.get(pid)) is not None
+        )
+        return " + ".join(names)
 
     def withhold_relationship(
         self, person_a_id: str, person_b_id: str, rel_type: str, note: str,

@@ -128,7 +128,7 @@ def test_exact_birth_year_variant_routes_to_the_matching_split_off_identity():
         _GIVEN, _SURNAME, _VARIANTS, "1888",
     )
 
-    assert suffix == "registerparents jakob heidegrund rosina krieger"
+    assert suffix == "register-parents jakob heidegrund rosina krieger"
     routed = graph.get_or_create_person(_GIVEN, _SURNAME, _VARIANTS, 0, identity_suffix=suffix)
     assert routed.id == duplicate.id
 
@@ -420,7 +420,7 @@ def test_row_family_withholds_a_fact_that_states_no_co_parent():
 # corpus, so the route now takes the identity the row would actually join.
 
 _PAIR_SUFFIX = "register-parents jakob heidegrund rosina krieger"
-_PAIR_SUFFIX_CANONICAL = "registerparents jakob heidegrund rosina krieger"
+_PAIR_SUFFIX_CANONICAL = "register-parents jakob heidegrund rosina krieger"
 _PLACE = "Sterbweideenstal"
 
 

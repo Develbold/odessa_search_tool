@@ -9062,3 +9062,61 @@ Evidence ids for those closeout runs (name-free): census battery
 `c27a527a`, cache-only runner `82e0509c`, repo-wide suite `6d23f703`,
 docs battery `389062dd`, INV-05 guard node `31053847`, tree scan
 `424cebbd`.
+
+## 75. Spike: parent-insensitive identity key fusion risk (option B, 2026-11-22)
+
+Spike for milestone **M067** ("Parent-Insensitive Identity Key: Birth/Death
+Data Only"). Timeboxed investigation to answer one question before any
+identity-key change is committed: **how many genuinely-distinct same-named
+people would option B wrongly fuse?**
+
+### Context
+
+The same-name split review (`odessa_results/MusterWoltdamm_Lydia_same_name_split_review.md`,
+re-derived and verified 2026-11-22) measured 28 wrongly-split clusters (61
+nodes, 53 blood relatives) in the Lydia Musterberg crawl. The dominant
+signature — 12 of 28 clusters — is a sourced copy plus one or more unsourced
+copies whose only difference is a missing parent edge or a parent-cell shift
+(mother in the father column, e.g. Andreas Musterberg P291 `fa Johann Musterberg /
+mo Julianna Braun` vs P2131 `fa Julianna Braun / mo -`). A few more split on
+birth-year variance (Magdalena 1906/1908, Pauline 1907/1908) or place variance
+(Otto Siedstift Sterbweideenstal vs Boblinoje).
+
+Option B is to make the live `PersonGraph` identity key parent-insensitive —
+key purely on `(name, birth_year, birth_place, death_year, death_place)`,
+exactly what `person_identity.py`'s `stable_person_id` already computes — so
+parent-column disagreements become INV-03 notes instead of identity splits.
+
+### The spike question
+
+`get_or_create_person` currently keys on `(given, surname, identity_suffix)`,
+and the suffix is derived from **both** birth/death data *and* (in several
+passes) register parent columns. Dropping parent columns wholesale would also
+fuse the one case INV-02 still needs them for: two same-named register
+siblings with **no birth data** but different recorded parents. That fusion is
+the exact failure INV-02 exists to prevent (merging two real people is worse
+than leaving duplicates).
+
+The spike must count that set precisely, on the current export and register
+corpus:
+
+- total same-named pairs in the corpus;
+- the **fusion set** — pairs kept distinct *only* by a parent column (no
+  birth data on either side, different recorded parents);
+- how many of the 28 measured split clusters fall in each bucket (parent-cell
+  shift vs birth-year variance vs place variance vs no-birth-data sibling).
+
+### Deliverable
+
+A census script (along the lines of `scripts/measure_person_identity.py` /
+`scripts/report_identity_defects.py`) plus a regression test that pins the
+fusion-set count. The output is the S01 census for M067 and the guard that S03
+must drive to zero. No production code changes in the spike itself.
+
+### Why this is a spike, not implementation
+
+The risk is directional: option B removes splits but could introduce fusions.
+Until the fusion set is measured, we cannot tell whether the parent-suffix
+exception (M067/S03) needs to be narrow (a handful of register-only siblings)
+or broad (a structural class). The census turns that unknown into a number and
+is the prerequisite that lets S02/S03 proceed safely.

@@ -3564,17 +3564,28 @@ def process_search_hit(
         # onto its own identity (bounded to one per (name, parent pair)), so
         # the relationship survives instead of being dropped; an
         # unprovable/incomplete pair keeps today's rejection and warning.
+        #
+        # M067/S02 T03: the rejected 3rd parent is always a parent-cell
+        # disagreement, so it leaves the dedicated INV-03 note on the child
+        # that stays -- for a COMPLETE stated pair through the pair branch,
+        # and for an INCOMPLETE one (a blank/shifted cell names a single
+        # parent) through ``note_single_parent``. Passing the flag only from
+        # this gate keeps the per-candidate child-identity probe silent.
         if (
             violation is not None
             and third_parent_rejection
-            and fact_parent_pair_ids is not None
             and graph.would_exceed_max_parents(child_person.id, parent_person.id)
         ):
             split_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
                 child_given, child_surname, variant_table, parent_person.id,
-                child_birth_year, child_birth_place, parent_pair_ids=fact_parent_pair_ids,
+                child_birth_year, child_birth_place,
+                parent_pair_ids=fact_parent_pair_ids,
+                note_single_parent=True,
             )
-            if split_suffix is not None:
+            # An incomplete set has no pair to split ON: any birth-data split
+            # was already applied when the child's identity was resolved
+            # above, so this call only records the note.
+            if split_suffix is not None and fact_parent_pair_ids is not None:
                 split_child = graph.get_or_create_person(
                     child_given, child_surname, variant_table, depth + 1,
                     identity_suffix=split_suffix,

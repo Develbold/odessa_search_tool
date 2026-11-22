@@ -1,6 +1,7 @@
 """Integration tests for the remaining graph-structural-integrity checks:
-a 3rd distinct parent recorded for one child (M042/S04 splits the child by
-the record's own parent pair instead of rejecting the edge), and a
+a 3rd distinct parent recorded for one child (M067/S02 keeps the child on
+one identity and rejects the impossible extra parent pair with INV-03 notes,
+instead of splitting one person into duplicate nodes), and a
 relationship type that contradicts one already recorded between the same
 two people."""
 
@@ -22,9 +23,11 @@ _DOC_B_URL = "https://example.invalid/family_b.txt"
 # "Otto Weber" children into one Person, so the second sheet's parents
 # would be a 3rd and 4th distinct parent for the same child.  Otto's own
 # birth year+place is deliberately identical in both sheets, so the
-# birth-data conflict check cannot separate them; since M042/S04 the
-# record's own parent PAIR is the signal that splits them (one identity per
-# pair), instead of rejecting the second family's parents.
+# birth-data conflict check cannot separate them.  M042/S04 used to split
+# them by the record's parent PAIR; M067/S02 makes the identity key
+# birth/death data only, so this same-data pair is ONE identity and the
+# second family's parent edges are rejected with the machinery's INV-03
+# notes (the relationship is rejected, never the person).
 _FAMILY_A_TEXT = (
     "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
     "wife:      Mueller         Anna             1 Jan 1873 Arzis\n"
@@ -37,7 +40,7 @@ _FAMILY_B_TEXT = (
 )
 
 
-def test_run_crawl_splits_a_third_parent_onto_the_pair_identity(monkeypatch):
+def test_run_crawl_keeps_one_otto_and_rejects_the_second_parent_pair(monkeypatch):
     def fake_discover_form(session, logger):
         return {}
 
@@ -76,15 +79,20 @@ def test_run_crawl_splits_a_third_parent_onto_the_pair_identity(monkeypatch):
             if rel.type == "parent-child" and rel.person_b == child.id
         )
 
-    # Endpoint SETS, never node counts: each Otto identity carries exactly
-    # one family's parent pair, and both relationships survive the split.
+    # Endpoint SETS, never node counts: the surviving Otto identity carries
+    # exactly one family's parent pair; the second family's parent edges are
+    # rejected by the existing MAX_PARENTS_PER_CHILD guard with an INV-03
+    # note naming each refused parent -- a parent-column disagreement never
+    # mints a second same-data identity (M067/S02).
     pair_sets = {_parent_names(otto) for otto in otti}
     assert frozenset({("Sterbweiderich", "Weber"), ("Anna", "Mueller")}) in pair_sets
-    assert frozenset({("Karl", "Weber"), ("Berta", "Schmidt")}) in pair_sets, (
-        "the second family's parent pair must keep its parent-child edges on "
-        "a distinct Otto identity instead of being rejected"
+    assert frozenset({("Karl", "Weber"), ("Berta", "Schmidt")}) not in pair_sets, (
+        "a parent-column disagreement must not mint a duplicate identity"
     )
-    assert not any("2 recorded parents" in note for otto in otti for note in otto.notes)
+    assert any(
+        "child already has 2 recorded parents" in note
+        for otto in otti for note in otto.notes
+    ), "the rejected parent edges must leave the INV-03 rejection note on the person that stays"
 
 
 _MARRIED_TEXT = "Otto Weber married Anna Weber in 1905."
