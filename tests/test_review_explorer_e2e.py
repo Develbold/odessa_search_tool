@@ -150,10 +150,20 @@ def test_root_serves_the_shell(served):
 def test_people_list_lists_every_person_the_crawl_produced(served):
     status, _, body = _get(served.base, "/api/people")
     assert status == 200
-    people = json.loads(body)
+    payload = json.loads(body)
+    people = payload["people"]
     assert len(people) >= 3, "husband, wife and child expected from the fixture"
     assert [p["id"] for p in people] == [p["id"] for p in served.index["people"]]
     assert [p["name"] for p in people][0] == "Wilhelm Gruneberg"
+    # The payload names the scope it counted and carries the people-done
+    # count; the People list is served unscoped (all facts) with no
+    # verdicts yet.
+    assert payload["scope"] == "all-facts"
+    assert payload["sort"] == "id"
+    assert payload["totals"]["people_total"] == len(people)
+    # No verdicts recorded yet, and every fixture person carries at least
+    # one touching fact, so nobody is done.
+    assert payload["totals"]["people_done"] == 0
 
 
 def test_every_cited_document_serves_text_containing_its_evidence(served):
@@ -163,7 +173,7 @@ def test_every_cited_document_serves_text_containing_its_evidence(served):
     of the exact stored response text."""
     checked = 0
     _, _, body = _get(served.base, "/api/people")
-    for stub in json.loads(body):
+    for stub in json.loads(body)["people"]:
         _, _, person_body = _get(served.base, f"/api/people/{stub['id']}")
         person = json.loads(person_body)
         cites = list(person["facts"])
@@ -199,7 +209,7 @@ def test_serving_changes_no_byte_of_the_export(served):
     _get(served.base, "/api/session")
     _get(served.base, "/api/people")
     _, _, body = _get(served.base, "/api/people")
-    first = json.loads(body)[0]["id"]
+    first = json.loads(body)["people"][0]["id"]
     _, _, person_body = _get(served.base, f"/api/people/{first}")
     person = json.loads(person_body)
     cited = next(
@@ -252,7 +262,7 @@ def test_api_people_exposes_linked_gedcom_agreeing_with_the_exported_ged(served)
     ids to @Ix@ xrefs."""
     status, _, body = _get(served.base, "/api/people")
     assert status == 200
-    people = json.loads(body)
+    people = json.loads(body)["people"]
     assert people, "fixture must produce at least one person"
     assert all("linked_gedcom" in person for person in people), (
         "/api/people entries must expose the linked_gedcom field"
@@ -330,7 +340,7 @@ def test_s02_era_index_serves_the_list_unmarked_without_errors(monkeypatch, tmp_
         assert _get(base, "/")[0] == 200, "the shell still serves"
         status, _, people_body = _get(base, "/api/people")
         assert status == 200
-        people = json.loads(people_body)
+        people = json.loads(people_body)["people"]
         assert people, "fixture must produce at least one person"
         assert all(person["linked_gedcom"] is None for person in people), (
             "an S02-era index serves the list unmarked: null, never a guessed False"
@@ -389,7 +399,7 @@ def test_every_person_payload_has_graph_entry(served):
     assert endpoint_ids, "fixture must contain family edges"
 
     _, _, body = _get(served.base, "/api/people")
-    people = json.loads(body)
+    people = json.loads(body)["people"]
     assert people, "fixture must produce at least one person"
 
     for stub in people:
@@ -490,7 +500,7 @@ def test_export_without_graphs_dir_renders_svg_on_demand(monkeypatch, tmp_path):
     worker.start()
     try:
         before = _snapshot(tmp_path)
-        for stub in json.loads(_get(base, "/api/people")[2]):
+        for stub in json.loads(_get(base, "/api/people")[2])["people"]:
             person = json.loads(_get(base, f"/api/people/{stub['id']}")[2])
             if stub["id"] in endpoint_ids:
                 assert person["graph"] == {
@@ -530,7 +540,7 @@ def _collect_all_verdictable(base: str) -> list[dict]:
     across all three kinds: person vital fact, family edge, marriage fact."""
     _, _, body = _get(base, "/api/people")
     results = []
-    for stub in json.loads(body):
+    for stub in json.loads(body)["people"]:
         pid = stub["id"]
         _, _, pbody = _get(base, f"/api/people/{pid}")
         person = json.loads(pbody)
@@ -758,7 +768,7 @@ def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
 
     try:
         _, _, people_body = _get(base1, "/api/people")
-        anchor_id = json.loads(people_body)[0]["id"]
+        anchor_id = json.loads(people_body)["people"][0]["id"]
         filings = [
             {
                 "recall_kind": "person", "given": "Sterbweiderich", "surname": "Steinmark",
@@ -870,7 +880,7 @@ def test_served_svg_anchors_are_the_family_person_urls(served):
     assert 'parseFromString(svgText, "image/svg+xml")' in shell
 
     _, _, body = _get(served.base, "/api/people")
-    people = json.loads(body)
+    people = json.loads(body)["people"]
     assert people, "fixture must produce at least one person"
 
     anchored = 0
@@ -1001,7 +1011,7 @@ def test_pre_m008_png_export_serves_the_img_form(monkeypatch, tmp_path):
         # The person payloads name the .png files (the data that steers
         # graphSection into the <img> branch).
         _, _, body = _get(base, "/api/people")
-        people = json.loads(body)
+        people = json.loads(body)["people"]
         served_png = set()
         for stub in people:
             _, _, pbody = _get(base, f"/api/people/{stub['id']}")
@@ -1032,3 +1042,94 @@ def test_pre_m008_png_export_serves_the_img_form(monkeypatch, tmp_path):
         httpd.shutdown()
         httpd.server_close()
         worker.join(timeout=5)
+
+
+# ---------------------------------------------------------------------------
+# M066/S02 T02: the people list surfaces review progress and a least-reviewed
+# sort, and its totals agree with the verdict summary for the same scope.
+# ---------------------------------------------------------------------------
+
+
+def test_people_payload_carries_review_progress_and_least_reviewed_order(served):
+    """GET /api/people names its scope, carries reviewed/total/done (plus
+    open/unsure) per person, exposes the scope's people-done count, and
+    serves the least-reviewed order on request while the default stays the
+    historical id order.  The sort is deterministic across repeated calls."""
+    status, _, body = _get(served.base, "/api/people")
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["scope"] == "all-facts"
+    assert payload["sort"] == "id"
+    assert payload["totals"]["people_total"] == len(payload["people"])
+    for stub in payload["people"]:
+        for key in ("reviewed", "total", "done", "open", "unsure"):
+            assert key in stub, f"{stub['id']} is missing {key}"
+        assert stub["reviewed"] + stub["unsure"] + stub["open"] == stub["total"]
+        assert stub["progress_scope"] == "all-facts"
+
+    # Judge one person's facts to make progress uneven, then ask for the
+    # least-reviewed order: the first row must be a person with work left.
+    verdictable = _collect_all_verdictable(served.base)
+    assert verdictable
+    first_person = verdictable[0]["person_id"]
+    for entry in verdictable:
+        if entry["person_id"] != first_person:
+            continue
+        status, _, _ = _post(served.base, "/api/verdicts", {
+            "fact_id": entry["fact_id"],
+            "verdict": "correct",
+            "comment": "",
+            "person_id": entry["person_id"],
+            "fact_kind": entry["fact_kind"],
+        })
+        assert status == 200
+
+    _, _, least_body = _get(served.base, "/api/people?sort=least-reviewed")
+    least = json.loads(least_body)
+    assert least["sort"] == "least-reviewed"
+    assert len(least["people"]) == payload["totals"]["people_total"]
+    assert least["people"][0]["done"] is False
+    _, _, least_again_body = _get(served.base, "/api/people?sort=least-reviewed")
+    assert [p["id"] for p in json.loads(least_again_body)["people"]] == [
+        p["id"] for p in least["people"]
+    ]
+
+    # An unknown sort is an honest 400, never a silently different order.
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _get(served.base, "/api/people?sort=most-reviewed")
+    assert excinfo.value.code == 400
+
+
+def test_people_payload_totals_agree_with_the_summary_for_the_same_scope(served):
+    """The people payload's totals are the rollup's distinct-fact counts:
+    judged equals the summary's correct + incorrect and open equals its
+    still_open, in the unscoped view and in the closure scope.  The same
+    scoped request names its scope and narrows the population."""
+    for export_type in ("all-facts", "blood-spouse-parents-closure"):
+        suffix = f"?export_type={export_type}"
+        _, _, people_body = _get(served.base, "/api/people" + suffix)
+        _, _, summary_body = _get(served.base, "/api/verdict-summary" + suffix)
+        people_payload = json.loads(people_body)
+        summary = json.loads(summary_body)
+
+        assert people_payload["scope"] == export_type
+        if export_type != "all-facts":
+            assert people_payload["people"], (
+                "the fixture's closure scope must not be empty, or this pin "
+                "would compare two empty payloads"
+            )
+        assert all(
+            p["progress_scope"] == export_type for p in people_payload["people"]
+        )
+        assert people_payload["totals"]["judged"] == (
+            summary["totals"]["correct"] + summary["totals"]["incorrect"]
+        )
+        assert people_payload["totals"]["open"] == summary["totals"]["still_open"]
+        assert people_payload["totals"]["people_total"] == len(
+            people_payload["people"]
+        )
+
+    # An unknown scope is an honest 400 over the people route too.
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _get(served.base, "/api/people?export_type=no-such-scope")
+    assert excinfo.value.code == 400

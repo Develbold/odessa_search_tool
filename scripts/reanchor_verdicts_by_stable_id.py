@@ -112,7 +112,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -128,6 +127,9 @@ from odessa_tool.review_harness import FactEntry, load_review_export  # noqa: E4
 from odessa_tool.review_verdicts import (  # noqa: E402
     VERDICT_SCHEMA_VERSION,
     VerdictStore,
+    append_verdict_records,
+    fact_identity_index,
+    resolve_identity_target,
     stable_fact_id_for_fact,
     stable_key_for_fact,
 )
@@ -208,31 +210,22 @@ def scan_sidecar(sidecar_path: Path | str) -> SidecarScan:
 def build_stable_id_to_ids(facts_by_id: dict[str, FactEntry]) -> dict[str, list[str]]:
     """Map every non-empty cross-crawl stable fact id to the fact ids it names.
 
-    A fact whose index entry carries no ``stable_fact_id`` (a legacy index
-    written before D151) is omitted: an empty id must never match an empty
-    stored id.
+    Delegates to ``review_verdicts.fact_identity_index`` -- the ONE identity
+    builder the explorer, the export hook and every offline script share
+    (M066/S03/T02).  A fact whose index entry carries no ``stable_fact_id``
+    (a legacy index written before D151) is omitted: an empty id must never
+    match an empty stored id.
     """
-    stable_id_to_ids: dict[str, list[str]] = {}
-    for fact_id, fact in facts_by_id.items():
-        stable_id = stable_fact_id_for_fact(fact)
-        if stable_id:
-            stable_id_to_ids.setdefault(stable_id, []).append(fact_id)
-    return stable_id_to_ids
+    return fact_identity_index(facts_by_id).stable_fact_id
 
 
 def build_key_to_ids(facts_by_id: dict[str, FactEntry]) -> dict[str, list[str]]:
     """Map every non-empty legacy ``stable_key`` to the fact ids it names.
 
-    The fallback path for a record written before D151: a record without a
-    ``stable_fact_id`` is matched by name+field+value exactly as the
-    carry-forward migration does.
+    Delegates to the shared identity builder for the same reason as
+    :func:`build_stable_id_to_ids`.
     """
-    key_to_ids: dict[str, list[str]] = {}
-    for fact_id, fact in facts_by_id.items():
-        key = stable_key_for_fact(fact)
-        if key:
-            key_to_ids.setdefault(key, []).append(fact_id)
-    return key_to_ids
+    return fact_identity_index(facts_by_id).stable_key
 
 
 def owner_person_id(fact: FactEntry) -> str:
@@ -324,8 +317,9 @@ def plan_reanchor(sidecar_path: Path | str, index_path: Path | str) -> ReanchorP
     sidecar is an empty plan.
     """
     facts_by_id = load_review_export(index_path).facts_by_id
-    stable_id_to_ids = build_stable_id_to_ids(facts_by_id)
-    key_to_ids = build_key_to_ids(facts_by_id)
+    # One shared identity index for the whole pass (M066/S03/T02): the
+    # resolution walk must be O(1) per record, not a per-record rebuild.
+    identity_index = fact_identity_index(facts_by_id)
     scan = scan_sidecar(sidecar_path)
 
     counts: dict[str, int] = {
@@ -363,48 +357,45 @@ def plan_reanchor(sidecar_path: Path | str, index_path: Path | str) -> ReanchorP
 
         stored_stable_id = rec.get("stable_fact_id") or ""
         stored_key = rec.get("stable_key") or ""
-        if stored_stable_id:
-            matched_by = "stable_fact_id"
-            current_identity = (
-                stable_fact_id_for_fact(facts_by_id[fact_id])
-                if fact_id in facts_by_id
-                else ""
-            )
-            if fact_id in facts_by_id and current_identity != stored_stable_id:
-                # The id still exists but now names a different fact: a
-                # recycled id.  The stored stable id, not the id, picks the
-                # target below.
-                counts["drifted"] += 1
-            matches = stable_id_to_ids.get(stored_stable_id, [])
-            stored_identity = stored_stable_id
-        elif stored_key:
-            matched_by = "stable_key"
-            current_identity = (
-                stable_key_for_fact(facts_by_id[fact_id])
-                if fact_id in facts_by_id
-                else ""
-            )
-            if fact_id in facts_by_id and current_identity != stored_key:
-                counts["drifted"] += 1
-            matches = key_to_ids.get(stored_key, [])
-            stored_identity = stored_key
-        else:
+        if not stored_stable_id and not stored_key:
             # Never back-fill an identity from the index: a shifted index
             # would guess the wrong fact (the bug this migration exists to
             # fix).  The record stays "not reviewed" rather than fabricated.
             counts["unverifiable"] += 1
             continue
 
-        if not matches:
+        # The TARGET's identity is the stored one the record carries; this
+        # migration trusts exactly that identity, never the other tier
+        # (a stable-id record never falls back to its key, and vice versa).
+        tier = "stable_fact_id" if stored_stable_id else "stable_key"
+        matched_by = tier
+        current_identity = ""
+        if fact_id in facts_by_id:
+            current_identity = (
+                stable_fact_id_for_fact(facts_by_id[fact_id])
+                if stored_stable_id
+                else stable_key_for_fact(facts_by_id[fact_id])
+            )
+            if current_identity != (stored_stable_id or stored_key):
+                # The id still exists but now names a different fact: a
+                # recycled id.  The stored identity, not the id, picks the
+                # target below.
+                counts["drifted"] += 1
+
+        resolution = resolve_identity_target(
+            rec, facts_by_id=facts_by_id, index=identity_index,
+            tiers=(tier,), stop_on_ambiguous=True,
+        )
+        if resolution.reason == "gone":
             counts["gone"] += 1
             continue
-        if len(matches) > 1:
+        if resolution.reason == "ambiguous":
             counts["ambiguous"] += 1
             continue
 
-        target_id = matches[0]
-        target_fact = facts_by_id[target_id]
-        if target_id == fact_id and current_identity == stored_identity:
+        target_id = resolution.target.fact_id
+        target_fact = resolution.target.fact
+        if target_id == fact_id and current_identity == (stored_stable_id or stored_key):
             counts["already_bound"] += 1
             continue
 
@@ -688,28 +679,23 @@ def apply_reanchor(
     backup_path = _backup_path_for(sidecar_path)
     backup_path.write_bytes(current_bytes)
 
-    # Step 3: append-only batch, tombstone then live per entry in target-id
-    # order, fsync once.  Deliberately not VerdictStore.record(): it stamps
+    # Step 3: append-only batch through the ONE shared append path (M066/
+    # S03/T02), tombstone then live per entry in target-id order, one
+    # fsync.  Deliberately not VerdictStore.record(): it stamps
     # recorded_at to now, which would destroy provenance and newest-wins
     # ordering.  One `now` stamp serves every tombstone in the batch.
     tombstone_now = datetime.now(timezone.utc).isoformat()
     appended = 0
     tombstoned = 0
-    with open(sidecar_path, "ab") as fh:
-        def _write(record: dict) -> None:
-            line = json.dumps(record, ensure_ascii=False)
-            assert "\n" not in line, "json.dumps produced an embedded newline"
-            fh.write(line.encode("utf-8") + b"\n")
-
-        for entry in to_append:
-            if _needs_tombstone(entry):
-                _write(_tombstone_record(entry, tombstone_now))
-                tombstoned += 1
-            if _needs_live(entry):
-                _write(_entry_record(entry))
-                appended += 1
-        fh.flush()
-        os.fsync(fh.fileno())
+    batch: list[dict] = []
+    for entry in to_append:
+        if _needs_tombstone(entry):
+            batch.append(_tombstone_record(entry, tombstone_now))
+            tombstoned += 1
+        if _needs_live(entry):
+            batch.append(_entry_record(entry))
+            appended += 1
+    append_verdict_records(sidecar_path, batch)
 
     # Step 4: reload through the store and assert the intended live record
     # and (for a distinct source) the source tombstone.

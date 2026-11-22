@@ -254,7 +254,8 @@ def test_shell_open_facts_tab_dom_has_expected_container_ids():
 
 # ---------------------------------------------------------------------------
 # M016 S01 T02: the Open facts tab's client-side filter (name substring +
-# six state chips).  These pins hold the filter to /api/open bytes only.
+# seven state chips, ``unsure`` added by M066/S01).  These pins hold the
+# filter to /api/open bytes only.
 
 
 def test_open_state_chips_offer_the_two_polarity_labels():
@@ -317,7 +318,7 @@ def test_open_filter_toggles_and_typing_never_refetch():
 
 def test_open_filter_state_partition_keys_payload_fields_only():
     """openRowState classifies a row using only the payload fields the tab
-    already renders, produces all six state literals, and the shell's
+    already renders, produces all seven state literals, and the shell's
     OPEN_ROW_STATES list matches the Python partition's list."""
     zone = _shell_function("openRowState")
     for field in ("row.stale", "row.verdict", "row.store", "row.recorded_at"):
@@ -326,7 +327,10 @@ def test_open_filter_state_partition_keys_payload_fields_only():
     assert row_fields <= {"stale", "verdict", "store", "recorded_at"}, (
         f"the partition must key only on rendered payload fields, got {row_fields}"
     )
-    for literal in ('"stale"', '"correct"', '"incorrect"', '"recall"', '"cleared"', '"open"'):
+    for literal in (
+        '"stale"', '"correct"', '"incorrect"', '"unsure"',
+        '"recall"', '"cleared"', '"open"',
+    ):
         assert literal in zone, f"openRowState must produce the {literal} state"
     listed = re.search(r"var OPEN_ROW_STATES = \[([^\]]*)\];", SHELL)
     assert listed is not None, "the shell must declare OPEN_ROW_STATES"
@@ -338,13 +342,14 @@ def test_open_filter_state_partition_keys_payload_fields_only():
 
 def test_open_chip_labels_split_judged_into_the_two_polarities():
     """The merged `judged` chip is replaced by the two labels the reviewer
-    actually uses: `correct` and `incorrect`.  The other four chip labels
-    are unchanged."""
+    actually uses: `correct` and `incorrect`, with `unsure` added as its
+    own state (M066/S01).  The other four chip labels are unchanged."""
     for label in (
         'open: "open"',
         'recall: "still-missing recall"',
         'correct: "correct"',
         'incorrect: "incorrect"',
+        'unsure: "unsure"',
         'stale: "stale"',
         'cleared: "cleared"',
     ):
@@ -546,7 +551,7 @@ def test_launch_smoke_serves_seeded_open_facts(tmp_path: Path) -> None:
 
         status, _, people_payload = _route_json(base + "/api/people")
         assert status == 200
-        assert people_payload, "expected non-empty people list"
+        assert people_payload["people"], "expected non-empty people list"
     finally:
         httpd.shutdown()
         httpd.server_close()

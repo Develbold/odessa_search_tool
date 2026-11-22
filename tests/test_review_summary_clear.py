@@ -170,7 +170,11 @@ def test_clear_route_moves_incorrect_back_to_still_open(tmp_path):
         })
         assert status == 200
 
-        status, payload = _json(server.base + "/api/verdict-summary")
+        # M066/S04: the served summary defaults to the closure scope; this
+        # clear-loop pin counts the unscoped view explicitly.
+        status, payload = _json(
+            server.base + "/api/verdict-summary?export_type=all-facts"
+        )
         assert status == 200
         assert payload["kinds"]["person"]["incorrect"] == 1
         assert payload["kinds"]["person"]["still_open"] == 0
@@ -182,7 +186,9 @@ def test_clear_route_moves_incorrect_back_to_still_open(tmp_path):
         assert status == 200
         assert body["verdict"] is None
 
-        status, payload = _json(server.base + "/api/verdict-summary")
+        status, payload = _json(
+            server.base + "/api/verdict-summary?export_type=all-facts"
+        )
         assert status == 200
         assert payload["kinds"]["person"]["incorrect"] == 0
         assert payload["kinds"]["person"]["still_open"] == 1

@@ -27,6 +27,7 @@ from .http_client import confirm_robots_disclosure
 from .logging_setup import setup_logging
 from .normalization import load_variant_table
 from .review_export import export_review
+from .review_verdicts import VerdictMigrationReport, migrate_verdicts, store_path_for_index
 from .tui import CrawlState, TuiUnavailable, tui_display
 
 # The pinned default export formats (tests/test_cli.py,
@@ -197,6 +198,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--yes", action="store_true", help="Skip the interactive robots.txt confirmation prompt")
     parser.add_argument("--no-fetch-documents", action="store_true", help="Only use search-result snippets, never fetch full documents")
     parser.add_argument(
+        "--no-verdict-migration", action="store_false",
+        dest="verdict_migration", default=True,
+        help="Do not re-anchor this run's review-verdict sidecar onto the fresh "
+             "export's fact ids (default: re-anchor). After the review export is "
+             "written, a sidecar that exists is migrated by appending one record "
+             "per judgment whose stored fact id has shifted -- never rewriting or "
+             "deleting a line -- and the checked/appended/skipped/unmatched counts "
+             "are logged. Turning this off restores the pre-M066 behaviour exactly: "
+             "the sidecar is left untouched and stays re-anchored only by the "
+             "offline scripts",
+    )
+    parser.add_argument(
         "--kinship-detail", action="store_true",
         help="After the crawl-end kinship census (which always logs counts), log one line per "
              "person with their kinship degree, term, and name. Off by default because those "
@@ -273,7 +286,87 @@ def build_arg_parser() -> argparse.ArgumentParser:
     review_explorer.register(subparsers)
     review_harness.register(subparsers)
     review_death_context.register(subparsers)
+    _register_review_migrate(subparsers)
     return parser
+
+
+def _register_review_migrate(subparsers: argparse._SubParsersAction) -> None:
+    """Add the ``review-migrate`` parser (M066/S03/T03).
+
+    The offline, zero-request projection of the export hook: it loads the
+    same :class:`review_explorer.ReviewSession` the hook builds and calls
+    the same ``migrate_verdicts`` with the same resolver, so an operator
+    can print the dry-run report -- ``checked``/``appended``/``skipped``/
+    ``unmatched`` -- against the real sidecar without spending a request
+    and without writing a byte.  Registered with the cache / review-serve /
+    review-harness / review-death-context pattern (``set_defaults(
+    command=...)``, dispatched in :func:`main` before any crawl-argument
+    validation).
+    """
+    parser = subparsers.add_parser(
+        "review-migrate",
+        help="Print the verdict-migration report for an export (dry run by default)",
+        description="Re-anchor a <base>_review_verdicts.jsonl sidecar onto a "
+                    "<base>_review.json export's current fact ids: one idempotent, "
+                    "append-only pass. The default is a name-free dry run that "
+                    "prints the checked/appended/skipped/unmatched counts and writes "
+                    "nothing; --apply performs the append. The four scripts under "
+                    "scripts/ remain available for the narrower per-identity "
+                    "migrations; this command is the one the pipeline runs.",
+    )
+    parser.set_defaults(command="review-migrate")
+    parser.add_argument(
+        "--index", type=Path, required=True,
+        help="Path to the <base>_review.json review index the sidecar belongs to "
+             "(the same export the crawl writes)",
+    )
+    parser.add_argument(
+        "--sidecar", type=Path, default=None,
+        help="Path to the JSONL sidecar (default: derived from --index, i.e. the "
+             "sibling <base>_review_verdicts.jsonl)",
+    )
+    parser.add_argument(
+        "--apply", action="store_true",
+        help="Append the re-anchored records; without it the run is a dry run that "
+             "writes nothing",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Explicitly request the default: report the counts and write nothing. "
+             "Conflicts with --apply",
+    )
+
+
+def _run_review_migrate(args: argparse.Namespace) -> int:
+    """Run ``review-migrate``: one migration pass, counts to stdout.
+
+    Exit codes mirror the offline scripts: 0 for a completed dry or applied
+    pass, 2 for an unreadable/corrupt index, an unwritable sidecar, or the
+    ``--apply``/``--dry-run`` conflict.  The printed line is exactly
+    ``VerdictMigrationReport.summary_line()`` -- numbers only (INV-05), and
+    the same shape the pipeline logs, so a run log and this report are
+    directly comparable.  A missing sidecar is an empty pass
+    (``checked=0``), the same as the hook's no-sidecar case.
+    """
+    if args.apply and args.dry_run:
+        print(
+            "review-migrate: error: --apply and --dry-run are mutually exclusive",
+            file=sys.stderr,
+        )
+        return 2
+    sidecar = args.sidecar if args.sidecar is not None else store_path_for_index(args.index)
+    try:
+        session = review_explorer.ReviewSession.load(args.index)
+        report = migrate_verdicts(
+            sidecar, session.resolve_fact_target, dry_run=not args.apply,
+        )
+    except (OSError, ValueError) as exc:
+        # Name-free: the message carries a path or a parse reason, never a
+        # record's key or comment (INV-05).
+        print(f"review-migrate: error: {exc}", file=sys.stderr)
+        return 2
+    print(report.summary_line())
+    return 0
 
 
 def _gedcom_record_counts(path: Path) -> tuple[int, int]:
@@ -325,6 +418,51 @@ def _review_export_type_ids(
             kinship_family_closure_ids(graph, root_id, min_confidence)
         ),
     }
+
+
+def _migrate_review_verdicts(
+    config: CrawlConfig, review_index_path: Path, logger,
+) -> VerdictMigrationReport | None:
+    """M066/S03/T02: re-anchor this run's review-verdict sidecar, if any.
+
+    Called from the export leg right after the review index is written, so
+    the resolver is built from the export the reviewer Siedkamp actually open:
+    ``ReviewSession.resolve_fact_target`` is the same three-tier order the
+    explorer's read path applies, so the pipeline and the UI can never
+    disagree about which fact a stored judgment names.  The pass itself is
+    ``review_verdicts.migrate_verdicts`` (append-only, idempotent, dry-run
+    capable) and its report carries counts only (INV-05).
+
+    Returns the report, or ``None`` when the hook did nothing: the rollback
+    flag (``--no-verdict-migration``) is set, no sidecar exists for this
+    export base (a fresh run has no reviewer judgments yet), or the index /
+    sidecar could not be read.  A failure here is logged name-free and never
+    fails the run: the export is already written and complete, and the
+    migration is additive repair that the next run (or an offline script)
+    re-attempts -- swallowing it silently is what is forbidden, not the
+    failure itself.
+    """
+    if not config.verdict_migration:
+        return None
+    sidecar = store_path_for_index(review_index_path)
+    if not sidecar.exists():
+        return None
+
+    try:
+        session = review_explorer.ReviewSession.load(review_index_path)
+        report = migrate_verdicts(sidecar, session.resolve_fact_target)
+    except (OSError, ValueError) as exc:
+        # Name-free: the message can only carry the path/parse reason, never
+        # a record's key or comment (INV-05).
+        logger.warning(
+            "Verdict migration skipped: %s. The sidecar is unchanged; the "
+            "offline migration scripts can re-run it.",
+            exc,
+        )
+        return None
+
+    logger.info(report.summary_line())
+    return report
 
 
 def _missing_crawl_args(args: argparse.Namespace) -> list[str]:
@@ -380,6 +518,13 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "command", None) == "review-death-context":
         return review_death_context.run(args)
 
+    # The verdict-migration report (M066/S03/T03) dispatches on the same
+    # pre-crawl terms: it reads an existing export and its sidecar, so it
+    # never needs --given/--surname/--contact, never creates an
+    # odessa_results dir, never prompts about robots.txt, and never fetches.
+    if getattr(args, "command", None) == "review-migrate":
+        return _run_review_migrate(args)
+
     missing = _missing_crawl_args(args)
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
@@ -420,6 +565,7 @@ def main(argv: list[str] | None = None) -> int:
         childlist_row_provenance=args.childlist_row_provenance,
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,
+        verdict_migration=args.verdict_migration,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
         request_delay_seconds=args.delay,
@@ -654,6 +800,12 @@ def main(argv: list[str] | None = None) -> int:
             "Review family graphs render on demand in the review explorer "
             "(no SVG store written)."
         )
+        # M066/S03/T02: the export above is this run's authoritative fact
+        # ids, so the sidecar's stranded judgments are re-anchored right
+        # here -- only when a sidecar exists, and append-only (the export
+        # files themselves are never touched).  ``--no-verdict-migration``
+        # restores the pre-M066 behaviour exactly.
+        _migrate_review_verdicts(config, review_index_path, logger)
 
     return 0
 

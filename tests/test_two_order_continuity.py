@@ -18,10 +18,12 @@ module proves that promise end to end rather than on a synthetic export:
    and the verdicts reattach to B's fact ids, the stable-person URLs
    resolve, and a same-name residual duplicate still disambiguates;
 4. a third real crawl into the same directory restates one fact: the crawl
-   overwrites the index and leaves the verdict sidecar byte-identical
-   (strictly read-only), and the verdict filed on the old content is never
-   silently reattached -- it stays visibly drifted/stale and clearable
-   through the explorer's DELETE route.
+   overwrites the index and is APPEND-ONLY on the verdict sidecar (M066:
+   the export hook re-anchors the attachable judgments by appending; the
+   original bytes are an untouched prefix and nothing is ever rewritten),
+   and the verdict filed on the old content is never silently reattached --
+   it stays visibly drifted/stale and clearable through the explorer's
+   DELETE route.
 
 INV-05: every name is from SYNTHETIC_POOL.  The synthetic Karl-family sheet
 reveals Sophie/Gustav, which is what makes direct-first and bfs mint
@@ -603,10 +605,13 @@ def test_colliding_stable_person_url_lists_both_handles_and_never_auto_picks(tmp
 def test_restated_fact_keeps_its_verdict_unmatched_and_clearable(rig, tmp_path):
     """Re-crawl the same corpus with Otto's birth year restated.
 
-    The crawl overwrites the index (a change) but is strictly read-only on
-    the sidecar (byte-identical before/after).  The verdict filed on the old
-    birth year must not silently reattach to the new fact: it stays visible
-    as a drifted/stale row and can be cleared through the real DELETE route.
+    The crawl overwrites the index and is append-only on the sidecar: M066's
+    export hook re-anchors the judgments whose content identity still names
+    a fact by APPENDING new lines, so the original bytes are an exact
+    prefix and no existing line is ever rewritten or deleted.  The verdict
+    filed on the old birth year must not silently reattach to the restated
+    fact: it stays visible as a drifted/stale row and can be cleared through
+    the real DELETE route.
     """
     changed_dir = tmp_path / "restated"
     changed_dir.mkdir()
@@ -631,10 +636,13 @@ def test_restated_fact_keeps_its_verdict_unmatched_and_clearable(rig, tmp_path):
     finally:
         mp.undo()
 
-    # The index was overwritten; the sidecar survived byte-identically.
+    # The index was overwritten; the sidecar only ever grew (M066's export
+    # hook appends re-anchored judgments, never rewrites a line).
     assert changed_index.read_bytes() != rig.index_a_bytes
-    assert sidecar.read_bytes() == sidecar_before, (
-        "the crawl must never write the verdict sidecar"
+    sidecar_after = sidecar.read_bytes()
+    assert sidecar_after.startswith(sidecar_before), (
+        "the crawl must never rewrite the verdict sidecar: the migration is "
+        "append-only, so the pre-crawl bytes stay an exact prefix"
     )
 
     session = ReviewSession.load(changed_index)

@@ -106,7 +106,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -122,6 +121,9 @@ from odessa_tool.review_harness import FactEntry, load_review_export  # noqa: E4
 from odessa_tool.review_verdicts import (  # noqa: E402
     VERDICT_SCHEMA_VERSION,
     VerdictStore,
+    append_verdict_records,
+    fact_identity_index,
+    resolve_identity_target,
     stable_key_for_fact,
 )
 
@@ -200,15 +202,12 @@ def scan_sidecar(sidecar_path: Path | str) -> SidecarScan:
 def build_key_to_ids(facts_by_id: dict[str, FactEntry]) -> dict[str, list[str]]:
     """Map every non-empty cross-cycle stable key to the fact ids it names.
 
-    A fact id whose kind yields no key (``stable_key_for_fact`` answers
-    ``""``) is omitted: an empty key must never match an empty stored key.
+    Delegates to ``review_verdicts.fact_identity_index`` -- the ONE identity
+    builder the explorer, the export hook and every offline script share
+    (M066/S03/T02).  A fact id whose kind yields no key is omitted: an
+    empty key must never match an empty stored key.
     """
-    key_to_ids: dict[str, list[str]] = {}
-    for fact_id, fact in facts_by_id.items():
-        key = stable_key_for_fact(fact)
-        if key:
-            key_to_ids.setdefault(key, []).append(fact_id)
-    return key_to_ids
+    return fact_identity_index(facts_by_id).stable_key
 
 
 def owner_person_id(fact: FactEntry) -> str:
@@ -300,7 +299,9 @@ def plan_carry_forward(
     sidecar is an empty plan.
     """
     facts_by_id = load_review_export(index_path).facts_by_id
-    key_to_ids = build_key_to_ids(facts_by_id)
+    # One shared identity index for the whole pass: the resolution walk is
+    # O(1) per record, so this must not be rebuilt inside the loop.
+    identity_index = fact_identity_index(facts_by_id)
     scan = scan_sidecar(sidecar_path)
 
     counts: dict[str, int] = {
@@ -350,16 +351,23 @@ def plan_carry_forward(
             # id.  The stored key, not the id, chooses the target below.
             counts["drifted"] += 1
 
-        matches = key_to_ids.get(stored_key, [])
-        if not matches:
+        # One shared resolution walk (M066/S03/T02): this migration trusts
+        # the legacy key alone, so an identity the record does not carry is
+        # never consulted.  ``stop_on_ambiguous`` keeps the documented
+        # never-guess classification rather than falling through.
+        resolution = resolve_identity_target(
+            rec, facts_by_id=facts_by_id, index=identity_index,
+            tiers=("stable_key",), stop_on_ambiguous=True,
+        )
+        if resolution.reason == "gone":
             counts["gone"] += 1
             continue
-        if len(matches) > 1:
+        if resolution.reason == "ambiguous":
             counts["ambiguous"] += 1
             continue
 
-        target_id = matches[0]
-        target_fact = facts_by_id[target_id]
+        target_id = resolution.target.fact_id
+        target_fact = resolution.target.fact
         if target_id == fact_id and current_key == stored_key:
             counts["already_bound"] += 1
             continue
@@ -579,16 +587,13 @@ def apply_carry_forward(
     backup_path = _backup_path_for(sidecar_path)
     backup_path.write_bytes(current_bytes)
 
-    # Step 3: append-only batch, one JSON line per carry, fsync once.
-    # Deliberately not VerdictStore.record(): it stamps recorded_at to now,
-    # which would destroy provenance and newest-wins ordering.
-    with open(sidecar_path, "ab") as fh:
-        for entry in to_append:
-            line = json.dumps(_entry_record(entry), ensure_ascii=False)
-            assert "\n" not in line, "json.dumps produced an embedded newline"
-            fh.write(line.encode("utf-8") + b"\n")
-        fh.flush()
-        os.fsync(fh.fileno())
+    # Step 3: append-only batch through the ONE shared append path (M066/
+    # S03/T02), one JSON line per carry and one fsync.  Deliberately not
+    # VerdictStore.record(): it stamps recorded_at to now, which would
+    # destroy provenance and newest-wins ordering.
+    append_verdict_records(
+        sidecar_path, [_entry_record(entry) for entry in to_append]
+    )
 
     # Step 4: reload through the store and assert the intended live record.
     live_after = VerdictStore(sidecar_path).load()

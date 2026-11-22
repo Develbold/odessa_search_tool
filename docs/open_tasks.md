@@ -4563,9 +4563,9 @@ DOT from the search person's perspective. The observable vocabulary and the
 measured shape are recorded here, name-free; section 44 above stays the
 historical record of the M043 census and its relationship-edge DOT.
 
-### The six-state Facts-tab vocabulary (M049/S01, extended by Q13)
+### The seven-state Facts-tab vocabulary (M049/S01, extended by Q13 and M066/S01)
 
-The pane's state filter is six chips, in rendered order, each carrying a
+The pane's state filter is seven chips, in rendered order, each carrying a
 one-sentence hover meaning (`OPEN_CHIP_LABELS` and `OPEN_CHIP_EXPLANATIONS`
 in `odessa_tool/review_explorer.py`):
 
@@ -4575,6 +4575,7 @@ in `odessa_tool/review_explorer.py`):
 | `still-missing recall` | a still-missing person or vital fact a reviewer reported missing |
 | `correct` | a fact the reviewer labelled correct |
 | `incorrect` | a fact the reviewer labelled incorrect |
+| `unsure` | a fact the reviewer saw but could not decide from the document |
 | `stale` | a verdict on a fact the export no longer lists |
 | `cleared` | a fact or recall a reviewer cleared |
 
@@ -4584,9 +4585,13 @@ recall`; it is one fact, one row (the recall is still counted as open work,
 while the plain adjudicated row is not). The `correct` and `incorrect` chips
 are the selection path for facts the reviewer already labelled: the
 `/api/open` payload keeps each adjudicated fact's own `verdict` label, so a
-summary number can select exactly the facts behind it. The six state
-literals (`open`, `recall`, `correct`, `incorrect`, `stale`, `cleared`) are
-mirrored by `openRowState()` and the Python partition in
+summary number can select exactly the facts behind it. The same payload
+labels an `unsure` fact `verdict="unsure"` (not counted as open work, not
+judged), which is what the `unsure` chip selects; the Verdict summary shows
+the same records as its own per-kind `unsure` number and in the three-kind
+totals (M066/S01, D204). The seven state literals (`open`, `recall`,
+`correct`, `incorrect`, `unsure`, `stale`, `cleared`) are mirrored by
+`openRowState()` and the Python partition in
 `tests/test_review_open_facts.py`.
 
 ### The Facts rename (M049/S04)
@@ -9063,7 +9068,161 @@ Evidence ids for those closeout runs (name-free): census battery
 docs battery `389062dd`, INV-05 guard node `31053847`, tree scan
 `424cebbd`.
 
-## 75. Spike: parent-insensitive identity key fusion risk (option B, 2026-11-22)
+## 75. Review-verdict migration on recrawl (M066/S03): the one append-only pass, the counts it prints, the unmatched residue, and the owed operator run
+
+A review-verdict sidecar (`<base>_review_verdicts.jsonl`) is keyed by the
+export's `fact_id`, and a re-crawl can renumber those ids even when the
+underlying people and facts are unchanged. Since M066/S03 the crawl's
+export leg repairs that **by default**, right after the review export is
+written: `review_verdicts.migrate_verdicts` reads the latest record per
+stored fact id, resolves each through the export's own three-tier order
+(`stable_fact_id` -> drift-safe `fact_id` -> unique legacy `stable_key`),
+and appends one record under the resolved current id **only when that id
+differs from the stored one**. No existing line is rewritten, reordered
+or deleted; the pass is idempotent, so a second run appends nothing. The
+four `scripts/migrate_verdicts_*.py` / `scripts/reanchor_*` /
+`scripts/backfill_*` entry points keep their own CLI contracts and write
+shapes but delegate this one resolution-and-append rule, so there is no
+second implementation to drift.
+
+**The counts it prints.** One name-free INFO line per pass, numbers only
+(no stable key, comment or name -- INV-05):
+
+```
+review_verdicts: migration checked=<n> appended=<n> skipped=<n> unmatched=<n> dry_run=false
+```
+
+- `checked` -- latest-per-fact-id records read from the sidecar.
+- `appended` -- re-anchored lines this pass wrote (for a dry run, the
+  count it *would* write; `dry_run=true` says which kind of pass ran).
+- `skipped` -- records deliberately left alone: already under their
+  resolved id, protected by a live record at least as new, superseded by
+  a newer source for the same target, or not migratable at all (`cleared`
+  tombstones and `missing` recall reports are never re-anchored).
+- `unmatched` -- **the unattachable residue.**
+
+**The residue rule.** `unmatched` is a judgment the resolver could not
+name: the fact is gone from the current export, or every identity the
+record carries is ambiguous (an identity naming more than one current
+fact is never guessed -- INV-02). The residue is left exactly where it
+is, reported by count only, and is **never back-filled from the shifted
+index**; the reviewer resolves it by hand, or an older snapshot is used
+via `scripts/backfill_verdicts_from_snapshot.py`. A malformed sidecar
+line is skipped by the shared read path with a line-number-only warning
+and is never rewritten.
+
+**Dry run from the command line.** The same pass is exposed offline and
+zero-request; the default is a dry run that prints the line above and
+writes nothing, and `--apply` is required to append:
+
+```bash
+# dry run (default): report the counts, leave every byte alone
+odessa-tool review-migrate --index odessa_results/<base>_review.json
+
+# append the re-anchored records (append-only; the source lines stay)
+odessa-tool review-migrate --index odessa_results/<base>_review.json --apply
+```
+
+`--sidecar` overrides the derived sibling path (the command then reports
+on a sidecar that is not beside the index). Exit codes: 0 for a completed
+dry or applied pass, 2 for an unreadable/corrupt index, an unwritable
+sidecar, or the `--apply`/`--dry-run` conflict. The pipeline hook is
+skipped entirely by `--no-verdict-migration`, which restores the
+pre-M066 behaviour (the sidecar is untouched and only the offline
+scripts re-anchor).
+
+**Owed operator run (explicit, not claimed as done).** The worktree that
+built this cannot reach the real (gitignored) corpus or the operator's
+real sidecar -- MEM079, the same limitation recorded for every
+corpus-dependent closeout in this ledger. The synthetic contract is
+proven here; the real-sidecar run is owed to the operator at the main
+checkout, and the dry run above is its first step:
+
+1. Run the dry run against the real sidecar and read `checked`,
+   `appended` and `unmatched`; `unmatched` is the number of judgments a
+   human still has to resolve (the records stay put, so the explorer's
+   stale rows are where to find them).
+2. Run with `--apply`, then re-run the dry run and confirm
+   `appended=0`, proving convergence on the real file.
+3. Record the dated counts here, or in the milestone's own record, so the
+   residue is carried forward as a number rather than re-discovered.
+
+**Verification (this worktree, offline).** `.venv/bin/pytest -q
+tests/test_review_migration.py` pins the migration contract, the
+`review-migrate` dry-run/apply behaviour and this ledger entry, so the
+repair contract cannot silently disappear;
+`grep -q "verdict migration" docs/open_tasks.md` is the same guard from
+the shell.
+
+## 76. Review progress: the scoped finish line, the measured before-numbers and the repair command (M066/S04, 2026-11-22)
+
+Review progress is one defined, scoped number rather than an
+interpretation.  The definitions (D203, D212, R113):
+
+- **States.** `open` (no verdict yet), `unsure` (seen, but blocked on a
+  second source; counted separately and never judged), `correct` and
+  `incorrect` (the judged polarity), and `cleared` (an undo tombstone,
+  never a judgment of its own -- it retracts a verdict and returns the
+  fact to open).  Judged = `correct + incorrect` only.
+- **Default scope.** `blood-spouse-parents-closure`.  An unnamed progress
+  request counts that GEDCOM export's population, not the whole-export
+  corpus; the unscoped view is named `all-facts` in every payload, so no
+  payload answers `scope: null` (D212).  The Facts and Verdict summary
+  tabs share one export-type filter; the summary tab prints the scope it
+  counted and adopts it for drill-downs.  The People list keeps its
+  whole-index default and names that scope on every row.
+- **Finish line.** `open + unsure = 0`.  Both progress payloads expose the
+  sum as `finish_signal` with a `finished` boolean, so a closeout reads
+  one scope's remaining obligation without a second interpretation.
+  People-done uses the same rule: a person is done only when every fact
+  touching them (person, marriage and relationship facts) is judged, and
+  warnings are excluded entirely.
+- **Warnings are a debug metric.** Never judged, never in a progress
+  denominator, no unsure column (MEM126).  They create no obligation --
+  that is what keeps a scope finishable.
+
+**The measured before-numbers (the review recorded in D203, on the real
+export at the milestone's start).**
+
+- 527 reviewed facts = 1.7% of the 31,123-fact corpus, but 20.3% of the
+  1,803 facts in the `blood-spouse-parents-closure` scope -- which is why
+  the corpus is not the headline denominator.
+- 16 of 165 people done in the closure scope.
+- ~6.4 active review days remaining at 226 verdicts/day.
+- Warnings 18.6% of facts, 0.2% judged -- a debug metric, not work.
+- 196 of 723 correct verdicts no longer resolve against the current
+  export: progress must be computed through the resolver, and the
+  recrawl migration is what keeps the number honest.
+
+These are the "before" numbers.  The post-S04 closeout number for the same
+scope is the operator's next measurement (the Verdict summary tab, or one
+`GET /api/progress` call) and is owed, not claimed here -- MEM079: this
+worktree cannot reach the operator's corpus or sidecar.
+
+**The repair command.**  When a recrawl renumbers fact ids, the export leg
+migrates the sidecar automatically (one append-only, idempotent pass; the
+name-free `review_verdicts: migration checked=<n> appended=<n>
+skipped=<n> unmatched=<n> dry_run=false` line).  The same pass is
+runnable offline, dry run first:
+
+```bash
+odessa-tool review-migrate --index odessa_results/<base>_review.json
+odessa-tool review-migrate --index odessa_results/<base>_review.json --apply
+```
+
+`unmatched` is the residue a human resolves; the records stay put and
+surface as stale rows in the explorer.  `--no-verdict-migration` rolls the
+pipeline hook back.  The full residue rule and the owed operator run are
+section 75's; this section records the progress-number context and points
+at the same repair.
+
+**Verification (this worktree, offline).** `tests/test_docs_review_explorer.py`
+pins this section's vocabulary, the default scope name (read from
+`review_explorer.DEFAULT_PROGRESS_SCOPE`, never hardcoded), the finish
+line and the repair command, alongside `tests/test_review_finish_signal.py`'s
+payload pins; `grep -q "blood-spouse-parents-closure" README.md` guards
+the manual.
+## 77. Spike: parent-insensitive identity key fusion risk (option B, 2026-11-22)
 
 Spike for milestone **M067** ("Parent-Insensitive Identity Key: Birth/Death
 Data Only"). Timeboxed investigation to answer one question before any

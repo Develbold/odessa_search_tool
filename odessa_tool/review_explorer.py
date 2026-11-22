@@ -82,15 +82,27 @@ Endpoints:
                                 node click is a native page load of this
                                 same shell.
 - ``GET /api/session``          schema_version, subject, counts
-- ``GET /api/people``           compact person list sorted by id, with an
-                                optional ``?q=`` name filter carrying the
-                                cache CLI's token semantics (every
-                                whitespace-separated token
-                                casefold-contained, order-insensitive);
-                                every entry carries ``linked_gedcom`` read
-                                straight off the index entry (S03: True/False
-                                for who the linked GEDCOM export Siedkamp contain,
-                                None when the export wrote no linked GEDCOM)
+- ``GET /api/people``           compact person list with review progress
+                                (M066/S02), carrying an optional ``?q=``
+                                name filter (the cache CLI's token semantics:
+                                every whitespace-separated token
+                                casefold-contained, order-insensitive), an
+                                optional ``?export_type=`` progress scope
+                                (the list narrows to that scope's population
+                                and each person's counts are that scope's
+                                rollup), and an optional
+                                ``?sort=least-reviewed`` order (default
+                                ``id``).  The payload is
+                                ``{scope, sort, totals, people}``: every
+                                person entry carries ``reviewed``/``total``/
+                                ``done`` (plus ``open``/``unsure`` and its
+                                ``progress_scope``), the totals carry the
+                                scope's ``people_total``/``people_done`` and
+                                distinct-fact counts.  Every entry carries
+                                ``linked_gedcom`` read straight off the
+                                index entry (S03: True/False for who the
+                                linked GEDCOM export Siedkamp contain, None
+                                when the export wrote no linked GEDCOM)
 - ``GET /api/people/<id>``      the index's person entry plus ``family``
                                 (parents / children / spouses / siblings,
                                 every edge carrying its stable fact_id,
@@ -213,6 +225,26 @@ Endpoints:
                                 per-person ``export_types`` membership the
                                 People tab filters on; an unknown scope is
                                 an honest 400, never a silent full rollup.
+                                Since M066/S04 the payload names its scope
+                                (``all-facts`` for the unscoped view), and
+                                the totals carry the finish signal
+                                ``finish_signal = open + unsure`` (D203's
+                                finish line) plus ``people_total`` /
+                                ``people_done``; an **absent** scope is the
+                                default ``blood-spouse-parents-closure``,
+                                while an explicit ``all-facts``/blank value
+                                keeps the unscoped view reachable.
+- ``GET /api/progress``         the one closeout answer (M066/S04):
+                                ``{scope, default_scope, totals, summary}``
+                                for a named scope, defaulting to
+                                ``blood-spouse-parents-closure``.  ``totals``
+                                is the person rollup (open / unsure /
+                                judged / people_total / people_done) plus
+                                ``finish_signal = open + unsure`` and its
+                                ``finished`` zero test; ``summary`` is the
+                                kind-view rollup for the same scope, so a
+                                closeout prints one scope's numbers without
+                                a second interpretation.  Read-only.
 - ``GET /api/timeline``         the Discovery timeline graph payload (M020
                                 S01): every person in the index's own id
                                 order (the search's discovery order,
@@ -303,6 +335,12 @@ _RELATIONSHIP_KINDS = ("parent-child", "spouse", "sibling", "marriage")
 #: over (M019 S01).  Warning-kind facts ride their own bucket (MEM126).
 _SUMMARY_KINDS = ("person", "relationship", "marriage")
 
+#: The people-list orderings (M066/S02 T02).  ``id`` is the historical
+#: numeric-person-id order and stays the default, so a caller that names no
+#: sort gets the same order it always got; ``least-reviewed`` puts the next
+#: person to work on first (see ``ReviewSession.people_payload``).
+_PEOPLE_SORTS = ("id", "least-reviewed")
+
 #: Canonical GEDCOM export-scope names, restated from
 #: ``review_export.EXPORT_TYPE_ORDER`` (quick task 15).  This module stays
 #: stdlib-only at import time, so it cannot import the exporter; the test
@@ -317,6 +355,61 @@ _EXPORT_TYPE_ORDER = (
     "blood-spouse-parents-closure",
     "kinship",
 )
+
+#: The scope a progress payload counts when the caller names none (M066/S04,
+#: D203, R113).  Progress is only meaningful against a population, and the
+#: whole-export corpus is deliberately not a finishable denominator (D203),
+#: so an unnamed progress scope resolves to the measured closure scope
+#: instead of to "everything".
+DEFAULT_PROGRESS_SCOPE = "blood-spouse-parents-closure"
+
+#: The name a payload gives the unscoped view ("every fact in the export").
+#: It is a scope name like any other, so no progress payload ever answers
+#: ``scope: null``: the payload always says what it counted.
+ALL_FACTS_SCOPE = "all-facts"
+
+#: Every scope name a progress payload may report: the unscoped view's name
+#: plus the six canonical export types.
+PROGRESS_SCOPE_NAMES: tuple[str, ...] = (ALL_FACTS_SCOPE, *_EXPORT_TYPE_ORDER)
+
+
+def resolve_progress_scope(export_type: str | None) -> tuple[str | None, str]:
+    """Resolve one caller's scope argument to ``(count_scope, scope_name)``.
+
+    ``None``, the empty string and :data:`ALL_FACTS_SCOPE` all mean the
+    unscoped view: ``count_scope`` is ``None`` (the scope predicates' own
+    unscoped sentinel) while ``scope_name`` is :data:`ALL_FACTS_SCOPE`, so
+    the payload still names what it counted.  Any other value must be a
+    canonical export type; an unknown name raises ``ValueError`` -- a loud
+    rejection, never a silent empty payload (the S02 contract).
+
+    A payload therefore cannot be built without a named scope: every
+    return path carries a non-empty ``scope_name``.
+    """
+    if export_type in (None, "", ALL_FACTS_SCOPE):
+        return None, ALL_FACTS_SCOPE
+    if export_type not in _EXPORT_TYPE_ORDER:
+        raise ValueError(f"unknown export type {export_type!r}")
+    return export_type, export_type
+
+
+def parse_progress_scope_param(raw: str | None) -> str:
+    """The scope name a served progress route counts for one query value.
+
+    An **absent** ``export_type`` is the milestone's default scope
+    (:data:`DEFAULT_PROGRESS_SCOPE`); an explicit blank value or
+    ``all-facts`` is the unscoped view; a canonical export type is itself.
+    An unknown name raises ``ValueError`` so the route answers 400 rather
+    than silently counting everything (the pre-S04 behaviour).
+    """
+    if raw is None:
+        return DEFAULT_PROGRESS_SCOPE
+    name = raw.strip()
+    if name in ("", ALL_FACTS_SCOPE):
+        return ALL_FACTS_SCOPE
+    if name not in _EXPORT_TYPE_ORDER:
+        raise ValueError(f"unknown export type {name!r}")
+    return name
 
 #: The M055 candidate vocabulary and projection field order, restated
 #: from ``candidate_facts`` (the S01 store module).  The explorer must not
@@ -571,7 +664,19 @@ class ReviewSession:
         # The cross-cycle identity indexes (M056/S03): stable_fact_id ->
         # [fact_id] and stable_key -> [fact_id], also derived once because
         # the index behind them is immutable for the session's lifetime.
-        self._fact_identity_index_cache: dict[str, dict[str, list[str]]] | None = None
+        # The shared ``review_verdicts.FactIdentityIndex`` (M066/S03/T02) is
+        # the canonical shape; every resolver in the repo uses it.
+        self._fact_identity_index_cache: (
+            review_verdicts.FactIdentityIndex | None
+        ) = None
+        # The person progress rollup (M066/S02): one pass over ``fact_map``
+        # per scope, cached until the verdict view changes.  The export is
+        # immutable for the session's lifetime, so the only invalidation
+        # input is the sidecar's own state (see ``_verdict_view_stamp``);
+        # clearing on a new stamp also bounds the cache at one entry per
+        # scope instead of one per verdict write in a long review session.
+        self._person_progress_cache: dict[str, dict] = {}
+        self._person_progress_stamp: tuple | None = None
         self.verdicts: review_verdicts.VerdictStore | None = None
         #: The M055 candidate sidecar (S05): read through the projection and
         #: appended to only by an accept/reject decision.  Derived from the
@@ -674,32 +779,35 @@ class ReviewSession:
             self._fact_map_cache = _index_fact_map(self)
         return self._fact_map_cache
 
-    def fact_identity_index(self) -> dict[str, dict[str, list[str]]]:
-        """The two cross-crawl identity indexes over the current export.
+    def shared_identity_index(self) -> review_verdicts.FactIdentityIndex:
+        """The one canonical identity index over this session's facts.
 
-        ``{"stable_fact_id": {id: [fact_id, ...]}, "stable_key":
-        {key: [fact_id, ...]}}``, built once from :meth:`fact_map` because
-        the index is immutable for the session's lifetime.  Mirrors
-        ``build_stable_id_to_ids`` / ``build_key_to_ids`` in
-        ``scripts/reanchor_verdicts_by_stable_id.py``: a fact whose entry
+        Built once by ``review_verdicts.fact_identity_index`` -- the same
+        builder the export hook and the offline scripts use -- because the
+        index is immutable for the session's lifetime.  A fact whose entry
         carries no identity is omitted, so an empty identity can never
         match an empty stored field.
         """
         if self._fact_identity_index_cache is None:
-            by_stable_fact_id: dict[str, list[str]] = {}
-            by_stable_key: dict[str, list[str]] = {}
-            for fact_id, info in self.fact_map().items():
-                stable_fact_id = _fact_stable_fact_id(info)
-                if stable_fact_id:
-                    by_stable_fact_id.setdefault(stable_fact_id, []).append(fact_id)
-                stable_key = _fact_stable_key(info)
-                if stable_key:
-                    by_stable_key.setdefault(stable_key, []).append(fact_id)
-            self._fact_identity_index_cache = {
-                "stable_fact_id": by_stable_fact_id,
-                "stable_key": by_stable_key,
-            }
+            self._fact_identity_index_cache = review_verdicts.fact_identity_index(
+                self.fact_map()
+            )
         return self._fact_identity_index_cache
+
+    def fact_identity_index(self) -> dict[str, dict[str, list[str]]]:
+        """The two cross-crawl identity indexes over the current export.
+
+        ``{"stable_fact_id": {id: [fact_id, ...]}, "stable_key":
+        {key: [fact_id, ...]}}``, derived from
+        :meth:`shared_identity_index`.  Kept as the plain-dict view the
+        reviewed-marker and payload code index by kind; the resolution rule
+        itself lives in ``review_verdicts.resolve_identity_target``.
+        """
+        index = self.shared_identity_index()
+        return {
+            "stable_fact_id": index.stable_fact_id,
+            "stable_key": index.stable_key,
+        }
 
     def resolve_fact_target(self, rec: dict) -> str | None:
         """The current fact id one stored record names, or ``None``.
@@ -721,25 +829,19 @@ class ReviewSession:
         record unresolved), and an identity naming none falls through to
         the next tier.  ``None`` therefore means "resolves nowhere": the
         fact is gone, or every identity it carries is ambiguous.
+
+        The walk itself is ``review_verdicts.resolve_identity_target``
+        (M066/S03/T02): the export hook, the offline scripts and this read
+        path share ONE implementation of the resolution rule, so a record
+        reattaches identically whichever surface sees it.
         """
-        index = self.fact_identity_index()
-        stored_stable_id = _stored_identity(rec, "stable_fact_id")
-        if stored_stable_id:
-            ids = index["stable_fact_id"].get(stored_stable_id) or ()
-            if len(ids) == 1:
-                return ids[0]
-            # >1: ambiguous -- never auto-pick; fall through to the
-            # independently checked identities below.
-        stored_id = rec.get("fact_id") or ""
-        info = self.fact_map().get(stored_id)
-        if info is not None and _verdict_agrees_with_fact(rec, info):
-            return stored_id
-        stored_key = _stored_identity(rec, "stable_key")
-        if stored_key:
-            ids = index["stable_key"].get(stored_key) or ()
-            if len(ids) == 1:
-                return ids[0]
-        return None
+        resolution = review_verdicts.resolve_identity_target(
+            rec,
+            facts_by_id=self.fact_map(),
+            index=self.shared_identity_index(),
+            stop_on_ambiguous=False,
+        )
+        return resolution.fact_id
 
     def _verdict_resolution(self) -> VerdictResolution:
         """Resolve every live stored record onto the current export's ids.
@@ -944,22 +1046,75 @@ class ReviewSession:
             },
         }
 
-    def people_payload(self, q: str | None) -> list[dict]:
-        """The compact person list, sorted by id (the index's own order).
+    def people_payload(
+        self,
+        q: str | None,
+        export_type: str | None = None,
+        sort: str | None = None,
+    ) -> dict:
+        """The compact person list, plus each person's review progress.
 
         ``q`` filters with the cache CLI's name semantics: every
         whitespace-separated token must appear casefold-contained,
         order-insensitively, in the person's names (display name plus
         every given name and surname variant the index holds, so a
         variant spelling finds the person too).
+
+        ``export_type`` names the progress scope (M066/S02): the list is
+        narrowed to that scope's population -- the same people the
+        summary counts -- and each person's progress is the rollup over
+        every fact touching them in that scope.  ``None``/the empty string
+        is the unscoped view over the whole export, named
+        :data:`ALL_FACTS_SCOPE` in the payload; an unknown name raises
+        ``ValueError``.
+
+        ``sort`` orders the list.  ``id`` (the default) is the historical
+        numeric-person-id order, so a caller that names no sort gets the
+        order it always got.  ``least-reviewed`` puts the next person to
+        work on first: people with work left precede people who are done,
+        then fewest judged facts first, then the most open/unsure facts,
+        then numeric person id -- a total order, so repeated requests and
+        equal progress never reorder the list arbitrarily.  An unknown
+        value raises ``ValueError``.
+
+        The payload names its scope -- always a name, never ``None``
+        (M066/S04) -- and carries a ``totals`` block copied from the
+        scope's rollup (``people_total``/``people_done`` plus the
+        distinct-fact ``total``/``reviewed``/``judged``/``unsure``/
+        ``open`` counts and the finish signal ``finish_signal`` =
+        ``open + unsure`` with its ``finished`` boolean).  The totals
+        describe the scope, not the name filter: a ``q`` narrows the
+        returned ``people`` but never moves the progress numbers, and
+        ``totals`` therefore agrees with the kind-view summary for the
+        same scope.
+
+        The per-person progress is read from
+        :meth:`person_progress_payload`, which is computed once per
+        (session, scope) and cached against the verdict view; this method
+        adds no second fact pass.
         """
+        sort_name = sort or "id"
+        if sort_name not in _PEOPLE_SORTS:
+            raise ValueError(
+                f"unknown sort {sort_name!r} -- allowed: "
+                + ", ".join(_PEOPLE_SORTS)
+            )
+        count_scope, _scope_name = resolve_progress_scope(export_type)
+        progress = self.person_progress_payload(count_scope)
+        people_progress = progress["people"]
         tokens = (q or "").split()
         payload = []
         for person in sorted(self.people, key=lambda p: int(p["id"][1:])):
+            person_id = person["id"]
+            counts = people_progress.get(person_id)
+            if counts is None:
+                # The scope's population is the rollup's people map: a
+                # person the scope never stamped is not in this list.
+                continue
             if tokens and not self._name_query_matches(person, tokens):
                 continue
             payload.append({
-                "id": person["id"],
+                "id": person_id,
                 "name": self._person_name(person),
                 "generation": person.get("generation"),
                 "depth_discovered": person.get("depth_discovered"),
@@ -981,8 +1136,33 @@ class ReviewSession:
                 # field, so this serves None -- the shell's filter treats a
                 # null/missing value as "no types" and never fabricates one.
                 "export_types": person.get("export_types"),
+                # M066/S02: the person's rollup over every fact touching
+                # them.  ``reviewed`` is the judged count (D203), ``done``
+                # is ``unsure == 0 and open == 0``, and ``progress_scope``
+                # names the scope these numbers were counted in so a
+                # single row cannot be read out of context.
+                "reviewed": counts["reviewed"],
+                "total": counts["total"],
+                "done": counts["done"],
+                "open": counts["open"],
+                "unsure": counts["unsure"],
+                "progress_scope": progress["scope"],
             })
-        return payload
+        if sort_name == "least-reviewed":
+            payload.sort(
+                key=lambda p: (
+                    p["done"],                    # not-done first, done last
+                    p["reviewed"],                # least judged first
+                    -(p["open"] + p["unsure"]),   # most work left next
+                    int(p["id"][1:]),             # stable final tie-break
+                )
+            )
+        return {
+            "scope": progress["scope"],
+            "sort": sort_name,
+            "totals": dict(progress["totals"]),
+            "people": payload,
+        }
 
     @staticmethod
     def _person_name(person: dict) -> str:
@@ -1616,6 +1796,12 @@ class ReviewSession:
           labelled by that label (and clear or re-label them).  This row is
           not open work -- counted=false -- so the tab's header count stays
           the count of open facts.
+        - Unsure verdict rows: every index fact carrying a live ``unsure``
+          record and no folded recall row.  Same shape as an adjudicated
+          row, but ``verdict="unsure"``, ``judged=false`` and
+          counted=false: the reviewer saw the fact but could not decide
+          it, so it is neither open work nor a judgment (M066/S01, D204).
+          This is the row the ``unsure`` chip selects.
         - Folded recall rows: a live fact-kind recall folds onto the export
           fact ``{person_id}/{field}`` when the export carries it.  The newest
           live recall wins (recorded_at descending, fact_id ascending);
@@ -1630,9 +1816,9 @@ class ReviewSession:
           lists; unanchored person-kind recalls (person_id == "") are never
           stale.
         - Stale verdict rows: resolved records whose fact_id is not among
-          the export's fact ids.  counted=false; the row restates the
-          record's own verdict label.  Cleared-latest records on dropped
-          fact ids emit nothing.
+          the export's fact ids, plus live ``unsure`` records whose fact is
+          gone.  counted=false; the row restates the record's own verdict
+          label.  Cleared-latest records on dropped fact ids emit nothing.
         - Degrade note: when the sidecar has unparsable lines, a single
           ``malformed_sidecar_lines`` note is appended; a missing sidecar
           is a fresh export and produces no note.
@@ -1677,8 +1863,14 @@ class ReviewSession:
             )
             if identity
         }
+        stale_unsure = {
+            fid: rec for fid, rec in latest.items()
+            if live_verdict_state(rec) == "unsure"
+            and fid not in fact_map
+            and fid not in resolved
+        }
         folded_export_ids, folded_recall_ids, folded_rows = _folded_recall_rows(
-            self, recalls, fact_map, resolved, reviewed_by, drifted_keys
+            self, recalls, fact_map, resolved, latest, reviewed_by, drifted_keys
         )
         open_rows = _open_verdict_rows(
             self, fact_map, resolved, latest, folded_export_ids, reviewed_by,
@@ -1687,7 +1879,9 @@ class ReviewSession:
         standalone_rows = _standalone_recall_rows(
             self, recalls, folded_recall_ids, reviewed_by
         )
-        stale_rows = _stale_verdict_rows(self, resolved, fact_map)
+        stale_rows = _stale_verdict_rows(
+            self, resolved, fact_map, stale_unsure
+        )
 
         rows = _order_open_facts_rows(open_rows + folded_rows + standalone_rows + stale_rows)
         notes: list[dict] = []
@@ -1736,31 +1930,48 @@ class ReviewSession:
         names belongs to the scope -- a relationship or marriage spans two
         people, and one endpoint in scope makes the fact relevant to that
         export.  Unanchored recall rows name no person, so a specific
-        scope excludes them.  ``None`` keeps the full rollup unchanged.
+        scope excludes them.  ``None`` (or ``""``/:data:`ALL_FACTS_SCOPE`)
+        keeps the full rollup and names it ``all-facts``; an unknown name
+        raises ``ValueError``.
 
-        Returns ``{"kinds": {...}, "warning": {...}, "judged": [...]}``
-        where ``kinds`` has one row per fact-kind (``person``,
-        ``relationship``, ``marriage``) and ``warning`` is the separate
-        warning bucket (MEM126: warning-kind verdicts never fold into
-        incorrect).  Each kind row carries five numbers:
+        Returns ``{"scope": <name>, "kinds": {...}, "warning": {...},
+        "judged": [...], "totals": {...}}`` where ``kinds`` has one row per
+        fact-kind (``person``, ``relationship``, ``marriage``) and
+        ``warning`` is the separate warning bucket (MEM126: warning-kind
+        verdicts never fold into incorrect).  ``scope`` always names what
+        was counted (M066/S04), never ``None``.  ``totals`` sums the three
+        kind rows (warning is deliberately excluded, as in the table) and
+        adds the finish signal: ``open`` (the table's ``still_open``),
+        ``unsure``, ``finish_signal = open + unsure`` (D203's finish line),
+        ``finished`` (``finish_signal == 0``) and the scope's
+        ``people_total``/``people_done`` pair read from the person rollup
+        for this same scope.
+
+        Each kind row carries six numbers:
 
         - ``correct`` / ``incorrect`` -- live polarity verdicts bucketed
           by the fact's index kind (the index is authoritative, so a
           verdict's own ``fact_kind`` field cannot drift the count);
+        - ``unsure`` -- live ``unsure`` records (M066/S01, D204): facts the
+          reviewer saw but could not decide from the document.  They are
+          bucketed by the index kind, never enter ``correct``/
+          ``incorrect`` or ``judged``, and leave ``still_open`` because a
+          live verdict exists;
         - ``recall`` -- live (uncleared) recall reports.  Recall reports
           name missing people and missing vital facts, so every recall
           lands under ``person``; relationship and marriage are always 0
           (no recall mechanism exists for those kinds);
         - ``still_open`` -- un-adjudicated index facts of that kind (no
-          live correct/incorrect verdict; a cleared verdict returns the
-          fact here);
+          live verdict at all; a cleared verdict returns the fact here);
         - ``cleared`` -- cleared recall reports (a ``"cleared"``
           tombstone whose record was a recall), the resolved half of the
           recall loop.
 
         The warning bucket carries ``correct`` / ``incorrect`` (warning
         facts the reviewer adjudicated) and ``still_open`` (un-adjudicated
-        warning facts).
+        warning facts).  It deliberately carries no ``unsure`` number, so
+        an unsure warning fact leaves the warning row rather than being
+        misattributed to a kind.
 
         ``judged`` is the read-only list of the actual adjudicated facts
         behind those correct/incorrect counts (M049 S03): one entry per
@@ -1787,11 +1998,10 @@ class ReviewSession:
 
         fact_map = self.fact_map()
         folded_export_ids, _, _ = _folded_recall_rows(
-            self, recalls, fact_map, resolved, {}, set()
+            self, recalls, fact_map, resolved, latest, {}, set()
         )
 
-        if export_type is not None and export_type not in _EXPORT_TYPE_ORDER:
-            raise ValueError(f"unknown export type {export_type!r}")
+        count_scope, scope_name = resolve_progress_scope(export_type)
 
         def person_in_scope(person_id: str) -> bool:
             """True when the person's stamped export_types names the scope.
@@ -1799,26 +2009,17 @@ class ReviewSession:
             ``None`` membership (a review-only index that wrote no
             export_types) reads as "no scopes": an old index filtered by a
             specific type shows nothing rather than a fabricated match.
+            Delegates to the one scope predicate the person rollup also
+            shares, so the kind view and the person view cannot disagree.
             """
-            if export_type is None:
-                return True
-            person = self.people_by_id.get(person_id or "")
-            return person is not None and export_type in (
-                person.get("export_types") or []
-            )
+            return _person_in_scope(self, count_scope, person_id)
 
         def fact_in_scope(info: dict | None, fallback_person_id: str = "") -> bool:
             """Any-endpoint membership: one person in scope keeps the fact."""
-            if export_type is None:
-                return True
-            if info is not None:
-                ids = (info.get("person_id"), info.get("person_b_id"))
-            else:
-                ids = (fallback_person_id,)
-            return any(person_in_scope(pid) for pid in ids if pid)
+            return _fact_in_scope(self, count_scope, info, fallback_person_id)
 
         kinds: dict[str, dict[str, int]] = {
-            kind: {"correct": 0, "incorrect": 0, "recall": 0,
+            kind: {"correct": 0, "incorrect": 0, "unsure": 0, "recall": 0,
                    "still_open": 0, "cleared": 0}
             for kind in _SUMMARY_KINDS
         }
@@ -1906,11 +2107,37 @@ class ReviewSession:
                 if person_in_scope(rec.get("person_id", "")):
                     kinds["person"]["cleared"] += 1
 
-        # Still-open: every index fact with no live polarity verdict and
-        # no folded live recall (a fact the reviewer reported missing is a
-        # recall row, not a still-open row -- one fact, one row).
+        # Live unsure verdicts: the shared bucket helper classifies each
+        # fact's latest live record, so a fact the reviewer saw but could
+        # not decide moves out of still_open into its kind's unsure number
+        # while staying out of correct/incorrect (M066/S01, D204).  A fact
+        # the reviewer also reported missing stays a recall row (one fact,
+        # one row), so folded_export_ids wins.  The warning bucket carries
+        # no unsure column (MEM126 keeps its three numbers), so an unsure
+        # warning leaves that row rather than being misattributed.
+        live_unsure_ids: set[str] = set()
         for fact_id, info in fact_map.items():
             if fact_id in resolved or fact_id in folded_export_ids:
+                continue
+            if _effective_verdict_state(fact_id, resolved, latest, info) != "unsure":
+                continue
+            if not fact_in_scope(info):
+                continue
+            live_unsure_ids.add(fact_id)
+            kind = info["kind"]
+            if kind in kinds:
+                kinds[kind]["unsure"] += 1
+
+        # Still-open: every index fact with no live verdict at all (no
+        # correct/incorrect, no unsure) and no folded live recall (a fact
+        # the reviewer reported missing is a recall row, not a still-open
+        # row -- one fact, one row).
+        for fact_id, info in fact_map.items():
+            if (
+                fact_id in resolved
+                or fact_id in live_unsure_ids
+                or fact_id in folded_export_ids
+            ):
                 continue
             if not fact_in_scope(info):
                 continue
@@ -1920,7 +2147,306 @@ class ReviewSession:
             elif kind in kinds:
                 kinds[kind]["still_open"] += 1
 
-        return {"kinds": kinds, "warning": warning, "judged": judged}
+        # The three-kind totals the finish-signal work reads (M066/S04).
+        # The warning bucket stays separate, exactly as in the table, so the
+        # totals are person + relationship + marriage.  ``open`` is the
+        # table's ``still_open`` under the name the finish line uses; the
+        # finish signal is open + unsure (D203), and people-done comes from
+        # the person rollup for this same scope so the closeout cannot print
+        # two different population numbers.  Warnings are outside every
+        # denominator (a debug metric, D203).
+        totals = {
+            state: sum(kinds[kind][state] for kind in _SUMMARY_KINDS)
+            for state in (
+                "correct", "incorrect", "unsure", "recall",
+                "still_open", "cleared",
+            )
+        }
+        rollup = self.person_progress_payload(count_scope)
+        totals["open"] = totals["still_open"]
+        totals["finish_signal"] = totals["open"] + totals["unsure"]
+        totals["finished"] = totals["finish_signal"] == 0
+        totals["people_total"] = rollup["totals"]["people_total"]
+        totals["people_done"] = rollup["totals"]["people_done"]
+
+        return {
+            "scope": scope_name,
+            "kinds": kinds,
+            "warning": warning,
+            "judged": judged,
+            "totals": totals,
+        }
+
+    def progress_payload(self, export_type: str | None = None) -> dict:
+        """The one closeout answer: a named scope's finish signal and done.
+
+        This is the milestone's defaulted progress surface (M066/S04,
+        D203, R113).  Omitting the scope counts the default
+        :data:`DEFAULT_PROGRESS_SCOPE` -- not the whole-export corpus,
+        which is deliberately not a finishable denominator -- and
+        :data:`ALL_FACTS_SCOPE` (or ``None``/``""``) asks for the unscoped
+        view.  The payload always names its scope, so a number can never be
+        read without its population:
+
+        - ``scope`` -- the name that was counted (never ``None``);
+        - ``default_scope`` -- the constant an unnamed call resolves to;
+        - ``totals`` -- the person rollup's distinct-fact counts
+          (``total``/``reviewed``/``judged``/``unsure``/``open``), the
+          scope's ``people_total``/``people_done`` pair, and the finish
+          signal ``finish_signal = open + unsure`` with its ``finished``
+          boolean (D203's finish line is ``finish_signal == 0``);
+        - ``summary`` -- the kind-view rollup for the same scope
+          (``kinds``/``warning``/``judged``/``totals``), so the closeout
+          can quote one scope's per-kind table alongside the signal.
+
+        Read-only and cached: both halves are the existing per-scope
+        payloads, so this adds no extra fact pass.
+        """
+        requested = DEFAULT_PROGRESS_SCOPE if export_type is None else export_type
+        count_scope, scope_name = resolve_progress_scope(requested)
+        rollup = self.person_progress_payload(count_scope)
+        summary = self.verdict_summary_payload(count_scope)
+        totals = dict(rollup["totals"])
+        totals["finish_signal"] = totals["open"] + totals["unsure"]
+        totals["finished"] = totals["finish_signal"] == 0
+        return {
+            "scope": scope_name,
+            "default_scope": DEFAULT_PROGRESS_SCOPE,
+            "totals": totals,
+            "summary": {
+                "kinds": summary["kinds"],
+                "warning": summary["warning"],
+                "judged": summary["judged"],
+                "totals": summary["totals"],
+            },
+        }
+
+    # -- person progress rollup (M066/S02) ----------------------------
+
+    def _verdict_view_stamp(self) -> tuple:
+        """A cheap identity for the current verdict view.
+
+        The sidecar is append-only, so a write always grows it; an operator
+        edit (or a same-size hand repair) moves its nanosecond mtime.  The
+        pair is therefore enough to tell the rollup cache when the view it
+        summarized is gone, without re-reading the JSONL file (which is
+        exactly the cost the cache exists to avoid).
+
+        A session with no store and a session whose store file does not
+        exist yet both answer a stable empty stamp: both views hold no
+        record, so the rollup is the same all-open payload.
+        """
+        store = self.verdicts
+        if store is None:
+            return ("no-store",)
+        path = Path(store.path)
+        try:
+            stat = path.stat()
+        except OSError:
+            return ("absent", str(path))
+        return (str(path), stat.st_size, stat.st_mtime_ns)
+
+    def person_progress_payload(self, export_type: str | None = None) -> dict:
+        """Roll review progress up per person over every fact touching them.
+
+        The unit is the person, not the fact: one pass over the session's
+        ``fact_map`` groups every reviewable fact under each of its
+        endpoints (``person_id`` and, for a relationship or marriage,
+        ``person_b_id``), classifies it with the one shared bucket helper
+        (:func:`_effective_verdict_state`, the same classification the
+        kind-view summary uses) and answers per person:
+
+        - ``total`` -- reviewable facts touching the person (person fields,
+          marriage fields and relationship edges);
+        - ``reviewed`` -- the judged count (D203's "reviewed facts":
+          ``correct`` + ``incorrect`` resolved through the resolver).  It is
+          an alias of ``judged`` under the name the people list shows;
+        - ``judged`` -- live polarity verdicts;
+        - ``unsure`` -- live ``unsure`` records (M066/S01, D204), which keep
+          the person from done while never counting as judged;
+        - ``open`` -- no live verdict at all;
+        - ``done`` -- ``unsure == 0 and open == 0`` (D203): every fact
+          touching the person is judged.  A person with no reviewable fact
+          is done vacuously, which is what keeps warnings out of the
+          denominator (D203: warnings are a debug metric, never judged and
+          never in the denominator) instead of making progress unreachable.
+
+        The scope is the summary's: ``export_type`` names one GEDCOM export
+        scope and a fact qualifies when **any** endpoint is stamped in it;
+        ``None`` is the unscoped view over the whole export.  The people
+        map holds exactly the people stamped in the scope (everyone when
+        unscoped), so ``totals.people_total`` is the scope's population and
+        ``totals.people_done`` is the 16-of-165 numerator/denominator pair.
+        An endpoint of an in-scope fact that is itself out of scope is not
+        counted: it is not part of that scope's population.  A relationship
+        or marriage fact therefore counts once for each in-scope endpoint,
+        so per-person ``total`` values do **not** sum to the fact totals
+        when edges are shared; the ``totals`` block counts each fact once.
+
+        ``totals`` carries ``total``/``reviewed``/``judged``/``unsure``/
+        ``open`` over distinct facts plus ``people_total``/``people_done``
+        and the finish signal (M066/S04): ``finish_signal`` is
+        ``open + unsure`` (D203's finish line, zero when the scope is
+        finished) and ``finished`` is ``finish_signal == 0``.  Its
+        judged/unsure/open numbers equal the kind-view summary's
+        ``correct + incorrect`` / ``unsure`` / ``still_open`` for the same
+        scope, including a judged record whose fact the current export no
+        longer carries (the kind view lists it as a stale judged entry, so
+        the person view counts it for the person the record names).  A
+        fact the reviewer reported missing is a recall row in the kind
+        view, never open work, so it is not in the person denominator
+        either -- a failed check rejects the fact from the progress
+        denominator, never the person (INV-03 shape).
+
+        The payload always names its scope, never ``None``: the unscoped
+        view is named :data:`ALL_FACTS_SCOPE` (M066/S04).  Pass
+        :data:`DEFAULT_PROGRESS_SCOPE` (or use :meth:`progress_payload`)
+        for the milestone's default closure count.
+
+        Computed once per (session, scope) and cached against the export
+        and the verdict view: the export is immutable for the session's
+        lifetime and :meth:`_verdict_view_stamp` invalidates on any sidecar
+        change, so a reviewer's click is paid for once, not per request.
+        Read-only: no store is opened for writing and no file is written.
+        """
+        count_scope, _scope_name = resolve_progress_scope(export_type)
+        stamp = self._verdict_view_stamp()
+        if self._person_progress_stamp != stamp:
+            self._person_progress_cache.clear()
+            self._person_progress_stamp = stamp
+        cache_key = count_scope or ""
+        cached = self._person_progress_cache.get(cache_key)
+        if cached is None:
+            cached = self._compute_person_progress(count_scope)
+            self._person_progress_cache[cache_key] = cached
+        return cached
+
+    def _compute_person_progress(self, export_type: str | None) -> dict:
+        """Build one scope's person rollup (see person_progress_payload).
+
+        ``export_type`` is the *count* scope: ``None`` is the unscoped view
+        (the payload names it :data:`ALL_FACTS_SCOPE`) and a canonical
+        export-type name narrows the population to that scope's stamped
+        people.
+        """
+        if self.verdicts is None:
+            resolved: dict[str, dict] = {}
+            recalls: dict[str, dict] = {}
+            latest: dict[str, dict] = {}
+        else:
+            resolved = self.resolved_fact_verdicts()
+            recalls = self.verdicts.recalls()
+            latest = self.verdicts.load()
+
+        fact_map = self.fact_map()
+        # The same fold the summary applies: a fact the reviewer reported
+        # missing is a recall row there, never still-open work, and a
+        # fact carrying both an unsure record and a live recall folds to
+        # its one recall row (one fact, one row).
+        folded_export_ids, _, _ = _folded_recall_rows(
+            self, recalls, fact_map, resolved, latest, {}, set()
+        )
+
+        people: dict[str, dict] = {}
+        for person in self.people:
+            person_id = person["id"]
+            if not _person_in_scope(self, export_type, person_id):
+                continue
+            people[person_id] = {
+                "total": 0,
+                "reviewed": 0,
+                "judged": 0,
+                "unsure": 0,
+                "open": 0,
+                "done": True,
+            }
+
+        totals = {
+            "total": 0,
+            "reviewed": 0,
+            "judged": 0,
+            "unsure": 0,
+            "open": 0,
+            "people_total": len(people),
+            "people_done": 0,
+        }
+
+        def count(endpoint: str, bucket: str) -> None:
+            """Count one fact for one endpoint, if that endpoint is in scope."""
+            counts = people.get(endpoint)
+            if counts is None:
+                return
+            counts["total"] += 1
+            counts[bucket] += 1
+
+        for fact_id, info in fact_map.items():
+            kind = info["kind"]
+            if kind == "warning":
+                # D203: warnings are a debug metric, never in the
+                # denominator and never judged.
+                continue
+            if not _fact_in_scope(self, export_type, info):
+                continue
+            state = _effective_verdict_state(fact_id, resolved, latest, info)
+            if state in ("correct", "incorrect"):
+                bucket = "judged"
+            elif state == "unsure":
+                if fact_id in folded_export_ids:
+                    continue
+                bucket = "unsure"
+            else:
+                if fact_id in folded_export_ids:
+                    continue
+                bucket = "open"
+            # Dedupe in case a malformed export ever names one person as
+            # both endpoints: one fact touches one person once.
+            for endpoint in dict.fromkeys(
+                pid for pid in (info.get("person_id"), info.get("person_b_id")) if pid
+            ):
+                count(endpoint, bucket)
+            totals["total"] += 1
+            totals[bucket] += 1
+
+        # A judged record whose fact the current export no longer carries
+        # is still a judged entry in the kind view (its ``judged`` list
+        # shows it as stale), so the person view counts it for the person
+        # the record names -- the person view and the kind view cannot
+        # disagree.  Unsure and open are fact_map-only in the kind view, so
+        # a stale unsure record stays out of both here as well.
+        for fact_id, rec in resolved.items():
+            if fact_id in fact_map:
+                continue
+            kind = rec.get("fact_kind", "")
+            if kind not in _SUMMARY_KINDS:
+                continue
+            if not _fact_in_scope(self, export_type, None, rec.get("person_id", "")):
+                continue
+            state = live_verdict_state(rec)
+            if state not in ("correct", "incorrect"):
+                continue
+            count(rec.get("person_id", ""), "judged")
+            totals["total"] += 1
+            totals["judged"] += 1
+
+        person_done = 0
+        for counts in people.values():
+            counts["reviewed"] = counts["judged"]
+            counts["done"] = counts["unsure"] == 0 and counts["open"] == 0
+            if counts["done"]:
+                person_done += 1
+        totals["reviewed"] = totals["judged"]
+        totals["people_done"] = person_done
+        # M066/S04: the finish line is open + unsure = 0 (D203); warnings
+        # are outside the denominator entirely, so this sum is the whole
+        # remaining obligation for the scope.
+        totals["finish_signal"] = totals["open"] + totals["unsure"]
+        totals["finished"] = totals["finish_signal"] == 0
+
+        return {
+            "scope": export_type or ALL_FACTS_SCOPE,
+            "people": people,
+            "totals": totals,
+        }
 
     # -- timeline payload (M020 S01 T01) ------------------------------
 
@@ -2023,6 +2549,125 @@ class ReviewSession:
 # ----------------------------------------------------------------------
 
 
+#: The four buckets one live sidecar record can occupy (M066/S01, D204).
+#: ``correct``/``incorrect`` judge the fact, ``unsure`` records that the
+#: reviewer saw it but could not decide it from the document, and ``open``
+#: means there is no live verdict at all.
+VERDICT_BUCKET_STATES: tuple[str, ...] = ("correct", "incorrect", "unsure", "open")
+
+
+def live_verdict_state(record: dict | None) -> str:
+    """Classify one live sidecar record into ``correct`` / ``incorrect`` /
+    ``unsure`` / ``open``.
+
+    This is the one bucket helper the Verdict summary, the Open-facts rows
+    and the person progress rollup share (M066/S01, D204), so the kind view
+    and the person view cannot disagree about what a record means:
+
+    - ``correct`` / ``incorrect`` -- a live polarity verdict
+      (``review_verdicts.JUDGED_VERDICTS``), the values every judged count
+      is built from;
+    - ``unsure`` -- a live record the reviewer saw but could not decide
+      from the document in front of them; it is deliberately not a
+      polarity, so it never enters a judged count;
+    - ``open`` -- no live verdict at all: no record, a ``cleared``
+      tombstone (the fact returned to open), a recall report, or a
+      hand-edited out-of-vocabulary value.  An unknown value reads as open
+      rather than as a judgment -- the fail-closed shape ``resolved()``
+      applies to store drift.
+    """
+    verdict = (record or {}).get("verdict")
+    if verdict == "unsure":
+        return "unsure"
+    if verdict in review_verdicts.JUDGED_VERDICTS:
+        return verdict
+    return "open"
+
+
+def _row_verdict_label(state: str) -> str | None:
+    """The ``verdict`` label an Open-facts row carries for one bucket
+    state: the three live labels verbatim, ``None`` for an open row (no
+    live verdict, including a cleared tombstone)."""
+    return state if state in ("correct", "incorrect", "unsure") else None
+
+
+# ----------------------------------------------------------------------
+# Export-scope predicates (M066/S02)
+# ----------------------------------------------------------------------
+
+
+def _person_in_scope(
+    session: "ReviewSession", export_type: str | None, person_id: str
+) -> bool:
+    """True when the person's stamped ``export_types`` names the scope.
+
+    ``None`` membership (a review-only index that wrote no export_types)
+    reads as "no scopes": an old index filtered by a specific type shows
+    nothing rather than a fabricated match.  ``export_type`` is ``None``
+    for the unscoped view, which contains everyone.
+    """
+    if export_type is None:
+        return True
+    person = session.people_by_id.get(person_id or "")
+    return person is not None and export_type in (person.get("export_types") or [])
+
+
+def _fact_in_scope(
+    session: "ReviewSession",
+    export_type: str | None,
+    info: dict | None,
+    fallback_person_id: str = "",
+) -> bool:
+    """Any-endpoint scope membership: one person in scope keeps the fact.
+
+    A relationship or marriage spans two people, and one endpoint in scope
+    makes the fact relevant to that export.  When the fact is not in the
+    current export (a stale verdict record), the record's own person id is
+    the only endpoint evidence available.
+    """
+    if export_type is None:
+        return True
+    if info is not None:
+        ids = (info.get("person_id"), info.get("person_b_id"))
+    else:
+        ids = (fallback_person_id,)
+    return any(_person_in_scope(session, export_type, pid) for pid in ids if pid)
+
+
+def _effective_verdict_state(
+    fact_id: str,
+    resolved: dict[str, dict],
+    latest: dict[str, dict],
+    info: dict | None,
+) -> str:
+    """The bucket state for one current fact under the effective verdict
+    view.
+
+    A correct/incorrect record counts only when ``resolved`` (the effective
+    view, which reattaches cross-crawl identities and refuses drifted ones)
+    applies it to this fact.  A refused record in the raw ``latest`` map
+    therefore leaves the fact **open**: a recycled ``fact_id`` must never
+    make a fact wear another fact's judgment (INV-03).
+
+    ``unsure`` is read from the raw latest record because ``resolved()``
+    deliberately excludes it (it is not a judgment), but only when the
+    record still agrees with the fact its id names
+    (:func:`_verdict_agrees_with_fact`) -- the same fail-closed identity
+    check the judged view applies, so a recycled id cannot label new
+    content unsure.  Everything else -- no record, a cleared tombstone, a
+    recall report, a refused or out-of-vocabulary value -- is open.
+    """
+    if fact_id in resolved:
+        return live_verdict_state(resolved[fact_id])
+    rec = latest.get(fact_id)
+    if (
+        live_verdict_state(rec) == "unsure"
+        and _verdict_agrees_with_fact(rec, info)
+    ):
+        return "unsure"
+    return "open"
+
+
 def _stored_identity(rec: dict, field_name: str) -> str:
     """One stored identity field as a non-empty string, or ``""``.
 
@@ -2117,74 +2762,37 @@ def _reviewed_for_info(
 def _fact_stable_key(info: dict) -> str:
     """The cross-cycle stable key for one ``_index_fact_map`` value.
 
-    Uses ``review_verdicts.stable_fact_key`` so the write path (cycle 1)
-    and the read path (cycle 2) compute the identical key (R082):
+    Delegates to ``review_verdicts.stable_key_for_fact`` (M066/S03/T02),
+    which reads both the ``FactEntry`` shape and this flat index-map shape
+    (``person_name``/``person_b_name`` beside ``kind``/``entry``) with one
+    code path.  The write path (cycle 1) and the read path (cycle 2)
+    therefore compute the identical key (R082); the resolution walk in
+    ``review_verdicts.resolve_identity_target`` uses the same helper, so a
+    record reattaches identically through the explorer, the export hook and
+    the offline migrations.
 
-    - person:       name = display name, field/value = the person fact;
-    - warning:      name = display name, field ``"warning"``, value = the
-      warning text;
-    - relationship: name = the sorted pair (the same ``_pair_name`` rule),
-      field = the edge type, value = "";
-    - marriage:     name = the sorted pair, field/value = the marriage fact.
-
-    Unknown kinds answer ``""`` -- a key that never matches a stored
-    record -- so a kind the caller does not expect degrades to "not
-    reviewed" instead of fabricating a match (INV-03 shape).
+    Unknown kinds answer ``""`` -- a key that never matches a stored record
+    -- so a kind the caller does not expect degrades to "not reviewed"
+    instead of fabricating a match (INV-03 shape).
     """
-    kind = info.get("kind")
-    entry = info.get("entry") or {}
-    if kind == "person":
-        return review_verdicts.stable_fact_key(
-            info.get("person_name"), entry.get("field"), entry.get("value")
-        )
-    if kind == "warning":
-        return review_verdicts.stable_fact_key(
-            info.get("person_name"), "warning", entry.get("text")
-        )
-    if kind == "relationship":
-        pair = ReviewSession._pair_name(
-            info.get("person_name"), info.get("person_b_name")
-        )
-        return review_verdicts.stable_fact_key(pair, entry.get("type"), "")
-    if kind == "marriage":
-        pair = ReviewSession._pair_name(
-            info.get("person_name"), info.get("person_b_name")
-        )
-        return review_verdicts.stable_fact_key(
-            pair, entry.get("field"), entry.get("value")
-        )
-    return ""
+    return review_verdicts.stable_key_for_fact(info)
 
 
 def _verdict_agrees_with_fact(rec: dict, info: dict | None) -> bool:
     """Whether one stored verdict record still names the fact its
     ``fact_id`` denotes (M048).
 
-    The check is fail-closed only where there is evidence to compare:
-
-    - ``info is None``: the id names no fact in this export.  Nothing was
-      recycled into it, so the record is kept (the stale-verdict row path
-      reports it honestly).
-    - an empty stored ``stable_key``: a legacy record carries no content
-      identity, so there is no evidence contradicting the id; it keeps the
-      pre-M048 behaviour.
-    - an unknown kind (``_fact_stable_key`` answers ""): no key can be
-      computed, so the record is not refused on a fabricated mismatch.
-
-    Otherwise the stored key must equal the key the index entry computes
-    now.  A mismatch means a later crawl reused the ``fact_id`` for
-    different content; the verdict is rejected -- never the fact or the
-    person (INV-03 shape: a failed check rejects the edge, not the node).
+    Delegates the content comparison to
+    ``review_verdicts.verdict_agrees_with_fact`` (M066/S03/T02) -- the same
+    check the export hook and the offline migrations apply -- after keeping
+    the read path's one local nuance: ``info is None`` means the id names no
+    fact in this export, so nothing was recycled into it and the record is
+    kept (the stale-verdict row path reports it honestly).  See the shared
+    helper for the empty-key/unknown-kind rules.
     """
     if info is None:
         return True
-    stored = rec.get("stable_key") or ""
-    if not stored:
-        return True
-    fact_key = _fact_stable_key(info)
-    if not fact_key:
-        return True
-    return stored == fact_key
+    return review_verdicts.verdict_agrees_with_fact(rec, info)
 
 
 def _reviewed_dict(rec: dict | None) -> dict | None:
@@ -2275,7 +2883,7 @@ def _open_verdict_rows(
     """One verdict-store row per index fact that is not represented by a
     folded recall row.
 
-    A fact with no live polarity verdict is an *open* row (``judged``
+    A fact with no live verdict at all is an *open* row (``judged``
     false, ``verdict`` null, counted).  A fact the reviewer already
     labelled correct/incorrect also keeps its row, carrying that label in
     ``verdict`` -- otherwise the reviewer could never select the facts
@@ -2283,6 +2891,12 @@ def _open_verdict_rows(
     would deep-link to nothing.  Such an adjudicated row is *not* open
     work, so it is ``counted: false`` (the tab's header count is the sum
     of ``counted``) while staying visible and clearable/re-labellable.
+
+    A fact carrying a live ``unsure`` record is the same shape without a
+    polarity (M066/S01): ``verdict`` carries ``"unsure"`` and the row is
+    not open work (``counted: false``), so the Open-facts ``unsure`` chip
+    selects exactly the facts the reviewer saw but could not decide, and
+    the fact never appears under the summary's correct/incorrect counts.
     """
     rows: list[dict] = []
     for fid, info in fact_map.items():
@@ -2291,6 +2905,8 @@ def _open_verdict_rows(
         entry = info["entry"]
         key = _fact_stable_key(info)
         judged = fid in resolved
+        state = _effective_verdict_state(fid, resolved, latest, info)
+        label = _row_verdict_label(state)
         row = dict(entry)
         row.update({
             "kind": info["kind"],
@@ -2301,9 +2917,9 @@ def _open_verdict_rows(
             "person_id": info["person_id"],
             "person_name": info.get("person_name"),
             "stale": False,
-            "counted": not judged,
+            "counted": label is None,
             "judged": judged,
-            "verdict": resolved[fid].get("verdict") if judged else None,
+            "verdict": label,
             "reviewed": _reviewed_dict(_reviewed_for_info(reviewed_by, info)),
             "drifted": key in drifted_keys,
         })
@@ -2333,6 +2949,7 @@ def _folded_recall_rows(
     recalls: dict[str, dict],
     fact_map: dict[str, dict],
     resolved: dict[str, dict],
+    latest: dict[str, dict],
     reviewed_by: dict[str, dict],
     drifted_keys: set[str],
 ) -> tuple[set[str], set[str], list[dict]]:
@@ -2341,6 +2958,11 @@ def _folded_recall_rows(
     Returns ``(folded_export_ids, folded_recall_ids, rows)``.  When several
     live recalls target the same ``{person_id}/{field}`` export fact, the
     newest recorded_at wins; ties break by fact_id ascending.
+
+    The folded row classifies by the export fact's own live label: a
+    correct/incorrect verdict (via the effective view) or an ``unsure``
+    record (via the raw latest record, which ``resolved()`` deliberately
+    excludes); an unlabelled export fact leaves ``verdict`` null.
     """
     candidates: dict[str, list[dict]] = {}
     for rec in recalls.values():
@@ -2363,6 +2985,9 @@ def _folded_recall_rows(
         folded_recall_ids.add(rid)
         person = session.people_by_id.get(chosen["person_id"])
         person_name = session._person_name(person) if person else None
+        state = _effective_verdict_state(
+            export_fid, resolved, latest, fact_map[export_fid]
+        )
         row = dict(chosen)
         row.update({
             "kind": "recall_fact",
@@ -2372,11 +2997,8 @@ def _folded_recall_rows(
             "recall_id": rid,
             "person_id": chosen["person_id"],
             "person_name": person_name,
-            "judged": export_fid in resolved,
-            "verdict": (
-                resolved[export_fid].get("verdict")
-                if export_fid in resolved else None
-            ),
+            "judged": state in review_verdicts.JUDGED_VERDICTS,
+            "verdict": _row_verdict_label(state),
             "stale": False,
             "counted": True,
             "reviewed": _reviewed_dict(
@@ -2471,16 +3093,23 @@ def _stale_verdict_rows(
     session: ReviewSession,
     resolved: dict[str, dict],
     fact_map: dict[str, dict],
+    unsure: dict[str, dict],
 ) -> list[dict]:
-    """Resolved verdict records whose fact_id the current export no longer
-    carries, i.e. the genuinely unmatched ones.
+    """Judged or unsure verdict records whose fact_id the current export
+    no longer carries, i.e. the genuinely unmatched ones.
 
     The effective view is keyed by the *current* fact id, so a record that
     reattached after a renumber no longer appears here: it is applied under
     the fact its cross-crawl identity names, and only a record that
     resolves nowhere (its fact is gone, or every identity it carries is
     ambiguous) is left as a stale row.  Cleared-latest records never reach
-    ``resolved()``, so they emit nothing here."""
+    ``resolved()``, so they emit nothing here.
+
+    *unsure* is the live-``unsure`` subset of ``load()``; an unsure record
+    whose fact the export dropped still gets a stale row (``verdict =
+    "unsure"``), so the review ledger never loses a record silently -- the
+    stale chip, not the unsure chip, selects it.
+    """
     rows: list[dict] = []
     for fid, rec in resolved.items():
         if fid in fact_map:
@@ -2502,6 +3131,27 @@ def _stale_verdict_rows(
             "counted": False,
             "judged": False,
             "verdict": rec.get("verdict"),
+            "reviewed": _reviewed_dict(rec),
+            "drifted": False,
+        })
+    for fid, rec in unsure.items():
+        person_id = rec.get("person_id") or ""
+        person = session.people_by_id.get(person_id)
+        person_name = session._person_name(person) if person else None
+        rows.append({
+            "kind": rec.get("fact_kind", ""),
+            "store": "verdict",
+            "fact_id": fid,
+            "export_fact_id": None,
+            "recall_id": None,
+            "person_id": person_id,
+            "person_name": person_name,
+            "recorded_at": rec.get("recorded_at"),
+            "comment": rec.get("comment"),
+            "stale": True,
+            "counted": False,
+            "judged": False,
+            "verdict": "unsure",
             "reviewed": _reviewed_dict(rec),
             "drifted": False,
         })
@@ -2658,8 +3308,35 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             self._send_json(self.session.session_payload())
             return
         if segments == ["", "api", "people"]:
-            query = parse_qs(parsed.query)
-            self._send_json(self.session.people_payload((query.get("q") or [""])[0]))
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            q = (query.get("q") or [""])[0]
+            # M066/S04: the People list stays the whole-index list by default
+            # (S02's "lists every person the crawl produced" contract); an
+            # explicit scope -- including ``all-facts`` -- narrows it.  The
+            # payload always names the scope it counted either way.
+            raw_scope = query.get("export_type")
+            try:
+                export_type = (
+                    ALL_FACTS_SCOPE
+                    if raw_scope is None
+                    else parse_progress_scope_param(raw_scope[0])
+                )
+            except ValueError as exc:
+                self._send_json_error(
+                    400,
+                    f"{_echo(str(exc))} -- known types: "
+                    + ", ".join(_EXPORT_TYPE_ORDER),
+                )
+                return
+            sort = (query.get("sort") or [""])[0] or None
+            if sort is not None and sort not in _PEOPLE_SORTS:
+                self._send_json_error(
+                    400,
+                    f"unknown sort {_echo(sort)!r} -- allowed: "
+                    + ", ".join(_PEOPLE_SORTS),
+                )
+                return
+            self._send_json(self.session.people_payload(q, export_type, sort))
             return
         if len(segments) == 4 and segments[1] == "api" and segments[2] == "people":
             person_id = segments[3]
@@ -2714,18 +3391,38 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             self._send_json(self.session.open_facts_payload())
             return
         if segments == ["", "api", "verdict-summary"]:
-            query = parse_qs(parsed.query)
-            export_type = (query.get("export_type") or [""])[0] or None
-            if export_type is not None and export_type not in _EXPORT_TYPE_ORDER:
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            try:
+                scope = parse_progress_scope_param(
+                    (query.get("export_type") or [None])[0]
+                )
+            except ValueError as exc:
                 self._send_json_error(
                     400,
-                    f"unknown export type {_echo(export_type)!r} -- known types: "
-                    + ", ".join(_EXPORT_TYPE_ORDER),
+                    f"{_echo(str(exc))} -- known types: "
+                    + ", ".join(PROGRESS_SCOPE_NAMES),
                 )
                 return
             self._send_json(
-                self.session.verdict_summary_payload(export_type)
+                self.session.verdict_summary_payload(scope)
             )
+            return
+        if segments == ["", "api", "progress"]:
+            # M066/S04: the one closeout call -- an unnamed scope is the
+            # default closure scope (D203), and the payload names it.
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            try:
+                scope = parse_progress_scope_param(
+                    (query.get("export_type") or [None])[0]
+                )
+            except ValueError as exc:
+                self._send_json_error(
+                    400,
+                    f"{_echo(str(exc))} -- known types: "
+                    + ", ".join(PROGRESS_SCOPE_NAMES),
+                )
+                return
+            self._send_json(self.session.progress_payload(scope))
             return
         if segments == ["", "api", "relationships"]:
             self._send_json(self.session.relationships_payload())
@@ -2755,7 +3452,8 @@ class ReviewRequestHandler(BaseHTTPRequestHandler):
             "explorer shell), /api/session, /api/people, /api/people/<id>, "
             "/api/people/stable/<id>, "
             "/api/documents, /api/documents/<name>, /api/graphs/<name>, /api/verdicts, "
-            "/api/recalls, /api/open, /api/verdict-summary, /api/relationships, "
+            "/api/recalls, /api/open, /api/verdict-summary, /api/progress, "
+            "/api/relationships, "
             "/api/candidates (GET) and /api/candidates/<id> (POST), "
             "/api/timeline",
         )
@@ -3270,6 +3968,9 @@ label[for=search] { font-size: 0.8rem; color: #6b6353; }
 #search { width: 100%; margin-top: 0.2rem; padding: 0.4rem; font-size: 0.95rem; border: 1px solid #b9b29f; border-radius: 4px; }
 label[for=export-type-filter] { font-size: 0.8rem; color: #6b6353; margin-top: 0.5rem; }
 #export-type-filter { width: 100%; margin-top: 0.2rem; padding: 0.35rem; font-size: 0.9rem; border: 1px solid #b9b29f; border-radius: 4px; background: #fff; }
+label[for=people-sort] { font-size: 0.8rem; color: #6b6353; margin-top: 0.5rem; }
+#people-sort { width: 100%; margin-top: 0.2rem; padding: 0.35rem; font-size: 0.9rem; border: 1px solid #b9b29f; border-radius: 4px; background: #fff; }
+#people-progress { margin: 0.45rem 0 0; }
 #people-count { margin: 0.4rem 0 0.2rem; }
 #people-list { list-style: none; margin: 0; padding: 0; flex: 1 1 auto; overflow-y: auto; }
 #people-list li a { display: block; width: 100%; text-align: left; background: none; border: none; padding: 0.3rem 0.4rem; font: inherit; cursor: pointer; border-radius: 4px; color: inherit; text-decoration: none; }
@@ -3281,6 +3982,13 @@ label[for=export-type-filter] { font-size: 0.8rem; color: #6b6353; margin-top: 0
    surface so the badge never vanishes when the person is open). */
 .badge-linked { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; margin-right: 0.3rem; border-radius: 3px; background: #e7eede; color: #1a4a1a; border: 1px solid #9fae91; }
 #people-list li.selected a .badge-linked { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
+/* Review-progress badge (M066/S02): the person's judged/total counts, and
+   a done mark for the people with no open or unsure fact left.  It stays
+   legible on the selected row's dark surface like the linked badge. */
+.badge-progress { display: inline-block; font-size: 0.72rem; color: #5a5140; padding: 0 0.25rem; margin-right: 0.3rem; border-radius: 3px; border: 1px solid #cfc7b4; background: #f6f3ea; }
+.badge-done { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 0 0.3rem; margin-right: 0.3rem; border-radius: 3px; background: #e7eede; color: #1a4a1a; border: 1px solid #9fae91; }
+#people-list li.selected a .badge-progress { background: #f4f1ea; color: #3f382a; border-color: #f4f1ea; }
+#people-list li.selected a .badge-done { background: #f4f1ea; color: #245024; border-color: #f4f1ea; }
 .hint { color: #77705f; font-style: italic; font-size: 0.85rem; }
 .missing { color: #8a3b2e; font-size: 0.85rem; }
 .fact-id { font-family: ui-monospace, monospace; font-size: 0.75rem; color: #6b6353; }
@@ -3325,6 +4033,9 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 .v-correct:hover { background: #d0e8d0; }
 .v-incorrect { background: #f4e8e8; border-color: #b07f7f; }
 .v-incorrect:hover { background: #e8d0d0; }
+.verdict-unsure { background: #f4efd4; color: #6b5a1a; }
+.v-unsure { background: #f7f2dd; border-color: #b0a070; }
+.v-unsure:hover { background: #efe6c8; }
 .v-clear { background: #f0f0f0; }
 .v-clear:hover { background: #e0e0e0; }
 .verdict-err { color: #8a3b2e; font-size: 0.75rem; display: block; margin-top: 0.1rem; }
@@ -3496,6 +4207,12 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <option value="blood-spouse-parents-closure">blood-spouse-parents-closure</option>
 <option value="kinship">kinship</option>
 </select>
+<label for="people-sort">sort people</label>
+<select id="people-sort">
+<option value="id">by person id</option>
+<option value="least-reviewed">least reviewed first</option>
+</select>
+<p id="people-progress" class="hint"></p>
 <p id="people-count" class="hint"></p>
 <ul id="people-list"><li class="hint">loading…</li></ul>
 </nav>
@@ -3541,7 +4258,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <p id="candidates-empty" class="open-hint" hidden>no candidates</p>
 </div>
 <div id="summary-pane">
-<div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; correct and incorrect counts list the judged facts behind them below the table, while recall, still open and cleared open the matching rows in the Facts tab</span></div>
+<div class="open-header"><strong>verdict summary</strong><span class="hint"> — review progress per fact kind; correct and incorrect counts list the judged facts behind them below the table, while unsure, recall, still open and cleared numbers open the matching rows in the Facts tab</span></div>
 <div class="open-filter-row">
 <label for="summary-export-type-filter">filter by export type</label>
 <select id="summary-export-type-filter">
@@ -3554,6 +4271,7 @@ button.close-btn { float: right; background: none; border: 1px solid #b9b29f; bo
 <option value="kinship">kinship</option>
 </select>
 </div>
+<p id="summary-signal" class="hint"></p>
 <div id="summary-list"></div>
 <div id="summary-drilldown"></div>
 </div>
@@ -3578,6 +4296,10 @@ var people = [];
    resolves.  The Facts tab's export-type filter reads export_types from
    here (the same per-person membership the People tab filters on). */
 var peopleById = {};
+/* M066/S02: the last /api/people payload's scope, sort and totals.  The
+   People pane shows people-done and the scope it was counted in, so the
+   number is never read without its denominator and its scope. */
+var peopleProgress = { scope: null, sort: "id", totals: null };
 var selectedId = null;
 var currentTabName = "people";
 var searchTimer = null;
@@ -3916,6 +4638,50 @@ function tokens(query) {
     .map(function (t) { return t.toLowerCase(); });
 }
 
+/* M066/S02: the People tab's one list request.  The order is the server's
+   (it has the progress numbers), so the least-reviewed total order is
+   pinned in one place and every caller sees the same sequence.  The name
+   and export-type filters stay client-side over the returned list (no
+   request per keystroke). */
+function peopleQuery() {
+  var params = [];
+  var sort = document.getElementById("people-sort").value;
+  if (sort && sort !== "id") {
+    params.push("sort=" + encodeURIComponent(sort));
+  }
+  return params.length ? "?" + params.join("&") : "";
+}
+
+function loadPeople(onDone) {
+  getJSON("/api/people" + peopleQuery()).then(function (result) {
+    if (result.status === 200) {
+      var payload = result.payload || {};
+      people = payload.people || [];
+      peopleProgress = {
+        scope: payload.scope || null,
+        sort: payload.sort || "id",
+        totals: payload.totals || null
+      };
+      peopleById = {};
+      people.forEach(function (p) { peopleById[p.id] = p; });
+      renderPeople();
+    } else {
+      var list = document.getElementById("people-list");
+      list.textContent = "";
+      list.appendChild(el("li", "missing",
+        (result.payload && result.payload.error) ||
+        "the people list could not be fetched"));
+    }
+    if (onDone) { onDone(); }
+  }).catch(function () {
+    var list = document.getElementById("people-list");
+    list.textContent = "";
+    list.appendChild(el("li", "missing",
+      "the people list could not be fetched"));
+    if (onDone) { onDone(); }
+  });
+}
+
 /* The search filter carries the same rule as the server's ?q=: every
    whitespace-separated token must appear, casefold-contained and
    order-insensitively. The client applies it to the display names the
@@ -3927,10 +4693,13 @@ function renderPeople() {
      otherwise a person qualifies only when their stamped export_types
      array contains the selected type.  A pre-S06 index entry carries
      no export_types at all -- null/missing reads as "no types", so it
-     is excluded under a specific type and never crashes the filter. */
+     is excluded under a specific type and never crashes the filter.  The
+     filter stays client-side over the loaded list (no fetch), so the
+     progress badges stay the unscoped view the payload names. */
   var wantedType = document.getElementById("export-type-filter").value;
   var list = document.getElementById("people-list");
   var count = document.getElementById("people-count");
+  var progress = document.getElementById("people-progress");
   list.textContent = "";
   var shown = people.filter(function (p) {
     var hay = (p.name || "").toLowerCase();
@@ -3943,7 +4712,10 @@ function renderPeople() {
     return true;
   });
   if (people.length === 0) {
-    list.appendChild(el("li", "hint", "no people in this review session"));
+    list.appendChild(el("li", "hint",
+      peopleProgress.scope && peopleProgress.scope !== "all-facts"
+        ? "no person in this export scope"
+        : "no people in this review session"));
   } else if (shown.length === 0) {
     list.appendChild(el("li", "hint", "no person matches this filter"));
   }
@@ -3961,10 +4733,39 @@ function renderPeople() {
       badge.setAttribute("aria-label", "in linked GEDCOM export");
       link.appendChild(badge);
     }
+    /* M066/S02: the person's judged/total progress and, when every fact
+       touching them is judged, a done mark -- so the least-reviewed sort
+       has a visible reason and a finished person is recognisable. */
+    if (typeof p.total === "number" && typeof p.reviewed === "number") {
+      var pbadge = el("span", "badge-progress",
+        p.reviewed + "/" + p.total);
+      pbadge.title = p.reviewed + " of " + p.total +
+        " facts touching this person are judged" +
+        (p.open ? ", " + p.open + " open" : "") +
+        (p.unsure ? ", " + p.unsure + " unsure" : "");
+      link.appendChild(pbadge);
+      if (p.done) {
+        var doneBadge = el("span", "badge-done", "done");
+        doneBadge.title = "every fact touching this person is judged";
+        link.appendChild(doneBadge);
+      }
+    }
     link.appendChild(document.createTextNode(p.name || p.id));
     li.appendChild(link);
     list.appendChild(li);
   });
+  var totals = peopleProgress.totals;
+  if (totals && typeof totals.people_done === "number") {
+    /* M066/S04: the payload always names its scope; ``all-facts`` is the
+       unscoped view and reads as plain English here. */
+    var scopeLabel = peopleProgress.scope && peopleProgress.scope !== "all-facts"
+      ? "scope: " + peopleProgress.scope
+      : "scope: all facts";
+    progress.textContent = totals.people_done + " of " +
+      totals.people_total + " people done — " + scopeLabel;
+  } else {
+    progress.textContent = "";
+  }
   count.textContent = shown.length + " of " + people.length + " people shown";
 }
 
@@ -3980,10 +4781,20 @@ searchBox.addEventListener("input", function () {
 });
 
 /* Export-type filter: one re-render per change, over the list already in
-   memory -- no request (the index carries export_types per person). */
+   memory -- no request (the index carries export_types per person, and
+   the progress badges stay labelled with the payload's own unscoped
+   scope). */
 var exportTypeFilter = document.getElementById("export-type-filter");
 exportTypeFilter.addEventListener("change", function () {
   renderPeople();
+});
+
+/* M066/S02: the least-reviewed sort.  A change re-fetches, because the
+   total order is the server's (it has the progress numbers) and pinning
+   it there keeps the order deterministic for every caller. */
+var peopleSortSelect = document.getElementById("people-sort");
+peopleSortSelect.addEventListener("change", function () {
+  loadPeople(null);
 });
 
 function clearPerson() {
@@ -4683,8 +5494,8 @@ function renderSessionError(payload) {
    ``verdict`` label, so facts the reviewer already labelled can be
    selected by that label -- the Verdict summary's correct/incorrect
    numbers deep-link straight to them. */
-var OPEN_ROW_STATES = ["open", "recall", "correct", "incorrect", "stale", "cleared"];
-var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", correct: "correct", incorrect: "incorrect", stale: "stale", cleared: "cleared" };
+var OPEN_ROW_STATES = ["open", "recall", "correct", "incorrect", "unsure", "stale", "cleared"];
+var OPEN_CHIP_LABELS = { open: "open", recall: "still-missing recall", correct: "correct", incorrect: "incorrect", unsure: "unsure", stale: "stale", cleared: "cleared" };
 /* M049 S01: one-sentence meaning for each state chip, surfaced as the
    chip's hover title.  Display-only -- the state literals, openRowState
    and the /api/open payload remain the source of truth. */
@@ -4693,6 +5504,7 @@ var OPEN_CHIP_EXPLANATIONS = {
   recall: "a still-missing person or vital fact a reviewer reported missing",
   correct: "a fact the reviewer labelled correct",
   incorrect: "a fact the reviewer labelled incorrect",
+  unsure: "a fact the reviewer saw but could not decide from the document",
   stale: "a verdict on a fact the export no longer lists",
   cleared: "a fact or recall a reviewer cleared"
 };
@@ -4727,6 +5539,7 @@ function openRowState(row) {
   if (row.stale === true) { return "stale"; }
   if (row.verdict === "correct") { return "correct"; }
   if (row.verdict === "incorrect") { return "incorrect"; }
+  if (row.verdict === "unsure") { return "unsure"; }
   if (row.store === "recall") { return "recall"; }
   if (row.store === "verdict") { return row.recorded_at ? "cleared" : "open"; }
   return "open"; // unreachable fallback: an unknown-shaped row renders as open
@@ -4858,6 +5671,10 @@ openExportTypeSelect.addEventListener("change", function () {
   applyExportTypeFilter(openExportTypeSelect.value, true);
 });
 summaryExportTypeSelect.addEventListener("change", function () {
+  /* M066/S04: an explicit choice is recorded before the value is applied,
+     so "All" on the summary select means the unscoped view instead of
+     "no choice yet" (which falls back to the default closure scope). */
+  summaryScopeChosen = true;
   applyExportTypeFilter(summaryExportTypeSelect.value, true);
 });
 
@@ -5040,7 +5857,7 @@ function buildOpenRow(row) {
     header.appendChild(el("span", "open-fact-id", "recall: " + row.recall_id));
   }
   if (row.stale) { header.appendChild(el("span", "badge badge-stale", "stale")); }
-  if (row.judged) {
+  if (row.judged || row.verdict === "unsure") {
     header.appendChild(el(
       "span", "badge badge-judged",
       row.verdict ? "fact " + row.verdict : "fact judged"
@@ -5089,6 +5906,13 @@ function renderOpenActions(row, errSpan) {
     box.appendChild(actionButton("incorrect", function () {
       submitOpenVerdict(row, "incorrect", commentInput.value, errSpan);
     }, "verdict-btn v-incorrect"));
+    /* M066/S01: the reviewer saw the fact but cannot decide it from this
+       document.  Recording unsure moves the row out of the open chip and
+       into the unsure chip without touching any judged count. */
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("unsure", function () {
+      submitOpenVerdict(row, "unsure", commentInput.value, errSpan);
+    }, "verdict-btn v-unsure"));
     if (row.kind === "person" && row.field) {
       var missingComment = document.createElement("input");
       missingComment.type = "text";
@@ -5118,6 +5942,10 @@ function renderOpenActions(row, errSpan) {
     box.appendChild(actionButton("incorrect", function () {
       submitOpenVerdictOnExportFact(row, "incorrect", foldedComment.value, errSpan);
     }, "verdict-btn v-incorrect"));
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(actionButton("unsure", function () {
+      submitOpenVerdictOnExportFact(row, "unsure", foldedComment.value, errSpan);
+    }, "verdict-btn v-unsure"));
     box.appendChild(document.createTextNode(" "));
     box.appendChild(actionButton("clear", function () {
       clearOpenRecall(row, errSpan);
@@ -5916,18 +6744,20 @@ function renderCandidates() {
 
 var SUMMARY_KINDS = ["person", "relationship", "marriage"];
 
-/* The summary's state vocabulary (correct / incorrect / recall / still_open
-   / cleared) maps onto the Open facts tab's state partition (open /
-   recall / correct / incorrect / stale / cleared).  correct and incorrect
-   map to their own polarity states -- /api/open carries each adjudicated
-   fact's own verdict label -- so a summary number can select exactly the
-   facts it counts.  still_open -> "open", recall -> "recall", cleared ->
-   "cleared".  Since M049 S03 the summary's own correct/incorrect columns
-   still list the judged facts in place via renderSummaryDrilldown; the
-   map keeps the full vocabulary for every other caller. */
+/* The summary's state vocabulary (correct / incorrect / unsure / recall /
+   still_open / cleared) maps onto the Open facts tab's state partition
+   (open / recall / correct / incorrect / unsure / stale / cleared).
+   correct, incorrect and unsure map to their own states -- /api/open
+   carries each adjudicated or unsure fact's own verdict label -- so a
+   summary number can select exactly the facts it counts.  still_open ->
+   "open", recall -> "recall", cleared -> "cleared".  Since M049 S03 the
+   summary's own correct/incorrect columns still list the judged facts in
+   place via renderSummaryDrilldown; the map keeps the full vocabulary for
+   every other caller. */
 var SUMMARY_STATE_MAP = {
   correct: "correct",
   incorrect: "incorrect",
+  unsure: "unsure",
   recall: "recall",
   still_open: "open",
   cleared: "cleared"
@@ -5943,6 +6773,62 @@ var summaryJudgedFacts = [];
    together (quick task 16). */
 var lastSummaryDrilldown = null;
 
+/* M066/S04: the progress scope the summary tab counts when the shared
+   filter names none, and the payload's name for the unscoped view.  The
+   tab opens on the default closure scope (D203: the corpus is not a
+   finishable denominator) and the scope label it renders always names the
+   exact scope the numbers were counted in. */
+var SUMMARY_DEFAULT_SCOPE = "blood-spouse-parents-closure";
+var ALL_FACTS_SCOPE = "all-facts";
+
+/* True once the reviewer picks a scope on the summary select: from then on
+   an "All" choice means all facts rather than "no choice yet" (which is
+   the default scope). */
+var summaryScopeChosen = false;
+
+/* The scope name a summary request carries: the shared filter value when
+   one is set, otherwise the milestone's default on first load and the
+   explicit all-facts value once the reviewer chose "All". */
+function summaryRequestScope() {
+  if (openExportType) { return openExportType; }
+  return summaryScopeChosen ? ALL_FACTS_SCOPE : SUMMARY_DEFAULT_SCOPE;
+}
+
+/* Adopt the scope the server actually counted, so a drill-down from a
+   summary number opens exactly the rows behind it (the payload names its
+   scope; a defaulted request reports the default). */
+function adoptSummaryScope(scope) {
+  var wanted = (!scope || scope === ALL_FACTS_SCOPE) ? "" : scope;
+  if (wanted === openExportType) { return; }
+  openExportType = wanted;
+  [openExportTypeSelect, summaryExportTypeSelect].forEach(function (select) {
+    if (select && select.value !== openExportType) { select.value = openExportType; }
+  });
+}
+
+/* M066/S04: the finish line, printed above the kind table with the scope it
+   was counted in -- open + unsure = 0 (D203).  Warnings are a debug metric
+   and never enter this number. */
+function renderSummarySignal(payload) {
+  var zone = document.getElementById("summary-signal");
+  if (!zone) { return; }
+  zone.textContent = "";
+  var totals = payload.totals || {};
+  var scope = payload.scope || ALL_FACTS_SCOPE;
+  var scopeLabel = scope === ALL_FACTS_SCOPE ? "all facts" : scope;
+  var open = (typeof totals.open === "number") ? totals.open : (totals.still_open || 0);
+  var unsure = totals.unsure || 0;
+  var remaining = (typeof totals.finish_signal === "number")
+    ? totals.finish_signal : (open + unsure);
+  var line = "scope: " + scopeLabel + " — finish line: open " + open +
+    " + unsure " + unsure + " = " + remaining +
+    (remaining === 0 ? " (finished)" : " remaining");
+  if (typeof totals.people_done === "number" && typeof totals.people_total === "number") {
+    line += " — " + totals.people_done + " of " + totals.people_total + " people done";
+  }
+  zone.textContent = line;
+}
+
 function renderVerdictSummary(reopenDrilldown) {
   var listEl = document.getElementById("summary-list");
   listEl.textContent = "";
@@ -5951,13 +6837,18 @@ function renderVerdictSummary(reopenDrilldown) {
   var url = "/api/verdict-summary";
   if (openExportType) {
     url += "?export_type=" + encodeURIComponent(openExportType);
+  } else {
+    url += "?export_type=" + encodeURIComponent(summaryRequestScope());
   }
   getJSON(url).then(function (result) {
     if (result.status !== 200) {
       listEl.appendChild(el("p", "missing", "could not load the verdict summary"));
       return;
     }
-    listEl.appendChild(buildSummaryTable(result.payload || {}));
+    var payload = result.payload || {};
+    renderSummarySignal(payload);
+    adoptSummaryScope(payload.scope);
+    listEl.appendChild(buildSummaryTable(payload));
     if (reopenDrilldown) {
       renderSummaryDrilldown(reopenDrilldown.kind, reopenDrilldown.verdict);
     }
@@ -5971,28 +6862,30 @@ function buildSummaryTable(payload) {
   var table = document.createElement("table");
   table.className = "summary-table";
   var head = document.createElement("tr");
-  ["kind", "correct", "incorrect", "recall", "still open", "cleared"].forEach(function (label) {
+  ["kind", "correct", "incorrect", "unsure", "recall", "still open", "cleared"].forEach(function (label) {
     head.appendChild(el("th", null, label));
   });
   table.appendChild(head);
   var kinds = payload.kinds || {};
   SUMMARY_KINDS.forEach(function (kind) {
-    var row = kinds[kind] || {correct: 0, incorrect: 0, recall: 0, still_open: 0, cleared: 0};
+    var row = kinds[kind] || {correct: 0, incorrect: 0, unsure: 0, recall: 0, still_open: 0, cleared: 0};
     var tr = document.createElement("tr");
     tr.appendChild(el("th", null, kind));
     tr.appendChild(summaryCell(kind, "correct", row.correct));
     tr.appendChild(summaryCell(kind, "incorrect", row.incorrect));
+    tr.appendChild(summaryCell(kind, "unsure", row.unsure));
     tr.appendChild(summaryCell(kind, "recall", row.recall));
     tr.appendChild(summaryCell(kind, "still_open", row.still_open));
     tr.appendChild(summaryCell(kind, "cleared", row.cleared));
     table.appendChild(tr);
   });
-  /* The warning bucket has no recall/cleared: those columns stay "—". */
+  /* The warning bucket has no unsure/recall/cleared: those columns stay "—". */
   var warning = payload.warning || {correct: 0, incorrect: 0, still_open: 0};
   var wtr = document.createElement("tr");
   wtr.appendChild(el("th", null, "warning"));
   wtr.appendChild(summaryCell("warning", "correct", warning.correct));
   wtr.appendChild(summaryCell("warning", "incorrect", warning.incorrect));
+  wtr.appendChild(el("td", null, "—"));
   wtr.appendChild(el("td", null, "—"));
   wtr.appendChild(summaryCell("warning", "still_open", warning.still_open));
   wtr.appendChild(el("td", null, "—"));
@@ -6644,24 +7537,13 @@ getJSON("/api/session").then(function (result) {
   else { renderSessionError(result.payload); }
 }).catch(function () { renderSessionError(null); });
 
-getJSON("/api/people").then(function (result) {
-  if (result.status === 200) {
-    people = result.payload || [];
-    peopleById = {};
-    people.forEach(function (p) { peopleById[p.id] = p; });
-  }
+loadPeople(function () {
   /* Apply the routed snapshot now that the people list is in place, so a
      routed person's highlight renders on the first paint (showPerson
-     re-renders the list through the same path back/forward uses). */
+     re-renders the list through the same path back/forward uses).
+     loadPeople already replaced a failed fetch with its honest error, and
+     the routed tab/person/Discovery state still restores. */
   applyState(bootState);
-}).catch(function () {
-  /* A failed list fetch still restores the routed tab/person/Discovery
-     state; the person's own fetch answers its own 404/error, then the
-     list surface is replaced with the honest fetch error. */
-  applyState(bootState);
-  var list = document.getElementById("people-list");
-  list.textContent = "";
-  list.appendChild(el("li", "missing", "the people list could not be fetched"));
 });
 
 getJSON("/api/verdicts").then(function (result) {

@@ -117,6 +117,7 @@ Key options:
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
 | `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
+| `--no-verdict-migration` | Do not re-anchor this run's review-verdict sidecar onto the fresh export's fact ids (default: re-anchor). After the review export is written, a sidecar that exists is migrated by appending one record per judgment whose stored fact id has shifted -- existing lines are never rewritten or deleted -- and the `checked`/`appended`/`skipped`/`unmatched` counts are logged. Idempotent: a second run appends nothing. Turning it off restores the pre-M066 behaviour exactly, leaving re-anchoring to the offline scripts below (the rollback switch, see [Carrying verdicts across a re-crawl](#carrying-verdicts-across-a-re-crawl)) |
 | `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
 | `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
 | `--gedcom-kinship` | When `gedcom` is exported, also write `<base>_kinship.ged` -- the blood-relatives family closure: the origin, blood relatives and their spouses plus the rest of every family they sit in, so no FAM record is left partial (632 people on the reference corpus). Off by default; the full and linked GEDCOMs are written exactly as before |
@@ -497,12 +498,15 @@ the export:
   tool never suggests a missing person itself: the reviewer names the
   gap, the engine never guesses one.
 - **Review every fact and recall in one place.** A **Facts tab** (the
-  route `?tab=open`) lists every reviewable fact and filed recall in six
+  route `?tab=open`) lists every reviewable fact and filed recall in seven
   state chips -- `open`, `still-missing recall`, `correct`, `incorrect`,
-  `stale`, `cleared` -- each with a one-sentence hover meaning. The
-  `correct` and `incorrect` chips select exactly the facts you already
+  `unsure`, `stale`, `cleared` -- each with a one-sentence hover meaning.
+  The `correct` and `incorrect` chips select exactly the facts you already
   labelled with that verdict (a fact stays listed and clearable after it
-  is labelled; it is not counted as open work). A folded still-missing recall
+  is labelled; it is not counted as open work).  The `unsure` chip selects
+  the facts you have seen but could not decide from the document in front
+  of you: recording unsure keeps the fact out of every judged count and
+  flags it for a second source.  A folded still-missing recall
   whose export fact carries a label appears under that label too.  The other
   four states are `open` (no verdict yet), `still-missing recall` (a
   reviewer-reported gap with no label yet), `stale` (a verdict on a fact the
@@ -510,7 +514,16 @@ the export:
   cleared).
 - **Read review progress per fact kind.** The **Verdict summary** tab
   rolls up review progress per fact kind (person, relationship, marriage,
-  plus a warning bucket). Clicking a correct or incorrect count opens a
+  plus a warning bucket).  Each kind carries its own `unsure` column, so
+  review progress distinguishes not looked at (`still open`) from looked
+  at but blocked on evidence (`unsure`); the warning bucket keeps its three
+  columns and gains no unsure number.  Above the table the tab prints one
+  line naming the scope it counted, the finish line (`open + unsure`) and
+  the people-done pair, so a progress number is read together with its
+  population; see [Review progress: the states, the scope and the finish
+  line](#review-progress-the-states-the-scope-and-the-finish-line).
+  Clicking a correct or incorrect
+  count opens a
   drill-down below the table that Siedkamp list the adjudicated facts behind
   the count, each with its polarity, fact id and person link; recall,
   still-open and cleared counts keep the Facts-tab deep link. Every
@@ -578,6 +591,44 @@ naming the port; Ctrl-C stops it cleanly. As with every command, the
 console shows metadata only -- counts and the bound URL, never names or
 document text.
 
+#### Review progress: the states, the scope and the finish line
+
+A fact's review state is one of **open** (no verdict yet), **unsure**
+(seen, but the document in front of you cannot decide it -- blocked on a
+second source), **correct** or **incorrect** (the judged polarity), or
+**cleared**.  Cleared is an **undo**, never a judgment of its own: it
+retracts a verdict or recall and returns the fact to open, while the
+append-only store keeps the history.
+
+**The progress number is scoped and named.**  An unnamed progress request
+resolves to **`blood-spouse-parents-closure`** -- the population of the
+GEDCOM export of the same name, not the whole-export corpus -- and the
+unscoped view is named `all-facts`.  Every payload and the summary tab's
+printed line carry the scope they counted, so a number can never be read
+without its population.  The **All** choice in the export-type select is
+the explicit unscoped view.
+
+**The finish line is `open + unsure = 0`** in that scope, printed as
+`scope: <name> -- finish line: open N + unsure M = X remaining -- P of T
+people done`.  A person is *done* only when every fact touching them
+(person fields, marriage fields and relationship edges) is judged, so one
+open or unsure edge keeps the person not-done.  The summary payload and
+the people payload expose the same `finish_signal` and the same
+people-done pair for the same scope.
+
+**Warnings are a debug metric.**  A warning (an INV-03 withheld or
+flagged judgment) is not reviewable work: it is never judged, never in
+the denominator of a progress number, and has no unsure column.  Leaving
+warnings out is what keeps a scope finishable.
+
+**A re-crawl keeps the number honest.**  The export leg re-anchors the
+verdict sidecar by default -- `--no-verdict-migration` is the rollback
+switch -- appending one record per shifted fact id and never rewriting an
+existing line, so a renumber does not silently drop a judgment from the
+finish line; a second run appends nothing.  See *Carrying verdicts across
+a re-crawl* below for the residue rule and the offline `review-migrate`
+command.
+
 #### Marking facts
 
 Click **correct** or **incorrect** next to any fact in the table.
@@ -643,6 +694,40 @@ harness then answers about a report -- still-missing or now-found --
 is documented under "The review harness".
 
 #### Carrying verdicts across a re-crawl
+
+**The pipeline re-anchors by default (M066).** A run that writes the review
+export also migrates the sidecar that belongs to the same export base, right
+after the export is written: every judgment whose stored `fact_id` no longer
+names its fact is appended once under the resolved current id, and nothing
+existing is rewritten or deleted. One name-free line is logged:
+
+```
+review_verdicts: migration checked=<n> appended=<n> skipped=<n> unmatched=<n> dry_run=false
+```
+
+`unmatched` is the unattachable residue (a fact that is gone, or every
+identity it carries is ambiguous); `skipped` separates "already correct",
+"protected by a fresher live record" and "not migratable" (cleared
+tombstones and recall reports) from that residue. The pass is idempotent, so
+a second run over the same sidecar appends nothing. `--no-verdict-migration`
+is the rollback switch: it leaves the sidecar untouched and restores the
+pre-M066 behaviour, where only the offline scripts below re-anchor.
+
+The same pass is exposed as a zero-request command, dry run by default, so
+the residue can be inspected without crawling:
+
+```
+odessa-tool review-migrate --index odessa_results/<base>_review.json
+# review_verdicts: migration checked=<n> appended=<n> skipped=<n> unmatched=<n> dry_run=true
+odessa-tool review-migrate --index odessa_results/<base>_review.json --apply
+```
+
+It prints the same name-free line the pipeline logs and writes nothing
+unless `--apply` is given; `--sidecar` overrides the derived sibling path,
+and exit code 2 means the index/sidecar could not be read (or
+`--apply` was combined with `--dry-run`). See also
+`docs/open_tasks.md` section 75 for the residue rule and the owed
+real-sidecar run.
 
 A re-crawl can renumber `fact_id`s even when the underlying people and
 facts are unchanged, which strands earlier verdicts: the sidecar still

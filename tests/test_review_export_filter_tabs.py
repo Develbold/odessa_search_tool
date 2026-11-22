@@ -159,15 +159,16 @@ def test_unfiltered_rollup_is_unchanged_by_the_new_argument(tmp_path):
     assert payload["kinds"]["person"] == {
         "correct": 2,          # P1 + P3
         "incorrect": 0,
+        "unsure": 0,
         "recall": 2,           # anchored P1 + unanchored
         "still_open": 2,       # P2 + P4
         "cleared": 1,          # anchored P2
     }
     assert payload["kinds"]["relationship"] == {
-        "correct": 1, "incorrect": 0, "recall": 0, "still_open": 1, "cleared": 0,
+        "correct": 1, "incorrect": 0, "unsure": 0, "recall": 0, "still_open": 1, "cleared": 0,
     }
     assert payload["kinds"]["marriage"] == {
-        "correct": 0, "incorrect": 1, "recall": 0, "still_open": 0, "cleared": 0,
+        "correct": 0, "incorrect": 1, "unsure": 0, "recall": 0, "still_open": 0, "cleared": 0,
     }
     assert payload["warning"] == {"correct": 1, "incorrect": 0, "still_open": 0}
 
@@ -188,16 +189,17 @@ def test_kinship_scope_narrows_every_count_and_the_judged_list(tmp_path):
     assert payload["kinds"]["person"] == {
         "correct": 1,          # P1; P3 dropped
         "incorrect": 0,
+        "unsure": 0,
         "recall": 1,           # anchored P1 only; unanchored dropped
         "still_open": 1,       # P2; P4 dropped
         "cleared": 1,          # anchored P2
     }
     assert payload["kinds"]["relationship"] == {
         # rel/P1-P3 counts via P1; rel/P1-P2 is still open (both in scope).
-        "correct": 1, "incorrect": 0, "recall": 0, "still_open": 1, "cleared": 0,
+        "correct": 1, "incorrect": 0, "unsure": 0, "recall": 0, "still_open": 1, "cleared": 0,
     }
     assert payload["kinds"]["marriage"] == {
-        "correct": 0, "incorrect": 1, "recall": 0, "still_open": 0, "cleared": 0,
+        "correct": 0, "incorrect": 1, "unsure": 0, "recall": 0, "still_open": 0, "cleared": 0,
     }
     assert payload["warning"] == {"correct": 1, "incorrect": 0, "still_open": 0}
 
@@ -216,7 +218,7 @@ def test_blood_relatives_scope_matches_only_its_members(tmp_path):
     payload = session.verdict_summary_payload("blood-relatives")
 
     assert payload["kinds"]["person"] == {
-        "correct": 1, "incorrect": 0, "recall": 1,
+        "correct": 1, "incorrect": 0, "unsure": 0, "recall": 1,
         "still_open": 0, "cleared": 0,
     }
     assert payload["kinds"]["marriage"]["incorrect"] == 1
@@ -238,7 +240,7 @@ def test_index_without_export_types_matches_no_specific_scope(tmp_path):
 
     filtered = session.verdict_summary_payload("kinship")
     assert filtered["kinds"]["person"] == {
-        "correct": 0, "incorrect": 0, "recall": 0,
+        "correct": 0, "incorrect": 0, "unsure": 0, "recall": 0,
         "still_open": 0, "cleared": 0,
     }
     assert filtered["warning"] == {
@@ -297,7 +299,11 @@ def test_route_accepts_export_type_and_narrows_counts(server):
     assert payload["kinds"]["person"]["correct"] == 1
     assert payload["kinds"]["person"]["still_open"] == 1
 
-    status, unfiltered = _get_json(server.base + "/api/verdict-summary")
+    # An unnamed scope is the default closure scope (M066/S04); the
+    # explicit all-facts value is the unscoped view this pin compares.
+    status, unfiltered = _get_json(
+        server.base + "/api/verdict-summary?export_type=all-facts"
+    )
     assert status == 200
     assert unfiltered["kinds"]["person"]["correct"] == 2
 

@@ -1060,31 +1060,35 @@ def test_api_open_reflects_post_writes_live(open_facts_server):
 
 
 # ---------------------------------------------------------------------------
-# M016 S01 T01: the six-state row partition (open / recall / correct /
-# incorrect / stale / cleared) over /api/open rows, and its pins
+# M016 S01 T01: the seven-state row partition (open / recall / correct /
+# incorrect / unsure / stale / cleared) over /api/open rows, and its pins
+# (``unsure`` joined in M066/S01, D204)
 # ---------------------------------------------------------------------------
 
-# The partition's six states in chip order; openRowState(row) in the
+# The partition's seven states in chip order; openRowState(row) in the
 # embedded shell mirrors this list exactly (cross-pinned by
 # test_open_row_states_cross_pin_the_shell_chip_list).
-OPEN_ROW_STATES = ["open", "recall", "correct", "incorrect", "stale", "cleared"]
+OPEN_ROW_STATES = [
+    "open", "recall", "correct", "incorrect", "unsure", "stale", "cleared",
+]
 
 
 def _row_state(row: dict) -> str:
     """The Python mirror of ``openRowState(row)`` in the embedded shell:
-    the six-state MECE partition over an /api/open row, keyed only on
+    the seven-state MECE partition over an /api/open row, keyed only on
     fields the Open facts tab already renders (store, stale, judged,
     verdict, recorded_at).
 
     The elif order IS the partition's MECE guarantee: ``stale`` wins over
     everything (a stale verdict row carries store "verdict", a non-null
     recorded_at and a verdict label yet is not "cleared"; a stale recall
-    row carries store "recall" yet is not "recall"), and a row's own
-    polarity label (``verdict``) splits the adjudicated facts into the two
-    selectable states the Verdict summary deep-links to.  ``cleared`` is
-    only ever a store "verdict" row whose latest record is a tombstone.
-    The final fallback is unreachable for real payloads (every row's store
-    is "verdict" or "recall"; the MECE battery in
+    row carries store "recall" yet is not "recall"), and a row's own live
+    label (``verdict``) splits the facts into the four selectable states
+    the Verdict summary deep-links to -- the two polarities plus
+    ``unsure`` (a fact the reviewer saw but could not decide).
+    ``cleared`` is only ever a store "verdict" row whose latest record is
+    a tombstone.  The final fallback is unreachable for real payloads
+    (every row's store is "verdict" or "recall"; the MECE battery in
     test_open_row_states_partition_the_payload pins that no row ever
     falls through) -- an unknown-shaped row classifies "open" and can
     never vanish from the list.
@@ -1095,6 +1099,8 @@ def _row_state(row: dict) -> str:
         return "correct"
     if row.get("verdict") == "incorrect":
         return "incorrect"
+    if row.get("verdict") == "unsure":
+        return "unsure"
     if row.get("store") == "recall":
         return "recall"
     if row.get("store") == "verdict":
@@ -1103,7 +1109,7 @@ def _row_state(row: dict) -> str:
     return "open"
 
 
-# The six partition predicates, each written as the JS elif chain reads
+# The seven partition predicates, each written as the JS elif chain reads
 # it: a state's predicate is "no earlier state's predicate AND this
 # state's raw condition".  Re-asserted independently over real payload
 # rows in test_open_row_states_partition_the_payload so the partition's
@@ -1121,11 +1127,21 @@ def _state_incorrect(row: dict) -> bool:
     return not _state_stale(row) and row.get("verdict") == "incorrect"
 
 
+def _state_unsure(row: dict) -> bool:
+    return (
+        not _state_stale(row)
+        and not _state_correct(row)
+        and not _state_incorrect(row)
+        and row.get("verdict") == "unsure"
+    )
+
+
 def _state_recall(row: dict) -> bool:
     return (
         not _state_stale(row)
         and not _state_correct(row)
         and not _state_incorrect(row)
+        and not _state_unsure(row)
         and row.get("store") == "recall"
     )
 
@@ -1135,6 +1151,7 @@ def _state_cleared(row: dict) -> bool:
         not _state_stale(row)
         and not _state_correct(row)
         and not _state_incorrect(row)
+        and not _state_unsure(row)
         and not _state_recall(row)
         and row.get("store") == "verdict"
         and bool(row.get("recorded_at"))
@@ -1146,6 +1163,7 @@ def _state_open(row: dict) -> bool:
         not _state_stale(row)
         and not _state_correct(row)
         and not _state_incorrect(row)
+        and not _state_unsure(row)
         and not _state_recall(row)
         and not _state_cleared(row)
         and row.get("store") == "verdict"
@@ -1157,6 +1175,7 @@ _ROW_STATE_PREDICATES = {
     "stale": _state_stale,
     "correct": _state_correct,
     "incorrect": _state_incorrect,
+    "unsure": _state_unsure,
     "recall": _state_recall,
     "cleared": _state_cleared,
     "open": _state_open,
@@ -1251,17 +1270,29 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
         fact_kind="person",
     )
 
+    # (i) live unsure fact: the reviewer saw the spouse edge but could not
+    # decide it.  M066/S01 gives it its own state (never open, never
+    # cleared even though the record carries a recorded_at).
+    unsure_fact_id = session.relationships[1]["fact_id"]
+    store.record(
+        fact_id=unsure_fact_id,
+        verdict="unsure",
+        comment="needs the second marriage record",
+        person_id=session.relationships[1]["person_a"],
+        fact_kind="relationship",
+    )
+
     payload = session.open_facts_payload()
     rows = payload["rows"]
 
-    # Partition total: every payload row classifies into the six states.
+    # Partition total: every payload row classifies into the seven states.
     for row in rows:
         assert _row_state(row) in OPEN_ROW_STATES, row["fact_id"]
 
-    # MECE: the six predicates, written independently from the JS
+    # MECE: the seven predicates, written independently from the JS
     # partition's elif chain, are mutually exclusive and jointly cover
     # every row -- no row satisfies two, and no row falls through to the
-    # unreachable fallback (a row satisfying none of the six).
+    # unreachable fallback (a row satisfying none of the seven).
     for row in rows:
         hits = [
             state for state, predicate in _ROW_STATE_PREDICATES.items()
@@ -1287,6 +1318,7 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
         "P2/sex": "cleared",
         relationship_fact_id: "open",
         marriage_fact_id: "open",
+        unsure_fact_id: "unsure",
     }
     state_by_fact_id = {row["fact_id"]: _row_state(row) for row in rows}
     for fact_id, expected in expected_states.items():
@@ -1322,6 +1354,14 @@ def test_open_row_states_partition_the_payload(tmp_path: Path) -> None:
     stale_recall = _row_by_fact_id(rows, recall_missing["fact_id"])
     assert stale_recall["store"] == "recall"
     assert stale_recall["counted"] is True
+
+    # The unsure row (M066/S01) is neither open work nor a judgment: it
+    # carries its own label, is not counted and is never a polarity.
+    unsure_row = _row_by_fact_id(rows, unsure_fact_id)
+    assert unsure_row["verdict"] == "unsure"
+    assert unsure_row["judged"] is False
+    assert unsure_row["counted"] is False
+    assert unsure_row["recorded_at"] is not None
 
     # The seeded session covers every state of the partition.
     assert {_row_state(row) for row in rows} == set(OPEN_ROW_STATES)

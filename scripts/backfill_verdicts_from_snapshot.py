@@ -118,7 +118,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -134,8 +133,12 @@ from odessa_tool.review_harness import FactEntry, load_review_export  # noqa: E4
 from odessa_tool.review_verdicts import (  # noqa: E402
     VERDICT_SCHEMA_VERSION,
     VerdictStore,
+    append_verdict_records,
+    fact_identity_index,
+    resolve_identity_target,
     stable_fact_id_for_fact,
     stable_key_for_fact,
+    verdict_agrees_with_fact,
 )
 
 #: Verdicts that carry reviewer content to re-bind.  ``cleared`` is a
@@ -218,30 +221,22 @@ def scan_sidecar(sidecar_path: Path | str) -> SidecarScan:
 def build_stable_id_to_ids(facts_by_id: dict[str, FactEntry]) -> dict[str, list[str]]:
     """Map every non-empty cross-crawl stable fact id to the fact ids it names.
 
-    A fact whose index entry carries no derivable ``stable_fact_id`` (a
-    legacy index written before D151) is omitted: an empty identity must
-    never match an empty stored field.  Mirrors
-    ``scripts/reanchor_verdicts_by_stable_id.build_stable_id_to_ids``.
+    Delegates to ``review_verdicts.fact_identity_index`` -- the ONE identity
+    builder the explorer, the export hook and every offline script share
+    (M066/S03/T02).  A fact whose index entry carries no derivable
+    ``stable_fact_id`` (a legacy index written before D151) is omitted: an
+    empty identity must never match an empty stored field.
     """
-    stable_id_to_ids: dict[str, list[str]] = {}
-    for fact_id, fact in facts_by_id.items():
-        stable_id = stable_fact_id_for_fact(fact)
-        if stable_id:
-            stable_id_to_ids.setdefault(stable_id, []).append(fact_id)
-    return stable_id_to_ids
+    return fact_identity_index(facts_by_id).stable_fact_id
 
 
 def build_key_to_ids(facts_by_id: dict[str, FactEntry]) -> dict[str, list[str]]:
     """Map every non-empty legacy ``stable_key`` to the fact ids it names.
 
-    Mirrors ``scripts/reanchor_verdicts_by_stable_id.build_key_to_ids``.
+    Delegates to the shared identity builder for the same reason as
+    :func:`build_stable_id_to_ids`.
     """
-    key_to_ids: dict[str, list[str]] = {}
-    for fact_id, fact in facts_by_id.items():
-        key = stable_key_for_fact(fact)
-        if key:
-            key_to_ids.setdefault(key, []).append(fact_id)
-    return key_to_ids
+    return fact_identity_index(facts_by_id).stable_key
 
 
 def owner_person_id(fact: FactEntry) -> str:
@@ -256,31 +251,26 @@ def owner_person_id(fact: FactEntry) -> str:
 def _verdict_agrees_with_fact(rec: dict, fact: FactEntry | None) -> bool:
     """Whether a record's stored ``stable_key`` still names *fact* (M048).
 
-    Mirrors ``review_explorer._verdict_agrees_with_fact`` for the tier-2
-    ("drift-safe fact_id") check: no stored key, an unknown kind, or a
-    fact whose key cannot be computed is not refused on a fabricated
-    mismatch; otherwise the stored key must equal the key *fact* computes
-    now.  A mismatch means a later crawl reused the id for different
-    content.
+    Delegates to ``review_verdicts.verdict_agrees_with_fact`` -- the ONE
+    tier-2 ("drift-safe fact_id") check (M066/S03/T02).  Kept as a local
+    alias because the planner names it in its own prose and tests.
     """
-    if fact is None:
-        return False
-    stored = rec.get("stable_key") or ""
-    if not stored:
-        return True
-    fact_key = stable_key_for_fact(fact)
-    if not fact_key:
-        return True
-    return stored == fact_key
+    return verdict_agrees_with_fact(rec, fact)
 
 
 @dataclass
 class CurrentIndex:
-    """The current export's fact ids plus the two cross-crawl identity maps."""
+    """The current export's fact ids plus the two cross-crawl identity maps.
+
+    ``identity_index`` is the shared ``review_verdicts.FactIdentityIndex``
+    (M066/S03/T02): the same builder the explorer and the export hook use,
+    built once per run so the per-record resolution walk stays O(1).
+    """
 
     facts_by_id: dict[str, FactEntry]
     stable_id_to_ids: dict[str, list[str]]
     key_to_ids: dict[str, list[str]]
+    identity_index: object | None = None
 
 
 def load_current_index(index_path: Path | str) -> CurrentIndex:
@@ -291,10 +281,12 @@ def load_current_index(index_path: Path | str) -> CurrentIndex:
     export.
     """
     facts_by_id = load_review_export(index_path).facts_by_id
+    identity_index = fact_identity_index(facts_by_id)
     return CurrentIndex(
         facts_by_id=facts_by_id,
-        stable_id_to_ids=build_stable_id_to_ids(facts_by_id),
-        key_to_ids=build_key_to_ids(facts_by_id),
+        stable_id_to_ids=identity_index.stable_fact_id,
+        key_to_ids=identity_index.stable_key,
+        identity_index=identity_index,
     )
 
 
@@ -308,23 +300,18 @@ def resolve_current_target(rec: dict, current: CurrentIndex) -> str | None:
     3. the stored legacy ``stable_key`` when it names exactly one fact.
 
     An identity naming more than one fact is never used; it falls through
-    to the next, independently checked identity (INV-02).
+    to the next, independently checked identity (INV-02).  The walk is
+    ``review_verdicts.resolve_identity_target`` -- the ONE resolution
+    implementation shared with the explorer, the export hook and the
+    sibling scripts (M066/S03/T02).
     """
-    stored_stable_id = rec.get("stable_fact_id") or ""
-    if stored_stable_id:
-        ids = current.stable_id_to_ids.get(stored_stable_id) or ()
-        if len(ids) == 1:
-            return ids[0]
-    stored_id = rec.get("fact_id") or ""
-    fact = current.facts_by_id.get(stored_id)
-    if fact is not None and _verdict_agrees_with_fact(rec, fact):
-        return stored_id
-    stored_key = rec.get("stable_key") or ""
-    if stored_key:
-        ids = current.key_to_ids.get(stored_key) or ()
-        if len(ids) == 1:
-            return ids[0]
-    return None
+    resolution = resolve_identity_target(
+        rec,
+        facts_by_id=current.facts_by_id,
+        index=current.identity_index,
+        stop_on_ambiguous=False,
+    )
+    return resolution.fact_id
 
 
 def snapshot_targets(
@@ -759,27 +746,22 @@ def apply_backfill(
     backup_path = _backup_path_for(sidecar_path)
     backup_path.write_bytes(current_bytes)
 
-    # Step 3: append-only batch, tombstone then live per entry in target-id
-    # order, fsync once.  Deliberately not VerdictStore.record(): it stamps
+    # Step 3: append-only batch through the ONE shared append path (M066/
+    # S03/T02), tombstone then live per entry in target-id order, one
+    # fsync.  Deliberately not VerdictStore.record(): it stamps
     # recorded_at to now, which would destroy provenance.
     tombstone_now = datetime.now(timezone.utc).isoformat()
     appended = 0
     tombstoned = 0
-    with open(sidecar_path, "ab") as fh:
-        def _write(record: dict) -> None:
-            line = json.dumps(record, ensure_ascii=False)
-            assert "\n" not in line, "json.dumps produced an embedded newline"
-            fh.write(line.encode("utf-8") + b"\n")
-
-        for entry in to_append:
-            if _needs_tombstone(entry):
-                _write(_tombstone_record(entry, tombstone_now))
-                tombstoned += 1
-            if _needs_live(entry):
-                _write(_entry_record(entry))
-                appended += 1
-        fh.flush()
-        os.fsync(fh.fileno())
+    batch: list[dict] = []
+    for entry in to_append:
+        if _needs_tombstone(entry):
+            batch.append(_tombstone_record(entry, tombstone_now))
+            tombstoned += 1
+        if _needs_live(entry):
+            batch.append(_entry_record(entry))
+            appended += 1
+    append_verdict_records(sidecar_path, batch)
 
     # Step 4: reload through the store and assert the intended live record
     # and (for a distinct source) the source tombstone.

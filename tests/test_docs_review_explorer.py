@@ -1,13 +1,20 @@
 """Docs-vs-code consistency for the M049 review explorer and kinship DOT.
 
-README.md and docs/open_tasks.md must quote the renamed Facts tab, its six
+README.md and docs/open_tasks.md must quote the renamed Facts tab, its seven
 state chips (``open``, ``still-missing recall``, ``correct``, ``incorrect``,
-``stale``, ``cleared``), the folded-recall rule, the Verdict summary
-drill-down and the subject-perspective spokes-only DOT with the measured
-407/406 shape.  This suite fails when the docs drift from
+``unsure``, ``stale``, ``cleared``), the folded-recall rule, the Verdict
+summary drill-down and the subject-perspective spokes-only DOT with the
+measured 407/406 shape.  This suite fails when the docs drift from
 ``odessa_tool.review_explorer``'s ``OPEN_CHIP_LABELS`` /
 ``OPEN_CHIP_EXPLANATIONS`` (parsed from the embedded shell, never hardcoded)
 or from ``kinship.write_kinship_dot``'s spokes-only writer.
+
+M066/S04 adds the review-progress contract: README's "Review progress: the
+states, the scope and the finish line" section and docs/open_tasks.md
+section 76 must name the states, the default scope (read from
+``review_explorer.DEFAULT_PROGRESS_SCOPE``, never hardcoded), the finish line
+``open + unsure = 0``, the warnings-as-debug-metric rule and the
+migration-on-recrawl policy, so the prose cannot drift from the payload.
 
 Style notes (mirroring tests/test_docs_search_order.py): assert load-bearing
 short phrases, never whole sentences; read docs from an explicit repo-root
@@ -16,16 +23,25 @@ path derived from ``__file__``, never the cwd.  Both files are tracked.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
-from odessa_tool.review_explorer import _SHELL_HTML
+from odessa_tool.review_explorer import (
+    ALL_FACTS_SCOPE,
+    DEFAULT_PROGRESS_SCOPE,
+    _SHELL_HTML,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _README_PATH = _REPO_ROOT / "README.md"
 _OPEN_TASKS_PATH = _REPO_ROOT / "docs" / "open_tasks.md"
 
 _PAIR_RE = re.compile(r'(\w+):\s*"([^"]*)"')
+
+_PROGRESS_HEADING = (
+    "#### Review progress: the states, the scope and the finish line"
+)
 
 
 def _readme() -> str:
@@ -47,7 +63,7 @@ def _js_object(name: str) -> dict[str, str]:
         "contract has no code to pin"
     )
     pairs = _PAIR_RE.findall(match.group(1))
-    assert len(pairs) == 6, f"{name} no longer carries the six states: {pairs!r}"
+    assert len(pairs) == 7, f"{name} no longer carries the seven states: {pairs!r}"
     return dict(pairs)
 
 
@@ -62,6 +78,41 @@ def _section_45() -> str:
     start = text.index("## 45.")
     end = text.find("\n## ", start + 1)
     return text[start:] if end == -1 else text[start:end]
+
+
+def _flat(text: str) -> str:
+    """Collapse whitespace so line wrapping never breaks a phrase assert."""
+    return " ".join(text.split())
+
+
+def _readme_progress_section() -> str:
+    """README.md's M066/S04 review-progress block (to the next #### or ###)."""
+    text = _readme()
+    assert _PROGRESS_HEADING in text, (
+        "README.md lost the review-progress heading "
+        f"{_PROGRESS_HEADING!r} -- the states/scope/finish-line definitions "
+        "are no longer documented in one operator-facing place"
+    )
+    start = text.index(_PROGRESS_HEADING)
+    end = text.find("\n#### ", start + 1)
+    if end == -1:
+        end = text.find("\n### ", start + 1)
+    section = text[start:] if end == -1 else text[start:end]
+    return _flat(section)
+
+
+def _section_76() -> str:
+    """docs/open_tasks.md's section 76 block (to the next top-level ##)."""
+    text = _open_tasks()
+    assert "## 76." in text, (
+        "docs/open_tasks.md lost section 76 -- the M066/S04 progress "
+        "definitions, measured before-numbers and repair command are no "
+        "longer recorded"
+    )
+    start = text.index("## 76.")
+    end = text.find("\n## ", start + 1)
+    section = text[start:] if end == -1 else text[start:end]
+    return _flat(section)
 
 
 def test_readme_quotes_the_facts_tab_and_distinctive_chip_labels():
@@ -83,6 +134,15 @@ def test_readme_quotes_the_folded_recall_rule():
         "README.md no longer explains that a 'recall on judged fact' row is a "
         "folded still-missing recall whose export fact was later adjudicated"
     )
+
+
+def test_docs_quote_every_chip_label_including_unsure():
+    """M066/S01: the new ``unsure`` chip is documented in README and
+    docs/open_tasks.md section 45 like every other live state."""
+    labels = _js_object("OPEN_CHIP_LABELS")
+    assert labels["unsure"] == "unsure"
+    assert labels["unsure"] in _readme()
+    assert labels["unsure"] in _section_45()
 
 
 def test_readme_quotes_the_verdict_summary_drill_down():
@@ -146,4 +206,153 @@ def test_kinship_dot_writer_stays_spokes_only():
     assert "spokes-only" in source, (
         "kinship.write_kinship_dot no longer describes the chart as a "
         "spokes-only star -- README's measured 407/406 claim is now stale"
+    )
+
+
+# -- M066/S04: the scoped finish line, pinned against the payload ----------
+
+
+def test_readme_progress_section_names_the_default_scope_from_the_code():
+    """The manual must name the scope the payload actually defaults to.
+
+    The expectation is imported from ``review_explorer``, so renaming
+    ``DEFAULT_PROGRESS_SCOPE`` without updating README fails here instead of
+    leaving a doc that points at a scope the code no longer counts.
+    """
+    section = _readme_progress_section()
+    assert DEFAULT_PROGRESS_SCOPE in section, (
+        f"README.md's review-progress section no longer names the default "
+        f"scope {DEFAULT_PROGRESS_SCOPE!r} that "
+        "review_explorer.DEFAULT_PROGRESS_SCOPE resolves an unnamed call to"
+    )
+    assert ALL_FACTS_SCOPE in section, (
+        f"README.md's review-progress section no longer names the unscoped "
+        f"view {ALL_FACTS_SCOPE!r} the payload reports instead of null"
+    )
+
+
+def test_readme_progress_section_lists_the_states_and_cleared_as_undo():
+    section = _readme_progress_section()
+    for state in ("**open**", "**unsure**", "**correct**", "**incorrect**", "**cleared**"):
+        assert state in section, (
+            f"README.md's review-progress section no longer lists the {state} "
+            "state -- the four live states and the cleared tombstone are the "
+            "vocabulary the payload counts"
+        )
+    assert "undo" in section, (
+        "README.md's review-progress section no longer says cleared is an "
+        "undo rather than a judgment (the S01 vocabulary rule)"
+    )
+
+
+def test_readme_progress_section_states_the_finish_line_and_people_done():
+    section = _readme_progress_section()
+    assert "open + unsure = 0" in section, (
+        "README.md's review-progress section no longer states the finish line "
+        "'open + unsure = 0' (D203/R113)"
+    )
+    for phrase in ("every fact touching them", "not-done", "people done"):
+        assert phrase in section, (
+            f"README.md's review-progress section no longer says {phrase!r}; "
+            "the person-done rule and its printed pair must stay beside the "
+            "finish line"
+        )
+    assert "finish line: open " in _SHELL_HTML, (
+        "README.md documents the printed finish line but the summary shell no "
+        "longer renders 'finish line: open ...'"
+    )
+
+
+def test_readme_progress_section_keeps_warnings_a_debug_metric():
+    section = _readme_progress_section()
+    for phrase in ("debug metric", "never judged", "never in the denominator"):
+        assert phrase in section, (
+            f"README.md's review-progress section no longer says warnings are "
+            f"{phrase!r}; D203/memory MEM126 make them a debug metric that "
+            "creates no review obligation"
+        )
+
+
+def test_readme_progress_section_states_the_migration_on_recrawl_policy():
+    section = _readme_progress_section()
+    for phrase in (
+        "re-anchors the verdict sidecar by default",
+        "`--no-verdict-migration`",
+        "second run appends nothing",
+        "Carrying verdicts across a re-crawl",
+    ):
+        assert phrase in section, (
+            f"README.md's review-progress section no longer states {phrase!r}; "
+            "a re-crawl must not silently drop a judgment from the finish line"
+        )
+
+
+def test_open_tasks_section_76_records_the_progress_definitions():
+    section = _section_76()
+    assert DEFAULT_PROGRESS_SCOPE in section, (
+        f"docs/open_tasks.md section 76 no longer names the default scope "
+        f"{DEFAULT_PROGRESS_SCOPE!r}"
+    )
+    assert ALL_FACTS_SCOPE in section, (
+        "docs/open_tasks.md section 76 no longer names the unscoped view"
+    )
+    assert "open + unsure = 0" in section, (
+        "docs/open_tasks.md section 76 no longer states the finish line"
+    )
+    assert "undo" in section and "debug metric" in section, (
+        "docs/open_tasks.md section 76 no longer records cleared-as-undo and "
+        "warnings-as-a-debug-metric"
+    )
+
+
+def test_open_tasks_section_76_records_the_measured_before_numbers():
+    section = _section_76()
+    for phrase in ("527", "31,123", "1,803", "16 of 165", "226 verdicts/day"):
+        assert phrase in section, (
+            f"docs/open_tasks.md section 76 no longer records the measured "
+            f"before-number {phrase!r} from D203 -- the 'before' baseline "
+            "cannot be reconstructed without it"
+        )
+
+
+def test_open_tasks_section_76_records_the_repair_command():
+    section = _section_76()
+    assert "review-migrate --index odessa_results/<base>_review.json" in section, (
+        "docs/open_tasks.md section 76 no longer names the dry-run repair "
+        "command an operator needs after a recrawl renumbers fact ids"
+    )
+    assert "--no-verdict-migration" in section and "unmatched" in section, (
+        "docs/open_tasks.md section 76 no longer records the rollback switch "
+        "and the residue bucket of the repair"
+    )
+
+
+def test_documented_progress_names_match_the_payload(tmp_path):
+    """The prose's scope and finish-signal names are the payload's own.
+
+    The docs suite otherwise pins prose to constants; this leg builds one
+    real progress payload and asserts the two names README and the ledger
+    quote are present in it, so a payload rename cannot leave the prose
+    describing fields that no longer exist.
+    """
+    from tests.test_review_progress_rollup import _progress_session
+
+    payload = _progress_session(tmp_path).progress_payload()
+    totals = payload["totals"]
+    assert payload["scope"] == DEFAULT_PROGRESS_SCOPE, (
+        "the documented default scope is not the scope an unnamed progress "
+        "payload reports"
+    )
+    assert payload["default_scope"] == DEFAULT_PROGRESS_SCOPE
+    assert totals["finish_signal"] == totals["open"] + totals["unsure"], (
+        "the documented finish line 'open + unsure = 0' is not the payload's "
+        "finish_signal arithmetic"
+    )
+    assert "people_done" in totals and "people_total" in totals, (
+        "README and the ledger document the people-done pair but the payload "
+        "no longer carries it"
+    )
+    assert "odd gap" not in json.dumps(payload), (
+        "a warning message entered the progress payload -- warnings are a "
+        "debug metric, never in a progress denominator"
     )

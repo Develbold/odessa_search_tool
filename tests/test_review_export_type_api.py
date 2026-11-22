@@ -151,8 +151,9 @@ def _index_people(index_path: Path) -> dict[str, dict]:
 def test_compact_people_payload_carries_export_types_unchanged(stamped_server):
     """Every compact entry's export_types equals the index entry's own list
     -- same order, same membership, no recomputation."""
-    status, people = _json(stamped_server.base + "/api/people")
+    status, people_payload = _json(stamped_server.base + "/api/people")
     assert status == 200
+    people = people_payload["people"]
     by_id = _index_people(stamped_server.index_path)
     assert [p["id"] for p in people] == ["P1", "P2", "P3", "P4"]
     for person in people:
@@ -176,8 +177,9 @@ def test_detail_payload_carries_export_types_unchanged(stamped_server):
 def test_pre_s06_index_serves_export_types_absent(stripped_server):
     """An old index has no field, so both routes serve it absent -- never
     a fabricated list.  A null/missing value reads as "no types"."""
-    status, people = _json(stripped_server.base + "/api/people")
+    status, people_payload = _json(stripped_server.base + "/api/people")
     assert status == 200
+    people = people_payload["people"]
     assert all(person.get("export_types") is None for person in people)
 
     status, detail = _json(stripped_server.base + "/api/people/P1")
@@ -200,6 +202,6 @@ def test_session_payloads_stamp_and_pass_through_without_recomputation(tmp_path)
     index_path = _export(tmp_path, stamp=True)
     session = ReviewSession.load(index_path)
     by_id = {p["id"]: p for p in session.people}
-    for compact in session.people_payload(None):
+    for compact in session.people_payload(None)["people"]:
         assert compact["export_types"] == by_id[compact["id"]]["export_types"]
         assert session.person_payload(compact["id"])["export_types"] == compact["export_types"]

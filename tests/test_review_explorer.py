@@ -358,15 +358,22 @@ def test_session_payload_counts_and_headers(server):
 
 
 def test_people_list_shape_and_sort_order(server):
-    status, _, people = _json(server.base + "/api/people")
+    status, _, payload = _json(server.base + "/api/people")
     assert status == 200
+    assert payload["scope"] == "all-facts"
+    assert payload["sort"] == "id"
+    people = payload["people"]
     assert [p["id"] for p in people] == ["P1", "P2", "P3", "P4"]
     p1 = people[0]
     # linked_gedcom rides in the compact list too (S03): read straight off
     # the index entry, which this fixture's review-only export never
-    # stamped -- every value reads None, the honest unmarked list.
+    # stamped -- every value reads None, the honest unmarked list.  M066/S02
+    # adds the person's rollup (reviewed/total/done plus open/unsure and the
+    # scope those numbers were counted in).
     assert set(p1) == {"id", "name", "generation", "depth_discovered", "fact_count",
-                       "note_count", "linked_gedcom", "export_types"}
+                       "note_count", "linked_gedcom", "export_types",
+                       "reviewed", "total", "done", "open", "unsure",
+                       "progress_scope"}
     assert all(p["linked_gedcom"] is None for p in people)
     # A review-only export (no export_type_ids) stamps no export_types in
     # the index, so the compact list serves None -- the shell treats it as
@@ -375,10 +382,21 @@ def test_people_list_shape_and_sort_order(server):
     assert p1["name"] == "Wilhelm Gruneberg"
     assert p1["generation"] == 0 and p1["depth_discovered"] == 0
     assert p1["fact_count"] == 2 and p1["note_count"] == 0
+    # The unscoped rollup: nothing judged yet, so P1's touching facts are
+    # all open and P1 is not done (the total counts person facts plus the
+    # relationship edges and marriage facts that touch P1, so it is at
+    # least the two person facts).  P4 has no facts and is done vacuously.
+    assert p1["reviewed"] == 0 and p1["total"] >= p1["fact_count"]
+    assert p1["open"] == p1["total"] and p1["done"] is False
+    assert p1["progress_scope"] == "all-facts"
     p4 = people[3]
     assert p4["name"] == "Elisabeth Brauer"
     assert p4["generation"] is None  # created but never linked
     assert p4["fact_count"] == 0 and p4["note_count"] == 1
+    assert p4["total"] == 0 and p4["done"] is True
+    # The payload's totals carry the scope's people-done count.
+    assert payload["totals"]["people_total"] == 4
+    assert payload["totals"]["people_done"] == 1
 
 
 def test_people_list_sorted_by_numeric_person_id(tmp_path):
@@ -405,23 +423,25 @@ def test_people_list_sorted_by_numeric_person_id(tmp_path):
     }
     session = ReviewSession(index, tmp_path / "i.json", tmp_path)
     payload = session.people_payload(None)
-    assert [p["id"] for p in payload] == ["P1", "P2", "P10", "P100"]
+    assert [p["id"] for p in payload["people"]] == ["P1", "P2", "P10", "P100"]
 
 
 def test_people_query_filter_both_name_orders(server):
     _, _, given_first = _json(server.base + "/api/people?q=Wilhelm%20Gruneberg")
     _, _, surname_first = _json(server.base + "/api/people?q=Gruneberg%20Wilhelm")
-    assert [p["id"] for p in given_first] == ["P1"]
-    assert [p["id"] for p in surname_first] == ["P1"]
+    assert [p["id"] for p in given_first["people"]] == ["P1"]
+    assert [p["id"] for p in surname_first["people"]] == ["P1"]
 
     _, _, anna = _json(server.base + "/api/people?q=anna%20gruneberg")
-    assert [p["id"] for p in anna] == ["P2"]
+    assert [p["id"] for p in anna["people"]] == ["P2"]
     # casefolded single token hits every Gruneberg
     _, _, folded = _json(server.base + "/api/people?q=gruneberg")
-    assert [p["id"] for p in folded] == ["P1", "P2"]
+    assert [p["id"] for p in folded["people"]] == ["P1", "P2"]
+    # The name filter narrows the list, never the scope's progress totals.
+    assert folded["totals"]["people_total"] == 4
     # no match answers an honest empty list
     _, _, none = _json(server.base + "/api/people?q=zzznomatch")
-    assert none == []
+    assert none["people"] == []
 
 
 def test_person_detail_payload_shape(server):
@@ -534,8 +554,8 @@ def test_every_cited_document_serves_text_containing_its_evidence(server):
     marriage fact that cites a document must resolve, and its non-empty
     evidence_text must be a plain substring of the stored text."""
     checked = fetched = 0
-    _, _, people = _json(server.base + "/api/people")
-    for stub in people:
+    _, _, people_payload = _json(server.base + "/api/people")
+    for stub in people_payload["people"]:
         _, _, person = _json(server.base + f"/api/people/{stub['id']}")
         cites = [fact for fact in person["facts"]]
         cites += [edge for bucket in person["family"].values() for edge in bucket]
@@ -1642,7 +1662,7 @@ def test_people_payload_stamps_linked_gedcom_true_and_false(linked_server):
     same-named person whose document never linked back (INV-03) -- the
     reviewer sees who the linked GEDCOM drops, never silence."""
     payload = linked_server.session.people_payload(None)
-    marked = {p["id"]: p["linked_gedcom"] for p in payload}
+    marked = {p["id"]: p["linked_gedcom"] for p in payload["people"]}
     assert {pid for pid, value in marked.items() if value} == set(linked_server.linked_ids)
     # Every value is a real bool -- True and False alike, not only True.
     assert all(isinstance(value, bool) for value in marked.values())
@@ -1656,8 +1676,8 @@ def test_people_payload_with_q_filter_keeps_linked_gedcom(linked_server):
     """The name filter must not drop or blank the badge field: a filtered
     list still carries every matched person's linked_gedcom."""
     payload = linked_server.session.people_payload("Gruneberg")
-    assert payload
-    assert all(p["linked_gedcom"] is True for p in payload)
+    assert payload["people"]
+    assert all(p["linked_gedcom"] is True for p in payload["people"])
 
 
 def test_person_payload_passes_linked_gedcom_through(linked_server):
@@ -3125,13 +3145,13 @@ def test_verdict_summary_counts_match_sidecar_exactly(tmp_path):
     payload = session.verdict_summary_payload()
 
     assert payload["kinds"]["person"] == {
-        "correct": 1, "incorrect": 1, "recall": 2, "still_open": 0, "cleared": 1,
+        "correct": 1, "incorrect": 1, "unsure": 0, "recall": 2, "still_open": 0, "cleared": 1,
     }
     assert payload["kinds"]["relationship"] == {
-        "correct": 1, "incorrect": 0, "recall": 0, "still_open": 0, "cleared": 0,
+        "correct": 1, "incorrect": 0, "unsure": 0, "recall": 0, "still_open": 0, "cleared": 0,
     }
     assert payload["kinds"]["marriage"] == {
-        "correct": 0, "incorrect": 1, "recall": 0, "still_open": 0, "cleared": 0,
+        "correct": 0, "incorrect": 1, "unsure": 0, "recall": 0, "still_open": 0, "cleared": 0,
     }
     assert payload["warning"] == {"correct": 1, "incorrect": 0, "still_open": 0}
 
@@ -3273,7 +3293,7 @@ def test_verdict_summary_route_read_only_and_sidecar_unchanged(server, tmp_path)
     and export dir are byte-unchanged by summary requests."""
     status, _, payload = _json(server.base + "/api/verdict-summary")
     assert status == 200
-    assert set(payload) == {"kinds", "warning", "judged"}
+    assert set(payload) == {"scope", "kinds", "warning", "judged", "totals"}
     assert set(payload["kinds"]) == {"person", "relationship", "marriage"}
 
     # Read-only: no write verb is served on this path (the explorer has no
@@ -3308,13 +3328,13 @@ def test_verdict_summary_empty_sidecar_answers_zeros(tmp_path):
     payload = session.verdict_summary_payload()
 
     assert payload["kinds"]["person"] == {
-        "correct": 0, "incorrect": 0, "recall": 0, "still_open": 2, "cleared": 0,
+        "correct": 0, "incorrect": 0, "unsure": 0, "recall": 0, "still_open": 2, "cleared": 0,
     }
     assert payload["kinds"]["relationship"] == {
-        "correct": 0, "incorrect": 0, "recall": 0, "still_open": 1, "cleared": 0,
+        "correct": 0, "incorrect": 0, "unsure": 0, "recall": 0, "still_open": 1, "cleared": 0,
     }
     assert payload["kinds"]["marriage"] == {
-        "correct": 0, "incorrect": 0, "recall": 0, "still_open": 1, "cleared": 0,
+        "correct": 0, "incorrect": 0, "unsure": 0, "recall": 0, "still_open": 1, "cleared": 0,
     }
     assert payload["warning"] == {"correct": 0, "incorrect": 0, "still_open": 1}
 
@@ -3360,6 +3380,86 @@ def test_verdict_summary_folded_recall_not_double_counted_as_still_open(tmp_path
     assert payload["kinds"]["person"]["cleared"] == 0
 
 
+# -- Person progress rollup over the shared fixture (M066/S02) --------
+
+
+def test_person_progress_rollup_agrees_with_the_summary_on_the_shared_fixture(
+    tmp_path,
+):
+    """The person rollup (M066/S02) reads the same ``fact_map`` and the
+    same bucket helper as the kind summary, so their fact totals are one
+    number for the same scope -- the integration closure of the person
+    view and the kind view.  A shared relationship edge counts once for
+    each endpoint, which is why the person totals do not sum to the fact
+    total."""
+    session = _summary_session(tmp_path)
+    store = session.verdicts
+    store.record(fact_id="P1/birth_year", verdict="correct", comment="",
+                 person_id="P1", fact_kind="person")
+    store.record(fact_id="rel/P1-P2", verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="relationship")
+    store.record(fact_id="mar/P1-P2/year", verdict="unsure", comment="",
+                 person_id="P1", fact_kind="marriage")
+
+    rollup = session.person_progress_payload()
+    summary = session.verdict_summary_payload()
+
+    assert rollup["totals"]["judged"] == (
+        summary["totals"]["correct"] + summary["totals"]["incorrect"]
+    ) == 2
+    assert rollup["totals"]["unsure"] == summary["totals"]["unsure"] == 1
+    assert rollup["totals"]["open"] == summary["totals"]["still_open"] == 1
+    assert rollup["totals"]["total"] == 4
+    assert rollup["totals"]["people_total"] == 2
+    assert rollup["totals"]["people_done"] == 0
+    # Both people sit on the relationship edge and the marriage fact.
+    assert rollup["people"]["P1"]["total"] == 3
+    assert rollup["people"]["P1"]["judged"] == 2
+    assert rollup["people"]["P1"]["unsure"] == 1
+    assert rollup["people"]["P1"]["open"] == 0
+    assert rollup["people"]["P2"]["total"] == 3
+    assert rollup["people"]["P2"]["judged"] == 1
+    assert rollup["people"]["P2"]["unsure"] == 1
+    assert rollup["people"]["P2"]["open"] == 1
+    assert rollup["people"]["P2"]["done"] is False
+    # The warning is a debug metric: it is classified for the summary's
+    # separate warning bucket but never in a person's denominator.
+    assert rollup["totals"]["total"] == 4
+
+
+def test_both_progress_payloads_classify_through_the_one_bucket_helper(
+    tmp_path, monkeypatch
+):
+    """MEM1098/D204: the kind view and the person view call the one shared
+    classifier, never a parallel classification of their own.  Both
+    payloads classify every fact through ``_effective_verdict_state``."""
+    session = _summary_session(tmp_path)
+    seen: list[str] = []
+    original = review_explorer._effective_verdict_state
+
+    def spy(fact_id, resolved, latest, info):
+        seen.append(fact_id)
+        return original(fact_id, resolved, latest, info)
+
+    monkeypatch.setattr(review_explorer, "_effective_verdict_state", spy)
+
+    # The rollup first: the summary payload reads the same rollup for its
+    # people-done pair, so a fresh rollup pass here is the one that
+    # classifies every non-warning fact.
+    session.person_progress_payload()
+    rollup_calls = set(seen)
+    assert rollup_calls == {
+        "P1/birth_year", "P2/birth_year", "rel/P1-P2", "mar/P1-P2/year",
+    }
+
+    seen.clear()
+    session.verdict_summary_payload()
+    # Same classifier, plus the warning fact the kind view buckets
+    # separately (the rollup skips it before classifying, D203: never in a
+    # denominator), and the rollup is already cached so it adds no pass.
+    assert set(seen) == rollup_calls | {"P1/warn1"}
+
+
 # -- Verdict summary tab render pins (M019 S01 T02) --------------------
 
 
@@ -3389,8 +3489,9 @@ def test_verdict_summary_shell_fetches_and_renders_kind_rows():
     # The three fact kinds and the warning bucket are rendered.
     for kind in ("person", "relationship", "marriage", "warning"):
         assert kind in shell, f"the summary must render the {kind} bucket"
-    # The five number columns (correct/incorrect/recall/still open/cleared).
-    for label in ("correct", "incorrect", "recall", "still open", "cleared"):
+    # The six number columns (correct/incorrect/unsure/recall/still open/
+    # cleared).
+    for label in ("correct", "incorrect", "unsure", "recall", "still open", "cleared"):
         assert label in shell, f"the summary must render the {label} column"
 
 
@@ -3475,11 +3576,12 @@ def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
     assert guard < branch < cell_zone.index("openFactKindState(kind")
 
     # The state map: correct/incorrect keep their own polarity (the facts
-    # tab selects adjudicated facts by label), recall -> recall,
-    # still_open -> open, cleared -> cleared.
+    # tab selects adjudicated facts by label), unsure keeps its own state
+    # (M066/S01), recall -> recall, still_open -> open, cleared -> cleared.
     summary_states = {
         "correct": "correct",
         "incorrect": "incorrect",
+        "unsure": "unsure",
         "recall": "recall",
         "still_open": "open",
         "cleared": "cleared",
@@ -3493,7 +3595,7 @@ def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
         r'"([^"]+)"', re.search(r"OPEN_ROW_STATES\s*=\s*\[([^\]]+)\]", shell).group(1)
     ))
     assert open_states == {
-        "open", "recall", "correct", "incorrect", "stale", "cleared"
+        "open", "recall", "correct", "incorrect", "unsure", "stale", "cleared"
     }
     for value in summary_states.values():
         assert value in open_states, f"{value} must be a filterable open-facts state"
@@ -3511,10 +3613,10 @@ def test_verdict_summary_deep_link_resolves_to_matching_kind_and_state():
     assert summary_kinds | {"warning"} == open_kinds
 
     # buildSummaryTable renders every numeric column through summaryCell
-    # (so each number is a deep link) -- the five columns per kind and the
-    # three numeric columns of the warning bucket (recall/cleared are
-    # deliberately absent there and rendered as an inert "\u2014").
-    for state in ("correct", "incorrect", "recall", "still_open", "cleared"):
+    # (so each number is a deep link) -- the six columns per kind and the
+    # three numeric columns of the warning bucket (unsure/recall/cleared
+    # are deliberately absent there and rendered as an inert "\u2014").
+    for state in ("correct", "incorrect", "unsure", "recall", "still_open", "cleared"):
         assert f'summaryCell(kind, "{state}", row.{state})' in shell, state
     assert 'summaryCell("warning", "correct", warning.correct)' in shell
     assert 'summaryCell("warning", "incorrect", warning.incorrect)' in shell
@@ -3578,7 +3680,7 @@ def test_verdict_summary_tab_reachable_over_live_server(server):
     status, headers, payload = _json(server.base + "/api/verdict-summary")
     assert status == 200
     assert headers["Content-Type"] == "application/json; charset=utf-8"
-    assert set(payload) == {"kinds", "warning", "judged"}
+    assert set(payload) == {"scope", "kinds", "warning", "judged", "totals"}
     assert set(payload["kinds"]) == {"person", "relationship", "marriage"}
 
 
@@ -4505,11 +4607,11 @@ def test_shell_boot_defers_state_application_until_people_list_resolves():
     shell = review_explorer._SHELL_HTML
     # The boot stashes the snapshot; the people callback applies it.
     assert "bootState = state" in shell
-    people_zone = shell[shell.index('getJSON("/api/people")'):shell.index('getJSON("/api/verdicts")')]
+    people_zone = shell[shell.index("loadPeople(function"):shell.index('getJSON("/api/verdicts")')]
     assert "applyState(bootState)" in people_zone
     # The boot IIFE itself no longer applies state synchronously.
     boot = shell.index("(function bootTabRoute()")
-    people_start = shell.index('getJSON("/api/people")')
+    people_start = shell.index("loadPeople(function")
     assert "applyState(" not in shell[boot:people_start]
 
 

@@ -51,7 +51,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from odessa_tool.review_harness import load_review_export  # noqa: E402
-from odessa_tool.review_verdicts import stable_key_for_fact  # noqa: E402
+from odessa_tool.review_verdicts import (  # noqa: E402
+    VerdictStore,
+    stable_key_for_fact,
+)
 
 
 def backfill_record(record: dict, facts_by_id: dict) -> str:
@@ -79,31 +82,17 @@ def _iter_sidecar_lines(sidecar_path: Path):
     """Yield ``(raw, record)`` for every physical sidecar line, preserving
     order.  ``record`` is ``None`` for a malformed or fact_id-less line;
     ``raw`` is the original line text (without the trailing newline) so a
-    skipped line can be written back verbatim."""
-    with open(sidecar_path, encoding="utf-8") as fh:
-        for lineno, raw in enumerate(fh, start=1):
-            raw = raw.rstrip("\n")
-            if not raw:
-                continue
-            try:
-                obj = json.loads(raw)
-            except json.JSONDecodeError:
-                print(
-                    f"migrate_verdicts_stable_key: skipping malformed line {lineno} "
-                    f"in {sidecar_path}",
-                    file=sys.stderr,
-                )
-                yield raw, None
-                continue
-            if not obj.get("fact_id"):
-                print(
-                    f"migrate_verdicts_stable_key: skipping record without fact_id "
-                    f"at line {lineno} in {sidecar_path}",
-                    file=sys.stderr,
-                )
-                yield raw, None
-                continue
-            yield raw, obj
+    skipped line can be written back verbatim.
+
+    Delegates to ``VerdictStore.iter_lines`` -- the ONE raw sidecar read
+    path (M066/S03/T02) -- with this script's stderr prefix, so the skip
+    rule and the line-number-only warning can never drift from the other
+    migrations.
+    """
+    for _lineno, raw, record in VerdictStore(Path(sidecar_path)).iter_lines(
+        prefix="migrate_verdicts_stable_key"
+    ):
+        yield raw, record
 
 
 def migrate_sidecar(sidecar_path: Path | str, index_path: Path | str) -> tuple[int, int]:

@@ -14,6 +14,7 @@ import pytest
 
 from odessa_tool.review_verdicts import (
     ALLOWED_VERDICTS,
+    JUDGED_VERDICTS,
     RECALL_FACT_FIELDS,
     RECALL_RELATIONS,
     VERDICT_MISSING,
@@ -274,6 +275,182 @@ def test_allowed_verdicts_contains_required_values() -> None:
     assert "correct" in ALLOWED_VERDICTS
     assert "incorrect" in ALLOWED_VERDICTS
     assert "cleared" in ALLOWED_VERDICTS
+    assert "unsure" in ALLOWED_VERDICTS
+
+
+def test_allowed_verdicts_is_exactly_the_four_states() -> None:
+    """M066/D204: corrected, incorrect, unsure and the cleared tombstone --
+    nothing else may be written through the generic record() path."""
+    assert ALLOWED_VERDICTS == frozenset(
+        {"correct", "incorrect", "unsure", "cleared"}
+    )
+
+
+# ---------------------------------------------------------------------------
+# "unsure" -- a live record that is not a polarity verdict (M066/S01)
+# ---------------------------------------------------------------------------
+
+
+def test_judged_verdicts_are_only_the_polarities() -> None:
+    assert JUDGED_VERDICTS == frozenset({"correct", "incorrect"})
+    assert "unsure" not in JUDGED_VERDICTS
+    assert "cleared" not in JUDGED_VERDICTS
+
+
+def test_unsure_roundtrips_through_record_and_load(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="unsure",
+        comment="needs the 1902 sheet",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+    )
+    assert entry["verdict"] == "unsure"
+    loaded = store.load()
+    assert loaded[_FACT_ID] == entry
+    assert loaded[_FACT_ID]["verdict"] == "unsure"
+    assert loaded[_FACT_ID]["comment"] == "needs the 1902 sheet"
+
+
+def test_unsure_is_excluded_from_resolved(tmp_path: Path) -> None:
+    """resolved() is the judged set: an unsure verdict is live but never
+    correct/incorrect, so it must not appear there (and cannot move any
+    existing judged count)."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID, verdict="unsure", comment="blocked on a second source",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    assert _FACT_ID not in store.resolved()
+    assert store.resolved() == {}
+    # ... but the live record is not lost: load() answers it.
+    assert store.load()[_FACT_ID]["verdict"] == "unsure"
+
+
+def test_unsure_leaves_a_judged_count_unchanged(tmp_path: Path) -> None:
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id="fact-judged", verdict="correct", comment="",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    before = set(store.resolved())
+    store.record(
+        fact_id="fact-unsure", verdict="unsure", comment="",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    assert set(store.resolved()) == before
+    assert set(store.load()) == {"fact-judged", "fact-unsure"}
+
+
+def test_last_line_wins_across_all_four_values(tmp_path: Path) -> None:
+    """load() keeps last-line-wins over correct, unsure, incorrect and
+    cleared; only the judged values reach resolved().  Every raw line
+    stays on disk (append-only)."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    sequence = ["correct", "unsure", "incorrect", "cleared"]
+    for verdict in sequence:
+        if verdict == "cleared":
+            store.clear(
+                fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+            )
+        else:
+            store.record(
+                fact_id=_FACT_ID, verdict=verdict, comment=verdict,
+                person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+            )
+        assert store.load()[_FACT_ID]["verdict"] == verdict
+        if verdict in JUDGED_VERDICTS:
+            assert store.resolved()[_FACT_ID]["verdict"] == verdict
+        else:
+            assert _FACT_ID not in store.resolved()
+
+    lines = (tmp_path / "v.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == len(sequence)
+    assert [json.loads(line)["verdict"] for line in lines] == sequence
+
+
+def test_clear_undoes_an_unsure_verdict(tmp_path: Path) -> None:
+    """cleared keeps its tombstone meaning for unsure too: the fact leaves
+    every live view and returns to open, with the tombstone on disk."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id=_FACT_ID, verdict="unsure", comment="second source needed",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    tombstone = store.clear(
+        fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+    )
+    assert tombstone["verdict"] == "cleared"
+    assert store.resolved() == {}
+    assert store.load()[_FACT_ID]["verdict"] == "cleared"
+    lines = (tmp_path / "v.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert json.loads(lines[-1])["verdict"] == "cleared"
+
+
+def test_unsure_still_carries_cross_cycle_identity(tmp_path: Path) -> None:
+    """The additive identity fields work for unsure exactly as for a
+    polarity verdict, so a later cycle can re-match it."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    entry = store.record(
+        fact_id=_FACT_ID,
+        verdict="unsure",
+        comment="",
+        person_id=_PERSON_ID,
+        fact_kind=_FACT_KIND,
+        stable_key="wilhelm gruneberg|birth_year|1895",
+        stable_fact_id="b" * 40 + "/birth_year",
+    )
+    assert entry["stable_key"] == "wilhelm gruneberg|birth_year|1895"
+    assert entry["stable_fact_id"] == "b" * 40 + "/birth_year"
+    tombstone = store.clear(
+        fact_id=_FACT_ID, person_id=_PERSON_ID, fact_kind=_FACT_KIND
+    )
+    assert tombstone["stable_fact_id"] == "b" * 40 + "/birth_year"
+
+
+def test_unsure_lookalike_values_are_refused(tmp_path: Path) -> None:
+    """Only the exact vocabulary is accepted: a near-miss never silently
+    becomes unsure, and a refused record appends nothing."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    for bad in ("UnSure", "unsure ", "maybe", "open", "missing"):
+        with pytest.raises(ValueError, match="Invalid verdict"):
+            store.record(
+                fact_id=_FACT_ID, verdict=bad, comment="",
+                person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+            )
+    assert store.load() == {}
+    assert not (tmp_path / "v.jsonl").exists()
+
+
+def test_unsure_is_silent_but_hand_edited_drift_is_loud(
+    tmp_path: Path, capsys
+) -> None:
+    """An unsure record drops out of the judged view silently (that is the
+    documented state); a value outside the vocabulary can only be store
+    drift, so resolved() still reports it on stderr instead of swallowing
+    it -- naming the fact id, never the comment (INV-05)."""
+    store = VerdictStore(tmp_path / "v.jsonl")
+    store.record(
+        fact_id="fact-unsure", verdict="unsure", comment="needs a second source",
+        person_id=_PERSON_ID, fact_kind=_FACT_KIND,
+    )
+    assert store.resolved() == {}
+    assert capsys.readouterr().err == ""
+
+    with open(store.path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "schema_version": 2, "fact_id": "fact-drift", "verdict": "maybe",
+            "comment": "SECRET_DRIFT_COMMENT", "person_id": _PERSON_ID,
+            "fact_kind": _FACT_KIND, "recorded_at": "2026-01-01T00:00:00+00:00",
+        }) + "\n")
+
+    assert store.resolved() == {}
+    err = capsys.readouterr().err
+    assert "unsupported verdict value" in err
+    assert "fact-drift" in err
+    assert "SECRET_DRIFT_COMMENT" not in err
 
 
 # ---------------------------------------------------------------------------

@@ -247,6 +247,19 @@ class CrawlConfig:
     # README.md's identity-matching section.
     source_less_mint_guard: bool = True
 
+    # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
+    # rollback.  After this run's review export is written, the sidecar that
+    # belongs to the same export base is re-anchored onto the fresh export's
+    # fact ids by ``review_verdicts.migrate_verdicts``: append-only, one
+    # record per judgment whose stored id shifted, nothing rewritten or
+    # deleted.  A re-crawl that renumbers people (D150) therefore keeps the
+    # reviewer's verdicts attached with no operator step.  The migration is
+    # idempotent (a second run appends nothing) and reports numbers only
+    # (INV-05).  ``False`` restores the pre-M066 behaviour exactly -- the
+    # sidecar is left untouched and stays re-anchored only by the offline
+    # scripts, like ``--strategy bfs`` restores the pre-M027 search order.
+    verdict_migration: bool = True
+
     # M063/S02 (finding 2): the surname-harvest guard's field rollback. The
     # accumulator (``extraction.self_surname_aliases``) harvests ``geb. X`` /
     # ``verh. X`` markers from ANYWHERE in a document, so a person's surname
