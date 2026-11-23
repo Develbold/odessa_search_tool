@@ -9340,3 +9340,31 @@ parent-cell-shift class only) until they do.
 
 **State after the revert.** Main is green: 4055 passed, 2 skipped, 1 xfailed;
 the INV-05 tree scan is clean; M062 and M066 remain delivered.
+
+**Measured context for the repair (2026-11-23, same corpus, same flags).**
+Two CLEAN zero-request replays of the operator corpus (tree search depth 1,
+5 generations, 5000-request budget, `--on-miss abort`) — one on the pre-change
+tree, one on `milestone/M067` — differ as follows, comparing the exact
+`(identity key, field, value)` person-fact sets:
+
+| | pre-change | M067 |
+|---|---|---|
+| identity keys | 3068 | 2935 |
+| person-fact triples | 8714 | 8352 |
+| triples lost | — | **404** |
+
+The 404 losses are all *value* losses, not key churn: not one is the same
+`(field, value)` reappearing under a shifted identity key. By field:
+`birth_year` 171, `birth_place` 144, `sex` 44, `death_year` 26, `death_place`
+19. Split by what happened to the node: 144 lost triples belong to names that
+still exist in the new export (a fused node kept a different value for the
+field), and 260 belong to names with no key in the new export at all.
+
+So the failure shape is **fusion that discards a value**, not a crawl that
+stopped finding people. That is the actionable direction for the repair: the
+9 correct-marked losses sit inside this 404-triple delta, and the cheapest
+narrowing is to refuse the parent-insensitive merge whenever the pair states
+*different* values for a disambiguating vital (birth year/place, death
+year/place, sex) while keeping the merge for the parent-cell-shift pairs whose
+vitals agree — then re-run the gate at `correct_total = 751` and the split
+battery together.
