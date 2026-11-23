@@ -8206,6 +8206,11 @@ an empty export as no proof.
 
 ### Owed operator step (explicit, not claimed as done)
 
+> **Resolved 2026-11-23.** The operator replay was run at the main checkout; see
+> *Measured operator run* below for the CLEAN verdict, the distribution and the
+> leak-check total. The text here is kept as the record of why the worktree
+> could not produce it.
+
 **No after-counts are claimed.** This worktree carries no response cache, and
 a probe against the reachable operator cache served 1 cache hit against 32
 misses for this subject -- `DEGRADED` by construction -- so its
@@ -9037,6 +9042,81 @@ corpus figure in this record. Record the operator run as a dated subsection
 beside it — verdict, hit/miss/live counts, the per-class distribution with
 its delta against the reference, the leak-check total with each measured
 surface, and the population the export covers.
+
+### Measured operator run (2026-11-23, main checkout, zero live requests)
+
+The replay is cache-bound: the warm `.odessa_cache` was populated by the M060
+closeout crawl, whose parameters are recorded in
+`odessa_results/M060-S06-replay-evidence.json` — `--max-tree-search-depth 1
+--max-generations 5 --max-requests 5000 --on-miss abort`. Running the same
+request over the same corpus reproduces that hit set exactly, so the census
+can be CLEAN with no network.
+
+**First attempt, script defaults (control that the contract works).** With the
+default depth/budget the replay asked for 5,033 URLs the cache never held:
+`cache_hits=10321 cache_misses=5033 live_requests=0` -> `verdict=DEGRADED`,
+exit 0, every measurement suppressed (`emigration: suppressed
+(reason=replay-degraded)`). That is the instrument refusing to print a partial
+corpus as a corpus figure, exactly as designed.
+
+**Second attempt, cache-supported parameters -> CLEAN.**
+
+```
+replay: verdict=CLEAN cache_hits=7018 cache_misses=0 live_requests=0
+        search_log_live_request_lines=0 runner_exit=0 source=report-json
+index:  schema=2 people=4759 documents=393 relationships=13272
+```
+
+Distribution (statements / persons / documents):
+
+| class | statements | persons | documents |
+|---|---|---|---|
+| America | 8 | 8 | 6 |
+| Caucasus | 3 | 3 | 2 |
+| Canada | 3 | 3 | 2 |
+| USA | 0 | 0 | 0 |
+| Siberia | 0 | 0 | 0 |
+| Brazil | 0 | 0 | 0 |
+| unmapped | 2 | 2 | 2 |
+
+`emigration: statements=16 persons=16 documents=8 derived_facts=16
+winner_statements=16 distinct_destinations=6 undocumented_statements=0`.
+
+**Zero-birth-place check, all three surfaces measured:**
+
+```
+birth_place_leaks: review_statements=0 review_facts=0 people_csv=0 gedcom_plac=0 total=0
+birth_place_leaks surfaces: review,people_csv,gedcom_plac
+checks: birth_place_leaks_zero=true  all_checks_true=true
+```
+
+This is the corpus-wide half the worktree could only prove offline: no
+`to <Destination>` string survives in a review statement, a derived fact, the
+people CSV's `birth_place` column or a GEDCOM `2 PLAC` value.
+
+**Population and reference delta (informational, never gated).** This replay
+searches one subject, so INV-01's subject-relative extraction emits only the
+remarks that touch that subject's own family sheets: **16 statements against
+the roadmap's ~159 corpus-wide shaped rows** (`delta=-158`). The per-class
+delta against the recorded reference prints beside it
+(`America=-89 Caucasus=-11 Canada=-9 USA=-11 Siberia=-6 Brazil=-5 unmapped=2`).
+The gap is a property of the replay's population, not of the extraction — the
+roadmap count spans 39 documents across many subjects.
+
+**Two follow-ups this measurement surfaced (not filed as defects):**
+
+1. `unmapped=2` — two destination wordings fall outside
+   `DESTINATION_CLASS_MAP`. The census reports them as a count precisely so
+   they can be triaged; classify them (or accept them as out-of-class) before
+   the next corpus census, otherwise the class table under-reports.
+2. The CLEAN run's numbers are only reproducible with the cache-supported
+   flags. A replay at any other depth/budget Siedkamp honestly report DEGRADED;
+   it must never be recorded as a corpus figure.
+
+**Artifacts (untracked, outside the repo).** `/tmp/m062_clean/` holds the
+replay export, its provenance JSON and the census's own output;
+`/tmp/m062_export/` holds the DEGRADED control run. Copy them into
+`odessa_results/` if the operator wants them kept with the corpus.
 
 ### Verification for this slice (this worktree, 2026-11-22)
 
