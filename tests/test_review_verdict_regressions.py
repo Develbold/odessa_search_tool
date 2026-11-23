@@ -694,18 +694,15 @@ def test_d2_sibling_edge_is_not_swallowed_by_the_same_named_parent():
 
 
 # ===========================================================================
-# S04 additions -- parent-pair identity, bounded identity, and the
+# S04 additions -- parent-pair split, bounded identity, and the
 # sibling-vs-parent contradiction disposition
 # ===========================================================================
 # Two families name the SAME child name + birth data under different parent
-# pairs.  M042/S04 split the second sheet's child onto its own identity so
-# both parent pairs survived.  M067/S02 reverses that for same-stated-data
-# pairs: an identity key is birth/death data only, so a parent-column
-# disagreement no longer mints a node -- the second family's parent edges are
-# rejected on the surviving identity with the existing INV-03 notes, and one
-# person is never split into two duplicate nodes (the fusion-risk direction
-# M067's census measures).  Same stated birth data in both sheets, so no
-# birth/death datum distinguishes them.
+# pairs.  Before S04 the second sheet's parents were a rejected "third
+# parent"; now the record's own pair splits the child onto its own identity
+# so both relationships survive.  Same stated birth data in both sheets, so
+# the parent PAIR is the only signal -- nothing about the child's own data
+# distinguishes them.
 _D1_PAIR_SHEET_A = (
     "husband:  Mueller      Sterbweiderich  1 Jan 1850 Arzis\n"
     "wife:     Weber        Anna       1 Jan 1853 Arzis\n"
@@ -727,14 +724,11 @@ def _parent_names(graph: PersonGraph, child: Person) -> set[tuple[str, str]]:
     }
 
 
-def test_d1_a_child_under_two_parent_pairs_keeps_one_identity_with_notes(caplog):
-    """The identity key is birth/death data only (M067/S02): the same-named
-    child of two families with IDENTICAL stated birth data is one person, not
-    two duplicate nodes.  The record's own second parent pair cannot become a
-    third parent, so those edges are rejected and the surviving identity
-    carries the machinery's INV-03 rejection notes -- the relationship is
-    rejected, never the person.  Assertions are endpoint SETS and note
-    content, never node counts for their own sake."""
+def test_d1_a_child_under_two_parent_pairs_splits_by_the_pair(caplog):
+    """The record's own parent pair is a first-class identity signal: the
+    same-named child of two different families becomes two identities, each
+    with its own parent pair, instead of one node with a rejected third
+    parent.  Assertions are endpoint SETS, never node counts."""
     graph = PersonGraph()
     _replay(
         graph, "Otto", "Mueller", _D1_PAIR_SHEET_A,
@@ -749,27 +743,24 @@ def test_d1_a_child_under_two_parent_pairs_keeps_one_identity_with_notes(caplog)
     otti = _named(graph, "Otto", "Mueller")
     pair_sets = {frozenset(_parent_names(graph, child)) for child in otti}
     assert frozenset({("Sterbweiderich", "Mueller"), ("Anna", "Weber")}) in pair_sets
-    assert frozenset({("Karl", "Mueller"), ("Berta", "Schmidt")}) not in pair_sets, (
-        "a parent-column disagreement must not mint a second same-data identity"
-    )
-    survivor = next(
-        child for child in otti
-        if _parent_names(graph, child) == {("Sterbweiderich", "Mueller"), ("Anna", "Weber")}
-    )
-    assert any("child already has 2 recorded parents" in note for note in survivor.notes), (
-        "the rejected parent edges must leave an INV-03 note on the person that stays"
+    assert frozenset({("Karl", "Mueller"), ("Berta", "Schmidt")}) in pair_sets, (
+        "the second family's parent pair must land on its own Otto identity"
     )
     assert not any(
+        "2 recorded parents" in (record.getMessage() if hasattr(record, "getMessage") else str(record))
+        for record in caplog.records
+    ), "the third parent must be split, not rejected"
+    # The split is reported with the parent pair, so a run log carries the
+    # bounded split count (one line per new pair identity).
+    assert any(
         "splits child" in record.getMessage() and "parent pair" in record.getMessage()
         for record in caplog.records
-    ), "a parent-pair disagreement no longer mints an identity (M067/S02)"
+    ), "the split must be logged with its parent pair"
 
 
-def test_d1_a_replayed_second_family_never_mints_a_duplicate_identity():
-    """Replaying the second family (with its different parent pair) does not
-    mint any identity for the same name + identical birth data: the key is
-    birth/death data only, so every replay lands on the one identity, and the
-    rejected parent edges stay notes rather than splits."""
+def test_d1_the_parent_pair_split_is_bounded_to_one_identity_per_pair():
+    """Replaying the same second family does not mint another identity:
+    one identity per (name, parent pair), never a recursive split."""
     graph = PersonGraph()
     _replay(
         graph, "Otto", "Mueller", _D1_PAIR_SHEET_A,
@@ -779,26 +770,24 @@ def test_d1_a_replayed_second_family_never_mints_a_duplicate_identity():
         graph, "Otto", "Mueller", _D1_PAIR_SHEET_B,
         birth_year="1 Jan 1880", birth_place="Arzis", url="https://example.invalid/s04_d.txt",
     )
-    first_pair = [
+    second_pair = [
         child for child in _named(graph, "Otto", "Mueller")
-        if _parent_names(graph, child) == {("Sterbweiderich", "Mueller"), ("Anna", "Weber")}
+        if _parent_names(graph, child) == {("Karl", "Mueller"), ("Berta", "Schmidt")}
     ]
-    assert len(first_pair) == 1, "the surviving identity carries the first pair"
-    survivor_id = first_pair[0].id
+    assert len(second_pair) == 1, "exactly one identity carries the second pair"
+    split_id = second_pair[0].id
 
     _replay(
         graph, "Otto", "Mueller", _D1_PAIR_SHEET_B,
         birth_year="1 Jan 1880", birth_place="Arzis", url="https://example.invalid/s04_e.txt",
     )
-    same_name = _named(graph, "Otto", "Mueller")
-    assert [child.id for child in same_name] == [survivor_id], (
-        "identical name + birth data is one identity, however many parent "
-        "pairs the replay states"
+    second_pair_again = [
+        child for child in _named(graph, "Otto", "Mueller")
+        if _parent_names(graph, child) == {("Karl", "Mueller"), ("Berta", "Schmidt")}
+    ]
+    assert [child.id for child in second_pair_again] == [split_id], (
+        "the split is bounded to one identity per (name, parent pair)"
     )
-    assert all(
-        any("child already has 2 recorded parents" in note for note in child.notes)
-        for child in same_name
-    ), "each rejected parent pair leaves its INV-03 note on the surviving identity"
 
 
 def test_d2_parent_child_across_a_sibling_pair_is_withheld_with_a_note():
