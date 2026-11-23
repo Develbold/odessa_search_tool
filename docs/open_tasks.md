@@ -9222,3 +9222,41 @@ pins this section's vocabulary, the default scope name (read from
 line and the repair command, alongside `tests/test_review_finish_signal.py`'s
 payload pins; `grep -q "blood-spouse-parents-closure" README.md` guards
 the manual.
+
+## 77. M067 reverted from main: the parent-insensitive identity key loses 9 reviewer-correct facts below the ground-truth floor (2026-11-22)
+
+M067 ("Parent-Insensitive Identity Key: Birth-Death Data Only") was merged
+unattended and then reverted in `f88db89`; its branch `milestone/M067` is
+preserved for a proper repair.
+
+**Why.** `tests/test_verdict_ground_truth_gate_real.py::
+test_real_corpus_gate_pins_floor_and_baseline`, run against the operator
+corpus, is red on the merged tree and green on the pre-change tree:
+
+| tree | gate result |
+|---|---|
+| pre-M067 (`1d542da`) | PASS — floor green |
+| merged main | FAIL — `correct_total=751 correct_found=742 correct_lost=9` |
+
+The floor is absolute by contract: every fact the reviewer marked correct
+must still be found by a zero-request replay. The birth/death-only key
+recovered the 28 measured split clusters but lost 9 correct-marked facts
+somewhere else, so the split gain traded against recall.
+
+**Why it merged green anyway.** The gate is operator-corpus-gated: a
+milestone worktree carries no `odessa_results/*_review.json` and no
+`.odessa_cache`, so the node loud-skips there (M067's own S04 audit lists it
+under "2× gitignored operator corpus"). The project prefs also skip the
+milestone-validation unit, so no real-corpus check ran before the merge.
+
+**Repair shape, when it is picked up.** Re-open from `milestone/M067`, and
+make the real-corpus gate part of the slice's own proof rather than a
+worktree skip: either run the repair against the operator corpus before
+closeout, or add a harness that replays a *tracked, synthetic* corpus so the
+floor check is not environment-gated. Acceptance is `correct_lost == 0` at
+`correct_total = 751` with the split-regression battery still green; if the
+two goals cannot both hold, the split fix must be narrowed (e.g. the
+parent-cell-shift class only) until they do.
+
+**State after the revert.** Main is green: 4055 passed, 2 skipped, 1 xfailed;
+the INV-05 tree scan is clean; M062 and M066 remain delivered.
