@@ -198,6 +198,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "today's node-id refusal exactly",
     )
     parser.add_argument(
+        "--no-spouse-generation-conflict", action="store_false",
+        dest="spouse_generation_conflict_guard", default=True,
+        help="Do not withhold a marriage whose two same-surname grooms are "
+             "ancestor and descendant of each other and whose two marriages are "
+             "dated within one year (default: withhold). Name-only matching can "
+             "resolve a register groom to his own father, so one marriage event "
+             "reads as a bride married to both a father and his son; the guard "
+             "withholds the later union with an INV-03 note on the bride and both "
+             "grooms, keeping every Person node. Turning this off restores the "
+             "pre-M069 recording exactly",
+    )
+    parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
         dest="day_level_birth_tolerance", default=True,
         help="Do not tolerate a same-year day/month birth difference when "
@@ -621,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
         source_less_mint_guard=args.source_less_mint_guard,
         parent_statement_identity_guard=args.parent_statement_identity_guard,
         agreeing_suffix_rejoin=args.agreeing_suffix_rejoin,
+        spouse_generation_conflict_guard=args.spouse_generation_conflict_guard,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,

@@ -743,6 +743,7 @@ class PersonGraph:
         source_less_mint_guard: bool = True,
         parent_statement_identity_guard: bool = True,
         agreeing_suffix_rejoin: bool = True,
+        spouse_generation_conflict_guard: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -776,11 +777,21 @@ class PersonGraph:
         second node for a person the graph already holds. It also narrows
         ``resolve_identity_suffix``'s exact-suffix rejoin so an agreeing
         default is never shadowed by an already-minted split variant. With
-        it False both behaviours are the pre-M069 ones exactly."""
+        it False both behaviours are the pre-M069 ones exactly.
+
+        ``spouse_generation_conflict_guard`` is the M069/S02 withhold guard's
+        field rollback (see ``config.CrawlConfig``): with it True (the
+        default) the crawl's marriage loop asks
+        :meth:`spouse_generation_conflict` before recording a union and
+        withholds one whose same-surname grooms stand in different
+        generations within a year; with it False the loop records the union
+        exactly as the pre-M069 crawl did. The predicate itself is always
+        available -- the flag only decides whether the guard is applied."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
         self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
+        self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -3409,6 +3420,41 @@ class PersonGraph:
         Read-only: it never mutates the graph, adds a note or bumps a memo.
         INV-03 lives in the caller, which withholds the edge and keeps both
         Person nodes."""
+        found = self._spouse_generation_conflict_pair(
+            person_id, candidate_spouse_id, candidate_marriage_year,
+        )
+        return None if found is None else found[1]
+
+    def spouse_generation_conflict_spouse(
+        self,
+        person_id: str,
+        candidate_spouse_id: str,
+        candidate_marriage_year: str | None = None,
+    ) -> str | None:
+        """The already recorded spouse :meth:`spouse_generation_conflict`
+        flags, or None.
+
+        Same predicate, same signals, same read-only guarantee -- the id is
+        separated out because the crawl's withhold guard puts its INV-03
+        note on all three nodes involved (the bride, the candidate groom and
+        the groom already recorded), and only the predicate knows which
+        existing spouse is the colliding one. Callers that only need the
+        reviewable reason call :meth:`spouse_generation_conflict`."""
+        found = self._spouse_generation_conflict_pair(
+            person_id, candidate_spouse_id, candidate_marriage_year,
+        )
+        return None if found is None else found[0]
+
+    def _spouse_generation_conflict_pair(
+        self,
+        person_id: str,
+        candidate_spouse_id: str,
+        candidate_marriage_year: str | None = None,
+    ) -> tuple[str, str] | None:
+        """``(existing_spouse_id, reason)`` for the collision, or None.
+
+        The one implementation behind both public predicates; keep the
+        wording here so the reason and the id can never disagree."""
         person = self._people.get(person_id)
         candidate = self._people.get(candidate_spouse_id)
         if person is None or candidate is None or person_id == candidate_spouse_id:
@@ -3438,7 +3484,7 @@ class PersonGraph:
                 continue
             if abs(existing_year - candidate_year) > MAX_SPOUSE_GENERATION_YEAR_DELTA:
                 continue
-            return (
+            return existing_spouse_id, (
                 f"{candidate.display_name()} and {existing.display_name()} share the "
                 f"surname {candidate.primary_surname!r}, are ancestor and descendant "
                 f"of each other, and both marriages are dated "

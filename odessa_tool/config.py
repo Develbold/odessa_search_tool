@@ -319,6 +319,26 @@ class CrawlConfig:
     # routing exactly. See README.md's identity-matching section.
     agreeing_suffix_rejoin: bool = True
 
+    # M069/S02: the spouse-generation-consistency withhold guard's field
+    # rollback. A marriage register row names a bride and a groom; name-only
+    # matching (INV-02) can resolve the groom to his own father when father
+    # and son share the surname, so one register event appears as a bride
+    # married to BOTH a father and his son in the same year. That shape is
+    # structural, from the sources themselves: the two grooms share a
+    # canonical surname, stand ancestor/descendant of each other in the
+    # recorded parent-child graph, and both marriages state a year within
+    # ``graph.MAX_SPOUSE_GENERATION_YEAR_DELTA`` (one). The guard then
+    # withholds the later union -- no ``record_marriage``, no spouse edge,
+    # both grooms and the bride keep their Person nodes, each of the three
+    # carries an INV-03 reviewable note naming the collision, and one
+    # name-free INFO line is logged (the D050c soft-guard shape, never the
+    # engine's WARNING). A serial remarriage years apart, a missing year, an
+    # unrelated same-surname pair and a different-surname pair all take the
+    # ordinary path untouched. It is default-ON, so it needs a field rollback
+    # like ``--strategy bfs`` and ``--no-agreeing-suffix-rejoin``: ``False``
+    # restores the pre-M069 recording exactly. See README.md.
+    spouse_generation_conflict_guard: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

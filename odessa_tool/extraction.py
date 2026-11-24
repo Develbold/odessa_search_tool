@@ -1104,6 +1104,14 @@ class PersonFact:
     sex: str | None = None
     identity_suffix: str | None = None
     is_subject: bool = False
+    # Provenance of ``identity_suffix`` when a non-extraction producer set
+    # it: "parent-pair" for a register row keyed on its resolved parent
+    # couple (a stable identity signal, not a birth-data disambiguator).
+    # None for every family-sheet suffix (birth/death data) and for facts
+    # that carry no suffix. The crawl's agreeing-default rejoin (M069/S01)
+    # must never drop a parent-pair suffix: two same-named people with the
+    # same vitals but different parents are exactly the D214 split.
+    identity_source: str | None = None
     # Set only for partially-named rows (exactly one of given/surname is
     # usable). Crawl.py uses these directly instead of re-splitting raw_name,
     # preserving the empty part rather than discarding the person entirely.
@@ -1216,6 +1224,12 @@ class ParentChildFact:
     document_url: str
     evidence_snippet: str
     child_identity_suffix: str | None = None
+    # Provenance of ``child_identity_suffix`` (same contract as
+    # ``PersonFact.identity_source``): "parent-pair" for a register row
+    # keyed on its resolved parent couple, None for a family-sheet
+    # birth-data suffix. The M069/S01 agreeing-default rejoin skips the
+    # parent-pair case so it can never fold the D214 split.
+    child_identity_source: str | None = None
     # A parser-added provenance annotation (e.g. a surname-inference
     # marker) that is NOT part of the source text: evidence_snippet
     # stays a plain substring of the document text, the note is exported

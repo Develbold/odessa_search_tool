@@ -1474,6 +1474,58 @@ def _withhold_spouse_edge(
     )
 
 
+def _spouse_generation_conflict_for_pair(
+    graph: PersonGraph,
+    person_a: Person,
+    person_b: Person,
+    marriage_fact: MarriageFact | None,
+) -> tuple[str | None, str | None]:
+    """The M069/S02 collision for a proposed union, as ``(reason, spouse_id)``.
+
+    Returns ``(None, None)`` when the guard's field rollback is off, when no
+    marriage is stated (a missing year is not evidence), or on every ordinary
+    path -- serial remarriage, unrelated same-surname pair, different
+    surname. The predicate is asked in both orientations because the register
+    may list either spouse first; ``spouse_id`` is the already recorded groom
+    or bride that collides, so the caller can put the INV-03 note on all
+    three records (the withheld couple's two nodes plus the one whose union
+    already stands)."""
+    if not graph.spouse_generation_conflict_guard:
+        return None, None
+    year = marriage_fact.marriage_year if marriage_fact is not None else None
+    for shared_id, candidate_id in (
+        (person_a.id, person_b.id), (person_b.id, person_a.id),
+    ):
+        conflict = graph.spouse_generation_conflict(shared_id, candidate_id, year)
+        if conflict is not None:
+            return conflict, graph.spouse_generation_conflict_spouse(
+                shared_id, candidate_id, year,
+            )
+    return None, None
+
+
+def _note_spouse_generation_collision(
+    graph: PersonGraph,
+    person_a: Person,
+    person_b: Person,
+    conflict: str,
+    existing_spouse_id: str | None,
+) -> None:
+    """The INV-03 note on the third record of the collision: the spouse whose
+    union already stands, so the reviewer sees all three nodes. The two
+    withheld endpoints carry their own notes; this one names the withheld
+    pair explicitly (his own marriage was not the one withheld)."""
+    if existing_spouse_id in (None, person_a.id, person_b.id):
+        return
+    graph.merge_person_attrs(
+        existing_spouse_id,
+        notes=[
+            f"Marriage of {person_a.display_name()} to "
+            f"{person_b.display_name()} not recorded: {conflict}"
+        ],
+    )
+
+
 def _withhold_impossible_parent_child_edges(
     graph: PersonGraph,
     person: Person,
@@ -2639,10 +2691,12 @@ def process_search_hit(
         # exactly as an unsuffixed repeat mention would. Own row data only --
         # the D074 context fallback is routing metadata, never a same-person
         # decision.
-        pf_extraction_suffix = graph.resolve_extraction_suffix(
-            fact_given, fact_surname, variant_table,
-            pf.birth_year, pf.birth_place, pf.identity_suffix,
-        )
+        pf_extraction_suffix = pf.identity_suffix
+        if pf.identity_source != "parent-pair":
+            pf_extraction_suffix = graph.resolve_extraction_suffix(
+                fact_given, fact_surname, variant_table,
+                pf.birth_year, pf.birth_place, pf.identity_suffix,
+            )
         identity_suffix = pf_extraction_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
             pf.death_year, pf.death_place,
@@ -3293,11 +3347,13 @@ def process_search_hit(
         # recorded parents make clear they're not the same child.
         # M069/S01: the same agreeing-default drop for a document-derived
         # child suffix, before the graph's own conflict resolution runs.
-        pcf_extraction_suffix = graph.resolve_extraction_suffix(
-            child_given, child_surname, variant_table,
-            pcf.child_birth_year, pcf.child_birth_place,
-            pcf.child_identity_suffix,
-        )
+        pcf_extraction_suffix = pcf.child_identity_suffix
+        if pcf.child_identity_source != "parent-pair":
+            pcf_extraction_suffix = graph.resolve_extraction_suffix(
+                child_given, child_surname, variant_table,
+                pcf.child_birth_year, pcf.child_birth_place,
+                pcf.child_identity_suffix,
+            )
         child_identity_suffix = (
             pcf_extraction_suffix
             or graph.resolve_identity_suffix(
@@ -3783,7 +3839,39 @@ def process_search_hit(
             graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
             continue
 
+        # M069/S02 (D050c's shape, for the generation collision): a bride
+        # recorded as married to a father AND to his son, both marriages
+        # dated within one year, is one register event whose groom resolved
+        # by name-only matching to the wrong generation. Withhold the union
+        # -- no record_marriage, no spouse edge (its own mirror guard runs in
+        # the relatives loop below), all three Person nodes stay with a
+        # reviewable note on each, and the log line is INFO (deliberately
+        # not the engine's WARNING: a date-free soft guard). The stated
+        # marriage stays in ``marriage_by_pair`` on purpose: the relatives
+        # loop needs that year to recognise the very edge this guard
+        # withholds. An unrelated same-surname pair, a serial remarriage
+        # years apart, and a missing year on either side all fall through to
+        # the ordinary path.
         marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
+        conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
+            graph, person_a, person_b, mf,
+        )
+        if conflict is not None:
+            logger.info(
+                "[depth %d] Not recording marriage %s x %s: %s",
+                depth, person_a.display_name(), person_b.display_name(), conflict,
+            )
+            note = f"Marriage to {{}} not recorded: {conflict}"
+            graph.merge_person_attrs(
+                person_a.id, notes=[note.format(person_b.display_name())],
+            )
+            graph.merge_person_attrs(
+                person_b.id, notes=[note.format(person_a.display_name())],
+            )
+            _note_spouse_generation_collision(
+                graph, person_a, person_b, conflict, conflict_spouse_id,
+            )
+            continue
 
         violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
         if violation is not None:
@@ -4108,6 +4196,25 @@ def process_search_hit(
                 )
                 continue
             mf = marriage_by_pair.get(frozenset({edge_subject.id, relative.id}))
+            # M069/S02: the marriage loop's mirror, above. The withheld
+            # marriage's own relatives loop still reaches here (the row's
+            # wife/husband cell is a spouse candidate), so the edge has to be
+            # refused too -- otherwise the export shows the bride married to
+            # both generations with only the date withheld. Same predicate,
+            # same three-record note shape, same INFO log (a soft guard); every
+            # ordinary path falls through to the date checks unchanged.
+            conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
+                graph, edge_subject, relative, mf,
+            )
+            if conflict is not None:
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
+                    conflict,
+                )
+                _note_spouse_generation_collision(
+                    graph, edge_subject, relative, conflict, conflict_spouse_id,
+                )
+                continue
             violation = sanity.check_marriage(edge_subject, relative, mf.marriage_year) if mf else None
         else:
             violation = None
@@ -4899,6 +5006,12 @@ def run_crawl(
         # routing exactly). The person-fact and parent-child seams below are
         # what pass it document-derived suffixes. See config.CrawlConfig.
         agreeing_suffix_rejoin=config.agreeing_suffix_rejoin,
+        # M069/S02: the spouse-generation-consistency withhold guard is a
+        # graph setting too, so its field rollback travels with the graph the
+        # marriage loop reads (``--no-spouse-generation-conflict`` ->
+        # ``False`` restores the pre-M069 recording exactly). See
+        # config.CrawlConfig.
+        spouse_generation_conflict_guard=config.spouse_generation_conflict_guard,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of
