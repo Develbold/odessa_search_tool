@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "corpus_id": "synthetic-mustermann-fusion-drop-v1",
+  "description": "Synthetic guarded corpus: a same-named pair whose recorded parent columns disagree but whose birth data agrees keeps BOTH death years after the M067/S02 conflict guard \u2014 the parent-insensitive key would have fused them and dropped the younger side's judged death year. Green at correct_total=5 found=5 lost=0. INV-05: synthetic pool names and example.invalid URLs only.",
+  "original_index": "Mustermann_SyntheticFusion_review.json",
+  "replayed_index": "Mustermann_SyntheticFusion_replayed_review.json"
+}

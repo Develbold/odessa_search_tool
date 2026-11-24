@@ -1,0 +1,521 @@
+{
+  "schema_version": 2,
+  "subject": {
+    "given": "Anna",
+    "surname": "Mustermann"
+  },
+  "documents_dir": "Mustermann_SyntheticFusion_documents",
+  "people": [
+    {
+      "id": "q1",
+      "stable_id": "synthetic-fusion-stable-anna",
+      "primary_given": "Anna",
+      "primary_surname": "Mustermann",
+      "given_names": [
+        "Anna"
+      ],
+      "surnames": [
+        "Mustermann"
+      ],
+      "depth_discovered": 0,
+      "generation": 0,
+      "notes": [],
+      "warnings": [],
+      "sources": [
+        "https://example.invalid/synthetic/fusion-sheet-anna"
+      ],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "q1/birth_year",
+          "stable_fact_id": "synthetic-fusion-stable-anna/birth_year",
+          "value": "1880",
+          "document": null
+        },
+        {
+          "field": "birth_place",
+          "fact_id": "q1/birth_place",
+          "stable_fact_id": "synthetic-fusion-stable-anna/birth_place",
+          "value": "Syntheticville",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "q1/sex",
+          "stable_fact_id": "synthetic-fusion-stable-anna/sex",
+          "value": "F",
+          "document": null
+        }
+      ],
+      "statements": [
+        {
+          "field": "birth_year",
+          "value": "1880",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-anna",
+          "document": null,
+          "statement_id": "q1/statement/0001",
+          "stable_id": "synthetic-fusion-stable-q1-birth_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "birth_place",
+          "value": "Syntheticville",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-anna",
+          "document": null,
+          "statement_id": "q1/statement/0002",
+          "stable_id": "synthetic-fusion-stable-q1-birth_place",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "sex",
+          "value": "F",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-anna",
+          "document": null,
+          "statement_id": "q1/statement/0003",
+          "stable_id": "synthetic-fusion-stable-q1-sex",
+          "winner": true,
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "q2",
+      "stable_id": "synthetic-fusion-stable-emil-elder",
+      "primary_given": "Emil",
+      "primary_surname": "Mustermann",
+      "given_names": [
+        "Emil"
+      ],
+      "surnames": [
+        "Mustermann"
+      ],
+      "depth_discovered": 1,
+      "generation": 1,
+      "notes": [
+        "Identity kept distinct from another same-named person (disambiguated by birth/death data or register parent columns) -- verify this split is correct."
+      ],
+      "warnings": [],
+      "sources": [
+        "https://example.invalid/synthetic/fusion-sheet-emil-elder"
+      ],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "q2/birth_year",
+          "stable_fact_id": "synthetic-fusion-stable-emil-elder/birth_year",
+          "value": "1880",
+          "document": null
+        },
+        {
+          "field": "birth_place",
+          "fact_id": "q2/birth_place",
+          "stable_fact_id": "synthetic-fusion-stable-emil-elder/birth_place",
+          "value": "Syntheticville",
+          "document": null
+        },
+        {
+          "field": "death_year",
+          "fact_id": "q2/death_year",
+          "stable_fact_id": "synthetic-fusion-stable-emil-elder/death_year",
+          "value": "1950",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "q2/sex",
+          "stable_fact_id": "synthetic-fusion-stable-emil-elder/sex",
+          "value": "M",
+          "document": null
+        }
+      ],
+      "statements": [
+        {
+          "field": "birth_year",
+          "value": "1880",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-elder",
+          "document": null,
+          "statement_id": "q2/statement/0001",
+          "stable_id": "synthetic-fusion-stable-q2-birth_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "birth_place",
+          "value": "Syntheticville",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-elder",
+          "document": null,
+          "statement_id": "q2/statement/0002",
+          "stable_id": "synthetic-fusion-stable-q2-birth_place",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "death_year",
+          "value": "1950",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-elder",
+          "document": null,
+          "statement_id": "q2/statement/0003",
+          "stable_id": "synthetic-fusion-stable-q2-death_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "sex",
+          "value": "M",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-elder",
+          "document": null,
+          "statement_id": "q2/statement/0004",
+          "stable_id": "synthetic-fusion-stable-q2-sex",
+          "winner": true,
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "q3",
+      "stable_id": "synthetic-fusion-stable-emil-younger",
+      "primary_given": "Emil",
+      "primary_surname": "Mustermann",
+      "given_names": [
+        "Emil"
+      ],
+      "surnames": [
+        "Mustermann"
+      ],
+      "depth_discovered": 1,
+      "generation": 1,
+      "notes": [
+        "Identity kept distinct from another same-named person (disambiguated by birth/death data or register parent columns) -- verify this split is correct."
+      ],
+      "warnings": [],
+      "sources": [
+        "https://example.invalid/synthetic/fusion-sheet-emil-younger"
+      ],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "q3/birth_year",
+          "stable_fact_id": "synthetic-fusion-stable-emil-younger/birth_year",
+          "value": "1880",
+          "document": null
+        },
+        {
+          "field": "birth_place",
+          "fact_id": "q3/birth_place",
+          "stable_fact_id": "synthetic-fusion-stable-emil-younger/birth_place",
+          "value": "Syntheticville",
+          "document": null
+        },
+        {
+          "field": "death_year",
+          "fact_id": "q3/death_year",
+          "stable_fact_id": "synthetic-fusion-stable-emil-younger/death_year",
+          "value": "1919",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "q3/sex",
+          "stable_fact_id": "synthetic-fusion-stable-emil-younger/sex",
+          "value": "M",
+          "document": null
+        }
+      ],
+      "statements": [
+        {
+          "field": "birth_year",
+          "value": "1880",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-younger",
+          "document": null,
+          "statement_id": "q3/statement/0001",
+          "stable_id": "synthetic-fusion-stable-q3-birth_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "birth_place",
+          "value": "Syntheticville",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-younger",
+          "document": null,
+          "statement_id": "q3/statement/0002",
+          "stable_id": "synthetic-fusion-stable-q3-birth_place",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "death_year",
+          "value": "1919",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-younger",
+          "document": null,
+          "statement_id": "q3/statement/0003",
+          "stable_id": "synthetic-fusion-stable-q3-death_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "sex",
+          "value": "M",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-emil-younger",
+          "document": null,
+          "statement_id": "q3/statement/0004",
+          "stable_id": "synthetic-fusion-stable-q3-sex",
+          "winner": true,
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "q4",
+      "stable_id": "synthetic-fusion-stable-bernhard",
+      "primary_given": "Bernhard",
+      "primary_surname": "Tannberg",
+      "given_names": [
+        "Bernhard"
+      ],
+      "surnames": [
+        "Tannberg"
+      ],
+      "depth_discovered": 1,
+      "generation": 1,
+      "notes": [],
+      "warnings": [],
+      "sources": [
+        "https://example.invalid/synthetic/fusion-sheet-parents"
+      ],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "q4/birth_year",
+          "stable_fact_id": "synthetic-fusion-stable-bernhard/birth_year",
+          "value": "1850",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "q4/sex",
+          "stable_fact_id": "synthetic-fusion-stable-bernhard/sex",
+          "value": "M",
+          "document": null
+        }
+      ],
+      "statements": [
+        {
+          "field": "birth_year",
+          "value": "1850",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-parents",
+          "document": null,
+          "statement_id": "q4/statement/0001",
+          "stable_id": "synthetic-fusion-stable-q4-birth_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "sex",
+          "value": "M",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-parents",
+          "document": null,
+          "statement_id": "q4/statement/0002",
+          "stable_id": "synthetic-fusion-stable-q4-sex",
+          "winner": true,
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "q5",
+      "stable_id": "synthetic-fusion-stable-rosina",
+      "primary_given": "Rosina",
+      "primary_surname": "Rehberg",
+      "given_names": [
+        "Rosina"
+      ],
+      "surnames": [
+        "Rehberg"
+      ],
+      "depth_discovered": 1,
+      "generation": 1,
+      "notes": [],
+      "warnings": [],
+      "sources": [
+        "https://example.invalid/synthetic/fusion-sheet-parents"
+      ],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "q5/birth_year",
+          "stable_fact_id": "synthetic-fusion-stable-rosina/birth_year",
+          "value": "1855",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "q5/sex",
+          "stable_fact_id": "synthetic-fusion-stable-rosina/sex",
+          "value": "F",
+          "document": null
+        }
+      ],
+      "statements": [
+        {
+          "field": "birth_year",
+          "value": "1855",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-parents",
+          "document": null,
+          "statement_id": "q5/statement/0001",
+          "stable_id": "synthetic-fusion-stable-q5-birth_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "sex",
+          "value": "F",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-parents",
+          "document": null,
+          "statement_id": "q5/statement/0002",
+          "stable_id": "synthetic-fusion-stable-q5-sex",
+          "winner": true,
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "q6",
+      "stable_id": "synthetic-fusion-stable-magdalene",
+      "primary_given": "Magdalene",
+      "primary_surname": "Kessler",
+      "given_names": [
+        "Magdalene"
+      ],
+      "surnames": [
+        "Kessler"
+      ],
+      "depth_discovered": 1,
+      "generation": 1,
+      "notes": [],
+      "warnings": [],
+      "sources": [
+        "https://example.invalid/synthetic/fusion-sheet-parents"
+      ],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "q6/birth_year",
+          "stable_fact_id": "synthetic-fusion-stable-magdalene/birth_year",
+          "value": "1856",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "q6/sex",
+          "stable_fact_id": "synthetic-fusion-stable-magdalene/sex",
+          "value": "F",
+          "document": null
+        }
+      ],
+      "statements": [
+        {
+          "field": "birth_year",
+          "value": "1856",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-parents",
+          "document": null,
+          "statement_id": "q6/statement/0001",
+          "stable_id": "synthetic-fusion-stable-q6-birth_year",
+          "winner": true,
+          "evidence": []
+        },
+        {
+          "field": "sex",
+          "value": "F",
+          "document_url": "https://example.invalid/synthetic/fusion-sheet-parents",
+          "document": null,
+          "statement_id": "q6/statement/0002",
+          "stable_id": "synthetic-fusion-stable-q6-sex",
+          "winner": true,
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "fact_id": "rel/parent-child/q4/q2/000000000001",
+      "stable_fact_id": "rel/parent-child/synthetic-fusion-stable-bernhard/synthetic-fusion-stable-emil-elder/000000000001",
+      "type": "parent-child",
+      "person_a": "q4",
+      "person_a_name": "Bernhard Tannberg",
+      "person_b": "q2",
+      "person_b_name": "Emil Mustermann",
+      "confidence": 0.9,
+      "evidence": {
+        "document_url": "https://example.invalid/synthetic/document-fusion-register-a",
+        "evidence_text": "Synthetic register row naming the elder Emil's father.",
+        "pattern_name": "synthetic-register",
+        "search_name": "Mustermann",
+        "category": "Bessarabian Collection",
+        "document": null,
+        "evidence_note": null
+      }
+    },
+    {
+      "fact_id": "rel/parent-child/q5/q2/000000000002",
+      "stable_fact_id": "rel/parent-child/synthetic-fusion-stable-rosina/synthetic-fusion-stable-emil-elder/000000000002",
+      "type": "parent-child",
+      "person_a": "q5",
+      "person_a_name": "Rosina Rehberg",
+      "person_b": "q2",
+      "person_b_name": "Emil Mustermann",
+      "confidence": 0.9,
+      "evidence": {
+        "document_url": "https://example.invalid/synthetic/document-fusion-register-a",
+        "evidence_text": "Synthetic register row naming the elder Emil's mother.",
+        "pattern_name": "synthetic-register",
+        "search_name": "Mustermann",
+        "category": "Bessarabian Collection",
+        "document": null,
+        "evidence_note": null
+      }
+    },
+    {
+      "fact_id": "rel/parent-child/q4/q3/000000000003",
+      "stable_fact_id": "rel/parent-child/synthetic-fusion-stable-bernhard/synthetic-fusion-stable-emil-younger/000000000003",
+      "type": "parent-child",
+      "person_a": "q4",
+      "person_a_name": "Bernhard Tannberg",
+      "person_b": "q3",
+      "person_b_name": "Emil Mustermann",
+      "confidence": 0.9,
+      "evidence": {
+        "document_url": "https://example.invalid/synthetic/document-fusion-register-b",
+        "evidence_text": "Synthetic register row naming the younger Emil's father.",
+        "pattern_name": "synthetic-register",
+        "search_name": "Mustermann",
+        "category": "Bessarabian Collection",
+        "document": null,
+        "evidence_note": null
+      }
+    },
+    {
+      "fact_id": "rel/parent-child/q6/q3/000000000004",
+      "stable_fact_id": "rel/parent-child/synthetic-fusion-stable-magdalene/synthetic-fusion-stable-emil-younger/000000000004",
+      "type": "parent-child",
+      "person_a": "q6",
+      "person_a_name": "Magdalene Kessler",
+      "person_b": "q3",
+      "person_b_name": "Emil Mustermann",
+      "confidence": 0.9,
+      "evidence": {
+        "document_url": "https://example.invalid/synthetic/document-fusion-register-b",
+        "evidence_text": "Synthetic register row naming the younger Emil's mother.",
+        "pattern_name": "synthetic-register",
+        "search_name": "Mustermann",
+        "category": "Bessarabian Collection",
+        "document": null,
+        "evidence_note": null
+      }
+    }
+  ],
+  "marriages": [],
+  "documents": []
+}

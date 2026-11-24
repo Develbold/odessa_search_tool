@@ -9303,11 +9303,14 @@ line and the repair command, alongside `tests/test_review_finish_signal.py`'s
 payload pins; `grep -q "blood-spouse-parents-closure" README.md` guards
 the manual.
 
-## 77. M067 reverted from main: the parent-insensitive identity key loses 9 reviewer-correct facts below the ground-truth floor (2026-11-22)
+## 77. M067 repaired and closed out: the parent-insensitive identity key is retired and the floor is green at 751/751/0 (2026-11-23)
 
-M067 ("Parent-Insensitive Identity Key: Birth-Death Data Only") was merged
-unattended and then reverted in `f88db89`; its branch `milestone/M067` is
-preserved for a proper repair.
+> History, kept in order below: the parent-insensitive key ("Parent-Insensitive
+> Identity Key: Birth-Death Data Only") was merged unattended and reverted the
+> same day in `f88db89` because it lost 9 reviewer-correct facts below the
+> ground-truth floor. The branch `milestone/M067` was preserved for a proper
+> repair, the repair was measured, and the final rule and closeout numbers sit
+> at the end of this section.
 
 **Why.** `tests/test_verdict_ground_truth_gate_real.py::
 test_real_corpus_gate_pins_floor_and_baseline`, run against the operator
@@ -9368,3 +9371,264 @@ narrowing is to refuse the parent-insensitive merge whenever the pair states
 year/place, sex) while keeping the merge for the parent-cell-shift pairs whose
 vitals agree — then re-run the gate at `correct_total = 751` and the split
 battery together.
+
+**S03/T01 measured result (2026-11-23, repaired tree, same flags).** The S02
+conflict-refusing guard is present on the run tree. Measured against the
+operator corpus/cache (`corpus_id 53621d352da2`), zero live requests, tree
+depth 1, 5 generations, 5000-request budget:
+
+| run shape | outcome | correct_total | found | lost |
+|---|---|---|---|---|
+| gate with the recorded flags (`--on-miss abort`) | **ABORT** — 7,042 cache hits, 1 miss | — | — | — |
+| gate with `--on-miss empty404` (that one uncached search degrades to 404) | completes | 751 | 742 | **9** |
+| replay without the sidecar seed (no recall re-seeding; 7,042 hits, 0 misses) | completes | 760 | 751 | **9** |
+
+The abort is a cache-coverage gap, not a crawler failure: every document and
+almost every search is cached, but the seeded replay re-issues one search for
+a live missing-person recall that the warm cache does not hold. A replay
+without the sidecar seed is CLEAN (7,042 hits, 0 misses), and it still loses
+9 judged facts — so the loss is not caused by the miss.
+
+The floor is **not green** on the repair. The seeded gate reproduces section
+77's merged-tree numbers exactly (`correct_total=751 correct_found=742
+correct_lost=9`), `incorrect_reported=1`, recalls `found=13 open_work=0
+failed=0` (13 resolving live recalls), `unknown-facts=54` (sidecar drift, not
+losses). Loss breakdown by field:
+
+| field | lost |
+|---|---|
+| birth_year | 3 |
+| birth_place | 2 |
+| relationship/parent-child | 3 |
+| marriage_place | 1 |
+
+By kind/reason: person fact-missing 3, person person-absent 2, marriage
+fact-missing 1, relationship fact-missing 3. These 9 are **not** the
+"fusion keeps one side's vital" shape S02 refused: they include absent
+persons and marriage/relationship edges, not only a conflicting person
+vital. The S02 guard therefore did not recover the 9 correct-marked losses.
+
+`tests/golden/ground_truth_baseline.json` was deliberately **not** raised:
+it still pins the green pre-change baseline, because pinning these red
+numbers would weaken the floor. Per the plan, the residual is reported here
+and the proof stops rather than loosening the golden; recovering these 9 is
+a named defect for a follow-up repair.
+
+Runbook (names come from the reviewed index's own `subject`, never recorded
+here): `python3 scripts/verdict_ground_truth_gate.py --index
+odessa_results/<base>_review.json --given <subject-given> --surname
+<subject-surname> --contact <placeholder> --output-dir <tmp> --cache-dir
+.odessa_cache --max-tree-search-depth 1 --max-generations 5 --max-requests
+5000 --on-miss abort`. The warm cache needs a live warming pass for the
+recall-seeded search before this can be a clean operator run; until then the
+gate's own tracked synthetic corpus remains the always-on half.
+
+**S03/T01 repair (2026-11-23): the parent-insensitive merge is retired; the
+floor is green at the recorded total.** The T01 recovery measured the
+repaired tree at `correct_total=751 found=742 lost=9` and stopped rather
+than loosening the golden. Diagnosis of the nine losses (all name-free
+below) showed the conflict guard could not recover them: four were a
+same-named pair whose *complete parent pairs* differed while their birth
+data agreed, and five were the same shape behind an incomplete or
+already-recorded parent cell. Merging those nodes dropped the second
+family's reviewer-correct parent-child and marriage facts.
+
+Decision D214 restores the pre-M067 parent-pair identity split: a stated
+complete parent pair that differs from the recorded pair keeps the mention
+on its own identity, even when birth data agrees; the parent-cell-shift
+merge remains only for a shifted/blank cell that names an already-recorded
+parent. The conflict guard's birth/death/place split is unchanged.
+
+Measured on the operator corpus with the recorded flags (tree depth 1, 5
+generations, 5000-request budget, `--on-miss abort`, zero live requests):
+
+```
+verdict-ground-truth gate: correct_total=751 correct_found=751 correct_lost=0
+verdict-ground-truth gate: recalls_found=13 recalls_open_work=0 recalls_failed=0
+```
+
+**S03/T01 floor proof (2026-11-23): one name-free gate line, measured on the
+repaired tree.** Same corpus digest as the golden (`corpus_id
+53621d352da2`), same flags, zero live requests; the replay is a CLEAN
+zero-miss replay of the warm cache:
+
+```
+corpus_id=53621d352da2  correct_total=751  correct_found=751  correct_lost=0  correct_not_evaluable=0  incorrect_reported=1  recalls_found=13  recalls_open_work=0  recalls_failed=0  recalls_total=13  loss_fields=none
+```
+
+**Independent re-measurement (2026-11-23, executor attempt 3, same tree and
+flags).** The same battery was re-run in the milestone worktree with the
+operator corpus linked in (the gitignored `odessa_results` / `.odessa_cache`
+symlink the repo's `.gitignore` documents) and reproduced the pinned floor
+exactly -- the CLI's own name-free report, zero live requests:
+
+```
+correct_total=751  correct_found=751  correct_lost=0  correct_not_evaluable=0  incorrect_reported=1
+warnings_correct=11  warnings_incorrect=0  unknown_facts=54
+recalls_total=13  recalls_found=13  recalls_open_work=0  recalls_failed=0
+```
+
+`pytest -q tests/test_verdict_ground_truth_gate_real.py` is **4 passed** on
+that run (corpus id match, floor at zero loss, `correct_found >= 751`, recall
+accounting), so the raised golden is reproducible rather than a one-off
+reading.
+
+**Harness note: this battery needs a raised `verification_timeout_ms`.** The
+corpus-bearing replay takes **580-660 s** (measured: 660.79 s for the whole
+four-test file), while the host verification gate's default per-command
+budget is 120 s -- the gate then reports exit 124 on an honest green run
+("Raise verification_timeout_ms if this command is expected to run longer").
+The project preferences therefore set `verification_timeout_ms: 960000`; a
+direct plumbing check (`runVerificationGate` with the resolved preferences
+and a 130 s command) confirms the raised budget is actually applied. On a
+tree that cannot see the corpus (a milestone worktree without the symlink, a
+fresh clone) the node loud-SKIPs in ~1 s instead, so the skip is never
+mistaken for a proof.
+
+Residual judged-fact delta: **none** -- `correct_lost` is 0, so there is no
+field breakdown to attribute. The run also measured `unknown_facts=54`
+(review-sidecar drift: verdicts for fact ids this export lacks, not losses),
+`warnings_correct=11` and `warnings_incorrect=0` (MEM126 warning semantics,
+outside the fact floor). Those three are deliberately **not** pinned in the
+golden: drift and warning counts are not part of the export's fact floor.
+
+`tests/golden/ground_truth_baseline.json` is therefore **raised** from the
+2026-11-04 baseline (`correct_found=141`, `recalls_total=31`) to this
+measured run (`correct_found=751`, `correct_total=751`, `recalls_total=13`),
+per section 32's rule that `correct_found` is a floor that may be raised
+after a reviewed improvement and never lowered to green a red run. The
+offline well-formedness pin duplicates the raised total (`>= 751`) so a
+hand-edit that weakens the baseline fails even where the corpus is absent.
+
+The tracked S01 corpora are now actually committed: their verdicts sidecars
+were previously matched by the operator-corpus `*_review_verdicts.jsonl`
+ignore rule and existed only as untracked files, so a fresh clone could not
+run the always-on gate. `.gitignore` now makes an explicit exception for
+`tests/fixtures/ground_truth/**/*_review_verdicts.jsonl`. The two batteries
+that pinned the retired merge contract were replaced by
+`tests/test_identity_parent_pair_floor.py`, which pins the sound rule at the
+production seam.
+
+**S03/T02 fact-set delta (2026-11-23, repaired tree, same flags).** The
+floor being green is not the whole question: the repair must also get the
+*pre-repair fact set* back, not merely the judged subset. A fresh
+zero-request replay of the same reviewed corpus (tree depth 1, 5
+generations, 5000-request budget, `--on-miss abort`, `corpus_id
+53621d352da2`, 564 s, 0 live-request lines) wrote an export index that is
+**byte-identical** (sha256 prefix `71a2f30439e9`) to the reviewed corpus's
+own pre-repair export index -- the same hash the pre-repair main-tree
+replay recorded. On this corpus the repaired tree's exact
+`(identity key, field, value)` person-fact set therefore equals the
+pre-repair set: **zero residual delta attributable to the identity key**,
+not just zero lost judged facts.
+
+The measured triple sets, name-free (the new
+`scripts/measure_parent_suffix_fusion_risk.py --baseline-index <a>
+--candidate-index <b>` diff mode; counts only):
+
+| replay artifact | name keys | person-fact triples |
+|---|---|---|
+| pre-repair baseline, older cache (13:03) | 3068 | 8714 |
+| parent-insensitive, older cache (13:10) | 2935 | 8352 |
+| parent-insensitive, current cache (14:29) | 3054 | 8907 |
+| repaired, current cache (this replay) | 3186 | 9269 |
+
+**The documented 404-triple loss is gone.** Of the 404 baseline triples the
+parent-insensitive tree dropped, **397 are present in the repaired
+replay**. The 7 absent ones are absent from *both* current-cache trees (0
+of them in the parent-insensitive current-cache replay), so they are not an
+identity-key loss. Their field breakdown is `birth_year=4`, `birth_place=2`,
+`death_year=1`; six are re-expressed under the same key and field (two
+state the same year after extraction, four state a different value) and one
+name key is absent from the export. The named mechanism is corpus growth
+between the two measurements, not the repair: the reviewed replay's
+document store grew 393 -> 588 documents and its crawl 4759 -> 5098 people
+between the 13:03 baseline and the 13:53 reviewed re-export (warm-cache
+search log 13:45). No number is left unattributed.
+
+**Same-cache control (the identity key isolated).** Comparing the
+parent-insensitive replay with the repaired replay on the *same* current
+cache (both 588 documents, 0 live requests):
+
+| direction | triples | by field |
+|---|---|---|
+| restored by the repair | **403** | birth_year 171, birth_place 146, sex 44, death_year 24, death_place 18 |
+| parent-insensitive-only (fusion-created) | **41** | birth_year 18, birth_place 8, sex 6, death_year 5, death_place 4 |
+
+390 of the 403 restored triples are from the documented 404-loss set, and
+36 of the 41 parent-insensitive-only triples are from the documented
+42-triple fusion-created set (none of the 41 exists in the pre-repair
+baseline). The `403 - 41 = +362` net is the exact mirror of the documented
+`404 - 42 = -362`, measured on a different cache state -- the repair
+restores the same loss shape it removed rather than a different one.
+
+**Fusion-risk census after the repair.** The census over the repaired
+export reports 5098 people (5019 matchable), 244 parent-only pairs (239
+parent-cell shifts), 65 parent-cell-shift clusters, and **5 no-birth-data
+sibling pairs (10 people) still present as separate rows** -- the
+wrongly-fused count is zero (a fused pair would no longer be two rows, so
+the census could not count it). As a control, the same census over the
+parent-insensitive export sees only 49 parent-only pairs (48 shifts), 3
+parent-cell-shift clusters and 1 no-birth-data sibling pair: the fusion is
+observable as the disappearance of the pairs, the exact direction the
+repaired key restores.
+
+Result: zero lost judged facts, zero residual fact-set delta attributable
+to the identity key, and every count that differs from the older baseline
+attributed above by field and mechanism.
+
+**S04 closeout (2026-11-23): the final rule and the measured end-to-end gate.**
+M067 is repaired, not reverted: the parent-insensitive identity key is retired
+in favour of the D214 rule, and the section's opening revert is history rather
+than the current state.
+
+*The rule.* D214 restores the pre-M067 parent-pair identity split and nothing
+wider. A same-named mention whose stated **complete** parent pair differs from
+the pair already recorded keeps its own identity, even when birth data agrees.
+A shifted or blank parent cell -- no pair, or a one-parent pair -- that names
+an already-recorded parent still merges onto that one identity, so the
+parent-cell-shift clusters resolve instead of duplicating. A stated vital that
+conflicts with the record keeps its own split. No name similarity, edit
+distance or phonetic key participates anywhere in the decision (INV-02).
+
+*Measured real-corpus counts* (operator corpus `corpus_id 53621d352da2`, the
+recorded flags: tree depth 1, 5 generations, 5000-request budget, `--on-miss
+abort`, zero live requests, name-free):
+
+```
+correct_total=751  correct_found=751  correct_lost=0  correct_not_evaluable=0  incorrect_reported=1
+recalls_found=13  recalls_open_work=0  recalls_failed=0  recalls_total=13
+```
+
+So the floor reads 751 found of 751 correct with zero lost, reproducing the
+S03/T01 reading rather than a new one; the judged-fact delta remains none.
+
+*Split and gate counts.* The split-regression battery is 47 passed / 1 xfailed
+(the single `strict=False` xfail is the deliberate record that the S03
+sibling-resolver was not delivered because D214 restored the parent-pair split
+instead). The always-on tracked-corpus gate prints its own name-free floor
+line: `ground-truth corpus synthetic-mustermann-fusion-drop-v1:
+correct_total=5 found=5 lost=0 fields=none`.
+
+*Suite and INV-05.* The full offline suite is green on the milestone
+worktree's clean tracked tree at HEAD with no operator corpus or warm cache:
+**4095 passed, 9 skipped, 2 xfailed** (repeated runs, 101.3-104.4 s) in the
+delivered fresh-clone shape (six watchlist-gated nodes, the live-network
+test, the export-dependent identity-defect node, and the real-corpus gate's
+loud skip). With the operator watchlist supplied from its uncommitted home
+-- the shape the operator machine actually runs -- the six watchlist-gated
+nodes go live and the suite is **4101 passed, 3 skipped, 2 xfailed
+(102.35 s)**, while the
+explicit scan reports `tree scan: 0 hit(s) -- clean`. The watchlist copy was
+then removed so the delivered worktree keeps its fresh-clone shape (scan
+without operator state skips loudly, never silently passing).
+
+*A note on the fresh-tree venue.* A bare `git archive` export is sufficient for
+the split battery (47 passed / 1 xfailed, T01) but not for the whole suite: 7
+tests are git-repo-bound (`git ls-files -s` for source revision, `git
+check-ignore` for INV-05 output-dir assertions) and fail there with `fatal:
+not a git repository` -- 4088 passed, 9 skipped, 2 xfailed otherwise. That is
+an environment limit of an archive, not a behavioural red; the suite gate
+belongs to a real git worktree, which is what the numbers above use.
+
+No names, identifiers or document text appear in this closeout.

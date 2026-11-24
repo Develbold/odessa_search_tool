@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "corpus_id": "synthetic-mustermann-baseline-v1",
+  "description": "Synthetic green baseline: a three-person Mustermann family whose replay keeps every judged fact. INV-05: synthetic pool names and example.invalid URLs only.",
+  "original_index": "Mustermann_Synthetic_review.json",
+  "replayed_index": "Mustermann_Synthetic_replayed_review.json"
+}

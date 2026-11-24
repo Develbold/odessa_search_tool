@@ -1,0 +1,179 @@
+{
+  "schema_version": 2,
+  "subject": {
+    "given": "Anna",
+    "surname": "Mustermann"
+  },
+  "documents_dir": "Mustermann_Synthetic_documents",
+  "people": [
+    {
+      "id": "p1",
+      "stable_id": "synthetic-stable-anna",
+      "primary_given": "Anna",
+      "primary_surname": "Mustermann",
+      "given_names": ["Anna"],
+      "surnames": ["Mustermann"],
+      "depth_discovered": 0,
+      "generation": 0,
+      "notes": [],
+      "warnings": [],
+      "sources": ["https://example.invalid/synthetic/sheet-anna"],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "p1/birth_year",
+          "stable_fact_id": "synthetic-stable-anna/birth_year",
+          "value": "1880",
+          "document": null
+        },
+        {
+          "field": "birth_place",
+          "fact_id": "p1/birth_place",
+          "stable_fact_id": "synthetic-stable-anna/birth_place",
+          "value": "Syntheticville",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "p1/sex",
+          "stable_fact_id": "synthetic-stable-anna/sex",
+          "value": "F",
+          "document": null
+        }
+      ],
+      "statements": []
+    },
+    {
+      "id": "p2",
+      "stable_id": "synthetic-stable-johann",
+      "primary_given": "Johann",
+      "primary_surname": "Mustermann",
+      "given_names": ["Johann"],
+      "surnames": ["Mustermann"],
+      "depth_discovered": 0,
+      "generation": 0,
+      "notes": [],
+      "warnings": [],
+      "sources": ["https://example.invalid/synthetic/sheet-johann"],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "p2/birth_year",
+          "stable_fact_id": "synthetic-stable-johann/birth_year",
+          "value": "1882",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "p2/sex",
+          "stable_fact_id": "synthetic-stable-johann/sex",
+          "value": "M",
+          "document": null
+        }
+      ],
+      "statements": []
+    },
+    {
+      "id": "p3",
+      "stable_id": "synthetic-stable-emil",
+      "primary_given": "Emil",
+      "primary_surname": "Mustermann",
+      "given_names": ["Emil"],
+      "surnames": ["Mustermann"],
+      "depth_discovered": 1,
+      "generation": 1,
+      "notes": [],
+      "warnings": [],
+      "sources": ["https://example.invalid/synthetic/sheet-emil"],
+      "facts": [
+        {
+          "field": "birth_year",
+          "fact_id": "p3/birth_year",
+          "stable_fact_id": "synthetic-stable-emil/birth_year",
+          "value": "1905",
+          "document": null
+        },
+        {
+          "field": "birth_place",
+          "fact_id": "p3/birth_place",
+          "stable_fact_id": "synthetic-stable-emil/birth_place",
+          "value": "Syntheticville",
+          "document": null
+        },
+        {
+          "field": "sex",
+          "fact_id": "p3/sex",
+          "stable_fact_id": "synthetic-stable-emil/sex",
+          "value": "M",
+          "document": null
+        }
+      ],
+      "statements": []
+    }
+  ],
+  "relationships": [
+    {
+      "fact_id": "rel/parent-child/p1/p3/000000000001",
+      "stable_fact_id": "rel/parent-child/synthetic-stable-anna/synthetic-stable-emil/000000000001",
+      "type": "parent-child",
+      "person_a": "p1",
+      "person_a_name": "Anna Mustermann",
+      "person_b": "p3",
+      "person_b_name": "Emil Mustermann",
+      "confidence": 0.9,
+      "evidence": {
+        "document_url": "https://example.invalid/synthetic/document-family-sheet",
+        "evidence_text": "Synthetic household row for the Mustermann family.",
+        "pattern_name": "synthetic-family-sheet",
+        "search_name": "Mustermann",
+        "category": "Bessarabian Collection",
+        "document": null,
+        "evidence_note": null
+      }
+    },
+    {
+      "fact_id": "rel/spouse/p1/p2/000000000002",
+      "stable_fact_id": "rel/spouse/synthetic-stable-anna/synthetic-stable-johann/000000000002",
+      "type": "spouse",
+      "person_a": "p1",
+      "person_a_name": "Anna Mustermann",
+      "person_b": "p2",
+      "person_b_name": "Johann Mustermann",
+      "confidence": 0.9,
+      "evidence": {
+        "document_url": "https://example.invalid/synthetic/document-family-sheet",
+        "evidence_text": "Synthetic household row listing the married pair.",
+        "pattern_name": "synthetic-family-sheet",
+        "search_name": "Mustermann",
+        "category": "Bessarabian Collection",
+        "document": null,
+        "evidence_note": null
+      }
+    }
+  ],
+  "marriages": [
+    {
+      "person_a": "p1",
+      "person_a_name": "Anna Mustermann",
+      "person_b": "p2",
+      "person_b_name": "Johann Mustermann",
+      "facts": [
+        {
+          "field": "marriage_year",
+          "fact_id": "marriage/p1/p2/marriage_year",
+          "stable_fact_id": "marriage/synthetic-stable-anna/synthetic-stable-johann/marriage_year",
+          "value": "1900",
+          "document": null
+        },
+        {
+          "field": "marriage_place",
+          "fact_id": "marriage/p1/p2/marriage_place",
+          "stable_fact_id": "marriage/synthetic-stable-anna/synthetic-stable-johann/marriage_place",
+          "value": "Syntheticville",
+          "document": null
+        }
+      ]
+    }
+  ],
+  "documents": []
+}

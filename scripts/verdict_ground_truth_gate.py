@@ -239,6 +239,19 @@ class GateResult:
         }
 
 
+def _loss_field_label(fact) -> str:
+    """The name-free field label of one lost fact, for the tracked-corpus
+    line's ``fields=`` breakdown.
+
+    A person/marriage fact names its own field (``birth_year``,
+    ``marriage_year``).  A relationship has no field, so its edge type is
+    the label (``relationship/parent-child``) -- a shape name, never a
+    person name or value."""
+    if fact.kind == "relationship":
+        return f"relationship/{fact.owner.get('type') or 'unknown'}"
+    return str(fact.entry.get("field") or fact.kind)
+
+
 def _fact_is_found(fact_export, fresh: ExportFacts, fact) -> tuple[bool, str | None]:
     """Whether a correct-marked fact is present in the replayed export.
 
@@ -444,7 +457,12 @@ def evaluate_gate(
         else:
             result.correct_lost += 1
             result.losses.append(
-                {"fact_id": fact_id, "kind": fact.kind, "reason": reason}
+                {
+                    "fact_id": fact_id,
+                    "kind": fact.kind,
+                    "reason": reason,
+                    "field": _loss_field_label(fact),
+                }
             )
     for fact_id, rec in sorted(recalls.items()):
         result.recalls_total += 1
@@ -555,6 +573,22 @@ def _per_kind_breakdown(result: GateResult) -> str:
     return "; ".join(parts) if parts else "none"
 
 
+def format_lost_field_breakdown(result: GateResult) -> str:
+    """The name-free ``fields=...`` breakdown of the floor-gate losses.
+
+    Labels come from ``GateResult.losses[*]['field']`` (person/marriage
+    field name, or ``relationship/<type>``), so the line names the fixture
+    shape that lost which field without naming a person or a value
+    (INV-05).  ``none`` means the floor is green."""
+    counts: dict[str, int] = {}
+    for loss in result.losses:
+        label = str(loss.get("field") or loss.get("kind") or "unknown")
+        counts[label] = counts.get(label, 0) + 1
+    if not counts:
+        return "none"
+    return ", ".join(f"{label}={counts[label]}" for label in sorted(counts))
+
+
 def format_report_text(result: GateResult) -> str:
     """The name-free console summary -- the lines recorded in
     docs/open_tasks.md (INV-05)."""
@@ -591,6 +625,110 @@ def format_report_text(result: GateResult) -> str:
             f"{_per_kind_breakdown(result)}"
         )
     return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------
+# Tracked synthetic corpus (worktree / fresh-clone floor gate)
+# ----------------------------------------------------------------------
+
+#: The manifest a tracked corpus directory carries.  It names a name-free
+#: corpus id and the two export files, so the synthetic driver needs no
+#: operator corpus discovery, no warm cache and no crawl.
+TRACKED_CORPUS_MANIFEST = "corpus.json"
+TRACKED_CORPUS_SCHEMA_VERSION = 1
+
+
+def _sibling_name(value, *, manifest_path: Path, key: str) -> Path:
+    """One manifest-referenced file, resolved under the corpus directory.
+
+    The value must be a bare sibling filename (the same rule review_harness
+    applies to ``documents_dir``): a tracked corpus is a self-contained
+    directory, so an absolute path or one that climbs out is a malformed
+    manifest, refused loudly rather than read from an arbitrary checkout."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or value in (".", "..")
+        or Path(value).name != value
+    ):
+        raise ValueError(
+            f"{manifest_path}: '{key}' must be a bare sibling filename "
+            f"(got {value!r})"
+        )
+    return manifest_path.parent / value
+
+
+def load_tracked_corpus(corpus_dir: Path | str) -> tuple[str, Path, Path]:
+    """Read a tracked corpus manifest and return
+    ``(corpus_id, original_index_path, replayed_index_path)``.
+
+    ``corpus_dir`` holds ``corpus.json`` plus the two export files.  The
+    corpus id is name-free by contract (a plain fixture label; it is what
+    the gate line prints), and both file references must be bare siblings
+    of the manifest.  Malformed or missing state raises ``ValueError`` /
+    ``OSError`` loudly -- a corpus this driver cannot read must never
+    report a green gate."""
+    manifest_path = Path(corpus_dir) / TRACKED_CORPUS_MANIFEST
+    raw = manifest_path.read_text(encoding="utf-8")  # missing: loud OSError
+    try:
+        manifest = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{manifest_path}: corrupt corpus manifest JSON ({exc})") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{manifest_path}: corpus manifest is not a JSON object")
+    if manifest.get("schema_version") != TRACKED_CORPUS_SCHEMA_VERSION:
+        raise ValueError(
+            f"{manifest_path}: unsupported schema_version "
+            f"{manifest.get('schema_version')!r} (expected "
+            f"{TRACKED_CORPUS_SCHEMA_VERSION})"
+        )
+    corpus_id = manifest.get("corpus_id")
+    if not isinstance(corpus_id, str) or not corpus_id.strip():
+        raise ValueError(f"{manifest_path}: the manifest has no non-empty 'corpus_id'")
+    original = _sibling_name(
+        manifest.get("original_index"), manifest_path=manifest_path, key="original_index"
+    )
+    replayed = _sibling_name(
+        manifest.get("replayed_index"), manifest_path=manifest_path, key="replayed_index"
+    )
+    return corpus_id, original, replayed
+
+
+def evaluate_tracked_corpus(original_index: Path | str, replayed_index: Path | str) -> GateResult:
+    """Evaluate one tracked corpus through the PRODUCTION gate path.
+
+    ``load_gate_inputs`` reads the original export, the tracked replayed
+    export and the original's verdicts sidecar; ``evaluate_gate`` does the
+    classification (stable_key tier, then fact_id fallback).  No replay is
+    driven: the tracked replayed index IS the replay shape, so this runs in
+    a fresh clone with no warm cache and no operator corpus.  Both the
+    real-corpus path (``run_and_evaluate``) and this one call the same
+    ``evaluate_gate`` -- the comparison is never re-implemented here."""
+    orig_export, fresh_export, resolved, recalls = load_gate_inputs(
+        original_index, replayed_index
+    )
+    return evaluate_gate(orig_export, fresh_export, resolved, recalls)
+
+
+def run_tracked_corpus_gate(corpus_dir: Path | str) -> tuple[str, GateResult]:
+    """Load a tracked corpus manifest and evaluate it; return
+    ``(corpus_id, GateResult)``.  No operator state is read."""
+    corpus_id, original, replayed = load_tracked_corpus(corpus_dir)
+    return corpus_id, evaluate_tracked_corpus(original, replayed)
+
+
+def format_tracked_corpus_text(corpus_id: str, result: GateResult) -> str:
+    """The one name-free line a tracked-corpus run prints (INV-05):
+    corpus id, correct_total / found / lost, and the field breakdown of
+    any lost fact.  A test drives this line and pins that no fixture name
+    or value leaks into it."""
+    return (
+        f"ground-truth corpus {corpus_id}: "
+        f"correct_total={result.correct_total} "
+        f"found={result.correct_found} "
+        f"lost={result.correct_lost} "
+        f"fields={format_lost_field_breakdown(result)}"
+    )
 
 
 # ----------------------------------------------------------------------
@@ -727,17 +865,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     with the same flag surface the CLI exposes)."""
     parser = argparse.ArgumentParser(
         description="Replay the current algorithm from the warm cache and gate the "
-                    "reviewer's verdicts against it (no live requests).")
-    parser.add_argument("--index", required=True,
+                    "reviewer's verdicts against it (no live requests).  Or evaluate "
+                    "a tracked synthetic corpus with no cache at all "
+                    "(--tracked-corpus).")
+    parser.add_argument("--index",
                         help="Path to the original <base>_review.json (the base-scoped "
                              "verdicts sidecar is its sibling)")
-    parser.add_argument("--given", required=True)
-    parser.add_argument("--surname", required=True)
-    parser.add_argument("--contact", required=True,
+    parser.add_argument("--given")
+    parser.add_argument("--surname")
+    parser.add_argument("--contact",
                         help="User-Agent contact string (never stored by this script)")
-    parser.add_argument("--output-dir", required=True,
+    parser.add_argument("--output-dir",
                         help="tmp dir for the replayed export (gitignored; the sidecar "
                              "seed and the report JSON land here)")
+    parser.add_argument("--tracked-corpus", default=None,
+                        help="Directory holding corpus.json + a tracked original and "
+                             "replayed review index (tests/fixtures/ground_truth/<corpus>). "
+                             "Runs the same evaluation path with no cache, no crawl and "
+                             "no operator corpus; mutually exclusive with the replay flags.")
     parser.add_argument("--cache-dir", default=".odessa_cache")
     parser.add_argument("--max-tree-search-depth", type=int, default=2)
     parser.add_argument("--max-generations", type=int, default=5)
@@ -748,7 +893,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--report", default=None,
                         help="Path for the gate report JSON (defaults to "
                              "<output-dir>/<base>_gate_report.json)")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.tracked_corpus:
+        replay_only = [
+            flag for flag in ("index", "given", "surname", "contact", "output_dir")
+            if getattr(args, flag)
+        ]
+        if replay_only:
+            parser.error(
+                "--tracked-corpus cannot be combined with the replay flags: "
+                + ", ".join("--" + flag.replace("_", "-") for flag in replay_only)
+            )
+    else:
+        for flag in ("index", "given", "surname", "contact", "output_dir"):
+            if not getattr(args, flag):
+                parser.error(
+                    "the following arguments are required: --"
+                    + flag.replace("_", "-")
+                )
+    return args
 
 
 def run_and_evaluate(args: argparse.Namespace) -> GateResult:
@@ -770,6 +933,15 @@ def run_and_evaluate(args: argparse.Namespace) -> GateResult:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+
+    if args.tracked_corpus:
+        try:
+            corpus_id, result = run_tracked_corpus_gate(args.tracked_corpus)
+        except (OSError, ValueError) as exc:
+            print(f"verdict-ground-truth gate: error: {exc}", file=sys.stderr)
+            return 2
+        print(format_tracked_corpus_text(corpus_id, result))
+        return 0 if result.floor_green else 1
 
     try:
         fresh_index, live = run_replay(args)

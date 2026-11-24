@@ -186,8 +186,8 @@ def test_golden_baseline_is_well_formed_and_name_free():
     # Deliberate duplication of the recorded real-corpus total: the golden
     # may be raised after a reviewed improvement, but lowering it (or a
     # hand-edit that weakens the baseline) fails here even where the corpus
-    # itself is unreachable.
-    assert counts["correct_found"] >= 141
+    # itself is unreachable. 751 is the 2026-11-23 D214 repair total.
+    assert counts["correct_found"] >= 751
 
 
 def test_corpus_gate_teeth_fail_on_a_broken_contract(monkeypatch, tmp_path):

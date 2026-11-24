@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "corpus_id": "53621d352da2",
-  "recorded_at": "2026-11-04",
-  "note": "Name-free golden baseline for the verdict-ground-truth gate, measured on the real reviewed corpus's green run (docs/open_tasks.md section 32). The regression contract has two parts: the FLOOR stays at zero -- every fact the reviewer marked correct must still be found by a zero-request replay, so correct_lost must stay 0 (a not-evaluable partial-name fact is an honest gap, never a red); and NO REGRESSION -- correct_found must never drop below this baseline, and every live missing-marked recall must keep being accounted for (recalls_found + recalls_open_work == recalls_total). corpus_id is sha1(casefold(given)|casefold(surname))[:12] of the reviewed subject, so a run against a different corpus is rejected instead of compared. Only measured counters are recorded here: warnings_correct, warnings_incorrect and unknown_facts were not part of the recorded green-run reading and are deliberately not pinned (never fabricated). correct_total is derived (correct_found + correct_lost + correct_not_evaluable). INV-05: counts and a digest only -- no names, values or per-fact detail.",
+  "recorded_at": "2026-11-23",
+  "note": "Name-free golden baseline for the verdict-ground-truth gate. Raised 2026-11-23 (S03/T01, D214) to the green run on the repaired tree: the 2026-11-04 baseline pinned 141 correct facts, the reviewed sidecar now judges 751, and the repaired export finds all 751 with zero loss (docs/open_tasks.md section 77). The regression contract has two parts: the FLOOR stays at zero -- every fact the reviewer marked correct must still be found by a zero-request replay, so correct_lost must stay 0 (a not-evaluable partial-name fact is an honest gap, never a red); and NO REGRESSION -- correct_found must never drop below this baseline, and every live missing-marked recall must keep being accounted for (recalls_found + recalls_open_work == recalls_total). corpus_id is sha1(casefold(given)|casefold(surname))[:12] of the reviewed subject, so a run against a different corpus is rejected instead of compared. Only counters measured on the raising run are pinned; warnings_correct=11, warnings_incorrect=0 and unknown_facts=54 were also measured there but are deliberately not pinned (warning verdicts are MEM126 semantics outside the fact floor, and unknown_facts tracks review-sidecar drift rather than the export's fact floor). correct_total is derived (correct_found + correct_lost + correct_not_evaluable). INV-05: counts and a digest only -- no names, values or per-fact detail.",
   "counts": {
-    "correct_total": 141,
-    "correct_found": 141,
+    "correct_total": 751,
+    "correct_found": 751,
     "correct_lost": 0,
     "correct_not_evaluable": 0,
-    "incorrect_reported": 2,
-    "recalls_total": 31,
-    "recalls_found": 31,
+    "incorrect_reported": 1,
+    "recalls_total": 13,
+    "recalls_found": 13,
     "recalls_open_work": 0,
     "recalls_failed": 0
   }
