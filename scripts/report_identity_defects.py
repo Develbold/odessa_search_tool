@@ -409,6 +409,48 @@ deterministic; the would-withhold subject ids are kept in an internal field
 for the tests only. Its first measured baseline is recorded name-free in the
 M069/S01 record.
 
+Death-fact attribution counter (M069/S01)
+-----------------------------------------
+
+18. ``death_fact_birth_mismatch`` -- death facts whose own evidence row
+    states a *birth* date that contradicts the carrying node's stated birth
+    year: the death of one same-named person landed on another after a
+    name-only split (the P2277/P2332 shape). The population is every person
+    with at least one ``death_year`` or ``death_place`` entry in the review
+    index's ``fact_evidence`` map -- the same per-field evidence source
+    counter 14 reads. Without an index the counter reports zero and no
+    refusal, because the CSV export states the death value but not which row
+    produced it. The two death fields normally cite one evidence row, so a
+    person counts once however many death fields cite that row.
+
+    The row's birth year is the first 3-4 digit year in the evidence text
+    that is not the date attached to a death marker (``d.``, ``died``,
+    ``death``, ``gest.``, ``gestorben`` or ``†``). That is enough to read a
+    family-sheet row like ``Eduard 21 Feb 1910 Paris d. 18 Oct 1918 in Paris``
+    correctly: the death year is masked and the stated birth year is 1910. A
+    row that states only the death date has no birth date to compare, and a
+    row whose only year is the death year is not read as a birth.
+
+    Each person lands in exactly one bucket, in this fixed precedence order:
+
+    * ``would_mismatch`` (the counted shape) -- some evidence row states a
+      birth year different from the carrying node's stated birth year;
+    * ``missing_node_birth`` -- an evidence row states a birth year but the
+      carrying node states none, so there is nothing to contradict;
+    * ``no_birth_date`` -- no evidence row states a birth year (a death-only
+      row, or a row whose only year is the death date);
+    * ``no_evidence`` -- every death-fact entry names an empty evidence text.
+
+    ``birth_agrees`` is the remaining refusal: an evidence row states a birth
+    year and it equals the carrying node's. Printed as
+    ``death_fact_birth_mismatch: <count>`` followed by the fixed
+    ``death_fact_birth_mismatch_refusals:`` line, so the count plus the
+    refusals equals the measured population and a zero is explained. The
+    counter is name-free, id-free and deterministic; the mismatching
+    ``(person, field)`` entries stay internal for the tests. It is
+    measurement-only: the withhold fix for this shape is outside M069's scope
+    and remains a sibling finding.
+
 INV-05
 ------
 
@@ -670,6 +712,26 @@ _FATHER_SON_PRINTED_REFUSALS = (
     REFUSE_FS_DIFFERENT_SURNAME,
 )
 
+# M069/S01 death-fact attribution counter (docstring counter 18). Stable
+# strings -- the tests pin them verbatim, and each person with a death fact
+# lands in exactly one bucket, in the documented precedence order, so the
+# mismatch count plus the refusals always equals the measured population.
+REFUSE_DF_NO_EVIDENCE = "no_evidence"
+REFUSE_DF_NO_BIRTH_DATE = "no_birth_date"
+REFUSE_DF_NO_NODE_BIRTH = "missing_node_birth"
+REFUSE_DF_BIRTH_AGREES = "birth_agrees"
+
+# The two per-field death facts the review index carries. Both usually cite
+# the same evidence row, which is why the helper groups them by person.
+_DEATH_FACT_FIELDS = ("death_year", "death_place")
+
+# A death label followed (within a short window) by its date. The counter
+# masks that date so the remaining first year in the row is the stated birth.
+_DEATH_MARKER_RE = re.compile(
+    r"(?<![A-Za-z])(?:d\.|died|death|gest\.|gestorben|†)", re.IGNORECASE
+)
+_DEATH_DATE_WINDOW = 48
+
 # Two marriage years name one recorded event when they are this many years
 # apart at most. One year is the research's narrow separator: a widow who
 # remarries the father or son years later is a legitimate serial remarriage,
@@ -873,6 +935,12 @@ class Census:
     father_son_spouse_population: int = 0
     father_son_spouse_refusals: dict[str, int] = field(default_factory=dict)
     father_son_spouse_subjects: tuple[str, ...] = ()
+    # M069/S01 death-fact attribution shape. A person with a death fact whose
+    # evidence row states a conflicting birth year counts once; ``entries``
+    # holds the (person, field) pairs behind the count for the tests only.
+    death_fact_birth_mismatch: int = 0
+    death_fact_birth_mismatch_refusals: dict[str, int] = field(default_factory=dict)
+    death_fact_birth_mismatch_entries: tuple[tuple[str, str], ...] = ()
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -2663,6 +2731,101 @@ def _father_son_spouse_collisions(
     return len(subjects), population, dict(refusals), subjects
 
 
+# ---------------------------------------------------------------------------
+# Death-fact attribution counter (M069/S01). A death fact whose own evidence
+# row states a birth date contradicting the carrying node's birth is the
+# P2277/P2332 shape: the death of one same-named person landed on another
+# after a name-only split. Measurement only -- the withhold fix is a sibling
+# finding, outside M069's scope.
+# ---------------------------------------------------------------------------
+
+
+def _evidence_birth_year(evidence: str) -> int | None:
+    """The birth year an evidence row states, or None when it states none.
+
+    The first 3-4 digit year in the row that is NOT attached to a death
+    marker is the stated birth: a family-sheet row writes the birth date
+    before the ``d. <death date>`` clause, so masking the death-labeled year
+    leaves the birth. A row that carries only a death date therefore yields
+    None instead of misreading the death year as a birth. Name-free and
+    deterministic: the text is never rendered, only its years are read.
+    """
+    text = evidence or ""
+    death_year_starts: set[int] = set()
+    for marker in _DEATH_MARKER_RE.finditer(text):
+        window = text[marker.end(): marker.end() + _DEATH_DATE_WINDOW]
+        year = _YEAR_RE.search(window)
+        if year is not None:
+            death_year_starts.add(marker.end() + year.start())
+    for year in _YEAR_RE.finditer(text):
+        if year.start() in death_year_starts:
+            continue
+        return int(year.group(1))
+    return None
+
+
+def _death_fact_birth_mismatch(
+    people_rows: list[dict[str, str]],
+    fact_evidence: dict[tuple[str, str], str] | None = None,
+) -> tuple[int, dict[str, int], tuple[tuple[str, str], ...]]:
+    """(mismatch count, refusal counts, mismatching (person, field) entries).
+
+    The population is every person carrying at least one ``death_year`` or
+    ``death_place`` entry in the review index's per-field evidence map. Both
+    fields normally cite one evidence row, so the person is the unit: one
+    contaminated row counts once however many death fields restate it. Each
+    person lands in exactly one bucket, in the documented precedence order,
+    so the count plus the refusals equals the population and a zero is
+    explained. Without an index (or with no death-fact entry) the counter
+    reports zero and no refusal -- the CSV export keeps the value but not the
+    row that produced it. Name-free and deterministic: the evidence text, the
+    names in it and the input path are never rendered.
+    """
+    refusals: Counter[str] = Counter()
+    entries: list[tuple[str, str]] = []
+    if not fact_evidence:
+        return 0, {}, ()
+
+    people_by_id = {row.get("id", ""): row for row in people_rows if row.get("id")}
+    death_texts: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for (person_id, field_name), text in sorted(fact_evidence.items()):
+        if field_name not in _DEATH_FACT_FIELDS:
+            continue
+        if person_id not in people_by_id:
+            continue
+        death_texts[person_id][(text or "").strip()].append(field_name)
+
+    mismatches = 0
+    for person_id in sorted(death_texts):
+        node_year, _ = _stated_birth(people_by_id[person_id])
+        texts = death_texts[person_id]
+        non_empty = {text: fields for text, fields in texts.items() if text}
+        if not non_empty:
+            refusals[REFUSE_DF_NO_EVIDENCE] += 1
+            continue
+        dated = {
+            text: year
+            for text in non_empty
+            if (year := _evidence_birth_year(text)) is not None
+        }
+        if not dated:
+            refusals[REFUSE_DF_NO_BIRTH_DATE] += 1
+            continue
+        if node_year is None:
+            refusals[REFUSE_DF_NO_NODE_BIRTH] += 1
+            continue
+        conflicting = sorted(text for text, year in dated.items() if year != node_year)
+        if not conflicting:
+            refusals[REFUSE_DF_BIRTH_AGREES] += 1
+            continue
+        mismatches += 1
+        for text in conflicting:
+            for field_name in sorted(texts[text]):
+                entries.append((person_id, field_name))
+
+    return mismatches, dict(refusals), tuple(sorted(entries))
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -2753,6 +2916,11 @@ def census(
     ) = _father_son_spouse_collisions(
         people_rows, relationship_rows, marriage_records,
     )
+    (
+        death_mismatch_count,
+        death_mismatch_refusals,
+        death_mismatch_entries,
+    ) = _death_fact_birth_mismatch(people_rows, fact_evidence)
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -2811,6 +2979,9 @@ def census(
         father_son_spouse_population=father_son_population,
         father_son_spouse_refusals=father_son_refusals,
         father_son_spouse_subjects=tuple(sorted(set(father_son_subjects))),
+        death_fact_birth_mismatch=death_mismatch_count,
+        death_fact_birth_mismatch_refusals=death_mismatch_refusals,
+        death_fact_birth_mismatch_entries=death_mismatch_entries,
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -2925,6 +3096,13 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         + " ".join(
             f"{reason}={result.father_son_spouse_refusals.get(reason, 0)}"
             for reason in _FATHER_SON_PRINTED_REFUSALS
+        ),
+        # M069/S01: the death-fact attribution counter. Counts only -- never
+        # an evidence row, a name in it or a person id.
+        f"death_fact_birth_mismatch: {result.death_fact_birth_mismatch}",
+        _refusal_line(
+            "death_fact_birth_mismatch",
+            result.death_fact_birth_mismatch_refusals,
         ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
