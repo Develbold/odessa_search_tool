@@ -3680,6 +3680,139 @@ def test_father_son_spouse_collision_report_is_name_free(tmp_path, capsys):
     assert "father_son_spouse_collisions 1 of 1 brides" in output
 
 
+def _father_son_bucket_export(directory: Path) -> Path:
+    """One export carrying all five father/son buckets at once.
+
+    Five twice-married subjects, one per bucket, written as real CSV rows plus
+    the review index's ``marriages`` block -- the same shape the live census
+    reads. Each subject's grooms differ only in the one signal that decides its
+    bucket, so a mis-ordered precedence rule moves a subject between buckets
+    instead of silently keeping the totals: the would-withhold plus the four
+    refusals must still equal the population of five.
+    """
+    people = [
+        # would_withhold: same-surname grooms, father and son, one event.
+        _person("S1", "Marta", "Kessler", "1879", sex="F"),
+        _person("F1", "Karl", "Brenner", "1856"),
+        _person("F2", "Sterbweiderich", "Brenner", "1878"),
+        # serial_remarriage: same family, years apart.
+        _person("S2", "Anna", "Kessler", "1870", sex="F"),
+        _person("V1", "Wilhelm", "Vogt", "1840"),
+        _person("V2", "Otto", "Vogt", "1872"),
+        # missing_year: the shape is there, the deciding date is not.
+        _person("S3", "Ida", "Kessler", "1880", sex="F"),
+        _person("K1", "Jakob", "Keller", "1850"),
+        _person("K2", "Emil", "Keller", "1882"),
+        # not_ancestor_related: same surname, no recorded generations.
+        _person("S4", "Emma", "Kessler", "1875", sex="F"),
+        _person("L1", "August", "Keller", "1848"),
+        _person("L2", "Farndbrook", "Keller", "1870"),
+        # different_surname: nothing to compare at all.
+        _person("S5", "Klara", "Kessler", "1878", sex="F"),
+        _person("M1", "Paul", "Sterbdamm", "1852"),
+        _person("M2", "Rudolf", "Meyer", "1880"),
+    ]
+    relationships = [
+        _edge("F1", "parent-child", "F2"),
+        _edge("V1", "parent-child", "V2"),
+        _edge("K1", "parent-child", "K2"),
+        # No edge joins the L pair: same surname, no recorded generations.
+    ]
+    marriages = [
+        {"person_a": "S1", "person_b": "F1", "marriage_year": "1902"},
+        {"person_a": "S1", "person_b": "F2", "marriage_year": "1902"},
+        {"person_a": "S2", "person_b": "V1", "marriage_year": "1880"},
+        {"person_a": "S2", "person_b": "V2", "marriage_year": "1886"},
+        {"person_a": "S3", "person_b": "K1", "marriage_year": "1888"},
+        {"person_a": "S3", "person_b": "K2", "marriage_year": ""},
+        {"person_a": "S4", "person_b": "L1", "marriage_year": "1900"},
+        {"person_a": "S4", "person_b": "L2", "marriage_year": "1900"},
+        {"person_a": "S5", "person_b": "M1", "marriage_year": "1900"},
+        {"person_a": "S5", "person_b": "M2", "marriage_year": "1901"},
+    ]
+    people_path, _, _ = _write_export(directory, people, relationships)
+    _write_childlist_review_index(
+        directory, {}, marriages, [row["id"] for row in people]
+    )
+    return people_path
+
+
+def _father_son_band(output: str) -> tuple[int, int]:
+    """(would-withhold, population) from the plan's colon-less count line."""
+    match = re.search(
+        r"^father_son_spouse_collisions (\d+) of (\d+) brides$",
+        output,
+        re.MULTILINE,
+    )
+    assert match is not None, (
+        f"report has no father_son_spouse_collisions band; output was:\n{output}"
+    )
+    return int(match.group(1)), int(match.group(2))
+
+
+def _father_son_refusals(output: str) -> dict[str, int]:
+    """The printed refusal buckets, in printed order, as a mapping."""
+    buckets = {}
+    for token in _counter(output, "father_son_spouse_refusals").split():
+        name, _, value = token.partition("=")
+        buckets[name] = int(value)
+    return buckets
+
+
+def test_father_son_spouse_collision_export_fixture_classifies_every_bucket(
+    tmp_path, capsys
+):
+    """The five shapes read from a real export (CSV rows + index marriages).
+
+    T01 pinned the predicate in-process; this pins it on the surface an
+    operator actually runs, so a wiring defect between the index read and the
+    report line cannot pass as a working census."""
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]) == 0
+    output = capsys.readouterr().out
+
+    assert _father_son_band(output) == (1, 5)
+    assert _father_son_refusals(output) == {
+        "missing_year": 1,
+        "serial_remarriage": 1,
+        "not_ancestor_related": 1,
+        "different_surname": 1,
+    }, output
+    assert "father_son_spouse_refusals: missing_year=1 serial_remarriage=1 " \
+        "not_ancestor_related=1 different_surname=1" in output
+
+
+def test_father_son_spouse_collision_export_fixture_reconciles(tmp_path, capsys):
+    """would-withhold plus every printed refusal equals the printed population.
+
+    Read back off the report text, not the dataclass: the reconcile an operator
+    checks is the one the numbers on screen support. The second run must be
+    byte-identical, so the memoised ancestor walk and the index read cannot
+    leak iteration order into the counts."""
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+
+    withheld, population = _father_son_band(first)
+    refusals = _father_son_refusals(first)
+    assert withheld + sum(refusals.values()) == population, first
+    assert population == 5, first
+
+    assert mod.main(argv) == 0
+    assert capsys.readouterr().out == first, (
+        "the father/son census is not deterministic across two runs"
+    )
+
+
 # ---------------------------------------------------------------------------
 # The recorded baseline in docs/open_tasks.md section 65 (M064/S01/T02)
 # ---------------------------------------------------------------------------
