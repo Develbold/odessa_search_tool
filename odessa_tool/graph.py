@@ -417,6 +417,37 @@ def _fact_positively_agrees_with_variant(
                 equal_pair = equal_pair or normalize_place(existing_value) == normalize_place(new_value)
     return stated and equal_pair
 
+
+def _fact_states_the_same_vitals(
+    person: Person, birth_year: str | None, birth_place: str | None,
+) -> bool:
+    """Does this person state EXACTLY the fact's own birth data, field by
+    field, for every pair both sides state?
+
+    Stricter than ``_fact_positively_agrees_with_variant`` on purpose: that
+    predicate tolerates a within-threshold year difference beside an equal
+    place, which is right for rejoin routing but wrong for the M069/S01
+    agreeing-suffix guard -- a document-local suffix that separates 1933 from
+    1937 must not be dropped merely because both rows share a birth place.
+    Here every both-stated pair must be equal under the machinery's own
+    comparison (same extracted year, ``normalize_place``-equal place), and at
+    least one pair must be stated. Missing data on either side is silence,
+    never agreement. No new comparison, no edit distance (INV-02)."""
+    stated = False
+    for field_name, new_value, existing_value in (
+        ("birth_year", birth_year, person.birth_year),
+        ("birth_place", birth_place, person.birth_place),
+    ):
+        if not (new_value and existing_value):
+            continue
+        stated = True
+        if field_name in ("birth_year", "death_year"):
+            if _extract_year(existing_value) != _extract_year(new_value):
+                return False
+        elif normalize_place(existing_value) != normalize_place(new_value):
+            return False
+    return stated
+
 # Fields holding a date, where two values can differ in *precision*
 # ("1902" vs "20 Oct 1902") rather than in substance.
 _DATE_FIELDS = frozenset({"birth_year", "death_year"})
@@ -704,6 +735,7 @@ class PersonGraph:
         exact_suffix_identity_route: bool = True,
         source_less_mint_guard: bool = True,
         parent_statement_identity_guard: bool = True,
+        agreeing_suffix_rejoin: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -726,10 +758,22 @@ class PersonGraph:
         row's own stated birth data) when both sides state a complete pair,
         so a repeat mention that differs only by which duplicate parent
         node resolved mints no new identity; with it False the pre-M068
-        D214 node-id comparison is restored exactly."""
+        D214 node-id comparison is restored exactly.
+
+        ``agreeing_suffix_rejoin`` is the M069/S01 agreeing-suffix rejoin's
+        field rollback (see ``config.CrawlConfig``): with it True (the
+        default) a document-derived identity suffix (the within-document
+        same-name split) is dropped when the unsuffixed DEFAULT identity
+        already states positively agreeing birth data -- the suffix exists
+        to keep two same-named rows of one document apart, not to mint a
+        second node for a person the graph already holds. It also narrows
+        ``resolve_identity_suffix``'s exact-suffix rejoin so an agreeing
+        default is never shadowed by an already-minted split variant. With
+        it False both behaviours are the pre-M069 ones exactly."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
+        self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -946,6 +990,60 @@ class PersonGraph:
         # depth_discovered, none of which change resolution.
         self._identity_version += 1
         return person
+
+    def resolve_extraction_suffix(
+        self, given: str, surname: str, variant_table: VariantTable,
+        birth_year: str | None, birth_place: str | None,
+        identity_suffix: str | None,
+    ) -> str | None:
+        """Drop a document-derived identity suffix when the unsuffixed
+        DEFAULT identity already is this person (M069/S01).
+
+        Extraction's within-document same-name split is graph-free: it
+        suffixes one same-named row of a document from that row's own birth
+        data so two same-named rows of one document cannot merge. The suffix
+        is a *document-local* disambiguator, not a claim that an identity
+        already recorded from another subject's pass is a different person.
+        When a document is re-parsed under a second subject (subject
+        matching is name-only across the whole document), the first-listed
+        same-named row wins the unsuffixed slot and a later row -- possibly
+        the one the graph already holds as its default -- receives a
+        birth-data suffix, minting a duplicate node for one real person (the
+        measured Alide shape: 4 exported records for 3 people).
+
+        The guard is positive evidence only, using the machinery's own
+        comparison (INV-02, no heuristic): if the default identity under
+        (given, surname) exists and ``_fact_positively_agrees_with_variant``
+        holds against the fact's OWN stated birth data, the suffix is
+        dropped and the caller routes to the default. A differing year, a
+        differing place, no stated data on either side, or no default
+        identity keeps the suffix exactly as before. ``agreeing_suffix_rejoin``
+        False restores the pre-M069 pass-through.
+
+        The fact's record-context (D074) birth data is deliberately NOT
+        consulted: context is identity-routing metadata, not what the row
+        states, and this guard is a same-person decision. Parent-pair
+        suffixes (register identities keyed on the parent couple) are not
+        birth-data disambiguators and callers must not pass them here."""
+        if not identity_suffix or not self.agreeing_suffix_rejoin:
+            return identity_suffix
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
+        key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            return identity_suffix
+        default_id = self._identity_index.get((key.given, key.surname, None))
+        if default_id is None:
+            return identity_suffix
+        default = self._people[default_id]
+        if not _fact_states_the_same_vitals(default, birth_year, birth_place):
+            return identity_suffix
+        logger.debug(
+            "[agreeing-suffix] action=drop-suffix reason=default-agrees "
+            "person=%s",
+            default_id,
+        )
+        return None
 
     def resolve_identity_suffix(
         self, given: str, surname: str, variant_table: VariantTable,
@@ -1188,6 +1286,28 @@ class PersonGraph:
                     else None
                 )
                 if exact_id is not None and exact_id != existing_id:
+                    # M069/S01: a split variant indexed under exactly this
+                    # birth data must not shadow a DEFAULT identity that
+                    # states the same data. If the default positively
+                    # agrees, the suffix is not disambiguating vitals at
+                    # all -- it is the residue of a within-document split
+                    # that already duplicated this person -- so the fact
+                    # belongs to the default. Without agreement the M060
+                    # rejoin is unchanged (the variant states data the
+                    # default does not).
+                    if (
+                        self.agreeing_suffix_rejoin
+                        and _fact_states_the_same_vitals(
+                            existing, birth_year, birth_place,
+                        )
+                    ):
+                        logger.debug(
+                            "[agreeing-suffix] action=prefer-default "
+                            "reason=default-agrees variant=%s person=%s",
+                            exact_id,
+                            existing_id,
+                        )
+                        return None
                     return self._log_identity_rejoined(
                         (exact_suffix, self._people[exact_id]),
                     )

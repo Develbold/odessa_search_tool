@@ -299,6 +299,26 @@ class CrawlConfig:
     # identity-matching section.
     day_level_birth_tolerance: bool = True
 
+    # M069/S01: the agreeing-suffix rejoin's field rollback. Extraction's
+    # within-document same-name split suffixes one same-named row from that
+    # row's own birth data so two rows of one document cannot merge. The
+    # suffix is document-local, not a claim that an identity already recorded
+    # from another subject's pass is a different person: when the document is
+    # re-parsed under a second subject (subject matching is name-only across
+    # the document), the first-listed same-named row wins the unsuffixed slot
+    # and a later row that the graph already holds as its default receives a
+    # birth-data suffix, minting a duplicate node for one real person (the
+    # measured Alide shape: four exported records for three people). The rejoin
+    # drops such a suffix when the unsuffixed default identity already states
+    # positively agreeing birth data (the machinery's own
+    # ``_fact_positively_agrees_with_variant`` comparison, never a heuristic),
+    # and narrows the exact-suffix rejoin so an already-minted split variant
+    # cannot shadow that agreeing default. It is default-ON, so it needs a
+    # field rollback like ``--strategy bfs`` and
+    # ``--no-parent-statement-identity-guard``: ``False`` restores the pre-M069
+    # routing exactly. See README.md's identity-matching section.
+    agreeing_suffix_rejoin: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

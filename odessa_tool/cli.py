@@ -171,6 +171,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "comparison exactly",
     )
     parser.add_argument(
+        "--no-agreeing-suffix-rejoin", action="store_false",
+        dest="agreeing_suffix_rejoin", default=True,
+        help="Do not rejoin an extraction-derived identity suffix to an "
+             "unsuffixed default identity that already states agreeing birth "
+             "data (default: rejoin). A document-local same-name suffix exists "
+             "to keep two same-named rows of one document apart; when the "
+             "document is re-parsed under another subject and the graph "
+             "already holds that person as its default, the suffix otherwise "
+             "mints a duplicate node. Turning this off restores today's "
+             "routing exactly, including the exact-suffix rejoin shadowing "
+             "an agreeing default",
+    )
+    parser.add_argument(
         "--no-residual-same-statement-merge", action="store_false",
         dest="residual_same_statement_merge", default=True,
         help="Do not merge duplicate identities whose parent STATEMENTS agree "
@@ -607,6 +620,7 @@ def main(argv: list[str] | None = None) -> int:
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,
         parent_statement_identity_guard=args.parent_statement_identity_guard,
+        agreeing_suffix_rejoin=args.agreeing_suffix_rejoin,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,

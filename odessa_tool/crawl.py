@@ -2632,7 +2632,18 @@ def process_search_hit(
         # splits, and it never runs on the per-mention hot path. When it
         # declines (no stated family, a shared family member, a data-less
         # target) the routing ``resolve_identity_suffix`` chose stands.
-        identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
+        # M069/S01: a document-derived suffix is a within-document
+        # disambiguator, not evidence that the graph's default identity is a
+        # different person. Drop it when that default already states
+        # positively agreeing birth data; the fact then routes to the default
+        # exactly as an unsuffixed repeat mention would. Own row data only --
+        # the D074 context fallback is routing metadata, never a same-person
+        # decision.
+        pf_extraction_suffix = graph.resolve_extraction_suffix(
+            fact_given, fact_surname, variant_table,
+            pf.birth_year, pf.birth_place, pf.identity_suffix,
+        )
+        identity_suffix = pf_extraction_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
             pf.death_year, pf.death_place,
             # M064/S03: a fact built without provenance (empty document_url)
@@ -3280,8 +3291,15 @@ def process_search_hit(
         # the same grandparent) born close enough together to fall
         # within that check's typo tolerance, but whose already-
         # recorded parents make clear they're not the same child.
+        # M069/S01: the same agreeing-default drop for a document-derived
+        # child suffix, before the graph's own conflict resolution runs.
+        pcf_extraction_suffix = graph.resolve_extraction_suffix(
+            child_given, child_surname, variant_table,
+            pcf.child_birth_year, pcf.child_birth_place,
+            pcf.child_identity_suffix,
+        )
         child_identity_suffix = (
-            pcf.child_identity_suffix
+            pcf_extraction_suffix
             or graph.resolve_identity_suffix(
                 child_given, child_surname, variant_table, child_birth_year, child_birth_place,
                 # M064/S03: the same source-less mint guard for the child side.
@@ -3854,13 +3872,26 @@ def process_search_hit(
         # A missing (`None`) suffix is not a block: the ``or`` preserves the
         # pre-M050 behaviour for every candidate that carries no explicit
         # suffix, dated register rows included.
-        candidate_suffix = candidate.identity_suffix or graph.resolve_identity_suffix(
+        # M069/S01: birth-data-derived candidate suffixes get the same
+        # agreeing-default drop. Parent-pair suffixes (the register identity
+        # keyed on the resolved parent couple) are NOT birth-data
+        # disambiguators -- a same-named same-vitals person with a different
+        # parent pair is exactly the D214 split those suffixes carry -- so
+        # they are passed through untouched.
+        candidate_extraction_suffix = candidate.identity_suffix
+        if candidate.identity_source != "parent-pair":
+            candidate_extraction_suffix = graph.resolve_extraction_suffix(
+                rel_given, rel_surname, variant_table,
+                candidate.birth_year, candidate.birth_place,
+                candidate.identity_suffix,
+            )
+        candidate_suffix = candidate_extraction_suffix or graph.resolve_identity_suffix(
             rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
             # M064/S03: a candidate fact with no provenance URL cannot mint a
             # competing identity from its unevidenced datapoint.
             source_less=_fact_carries_no_source_document(candidate.document_url),
         )
-        routed_by_identity = candidate.identity_suffix is not None
+        routed_by_identity = candidate_extraction_suffix is not None
         relative = graph.get_or_create_person(
             rel_given, rel_surname, variant_table, depth + 1,
             identity_suffix=candidate_suffix,
@@ -4144,7 +4175,11 @@ def process_search_hit(
         sibling_a = graph.get_or_create_person(
             a_given, a_surname, variant_table, depth + 1,
             identity_suffix=(
-                sf.sibling_a_identity_suffix
+                graph.resolve_extraction_suffix(
+                    a_given, a_surname, variant_table,
+                    sf.sibling_a_birth_year, sf.sibling_a_birth_place,
+                    sf.sibling_a_identity_suffix,
+                )
                 or graph.resolve_identity_suffix(
                     a_given, a_surname, variant_table, a_birth_year, a_birth_place,
                     # M064/S03: the same source-less mint guard, sibling side.
@@ -4155,7 +4190,11 @@ def process_search_hit(
         sibling_b = graph.get_or_create_person(
             b_given, b_surname, variant_table, depth + 1,
             identity_suffix=(
-                sf.sibling_b_identity_suffix
+                graph.resolve_extraction_suffix(
+                    b_given, b_surname, variant_table,
+                    sf.sibling_b_birth_year, sf.sibling_b_birth_place,
+                    sf.sibling_b_identity_suffix,
+                )
                 or graph.resolve_identity_suffix(
                     b_given, b_surname, variant_table, b_birth_year, b_birth_place,
                     source_less=_fact_carries_no_source_document(sf.document_url),
@@ -4855,6 +4894,11 @@ def run_crawl(
         # pcf loop below is what supplies the row-stated statements. See
         # config.CrawlConfig.
         parent_statement_identity_guard=config.parent_statement_identity_guard,
+        # M069/S01: the agreeing-suffix rejoin is a graph setting as well
+        # (``--no-agreeing-suffix-rejoin`` -> ``False`` restores the pre-M069
+        # routing exactly). The person-fact and parent-child seams below are
+        # what pass it document-derived suffixes. See config.CrawlConfig.
+        agreeing_suffix_rejoin=config.agreeing_suffix_rejoin,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of
