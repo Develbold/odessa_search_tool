@@ -62,6 +62,13 @@ MAX_PARENTS_PER_CHILD = 2
 #: justify splitting the extra union onto its own identity (M044/S02).
 MAX_DISTINCT_SPOUSES = 2
 
+#: Two marriages of one person to spouses who are ancestor and descendant of
+#: each other and recorded within this many years are one marriage register
+#: event whose groom resolved to the wrong generation (M069/S02), not a
+#: second marriage. A legitimate serial remarriage into the same family --
+#: a widow marrying the son years later -- sits outside this window.
+MAX_SPOUSE_GENERATION_YEAR_DELTA = 1
+
 # How far an edge moves you between generations, walking person_a ->
 # person_b. Parent-child edges always point parent -> child (see
 # build_relationship), so following one lands a generation *younger*.
@@ -3335,6 +3342,111 @@ class PersonGraph:
             window = self._childbearing_window(person_id, spouse_id)
             if window is not None and _windows_overlap(window, candidate_window):
                 return spouse_id
+        return None
+
+    def _ancestor_ids(self, person_id: str) -> set[str]:
+        """Every recorded ancestor of ``person_id`` via parent-child edges.
+
+        An iterative walk with a ``seen`` set, not recursion: the
+        parent-child graph can hold a cycle (a withheld edge still reaches an
+        imported family), and a crawl must not hang on a malformed corpus.
+        Read-only -- the caller only asks a question."""
+        seen: set[str] = set()
+        stack = [person_id]
+        while stack:
+            current = stack.pop()
+            if not self._parent_child_graph.has_node(current):
+                continue
+            for parent_id in self._parent_child_graph.predecessors(current):
+                if parent_id in seen:
+                    continue
+                seen.add(parent_id)
+                stack.append(parent_id)
+        return seen
+
+    def _are_ancestor_descendant(self, left_id: str, right_id: str) -> bool:
+        """True when one id is a recorded ancestor of the other.
+
+        Structural, never name-based: the marriage guard's only
+        disambiguating signal is that the two same-surname spouses stand in
+        different generations of one family (M069)."""
+        return (
+            left_id in self._ancestor_ids(right_id)
+            or right_id in self._ancestor_ids(left_id)
+        )
+
+    def spouse_generation_conflict(
+        self,
+        person_id: str,
+        candidate_spouse_id: str,
+        candidate_marriage_year: str | None = None,
+    ) -> str | None:
+        """The father/son same-surname collision reason, or None.
+
+        ``person_id`` is the person whose two marriages collide,
+        ``candidate_spouse_id`` the spouse a marriage is about to be
+        recorded for, and ``candidate_marriage_year`` that marriage's stated
+        year (when omitted, the year already recorded for the pair is used --
+        the review-apply path records the marriage first). A conflict needs
+        all three signals from the sources themselves:
+
+        * ``candidate_spouse_id`` and one already recorded spouse share one
+          canonical surname (``normalize_name`` -- casefolded and
+          punctuation-folded, never edit distance; INV-02 forbids a
+          similarity guess),
+        * those two spouses are ancestor and descendant of each other in the
+          parent-child graph, and
+        * both marriages state a year and those years are within
+          ``MAX_SPOUSE_GENERATION_YEAR_DELTA``.
+
+        That shape is one marriage register event whose groom resolved by
+        name-only matching to the wrong generation -- a father instead of his
+        son -- so the second union is not a marriage at all (M069). Serial
+        remarriage years apart, a missing year on either side, an unrelated
+        same-surname pair, and a different-surname pair all return None: the
+        ordinary paths must stay untouched.
+
+        Read-only: it never mutates the graph, adds a note or bumps a memo.
+        INV-03 lives in the caller, which withholds the edge and keeps both
+        Person nodes."""
+        person = self._people.get(person_id)
+        candidate = self._people.get(candidate_spouse_id)
+        if person is None or candidate is None or person_id == candidate_spouse_id:
+            return None
+        if candidate_marriage_year is None:
+            recorded = self.recorded_marriage(person_id, candidate_spouse_id)
+            candidate_marriage_year = recorded[0] if recorded is not None else None
+        candidate_year = _extract_year(candidate_marriage_year)
+        if candidate_year is None:
+            return None
+        candidate_surname = normalize_name(candidate.primary_surname)
+        if not candidate_surname:
+            return None
+        for existing_spouse_id in self.spouses_of(person_id):
+            if existing_spouse_id == candidate_spouse_id:
+                continue
+            existing = self._people.get(existing_spouse_id)
+            if existing is None:
+                continue
+            if normalize_name(existing.primary_surname) != candidate_surname:
+                continue
+            if not self._are_ancestor_descendant(existing_spouse_id, candidate_spouse_id):
+                continue
+            recorded = self.recorded_marriage(person_id, existing_spouse_id)
+            existing_year = _extract_year(recorded[0] if recorded is not None else None)
+            if existing_year is None:
+                continue
+            if abs(existing_year - candidate_year) > MAX_SPOUSE_GENERATION_YEAR_DELTA:
+                continue
+            return (
+                f"{candidate.display_name()} and {existing.display_name()} share the "
+                f"surname {candidate.primary_surname!r}, are ancestor and descendant "
+                f"of each other, and both marriages are dated "
+                f"{candidate_year} and {existing_year} (within "
+                f"{MAX_SPOUSE_GENERATION_YEAR_DELTA} year) -- one marriage register "
+                "event whose groom resolved to the wrong generation, not a second "
+                "marriage"
+            )
         return None
 
     def spouse_set_has_birth_year_conflict(
