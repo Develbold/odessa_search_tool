@@ -353,6 +353,62 @@ Hollow same-name duplicate counter (M064/S01)
     measured numbers and the divergence from the M063 scan are recorded
     name-free in ``docs/open_tasks.md``.
 
+Father/son spouse collision counter (M069/S01)
+----------------------------------------------
+
+17. ``father_son_spouse_collisions`` -- twice-married people whose two
+grooms stand in different generations of one family and whose marriage
+years name one event. The shape this exists for is a marriage register
+naming a groom by a given name only: name-only identity matching
+(INV-02) routes the groom to a same-named *ancestor* (the father) instead
+of the son, so one bride is recorded as the spouse of both and the whole
+family splits into duplicate nodes downstream. The single disambiguating
+signal is structural -- the two grooms are ancestor/descendant, they share
+the family surname, and the two marriage years are within one year -- so
+the counter needs no name similarity, no age heuristic and no network.
+
+The population is every person with two or more recorded marriages (two
+or more distinct partners, read from the review index's ``marriages``
+block through ``_spouse_records``; the CSV export carries no marriage
+columns, so a run without an index measures zero with no refusal). The
+word ``brides`` in the report line is the plan's label for the shared
+party of the collision; the population is deliberately NOT sex-gated,
+because the export's ``sex`` cell is not reliable enough to exclude a
+twice-married party from the measurement, and the shared party is the one
+that holds both spouse edges. Each person lands in exactly one bucket, in
+this fixed precedence order:
+
+* ``would_withhold`` -- some pair of their partners (a) carries one usable
+  shared surname, (b) is ancestor/descendant of the other in the
+  parent-child map, and (c) has two stated marriage years at most one
+  year apart. The edge the guard withholds (M069/S02) is this collision.
+* ``missing_year`` -- a same-surname ancestor/descendant pair exists but a
+  marriage year is absent: the shape is there and the date that would
+  decide it is not (a recorded-but-undated marriage is not a clean one).
+* ``serial_remarriage`` -- same-surname ancestor/descendant grooms whose
+  marriage years are further apart than the window: a legitimate second
+  marriage into the same family (a widow marrying the son years later),
+  never the one-event transcription error.
+* ``not_ancestor_related`` -- same-surname partners with no recorded
+  ancestor/descendant relation, so no generation collision is observable.
+* ``different_surname`` -- no pair of their partners shares one usable
+  surname (a differing surname, a blank/placeholder cell, or a partner id
+  with no person row): nothing to compare, so nothing is counted.
+
+Same surname compares casefolded through ``_fold_umlaut_surname`` (the
+census's documented ``ue`` -> ``u`` widening); the fold only decides which
+pairs are comparable, never a count -- the ancestor/descendant gate and the
+year window decide every would-withhold. The ancestor walk is a memoised
+BFS over the parent-child map with a ``seen`` set, so a cycle in a malformed
+corpus cannot hang the census. Printed as
+``father_son_spouse_collisions <would-withhold> of <population> brides``
+followed by a ``father_son_spouse_refusals:`` line that always prints all
+four buckets in precedence order, so the numbers reconcile to the population
+and a zero census is explained. The counter is name-free, id-free and
+deterministic; the would-withhold subject ids are kept in an internal field
+for the tests only. Its first measured baseline is recorded name-free in the
+M069/S01 record.
+
 INV-05
 ------
 
@@ -402,6 +458,12 @@ same-name duplicate counter (16) arrived with M064/S01 and has no value in
 this table either; it measures the shape the duplicate-merge rework and the
 source-less mint guard claim before/after numbers against, and its first
 measured baseline is likewise recorded name-free in ``docs/open_tasks.md``.
+The father/son spouse collision counter (17) arrived with M069/S01 and has no
+value in this table either; it measures the collision the spouse-generation
+withhold guard (M069/S02) retires, and its first measured baseline is
+recorded name-free in the M069/S01 record. The M069 plan calls it counter 15
+because the plan was written before counters 15 and 16 of this docstring
+existed; the printed label and the fields follow the plan verbatim.
 
 Usage
 -----
@@ -584,6 +646,35 @@ REFUSE_SH_SPOUSE_SURNAME = "spouse_surname"
 # reused verbatim from the split-fragment counter (7): the same two refusals
 # apply to a pair that is one node or already joined by an edge.
 REFUSE_HD_BOTH_SOURCE_LESS = "both_source_less"
+
+# M069/S01 father/son spouse collision counter (module docstring counter 17;
+# the M069 plan numbers it 15 -- the census's own numbering had already
+# reached 16 when this counter landed). Stable strings -- the tests pin them
+# verbatim, and each twice-married person lands in exactly one bucket, in the
+# documented precedence order below, so would-withhold plus the refusals
+# always equals the measured population.
+FATHER_SON_VERDICT_WITHHOLD = "would_withhold"
+REFUSE_FS_MISSING_YEAR = "missing_year"
+REFUSE_FS_SERIAL_REMARRIAGE = "serial_remarriage"
+REFUSE_FS_NOT_ANCESTOR_RELATED = "not_ancestor_related"
+REFUSE_FS_DIFFERENT_SURNAME = "different_surname"
+
+# The refusal buckets the report prints, in precedence order. Unlike the
+# present-only lines elsewhere, every bucket is printed even when zero: a
+# zero census must be explained by its vocabulary, and the printed numbers
+# must reconcile to the measured population in one glance.
+_FATHER_SON_PRINTED_REFUSALS = (
+    REFUSE_FS_MISSING_YEAR,
+    REFUSE_FS_SERIAL_REMARRIAGE,
+    REFUSE_FS_NOT_ANCESTOR_RELATED,
+    REFUSE_FS_DIFFERENT_SURNAME,
+)
+
+# Two marriage years name one recorded event when they are this many years
+# apart at most. One year is the research's narrow separator: a widow who
+# remarries the father or son years later is a legitimate serial remarriage,
+# and only a same-event discrepancy collapses to within one year.
+_MAX_FATHER_SON_YEAR_DELTA = 1
 
 # A family-sheet row transcribed twice carries the same siblings; fewer than
 # two co-children besides the pair is not that shape.
@@ -773,6 +864,15 @@ class Census:
     hollow_duplicate_pairs_ambiguous: int = 0
     hollow_duplicate_pairs_refusals: dict[str, int] = field(default_factory=dict)
     hollow_duplicate_pairs_entries: tuple[tuple[str, str], ...] = ()
+    # M069/S01 father/son spouse collision shape. ``population`` is every
+    # person with two or more recorded marriages -- the denominator the
+    # would-withhold count is measured against. ``subjects`` holds the
+    # would-withhold party ids only (never rendered by format_report; kept
+    # for the tests and a future listing), mirroring counter 12's ids.
+    father_son_spouse_collisions: int = 0
+    father_son_spouse_population: int = 0
+    father_son_spouse_refusals: dict[str, int] = field(default_factory=dict)
+    father_son_spouse_subjects: tuple[str, ...] = ()
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -2394,6 +2494,175 @@ def _hollow_duplicate_pairs(
     return clean, contaminated, ambiguous, dict(refusals), candidates
 
 
+# ---------------------------------------------------------------------------
+# Father/son spouse collision counter (M069/S01). Two same-surname grooms who
+# are ancestor and descendant, married within one year, are one marriage
+# register event whose groom resolved to the wrong generation (the father
+# instead of the son). This counter measures that shape over an export so the
+# withhold guard (M069/S02) has a before/after number and a measured precision,
+# never a name-similarity guess (INV-02).
+# ---------------------------------------------------------------------------
+
+
+def _marriage_years_by_partner(
+    marriage_records: list[dict[str, str]] | None,
+) -> dict[str, dict[str, int | None]]:
+    """person id -> {partner id: stated marriage year} from one index read.
+
+    ``_spouse_records`` is the single reader of the review index's marriages
+    block (the CSV export carries no marriage columns), so this helper only
+    re-shapes it per subject. A repeated partner row is ONE marriage -- the
+    duplicate-row defect is counter 4 -- so the first stated year wins and an
+    undated duplicate never erases a dated one. A yearless record keeps
+    ``None``: recorded but undated is a refusal reason, not an absence of a
+    marriage.
+    """
+    by_person, _ = _spouse_records(marriage_records or [])
+    years_by_person: dict[str, dict[str, int | None]] = {}
+    for person_id, records in by_person.items():
+        partners: dict[str, int | None] = {}
+        for partner_id, year in records:
+            if partner_id not in partners:
+                partners[partner_id] = year
+            elif partners[partner_id] is None and year is not None:
+                partners[partner_id] = year
+        years_by_person[person_id] = partners
+    return years_by_person
+
+
+def _ancestor_ids(
+    person_id: str,
+    parents: dict[str, set[str]],
+    memo: dict[str, frozenset[str]],
+) -> frozenset[str]:
+    """Every recorded ancestor of ``person_id``, memoised per census run.
+
+    An iterative walk with a ``seen`` set, not recursion: the parent-child
+    map can hold a cycle (a withheld edge still reaches an import), and a
+    measuring instrument must not hang on a malformed corpus. The memo makes
+    the walk linear in edges over the whole census instead of per pair.
+    """
+    cached = memo.get(person_id)
+    if cached is not None:
+        return cached
+    seen: set[str] = set()
+    stack = [person_id]
+    while stack:
+        current = stack.pop()
+        for parent_id in parents.get(current, ()):
+            if parent_id in seen:
+                continue
+            seen.add(parent_id)
+            stack.append(parent_id)
+    memo[person_id] = frozenset(seen)
+    return memo[person_id]
+
+
+def _are_ancestor_descendant(
+    left_id: str,
+    right_id: str,
+    parents: dict[str, set[str]],
+    memo: dict[str, frozenset[str]],
+) -> bool:
+    """True when one id is a recorded ancestor of the other.
+
+    Structural, not name-based: the milestone's only disambiguating signal is
+    that the two grooms stand in different generations of one family."""
+    return (
+        left_id in _ancestor_ids(right_id, parents, memo)
+        or right_id in _ancestor_ids(left_id, parents, memo)
+    )
+
+
+def _father_son_spouse_collisions(
+    people_rows: list[dict[str, str]],
+    relationship_rows: list[dict[str, str]],
+    marriage_records: list[dict[str, str]] | None = None,
+) -> tuple[int, int, dict[str, int], list[str]]:
+    """(would-withhold, population, refusal counts, would-withhold subject ids).
+
+    The population is every person with two or more recorded marriages (two
+    or more distinct partners). Each such person lands in exactly one bucket,
+    in this fixed precedence order, so the counts always reconcile:
+
+    * ``would_withhold`` -- some pair of their partners (a) carries one usable
+      shared surname, (b) is ancestor/descendant of the other, and (c) has two
+      stated marriage years at most ``_MAX_FATHER_SON_YEAR_DELTA`` apart. One
+      marriage register event whose groom resolved to the wrong generation.
+    * ``missing_year`` -- such a same-surname ancestor/descendant pair exists
+      but one of its two marriage years is absent: the shape is there and the
+      date that would decide it is not.
+    * ``serial_remarriage`` -- same-surname ancestor/descendant grooms whose
+      marriage years are further apart than the window: a legitimate second
+      marriage into the same family, not one event recorded twice.
+    * ``not_ancestor_related`` -- same-surname partners with no recorded
+      ancestor/descendant relation, so no generation collision is observable.
+    * ``different_surname`` -- no pair of their partners shares one usable
+      surname (a differing surname, a blank/placeholder cell, or a partner id
+      with no person row: nothing to compare, so no collision is observable).
+
+    Same surname is compared casefolded through ``_fold_umlaut_surname`` -- the
+    census's documented ``ue`` -> ``u`` widening -- and the fold never decides
+    a count on its own: the structural ancestor/descendant gate and the year
+    window decide every would-withhold. Output is name-free; the subject ids
+    stay internal for the tests and a future listing.
+    """
+    refusals: Counter[str] = Counter()
+    subjects: list[str] = []
+    people_by_id = {row.get("id", ""): row for row in people_rows if row.get("id", "")}
+    surnames = {
+        person_id: _fold_umlaut_surname(_canonical_name(row)[1])
+        for person_id, row in people_by_id.items()
+    }
+    parents = _parents_by_child(relationship_rows)
+    years_by_person = _marriage_years_by_partner(marriage_records)
+    ancestor_memo: dict[str, frozenset[str]] = {}
+
+    population = 0
+    for person_id in sorted(years_by_person):
+        partners = years_by_person[person_id]
+        if len(partners) < 2:
+            continue
+        population += 1
+        partner_ids = sorted(partners)
+        withheld = False
+        shared_surname_pair = False
+        ancestor_pair_missing_year = False
+        ancestor_pair_serial = False
+        for index, left_id in enumerate(partner_ids):
+            for right_id in partner_ids[index + 1:]:
+                left_surname = surnames.get(left_id, "")
+                right_surname = surnames.get(right_id, "")
+                if not left_surname or left_surname != right_surname:
+                    continue
+                shared_surname_pair = True
+                if not _are_ancestor_descendant(
+                    left_id, right_id, parents, ancestor_memo
+                ):
+                    continue
+                left_year = partners[left_id]
+                right_year = partners[right_id]
+                if left_year is None or right_year is None:
+                    ancestor_pair_missing_year = True
+                    continue
+                if abs(left_year - right_year) <= _MAX_FATHER_SON_YEAR_DELTA:
+                    withheld = True
+                else:
+                    ancestor_pair_serial = True
+        if withheld:
+            subjects.append(person_id)
+        elif ancestor_pair_missing_year:
+            refusals[REFUSE_FS_MISSING_YEAR] += 1
+        elif ancestor_pair_serial:
+            refusals[REFUSE_FS_SERIAL_REMARRIAGE] += 1
+        elif shared_surname_pair:
+            refusals[REFUSE_FS_NOT_ANCESTOR_RELATED] += 1
+        else:
+            refusals[REFUSE_FS_DIFFERENT_SURNAME] += 1
+
+    return len(subjects), population, dict(refusals), subjects
+
+
 def census(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
@@ -2476,6 +2745,14 @@ def census(
         hollow_refusals,
         hollow_entries,
     ) = _hollow_duplicate_pairs(people_rows, relationship_rows)
+    (
+        father_son_count,
+        father_son_population,
+        father_son_refusals,
+        father_son_subjects,
+    ) = _father_son_spouse_collisions(
+        people_rows, relationship_rows, marriage_records,
+    )
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -2530,6 +2807,10 @@ def census(
         hollow_duplicate_pairs_ambiguous=hollow_ambiguous,
         hollow_duplicate_pairs_refusals=hollow_refusals,
         hollow_duplicate_pairs_entries=tuple(sorted(hollow_entries)),
+        father_son_spouse_collisions=father_son_count,
+        father_son_spouse_population=father_son_population,
+        father_son_spouse_refusals=father_son_refusals,
+        father_son_spouse_subjects=tuple(sorted(set(father_son_subjects))),
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -2633,6 +2914,17 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         f"{result.hollow_duplicate_pairs_ambiguous} ambiguous",
         _refusal_line(
             "hollow_duplicate_pairs", result.hollow_duplicate_pairs_refusals,
+        ),
+        # M069/S01: the father/son spouse collision counter. The count line is
+        # the plan's verbatim shape; the refusal line prints every bucket in
+        # precedence order so a zero census is explained and reconciles.
+        "father_son_spouse_collisions "
+        f"{result.father_son_spouse_collisions} of "
+        f"{result.father_son_spouse_population} brides",
+        "father_son_spouse_refusals: "
+        + " ".join(
+            f"{reason}={result.father_son_spouse_refusals.get(reason, 0)}"
+            for reason in _FATHER_SON_PRINTED_REFUSALS
         ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
