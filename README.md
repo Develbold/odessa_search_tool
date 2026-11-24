@@ -108,6 +108,9 @@ Key options:
 | `--no-childlist-row-provenance` | Do not withhold a birth fact cited by a bare child-list row when it lands on an identity already holding a spouse edge from a different document (default: withhold). A bare child-list row is an empty surname cell followed by two or more names -- a sibling list from some other family's sheet that names nobody -- so its birth data must never fuse onto a spouse identity whose own row states none; the person node is kept with an explanatory note and her spouse edge is untouched. Turning it off restores the pre-M063 pass-through exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-surname-harvest-guard` | Do not restrict a person's surname set to the own-cell surname and a recorded marriage partner's surname (default: restrict). The `geb. X`/`verh. X` accumulator reads markers anywhere in a document, so surnames from remarks and neighbouring families' rows can land on a node; the guard removes them, keeps the node with an explanatory note naming the count only, and never touches the identity key. Turning it off restores today's full harvest exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-source-less-mint-guard` | Do not withhold the identity splits the mint guard blocks (default: withhold). Two kinds of fact must not create a competing same-name node: one that carries no source document of its own (nothing in the record evidences its datapoint) and one whose stated birth data positively agrees with the existing default identity (it is evidence of the same person). Either way the fact stays on the existing default identity with an explanatory note (INV-03); an agreement that is ambiguous -- the birth datum agrees while a differently dated death event disagrees -- is withheld the same way and left as a reviewable source-disagreement note. Turning it off restores today's minting exactly -- each of those facts splits off its own identity (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-parent-statement-identity-guard` | Do not compare parent statements before splitting a child onto a pair-specific identity (default: compare). The third-parent split otherwise compares the resolved parent *node ids*, so the same two parent names -- with the same birth data stated on the row -- can read as a different family merely because one lookup answered with a duplicate node, and two mentions of one record then mint competing child identities. The guard compares each parent cell exactly as the row states it (canonical name plus that row's birth year and place, persisted on the child's parent edges at record time so a later merge of a parent node cannot change it): identical statements mint nothing -- the extra parent stays unlinked with an explanatory note and one name-free `[parent-statement]` log line -- while a genuinely different pair still splits exactly as before. Turning it off restores today's node-id comparison exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-residual-same-statement-merge` | Do not merge duplicate identities whose parent statements agree while their parent nodes differ (default: merge). The duplicate-merge predicate compares parent sets by resolved node ids, so two same-named children whose parents are the same people stating the same birth data stay split forever once those parents duplicated into two nodes. The relaxation lets such a pair fall through to the vital-data, anchor and redundancy checks instead of refusing on the node difference, and the concurrent-union and fused-spouse markers still refuse it; turning it off restores today's node-id refusal exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-day-level-birth-tolerance` | Do not tolerate a same-year day/month birth difference when merging duplicate identities (default: tolerate). Two sheets transcribing one person can disagree by a day or a month; the predicate otherwise compares the stated dates on year, month and day, so the pair reads as incompatible and stays split. The tolerance compares the dates on year alone, so a same-year pair merges; a different year or a conflicting place still refuses, and the fused-spouse/concurrent-union markers outrank it. Turning it off restores today's year+month+day comparison exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
@@ -1782,6 +1785,51 @@ child side splits onto a distinct `distinct-from-{...}` identity instead of
 merging its death-only data into the same-named parent, and the impossible
 self-parent edge is rejected while both people stay in the export. Any
 duplicate the split mints is one you merge by hand in Gramps.
+
+**Same-named child, different parent pair.** When a record states a third
+distinct parent for a child, the crawl first compares the record's own parent
+*pair* with the parents already recorded: a provably different pair is a
+different family's statement about that name, so the child splits onto an
+identity keyed by the pair's canonical parent names and the relationship
+survives instead of being dropped (an incomplete pair keeps the ordinary
+rejection -- absence of evidence is never a split). Since M068 the comparison
+is statement-vs-statement: each parent cell is read exactly as the row states
+it -- canonical name plus that row's birth year and place -- and the recorded
+side is the same statement, persisted on the child's parent edges when they
+were recorded rather than re-derived from the parent nodes. That distinction
+matters because re-reads can resolve one row's parent names to different
+*duplicate nodes*; the statements then say the record names the same family,
+so no competing child identity is minted -- the extra parent is left
+unlinked with the explanatory `NOTE` and one name-free `[parent-statement]`
+DEBUG line naming the two ids -- while a statement that genuinely differs
+still splits. `--no-parent-statement-identity-guard` restores the node-id
+comparison exactly.
+
+The split identity itself is keyed on the **whole statement** (M068/S03): two
+genuinely different same-named couples -- the same canonical parent names
+stated with different birth data -- no longer collide on a name-only suffix.
+The minted suffix is a deterministic, year-free digest of the statement set
+(`statement-...`, lowercase letters only), so it can never be misread as a
+stated birth year and never reaches an export: it is an internal
+identity-index key only.
+
+Two residual duplicates the same evidence can now collapse. First, the
+post-crawl duplicate merge compares parent sets by resolved *node* ids, so two
+same-named children whose parent statements are equal but whose parent nodes
+duplicated used to read as "different parents" and stay split forever; with
+`residual_same_statement_merge` on, such a pair falls through to the vital
+compatibility, anchor and redundancy checks instead of refusing on the node
+difference, and the concurrent-union and fused-spouse markers still refuse it
+(`--no-residual-same-statement-merge` restores the node-id refusal exactly).
+Second, the birth-data comparison runs on year, month and day, so two sheets
+transcribing one person with a day or month disagreement read as incompatible;
+with `day_level_birth_tolerance` on the dates are compared on year alone, so a
+same-year day/month difference merges while a different year or a conflicting
+place still refuses (`--no-day-level-birth-tolerance` restores the
+year+month+day comparison exactly). Neither relaxation widens the
+same-year refusal or the redundancy/anchor checks, so two data-bearing
+identities holding their own families are still refused, never merged by the
+tolerance alone.
 
 Documents can also disagree on the stated birth year itself while still
 describing one person. When documents disagree on a stated year -- still

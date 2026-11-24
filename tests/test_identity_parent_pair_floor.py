@@ -26,7 +26,13 @@ INV-05: every name and value here is from the committed synthetic pool
 
 from __future__ import annotations
 
-from odessa_tool.graph import PersonGraph, Relationship
+import logging
+
+from odessa_tool.graph import (
+    PersonGraph,
+    Relationship,
+    build_parent_statement,
+)
 from odessa_tool.models import Evidence
 from odessa_tool.normalization import load_variant_table
 
@@ -257,3 +263,64 @@ def test_conflicting_vital_still_splits():
         "1950", "Alt Arcis",
     )
     assert suffix == "1950"
+
+
+def test_node_only_parent_difference_mints_no_identity(caplog):
+    """M068/S02 at the production seam: when both sides state the same
+    complete parent statements (canonical names + row-stated birth data)
+    and the pair differs only by which duplicate node resolved, the mention
+    is not a new family -- no identity is minted, and one name-free
+    ``[parent-statement]`` ledger line records the refusal."""
+    caplog.set_level(logging.DEBUG, logger="odessa_tool.graph")
+    graph = PersonGraph()
+    father = graph.get_or_create_person("Bernhard", "Tannberg", VARIANTS, 0)
+    mother = graph.get_or_create_person("Rosina", "Rehberg", VARIANTS, 0)
+    father_dup = graph.get_or_create_person(
+        "Bernhard", "Tannberg", VARIANTS, 0, identity_suffix="1850",
+    )
+    mother_dup = graph.get_or_create_person(
+        "Rosina", "Rehberg", VARIANTS, 0, identity_suffix="1852",
+    )
+    assert father_dup.id != father.id and mother_dup.id != mother.id
+    statement_father = build_parent_statement(
+        "Bernhard", "Tannberg", "1850", "Alt Arcis", VARIANTS,
+    )
+    statement_mother = build_parent_statement(
+        "Rosina", "Rehberg", "1852", "Alt Arcis", VARIANTS,
+    )
+    assert statement_father is not None and statement_mother is not None
+
+    child = graph.get_or_create_person("Emil", "Mustermann", VARIANTS, DEPTH)
+    graph.merge_person_attrs(child.id, birth_year="1880", birth_place="Alt Arcis")
+    for parent, statement in (
+        (father, statement_father), (mother, statement_mother),
+    ):
+        graph.add_relationship(Relationship(
+            type="parent-child",
+            person_a=parent.id,
+            person_b=child.id,
+            confidence=0.9,
+            evidence=_evidence(),
+            parent_statement=statement,
+        ))
+
+    suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
+        "Emil", "Mustermann", VARIANTS, father_dup.id,
+        "1880", "Alt Arcis",
+        parent_pair_ids=(father_dup.id, mother_dup.id),
+        parent_pair_statements=(statement_father, statement_mother),
+    )
+
+    assert suffix is None, "a node-only difference must mint no identity"
+    assert graph.get_or_create_person(
+        "Emil", "Mustermann", VARIANTS, DEPTH, identity_suffix=suffix,
+    ).id == child.id
+    ledger = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("[parent-statement]")
+    ]
+    assert ledger == [
+        "[parent-statement] action=refuse-mint reason=node-only "
+        f"person={child.id} parent={father_dup.id}"
+    ]

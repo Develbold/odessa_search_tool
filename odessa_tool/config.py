@@ -247,6 +247,58 @@ class CrawlConfig:
     # README.md's identity-matching section.
     source_less_mint_guard: bool = True
 
+    # M068/S02: the parent-statement identity guard's field rollback. The
+    # M042 third-parent split compares the record's own parent PAIR against
+    # the parents already recorded on the child -- today by resolved node ids.
+    # Two mentions of one row can resolve the same canonical parent names,
+    # with the same stated birth data, to different duplicate nodes; the id
+    # comparison then reads a node-only difference as a different family and
+    # mints a competing child identity (the Alide failure). The guard moves
+    # the comparison to parent STATEMENTS -- canonical name plus the row's
+    # stated birth year/place, persisted on the child's parent edges at record
+    # time so it cannot drift when a parent node is later merged. Equal
+    # statements mint nothing: the row states exactly what is already
+    # recorded, the extra parent stays unlinked and the INV-03 note explains
+    # it, with one name-free ``[parent-statement]`` DEBUG line naming the two
+    # ids. A genuinely different pair still splits exactly as under D214. It
+    # is default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-source-less-mint-guard``: ``False`` restores the pre-M068
+    # node-id comparison exactly. See README.md's identity-matching section.
+    parent_statement_identity_guard: bool = True
+
+    # M068/S03: the residual same-statement merge's field rollback. The
+    # duplicate-merge predicate (sub-pass 4/6 of the post-crawl
+    # family-consistency pass) compares parent sets by resolved NODE ids, so
+    # two same-named children whose parent STATEMENTS are equal -- the same
+    # canonical names with the same stated birth data -- but whose parent
+    # nodes duplicated read as "different parents" and stay split forever.
+    # Such a pair exists in any corpus the S02 mint guard arrived too late
+    # for. The relaxation lets the pair fall through to the rest of the
+    # predicate (vital compatibility, anchor, redundancy and the
+    # concurrent-union/fused-spouse markers) instead of refusing on the node
+    # difference, so equal statements plus compatible vitals collapse to one
+    # node. It is default-ON, so it needs a field rollback like
+    # ``--strategy bfs`` and ``--no-parent-statement-identity-guard``:
+    # ``False`` restores the pre-M068/S03 node-id refusal exactly. See
+    # README.md's identity-matching section.
+    residual_same_statement_merge: bool = True
+
+    # M068/S03: the day-level birth tolerance's field rollback. The
+    # duplicate-merge predicate compares two stated birth dates on
+    # year+month+day, so a same-year day/month difference -- a transcription
+    # discrepancy between two sheets, not two people -- reads as
+    # "incompatible" and refuses the merge. The tolerance compares the dates
+    # on year alone, so a same-year pair merges. It only relaxes the DATE
+    # component: the separate same-year refusal in ``_duplicate_merge_allowed``
+    # and the redundancy/anchor checks are untouched, so two data-bearing
+    # identities born the same year but holding their own families are still
+    # refused for redundancy, never merged by the tolerance alone. It is
+    # default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-parent-statement-identity-guard``: ``False`` restores the
+    # pre-M068/S03 year+month+day comparison exactly. See README.md's
+    # identity-matching section.
+    day_level_birth_tolerance: bool = True
+
     # M066/S03/T02: the review-verdict sidecar re-anchor hook's field
     # rollback.  After this run's review export is written, the sidecar that
     # belongs to the same export base is re-anchored onto the fresh export's

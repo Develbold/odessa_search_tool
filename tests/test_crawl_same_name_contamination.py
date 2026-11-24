@@ -447,6 +447,7 @@ def test_run_crawl_builds_the_graph_with_the_configured_route_flag(monkeypatch, 
         surname=_SURNAME,
         exact_suffix_identity_route=False,
         source_less_mint_guard=False,
+        parent_statement_identity_guard=False,
         output_dir=tmp_path,
         cache_dir=tmp_path / "cache",
         contact="test@example.invalid",
@@ -454,13 +455,16 @@ def test_run_crawl_builds_the_graph_with_the_configured_route_flag(monkeypatch, 
     graph = crawl.run_crawl(config, _LOG)
 
     # Every field rollback the graph owns must travel with it: a config field
-    # nothing reads is worse than no flag at all (M060/S03, M064/S03).
+    # nothing reads is worse than no flag at all (M060/S03, M064/S03,
+    # M068/S02).
     assert seen == {
         "exact_suffix_identity_route": False,
         "source_less_mint_guard": False,
+        "parent_statement_identity_guard": False,
     }
     assert graph.exact_suffix_identity_route is False
     assert graph.source_less_mint_guard is False
+    assert graph.parent_statement_identity_guard is False
 
 
 # ---------------------------------------------------------------------------

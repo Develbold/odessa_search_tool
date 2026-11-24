@@ -17,6 +17,7 @@ from .graph import (
     PersonGraph,
     _describe_conflict,
     _symmetric_endpoint_order,
+    build_parent_statement,
     build_relationship,
 )
 from .http_client import PoliteSession, RequestBudgetExceeded
@@ -3558,6 +3559,33 @@ def process_search_hit(
                         fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
                     violation = None
 
+        # M068/S02: the row's own reading of its two parent cells, as
+        # comparable statements (canonical name + the ROW's stated birth
+        # year/place -- never the D074 record-context fallback, which is
+        # identity-routing metadata rather than what the row states). The
+        # split comparison below is statement-vs-statement whenever both
+        # sides are complete; fewer than two matchable cells is never a
+        # pair, so None keeps the pre-M042 single-parent fallback exactly.
+        fact_parent_pair_statements = None
+        if pcf.co_parent_name:
+            co_parent_given, co_parent_surname = split_full_name(pcf.co_parent_name)
+            pair_statements = tuple(
+                statement for statement in (
+                    build_parent_statement(
+                        parent_given, parent_surname,
+                        pcf.parent_birth_year, pcf.parent_birth_place,
+                        variant_table,
+                    ),
+                    build_parent_statement(
+                        co_parent_given, co_parent_surname,
+                        pcf.co_parent_birth_year, pcf.co_parent_birth_place,
+                        variant_table,
+                    ),
+                )
+                if statement is not None
+            )
+            if len(pair_statements) >= 2:
+                fact_parent_pair_statements = pair_statements
         # M042/S04 (D1 third parent): before the structural gate rejects a
         # 3rd distinct parent, compare the recorded parent set with the
         # fact's own parent PAIR. A provably different pair splits the child
@@ -3573,6 +3601,7 @@ def process_search_hit(
             split_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
                 child_given, child_surname, variant_table, parent_person.id,
                 child_birth_year, child_birth_place, parent_pair_ids=fact_parent_pair_ids,
+                parent_pair_statements=fact_parent_pair_statements,
             )
             if split_suffix is not None:
                 split_child = graph.get_or_create_person(
@@ -3636,6 +3665,16 @@ def process_search_hit(
                 snippet_text=pcf.evidence_snippet,
                 pattern_name="family_sheet_parent_child_fact",
                 note=pcf.evidence_note,
+            ),
+            # M068/S02: the row's OWN statement of this parent cell is
+            # persisted on the edge at record time, so a later comparison
+            # reads what the record said rather than re-deriving it from
+            # whatever node a lookup happens to return (the drift that made
+            # one row's parent names resolve to three different node sets).
+            parent_statement=build_parent_statement(
+                parent_given, parent_surname,
+                pcf.parent_birth_year, pcf.parent_birth_place,
+                variant_table,
             ),
         ))
 
@@ -4809,6 +4848,13 @@ def run_crawl(
         # through (``--no-source-less-mint-guard`` -> ``False`` restores the
         # pre-M064 minting exactly). See config.CrawlConfig.
         source_less_mint_guard=config.source_less_mint_guard,
+        # M068/S02: the parent-statement identity guard is a graph setting as
+        # well, so its field rollback travels with the graph every resolve
+        # call passes through (``--no-parent-statement-identity-guard`` ->
+        # ``False`` restores the pre-M068 node-id comparison exactly). The
+        # pcf loop below is what supplies the row-stated statements. See
+        # config.CrawlConfig.
+        parent_statement_identity_guard=config.parent_statement_identity_guard,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of
@@ -5152,12 +5198,19 @@ def run_crawl(
     # M057/S03: the cross-document family-row merge travels the same way
     # (``--no-cross-document-row-merge`` -> False skips the merge, so both
     # transcriptions stay separate nodes exactly as the crawl resolved them).
+    # M068/S03: the residual same-statement merge and the day-level birth
+    # tolerance travel the same way (``--no-residual-same-statement-merge``
+    # -> False restores the node-id parent-set refusal exactly;
+    # ``--no-day-level-birth-tolerance`` -> False restores the
+    # year+month+day comparison exactly).
     consistency_changes = graph.reconcile_family_consistency(
         variant_table,
         logger,
         reattach_death_before_family=config.reattach_death_before_family,
         split_concurrent_union_fathers=config.split_concurrent_union_fathers,
         merge_cross_document_rows=config.merge_cross_document_rows,
+        residual_same_statement_merge=config.residual_same_statement_merge,
+        day_level_birth_tolerance=config.day_level_birth_tolerance,
     )
     if consistency_changes:
         logger.info(

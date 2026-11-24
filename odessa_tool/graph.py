@@ -10,6 +10,7 @@ all data" deliverable, distinct from the (confidence-gated) GEDCOM file.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from collections import deque
@@ -25,6 +26,7 @@ from .models import (
     FactSource,
     FactStatement,
     FamilyGroup,
+    ParentStatement,
     Person,
     RelationCandidate,
     RelationType,
@@ -200,6 +202,83 @@ def _canonical_identity_suffix(value: str | None) -> str | None:
     if year is not None:
         return str(year)
     return normalize_place(value)
+
+
+def _statement_identity_suffix(statements: frozenset[ParentStatement]) -> str:
+    """A stable, year-free identity suffix for one complete parent-pair
+    STATEMENT set (M068/S03).
+
+    Before S03 a statement-differing split was keyed on the parents'
+    canonical NAMES alone (``parents-<name1>-<name2>``), so two genuinely
+    different same-named couples -- the same canonical parent names stated
+    with different birth data -- collided on that suffix and folded into
+    one identity. The roadmap's criterion #3 wants the split keyed on the
+    whole statement, so this token is derived from the statement set
+    itself.
+
+    The token must never look like a birth year: ``_canonical_identity_suffix``
+    reads the first 3-4 digit run of any suffix as a birth year
+    (``_YEAR_RE``), so a numeric hash prefix or the stated years appended
+    directly would make the split identity collide with a real year suffix
+    (MEM1167). The digest is therefore re-encoded into lowercase letters
+    only (``chr(97 + byte % 26)``), which both keeps ``_YEAR_RE`` from ever
+    matching and leaves the canonical form (``normalize_name`` folds case
+    and strips the hyphen) digit-free, so it can never be read as a birth
+    year or a place. Serialization is the sorted statement values --
+    given|surname|birth_year|birth_place, None as empty, fields and records
+    separated by control characters that cannot appear in a canonical name
+    or place -- so the encoding is deterministic across processes (no
+    PYTHONHASHSEED dependence) and never compares None with an int (the
+    parts are sorted as strings). Not reversible and never exported
+    (INV-05): it is an internal identity-index key only."""
+    parts = sorted(
+        "\x1f".join((
+            statement.given or "",
+            statement.surname or "",
+            "" if statement.birth_year is None else str(statement.birth_year),
+            statement.birth_place or "",
+        ))
+        for statement in statements
+    )
+    digest = hashlib.sha256("\x1e".join(parts).encode("utf-8")).digest()
+    return "statement-" + "".join(chr(97 + byte % 26) for byte in digest[:16])
+
+
+def build_parent_statement(
+    given: str,
+    surname: str,
+    birth_year: str | None,
+    birth_place: str | None,
+    variant_table: VariantTable,
+) -> ParentStatement | None:
+    """One parent cell of a record row as a comparable ``ParentStatement``
+    (M068/S02), or None when its name cannot be matched at all.
+
+    The name is canonicalized exactly as identity resolution canonicalizes
+    it -- ``normalize_display_casing`` then ``person_identity_key`` (INV-02:
+    the same variant-table vocabulary, no similarity measure) -- so the two
+    sides of the guard's comparison are statement-vs-statement.  A name
+    missing either part is not matchable (D-08) and yields None: the caller
+    then treats that side as incomplete and the pre-M068 id-based path is
+    kept exactly.
+
+    The vital data is the ROW's statement, through the machinery's own
+    extraction: the 3-4 digit year from any date text (``_extract_year``)
+    and the normalized place (``normalize_place``, absent for an empty
+    value).  Never a node's stored data -- that is what drifts when a
+    parent node is later merged."""
+    key = person_identity_key(
+        normalize_display_casing(given), normalize_display_casing(surname),
+        variant_table,
+    )
+    if not key.is_matchable:
+        return None
+    return ParentStatement(
+        given=key.given,
+        surname=key.surname,
+        birth_year=_extract_year(birth_year) if birth_year else None,
+        birth_place=normalize_place(birth_place) if birth_place else None,
+    )
 
 
 def _distinct_dated_death_events(
@@ -624,6 +703,7 @@ class PersonGraph:
         *,
         exact_suffix_identity_route: bool = True,
         source_less_mint_guard: bool = True,
+        parent_statement_identity_guard: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -637,9 +717,19 @@ class PersonGraph:
         carries no source document cannot mint a competing identity -- the
         split is withheld and the fact routes to the existing default
         identity with an INV-03 note; with it False the pre-M064 minting is
-        restored exactly (the source-less fact splits off its own node)."""
+        restored exactly (the source-less fact splits off its own node).
+
+        ``parent_statement_identity_guard`` is the M068/S02 mint guard's
+        field rollback (see ``config.CrawlConfig``): with it True (the
+        default) ``resolve_child_identity_suffix_for_parent_conflict``
+        compares the record's parent STATEMENTS (canonical names + the
+        row's own stated birth data) when both sides state a complete pair,
+        so a repeat mention that differs only by which duplicate parent
+        node resolved mints no new identity; with it False the pre-M068
+        D214 node-id comparison is restored exactly."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
+        self.parent_statement_identity_guard = parent_statement_identity_guard
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -1309,6 +1399,43 @@ class PersonGraph:
             return frozenset()
         return frozenset(self._parent_child_graph.predecessors(person_id))
 
+    def _recorded_parent_statements(
+        self, person_id: str,
+    ) -> frozenset[ParentStatement] | None:
+        """The row-statements persisted on one child's parent edges, or
+        None when the statement side is not complete (M068/S02).
+
+        The comparison the identity guard needs is statement-vs-statement,
+        so the recorded side must be the statement captured at record time
+        -- never re-derived from the parent nodes, which is exactly what
+        drifted in the Alide failure (three re-reads resolved one row's
+        parent names to three different node sets).
+
+        None means "unknown/incomplete", never "no parents":
+
+        - the person is not a node of the parent-child graph at all (the
+          same absent-node reading ``_recorded_parents`` documents: a
+          split-off identity exists in ``_people`` before its first
+          parent-child edge does), or
+        - any recorded parent edge lacks a statement (an edge recorded
+          before statements were persisted, or one whose row's parent name
+          was not matchable -- D-08).
+
+        In both cases the caller keeps the pre-M068 id-based comparison
+        exactly.  An empty parents set is the caller's own concern, not
+        this method's."""
+        if not self._parent_child_graph.has_node(person_id):
+            return None
+        statements: set[ParentStatement] = set()
+        for parent_id in self._parent_child_graph.predecessors(person_id):
+            statement = self._parent_child_graph.edges[
+                parent_id, person_id
+            ].get("parent_statement")
+            if statement is None:
+                return None
+            statements.add(statement)
+        return frozenset(statements)
+
     def _is_split_identity(self, person_id: str) -> bool:
         """Is this Person an indexed split-off identity (its key carries a
         canonical suffix), rather than the default identity for its name?
@@ -1614,6 +1741,7 @@ class PersonGraph:
         self, given: str, surname: str, variant_table: VariantTable,
         parent_id: str, birth_year: str | None, birth_place: str | None,
         parent_pair_ids: tuple[str, ...] | None = None,
+        parent_pair_statements: tuple[ParentStatement, ...] | None = None,
     ) -> str | None:
         """A child-specific companion to resolve_identity_suffix, catching
         a case that check alone misses: two different children sharing a
@@ -1667,12 +1795,33 @@ class PersonGraph:
         are absent the method returns None, so the caller keeps today's
         would_exceed_max_parents rejection unchanged (no guessing).
 
-        The split is bounded to one identity per (name, parent pair): an
-        already-minted split-off identity whose recorded parent set equals
-        the fact's pair is preferred and its suffix returned, otherwise the
-        suffix is keyed on the parents' canonical names (canonicalized by
-        get_or_create_person), so repeat mentions rejoin it and no recursive
-        split can occur."""
+        The split is bounded to one identity per (name, parent statement):
+        an already-minted split-off identity whose recorded parent set
+        equals the fact's pair is preferred and its suffix returned,
+        otherwise the suffix is keyed on the statement set itself in
+        statement mode (``_statement_identity_suffix`` -- a year-free
+        digest, so two different same-named couples no longer collide) or
+        on the parents' canonical names under the rollback. Either way
+        repeat mentions rejoin the split and no recursive split can occur.
+
+        M068/S02 moves the pair comparison from node ids to parent
+        STATEMENTS whenever both sides are complete: ``parent_pair_statements``
+        is the record row's own reading of its two parent cells (canonical
+        name + the row's stated birth year/place, built by
+        ``build_parent_statement``), and the recorded side is the statement
+        persisted on the child's parent edges at record time
+        (``_recorded_parent_statements``) -- never re-derived from the
+        parent nodes, which is exactly what drifted in the Alide failure
+        (three re-reads resolved one row's parent names to three different
+        node sets).  Equal statements are a node-only difference: the row
+        says exactly what is already recorded, so no identity is minted
+        (a name-free DEBUG line records the refusal and the caller's
+        existing third-parent rejection + INV-03 note carries it).  Any
+        incompleteness -- fewer than two matchable statements on either
+        side, an edge recorded before statements were persisted, or the
+        ``parent_statement_identity_guard`` rollback -- keeps the pre-M068
+        node-id comparison exactly: absence of evidence must never become
+        a refusal."""
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
@@ -1689,26 +1838,76 @@ class PersonGraph:
         place_differs = existing_place is not None and new_place is not None and existing_place != new_place
 
         fact_pair = frozenset(parent_pair_ids or ())
+        fact_statements = frozenset(parent_pair_statements or ())
+        recorded_statements = (
+            self._recorded_parent_statements(existing_id)
+            if self.parent_statement_identity_guard
+            else None
+        )
+        # Statement mode needs BOTH sides complete: the fact must state two
+        # matchable parent cells and the child's recorded edges must all
+        # carry a statement.  Anything less cannot prove the rows agree, so
+        # the pre-M068 node-id comparison runs unchanged (no refusal from
+        # absence of evidence).
+        statement_mode = (
+            self.parent_statement_identity_guard
+            and len(fact_statements) >= MAX_PARENTS_PER_CHILD
+            and recorded_statements is not None
+            and len(recorded_statements) >= MAX_PARENTS_PER_CHILD
+        )
         pair_differs = False
-        if len(fact_pair) >= MAX_PARENTS_PER_CHILD:
+        if statement_mode:
+            if fact_statements != recorded_statements:
+                pair_differs = True
+            elif not (year_differs or place_differs):
+                # Same statement, different node ids: the row states exactly
+                # what is already recorded and only the duplicate node a
+                # re-read resolved to differs -- no new identity.  Name-free
+                # ledger line (INV-05); the caller's would_exceed_max_parents
+                # rejection and its INV-03 note carry the refusal.
+                logger.debug(
+                    "[parent-statement] action=refuse-mint reason=node-only "
+                    "person=%s parent=%s",
+                    existing_id,
+                    parent_id,
+                )
+                return None
+        elif len(fact_pair) >= MAX_PARENTS_PER_CHILD:
             recorded = self._recorded_parents(existing_id)
             pair_differs = fact_pair != recorded
 
         if not (year_differs or place_differs or pair_differs):
             return None
-        if pair_differs:
+        if pair_differs and len(fact_pair) >= MAX_PARENTS_PER_CHILD:
             # Bound the split to one identity per (name, parent pair): an
             # existing split-off identity already carrying exactly this
-            # pair is the same child mentioned again, not a new one.
+            # pair is the same child mentioned again, not a new one.  In
+            # statement mode the match is statement-vs-statement; the
+            # fallback keeps the node-id rejoin.  A statement-differing pair
+            # with no complete id set has no name key to mint under, so it
+            # falls through to the vital/distinct tail exactly as an
+            # incomplete id pair always has.
             for suffix, person in self._split_off_variants(key.given, key.surname):
-                recorded_pair = self._recorded_parents(person.id)
-                if recorded_pair == fact_pair:
+                if statement_mode:
+                    matched = (
+                        self._recorded_parent_statements(person.id) == fact_statements
+                    )
+                else:
+                    matched = self._recorded_parents(person.id) == fact_pair
+                if matched:
                     return suffix
-            # Key the suffix on the parents' canonical NAMES (the registers'
-            # "register-parents ..." vocabulary), not their numeric ids:
-            # _canonical_identity_suffix reads a 3-4 digit run as a birth
-            # year, so "parents-P100-P101" would canonicalize to "100" and
-            # collide with another pair once ids reach three digits.
+            # Key the split on the record's own STATEMENT (M068/S03) so two
+            # different same-named couples -- same canonical parent names,
+            # different stated birth data -- mint distinct identities instead
+            # of colliding on a name-only suffix.  The token is a year-free
+            # digest (``_statement_identity_suffix``): stated years must
+            # never reach the suffix because ``_canonical_identity_suffix``
+            # reads a 3-4 digit run as a birth year.  The pre-S03 name-only
+            # suffix (the registers' "register-parents ..." vocabulary) stays
+            # the rollback: ``parent_statement_identity_guard`` off never
+            # gets here in statement mode and keeps the name key exactly.
+            if statement_mode:
+                return _statement_identity_suffix(fact_statements)
             pair_names = sorted(
                 normalize_name(
                     f"{self._people[pid].primary_given} {self._people[pid].primary_surname}"
@@ -2738,7 +2937,10 @@ class PersonGraph:
         undirected = rel.type in ("spouse", "sibling")
         self.g.add_edge(rel.person_a, rel.person_b, rel=rel, undirected=undirected)
         if rel.type == "parent-child":
-            self._parent_child_graph.add_edge(rel.person_a, rel.person_b)
+            self._parent_child_graph.add_edge(
+                rel.person_a, rel.person_b,
+                parent_statement=rel.parent_statement,
+            )
             # M027/S02: a descendant's newly-linked child joins the
             # ancestor-anchored phase-2 scope (the downward sweep discovers
             # deeper descendants as it searches).  Inactive under
@@ -3243,7 +3445,18 @@ class PersonGraph:
     def _move_child_edge(self, old_id: str, new_id: str, child_id: str) -> None:
         """Re-point every parent-child edge ``old_id -> child_id`` onto
         ``new_id -> child_id``, and keep the parent-child-only graph in
-        step so lineage / cycle checks still see the correct ancestry."""
+        step so lineage / cycle checks still see the correct ancestry.
+
+        The row statement persisted on the edge travels with it (M068/S02):
+        the statement is what the record said about this parent CELL, so
+        re-pointing the edge to the surviving duplicate node's id must not
+        change or drop it -- that is precisely the drift the guard was
+        built to compare against."""
+        statement: ParentStatement | None = None
+        if self._parent_child_graph.has_edge(old_id, child_id):
+            statement = self._parent_child_graph.edges[
+                old_id, child_id
+            ].get("parent_statement")
         if self.g.has_edge(old_id, child_id):
             for key, data in list(self.g.get_edge_data(old_id, child_id).items()):
                 rel = data["rel"]
@@ -3253,11 +3466,19 @@ class PersonGraph:
                 moved = Relationship(
                     type=rel.type, person_a=new_id, person_b=child_id,
                     confidence=rel.confidence, evidence=rel.evidence,
+                    parent_statement=rel.parent_statement,
                 )
                 self.g.add_edge(new_id, child_id, rel=moved, undirected=False)
+                if statement is None:
+                    statement = rel.parent_statement
         if self._parent_child_graph.has_edge(old_id, child_id):
             self._parent_child_graph.remove_edge(old_id, child_id)
-        self._parent_child_graph.add_edge(new_id, child_id)
+        if statement is None:
+            self._parent_child_graph.add_edge(new_id, child_id)
+        else:
+            self._parent_child_graph.add_edge(
+                new_id, child_id, parent_statement=statement,
+            )
 
     def _move_marriage(self, old_id: str, new_id: str, spouse_id: str) -> None:
         """Move the recorded marriage (and its provenance) for the couple
@@ -3373,6 +3594,8 @@ class PersonGraph:
         *, reattach_death_before_family: bool = True,
         split_concurrent_union_fathers: bool = True,
         merge_cross_document_rows: bool = True,
+        residual_same_statement_merge: bool = True,
+        day_level_birth_tolerance: bool = True,
     ) -> list[FamilyConsistencyChange]:
         """Final family-consistency pass, run after fact ingestion and
         before export.
@@ -3478,6 +3701,28 @@ class PersonGraph:
         them. Every other sub-pass still runs; a pair that already merged as
         an ordinary same-name duplicate is unaffected (that is sub-pass 4's
         predicate, not this one).
+
+        ``residual_same_statement_merge`` is the M068/S03 relaxation of
+        sub-pass 4's duplicate predicate (``config.CrawlConfig`` /
+        ``--no-residual-same-statement-merge``): with it False two same-named
+        children whose recorded parent STATEMENTS agree but whose parent NODE
+        ids differ are refused as "different parents" exactly as pre-S03.
+        With it True (the default) the pair is one person restated, so the
+        node-id difference no longer blocks the merge. The concurrent-union
+        and fused-spouse marker guards are unconditional -- no flag relaxes
+        them.
+
+        ``day_level_birth_tolerance`` is the M068/S03 relaxation of the
+        duplicate predicate's birth DATE comparison
+        (``config.CrawlConfig`` / ``--no-day-level-birth-tolerance``): with it
+        True a same-year day/month difference is tolerated, because two sheets
+        transcribing one birth commonly disagree by a few days while naming
+        the same year. With it False the pre-S03 year+month+day comparison is
+        restored exactly. The tolerance never widens YEARS (a different-year
+        pair is still refused), the place comparison is untouched, and the
+        redundancy/anchor checks still decide -- two data-bearing identities
+        born the same year but holding their own families stay split for a
+        human rather than being merged by the tolerance alone.
         """
         log = logger or logging.getLogger(__name__)
         changes: list[FamilyConsistencyChange] = []
@@ -3485,14 +3730,22 @@ class PersonGraph:
         self._reconcile_children_with_mothers(changes, log)
         self._reassign_impossible_death_events(variant_table, changes, log)
         self._relocate_impossible_family_death(variant_table, changes, log)
-        self._merge_duplicate_identities(variant_table, changes, log)
+        self._merge_duplicate_identities(
+            variant_table, changes, log,
+            residual_same_statement_merge=residual_same_statement_merge,
+            day_level_birth_tolerance=day_level_birth_tolerance,
+        )
         before_spouse_repair = len(changes)
         self._reassign_mismatched_spouse_edges(variant_table, changes, log)
         if len(changes) != before_spouse_repair:
             # Only the spouse repair can hollow a duplicate after sub-pass 4
             # decided it was redundant; no other sub-pass removes family
             # structure, so the re-run is gated on that repair having acted.
-            self._merge_duplicate_identities(variant_table, changes, log)
+            self._merge_duplicate_identities(
+                variant_table, changes, log,
+                residual_same_statement_merge=residual_same_statement_merge,
+                day_level_birth_tolerance=day_level_birth_tolerance,
+            )
         if merge_cross_document_rows:
             self._merge_cross_document_same_rows(
                 variant_table, changes, log,
@@ -3620,8 +3873,13 @@ class PersonGraph:
         """Move every parent-child edge ``old_id -> child_id`` onto
         ``new_id -> child_id``, preserving each edge's evidence and
         dropping only exact duplicates. Returns True when at least one edge
-        moved."""
+        moved.
+
+        The persisted row statement travels with each edge (M068/S02): it
+        describes the record's parent CELL, so a re-point onto another
+        duplicate parent node must leave it untouched."""
         moved = False
+        statement: ParentStatement | None = None
         for key, data in list(self.g.get_edge_data(old_id, child_id, default={}).items()):
             rel = data["rel"]
             if rel.type != "parent-child":
@@ -3630,7 +3888,10 @@ class PersonGraph:
             self.add_relationship(Relationship(
                 type=rel.type, person_a=new_id, person_b=child_id,
                 confidence=rel.confidence, evidence=rel.evidence,
+                parent_statement=rel.parent_statement,
             ))
+            if rel.parent_statement is not None:
+                statement = rel.parent_statement
             moved = True
         still_a_parent = any(
             data["rel"].type == "parent-child"
@@ -3638,8 +3899,22 @@ class PersonGraph:
         )
         if moved and not still_a_parent and self._parent_child_graph.has_edge(old_id, child_id):
             self._parent_child_graph.remove_edge(old_id, child_id)
-        if moved and not self._parent_child_graph.has_edge(new_id, child_id):
-            self._parent_child_graph.add_edge(new_id, child_id)
+        if moved:
+            # add_relationship persists the statement unless it returned
+            # early on a duplicate-evidence edge; re-state it explicitly so
+            # the recorded side is never left bare (which the guard would
+            # read as "incomplete").
+            if statement is None and self._parent_child_graph.has_edge(new_id, child_id):
+                statement = self._parent_child_graph.edges[
+                    new_id, child_id
+                ].get("parent_statement")
+            if statement is None:
+                if not self._parent_child_graph.has_edge(new_id, child_id):
+                    self._parent_child_graph.add_edge(new_id, child_id)
+            else:
+                self._parent_child_graph.add_edge(
+                    new_id, child_id, parent_statement=statement,
+                )
         return moved
 
     def _same_name_parent_candidates(
@@ -4351,15 +4626,37 @@ class PersonGraph:
             or set(self.children_of(a_id)) & set(self.children_of(b_id))
         )
 
-    def _birth_data_compatible(self, a_id: str, b_id: str) -> bool:
+    def _birth_data_compatible(
+        self, a_id: str, b_id: str, *,
+        day_level_birth_tolerance: bool = False,
+    ) -> bool:
         """Do two identities state the same birth data where both state
         any? A missing side is compatible; a stated pair must agree under the
-        machinery's own comparisons (parsed components / normalize_place)."""
+        machinery's own comparisons (parsed components / normalize_place).
+
+        ``day_level_birth_tolerance`` (M068/S03) relaxes only the DATE
+        component: when True the two parsed dates need only agree on the YEAR,
+        so a same-year day/month difference -- a transcription discrepancy
+        between two sheets, not two people -- is compatible instead of a
+        refusal. A different-year pair stays incompatible (the tolerance
+        never widens years), and the place check and the ``_extract_year``
+        fallback branch are unchanged. The separate
+        ``keeper_year != duplicate_year`` refusal in
+        ``_duplicate_merge_allowed`` (M060/S05) and that predicate's
+        redundancy/anchor checks are untouched, so two data-bearing
+        identities born the same year but holding their own families are
+        still refused for redundancy, never merged by this tolerance alone.
+        False (the default here) restores the pre-S03 year+month+day
+        comparison exactly."""
         a, b = self._people[a_id], self._people[b_id]
         if a.birth_year and b.birth_year:
             left, right = parse_date(a.birth_year), parse_date(b.birth_year)
             if left is not None and right is not None:
-                if not _date_components_agree(left, right, ("year", "month", "day")):
+                components = (
+                    ("year",) if day_level_birth_tolerance
+                    else ("year", "month", "day")
+                )
+                if not _date_components_agree(left, right, components):
                     return False
             elif _extract_year(a.birth_year) != _extract_year(b.birth_year):
                 return False
@@ -4622,8 +4919,64 @@ class PersonGraph:
                 return False
         return True
 
+    def _recorded_parent_statements_agree(self, a_id: str, b_id: str) -> bool:
+        """Do two identities carry the SAME complete parent statement pair?
+
+        The residual-merge evidence for M068/S03: the duplicate-merge
+        predicate otherwise compares parent sets by resolved NODE ids, so two
+        same-named children whose rows state exactly the same two parents but
+        whose parent nodes duplicated are refused as "different parents" and
+        stay split forever. This is the same persistence the mint guard reads
+        (``_recorded_parent_statements``), never re-derived from the nodes.
+
+        Both sides must be complete: a non-None statement set holding at
+        least ``MAX_PARENTS_PER_CHILD`` statements. Incompleteness -- the
+        person is not on the parent-child graph, or any recorded parent edge
+        lost its statement -- reads None and returns False, so the caller
+        keeps the pre-S03 node-id refusal exactly (MEM1172: absence of
+        evidence must never become a merge). An empty statement set is "no
+        parents recorded", likewise not evidence of sameness."""
+        if a_id == b_id:
+            return False
+        left = self._recorded_parent_statements(a_id)
+        right = self._recorded_parent_statements(b_id)
+        if left is None or right is None:
+            return False
+        if len(left) < MAX_PARENTS_PER_CHILD or len(right) < MAX_PARENTS_PER_CHILD:
+            return False
+        return left == right
+
+    def _holds_fused_spouse_evidence(self, first_id: str, second_id: str) -> bool:
+        """Would merging these two identities put two different-generation
+        unions back on one person?
+
+        The structural inverse of ``split_fused_spouses``: the combined
+        spouse set (both identities' spouses, deduped) contains a pair whose
+        stated birth years conflict under ``_spouse_years_conflict`` (more
+        than ``CONFLICTING_YEAR_GAP_THRESHOLD`` apart). That pair is the only
+        signal left once two same-named people have been fused -- their own
+        birth data is gone, their spouses' is not -- so the duplicate merge
+        must never reunite the clusters the split pass just separated. A
+        missing year conflicts with nothing (the ordinary remarriage case).
+        Read-only; no counters are bumped."""
+        spouse_ids: list[str] = []
+        for person_id in (first_id, second_id):
+            for spouse_id in self.spouses_of(person_id):
+                if spouse_id not in spouse_ids:
+                    spouse_ids.append(spouse_id)
+        for index, spouse_a in enumerate(spouse_ids):
+            for spouse_b in spouse_ids[index + 1:]:
+                if _spouse_years_conflict(
+                    self._people[spouse_a].birth_year,
+                    self._people[spouse_b].birth_year,
+                ):
+                    return True
+        return False
+
     def _duplicate_merge_allowed(
         self, keeper_id: str, duplicate_id: str, group_ids: list[str],
+        *, residual_same_statement_merge: bool = True,
+        day_level_birth_tolerance: bool = True,
     ) -> bool:
         """Would merging these two same-named identities be a conservative
         duplicate collapse rather than a guess between two real people?
@@ -4641,7 +4994,23 @@ class PersonGraph:
         guess (INV-02) -- except for the one evidenced shape where the two
         data-bearing identities are one account and its agreeing
         restatement (``_states_only_agreed_vital_facts``: the duplicate
-        states only vital data the keeper also states)."""
+        states only vital data the keeper also states).
+
+        M068/S03 relaxes only the parent-set requirement: two non-empty parent
+        sets that differ by resolved NODE id are one person restated when both
+        sides carry the same complete parent statement pair
+        (``_recorded_parent_statements_agree``), so the refusal is skipped and
+        the remaining checks still decide. ``residual_same_statement_merge``
+        False restores the pre-S03 refusal exactly. The concurrent-union and
+        fused-spouse marker guards are unconditional.
+
+        M068/S03 also adds ``day_level_birth_tolerance``: when True the birth
+        DATE component is compared on the YEAR only (see
+        ``_birth_data_compatible``), so a same-year day/month discrepancy no
+        longer refuses the pair. It relaxes nothing else -- the separate
+        same-year refusal (M060/S05) and the redundancy/anchor checks below
+        still decide, and the marker guards run first. False restores the
+        pre-S03 year+month+day comparison exactly."""
         if keeper_id == duplicate_id:
             return False
         if self.relation_types_between(keeper_id, duplicate_id):
@@ -4656,7 +5025,18 @@ class PersonGraph:
         # predicate as the split decides, so the pair stays split for a human.
         if self._holds_concurrent_union_evidence(keeper_id, duplicate_id):
             return False
-        if not self._birth_data_compatible(keeper_id, duplicate_id):
+        # M068/S03: the same shape for the FUSED-SPOUSE split (M035/S01).
+        # Two identities whose combined spouses state birth years more than
+        # CONFLICTING_YEAR_GAP_THRESHOLD apart are two same-named people, each
+        # married to a different generation; merging them would re-fuse the
+        # clusters ``split_fused_spouses`` separated. Unconditional -- no
+        # field rollback relaxes this marker.
+        if self._holds_fused_spouse_evidence(keeper_id, duplicate_id):
+            return False
+        if not self._birth_data_compatible(
+            keeper_id, duplicate_id,
+            day_level_birth_tolerance=day_level_birth_tolerance,
+        ):
             return False
         # M060/S05: two identities that each STATE a birth year are only a
         # duplicate when the years are the same. ``_birth_data_compatible``
@@ -4694,11 +5074,23 @@ class PersonGraph:
         # two non-empty sets must agree exactly, except that a hollow
         # restatement may carry only a subset of the survivor's parents
         # (e.g. the death row's child candidate saw only the father side).
+        # M068/S03: a pure NODE-id difference is not a different parent
+        # statement -- when both sides carry the same complete statement pair
+        # the pair is one person restated, so the refusal is skipped and the
+        # rest of the predicate (vital compatibility, anchor, redundancy,
+        # markers) still decides. ``residual_same_statement_merge`` False
+        # restores the pre-S03 refusal exactly; a subset difference stays
+        # node-id based either way.
         if keeper_parents and duplicate_parents and keeper_parents != duplicate_parents:
-            if not (keeper_parents <= duplicate_parents or duplicate_parents <= keeper_parents):
-                return False
-            if not (self._has_no_vital_facts(keeper_id) or self._has_no_vital_facts(duplicate_id)):
-                return False
+            statements_agree = (
+                residual_same_statement_merge
+                and self._recorded_parent_statements_agree(keeper_id, duplicate_id)
+            )
+            if not statements_agree:
+                if not (keeper_parents <= duplicate_parents or duplicate_parents <= keeper_parents):
+                    return False
+                if not (self._has_no_vital_facts(keeper_id) or self._has_no_vital_facts(duplicate_id)):
+                    return False
         parents = keeper_parents | duplicate_parents
         shares_neighbor = self._shares_family_neighbor(keeper_id, duplicate_id)
         has_anchor = (
@@ -4736,10 +5128,18 @@ class PersonGraph:
     def _merge_duplicate_identities(
         self, variant_table: VariantTable,
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
+        *, residual_same_statement_merge: bool = True,
+        day_level_birth_tolerance: bool = True,
     ) -> None:
         """Collapse the duplicate same-named nodes the family rules prove are
         one person (see ``_duplicate_merge_allowed``), preserving the keeper
-        with the most independent facts."""
+        with the most independent facts.
+
+        ``residual_same_statement_merge`` threads the S03 parent-statement
+        relaxation into the predicate; False restores the pre-S03 node-id
+        parent-set refusal exactly. ``day_level_birth_tolerance`` threads the
+        S03 same-year date relaxation; False restores the pre-S03
+        year+month+day comparison exactly."""
         for group_ids in self._identity_groups(variant_table):
             while True:
                 present = [pid for pid in group_ids if pid in self._people]
@@ -4750,6 +5150,8 @@ class PersonGraph:
                     for second_id in present[index + 1:]:
                         if not self._duplicate_merge_allowed(
                             first_id, second_id, present,
+                            residual_same_statement_merge=residual_same_statement_merge,
+                            day_level_birth_tolerance=day_level_birth_tolerance,
                         ):
                             continue
                         keeper_id = max(
@@ -4876,6 +5278,7 @@ class PersonGraph:
             moved_edges.append(Relationship(
                 type=rel.type, person_a=new_a, person_b=new_b,
                 confidence=rel.confidence, evidence=evidence,
+                parent_statement=rel.parent_statement,
             ))
 
         # Move recorded marriages and their provenance onto the keeper.

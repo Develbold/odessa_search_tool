@@ -628,12 +628,48 @@ class FactSource:
     note: str = ""
 
 
+@dataclass(frozen=True, order=True)
+class ParentStatement:
+    """What one record's own row states about one parent cell (M068/S02).
+
+    The identity split's parent-pair comparison used to read node ids, so a
+    repeat mention whose pair differed only by *which duplicate node*
+    resolved minted a new identity even though the row said exactly the
+    same thing (the Alide failure: three re-reads resolved one row's parent
+    names to three different node sets).  A statement is the row's own
+    reading, never a node's: the parent's canonical (variant-table
+    resolved) name -- ``person_identity_key``'s comparison vocabulary, so
+    INV-02's name-only matching still decides -- plus the birth year/place
+    as *this row* states them.
+
+    Deliberately pure data: no normalization imports here, so ``graph`` can
+    build statements without a circular import.  Frozen and orderable so a
+    frozenset of statements is the whole comparison; equality is the
+    statement-vs-statement test the guard needs.
+
+    ``birth_year`` is the extracted 3-4 digit year (never a date string) and
+    ``birth_place`` the normalized place; both are None when the row states
+    nothing for that parent.
+    """
+
+    given: str
+    surname: str
+    birth_year: int | None = None
+    birth_place: str | None = None
+
+
 @dataclass
 class Relationship:
     """A typed edge between two people.
 
     For ``parent-child``, ``person_a`` is the parent and ``person_b`` is
     the child. For ``spouse``/``sibling`` the edge is symmetric.
+
+    ``parent_statement`` is the record's own statement about this parent
+    cell (M068/S02), persisted on the parent-child index edge at record
+    time so it cannot drift when the parent node is later merged.  It is
+    only meaningful for ``parent-child`` edges and defaults to None so
+    every existing positional construction stays valid.
     """
 
     type: RelationType
@@ -641,6 +677,7 @@ class Relationship:
     person_b: str
     confidence: float
     evidence: Evidence
+    parent_statement: ParentStatement | None = None
 
 
 @dataclass

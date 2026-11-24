@@ -9632,3 +9632,207 @@ an environment limit of an archive, not a behavioural red; the suite gate
 belongs to a real git worktree, which is what the numbers above use.
 
 No names, identifiers or document text appear in this closeout.
+
+## 78. M068/S01 duplicate `stable_id` census instrument: the definitions, the recorded operator baseline, and the before/after discipline (2026-11-24)
+
+M068's proof obligation is that a *node-only* parent-pair difference stops
+minting a person while a genuine *statement* difference keeps its D214 split.
+The before-count is D215's measured baseline. The instrument that reproduces
+it from an export alone is `scripts/measure_duplicate_stable_id_census.py`
+(S01/T01), pinned offline by `tests/test_measure_duplicate_stable_id_census.py`
+(S01/T02) against a designed synthetic corpus. This section records the
+definitions and the baseline so S04 can quote the before-numbers without a
+crawl, a cache or a hard-coded constant.
+
+**Definitions.** The report is name-free (counts and fixed bucket names only,
+INV-05), offline (stdlib `csv` plus the pure identity derivation) and
+deterministic (two runs over one export print identical bytes; row order
+cannot change a count).
+
+- **grouping key** -- the re-derived `stable_id`:
+  `person_identity.identity_key(...).stable_id` over the exported
+  `given_name`/`surname`/`birth_year`/`birth_place`/`death_year`/`death_place`
+  cells. It is the full birth-death identity digest, derived from content
+  only (never from a `P<n>` handle).
+- **matchable** -- D-08: a row missing either name part is *unmatchable* and
+  excluded from every cluster (two rows sharing only a surname are not one
+  person). Such rows are still counted in `unmatchable_people`.
+- **parent set** -- the `parent-child` edges of the relationships CSV
+  (`person_a` is the parent), resolved to the parent's INV-02
+  `(given, surname)` **name key**. Parent *names* are compared, never node
+  ids: D215 compares parent statements, so two duplicate parent nodes carrying
+  one name are one parent (INV-02 -- exact key, no edit distance, no phonetic
+  key, no similarity score, ever). Spouse/sibling/self edges, blank endpoints
+  and duplicate edges are dropped; an edge whose parent or child is absent, or
+  whose parent is unmatchable, is counted in `unusable_relationship_edges`.
+- **cluster** -- a `stable_id` group with two or more matchable rows. A group
+  of one is not a cluster. `duplicate_nodes = sum(size)` and
+  `excess_nodes = sum(size - 1)`, the latter being how many rows a merge
+  would have to collapse.
+- **attribution** -- every cluster lands in exactly one bucket, in this fixed
+  precedence (exhaustive, so the buckets partition the clusters):
+  `parent_set_missing` (any member has an empty parent set) >
+  `parent_set_same` (all member parent sets equal, non-empty) >
+  `parent_set_nested` (one non-empty set a strict subset of another) >
+  `parent_set_different` (otherwise: all non-empty, differing and
+  incomparable). `same` is the node-id-drift class S02 stops; `different` is
+  the genuine statement difference S02 keeps split.
+
+**Recorded operator baseline** (D215's rationale; name-free):
+
+| counter | baseline |
+| --- | --- |
+| `duplicate_stable_id_clusters` | 263 |
+| `excess_nodes` | 335 |
+| `parent_set_different_clusters` | 150 |
+| `parent_set_nested_clusters` | 39 |
+| `parent_set_same_clusters` | 6 |
+| `parent_set_missing_clusters` | 67 |
+
+The four buckets sum to 262, one short of the recorded 263 clusters. The
+baseline was recorded before the instrument fixed its precedence, so the
+residual is **stated rather than reconciled** (the section 65 discipline): the
+shipped precedence is exhaustive, so a re-run must print buckets that sum to
+the cluster total, and S04's operator re-run replaces both figures. No
+count is adjusted to make the arithmetic close here.
+
+**Reproduce** (offline, read-only, writes nothing to disk):
+
+```bash
+python3 scripts/measure_duplicate_stable_id_census.py \
+    --people <base>_people.csv \
+    --relationships <base>_relationships.csv
+```
+
+The report is a fixed order -- `people`, `matchable_people`,
+`unmatchable_people`, `distinct_stable_ids`,
+`duplicate_stable_id_clusters`, `duplicate_nodes`, `excess_nodes`, then one
+line per attribution bucket, then `unusable_relationship_edges`. `--json`
+prints the same census as `asdict` + `sort_keys` (byte-identical across runs).
+Exit 0 on a recorded census; exit 2 on unusable input (missing file, missing
+required columns, or a missing argument) with diagnostics on stderr only, so
+stdout stays the name-free report. Every count is derived from the export --
+none is hard-coded.
+
+**Before/after discipline.** These are S01 before-counts. S04 re-runs the
+same command on the post-change export and records its own after-counts
+beside them: acceptance is a measured drop in the duplicate-cluster count with
+every remaining cluster attributed to a named mechanism, while the M067
+same-name split census holds the statement-differing split count. Until such
+a run exists no after-count is claimed, and these numbers stay the reference.
+
+## 79. M068 closeout: the final rule and the floor/census contract (2026-11-24)
+
+M068 moves the parent-pair identity comparison off node identity and onto
+**statement** identity. This section records the final rule, the floor
+contract that pins it offline, the census before/after discipline, the
+first-hand numbers this worktree measured, and the operator steps still owed.
+It supersedes nothing above: section 78 keeps the census definitions and the
+recorded before-baseline, section 77 keeps the D214 repair history; section 79
+is the rule those two measured.
+
+**The rule.** Per parent cell, the comparison uses the canonical
+(variant-folded) name plus the row-stated birth year/place *as the row states
+it* -- and that statement pair is persisted on the child's parent edges at
+record time, so it cannot drift when the parent node later merges. Two
+consequences:
+
+- A **node-only** difference -- same statements, different resolved node ids --
+  mints no identity. The rejoin is refused and the crawl records the name-free
+  `[parent-statement] action=refuse-mint reason=node-only` DEBUG line (S02).
+  This is the class that used to duplicate one person as two nodes.
+- A genuine **statement** difference still keeps the D214 split: a same-named
+  mention whose stated complete parent pair differs from the pair already
+  recorded keeps its own identity, even when its birth data agrees (the
+  pre-M068 contract, untouched).
+
+*S03 refinements.* The full-statement split suffix is keyed on a year-free
+`statement-` token: `_statement_identity_suffix` hashes the sorted
+`given|surname|birth_year|birth_place` statements and re-encodes the digest
+into lowercase letters only, so `_canonical_identity_suffix`'s `_YEAR_RE`
+can never misread the suffix as a birth year (the MEM1167 collision shape).
+The token is internal and never exported. Two optional relaxations ship
+behind flags and default on: the residual same-statement merge
+(`--no-residual-same-statement-merge`) and the day-level birth tolerance
+(`--no-day-level-birth-tolerance`). Each is refused on any concurrent-union
+or fused-spouse marker -- those guards are unconditional, no flag relaxes
+them, so a relaxation can never fold a pair whose merge would lose a judged
+fact.
+
+**Floor: `correct_lost == 0` at `correct_total == 751`.** The tracked golden
+baseline (`tests/golden/ground_truth_baseline.json`, `corpus_id
+53621d352da2`, `schema_version 1`) pins `correct_total=751`,
+`correct_found=751`, `correct_lost=0`, `correct_not_evaluable=0`, and
+`recalls_total=13 / recalls_found=13 / recalls_open_work=0 /
+recalls_failed=0`. The `test_golden_baseline_is_well_formed_and_name_free`
+node asserts `correct_lost == 0`, `correct_found >= 751`, and the
+`correct_total == correct_found + correct_lost + correct_not_evaluable`
+invariant -- so the floor is pinned **offline**, in a fresh clone, with no
+operator corpus and no warm cache. The floor is held *behaviourally* by the
+S02/S03 batteries (statement mint guard, record-time persistence, residual
+merge, day-level tolerance) plus the D214 fallback battery: the node-only
+refused-mint and the genuine statement-difference split are asserted
+side-by-side, so the new refusal widens identity resolution without weakening
+the split. Confirming the *live* corpus still reads 751/751/0 is an operator
+re-run, owed below -- not claimed here.
+
+**Census before/after: a measured drop, every remaining cluster attributed.**
+The before-numbers are D215's recorded operator baseline (quoted from section
+78, name-free): **263** duplicate `stable_id` clusters / **335** excess nodes,
+attributed 150 `parent_set_different` / 39 `parent_set_nested` / 6
+`parent_set_same` / 67 `parent_set_missing` (the four buckets sum one short of
+263 because the baseline predates the instrument's exhaustive precedence;
+section 78 states that rather than reconciling it). Acceptance for M068 is not
+a target number but a **discipline**: the duplicate-cluster count falls by a
+measured amount, and every remaining cluster is attributed to a named
+mechanism -- the `parent_set_same` node-only drift class collapses (S02 stops
+minting it), while `parent_set_different` (the genuine statement difference)
+holds. That discipline is now executable offline: S04's
+`test_census_reports_measured_drop_of_node_only_class_and_holds_difference`
+puts one cluster of each class side by side and asserts the before state
+(2 clusters / 2 excess, `same=1`, `different=1`), then the after state with the
+node-only cluster collapsed to the residual same-statement merge shape
+(1 cluster / 1 excess, `same=0`, `different=1`), and that the measured drop
+equals the before `parent_set_same` count for both cluster and excess counts --
+so every unit of the drop is tied to the named mechanism and the
+statement-differing split is held, not silently dropped. The M067 same-name
+split census (`scripts/measure_parent_suffix_fusion_risk.py`) keeps holding
+the statement-differing split count, unchanged by S03 because the
+`statement-` suffix is internal and never reaches the export. The real
+after-counts are owed to the operator re-run; until it exists no after-count
+is claimed and section 78's figures stay the reference.
+
+**First-hand numbers measured in this worktree** (no operator corpus, no warm
+cache, zero live requests):
+
+| surface | reading |
+| --- | --- |
+| golden floor (tracked baseline) | `correct_total=751 correct_found=751 correct_lost=0` |
+| tracked corpus `synthetic-mustermann-baseline-v1` | `correct_total=4 found=4 lost=0 fields=none` |
+| tracked corpus `synthetic-mustermann-fusion-drop-v1` | `correct_total=5 found=5 lost=0 fields=none` |
+| census battery designed corpus | 16 people, 5 clusters (one per attribution shape) |
+| census before/after discipline | before `clusters=2 excess=2 same=1 different=1` -> after `clusters=1 excess=1 same=0 different=1` |
+
+The two tracked-corpus lines are produced by the production gate path
+(`python3 -m scripts.verdict_ground_truth_gate --tracked-corpus ...`) in a
+fresh clone, which is what makes the floor check environment-free rather than
+operator-gated. The census numbers are the designed synthetic battery, not an
+operator export.
+
+**Owed operator steps** (the only work this worktree cannot do; both are
+zero-live-request and must run on the machine holding the gitignored corpus
+and warm cache):
+
+1. Re-run the real-corpus floor gate:
+   `python3 -m pytest "tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline" -q`
+   (it loud-skips here). Acceptance: it still reads 751/751/0 -- i.e.
+   `correct_lost == 0` at `correct_total == 751`.
+2. Re-run the census instrument on the post-change export, quoting section
+   78's before-counts beside the fresh after-counts:
+   `python3 scripts/measure_duplicate_stable_id_census.py --people <base>_people.csv --relationships <base>_relationships.csv`
+   Acceptance: the shipped exhaustive precedence makes the four buckets sum to
+   the cluster total, the duplicate-cluster count dropped, and every remaining
+   cluster is attributed.
+
+No names, places, person ids, document URLs or timestamps appear in this
+closeout; the owed steps name commands and placeholders only.

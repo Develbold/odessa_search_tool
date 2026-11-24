@@ -157,6 +157,47 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "source-less fact splits off its own identity",
     )
     parser.add_argument(
+        "--no-parent-statement-identity-guard", action="store_false",
+        dest="parent_statement_identity_guard", default=True,
+        help="Do not compare parent STATEMENTS before splitting a child onto a "
+             "pair-specific identity (default: compare). The M042 third-parent "
+             "split otherwise compares resolved node ids, so the same parent "
+             "names with the same stated birth data can read as a different "
+             "family merely because a duplicate node answered the lookup. The "
+             "guard compares the row's own parent cells (canonical name + stated "
+             "birth year/place) against the statements persisted on the child's "
+             "parent edges: equal statements mint nothing and keep an "
+             "explanatory note. Turning this off restores today's node-id "
+             "comparison exactly",
+    )
+    parser.add_argument(
+        "--no-residual-same-statement-merge", action="store_false",
+        dest="residual_same_statement_merge", default=True,
+        help="Do not merge duplicate identities whose parent STATEMENTS agree "
+             "while their parent nodes differ (default: merge). The "
+             "duplicate-merge predicate compares parent sets by resolved node "
+             "ids, so two same-named children whose parents are the same "
+             "people with the same stated birth data stay split forever once "
+             "those parents duplicated into two nodes. The relaxation lets the "
+             "pair fall through to the vital/anchor/redundancy checks instead "
+             "of refusing on the node difference, and the concurrent-union and "
+             "fused-spouse markers still refuse it. Turning this off restores "
+             "today's node-id refusal exactly",
+    )
+    parser.add_argument(
+        "--no-day-level-birth-tolerance", action="store_false",
+        dest="day_level_birth_tolerance", default=True,
+        help="Do not tolerate a same-year day/month birth difference when "
+             "merging duplicate identities (default: tolerate). Two sheets "
+             "transcribing one person can disagree by a day or a month; the "
+             "predicate otherwise compares year, month AND day, so the pair "
+             "reads as incompatible and stays split. The tolerance compares the "
+             "dates on year alone, so a same-year pair merges; a different "
+             "year or a place conflict still refuses, and the fused-spouse and "
+             "concurrent-union markers outrank it. Turning this off restores "
+             "today's year+month+day comparison exactly",
+    )
+    parser.add_argument(
         "--strategy", choices=search_order.STRATEGIES, default="ancestors-first",
         help="Search order strategy (default: ancestors-first). ancestors-first is a "
              "two-phase crawl: it climbs the direct ancestor line oldest-first up to "
@@ -565,6 +606,9 @@ def main(argv: list[str] | None = None) -> int:
         childlist_row_provenance=args.childlist_row_provenance,
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,
+        parent_statement_identity_guard=args.parent_statement_identity_guard,
+        residual_same_statement_merge=args.residual_same_statement_merge,
+        day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,
         max_requests=args.max_requests,
         search_strategy=args.strategy,
