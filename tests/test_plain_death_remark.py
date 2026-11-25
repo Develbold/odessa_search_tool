@@ -108,3 +108,18 @@ def test_register_person_fact_carries_the_death_context():
     assert sabine.death_context is not None
     assert sabine.death_context.war == UNSTATED_WAR
     assert sabine.evidence["death_context"]
+
+
+def test_a_spouse_summary_died_is_not_the_childs_death_context():
+    doc = "\n".join(
+        [
+            "husband:   Steinmark     Sterbweiderich         1 Jan 1856 Arzis",
+            "wife:      Quellenfeld   Christiana        1 Jan 1858 Arzis",
+            "children:                 Otto              2 Mar 1880 Neu Arcis   m. Marta Rehberg, died",
+            "",
+        ]
+    )
+    result = extract_relatives(doc, "Sterbweiderich", "Steinmark", _URL)
+    otto = _fact(result, "Otto Steinmark")
+    assert otto.birth_place == "Neu Arcis"
+    assert otto.death_context is None

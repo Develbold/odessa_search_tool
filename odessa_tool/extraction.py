@@ -289,8 +289,14 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
     PersonFact can cite exactly the text the parser matched."""
     looks_like_date = re.compile(rf"^(?:\d|{_MONTH_RE}\b)", re.IGNORECASE)
     facts: dict[str, str | DeathContext] = {}
+    # A death verb AFTER a marriage remark belongs to the spouse summary
+    # ("m. <name>, died"): it is that spouse's death, not this row's, and
+    # must not become this person's death context.
+    seen_marriage = False
     for part in re.split(r",\s*", remarks):
         part = part.strip()
+        if re.match(r"(?i)^(?:m|verh)\.\s", part):
+            seen_marriage = True
         context = parse_war_death(part)
         if context is not None:
             facts["death_context"] = context
@@ -305,16 +311,17 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
             part,
         )
         if bare and looks_like_date.match(bare.group(1).strip()):
-            dm = _DATE_WITH_PLACE_RE.match(bare.group(1).strip())
-            if dm:
-                facts["death_year"] = dm.group("date").strip()
-                if dm.group("place"):
-                    facts["death_place"] = dm.group("place").strip()
+            if not seen_marriage:
+                dm = _DATE_WITH_PLACE_RE.match(bare.group(1).strip())
+                if dm:
+                    facts["death_year"] = dm.group("date").strip()
+                    if dm.group("place"):
+                        facts["death_place"] = dm.group("place").strip()
             continue
         # A war-less, date-less death remark ("died", "died as child",
         # "vermisst") is a death context; it must never reach the birth
         # columns (the Sara-shape parser defect).
-        plain = parse_plain_death(part)
+        plain = parse_plain_death(part) if not seen_marriage else None
         if plain is not None:
             facts["death_context"] = plain
             facts["death_context_remark"] = part
