@@ -1449,15 +1449,23 @@ def _withhold_spouse_edge(
     depth: int,
     logger: logging.Logger,
     reason: str,
+    *,
+    log_line: bool = True,
 ) -> None:
     """Withhold one proposed spouse edge with the INV-03 shape shared by
     both spouse-consistency refusals (M042/S05, M044/S02): an INFO log line
     plus the same reviewable note on both Person nodes, carrying the pattern
-    and source so the reviewer can adjudicate the withheld union."""
-    logger.info(
-        "[depth %d] Not linking %s as spouse to %s: %s",
-        depth, relative.display_name(), subject.display_name(), reason,
-    )
+    and source so the reviewer can adjudicate the withheld union.
+
+    ``log_line=False`` suppresses the INFO line for a caller that emits its
+    own (M069/S02 logs one name-free ``[spouse-generation] action=withhold``
+    ledger line -- names belong in the reviewable NOTES, not the console).
+    The notes on both nodes are written either way."""
+    if log_line:
+        logger.info(
+            "[depth %d] Not linking %s as spouse to %s: %s",
+            depth, relative.display_name(), subject.display_name(), reason,
+        )
     graph.merge_person_attrs(
         subject.id,
         notes=[
@@ -3845,21 +3853,29 @@ def process_search_hit(
         # by name-only matching to the wrong generation. Withhold the union
         # -- no record_marriage, no spouse edge (its own mirror guard runs in
         # the relatives loop below), all three Person nodes stay with a
-        # reviewable note on each, and the log line is INFO (deliberately
-        # not the engine's WARNING: a date-free soft guard). The stated
-        # marriage stays in ``marriage_by_pair`` on purpose: the relatives
-        # loop needs that year to recognise the very edge this guard
-        # withholds. An unrelated same-surname pair, a serial remarriage
-        # years apart, and a missing year on either side all fall through to
-        # the ordinary path.
+        # reviewable note on each (the notes name the collision), and each
+        # refusal logs one name-free INFO ledger line (deliberately not the
+        # engine's WARNING: a soft, evidence-stated guard in D050c's shape).
+        # The stated marriage stays in ``marriage_by_pair`` on purpose: the
+        # relatives loop needs that year to recognise the very edge this
+        # guard withholds. An unrelated same-surname pair, a serial
+        # remarriage years apart, and a missing year on either side all fall
+        # through to the ordinary path.
         marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
         conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
             graph, person_a, person_b, mf,
         )
         if conflict is not None:
+            # One name-free INFO line (the M042/M044 ledger shape, D215's
+            # ``action=refuse-mint`` convention): person ids only, because the
+            # names a reviewer needs live in the INV-03 notes on the three
+            # records. Deliberately INFO, not the engine's WARNING -- a soft,
+            # evidence-stated guard, matching D050c.
             logger.info(
-                "[depth %d] Not recording marriage %s x %s: %s",
-                depth, person_a.display_name(), person_b.display_name(), conflict,
+                "[depth %d] [spouse-generation] action=withhold "
+                "reason=same-surname-grooms-one-generation-apart "
+                "withheld_a=%s withheld_b=%s standing=%s",
+                depth, person_a.id, person_b.id, conflict_spouse_id or "none",
             )
             note = f"Marriage to {{}} not recorded: {conflict}"
             graph.merge_person_attrs(
@@ -4201,15 +4217,25 @@ def process_search_hit(
             # wife/husband cell is a spouse candidate), so the edge has to be
             # refused too -- otherwise the export shows the bride married to
             # both generations with only the date withheld. Same predicate,
-            # same three-record note shape, same INFO log (a soft guard); every
-            # ordinary path falls through to the date checks unchanged.
+            # same three-record note shape, same one name-free INFO line (a
+            # soft guard); every ordinary path falls through to the date
+            # checks unchanged.
             conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
                 graph, edge_subject, relative, mf,
             )
             if conflict is not None:
+                # The same one name-free INFO line as the marriage loop above;
+                # the shared helper writes the INV-03 notes but not its own
+                # name-bearing log line (``log_line=False``).
+                logger.info(
+                    "[depth %d] [spouse-generation] action=withhold "
+                    "reason=same-surname-grooms-one-generation-apart "
+                    "withheld_a=%s withheld_b=%s standing=%s",
+                    depth, edge_subject.id, relative.id, conflict_spouse_id or "none",
+                )
                 _withhold_spouse_edge(
                     graph, edge_subject, relative, candidate, depth, logger,
-                    conflict,
+                    conflict, log_line=False,
                 )
                 _note_spouse_generation_collision(
                     graph, edge_subject, relative, conflict, conflict_spouse_id,
