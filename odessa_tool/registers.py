@@ -2348,6 +2348,7 @@ def register_candidates(
             None, suffix, True,
             document_url=document_url, evidence=subject_evidence,
             context_birth_year=ctx_year, context_birth_place=ctx_place,
+            identity_source="parent-pair" if suffix else None,
         ))
         if split_by_parents:
             if suffix is None:
@@ -2390,6 +2391,7 @@ def register_candidates(
                 # S02: the child side routes to the same parent-pair-split
                 # identity as the row's own PersonFact above.
                 child_identity_suffix=suffix,
+                child_identity_source="parent-pair" if suffix else None,
                 # T03: the child side IS this row's own mention, so a row
                 # that states no birth data (death-kind or undated) takes
                 # the same record context here. The parent side

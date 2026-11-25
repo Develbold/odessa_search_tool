@@ -3400,6 +3400,635 @@ def test_hollow_duplicate_pairs_default_report_stays_name_free(tmp_path, capsys)
 
 
 # ---------------------------------------------------------------------------
+# Father/son spouse collision counter (M069/S01). Two same-surname grooms who
+# are ancestor and descendant, married within one year, are one marriage
+# register event whose groom resolved to the wrong generation. Fixtures are
+# SYNTHETIC_POOL names only (INV-05).
+# ---------------------------------------------------------------------------
+
+
+def _father_son_fixture(**overrides):
+    """One twice-married subject and two grooms -- the collision's unit shape.
+
+    The defaults make the WOULD-WITHHOLD shape: the subject's two grooms share
+    a surname, the older one is the younger one's recorded father, and both
+    marriages state the same year. Each keyword override isolates one refusal
+    bucket, so a test never has to reason about two shapes at once.
+    """
+    values = {
+        "subject_id": "B1",
+        "subject_given": "Marta",
+        "subject_surname": "Kessler",
+        "subject_sex": "F",
+        "father_id": "G1",
+        "father_given": "Karl",
+        "father_surname": "Brenner",
+        "father_year": "1902",
+        "son_id": "G2",
+        "son_given": "Sterbweiderich",
+        "son_surname": "Brenner",
+        "son_year": "1902",
+        "related": True,
+    }
+    values.update(overrides)
+    people = [
+        _person(
+            values["subject_id"], values["subject_given"],
+            values["subject_surname"], "1879", sex=values["subject_sex"],
+        ),
+        _person(
+            values["father_id"], values["father_given"],
+            values["father_surname"], "1856",
+        ),
+        _person(
+            values["son_id"], values["son_given"],
+            values["son_surname"], "1878",
+        ),
+    ]
+    relationships = []
+    if values["related"]:
+        # The older groom is the younger one's father: the two generations of
+        # one family the collision needs.
+        relationships.append(_edge(values["father_id"], "parent-child", values["son_id"]))
+    marriages = [
+        {
+            "person_a": values["subject_id"],
+            "person_b": values["father_id"],
+            "marriage_year": values["father_year"],
+        },
+        {
+            "person_a": values["subject_id"],
+            "person_b": values["son_id"],
+            "marriage_year": values["son_year"],
+        },
+    ]
+    return people, relationships, marriages
+
+
+def test_father_son_spouse_collision_pins_the_verdict_and_refusal_vocabulary():
+    """The slice contract pins the vocabulary an operator and a later after-run
+    read: one would-withhold verdict plus four refusals, printed in order."""
+    mod = _load_script()
+    assert mod.FATHER_SON_VERDICT_WITHHOLD == "would_withhold"
+    assert mod._FATHER_SON_PRINTED_REFUSALS == (
+        "missing_year",
+        "serial_remarriage",
+        "not_ancestor_related",
+        "different_surname",
+    )
+    assert mod._MAX_FATHER_SON_YEAR_DELTA == 1
+
+
+def test_father_son_spouse_collision_counts_one_event_across_two_generations():
+    """The positive shape: one subject, two same-surname grooms three days
+    apart in one month, the older groom the younger one's father."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture()
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 1
+    assert result.father_son_spouse_population == 1
+    assert result.father_son_spouse_refusals == {}
+    assert result.father_son_spouse_subjects == ("B1",)
+
+
+def test_father_son_spouse_collision_window_is_exactly_one_year():
+    """``abs(year_G - year_G') <= 1`` is the documented window: one calendar
+    year apart is still one event, two years apart is a serial remarriage."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture(son_year="1903")
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 1
+
+    people, relationships, marriages = _father_son_fixture(son_year="1904")
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 0
+    assert result.father_son_spouse_population == 1
+    assert result.father_son_spouse_refusals == {
+        mod.REFUSE_FS_SERIAL_REMARRIAGE: 1,
+    }
+    assert result.father_son_spouse_subjects == ()
+
+
+def test_father_son_spouse_collision_refuses_a_missing_marriage_year():
+    """A recorded-but-undated marriage cannot positively agree, so the shape
+    is there but the date that would decide it is not."""
+    mod = _load_script()
+    for overrides in ({"son_year": ""}, {"father_year": "not a year"}):
+        people, relationships, marriages = _father_son_fixture(**overrides)
+        result = mod.census(people, relationships, marriage_records=marriages)
+        assert result.father_son_spouse_collisions == 0, overrides
+        assert result.father_son_spouse_refusals == {
+            mod.REFUSE_FS_MISSING_YEAR: 1,
+        }, overrides
+
+
+def test_father_son_spouse_collision_refuses_a_shared_surname_without_generations():
+    """Same surname but no recorded ancestor/descendant relation: two
+    brothers-in-law of one family are not a generation collision."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture(related=False)
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 0
+    assert result.father_son_spouse_refusals == {
+        mod.REFUSE_FS_NOT_ANCESTOR_RELATED: 1,
+    }
+
+
+def test_father_son_spouse_collision_refuses_two_different_family_names():
+    """A differing surname rules the collision out whatever the dates say."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture(son_surname="Vogt")
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 0
+    assert result.father_son_spouse_refusals == {
+        mod.REFUSE_FS_DIFFERENT_SURNAME: 1,
+    }
+
+
+def test_father_son_spouse_collision_needs_the_review_index_marriages():
+    """The CSV export carries no marriage columns: without the index's
+    marriages block there is no population and no refusal to explain."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture()
+    result = mod.census(people, relationships)
+    assert result.father_son_spouse_population == 0
+    assert result.father_son_spouse_collisions == 0
+    assert result.father_son_spouse_refusals == {}
+    assert result.father_son_spouse_subjects == ()
+
+
+def test_father_son_spouse_collision_survives_a_parent_child_cycle():
+    """A malformed corpus can hold a two-way parent-child pair; the ancestor
+    walk must terminate and still see each node as the other's ancestor."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture()
+    relationships.append(_edge("G2", "parent-child", "G1"))
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 1
+    assert result.father_son_spouse_population == 1
+
+
+def test_father_son_spouse_collision_fold_only_widens_the_comparison():
+    """The documented ``ue`` -> ``u`` fold lets both umlaut spellings name one
+    family; the ancestor gate and the year window still decide the count."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture(
+        father_surname="Huegeldorf", son_surname="Hugeldorf",
+    )
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 1
+
+
+def test_father_son_spouse_collision_partitions_the_population_and_reconciles():
+    """Five twice-married subjects, one per bucket: would-withhold plus the
+    four refusal counts equal the population, and the report prints the
+    plan's count line plus one fixed refusal line."""
+    mod = _load_script()
+    people = [
+        _person("B1", "Marta", "Kessler", "1879", sex="F"),
+        _person("G1", "Karl", "Brenner", "1856"),
+        _person("G2", "Sterbweiderich", "Brenner", "1878"),
+        _person("B2", "Anna", "Kessler", "1870", sex="F"),
+        _person("H1", "Wilhelm", "Vogt", "1840"),
+        _person("H2", "Otto", "Vogt", "1872"),
+        _person("B3", "Ida", "Kessler", "1880", sex="F"),
+        _person("I1", "Jakob", "Keller", "1850"),
+        _person("I2", "Emil", "Keller", "1882"),
+        _person("B4", "Emma", "Kessler", "1875", sex="F"),
+        _person("J1", "August", "Keller", "1848"),
+        _person("J2", "Farndbrook", "Keller", "1870"),
+        _person("B5", "Klara", "Kessler", "1878", sex="F"),
+        _person("K1", "Paul", "Sterbdamm", "1852"),
+        _person("K2", "Rudolf", "Meyer", "1880"),
+    ]
+    relationships = [
+        _edge("G1", "parent-child", "G2"),
+        _edge("H1", "parent-child", "H2"),
+        _edge("I1", "parent-child", "I2"),
+        # No edge joins the J pair: same surname, no recorded generations.
+    ]
+    marriages = [
+        # would_withhold: same surname, father/son, one event
+        {"person_a": "B1", "person_b": "G1", "marriage_year": "1902"},
+        {"person_a": "B1", "person_b": "G2", "marriage_year": "1902"},
+        # serial_remarriage: same family, years apart
+        {"person_a": "B2", "person_b": "H1", "marriage_year": "1880"},
+        {"person_a": "B2", "person_b": "H2", "marriage_year": "1886"},
+        # missing_year: the deciding date is absent
+        {"person_a": "B3", "person_b": "I1", "marriage_year": "1888"},
+        {"person_a": "B3", "person_b": "I2", "marriage_year": ""},
+        # not_ancestor_related: same surname, no recorded generations
+        {"person_a": "B4", "person_b": "J1", "marriage_year": "1900"},
+        {"person_a": "B4", "person_b": "J2", "marriage_year": "1900"},
+        # different_surname: nothing to compare
+        {"person_a": "B5", "person_b": "K1", "marriage_year": "1900"},
+        {"person_a": "B5", "person_b": "K2", "marriage_year": "1901"},
+    ]
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_collisions == 1
+    assert result.father_son_spouse_population == 5
+    assert result.father_son_spouse_refusals == {
+        mod.REFUSE_FS_MISSING_YEAR: 1,
+        mod.REFUSE_FS_SERIAL_REMARRIAGE: 1,
+        mod.REFUSE_FS_NOT_ANCESTOR_RELATED: 1,
+        mod.REFUSE_FS_DIFFERENT_SURNAME: 1,
+    }
+    measured = result.father_son_spouse_collisions + sum(
+        result.father_son_spouse_refusals.values()
+    )
+    assert measured == result.father_son_spouse_population
+    output = mod.format_report(result)
+    assert "father_son_spouse_collisions 1 of 5 brides" in output
+    assert "father_son_spouse_refusals: missing_year=1 serial_remarriage=1 " \
+        "not_ancestor_related=1 different_surname=1" in output
+
+
+def test_father_son_spouse_collision_counts_each_subject_once():
+    """One subject with three grooms is ONE twice-married person, not one
+    count per pair; the population counts people, never pairs."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture()
+    people.append(_person("G3", "Ludwig", "Brenner", "1880"))
+    marriages.append(
+        {"person_a": "B1", "person_b": "G3", "marriage_year": "1902"}
+    )
+    result = mod.census(people, relationships, marriage_records=marriages)
+    assert result.father_son_spouse_population == 1
+    assert result.father_son_spouse_collisions == 1
+    assert result.father_son_spouse_subjects == ("B1",)
+
+
+def test_father_son_spouse_collision_report_is_name_free(tmp_path, capsys):
+    """INV-05: the default report prints counts only -- no fixture name, id,
+    stable id, marriage date text or input path -- and the CLI reads the
+    review index beside the export without an explicit --review-index."""
+    mod = _load_script()
+    people, relationships, marriages = _father_son_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
+    _write_childlist_review_index(
+        tmp_path, {}, marriages, [row["id"] for row in people]
+    )
+    assert mod.main(
+        ["--people", str(people_path), "--relationships", str(relationships_path)]
+    ) == 0
+    output = capsys.readouterr().out
+    for leaked in (
+        "Marta", "Karl", "Sterbweiderich", "Kessler", "Brenner", "stable-",
+        "G1", "G2", "B1", "1902", str(tmp_path),
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+    assert "father_son_spouse_collisions 1 of 1 brides" in output
+
+
+def _father_son_bucket_export(directory: Path) -> Path:
+    """One export carrying all five father/son buckets at once.
+
+    Five twice-married subjects, one per bucket, written as real CSV rows plus
+    the review index's ``marriages`` block -- the same shape the live census
+    reads. Each subject's grooms differ only in the one signal that decides its
+    bucket, so a mis-ordered precedence rule moves a subject between buckets
+    instead of silently keeping the totals: the would-withhold plus the four
+    refusals must still equal the population of five.
+    """
+    people = [
+        # would_withhold: same-surname grooms, father and son, one event.
+        _person("S1", "Marta", "Kessler", "1879", sex="F"),
+        _person("F1", "Karl", "Brenner", "1856"),
+        _person("F2", "Sterbweiderich", "Brenner", "1878"),
+        # serial_remarriage: same family, years apart.
+        _person("S2", "Anna", "Kessler", "1870", sex="F"),
+        _person("V1", "Wilhelm", "Vogt", "1840"),
+        _person("V2", "Otto", "Vogt", "1872"),
+        # missing_year: the shape is there, the deciding date is not.
+        _person("S3", "Ida", "Kessler", "1880", sex="F"),
+        _person("K1", "Jakob", "Keller", "1850"),
+        _person("K2", "Emil", "Keller", "1882"),
+        # not_ancestor_related: same surname, no recorded generations.
+        _person("S4", "Emma", "Kessler", "1875", sex="F"),
+        _person("L1", "August", "Keller", "1848"),
+        _person("L2", "Farndbrook", "Keller", "1870"),
+        # different_surname: nothing to compare at all.
+        _person("S5", "Klara", "Kessler", "1878", sex="F"),
+        _person("M1", "Paul", "Sterbdamm", "1852"),
+        _person("M2", "Rudolf", "Meyer", "1880"),
+    ]
+    relationships = [
+        _edge("F1", "parent-child", "F2"),
+        _edge("V1", "parent-child", "V2"),
+        _edge("K1", "parent-child", "K2"),
+        # No edge joins the L pair: same surname, no recorded generations.
+    ]
+    marriages = [
+        {"person_a": "S1", "person_b": "F1", "marriage_year": "1902"},
+        {"person_a": "S1", "person_b": "F2", "marriage_year": "1902"},
+        {"person_a": "S2", "person_b": "V1", "marriage_year": "1880"},
+        {"person_a": "S2", "person_b": "V2", "marriage_year": "1886"},
+        {"person_a": "S3", "person_b": "K1", "marriage_year": "1888"},
+        {"person_a": "S3", "person_b": "K2", "marriage_year": ""},
+        {"person_a": "S4", "person_b": "L1", "marriage_year": "1900"},
+        {"person_a": "S4", "person_b": "L2", "marriage_year": "1900"},
+        {"person_a": "S5", "person_b": "M1", "marriage_year": "1900"},
+        {"person_a": "S5", "person_b": "M2", "marriage_year": "1901"},
+    ]
+    people_path, _, _ = _write_export(directory, people, relationships)
+    _write_childlist_review_index(
+        directory, {}, marriages, [row["id"] for row in people]
+    )
+    return people_path
+
+
+def _father_son_band(output: str) -> tuple[int, int]:
+    """(would-withhold, population) from the plan's colon-less count line."""
+    match = re.search(
+        r"^father_son_spouse_collisions (\d+) of (\d+) brides$",
+        output,
+        re.MULTILINE,
+    )
+    assert match is not None, (
+        f"report has no father_son_spouse_collisions band; output was:\n{output}"
+    )
+    return int(match.group(1)), int(match.group(2))
+
+
+def _father_son_refusals(output: str) -> dict[str, int]:
+    """The printed refusal buckets, in printed order, as a mapping."""
+    buckets = {}
+    for token in _counter(output, "father_son_spouse_refusals").split():
+        name, _, value = token.partition("=")
+        buckets[name] = int(value)
+    return buckets
+
+
+def test_father_son_spouse_collision_export_fixture_classifies_every_bucket(
+    tmp_path, capsys
+):
+    """The five shapes read from a real export (CSV rows + index marriages).
+
+    T01 pinned the predicate in-process; this pins it on the surface an
+    operator actually runs, so a wiring defect between the index read and the
+    report line cannot pass as a working census."""
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]) == 0
+    output = capsys.readouterr().out
+
+    assert _father_son_band(output) == (1, 5)
+    assert _father_son_refusals(output) == {
+        "missing_year": 1,
+        "serial_remarriage": 1,
+        "not_ancestor_related": 1,
+        "different_surname": 1,
+    }, output
+    assert "father_son_spouse_refusals: missing_year=1 serial_remarriage=1 " \
+        "not_ancestor_related=1 different_surname=1" in output
+
+
+def test_father_son_spouse_collision_export_fixture_reconciles(tmp_path, capsys):
+    """would-withhold plus every printed refusal equals the printed population.
+
+    Read back off the report text, not the dataclass: the reconcile an operator
+    checks is the one the numbers on screen support. The second run must be
+    byte-identical, so the memoised ancestor walk and the index read cannot
+    leak iteration order into the counts."""
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+
+    withheld, population = _father_son_band(first)
+    refusals = _father_son_refusals(first)
+    assert withheld + sum(refusals.values()) == population, first
+    assert population == 5, first
+
+    assert mod.main(argv) == 0
+    assert capsys.readouterr().out == first, (
+        "the father/son census is not deterministic across two runs"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Death-fact attribution counter (M069/S01). A death fact whose own evidence
+# row states a birth date contradicting the carrying node's birth is the
+# P2277/P2332 shape: the death of one same-named person landed on another
+# after a name-only split. Fixtures are SYNTHETIC_POOL names only (INV-05).
+# ---------------------------------------------------------------------------
+
+_DEATH_ROW_WITH_BIRTH = (
+    "                           Eduard            21 Feb 1910 Paris"
+    "                 d. 18 Oct 1918 in Paris"
+)
+
+
+def _death_fact_fixture(*, node_birth="1892", death_text=_DEATH_ROW_WITH_BIRTH):
+    """One node whose two death facts cite a family-sheet row that states a
+    birth year (1910) different from the node's own (1892)."""
+    people = [
+        _person(
+            "D1", "Marta", "Kessler", node_birth,
+            death_year="1918", death_place="Paris",
+        ),
+    ]
+    fact_evidence = {
+        ("D1", "death_year"): death_text,
+        ("D1", "death_place"): death_text,
+    }
+    return people, fact_evidence
+
+
+def test_evidence_birth_year_reads_the_birth_not_the_death_date():
+    """The row's birth year is the first year not attached to a death marker,
+    whether the death date comes after the birth (family-sheet order) or the
+    row states the death first."""
+    mod = _load_script()
+    assert mod._evidence_birth_year(_DEATH_ROW_WITH_BIRTH) == 1910
+    assert mod._evidence_birth_year("died 18 Oct 1918, born 21 Feb 1910") == 1910
+    assert mod._evidence_birth_year("d. 18 Oct 1918 in Paris") is None
+    assert mod._evidence_birth_year("") is None
+
+
+def test_death_fact_birth_mismatch_counts_the_p2277_shape_once():
+    """The positive shape: one contaminated evidence row feeds both
+    ``death_year`` and ``death_place``, and the person counts once."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture()
+    result = mod.census(people, [], fact_evidence=evidence)
+    assert result.death_fact_birth_mismatch == 1
+    assert result.death_fact_birth_mismatch_refusals == {}
+    assert result.death_fact_birth_mismatch_entries == (
+        ("D1", "death_place"),
+        ("D1", "death_year"),
+    )
+
+
+def test_death_fact_birth_mismatch_refuses_an_agreeing_birth():
+    """A row whose stated birth year equals the carrying node's is not a
+    mismatch: the fact is properly attributed."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture(
+        death_text="father:    Kessler        Marta             7 Jan 1892 Sterbweideenstal",
+    )
+    result = mod.census(people, [], fact_evidence=evidence)
+    assert result.death_fact_birth_mismatch == 0
+    assert result.death_fact_birth_mismatch_refusals == {
+        mod.REFUSE_DF_BIRTH_AGREES: 1,
+    }
+    assert result.death_fact_birth_mismatch_entries == ()
+
+
+def test_death_fact_birth_mismatch_refuses_a_row_with_no_birth_date():
+    """A death-only row states no birth date, so the death year must not be
+    misread as one."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture(
+        death_text="                           Eduard            d. 18 Oct 1918 in Paris",
+    )
+    result = mod.census(people, [], fact_evidence=evidence)
+    assert result.death_fact_birth_mismatch == 0
+    assert result.death_fact_birth_mismatch_refusals == {
+        mod.REFUSE_DF_NO_BIRTH_DATE: 1,
+    }
+
+
+def test_death_fact_birth_mismatch_refuses_a_carrier_with_no_birth():
+    """An evidence birth year cannot contradict a node that states none."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture(node_birth="")
+    result = mod.census(people, [], fact_evidence=evidence)
+    assert result.death_fact_birth_mismatch == 0
+    assert result.death_fact_birth_mismatch_refusals == {
+        mod.REFUSE_DF_NO_NODE_BIRTH: 1,
+    }
+
+
+def test_death_fact_birth_mismatch_refuses_an_empty_evidence_row():
+    """A death fact citing nothing has no row to disagree with."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture(death_text="   ")
+    result = mod.census(people, [], fact_evidence=evidence)
+    assert result.death_fact_birth_mismatch == 0
+    assert result.death_fact_birth_mismatch_refusals == {
+        mod.REFUSE_DF_NO_EVIDENCE: 1,
+    }
+
+
+def test_death_fact_birth_mismatch_ignores_non_death_facts():
+    """The population is death facts only: a conflicting birth_year row is
+    the borrowed-facts counter's surface, not this one."""
+    mod = _load_script()
+    people, _ = _death_fact_fixture()
+    result = mod.census(
+        people, [], fact_evidence={("D1", "birth_year"): _DEATH_ROW_WITH_BIRTH},
+    )
+    assert result.death_fact_birth_mismatch == 0
+    assert result.death_fact_birth_mismatch_refusals == {}
+    assert result.death_fact_birth_mismatch_entries == ()
+
+
+def test_death_fact_birth_mismatch_reports_zero_without_an_index():
+    """The CSV export states the death value but not the row that produced
+    it, so without a review index there is no population and no refusal."""
+    mod = _load_script()
+    people, _ = _death_fact_fixture()
+    result = mod.census(people, [])
+    assert result.death_fact_birth_mismatch == 0
+    assert result.death_fact_birth_mismatch_refusals == {}
+    assert result.death_fact_birth_mismatch_entries == ()
+
+
+def test_death_fact_birth_mismatch_partitions_the_population_and_reconciles():
+    """Five nodes, one per bucket: the mismatch count plus the four refusals
+    equals the population, and the report prints a sorted refusal line."""
+    mod = _load_script()
+    people = [
+        _person("D1", "Marta", "Kessler", "1892", death_year="1918"),
+        _person("D2", "Anna", "Vogt", "1892", death_year="1918"),
+        _person("D3", "Ida", "Keller", "", death_year="1918"),
+        _person("D4", "Emma", "Sterbdamm", "1892", death_year="1918"),
+        _person("D5", "Klara", "Meyer", "1892", death_year="1918"),
+    ]
+    evidence = {
+        ("D1", "death_year"): _DEATH_ROW_WITH_BIRTH,
+        ("D2", "death_year"): (
+            "father:    Vogt        Anna             7 Jan 1892 Sterbweideenstal"
+        ),
+        ("D3", "death_year"): _DEATH_ROW_WITH_BIRTH,
+        ("D4", "death_year"): (
+            "                           Anna            d. 18 Oct 1918 in Paris"
+        ),
+        ("D5", "death_year"): "",
+    }
+    result = mod.census(people, [], fact_evidence=evidence)
+    assert result.death_fact_birth_mismatch == 1
+    assert result.death_fact_birth_mismatch_refusals == {
+        mod.REFUSE_DF_BIRTH_AGREES: 1,
+        mod.REFUSE_DF_NO_NODE_BIRTH: 1,
+        mod.REFUSE_DF_NO_BIRTH_DATE: 1,
+        mod.REFUSE_DF_NO_EVIDENCE: 1,
+    }
+    measured = result.death_fact_birth_mismatch + sum(
+        result.death_fact_birth_mismatch_refusals.values()
+    )
+    assert measured == 5
+    output = mod.format_report(result)
+    assert "death_fact_birth_mismatch: 1" in output
+    assert _counter(output, "death_fact_birth_mismatch_refusals") == (
+        "birth_agrees=1 missing_node_birth=1 no_birth_date=1 no_evidence=1"
+    )
+
+
+def test_death_fact_birth_mismatch_report_is_name_free(tmp_path, capsys):
+    """INV-05: counts only -- no fixture name, id, evidence text or path."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, [])
+    _write_childlist_review_index(
+        tmp_path, evidence, [], [row["id"] for row in people],
+    )
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+    ]) == 0
+    output = capsys.readouterr().out
+    for leaked in (
+        "Marta", "Kessler", "Eduard", "Paris", "D1", "21 Feb 1910",
+        "d. 18 Oct 1918", str(tmp_path),
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+    assert "death_fact_birth_mismatch: 1" in output
+
+
+def test_death_fact_birth_mismatch_cli_is_byte_identical_across_two_runs(
+    tmp_path, capsys
+):
+    """Determinism over the new path: the evidence-row grouping and the
+    refusal map must not leak iteration order into stdout."""
+    mod = _load_script()
+    people, evidence = _death_fact_fixture()
+    people_path, relationships_path, _ = _write_export(tmp_path, people, [])
+    _write_childlist_review_index(
+        tmp_path, evidence, [], [row["id"] for row in people],
+    )
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+    ]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    assert capsys.readouterr().out == first, (
+        "the death-fact attribution census is not deterministic"
+    )
+    assert _counter(first, "death_fact_birth_mismatch") == "1"
+
+
+# ---------------------------------------------------------------------------
 # The recorded baseline in docs/open_tasks.md section 65 (M064/S01/T02)
 # ---------------------------------------------------------------------------
 

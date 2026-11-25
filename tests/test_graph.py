@@ -1161,3 +1161,163 @@ def test_plurality_same_url_counts_only_once():
     g.merge_person_attrs(p.id, birth_year="18 Mar 1862", fact_sources={"birth_year": _SRC_B})
     # Incumbent: 1 distinct URL, challenger: 1 distinct URL -- tie, no swap.
     assert p.birth_year == "1 Mar 1862"
+
+
+# ---------------------------------------------------------------------------
+# M069/S02: the spouse-generation-consistency withhold predicate. A bride
+# recorded as married to a father AND to his son within one year is one
+# marriage register event whose groom resolved to the wrong generation --
+# structural evidence, never a name-similarity guess (INV-02).
+# ---------------------------------------------------------------------------
+
+def _bride_with_father_and_son(son_year="27 Jan 1902"):
+    """A bride already married to the son of a same-surname father."""
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
+    g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
+    g.record_marriage(bride.id, son.id, son_year, "Arcis")
+    return g, bride, father, son
+
+
+def test_spouse_generation_conflict_fires_for_father_son_same_surname_within_a_year():
+    g, bride, father, _son = _bride_with_father_and_son()
+    reason = g.spouse_generation_conflict(bride.id, father.id, "24 Jan 1902")
+    assert reason is not None
+    # Reviewable wording: names both grooms, states the structural signals.
+    assert "Georg Quellenfeld" in reason and "Sterbweiderich Quellenfeld" in reason
+    assert "ancestor and descendant" in reason
+    assert "1902" in reason
+    assert "wrong generation" in reason
+    assert "not a second marriage" in reason
+
+
+def test_spouse_generation_conflict_is_read_only():
+    """The predicate answers a question: no note, edge, node or marriage
+    changes -- INV-03's withhold lives in the caller."""
+    g, bride, father, son = _bride_with_father_and_son()
+    marriages_before = dict(g._marriages)
+    notes_before = {p.id: tuple(p.notes) for p in g.people()}
+    edges_before = g.g.number_of_edges()
+    people_before = len(list(g.people()))
+
+    assert g.spouse_generation_conflict(bride.id, father.id, "1902") is not None
+
+    assert dict(g._marriages) == marriages_before
+    assert {p.id: tuple(p.notes) for p in g.people()} == notes_before
+    assert g.g.number_of_edges() == edges_before
+    assert len(list(g.people())) == people_before
+
+
+def test_spouse_generation_conflict_fires_when_the_existing_spouse_is_the_ancestor():
+    """Order-independent: the father may be the already recorded spouse and
+    the son the candidate -- the same event with the register read second."""
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", bride.id, father.id, 0.8, _evidence("register")))
+    g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
+    g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
+    assert g.spouse_generation_conflict(bride.id, son.id, "1902") is not None
+
+
+def test_spouse_generation_conflict_silent_for_serial_remarriage():
+    """Years more than one apart is the legitimate widow-remarries-the-son
+    case (or any second marriage into the same family), never withheld."""
+    g, bride, father, _son = _bride_with_father_and_son(son_year="1902")
+    assert g.spouse_generation_conflict(bride.id, father.id, "1925") is None
+
+
+def test_spouse_generation_conflict_boundary_one_year_fires_two_years_does_not():
+    g, bride, father, _son = _bride_with_father_and_son(son_year="1902")
+    assert g.spouse_generation_conflict(bride.id, father.id, "1903") is not None
+    assert g.spouse_generation_conflict(bride.id, father.id, "1904") is None
+
+
+def test_spouse_generation_conflict_silent_when_the_candidate_year_is_missing():
+    """A missing stated year is a refusal, not a conflict: the date that
+    would decide it is absent (absence is not evidence)."""
+    g, bride, father, _son = _bride_with_father_and_son(son_year="1902")
+    assert g.spouse_generation_conflict(bride.id, father.id) is None
+
+
+def test_spouse_generation_conflict_silent_when_the_existing_year_is_missing():
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
+    g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
+    g.record_marriage(bride.id, son.id, None, "Arcis")  # recorded but undated
+    assert g.spouse_generation_conflict(bride.id, father.id, "1902") is None
+
+
+def test_spouse_generation_conflict_falls_back_to_the_recorded_candidate_year():
+    """The review-apply path records the marriage first: with no explicit
+    year argument the pair's own recorded year is the candidate year."""
+    g, bride, father, _son = _bride_with_father_and_son(son_year="27 Jan 1902")
+    g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
+    assert g.spouse_generation_conflict(bride.id, father.id) is not None
+
+
+def test_spouse_generation_conflict_silent_for_unrelated_same_surname_pair():
+    """Two Quellenfelds who are not ancestor/descendant -- brothers, cousins,
+    or unrelated -- carry no generation collision."""
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    first = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    second = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", bride.id, first.id, 0.8, _evidence("a")))
+    g.add_relationship(Relationship("spouse", bride.id, second.id, 0.8, _evidence("b")))
+    g.record_marriage(bride.id, first.id, "1902", "Arcis")
+    assert g.spouse_generation_conflict(bride.id, second.id, "1902") is None
+
+
+def test_spouse_generation_conflict_silent_for_different_surnames():
+    """Ancestor/descendant spouses of the bride are not a collision when the
+    two grooms do not share a surname (the son may carry his mother's)."""
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Weber", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
+    g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
+    g.record_marriage(bride.id, son.id, "1902", "Arcis")
+    assert g.spouse_generation_conflict(bride.id, father.id, "1902") is None
+
+
+def test_spouse_generation_conflict_never_uses_name_similarity():
+    """INV-02: a near-miss surname spelling is not a shared surname -- only
+    the canonical (casefolded/punctuation-folded) form can match."""
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    father = g.get_or_create_person("Georg", "Quellenveldt", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
+    g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
+    g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
+    g.record_marriage(bride.id, son.id, "1902", "Arcis")
+    assert g.spouse_generation_conflict(bride.id, father.id, "1902") is None
+
+
+def test_spouse_generation_conflict_ignores_case_and_punctuation_in_the_surname():
+    """The canonical surname comparison folds case and punctuation, so a
+    register's ``QUELLENFELD,`` is the family-sheet's ``Quellenfeld``."""
+    g = PersonGraph()
+    bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
+    father = g.get_or_create_person("Georg", "QUELLENFELD,", VARIANTS, 0)
+    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
+    assert g.get_person(father.id).primary_surname == "QUELLENFELD,"  # display text kept
+    g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
+    g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
+    g.record_marriage(bride.id, son.id, "1902", "Arcis")
+    assert g.spouse_generation_conflict(bride.id, father.id, "1902") is not None
+
+
+def test_spouse_generation_conflict_silent_for_unknown_people_or_the_same_pair():
+    g, bride, father, son = _bride_with_father_and_son()
+    assert g.spouse_generation_conflict(bride.id, "P9999", "1902") is None
+    assert g.spouse_generation_conflict("P9999", father.id, "1902") is None
+    assert g.spouse_generation_conflict(bride.id, son.id, "1902") is None

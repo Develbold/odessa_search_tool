@@ -1604,7 +1604,7 @@ def test_class1_d050a_demo_wrong_relative_routes_to_split_identity(
     # conflict). Disable it so this test isolates the D050a gate -- exactly as
     # it already disables subject_visit_conflict in the baseline phase.
     monkeypatch.setattr(_graph.PersonGraph, "split_fused_spouses", lambda self: 0)
-    monkeypatch.setattr(_graph.PersonGraph, "flag_multiple_spouses", lambda self: None)
+    monkeypatch.setattr(_graph.PersonGraph, "flag_multiple_spouses", lambda self: 0)
     assert cli.main([
         "--given", "Karl", "--surname", "Fischer",
         "--contact", "test@example.invalid",

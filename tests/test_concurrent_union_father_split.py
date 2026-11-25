@@ -485,7 +485,7 @@ def test_split_bumps_both_d085_counters_and_invalidates_the_family_index():
     # The family index is keyed on topology_version: if the split had moved
     # edges without bumping, these reads would still show all four children
     # (and both spouses) on the original father.
-    spouses_by, children_by = graph._family_index()
+    spouses_by, children_by, _parents_by = graph._family_index()
     assert set(spouses_by.get(father.id, ())) == {juliana.id}
     assert set(spouses_by.get(new_father_id, ())) == {dorothea.id}
     assert set(children_by.get(father.id, ())) == set(graph.children_of(father.id))

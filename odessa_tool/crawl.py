@@ -1449,15 +1449,23 @@ def _withhold_spouse_edge(
     depth: int,
     logger: logging.Logger,
     reason: str,
+    *,
+    log_line: bool = True,
 ) -> None:
     """Withhold one proposed spouse edge with the INV-03 shape shared by
     both spouse-consistency refusals (M042/S05, M044/S02): an INFO log line
     plus the same reviewable note on both Person nodes, carrying the pattern
-    and source so the reviewer can adjudicate the withheld union."""
-    logger.info(
-        "[depth %d] Not linking %s as spouse to %s: %s",
-        depth, relative.display_name(), subject.display_name(), reason,
-    )
+    and source so the reviewer can adjudicate the withheld union.
+
+    ``log_line=False`` suppresses the INFO line for a caller that emits its
+    own (M069/S02 logs one name-free ``[spouse-generation] action=withhold``
+    ledger line -- names belong in the reviewable NOTES, not the console).
+    The notes on both nodes are written either way."""
+    if log_line:
+        logger.info(
+            "[depth %d] Not linking %s as spouse to %s: %s",
+            depth, relative.display_name(), subject.display_name(), reason,
+        )
     graph.merge_person_attrs(
         subject.id,
         notes=[
@@ -1470,6 +1478,58 @@ def _withhold_spouse_edge(
         notes=[
             f"Not linked as spouse to {subject.display_name()}: {reason} "
             f"(pattern {candidate.pattern_name}, source {candidate.document_url})"
+        ],
+    )
+
+
+def _spouse_generation_conflict_for_pair(
+    graph: PersonGraph,
+    person_a: Person,
+    person_b: Person,
+    marriage_fact: MarriageFact | None,
+) -> tuple[str | None, str | None]:
+    """The M069/S02 collision for a proposed union, as ``(reason, spouse_id)``.
+
+    Returns ``(None, None)`` when the guard's field rollback is off, when no
+    marriage is stated (a missing year is not evidence), or on every ordinary
+    path -- serial remarriage, unrelated same-surname pair, different
+    surname. The predicate is asked in both orientations because the register
+    may list either spouse first; ``spouse_id`` is the already recorded groom
+    or bride that collides, so the caller can put the INV-03 note on all
+    three records (the withheld couple's two nodes plus the one whose union
+    already stands)."""
+    if not graph.spouse_generation_conflict_guard:
+        return None, None
+    year = marriage_fact.marriage_year if marriage_fact is not None else None
+    for shared_id, candidate_id in (
+        (person_a.id, person_b.id), (person_b.id, person_a.id),
+    ):
+        conflict = graph.spouse_generation_conflict(shared_id, candidate_id, year)
+        if conflict is not None:
+            return conflict, graph.spouse_generation_conflict_spouse(
+                shared_id, candidate_id, year,
+            )
+    return None, None
+
+
+def _note_spouse_generation_collision(
+    graph: PersonGraph,
+    person_a: Person,
+    person_b: Person,
+    conflict: str,
+    existing_spouse_id: str | None,
+) -> None:
+    """The INV-03 note on the third record of the collision: the spouse whose
+    union already stands, so the reviewer sees all three nodes. The two
+    withheld endpoints carry their own notes; this one names the withheld
+    pair explicitly (his own marriage was not the one withheld)."""
+    if existing_spouse_id in (None, person_a.id, person_b.id):
+        return
+    graph.merge_person_attrs(
+        existing_spouse_id,
+        notes=[
+            f"Marriage of {person_a.display_name()} to "
+            f"{person_b.display_name()} not recorded: {conflict}"
         ],
     )
 
@@ -2632,7 +2692,20 @@ def process_search_hit(
         # splits, and it never runs on the per-mention hot path. When it
         # declines (no stated family, a shared family member, a data-less
         # target) the routing ``resolve_identity_suffix`` chose stands.
-        identity_suffix = pf.identity_suffix or graph.resolve_identity_suffix(
+        # M069/S01: a document-derived suffix is a within-document
+        # disambiguator, not evidence that the graph's default identity is a
+        # different person. Drop it when that default already states
+        # positively agreeing birth data; the fact then routes to the default
+        # exactly as an unsuffixed repeat mention would. Own row data only --
+        # the D074 context fallback is routing metadata, never a same-person
+        # decision.
+        pf_extraction_suffix = pf.identity_suffix
+        if pf.identity_source != "parent-pair":
+            pf_extraction_suffix = graph.resolve_extraction_suffix(
+                fact_given, fact_surname, variant_table,
+                pf.birth_year, pf.birth_place, pf.identity_suffix,
+            )
+        identity_suffix = pf_extraction_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
             pf.death_year, pf.death_place,
             # M064/S03: a fact built without provenance (empty document_url)
@@ -3280,8 +3353,17 @@ def process_search_hit(
         # the same grandparent) born close enough together to fall
         # within that check's typo tolerance, but whose already-
         # recorded parents make clear they're not the same child.
+        # M069/S01: the same agreeing-default drop for a document-derived
+        # child suffix, before the graph's own conflict resolution runs.
+        pcf_extraction_suffix = pcf.child_identity_suffix
+        if pcf.child_identity_source != "parent-pair":
+            pcf_extraction_suffix = graph.resolve_extraction_suffix(
+                child_given, child_surname, variant_table,
+                pcf.child_birth_year, pcf.child_birth_place,
+                pcf.child_identity_suffix,
+            )
         child_identity_suffix = (
-            pcf.child_identity_suffix
+            pcf_extraction_suffix
             or graph.resolve_identity_suffix(
                 child_given, child_surname, variant_table, child_birth_year, child_birth_place,
                 # M064/S03: the same source-less mint guard for the child side.
@@ -3765,7 +3847,51 @@ def process_search_hit(
             graph.merge_person_attrs(person_b.id, notes=[note.format(person_a.display_name())])
             continue
 
+        # M069/S02 (D050c's shape, for the generation collision): a bride
+        # recorded as married to a father AND to his son, both marriages
+        # dated within one year, is one register event whose groom resolved
+        # by name-only matching to the wrong generation. Withhold the union
+        # -- no record_marriage, no spouse edge (its own mirror guard runs in
+        # the relatives loop below), all three Person nodes stay with a
+        # reviewable note on each (the notes name the collision), and each
+        # refusal logs one name-free INFO ledger line (deliberately not the
+        # engine's WARNING: a soft, evidence-stated guard in D050c's shape).
+        # The stated marriage stays in ``marriage_by_pair`` on purpose, for
+        # the rest of the run: the relatives loop needs that year to
+        # recognise the very edge this guard withholds, and removing it
+        # afterwards would make the mirror guard blind. ``marriage_by_pair``
+        # is only ever read per pair (never swept to record marriages), so a
+        # withheld fact stored there cannot resurrect the edge; it is a join
+        # table, not a list of unions to establish. An unrelated same-surname
+        # pair, a serial remarriage years apart, and a missing year on either
+        # side all fall through to the ordinary path.
         marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
+        conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
+            graph, person_a, person_b, mf,
+        )
+        if conflict is not None:
+            # One name-free INFO line (the M042/M044 ledger shape, D215's
+            # ``action=refuse-mint`` convention): person ids only, because the
+            # names a reviewer needs live in the INV-03 notes on the three
+            # records. Deliberately INFO, not the engine's WARNING -- a soft,
+            # evidence-stated guard, matching D050c.
+            logger.info(
+                "[depth %d] [spouse-generation] action=withhold "
+                "reason=same-surname-grooms-one-generation-apart "
+                "withheld_a=%s withheld_b=%s standing=%s",
+                depth, person_a.id, person_b.id, conflict_spouse_id or "none",
+            )
+            note = f"Marriage to {{}} not recorded: {conflict}"
+            graph.merge_person_attrs(
+                person_a.id, notes=[note.format(person_b.display_name())],
+            )
+            graph.merge_person_attrs(
+                person_b.id, notes=[note.format(person_a.display_name())],
+            )
+            _note_spouse_generation_collision(
+                graph, person_a, person_b, conflict, conflict_spouse_id,
+            )
+            continue
 
         violation = sanity.check_marriage(person_a, person_b, mf.marriage_year)
         if violation is not None:
@@ -3854,13 +3980,26 @@ def process_search_hit(
         # A missing (`None`) suffix is not a block: the ``or`` preserves the
         # pre-M050 behaviour for every candidate that carries no explicit
         # suffix, dated register rows included.
-        candidate_suffix = candidate.identity_suffix or graph.resolve_identity_suffix(
+        # M069/S01: birth-data-derived candidate suffixes get the same
+        # agreeing-default drop. Parent-pair suffixes (the register identity
+        # keyed on the resolved parent couple) are NOT birth-data
+        # disambiguators -- a same-named same-vitals person with a different
+        # parent pair is exactly the D214 split those suffixes carry -- so
+        # they are passed through untouched.
+        candidate_extraction_suffix = candidate.identity_suffix
+        if candidate.identity_source != "parent-pair":
+            candidate_extraction_suffix = graph.resolve_extraction_suffix(
+                rel_given, rel_surname, variant_table,
+                candidate.birth_year, candidate.birth_place,
+                candidate.identity_suffix,
+            )
+        candidate_suffix = candidate_extraction_suffix or graph.resolve_identity_suffix(
             rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
             # M064/S03: a candidate fact with no provenance URL cannot mint a
             # competing identity from its unevidenced datapoint.
             source_less=_fact_carries_no_source_document(candidate.document_url),
         )
-        routed_by_identity = candidate.identity_suffix is not None
+        routed_by_identity = candidate_extraction_suffix is not None
         relative = graph.get_or_create_person(
             rel_given, rel_surname, variant_table, depth + 1,
             identity_suffix=candidate_suffix,
@@ -4077,6 +4216,35 @@ def process_search_hit(
                 )
                 continue
             mf = marriage_by_pair.get(frozenset({edge_subject.id, relative.id}))
+            # M069/S02: the marriage loop's mirror, above. The withheld
+            # marriage's own relatives loop still reaches here (the row's
+            # wife/husband cell is a spouse candidate), so the edge has to be
+            # refused too -- otherwise the export shows the bride married to
+            # both generations with only the date withheld. Same predicate,
+            # same three-record note shape, same one name-free INFO line (a
+            # soft guard); every ordinary path falls through to the date
+            # checks unchanged.
+            conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
+                graph, edge_subject, relative, mf,
+            )
+            if conflict is not None:
+                # The same one name-free INFO line as the marriage loop above;
+                # the shared helper writes the INV-03 notes but not its own
+                # name-bearing log line (``log_line=False``).
+                logger.info(
+                    "[depth %d] [spouse-generation] action=withhold "
+                    "reason=same-surname-grooms-one-generation-apart "
+                    "withheld_a=%s withheld_b=%s standing=%s",
+                    depth, edge_subject.id, relative.id, conflict_spouse_id or "none",
+                )
+                _withhold_spouse_edge(
+                    graph, edge_subject, relative, candidate, depth, logger,
+                    conflict, log_line=False,
+                )
+                _note_spouse_generation_collision(
+                    graph, edge_subject, relative, conflict, conflict_spouse_id,
+                )
+                continue
             violation = sanity.check_marriage(edge_subject, relative, mf.marriage_year) if mf else None
         else:
             violation = None
@@ -4144,7 +4312,11 @@ def process_search_hit(
         sibling_a = graph.get_or_create_person(
             a_given, a_surname, variant_table, depth + 1,
             identity_suffix=(
-                sf.sibling_a_identity_suffix
+                graph.resolve_extraction_suffix(
+                    a_given, a_surname, variant_table,
+                    sf.sibling_a_birth_year, sf.sibling_a_birth_place,
+                    sf.sibling_a_identity_suffix,
+                )
                 or graph.resolve_identity_suffix(
                     a_given, a_surname, variant_table, a_birth_year, a_birth_place,
                     # M064/S03: the same source-less mint guard, sibling side.
@@ -4155,7 +4327,11 @@ def process_search_hit(
         sibling_b = graph.get_or_create_person(
             b_given, b_surname, variant_table, depth + 1,
             identity_suffix=(
-                sf.sibling_b_identity_suffix
+                graph.resolve_extraction_suffix(
+                    b_given, b_surname, variant_table,
+                    sf.sibling_b_birth_year, sf.sibling_b_birth_place,
+                    sf.sibling_b_identity_suffix,
+                )
                 or graph.resolve_identity_suffix(
                     b_given, b_surname, variant_table, b_birth_year, b_birth_place,
                     source_less=_fact_carries_no_source_document(sf.document_url),
@@ -4855,6 +5031,17 @@ def run_crawl(
         # pcf loop below is what supplies the row-stated statements. See
         # config.CrawlConfig.
         parent_statement_identity_guard=config.parent_statement_identity_guard,
+        # M069/S01: the agreeing-suffix rejoin is a graph setting as well
+        # (``--no-agreeing-suffix-rejoin`` -> ``False`` restores the pre-M069
+        # routing exactly). The person-fact and parent-child seams below are
+        # what pass it document-derived suffixes. See config.CrawlConfig.
+        agreeing_suffix_rejoin=config.agreeing_suffix_rejoin,
+        # M069/S02: the spouse-generation-consistency withhold guard is a
+        # graph setting too, so its field rollback travels with the graph the
+        # marriage loop reads (``--no-spouse-generation-conflict`` ->
+        # ``False`` restores the pre-M069 recording exactly). See
+        # config.CrawlConfig.
+        spouse_generation_conflict_guard=config.spouse_generation_conflict_guard,
     )
     # M065/S01/T04: the funnel's appended/deduped tally is process-wide, so
     # one run's count starts here and the single summary line at the end of
@@ -5217,8 +5404,10 @@ def run_crawl(
             "Family-consistency pass: %d correction(s) (see [family-consistency] ledger).",
             len(consistency_changes),
         )
-    graph.flag_multiple_spouses()
-    flagged = sum(1 for person in graph.people() if len(graph.spouses_of(person.id)) >= 2)
+    # M073/S02: the flagged count comes back from the pass itself, so the
+    # multi-spouse question is answered once instead of in a second
+    # person-by-person walk here.
+    flagged = graph.flag_multiple_spouses()
     logger.info(
         "Fused-spouse split: %d identity(ies) split, %d flagged for review",
         splits,

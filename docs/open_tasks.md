@@ -355,6 +355,13 @@ Closing this needs a synthetic REG-FM fixture added to
 regenerated against it. Deliberately left for Phase 2 ("Named Invariant
 Guards") rather than fixed here.
 
+**Closed (2026-11-24):** the gap is gone. `GOLDEN_SUBJECTS` in
+`tests/test_extraction_golden.py` now carries a synthetic REG-FM register
+(`synthetic_register_full`, read by a subject with multiple same-name rows,
+plus `synthetic_register_snippet` and `synthetic_death_register`), so
+`registers._parse_rows` is exercised productively by the committed golden
+regression -- the zero-coverage state this section recorded no longer holds.
+
 ## 10. Personal-data census (D-17, M001/S01): the pre-remediation tree and history
 
 Tracked files and git history carried one extended real family's record
@@ -789,6 +796,12 @@ carry the provenance onto `FamilyGroup` the same way
 provenance. Until that lands, the GEDCOM MARR record has no SOUR lines
 and the provenance is only visible through the review export -- a
 deliberate deferral, not a gap in R036.
+
+**Closed (2026-11-24):** the deferral landed. `gedcom_export.py` now emits
+`1 MARR` with `_emit_citations(lines, 2, fam.marriage_provenance,
+["marriage_year", "marriage_place"])`, so the MARR `SOUR` record is derived
+from the recorded-marriage provenance -- exactly the FamilyGroup extension
+point this section described.
 
 ## 15. Review documents store: measured truncation budget (R036, D022, M003/S01 T04)
 
@@ -3633,6 +3646,12 @@ short-circuited.  A fix would make ``run_search`` re-raise
 ``CacheMissError`` (the way it already re-raises ``RequestBudgetExceeded``)
 so the abort propagates as designed.
 
+**Closed (2026-11-24):** the fix landed. `site.run_search` now has an
+explicit `except CacheMissError: raise` clause ahead of the bare
+`except Exception` network guard, so a cache-only replay abort propagates
+to the runner's abort handler instead of being swallowed and finishing with
+empty results.
+
 ## 36. Register sibling/spouse edge derivation (R083): the missing-relationship recall closes to `now_found` offline; the real-corpus before/after is the owed operator step (M022/S05 T01+T02+T03)
 
 The R083 gap was that the columnar vital register parser
@@ -3772,6 +3791,13 @@ sibling edge and the fix links both.  Milestone M026.
 transcription typo (a year ~90 years off), which the chronological check
 correctly rejects as a parent edge; that is a source-data correction, not
 this code fix.
+
+**Closed (2026-11-24):** the star is now a clique. `_family_sheet_candidates`
+emits a `SiblingFact` for every unordered pair of named children in a sheet
+(the "Sibling clique (M029)" path), each carrying both siblings' own
+`birth_year`/`birth_place` plus identity suffixes -- so same-named siblings
+are disambiguated and the full `N choose 2` edge set is emitted, no longer
+only the hub-and-spoke star.
 
 ## 38. Two still-missing recall reports on the reviewed root: one source typo (INV-03 correct), one death-year identity leak (candidate fix + workarounds ideated)
 
@@ -9836,3 +9862,63 @@ and warm cache):
 
 No names, places, person ids, document URLs or timestamps appear in this
 closeout; the owed steps name commands and placeholders only.
+
+## 80. Duplicate spouse node doubles the marriage edge in the review explorer (2026-11-24)
+
+A husband can appear "married twice" in the review explorer when his wife is
+emitted as two person nodes that share one `stable_id` and identical birth
+facts, each node carrying its own marriage edge back to the husband. The two
+marriage facts share the same `stable_fact_id` (same couple, same year, same
+place) -- it is one real marriage recorded twice, not two marriages.
+
+**Trigger.** The source names the wife under two different spellings across
+the two lines that mention her:
+
+- a full spouse row (the husband's own family-sheet `wife:` line) carrying the
+  wife's maiden surname plus a complete birth date/place; and
+- a children-list marriage remark on the husband's row in his parents' sheet,
+  shaped `m. <different given name> (<maiden surname>)`, carrying no birth
+  data.
+
+The remark-only mention resolves to the same stable identity as the full
+spouse row (the parenthetical surname hint folds the two spellings together),
+so both copies land on one `stable_id` with one set of birth facts -- yet the
+same-name identity layer keeps them as two nodes instead of merging them. The
+second node is suffixed with the "Identity kept distinct ... verify this
+split is correct" note (`get_or_create_person`, `graph.py`), and carries
+`generation=null`, `linked_gedcom=false`. Each node then records its own
+marriage edge, so the explorer shows the husband married to the same woman
+twice.
+
+**Why it should not split.** The two copies carry identical birth data, which
+is the condition under which the same-name merge path should collapse them
+(the `parent_set_same` / node-only drift class of section 78). The split fired
+anyway. The same mechanism that correctly splits two same-named *siblings*
+with different birth dates (the infant-death / name-reuse case) is firing
+spuriously on a single wife whose two mentions differ only in given-name
+spelling, not in any disambiguating vital.
+
+**Not covered by M068.** Section 79's statement-identity comparison is scoped
+to *parent* cells; it does not touch the spouse-emission path, so the spouse
+duplication survives it. This is a distinct, still-open path.
+
+**Scope gap.** The wife is an affinal (non-blood) relative, so she falls
+outside the blood-relative same-name split review
+(`odessa_results/*_same_name_split_review.md`), which is why that report did
+not flag it. The duplicate-`stable_id` census (section 78) counts the two
+nodes, but this ticket is about the *doubled marriage edge* surface, which the
+census does not isolate.
+
+**To reproduce.** Load the latest review export, find a husband whose
+`marriages` list contains two entries whose two spouse nodes share one
+`stable_id`, and confirm both marriage facts carry the same `stable_fact_id`.
+Then cross-check the two source lines (spouse row vs `m.` remark) that produced
+the two mentions.
+
+**Likely fix locus.** The spouse-emission path should reconcile the
+remark-only `m. <name> (<surname>)` mention against the sheet's own spouse row
+before minting a second node, or the same-name merge gate should collapse an
+agreeing-birth pair that differs only in given-name spelling. Neither the
+duplicate-node count nor the doubled edge is asserted by any current test; the
+fix needs a battery that pins "one spouse mention + one remark mention with
+the same surname hint => one node, one marriage edge".

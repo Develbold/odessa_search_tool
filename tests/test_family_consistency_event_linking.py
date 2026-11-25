@@ -336,3 +336,196 @@ def test_ledger_lines_carry_ids_and_years_but_no_names(caplog):
         assert "Peter" not in line and "Kienholz" not in line
         assert "Sarata" not in line and "http" not in line.lower()
         assert "1864" in line or "death=-" in line
+
+
+# ---------------------------------------------------------------------------
+# 7. The pass reads the shared index, never a relationship scan per person
+# ---------------------------------------------------------------------------
+
+def _family_fixture(families: int) -> PersonGraph:
+    """A consistent several-generation graph: every family is a couple with
+    four dated children, so the reconcile pass has real per-person family
+    reads to make and nothing to repair. Synthetic names from the committed
+    pool only (INV-05)."""
+    graph = PersonGraph()
+    for family_index in range(families):
+        father = _person(
+            graph, f"Given{family_index:03d}", "Kienholz",
+            sex="M",
+        )
+        mother = _person(
+            graph, f"Spouse{family_index:03d}", "Kienholz",
+            sex="F",
+        )
+        _edge(graph, father.id, mother.id, "spouse")
+        graph.record_marriage(father.id, mother.id, str(1850 + family_index % 40), None)
+        for child_index in range(4):
+            child = _person(
+                graph, f"Child{family_index:03d}{child_index}", "Kienholz",
+                birth_year=str(1875 + family_index % 30 + child_index),
+            )
+            _edge(graph, father.id, child.id, "parent-child")
+            _edge(graph, mother.id, child.id, "parent-child")
+    return graph
+
+
+class _WalkCounter:
+    """Counts ``relationships()`` generator walks on one graph.
+
+    The pre-M073 shape walked every relationship once per person per helper
+    (spouses_of / children_of / parents_of each full-scanned), i.e. O(people)
+    or worse walks. The index-backed shape walks once per topology state, so
+    the count is a small constant on a graph the pass does not mutate.
+    Install it with ``monkeypatch.setattr(graph, "relationships",
+    counter._counting)``."""
+
+    def __init__(self, graph: PersonGraph) -> None:
+        self.walks = 0
+        self._real = graph.relationships
+
+    def _counting(self):
+        self.walks += 1
+        yield from self._real()
+
+
+def test_reconcile_answers_family_reads_from_the_index_not_a_scan_per_person(
+    monkeypatch,
+):
+    """M073/S02: every per-person family read inside the reconcile sub-passes
+    (spouses_of / children_of / parents_of / _has_family_structure /
+    _dated_family_event_years / _edge_count) answers from the shared index,
+    so the whole pass walks ``relationships()`` a small constant number of
+    times -- not once per person. Measured 3 walks for 180 people; the
+    pre-index shape walks 303 (one or more per per-person read), which this
+    test's ratio assertion rejects.
+
+    The read count is asserted too, so the walk bound cannot go vacuous by a
+    later sub-pass simply ceasing to ask: the pass must make at least one
+    family read per person AND stay far below one relationship walk per
+    person."""
+    graph = _family_fixture(30)
+    people = len(list(graph.people()))
+    assert people >= 180, people
+
+    reads = {"count": 0}
+    for helper_name in (
+        "parents_of", "spouses_of", "children_of",
+        "_indexed_children_of", "_indexed_spouses_of", "_has_family_structure",
+    ):
+        real_helper = getattr(graph, helper_name)
+
+        def counting_helper(*args, _real=real_helper, **kwargs):
+            reads["count"] += 1
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(graph, helper_name, counting_helper)
+
+    counter = _WalkCounter(graph)
+    monkeypatch.setattr(graph, "relationships", counter._counting)
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert changes == [], "the fixture must need no repair for a pure read-cost check"
+    assert reads["count"] >= people, (
+        f"the pass made only {reads['count']} family reads for {people} people; "
+        "this guard is only meaningful while it really asks per person"
+    )
+    assert counter.walks * 10 < people, (
+        f"the reconcile pass walked every relationship {counter.walks} times for "
+        f"{people} people and {reads['count']} family reads; the per-person "
+        "helpers must read the shared family index instead of scanning "
+        "relationships() per person"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8. The marriage-year projection is built once per marriage state
+# ---------------------------------------------------------------------------
+
+class _MarriageScanCounter(dict):
+    """A ``_marriages`` mapping that counts how often the year projection
+    iterates it (``items()`` is the only iteration the projection does)."""
+
+    scans = 0
+
+    def items(self):  # noqa: D401 - dict override, not a public API
+        type(self).scans += 1
+        return super().items()
+
+
+def _count_marriage_scans(graph: PersonGraph) -> None:
+    type_ = _MarriageScanCounter
+    type_.scans = 0
+    graph._marriages = type_(graph._marriages)
+    graph._marriage_years_version = None
+
+
+def test_marriage_year_projection_is_built_once_for_the_whole_pass():
+    """``_recorded_marriage_years_by_person`` used to rebuild the whole
+    {person: years} map on every call, and the reconcile sub-passes call the
+    projections per person / per candidate -- O(candidates x marriages). The
+    memo keyed on ``_marriage_version`` makes one build serve every read
+    until a union actually changes."""
+    graph = _family_fixture(12)
+    _count_marriage_scans(graph)
+
+    for person in list(graph.people()):
+        graph._dated_family_event_years(person.id)
+        graph._plausible_family_event_years(person.id, 1800)
+        graph._dated_marriage_years(person.id)
+
+    assert _MarriageScanCounter.scans == 1, (
+        f"the marriage-year projection scanned _marriages "
+        f"{_MarriageScanCounter.scans} times for {len(list(graph.people()))} "
+        "people; it must build once per marriage state"
+    )
+
+    # A new recorded union changes the state: exactly one rebuild follows,
+    # and the new year is visible. Use two people who record no union yet, so
+    # the write lands on a fresh key instead of merging into an existing one.
+    first = _person(graph, "Newly", "Kienholz", sex="M")
+    second = _person(graph, "Betrothed", "Kienholz", sex="F")
+    graph.record_marriage(first.id, second.id, "1899", None)
+    assert 1899 in graph._dated_marriage_years(first.id)
+    assert _MarriageScanCounter.scans == 2
+
+
+def test_marriage_year_projection_follows_a_moved_union():
+    """``_move_marriage`` re-keys a union without touching an edge, so the
+    projection cannot be keyed on ``_topology_version``: the moved year must
+    leave the old endpoint and appear on the new one immediately."""
+    graph = PersonGraph()
+    old = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    new = _person(graph, "Peter", "Kienholz", suffix="1860", sex="M")
+    spouse = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    graph.record_marriage(old.id, spouse.id, "1850", None)
+    # Prime the memo while the union still names the old endpoint.
+    assert graph._dated_marriage_years(old.id) == [1850]
+
+    graph._move_marriage(old.id, new.id, spouse.id)
+
+    assert graph._dated_marriage_years(new.id) == [1850]
+    assert graph._dated_marriage_years(old.id) == []
+
+
+def test_marriage_year_projection_follows_a_merge():
+    """A duplicate carrying a recorded union merges into its keeper; the
+    projection primed before the merge must not keep the year on the removed
+    identity or hide it from the keeper."""
+    graph = PersonGraph()
+    keeper = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+    )
+    duplicate = _person(graph, "Peter", "Kienholz", suffix="duplicate")
+    wife = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    _edge(graph, keeper.id, wife.id, "spouse")
+    _edge(graph, duplicate.id, wife.id, "spouse")
+    graph.record_marriage(duplicate.id, wife.id, "1850", None)
+    # Prime the memo on the duplicate's union before the pass merges it.
+    assert graph._dated_marriage_years(duplicate.id) == [1850]
+
+    graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert duplicate.id not in {person.id for person in graph.people()}
+    assert graph._dated_marriage_years(keeper.id) == [1850]

@@ -62,6 +62,13 @@ MAX_PARENTS_PER_CHILD = 2
 #: justify splitting the extra union onto its own identity (M044/S02).
 MAX_DISTINCT_SPOUSES = 2
 
+#: Two marriages of one person to spouses who are ancestor and descendant of
+#: each other and recorded within this many years are one marriage register
+#: event whose groom resolved to the wrong generation (M069/S02), not a
+#: second marriage. A legitimate serial remarriage into the same family --
+#: a widow marrying the son years later -- sits outside this window.
+MAX_SPOUSE_GENERATION_YEAR_DELTA = 1
+
 # How far an edge moves you between generations, walking person_a ->
 # person_b. Parent-child edges always point parent -> child (see
 # build_relationship), so following one lands a generation *younger*.
@@ -417,6 +424,37 @@ def _fact_positively_agrees_with_variant(
                 equal_pair = equal_pair or normalize_place(existing_value) == normalize_place(new_value)
     return stated and equal_pair
 
+
+def _fact_states_the_same_vitals(
+    person: Person, birth_year: str | None, birth_place: str | None,
+) -> bool:
+    """Does this person state EXACTLY the fact's own birth data, field by
+    field, for every pair both sides state?
+
+    Stricter than ``_fact_positively_agrees_with_variant`` on purpose: that
+    predicate tolerates a within-threshold year difference beside an equal
+    place, which is right for rejoin routing but wrong for the M069/S01
+    agreeing-suffix guard -- a document-local suffix that separates 1933 from
+    1937 must not be dropped merely because both rows share a birth place.
+    Here every both-stated pair must be equal under the machinery's own
+    comparison (same extracted year, ``normalize_place``-equal place), and at
+    least one pair must be stated. Missing data on either side is silence,
+    never agreement. No new comparison, no edit distance (INV-02)."""
+    stated = False
+    for field_name, new_value, existing_value in (
+        ("birth_year", birth_year, person.birth_year),
+        ("birth_place", birth_place, person.birth_place),
+    ):
+        if not (new_value and existing_value):
+            continue
+        stated = True
+        if field_name in ("birth_year", "death_year"):
+            if _extract_year(existing_value) != _extract_year(new_value):
+                return False
+        elif normalize_place(existing_value) != normalize_place(new_value):
+            return False
+    return stated
+
 # Fields holding a date, where two values can differ in *precision*
 # ("1902" vs "20 Oct 1902") rather than in substance.
 _DATE_FIELDS = frozenset({"birth_year", "death_year"})
@@ -704,6 +742,8 @@ class PersonGraph:
         exact_suffix_identity_route: bool = True,
         source_less_mint_guard: bool = True,
         parent_statement_identity_guard: bool = True,
+        agreeing_suffix_rejoin: bool = True,
+        spouse_generation_conflict_guard: bool = True,
     ) -> None:
         """``exact_suffix_identity_route`` is the M060/S03 routing rule's
         field rollback switch (see ``config.CrawlConfig``): with it True (the
@@ -726,10 +766,32 @@ class PersonGraph:
         row's own stated birth data) when both sides state a complete pair,
         so a repeat mention that differs only by which duplicate parent
         node resolved mints no new identity; with it False the pre-M068
-        D214 node-id comparison is restored exactly."""
+        D214 node-id comparison is restored exactly.
+
+        ``agreeing_suffix_rejoin`` is the M069/S01 agreeing-suffix rejoin's
+        field rollback (see ``config.CrawlConfig``): with it True (the
+        default) a document-derived identity suffix (the within-document
+        same-name split) is dropped when the unsuffixed DEFAULT identity
+        already states positively agreeing birth data -- the suffix exists
+        to keep two same-named rows of one document apart, not to mint a
+        second node for a person the graph already holds. It also narrows
+        ``resolve_identity_suffix``'s exact-suffix rejoin so an agreeing
+        default is never shadowed by an already-minted split variant. With
+        it False both behaviours are the pre-M069 ones exactly.
+
+        ``spouse_generation_conflict_guard`` is the M069/S02 withhold guard's
+        field rollback (see ``config.CrawlConfig``): with it True (the
+        default) the crawl's marriage loop asks
+        :meth:`spouse_generation_conflict` before recording a union and
+        withholds one whose same-surname grooms stand in different
+        generations within a year; with it False the loop records the union
+        exactly as the pre-M069 crawl did. The predicate itself is always
+        available -- the flag only decides whether the guard is applied."""
         self.exact_suffix_identity_route = exact_suffix_identity_route
         self.source_less_mint_guard = source_less_mint_guard
         self.parent_statement_identity_guard = parent_statement_identity_guard
+        self.agreeing_suffix_rejoin = agreeing_suffix_rejoin
+        self.spouse_generation_conflict_guard = spouse_generation_conflict_guard
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
@@ -773,9 +835,12 @@ class PersonGraph:
         # re-anchoring the generation root is set_generation_root
         # (topology -- the root anchors every classification), and an
         # _identity_index entry is otherwise written once at creation.
-        # merge_person_attrs / record_marriage / the date tallies need no
+        # merge_person_attrs / the date tallies need no
         # bump: no topology, no index change, and person_identity_key is a
-        # pure function of the raw name. Direct mutation of self.g /
+        # pure function of the raw name. record_marriage bumps neither of
+        # these -- it changes no node and no edge -- but it does bump
+        # ``_marriage_version`` below, which keys the marriage-year
+        # projection. Direct mutation of self.g /
         # _parent_child_graph / _identity_index outside the public methods
         # voids both memos silently.
         self._identity_version: int = 0
@@ -792,6 +857,35 @@ class PersonGraph:
         self._family_index_version: int | None = None
         self._family_spouses: dict[str, list[str]] = {}
         self._family_children: dict[str, list[str]] = {}
+        self._family_parents: dict[str, list[str]] = {}
+        # M073/S01: person -> number of incident relationship ROWS (every
+        # type, parallel evidence rows counted separately), built in the same
+        # lazy pass as the family index and keyed on the same counter. The
+        # duplicate-merge keeper tie-break asks for one person's edge count
+        # inside a nested same-name-pair loop, where the old per-call
+        # ``relationships()`` scan made the pass O(pairs x edges). Built from
+        # the raw edge walk, so it counts ROWS exactly like ``_edge_count``
+        # always has -- it is a count of evidence, not of distinct relatives,
+        # and the keeper choice depends on that distinction staying put.
+        self._family_edge_counts: dict[str, int] = {}
+        # M073/S02: person -> [recorded marriage year, ...] (one entry per
+        # recorded union endpoint, ``None`` when that union states no year),
+        # rebuilt lazily by ``_recorded_marriage_years_by_person`` when
+        # ``_marriage_years_version`` falls behind ``_marriage_version``.
+        # The post-crawl passes project a person's dated family events once
+        # per candidate (``_dated_family_event_years`` and its two siblings),
+        # and building this map inside each of those calls made the pass
+        # O(candidates x marriages). It needs its OWN counter, not
+        # ``_topology_version``: ``record_marriage`` changes no edge (called
+        # during the crawl, before any topology bump) and ``_move_marriage``
+        # re-keys a union before its caller bumps topology, so a
+        # topology-keyed memo could serve a stale key set in between. Every
+        # ``_marriages`` mutation bumps ``_marriage_version`` -- the same
+        # D085 rule the family/lineage indexes follow, applied to the one
+        # projection that is not derived from edges.
+        self._marriage_version: int = 0
+        self._marriage_years_version: int | None = None
+        self._marriage_years_by_person: dict[str, list[int | None]] = {}
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -946,6 +1040,60 @@ class PersonGraph:
         # depth_discovered, none of which change resolution.
         self._identity_version += 1
         return person
+
+    def resolve_extraction_suffix(
+        self, given: str, surname: str, variant_table: VariantTable,
+        birth_year: str | None, birth_place: str | None,
+        identity_suffix: str | None,
+    ) -> str | None:
+        """Drop a document-derived identity suffix when the unsuffixed
+        DEFAULT identity already is this person (M069/S01).
+
+        Extraction's within-document same-name split is graph-free: it
+        suffixes one same-named row of a document from that row's own birth
+        data so two same-named rows of one document cannot merge. The suffix
+        is a *document-local* disambiguator, not a claim that an identity
+        already recorded from another subject's pass is a different person.
+        When a document is re-parsed under a second subject (subject
+        matching is name-only across the whole document), the first-listed
+        same-named row wins the unsuffixed slot and a later row -- possibly
+        the one the graph already holds as its default -- receives a
+        birth-data suffix, minting a duplicate node for one real person (the
+        measured Alide shape: 4 exported records for 3 people).
+
+        The guard is positive evidence only, using the machinery's own
+        comparison (INV-02, no heuristic): if the default identity under
+        (given, surname) exists and ``_fact_positively_agrees_with_variant``
+        holds against the fact's OWN stated birth data, the suffix is
+        dropped and the caller routes to the default. A differing year, a
+        differing place, no stated data on either side, or no default
+        identity keeps the suffix exactly as before. ``agreeing_suffix_rejoin``
+        False restores the pre-M069 pass-through.
+
+        The fact's record-context (D074) birth data is deliberately NOT
+        consulted: context is identity-routing metadata, not what the row
+        states, and this guard is a same-person decision. Parent-pair
+        suffixes (register identities keyed on the parent couple) are not
+        birth-data disambiguators and callers must not pass them here."""
+        if not identity_suffix or not self.agreeing_suffix_rejoin:
+            return identity_suffix
+        given = normalize_display_casing(given)
+        surname = normalize_display_casing(surname)
+        key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            return identity_suffix
+        default_id = self._identity_index.get((key.given, key.surname, None))
+        if default_id is None:
+            return identity_suffix
+        default = self._people[default_id]
+        if not _fact_states_the_same_vitals(default, birth_year, birth_place):
+            return identity_suffix
+        logger.debug(
+            "[agreeing-suffix] action=drop-suffix reason=default-agrees "
+            "person=%s",
+            default_id,
+        )
+        return None
 
     def resolve_identity_suffix(
         self, given: str, surname: str, variant_table: VariantTable,
@@ -1188,6 +1336,28 @@ class PersonGraph:
                     else None
                 )
                 if exact_id is not None and exact_id != existing_id:
+                    # M069/S01: a split variant indexed under exactly this
+                    # birth data must not shadow a DEFAULT identity that
+                    # states the same data. If the default positively
+                    # agrees, the suffix is not disambiguating vitals at
+                    # all -- it is the residue of a within-document split
+                    # that already duplicated this person -- so the fact
+                    # belongs to the default. Without agreement the M060
+                    # rejoin is unchanged (the variant states data the
+                    # default does not).
+                    if (
+                        self.agreeing_suffix_rejoin
+                        and _fact_states_the_same_vitals(
+                            existing, birth_year, birth_place,
+                        )
+                    ):
+                        logger.debug(
+                            "[agreeing-suffix] action=prefer-default "
+                            "reason=default-agrees variant=%s person=%s",
+                            exact_id,
+                            existing_id,
+                        )
+                        return None
                     return self._log_identity_rejoined(
                         (exact_suffix, self._people[exact_id]),
                     )
@@ -2542,6 +2712,8 @@ class PersonGraph:
         existing_year, existing_place = self._marriages.get(key, (None, None))
         canonical = canonical_place(place) if place else None
         self._marriages[key] = (existing_year or year, existing_place or canonical)
+        # M073/S02: the marriage-year projection is keyed on this counter.
+        self._marriage_version += 1
         # Provenance (R016), mirroring merge_person_attrs' winner-record
         # rule: recorded exactly when this call's value wins the merge --
         # here that means the slot was empty, since marriage merging is
@@ -3118,32 +3290,48 @@ class PersonGraph:
         Spouse edges are symmetric and stored canonically (see
         build_relationship), so a spouse may sit on either end of an
         edge; both are checked. Purely read-only -- nothing here changes
-        topology or identity, so no memo bump is needed."""
-        spouse_ids: set[str] = set()
-        for rel in self.relationships():
-            if rel.type != "spouse":
-                continue
-            if rel.person_a == person_id:
-                spouse_ids.add(rel.person_b)
-            elif rel.person_b == person_id:
-                spouse_ids.add(rel.person_a)
-        return sorted(spouse_ids, key=lambda pid: int(pid[1:]))
+        topology or identity, so no memo bump is needed.
+
+        M073/S01: answered from the shared family index (one O(E) walk for
+        the whole graph, keyed on ``_topology_version``) instead of scanning
+        every relationship per call -- the O(n x e) shape the post-crawl
+        passes paid. The index keeps one entry per relationship ROW, so the
+        duplicate-evidence rows that the index's own consumers dedupe
+        deliberately are collapsed here: this method has always returned
+        distinct ids, and the set preserves that exactly."""
+        return sorted(
+            set(self._family_index()[0].get(person_id, ())),
+            key=lambda pid: int(pid[1:]),
+        )
 
     def children_of(self, person_id: str) -> list[str]:
         """The child person_ids of ``person_id`` via parent-child edges
         (which always point parent -> child, see build_relationship), in
-        deterministic numeric-id order. Read-only -- no memo bump needed."""
-        child_ids: set[str] = set()
-        for rel in self.relationships():
-            if rel.type == "parent-child" and rel.person_a == person_id:
-                child_ids.add(rel.person_b)
-        return sorted(child_ids, key=lambda pid: int(pid[1:]))
+        deterministic numeric-id order. Read-only -- no memo bump needed.
+
+        M073/S01: answered from the shared family index, deduplicated to the
+        distinct-id contract this method has always had (see
+        ``spouses_of``)."""
+        return sorted(
+            set(self._family_index()[1].get(person_id, ())),
+            key=lambda pid: int(pid[1:]),
+        )
 
     def parents_of(self, person_id: str) -> list[str]:
         """The parent person_ids of ``person_id`` via parent-child edges,
         in deterministic numeric-id order. The inverse of ``children_of``;
-        read-only, so no memo bump is needed."""
-        return sorted(self._recorded_parents(person_id), key=lambda pid: int(pid[1:]))
+        read-only, so no memo bump is needed.
+
+        M073/S01: answered from the shared family index's parents half, so
+        all three per-person family helpers read one O(E) build.
+        ``_recorded_parents`` (the statement-bearing ``_parent_child_graph``
+        read the identity guards use) remains the canonical source for those
+        guards; this method and that one are pinned to agree by
+        ``tests/test_graph_adjacency_index.py``."""
+        return sorted(
+            set(self._family_index()[2].get(person_id, ())),
+            key=lambda pid: int(pid[1:]),
+        )
 
     def existing_identities(
         self, given: str, surname: str, variant_table: VariantTable,
@@ -3215,6 +3403,146 @@ class PersonGraph:
             window = self._childbearing_window(person_id, spouse_id)
             if window is not None and _windows_overlap(window, candidate_window):
                 return spouse_id
+        return None
+
+    def _ancestor_ids(self, person_id: str) -> set[str]:
+        """Every recorded ancestor of ``person_id`` via parent-child edges.
+
+        An iterative walk with a ``seen`` set, not recursion: the
+        parent-child graph can hold a cycle (a withheld edge still reaches an
+        imported family), and a crawl must not hang on a malformed corpus.
+        Read-only -- the caller only asks a question."""
+        seen: set[str] = set()
+        stack = [person_id]
+        while stack:
+            current = stack.pop()
+            if not self._parent_child_graph.has_node(current):
+                continue
+            for parent_id in self._parent_child_graph.predecessors(current):
+                if parent_id in seen:
+                    continue
+                seen.add(parent_id)
+                stack.append(parent_id)
+        return seen
+
+    def _are_ancestor_descendant(self, left_id: str, right_id: str) -> bool:
+        """True when one id is a recorded ancestor of the other.
+
+        Structural, never name-based: the marriage guard's only
+        disambiguating signal is that the two same-surname spouses stand in
+        different generations of one family (M069)."""
+        return (
+            left_id in self._ancestor_ids(right_id)
+            or right_id in self._ancestor_ids(left_id)
+        )
+
+    def spouse_generation_conflict(
+        self,
+        person_id: str,
+        candidate_spouse_id: str,
+        candidate_marriage_year: str | None = None,
+    ) -> str | None:
+        """The father/son same-surname collision reason, or None.
+
+        ``person_id`` is the person whose two marriages collide,
+        ``candidate_spouse_id`` the spouse a marriage is about to be
+        recorded for, and ``candidate_marriage_year`` that marriage's stated
+        year (when omitted, the year already recorded for the pair is used --
+        the review-apply path records the marriage first). A conflict needs
+        all three signals from the sources themselves:
+
+        * ``candidate_spouse_id`` and one already recorded spouse share one
+          canonical surname (``normalize_name`` -- casefolded and
+          punctuation-folded, never edit distance; INV-02 forbids a
+          similarity guess),
+        * those two spouses are ancestor and descendant of each other in the
+          parent-child graph, and
+        * both marriages state a year and those years are within
+          ``MAX_SPOUSE_GENERATION_YEAR_DELTA``.
+
+        That shape is one marriage register event whose groom resolved by
+        name-only matching to the wrong generation -- a father instead of his
+        son -- so the second union is not a marriage at all (M069). Serial
+        remarriage years apart, a missing year on either side, an unrelated
+        same-surname pair, and a different-surname pair all return None: the
+        ordinary paths must stay untouched.
+
+        Read-only: it never mutates the graph, adds a note or bumps a memo.
+        INV-03 lives in the caller, which withholds the edge and keeps both
+        Person nodes."""
+        found = self._spouse_generation_conflict_pair(
+            person_id, candidate_spouse_id, candidate_marriage_year,
+        )
+        return None if found is None else found[1]
+
+    def spouse_generation_conflict_spouse(
+        self,
+        person_id: str,
+        candidate_spouse_id: str,
+        candidate_marriage_year: str | None = None,
+    ) -> str | None:
+        """The already recorded spouse :meth:`spouse_generation_conflict`
+        flags, or None.
+
+        Same predicate, same signals, same read-only guarantee -- the id is
+        separated out because the crawl's withhold guard puts its INV-03
+        note on all three nodes involved (the bride, the candidate groom and
+        the groom already recorded), and only the predicate knows which
+        existing spouse is the colliding one. Callers that only need the
+        reviewable reason call :meth:`spouse_generation_conflict`."""
+        found = self._spouse_generation_conflict_pair(
+            person_id, candidate_spouse_id, candidate_marriage_year,
+        )
+        return None if found is None else found[0]
+
+    def _spouse_generation_conflict_pair(
+        self,
+        person_id: str,
+        candidate_spouse_id: str,
+        candidate_marriage_year: str | None = None,
+    ) -> tuple[str, str] | None:
+        """``(existing_spouse_id, reason)`` for the collision, or None.
+
+        The one implementation behind both public predicates; keep the
+        wording here so the reason and the id can never disagree."""
+        person = self._people.get(person_id)
+        candidate = self._people.get(candidate_spouse_id)
+        if person is None or candidate is None or person_id == candidate_spouse_id:
+            return None
+        if candidate_marriage_year is None:
+            recorded = self.recorded_marriage(person_id, candidate_spouse_id)
+            candidate_marriage_year = recorded[0] if recorded is not None else None
+        candidate_year = _extract_year(candidate_marriage_year)
+        if candidate_year is None:
+            return None
+        candidate_surname = normalize_name(candidate.primary_surname)
+        if not candidate_surname:
+            return None
+        for existing_spouse_id in self.spouses_of(person_id):
+            if existing_spouse_id == candidate_spouse_id:
+                continue
+            existing = self._people.get(existing_spouse_id)
+            if existing is None:
+                continue
+            if normalize_name(existing.primary_surname) != candidate_surname:
+                continue
+            if not self._are_ancestor_descendant(existing_spouse_id, candidate_spouse_id):
+                continue
+            recorded = self.recorded_marriage(person_id, existing_spouse_id)
+            existing_year = _extract_year(recorded[0] if recorded is not None else None)
+            if existing_year is None:
+                continue
+            if abs(existing_year - candidate_year) > MAX_SPOUSE_GENERATION_YEAR_DELTA:
+                continue
+            return existing_spouse_id, (
+                f"{candidate.display_name()} and {existing.display_name()} share the "
+                f"surname {candidate.primary_surname!r}, are ancestor and descendant "
+                f"of each other, and both marriages are dated "
+                f"{candidate_year} and {existing_year} (within "
+                f"{MAX_SPOUSE_GENERATION_YEAR_DELTA} year) -- one marriage register "
+                "event whose groom resolved to the wrong generation, not a second "
+                "marriage"
+            )
         return None
 
     def spouse_set_has_birth_year_conflict(
@@ -3488,6 +3816,9 @@ class PersonGraph:
         new_key = frozenset({new_id, spouse_id})
         if old_key in self._marriages:
             self._marriages[new_key] = self._marriages.pop(old_key)
+            # M073/S02: the union's person key set moved; the year projection
+            # must not keep naming the old endpoint.
+            self._marriage_version += 1
         if old_key in self._marriage_provenance:
             self._marriage_provenance[new_key] = self._marriage_provenance.pop(old_key)
 
@@ -3885,6 +4216,13 @@ class PersonGraph:
             if rel.type != "parent-child":
                 continue
             self.g.remove_edge(old_id, child_id, key=key)
+            # add_relationship bumps the topology counter too, but it may
+            # return early on a duplicate-evidence edge, and the removal
+            # above already changed topology (D085) -- so the family /
+            # lineage indexes must be invalidated here, or a re-point that
+            # collapsed onto already-recorded evidence would leave
+            # ``parents_of`` naming the old parent.
+            self._topology_version += 1
             self.add_relationship(Relationship(
                 type=rel.type, person_a=new_id, person_b=child_id,
                 confidence=rel.confidence, evidence=rel.evidence,
@@ -4448,10 +4786,17 @@ class PersonGraph:
         )
 
     def _edge_count(self, person_id: str) -> int:
-        return sum(
-            1 for rel in self.relationships()
-            if rel.person_a == person_id or rel.person_b == person_id
-        )
+        """Incident relationship ROW count for one person, from the shared
+        family index (M073/S01).
+
+        This used to scan every relationship per call. The duplicate-merge
+        keeper tie-break calls it once per candidate PAIR inside a nested
+        same-name loop, which made that pass O(pairs x edges); the index is
+        built once per topology version instead. Self-edges contribute one
+        row to the count, exactly as the scan did (it counted a row when
+        either endpoint matched)."""
+        self._family_index()
+        return self._family_edge_counts.get(person_id, 0)
 
     @staticmethod
     def _has_vital_facts(person: Person) -> bool:
@@ -4462,35 +4807,57 @@ class PersonGraph:
     def _has_no_vital_facts(self, person_id: str) -> bool:
         return not self._has_vital_facts(self._people[person_id])
 
-    def _family_index(self) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-        """(person -> spouse ids, person -> child ids), rebuilt lazily when the
-        topology version has moved on.
+    def _family_index(
+        self,
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]]]:
+        """(person -> spouse ids, person -> child ids, person -> parent ids),
+        rebuilt lazily when the topology version has moved on.
 
-        ``spouses_of``/``children_of`` each scan every relationship, which is
-        the right cost for one call and quadratic for a pass that asks once per
-        person. This index is the same information, built in one edge walk and
-        keyed on ``_topology_version`` -- the D085 invalidation signal every
-        edge mutation already bumps -- so a stale index can never be served.
-        Both halves are deterministic id order, exactly like the methods they
-        stand in for, and both are read-only snapshots: callers must not
-        mutate them."""
+        ``spouses_of``/``children_of`` each scanned every relationship before
+        M073/S01, which is the right cost for one call and quadratic for a
+        pass that asks once per person. This index is the same information,
+        built in one edge walk and keyed on ``_topology_version`` -- the D085
+        invalidation signal every edge mutation already bumps -- so a stale
+        index can never be served.
+
+        The lists are RAW: one entry per relationship ROW, in insertion walk
+        order, sorted by numeric id. Parallel evidence rows for the same pair
+        therefore appear twice. That is deliberate -- the concurrent-union
+        gate counts dated children and must dedupe by child itself (see
+        ``_concurrent_union_evidence``), so collapsing rows here would change
+        a repair decision. Public helpers that promise distinct ids dedupe at
+        their own boundary.
+
+        Both the parents half and ``_family_edge_counts`` come out of the
+        same walk, so the per-person-degree question the duplicate-merge
+        tie-break asks (``_edge_count``) is O(1) instead of one full scan per
+        candidate pair. The counts include every relationship type and count
+        ROWS, exactly like the scan they replace."""
         if self._family_index_version == self._topology_version:
-            return self._family_spouses, self._family_children
+            return self._family_spouses, self._family_children, self._family_parents
         spouses: dict[str, list[str]] = {}
         children: dict[str, list[str]] = {}
+        parents: dict[str, list[str]] = {}
+        edge_counts: dict[str, int] = {}
         for rel in self.relationships():
+            edge_counts[rel.person_a] = edge_counts.get(rel.person_a, 0) + 1
+            if rel.person_b != rel.person_a:
+                edge_counts[rel.person_b] = edge_counts.get(rel.person_b, 0) + 1
             if rel.type == "spouse":
                 spouses.setdefault(rel.person_a, []).append(rel.person_b)
                 spouses.setdefault(rel.person_b, []).append(rel.person_a)
             elif rel.type == "parent-child":
                 children.setdefault(rel.person_a, []).append(rel.person_b)
-        for index in (spouses, children):
+                parents.setdefault(rel.person_b, []).append(rel.person_a)
+        for index in (spouses, children, parents):
             for ids in index.values():
                 ids.sort(key=lambda pid: int(pid[1:]))
         self._family_spouses = spouses
         self._family_children = children
+        self._family_parents = parents
+        self._family_edge_counts = edge_counts
         self._family_index_version = self._topology_version
-        return spouses, children
+        return spouses, children, parents
 
     def _indexed_spouses_of(self, person_id: str) -> list[str]:
         return list(self._family_index()[0].get(person_id, ()))
@@ -4586,12 +4953,24 @@ class PersonGraph:
         endpoints of a union carry it: the source states that marriage for
         each of them, and the pair is recorded even when the spouse edge was
         refused. A union with no stated year keeps ``None`` so a caller that
-        only needs the dated ones can filter once."""
+        only needs the dated ones can filter once.
+
+        M073/S02: the result is memoized on ``_marriage_version``. Every
+        caller (the pass's per-person and per-candidate event projections)
+        read it through ``.get(person_id)`` and iterate, so one shared map
+        serves the whole pass -- the same lazy, version-keyed shape
+        ``_family_index`` uses for the edge-derived helpers. Without the
+        memo each ``_dated_family_event_years`` call rebuilt the whole map,
+        which made the projection O(candidates x marriages)."""
+        if self._marriage_years_version == self._marriage_version:
+            return self._marriage_years_by_person
         by_person: dict[str, list[int | None]] = {}
         for key, (year, _place) in self._marriages.items():
             parsed = _extract_year(year)
             for person_id in key:
                 by_person.setdefault(person_id, []).append(parsed)
+        self._marriage_years_by_person = by_person
+        self._marriage_years_version = self._marriage_version
         return by_person
 
     def _family_postdates_stated_death(self, person_id: str, other_id: str) -> bool:
@@ -5282,6 +5661,7 @@ class PersonGraph:
             ))
 
         # Move recorded marriages and their provenance onto the keeper.
+        moved_marriages = False
         for key in list(self._marriages):
             if duplicate_id not in key:
                 continue
@@ -5293,11 +5673,16 @@ class PersonGraph:
                 self._marriages[new_key] = (existing_year or year, existing_place or place)
             else:
                 self._marriages[new_key] = (year, place)
+            moved_marriages = True
             if key in self._marriage_provenance:
                 provenance = self._marriage_provenance.pop(key)
                 target = self._marriage_provenance.setdefault(new_key, {})
                 for field_name, source in provenance.items():
                     target.setdefault(field_name, source)
+        if moved_marriages:
+            # M073/S02: the unions now name the keeper, so the marriage-year
+            # projection keyed on the old endpoint is stale.
+            self._marriage_version += 1
 
         # Remove the duplicate's edges and node before re-adding moved edges,
         # so a new edge cannot be confused with one of its own old copies.
@@ -5832,6 +6217,9 @@ class PersonGraph:
         year, place = self._marriages.pop(old_key)
         existing_year, existing_place = self._marriages.get(new_key, (None, None))
         self._marriages[new_key] = (existing_year or year, existing_place or place)
+        # M073/S02: the union's person key set moved; the year projection
+        # must not keep naming the old endpoint.
+        self._marriage_version += 1
         provenance = self._marriage_provenance.pop(old_key, {})
         if provenance:
             target = self._marriage_provenance.setdefault(new_key, {})
@@ -5915,7 +6303,7 @@ class PersonGraph:
         # of O(edges) per person. A move only ever ADDS family to a receiving
         # adult that never states a child death, so the snapshot stays sound
         # for every later candidate.
-        spouses_by, children_by = self._family_index()
+        spouses_by, children_by, _parents_by = self._family_index()
         # Explicit sibling edges (the source's own row linking two children of
         # one couple) are the one family link that survives when the father
         # edge was refused: tier 4 of the target search reads them, so the
@@ -6753,7 +7141,7 @@ class PersonGraph:
         seen: set[tuple[str, str]] = set()
         # One index build for the whole pass: withhold_relationship bumps the
         # topology counter, so asking per edge would rebuild it per removal.
-        _, children_by = self._family_index()
+        _, children_by, _parents_by = self._family_index()
         for rel in list(self.relationships()):
             if rel.type != "parent-child":
                 continue
@@ -6855,9 +7243,10 @@ class PersonGraph:
             f"parent of both"
         )
 
-    def flag_multiple_spouses(self) -> None:
+    def flag_multiple_spouses(self) -> int:
         """Add a stable 'Linked to N spouses (names) -- verify ...' note
-        to every person still linked to >=2 spouses.
+        to every person still linked to >=2 spouses, and return how many
+        people were flagged.
 
         After split_fused_spouses has separated the conflicting clusters,
         a person with >=2 remaining spouses is the *legitimate* remarriage
@@ -6867,11 +7256,20 @@ class PersonGraph:
         must still see that multiple spouses exist and judge them, which
         this note makes visible in every export. The note is deduped by
         the 'Linked to ' prefix, so a re-run replaces the old note rather
-        than stacking a second one (idempotent)."""
+        than stacking a second one (idempotent).
+
+        M073/S02: the count is returned from THIS loop instead of the caller
+        walking every person a second time for the summary line. The spouse
+        lists come from the shared family index, so the whole pass is one
+        index build plus O(people + edges) -- the old shape asked a
+        full-scan ``spouses_of`` per person here and then again in the
+        caller."""
+        flagged = 0
         for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
             spouse_ids = self.spouses_of(person_id)
             if len(spouse_ids) < 2:
                 continue
+            flagged += 1
             names = sorted(self._people[s].display_name() for s in spouse_ids)
             note = (
                 f"Linked to {len(spouse_ids)} spouses ({', '.join(names)}) -- verify "
@@ -6881,6 +7279,7 @@ class PersonGraph:
             person = self._people[person_id]
             person.notes = [n for n in person.notes if not n.startswith("Linked to ")]
             person.notes.append(note)
+        return flagged
 
 
 def _spouse_years_conflict(a: str | None, b: str | None) -> bool:

@@ -171,6 +171,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "comparison exactly",
     )
     parser.add_argument(
+        "--no-agreeing-suffix-rejoin", action="store_false",
+        dest="agreeing_suffix_rejoin", default=True,
+        help="Do not rejoin an extraction-derived identity suffix to an "
+             "unsuffixed default identity that already states agreeing birth "
+             "data (default: rejoin). A document-local same-name suffix exists "
+             "to keep two same-named rows of one document apart; when the "
+             "document is re-parsed under another subject and the graph "
+             "already holds that person as its default, the suffix otherwise "
+             "mints a duplicate node. Turning this off restores today's "
+             "routing exactly, including the exact-suffix rejoin shadowing "
+             "an agreeing default",
+    )
+    parser.add_argument(
         "--no-residual-same-statement-merge", action="store_false",
         dest="residual_same_statement_merge", default=True,
         help="Do not merge duplicate identities whose parent STATEMENTS agree "
@@ -183,6 +196,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "of refusing on the node difference, and the concurrent-union and "
              "fused-spouse markers still refuse it. Turning this off restores "
              "today's node-id refusal exactly",
+    )
+    parser.add_argument(
+        "--no-spouse-generation-conflict", action="store_false",
+        dest="spouse_generation_conflict_guard", default=True,
+        help="Do not withhold a marriage whose two same-surname grooms are "
+             "ancestor and descendant of each other and whose two marriages are "
+             "dated within one year (default: withhold). Name-only matching can "
+             "resolve a register groom to his own father, so one marriage event "
+             "reads as a bride married to both a father and his son; the guard "
+             "withholds the later union with an INV-03 note on the bride and both "
+             "grooms, keeping every Person node. Turning this off restores the "
+             "pre-M069 recording exactly",
     )
     parser.add_argument(
         "--no-day-level-birth-tolerance", action="store_false",
@@ -607,6 +632,8 @@ def main(argv: list[str] | None = None) -> int:
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,
         parent_statement_identity_guard=args.parent_statement_identity_guard,
+        agreeing_suffix_rejoin=args.agreeing_suffix_rejoin,
+        spouse_generation_conflict_guard=args.spouse_generation_conflict_guard,
         residual_same_statement_merge=args.residual_same_statement_merge,
         day_level_birth_tolerance=args.day_level_birth_tolerance,
         verdict_migration=args.verdict_migration,

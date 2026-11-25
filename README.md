@@ -109,8 +109,10 @@ Key options:
 | `--no-surname-harvest-guard` | Do not restrict a person's surname set to the own-cell surname and a recorded marriage partner's surname (default: restrict). The `geb. X`/`verh. X` accumulator reads markers anywhere in a document, so surnames from remarks and neighbouring families' rows can land on a node; the guard removes them, keeps the node with an explanatory note naming the count only, and never touches the identity key. Turning it off restores today's full harvest exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-source-less-mint-guard` | Do not withhold the identity splits the mint guard blocks (default: withhold). Two kinds of fact must not create a competing same-name node: one that carries no source document of its own (nothing in the record evidences its datapoint) and one whose stated birth data positively agrees with the existing default identity (it is evidence of the same person). Either way the fact stays on the existing default identity with an explanatory note (INV-03); an agreement that is ambiguous -- the birth datum agrees while a differently dated death event disagrees -- is withheld the same way and left as a reviewable source-disagreement note. Turning it off restores today's minting exactly -- each of those facts splits off its own identity (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-parent-statement-identity-guard` | Do not compare parent statements before splitting a child onto a pair-specific identity (default: compare). The third-parent split otherwise compares the resolved parent *node ids*, so the same two parent names -- with the same birth data stated on the row -- can read as a different family merely because one lookup answered with a duplicate node, and two mentions of one record then mint competing child identities. The guard compares each parent cell exactly as the row states it (canonical name plus that row's birth year and place, persisted on the child's parent edges at record time so a later merge of a parent node cannot change it): identical statements mint nothing -- the extra parent stays unlinked with an explanatory note and one name-free `[parent-statement]` log line -- while a genuinely different pair still splits exactly as before. Turning it off restores today's node-id comparison exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-agreeing-suffix-rejoin` | Do not rejoin an extraction-derived identity suffix to an unsuffixed default identity that already states the same birth data (default: rejoin). Extraction's within-document same-name split suffixes one row from that row's own birth data so two same-named rows of one document cannot merge; the suffix is document-local, not a claim that a person recorded from another subject's pass is someone else. When a document is re-parsed under a second subject (subject matching is name-only across the document), the first-listed same-named row wins the unsuffixed slot and a later row the graph already holds as its default can receive a birth-data suffix, minting a duplicate node for one real person (four exported records for three people). The rejoin drops such a suffix when the default identity states exactly the same birth data (the machinery's own year/place comparisons, never a heuristic), and it stops the exact-suffix rejoin from shadowing that agreeing default; a different year or place, missing data, or no default keeps the suffix exactly as before. Turning it off restores today's routing exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-residual-same-statement-merge` | Do not merge duplicate identities whose parent statements agree while their parent nodes differ (default: merge). The duplicate-merge predicate compares parent sets by resolved node ids, so two same-named children whose parents are the same people stating the same birth data stay split forever once those parents duplicated into two nodes. The relaxation lets such a pair fall through to the vital-data, anchor and redundancy checks instead of refusing on the node difference, and the concurrent-union and fused-spouse markers still refuse it; turning it off restores today's node-id refusal exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-day-level-birth-tolerance` | Do not tolerate a same-year day/month birth difference when merging duplicate identities (default: tolerate). Two sheets transcribing one person can disagree by a day or a month; the predicate otherwise compares the stated dates on year, month and day, so the pair reads as incompatible and stays split. The tolerance compares the dates on year alone, so a same-year pair merges; a different year or a conflicting place still refuses, and the fused-spouse/concurrent-union markers outrank it. Turning it off restores today's year+month+day comparison exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-spouse-generation-conflict` | Do not withhold a marriage whose two same-surname grooms are ancestor and descendant of each other and whose two marriages are dated within one year (default: withhold). Name-only matching can resolve a marriage register's groom to his own father when father and son share the surname, so one register event reads as a bride married to **both** a father and his son in the same year. That shape is structural and comes from the sources themselves: the two grooms share a canonical surname, stand ancestor/descendant of each other in the recorded parent-child graph, and both marriages state a year within one. The guard withholds the later union -- no marriage, no spouse edge, all three `Person` nodes kept with a reviewable note naming the collision (`INV-03`) and one name-free `INFO` line -- while serial remarriage years apart, a missing year on either side, an unrelated same-surname pair and a different-surname pair all take the ordinary path untouched. Turning it off restores the pre-M069 recording exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
@@ -1831,6 +1833,24 @@ same-year refusal or the redundancy/anchor checks, so two data-bearing
 identities holding their own families are still refused, never merged by the
 tolerance alone.
 
+One more duplicate comes from extraction rather than the graph. Extraction's
+within-document same-name split is graph-free: it suffixes one same-named row
+of a document from that row's own birth data so two rows of one document
+cannot merge. The suffix is a document-local disambiguator, not a claim that a
+person already recorded from another subject's pass is a different person.
+Subject matching is name-only, so re-parsing a multi-family document under a
+second same-named subject can give the first-listed same-named row the
+unsuffixed slot and hand a later row -- possibly the one the graph already
+holds as its default -- a birth-data suffix, minting a duplicate node for one
+real person. With `agreeing_suffix_rejoin` on, such a suffix is dropped when
+the unsuffixed default identity states exactly the same birth data (year and
+place compared with the machinery's own rules; a different year or place,
+missing data on either side, or no default keeps the suffix), and the
+exact-suffix rejoin no longer shadows that agreeing default. A genuinely
+different same-named person still keeps its suffix, so the within-document
+split for two different children is unchanged
+(`--no-agreeing-suffix-rejoin` restores the old routing exactly).
+
 Documents can also disagree on the stated birth year itself while still
 describing one person. When documents disagree on a stated year -- still
 close enough to mean one person, under the split threshold above -- the
@@ -2034,6 +2054,38 @@ This is inherently noisy. Known limitations:
 
 Treat the output as a **research aid that needs manual review**, not a
 ground-truth family tree.
+
+### The post-crawl repair tail
+
+After the crawl stops, `PersonGraph.reconcile_family_consistency` runs eleven
+ordered sub-passes over the whole graph (reassign a wrong-generation father,
+move misattributed deaths, merge duplicate identities, split a
+concurrent-union father, withhold impossible parent-child edges, and so on),
+then `split_fused_spouses` and `flag_multiple_spouses` add their splits and
+review notes. These passes are the export tail's dominant cost.
+
+Since M073 the per-person family questions (`spouses_of`, `children_of`,
+`parents_of`) and the keeper tie-break's edge count are answered from ONE
+shared adjacency index -- a single O(edges) walk rebuilt lazily whenever the
+topology changes -- instead of rescanning every relationship per call. The
+passes are therefore O(people + edges) rather than O(people x edges). No
+repair decision changed: `tests/test_post_crawl_output_stability.py` runs the
+whole tail twice, once with the pre-M073 full-scan helpers monkeypatched back
+in, and pins GEDCOM, CSV and the repaired graph (people, notes, relationships)
+to byte-identical output, plus a digest of that output.
+
+Two offline, synthetic-only scripts measure it and are safe to run anywhere:
+
+```bash
+python scripts/profile_post_crawl_passes.py            # which sub-pass dominates
+python scripts/measure_post_crawl_index_speedup.py     # pre-M073 vs indexed wall clock
+```
+
+`profile_post_crawl_passes.py` reads the sub-pass list out of
+`reconcile_family_consistency`'s own source, so it cannot drift from the code
+it profiles. `measure_post_crawl_index_speedup.py` reports roughly 4-5x on a
+synthetic graph of a few thousand people; the gain grows with graph size,
+because the removed cost was quadratic.
 
 ## Test cases
 
