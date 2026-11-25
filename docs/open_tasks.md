@@ -5742,7 +5742,7 @@ The committed proof surfaces are the command, the two test files named
 above, and this record.
 
 
-## 53. MARR register fused when-columns: the manufactured name/place fusion is fixed in the row parser, the source-glued residue is open (quick task, 2026-11-16)
+## 53. MARR register fused when-columns: the manufactured name/place fusion is fixed in the row parser, the source-glued residue is resolved (quick task, 2026-11-16; residue M071/S06 T01, 2026-11-25)
 
 **Fixed (the manufactured half).** Some of this register family's headers
 write adjacent column labels with a single space -- `Date   Year Bride
@@ -5769,9 +5769,9 @@ strings 1,431 -> 6 across those documents; numeric marriage_place rows
 digit-name people, 36 polluted marriage facts and 17 relationship edges;
 the same re-measure post-fix leaves only the residue below.
 
-**The residue (open -- source-glued, deliberately not fixed here).** The
+**The residue as measured before M071/S06 (source-glued, not manufactured).** The
 7 surviving bad rows are register/transcription shapes, not column
-geometry, and need their own conservative policy:
+geometry, and needed their own conservative policy:
 
 - 5 rows in one Volhynia register whose groom name cell itself states a
   birth date, `<Surname>, <d/m/yy>` (a person's birth date written inside
@@ -5783,6 +5783,35 @@ geometry, and need their own conservative policy:
 - 1 row whose source states a truncated year (`<day month> <3-digit
   year>`); `_date_and_place` correctly refuses a 3-digit year and the
   place keeps the truncated token.
+
+**Resolved (M071/S06 T01, 2026-11-25).** `registers.py` now carries one
+named, conservative policy per shape; nothing is recovered by guessing.
+A name cell that does not state `<surname>, <given>` because its given
+slot holds a birth date or an age, or that opens with a transcriber's
+age note, is withheld whole (`MARR_POLICY_NAME_CELL_BIRTH_DATE`,
+`MARR_POLICY_NAME_CELL_AGE_NOTE`) -- the row is skipped and the policy is
+logged, never a digit-tainted name. A label-named Year band drops its own
+truncated 3-digit year (`MARR_POLICY_TRUNCATED_YEAR_BAND`) so the place
+survives without it. Two same-family shapes the sweep also surfaced are
+handled by label evidence: a fused `Age Bride` header peels its labelled
+age out of the bride cell (`MARR_POLICY_FUSED_AGE_BAND`), and trailing
+film/register/page runs a wrapped header left in the when band are
+dropped, never read as a place (`MARR_POLICY_TRAILING_PAGE_BAND`).
+Measured on the operator's cache (name-free counts, 60 MARR documents):
+digit-bearing names 361 -> 0 and marriage places containing any digit
+token 403 -> 0; only the three named source documents changed
+(vol186xm 1230 -> 1225 rows, rohr187m 446 -> 445, eurekam 403 -> 403 with
+cleaned names/places). `tests/test_registers_marr_residue.py` pins every
+shape, the no-overtrigger case, the named-policy log line and the
+export-level guarantee.
+
+Still open, same family: the MARR header finder reads one header line,
+so a register whose header wraps (eurekam's second line carries
+`Marriage` / `Reg` / `Pag`) is not merged; the page numbers are dropped
+as a trailing band, but a wrapped header that hid a real Place column
+would still lose it. The Volhynia `D/M` column is likewise not a when
+role, so those rows state no marriage date. Neither shape belongs to the
+source-glued residue; both need a wrapped/extra-column header decision.
 
 Same-family open work: the documented EXTR-01 family-sheet single-space
 bug (section 11) includes the sibling shape where a Koblenz `wife:`/
