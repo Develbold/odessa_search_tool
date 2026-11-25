@@ -3856,11 +3856,15 @@ def process_search_hit(
         # reviewable note on each (the notes name the collision), and each
         # refusal logs one name-free INFO ledger line (deliberately not the
         # engine's WARNING: a soft, evidence-stated guard in D050c's shape).
-        # The stated marriage stays in ``marriage_by_pair`` on purpose: the
-        # relatives loop needs that year to recognise the very edge this
-        # guard withholds. An unrelated same-surname pair, a serial
-        # remarriage years apart, and a missing year on either side all fall
-        # through to the ordinary path.
+        # The stated marriage stays in ``marriage_by_pair`` on purpose, for
+        # the rest of the run: the relatives loop needs that year to
+        # recognise the very edge this guard withholds, and removing it
+        # afterwards would make the mirror guard blind. ``marriage_by_pair``
+        # is only ever read per pair (never swept to record marriages), so a
+        # withheld fact stored there cannot resurrect the edge; it is a join
+        # table, not a list of unions to establish. An unrelated same-surname
+        # pair, a serial remarriage years apart, and a missing year on either
+        # side all fall through to the ordinary path.
         marriage_by_pair[frozenset({person_a.id, person_b.id})] = mf
         conflict, conflict_spouse_id = _spouse_generation_conflict_for_pair(
             graph, person_a, person_b, mf,
@@ -5400,8 +5404,10 @@ def run_crawl(
             "Family-consistency pass: %d correction(s) (see [family-consistency] ledger).",
             len(consistency_changes),
         )
-    graph.flag_multiple_spouses()
-    flagged = sum(1 for person in graph.people() if len(graph.spouses_of(person.id)) >= 2)
+    # M073/S02: the flagged count comes back from the pass itself, so the
+    # multi-spouse question is answered once instead of in a second
+    # person-by-person walk here.
+    flagged = graph.flag_multiple_spouses()
     logger.info(
         "Fused-spouse split: %d identity(ies) split, %d flagged for review",
         splits,

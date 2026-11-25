@@ -854,6 +854,17 @@ class PersonGraph:
         self._family_index_version: int | None = None
         self._family_spouses: dict[str, list[str]] = {}
         self._family_children: dict[str, list[str]] = {}
+        self._family_parents: dict[str, list[str]] = {}
+        # M073/S01: person -> number of incident relationship ROWS (every
+        # type, parallel evidence rows counted separately), built in the same
+        # lazy pass as the family index and keyed on the same counter. The
+        # duplicate-merge keeper tie-break asks for one person's edge count
+        # inside a nested same-name-pair loop, where the old per-call
+        # ``relationships()`` scan made the pass O(pairs x edges). Built from
+        # the raw edge walk, so it counts ROWS exactly like ``_edge_count``
+        # always has -- it is a count of evidence, not of distinct relatives,
+        # and the keeper choice depends on that distinction staying put.
+        self._family_edge_counts: dict[str, int] = {}
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -3256,32 +3267,48 @@ class PersonGraph:
         Spouse edges are symmetric and stored canonically (see
         build_relationship), so a spouse may sit on either end of an
         edge; both are checked. Purely read-only -- nothing here changes
-        topology or identity, so no memo bump is needed."""
-        spouse_ids: set[str] = set()
-        for rel in self.relationships():
-            if rel.type != "spouse":
-                continue
-            if rel.person_a == person_id:
-                spouse_ids.add(rel.person_b)
-            elif rel.person_b == person_id:
-                spouse_ids.add(rel.person_a)
-        return sorted(spouse_ids, key=lambda pid: int(pid[1:]))
+        topology or identity, so no memo bump is needed.
+
+        M073/S01: answered from the shared family index (one O(E) walk for
+        the whole graph, keyed on ``_topology_version``) instead of scanning
+        every relationship per call -- the O(n x e) shape the post-crawl
+        passes paid. The index keeps one entry per relationship ROW, so the
+        duplicate-evidence rows that the index's own consumers dedupe
+        deliberately are collapsed here: this method has always returned
+        distinct ids, and the set preserves that exactly."""
+        return sorted(
+            set(self._family_index()[0].get(person_id, ())),
+            key=lambda pid: int(pid[1:]),
+        )
 
     def children_of(self, person_id: str) -> list[str]:
         """The child person_ids of ``person_id`` via parent-child edges
         (which always point parent -> child, see build_relationship), in
-        deterministic numeric-id order. Read-only -- no memo bump needed."""
-        child_ids: set[str] = set()
-        for rel in self.relationships():
-            if rel.type == "parent-child" and rel.person_a == person_id:
-                child_ids.add(rel.person_b)
-        return sorted(child_ids, key=lambda pid: int(pid[1:]))
+        deterministic numeric-id order. Read-only -- no memo bump needed.
+
+        M073/S01: answered from the shared family index, deduplicated to the
+        distinct-id contract this method has always had (see
+        ``spouses_of``)."""
+        return sorted(
+            set(self._family_index()[1].get(person_id, ())),
+            key=lambda pid: int(pid[1:]),
+        )
 
     def parents_of(self, person_id: str) -> list[str]:
         """The parent person_ids of ``person_id`` via parent-child edges,
         in deterministic numeric-id order. The inverse of ``children_of``;
-        read-only, so no memo bump is needed."""
-        return sorted(self._recorded_parents(person_id), key=lambda pid: int(pid[1:]))
+        read-only, so no memo bump is needed.
+
+        M073/S01: answered from the shared family index's parents half, so
+        all three per-person family helpers read one O(E) build.
+        ``_recorded_parents`` (the statement-bearing ``_parent_child_graph``
+        read the identity guards use) remains the canonical source for those
+        guards; this method and that one are pinned to agree by
+        ``tests/test_graph_adjacency_index.py``."""
+        return sorted(
+            set(self._family_index()[2].get(person_id, ())),
+            key=lambda pid: int(pid[1:]),
+        )
 
     def existing_identities(
         self, given: str, surname: str, variant_table: VariantTable,
@@ -4726,10 +4753,17 @@ class PersonGraph:
         )
 
     def _edge_count(self, person_id: str) -> int:
-        return sum(
-            1 for rel in self.relationships()
-            if rel.person_a == person_id or rel.person_b == person_id
-        )
+        """Incident relationship ROW count for one person, from the shared
+        family index (M073/S01).
+
+        This used to scan every relationship per call. The duplicate-merge
+        keeper tie-break calls it once per candidate PAIR inside a nested
+        same-name loop, which made that pass O(pairs x edges); the index is
+        built once per topology version instead. Self-edges contribute one
+        row to the count, exactly as the scan did (it counted a row when
+        either endpoint matched)."""
+        self._family_index()
+        return self._family_edge_counts.get(person_id, 0)
 
     @staticmethod
     def _has_vital_facts(person: Person) -> bool:
@@ -4740,35 +4774,57 @@ class PersonGraph:
     def _has_no_vital_facts(self, person_id: str) -> bool:
         return not self._has_vital_facts(self._people[person_id])
 
-    def _family_index(self) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-        """(person -> spouse ids, person -> child ids), rebuilt lazily when the
-        topology version has moved on.
+    def _family_index(
+        self,
+    ) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]]]:
+        """(person -> spouse ids, person -> child ids, person -> parent ids),
+        rebuilt lazily when the topology version has moved on.
 
-        ``spouses_of``/``children_of`` each scan every relationship, which is
-        the right cost for one call and quadratic for a pass that asks once per
-        person. This index is the same information, built in one edge walk and
-        keyed on ``_topology_version`` -- the D085 invalidation signal every
-        edge mutation already bumps -- so a stale index can never be served.
-        Both halves are deterministic id order, exactly like the methods they
-        stand in for, and both are read-only snapshots: callers must not
-        mutate them."""
+        ``spouses_of``/``children_of`` each scanned every relationship before
+        M073/S01, which is the right cost for one call and quadratic for a
+        pass that asks once per person. This index is the same information,
+        built in one edge walk and keyed on ``_topology_version`` -- the D085
+        invalidation signal every edge mutation already bumps -- so a stale
+        index can never be served.
+
+        The lists are RAW: one entry per relationship ROW, in insertion walk
+        order, sorted by numeric id. Parallel evidence rows for the same pair
+        therefore appear twice. That is deliberate -- the concurrent-union
+        gate counts dated children and must dedupe by child itself (see
+        ``_concurrent_union_evidence``), so collapsing rows here would change
+        a repair decision. Public helpers that promise distinct ids dedupe at
+        their own boundary.
+
+        Both the parents half and ``_family_edge_counts`` come out of the
+        same walk, so the per-person-degree question the duplicate-merge
+        tie-break asks (``_edge_count``) is O(1) instead of one full scan per
+        candidate pair. The counts include every relationship type and count
+        ROWS, exactly like the scan they replace."""
         if self._family_index_version == self._topology_version:
-            return self._family_spouses, self._family_children
+            return self._family_spouses, self._family_children, self._family_parents
         spouses: dict[str, list[str]] = {}
         children: dict[str, list[str]] = {}
+        parents: dict[str, list[str]] = {}
+        edge_counts: dict[str, int] = {}
         for rel in self.relationships():
+            edge_counts[rel.person_a] = edge_counts.get(rel.person_a, 0) + 1
+            if rel.person_b != rel.person_a:
+                edge_counts[rel.person_b] = edge_counts.get(rel.person_b, 0) + 1
             if rel.type == "spouse":
                 spouses.setdefault(rel.person_a, []).append(rel.person_b)
                 spouses.setdefault(rel.person_b, []).append(rel.person_a)
             elif rel.type == "parent-child":
                 children.setdefault(rel.person_a, []).append(rel.person_b)
-        for index in (spouses, children):
+                parents.setdefault(rel.person_b, []).append(rel.person_a)
+        for index in (spouses, children, parents):
             for ids in index.values():
                 ids.sort(key=lambda pid: int(pid[1:]))
         self._family_spouses = spouses
         self._family_children = children
+        self._family_parents = parents
+        self._family_edge_counts = edge_counts
         self._family_index_version = self._topology_version
-        return spouses, children
+        return spouses, children, parents
 
     def _indexed_spouses_of(self, person_id: str) -> list[str]:
         return list(self._family_index()[0].get(person_id, ()))
@@ -6193,7 +6249,7 @@ class PersonGraph:
         # of O(edges) per person. A move only ever ADDS family to a receiving
         # adult that never states a child death, so the snapshot stays sound
         # for every later candidate.
-        spouses_by, children_by = self._family_index()
+        spouses_by, children_by, _parents_by = self._family_index()
         # Explicit sibling edges (the source's own row linking two children of
         # one couple) are the one family link that survives when the father
         # edge was refused: tier 4 of the target search reads them, so the
@@ -7031,7 +7087,7 @@ class PersonGraph:
         seen: set[tuple[str, str]] = set()
         # One index build for the whole pass: withhold_relationship bumps the
         # topology counter, so asking per edge would rebuild it per removal.
-        _, children_by = self._family_index()
+        _, children_by, _parents_by = self._family_index()
         for rel in list(self.relationships()):
             if rel.type != "parent-child":
                 continue
@@ -7133,9 +7189,10 @@ class PersonGraph:
             f"parent of both"
         )
 
-    def flag_multiple_spouses(self) -> None:
+    def flag_multiple_spouses(self) -> int:
         """Add a stable 'Linked to N spouses (names) -- verify ...' note
-        to every person still linked to >=2 spouses.
+        to every person still linked to >=2 spouses, and return how many
+        people were flagged.
 
         After split_fused_spouses has separated the conflicting clusters,
         a person with >=2 remaining spouses is the *legitimate* remarriage
@@ -7145,11 +7202,20 @@ class PersonGraph:
         must still see that multiple spouses exist and judge them, which
         this note makes visible in every export. The note is deduped by
         the 'Linked to ' prefix, so a re-run replaces the old note rather
-        than stacking a second one (idempotent)."""
+        than stacking a second one (idempotent).
+
+        M073/S02: the count is returned from THIS loop instead of the caller
+        walking every person a second time for the summary line. The spouse
+        lists come from the shared family index, so the whole pass is one
+        index build plus O(people + edges) -- the old shape asked a
+        full-scan ``spouses_of`` per person here and then again in the
+        caller."""
+        flagged = 0
         for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
             spouse_ids = self.spouses_of(person_id)
             if len(spouse_ids) < 2:
                 continue
+            flagged += 1
             names = sorted(self._people[s].display_name() for s in spouse_ids)
             note = (
                 f"Linked to {len(spouse_ids)} spouses ({', '.join(names)}) -- verify "
@@ -7159,6 +7225,7 @@ class PersonGraph:
             person = self._people[person_id]
             person.notes = [n for n in person.notes if not n.startswith("Linked to ")]
             person.notes.append(note)
+        return flagged
 
 
 def _spouse_years_conflict(a: str | None, b: str | None) -> bool:

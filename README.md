@@ -2055,6 +2055,38 @@ This is inherently noisy. Known limitations:
 Treat the output as a **research aid that needs manual review**, not a
 ground-truth family tree.
 
+### The post-crawl repair tail
+
+After the crawl stops, `PersonGraph.reconcile_family_consistency` runs eleven
+ordered sub-passes over the whole graph (reassign a wrong-generation father,
+move misattributed deaths, merge duplicate identities, split a
+concurrent-union father, withhold impossible parent-child edges, and so on),
+then `split_fused_spouses` and `flag_multiple_spouses` add their splits and
+review notes. These passes are the export tail's dominant cost.
+
+Since M073 the per-person family questions (`spouses_of`, `children_of`,
+`parents_of`) and the keeper tie-break's edge count are answered from ONE
+shared adjacency index -- a single O(edges) walk rebuilt lazily whenever the
+topology changes -- instead of rescanning every relationship per call. The
+passes are therefore O(people + edges) rather than O(people x edges). No
+repair decision changed: `tests/test_post_crawl_output_stability.py` runs the
+whole tail twice, once with the pre-M073 full-scan helpers monkeypatched back
+in, and pins GEDCOM, CSV and the repaired graph (people, notes, relationships)
+to byte-identical output, plus a digest of that output.
+
+Two offline, synthetic-only scripts measure it and are safe to run anywhere:
+
+```bash
+python scripts/profile_post_crawl_passes.py            # which sub-pass dominates
+python scripts/measure_post_crawl_index_speedup.py     # pre-M073 vs indexed wall clock
+```
+
+`profile_post_crawl_passes.py` reads the sub-pass list out of
+`reconcile_family_consistency`'s own source, so it cannot drift from the code
+it profiles. `measure_post_crawl_index_speedup.py` reports roughly 4-5x on a
+synthetic graph of a few thousand people; the gain grows with graph size,
+because the removed cost was quadratic.
+
 ## Test cases
 
 Tests never use real personal data. Fixtures (`tests/fixtures/`) are
