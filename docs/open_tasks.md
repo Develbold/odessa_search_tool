@@ -9977,3 +9977,164 @@ floor gate loses no judged fact; the full offline suite stays green.
 identity. This item stays open until the policy above is chosen. No names,
 places or person ids are recorded here; reproduce by pairing same-`stable_id`
 census output with the review statements' stated birth dates.
+
+## 82. M069/S03 closeout: the father/son spouse-collision census before (1 of 75) and after (0 on the post-guard shape), the green floor battery, and the owed CLEAN cache-only replay (2026-11-25)
+
+M069 answers one collision: a marriage register row whose groom resolves by
+name-only matching to the father of the man the same bride is already
+recorded married to, so one register event is replayed as a second marriage
+into the previous generation. S01 added the census counter that makes the
+shape visible, S02 added the withhold guard, and S03 runs the floor battery
+and records the measurement pair. This section is the closeout record:
+the instrument, the before-number, the fixture-battery after-count, the
+battery result, and the **live after-number that is still owed** because
+this worktree carries no corpus. Everything below is a class name, a count,
+a fixed reason string or a command (INV-05: no person name, id, export
+filename or document text).
+
+### The instrument
+
+Counter 17 `father_son_spouse_collisions` in
+`scripts/report_identity_defects.py` is a name-free, offline, read-only
+census over the review export's `marriages` block (counter 15 in the M069
+plan text; 15/16 were already taken when S01 landed, so the docstring number
+is 17). Its population is every person with two or more recorded marriages
+(two or more distinct partners). Each member lands in exactly one bucket in
+a fixed precedence order:
+
+| bucket | meaning |
+| --- | --- |
+| `would_withhold` | some partner pair shares one usable surname, the two partners are ancestor/descendant, and their two stated marriage years are within one (`_MAX_FATHER_SON_YEAR_DELTA = 1`) |
+| `missing_year` | the shape holds but one of the two deciding years is absent |
+| `serial_remarriage` | same-surname ancestor/descendant grooms more than one year apart: a legitimate second marriage into the family |
+| `not_ancestor_related` | same-surname partners with no recorded generation relation |
+| `different_surname` | no partner pair shares a usable surname |
+
+`would_withhold` plus the four printed refusals always equals the printed
+population, so a zero is explained rather than asserted. The printed line is
+`father_son_spouse_collisions <n> of <population> brides` followed by
+`father_son_spouse_refusals:` listing the four buckets in that order. The
+counter is pinned by the battery in `tests/test_report_identity_defects.py`
+(window boundary, each bucket, population partition + reconcile, export
+fixture, cycle tolerance, name-free output, two-run byte identity).
+
+The guard itself (S02) is `PersonGraph.spouse_generation_conflict` behind one
+crawl helper queried in both orientations, gating both spouse-recording loops
+so the mirror loop cannot re-create the withheld edge. It withholds only the
+edge: every person node survives with an INV-03 note naming the refused pair,
+and one name-free INFO ledger line `[spouse-generation] action=withhold`
+(person ids only) is logged per refusal. `--no-spouse-generation-conflict`
+(`CrawlConfig.spouse_generation_conflict_guard=False`) is the field rollback.
+
+### The before-number (live export, measured S01)
+
+```
+father_son_spouse_collisions 1 of 75 brides
+father_son_spouse_refusals: missing_year=0 serial_remarriage=0 not_ancestor_related=33 different_surname=41
+```
+
+`1 + 0 + 0 + 33 + 41 = 75` reconciles exactly. Command:
+
+```bash
+ODESSA_CENSUS_EXPORT_NOTE=suppress \
+    python3 scripts/report_identity_defects.py --directory odessa_results
+```
+
+This is a live operator export measured before the guard existed; it is the
+before arm of the pair, and it is the only corpus number in this record.
+
+### The synthetic after-count (fixture battery, this worktree)
+
+The guard's mechanism is reproducible offline on the census's own five-bucket
+export fixture. The S02 guard withholds the father's union, so the bride keeps
+only the standing son's marriage; reproducing that on the fixture (drop the
+father/bride row from the review index's `marriages` block) prints:
+
+```
+father_son_spouse_collisions 0 of 4 brides
+father_son_spouse_refusals: missing_year=1 serial_remarriage=1 not_ancestor_related=1 different_surname=1
+```
+
+`0 + 4 = 4` reconciles, the four other buckets are untouched, and the
+population moves 5 -> 4 because the withheld subject now has one recorded
+partner (the population is "two or more marriages", so a subject whose only
+second marriage was the phantom union leaves it). That population movement
+is the guard's expected arithmetic, not a counter defect. Pinned by
+`tests/test_report_identity_defects.py::test_father_son_spouse_collision_after_the_withheld_union_reports_zero`
+(15 passed for the father/son band; 146 deselected). The fixture count is
+**0**, and that is all this worktree can honestly claim: it is a shape proof,
+not a corpus measurement.
+
+### The floor battery (S03/T01, green)
+
+Every file the guard and counter touch, run offline and file-scoped because
+the tree-wide `pytest` invocation is a documented hang in this environment
+(69-CONTINUE.md):
+
+| battery | result |
+| --- | --- |
+| the plan's verify files (`test_graph`, `test_crawl_budget`, `test_report_identity_defects`, `test_invariants`) | 288 passed, 3 skipped at T01; 289 passed, 3 skipped after T02 added the post-guard after-count test |
+| spouse/marriage guard files (13 files: fused-spouse split, same-name spouse consistency/contamination, spouse-edge reassignment, marriage identity/sheet/death-conflict, parent+spouse identity, register relationship identity, non-Bessarabian spouse, spouse death remark, sanity) | 125 passed |
+| identity files (13 files: cross-document row, death-only/death-event split, exact suffix, mint guard, parent-pair floor, split/rejoin, person identity, measure-person identity, fact provenance, crawl identity conflict/cross-document row/cycle) | 149 passed |
+| census files (10 files: kinship, M061/M062/M064 replay censuses, non-Bessarabian yield, death-before-family, duplicate stable id, marriage-death conflicts, death-only split, cache-only replay proof) | 206 passed, 1 skipped |
+| marriage-guard callers (11 files: candidate application, death-data identity signal, review recall/replay/verdict regressions, same-name parent-child split, register death kind, agreeing-suffix rejoin, sanity, crawl generations, grandparent subject) | 157 passed |
+| focused counter band (`-k father_son_spouse_collision`) | 14 passed then 15 with the after-count test |
+| focused guard band (`-k spouse_generation`) | 16 passed |
+
+Every skip is a loud operator-state guard (`pytest.skip` with a message:
+no single review export in `odessa_results/`, no operator INV-05 watchlist),
+never a silent pass. No test in the selected battery opens a socket; the
+networked live test is not selected. The S02 guard and S01 counter therefore
+regress nothing in the spouse/marriage, identity, census or crawl-budget
+surface.
+
+### Owed operator step (explicit, not claimed as done)
+
+**No live after-number is claimed.** This worktree has no `.odessa_cache` and
+`odessa_results/` holds only 46 graph side files (kinship CSVs/DOTs) -- no
+single review export, no provenance sidecar -- so the corpus-bound census
+tests loud-skip and the replay cannot run here. The M062-pattern acceptance
+is the operator's cache-only replay on the warm host, where the after-number
+and a `CLEAN` provenance come from one run:
+
+```bash
+# 1. cache-only replay (main checkout: warm .odessa_cache + reviewed corpus).
+#    Use the SAME --max-tree-search-depth the before-export's log recorded.
+python3 scripts/reexport_cache_only.py \
+    --given <given> --surname <surname> --contact <contact> \
+    --output-dir odessa_results/M069_replay \
+    --cache-dir .odessa_cache \
+    --max-tree-search-depth <baseline depth> --max-generations 5 --max-requests 5000 \
+    --on-miss empty404 \
+    --report-json odessa_results/M069_replay/m069_replay_provenance.json
+
+# 2. the census over that replay's own export
+ODESSA_CENSUS_EXPORT_NOTE=suppress \
+    python3 scripts/report_identity_defects.py --directory odessa_results/M069_replay
+```
+
+Acceptance is the pair of printed verdicts, not a remembered number:
+
+1. **Provenance `CLEAN`** -- the runner's own `--report-json`: exit 0,
+   `cache_misses=0`, `live_requests=0`, `search_log_live_request_lines=0`
+   (the M062 definition). A `DEGRADED` run prints `degraded=true` and its miss
+   count; it gates nothing and its census figures are not an after-number.
+2. **`father_son_spouse_collisions 0 of <population> brides`** with
+   `would_withhold + refusals == population`. The slice demo expects
+   `0 of 75`; record the population the replay actually prints rather than
+   assuming 75 -- if the withheld union was that subject's only second
+   marriage, the population prints 74, exactly as the fixture's 5 -> 4 shows.
+   The gated quantity is the **0**, not the denominator.
+
+Known runner limitation, recorded so the operator does not run two identical
+arms and call it an A/B: `scripts/reexport_cache_only.py` forwards the M061
+and M057 rollback switches but **not** `--no-spouse-generation-conflict`. A
+controlled single-engine before/after therefore needs either two direct
+`odessa-tool` runs (one with that flag) or a one-line addition to
+`_build_cli_argv` plus its pin test. The pair recorded above does not need
+one: the before arm is the S01 live export measured pre-guard.
+
+Also record beside the numbers: the run's cache hit/miss counts, the export's
+people/relationship row counts and whether it carries a review index, and --
+if any `[spouse-generation] action=withhold` line appears -- its count (ids
+only; never paste the line's person ids into this file).

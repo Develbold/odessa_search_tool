@@ -3813,6 +3813,61 @@ def test_father_son_spouse_collision_export_fixture_reconciles(tmp_path, capsys)
     )
 
 
+def test_father_son_spouse_collision_after_the_withheld_union_reports_zero(
+    tmp_path, capsys
+):
+    """The post-guard export shape: zero, with the population moved by exactly
+    the withheld subject.
+
+    The S02 guard withholds the union whose two same-surname grooms are
+    ancestor and descendant, so the bride keeps only the standing son's
+    marriage. Reproduce that on the canonical five-bucket export by dropping
+    the father/bride row from the review index: the would-withhold bucket
+    empties, the other four refusals are untouched, and the twice-married
+    population drops from 5 to 4 because the withheld subject now has one
+    recorded partner. This is the fixture battery's after-count -- the
+    corpus-bound after-number stays the operator's cache-only replay."""
+    import json
+
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    index_path = tmp_path / "fixture_review.json"
+    payload = json.loads(index_path.read_text(encoding="utf-8"))
+    before = [
+        marriage
+        for marriage in payload["marriages"]
+        if marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
+    ]
+    assert len(before) == 1, "the fixture must start with the colliding union"
+    payload["marriages"] = [
+        marriage
+        for marriage in payload["marriages"]
+        if not (
+            marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
+        )
+    ]
+    assert len(payload["marriages"]) == 9, (
+        "exactly the one colliding union must be removed"
+    )
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]) == 0
+    output = capsys.readouterr().out
+
+    assert _father_son_band(output) == (0, 4), output
+    assert _father_son_refusals(output) == {
+        "missing_year": 1,
+        "serial_remarriage": 1,
+        "not_ancestor_related": 1,
+        "different_surname": 1,
+    }, output
+    withheld, population = _father_son_band(output)
+    assert withheld + sum(_father_son_refusals(output).values()) == population
+
+
 # ---------------------------------------------------------------------------
 # Death-fact attribution counter (M069/S01). A death fact whose own evidence
 # row states a birth date contradicting the carrying node's birth is the
