@@ -9922,3 +9922,58 @@ agreeing-birth pair that differs only in given-name spelling. Neither the
 duplicate-node count nor the doubled edge is asserted by any current test; the
 fix needs a battery that pins "one spouse mention + one remark mention with
 the same surname hint => one node, one marriage edge".
+
+## 81. Backlog (bug): same-name day/month birth disagreement keeps distinct stable ids (2026-11-24)
+
+Two same-named children whose records state the **same year and the same
+place** but a different day/month remain two nodes with two different content
+`stable_id`s. They are merge-compatible under `day_level_birth_tolerance`
+(same year, same normalized place), but the content key is derived from the
+full stated birth date, so the pair never shares an id and the duplicate
+census counts them as two distinct people rather than as a duplicate cluster.
+The measured shape is a handful of pairs on the reviewed replay; each pair is
+a same-year day/month disagreement (a few weeks to a few months apart) with
+matching parent name keys.
+
+**Why it is not covered by M069/S01.** The same-content family-slice merge
+licence requires `person_stable_id` equality. These pairs fail that gate by
+construction. Folding them in would mean comparing a second, weaker key --
+name + stated year + normalized place, deliberately ignoring the day/month --
+which is a policy decision about when a stated date difference is
+transcription noise and when it is two people. That decision is not implied by
+the exact-content rule and must not be smuggled in through it.
+
+**Policy question.** Should a same-named pair with identical stated year and
+place and a within-threshold day/month difference collapse to one identity,
+keeping the losing date as a reviewable non-winning statement? The risk is
+the legitimate same-year name-reuse shape (an infant and a later child in the
+same year), which is why the current identity key keeps the full date.
+
+**Options, for the operator to choose.**
+
+1. **Leave as-is.** Keep distinct content ids; the duplicate-merge pass still
+   decides the pair on its other evidence (parent names, family structure,
+   markers). The pair stays visible to review but is not counted as a
+   duplicate cluster. No code change.
+2. **Reconcile-only same-year key.** Add a second key used exclusively by the
+   post-crawl duplicate merge: `(canonical name, extracted birth year,
+   normalized birth place)` equality with compatible parent name keys,
+   merging the pair and preserving the losing day/month as a statement with
+   an INV-03 note. `person_stable_id` is deliberately not changed, so
+   cross-crawl verdict bindings stay stable.
+3. **Same-year family-slice variant.** Extend the M069/S01 licence to a
+   same-year/same-place variant behind its own flag, reusing the same
+   unconditional marker guards (concurrent union, fused spouse,
+   death-before-family) and the same family-slice shapes.
+
+**Acceptance for option 2 or 3.** A synthetic pair with the same name, year
+and place, a differing day/month and equal parent name keys merges to one
+node; the losing date remains a non-winning statement with a note; a different
+year or a differing place still refuses; the concurrent-union and fused-spouse
+markers still refuse; the duplicate census attributes the drop; the reviewed
+floor gate loses no judged fact; the full offline suite stays green.
+
+**Scope.** Do not fold this into M069/S01: that rule rests on exact content
+identity. This item stays open until the policy above is chosen. No names,
+places or person ids are recorded here; reproduce by pairing same-`stable_id`
+census output with the review statements' stated birth dates.

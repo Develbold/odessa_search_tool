@@ -35,6 +35,7 @@ from .kinship import (
     kinship_of,
 )
 from .models import FactStatement, Person, Relationship
+from .war_death import UNSTATED_WAR
 
 # Child of the application logger the CLI configures (``odessa`` in
 # ``logging_setup``), so the per-file EMIG count is visible in a real run's
@@ -573,7 +574,13 @@ def write_gedcom(
                 lines.append(f"2 DATE {_format_death_context_date(person.death_context.year)}")
             if person.death_place:
                 lines.append(f"2 PLAC {_escape(person.death_place)}")
-            if person.death_context is not None:
+            if (
+                person.death_context is not None
+                and person.death_context.war != UNSTATED_WAR
+            ):
+                # A war-less death remark ("died") carries the honest
+                # ``unstated`` sentinel; it is not a cause of death, so no
+                # CAUS line is invented for it.
                 lines.append(f"2 CAUS {_escape(person.death_context.war)}")
                 context_source = person.fact_provenance.get("death_context")
                 if context_source is not None:

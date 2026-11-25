@@ -1204,6 +1204,10 @@ def test_spouse_generation_conflict_is_read_only():
     people_before = len(list(g.people()))
 
     assert g.spouse_generation_conflict(bride.id, father.id, "1902") is not None
+    assert (
+        g.spouse_generation_conflict_spouse(bride.id, father.id, "1902")
+        == son.id
+    )
 
     assert dict(g._marriages) == marriages_before
     assert {p.id: tuple(p.notes) for p in g.people()} == notes_before
@@ -1222,6 +1226,7 @@ def test_spouse_generation_conflict_fires_when_the_existing_spouse_is_the_ancest
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
     g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
     assert g.spouse_generation_conflict(bride.id, son.id, "1902") is not None
+    assert g.spouse_generation_conflict_spouse(bride.id, son.id, "1902") == father.id
 
 
 def test_spouse_generation_conflict_silent_for_serial_remarriage():
@@ -1321,3 +1326,13 @@ def test_spouse_generation_conflict_silent_for_unknown_people_or_the_same_pair()
     assert g.spouse_generation_conflict(bride.id, "P9999", "1902") is None
     assert g.spouse_generation_conflict("P9999", father.id, "1902") is None
     assert g.spouse_generation_conflict(bride.id, son.id, "1902") is None
+
+
+def test_spouse_generation_conflict_spouse_names_the_already_recorded_groom():
+    """The companion predicate hands the crawl the id of the union whose
+    marriage already stands, so its INV-03 note can land on all three
+    records (the withheld couple plus that groom)."""
+    g, bride, father, son = _bride_with_father_and_son()
+    assert g.spouse_generation_conflict_spouse(bride.id, father.id, "1902") == son.id
+    assert g.spouse_generation_conflict_spouse(bride.id, father.id, "1925") is None
+    assert g.spouse_generation_conflict_spouse(bride.id, "P9999", "1902") is None

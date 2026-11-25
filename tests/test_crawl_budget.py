@@ -363,3 +363,248 @@ def test_ancestors_first_phase2_stops_at_budget_exhaustion_without_runaway(monke
         assert not any(g == not_started for g, _ in search_calls), (
             f"{not_started} must not be searched after the budget ran out: {search_calls}"
         )
+
+
+# ----------------------------------------------------------------------
+# M069/S02: the father/son same-surname spouse-generation withhold guard,
+# through the real orchestrator (stub transport).  A bride recorded as the
+# wife of a son and then as the wife of that son's father, both marriages
+# dated within one year, is one register event whose groom resolved by
+# name-only matching to the wrong generation -- not a second marriage.
+#
+# The same shape as D050c above: withhold only the union, keep every Person
+# node (INV-03), log one name-free INFO ledger line, and make the refusal
+# reviewable in a note on all three records (the bride, the withheld groom
+# and the groom whose union already stands).  The field rollback
+# (``--no-spouse-generation-conflict`` -> ``spouse_generation_conflict_guard
+# = False``) restores the pre-M069 recording path exactly.
+#
+# INV-05: every name is drawn from SYNTHETIC_POOL (scripts/scan_personal_data.py).
+# ----------------------------------------------------------------------
+
+_SGC_SON = ("Karl", "Quellenfeld")
+_SGC_FATHER = ("Sterbweiderich", "Quellenfeld")
+_SGC_BRIDE = ("Christiana", "Dornbrunn")
+
+# Karl's own family sheet: the union that already stands (the son's).
+_SGC_SON_SHEET_URL = "https://example.invalid/m069_son_family.txt"
+_SGC_SON_SHEET = (
+    "husband:   Quellenfeld   Karl       1 Jan 1878 Arzis\n"
+    "wife:      Dornbrunn     Christiana  1 Jan 1880 Arzis   m. 27 Jan 1902 in Arcis\n"
+)
+# Karl's parents' sheet: the parent-child edge the generation test reads.
+# The mother is a different woman, so the collision is the FATHER's later
+# marriage to the bride -- not a second parent claim on Karl.
+_SGC_PARENTS_URL = "https://example.invalid/m069_karl_parents.txt"
+_SGC_PARENTS = (
+    "husband:   Quellenfeld   Sterbweiderich  1 Jan 1850 Arzis\n"
+    "wife:      Moosbeck      Marta      1 Jan 1852 Arzis\n"
+    "children:                Karl       1 Jan 1878 Arzis\n"
+)
+# The bride's own sheet: the same register event, its groom resolved to the
+# father.  Its marriage is the one the guard withholds.
+_SGC_BRIDE_URL = "https://example.invalid/m069_bride_family.txt"
+_SGC_BRIDE_SHEET = (
+    "husband:   Quellenfeld   Sterbweiderich  1 Jan 1850 Arzis   m. 24 Jan 1902 in Arcis\n"
+    "wife:      Dornbrunn     Christiana  1 Jan 1880 Arzis\n"
+)
+
+_SGC_DOCS = {
+    _SGC_SON_SHEET_URL: _SGC_SON_SHEET,
+    _SGC_PARENTS_URL: _SGC_PARENTS,
+    _SGC_BRIDE_URL: _SGC_BRIDE_SHEET,
+}
+_SGC_HITS = {
+    _SGC_SON: [_SGC_SON_SHEET_URL, _SGC_PARENTS_URL],
+    _SGC_BRIDE: [_SGC_BRIDE_URL],
+}
+
+
+def _run_spouse_generation_crawl(monkeypatch, *, guard=True, explode_predicate=False):
+    """Run the collision corpus through the real orchestrator, stub transport.
+
+    ``explode_predicate`` replaces both graph predicates with raisers, so a
+    run that still completes proves the caller never consulted them -- the
+    rollback path is the pre-M069 recording path, not a masked predicate."""
+    def fake_discover(session, logger):
+        return {}
+
+    def fake_search(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        return [
+            SearchHit(document_url=url, snippet=_SGC_DOCS[url])
+            for url in _SGC_HITS.get((given, surname), [])
+        ]
+
+    def fake_fetch(session, url, logger):
+        return _SGC_DOCS.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+    if explode_predicate:
+        def explode(*args, **kwargs):
+            raise AssertionError("the rollback must never consult the predicate")
+        monkeypatch.setattr(PersonGraph, "spouse_generation_conflict", explode)
+        monkeypatch.setattr(PersonGraph, "spouse_generation_conflict_spouse", explode)
+
+    config = CrawlConfig(
+        given_name="Karl",
+        surname="Quellenfeld",
+        max_tree_search_depth=1,
+        max_generations=5,
+        max_requests=50,
+        spouse_generation_conflict_guard=guard,
+        contact="test@example.invalid",
+    )
+    return crawl.run_crawl(config, logging.getLogger("test_crawl_budget"))
+
+
+def _sgc_person(graph, given, surname):
+    matches = [
+        p for p in graph.people()
+        if (p.primary_given, p.primary_surname) == (given, surname)
+    ]
+    assert len(matches) == 1, (given, surname, [p.id for p in matches])
+    return matches[0]
+
+
+def _sgc_notes_starting_with(person, prefix):
+    return [note for note in person.notes if note.startswith(prefix)]
+
+
+def test_spouse_generation_collision_withholds_the_fathers_union_and_keeps_every_node(
+    monkeypatch, caplog,
+):
+    with caplog.at_level(logging.INFO, logger="test_crawl_budget"):
+        graph = _run_spouse_generation_crawl(monkeypatch)
+
+    karl = _sgc_person(graph, *_SGC_SON)
+    Sterbweiderich = _sgc_person(graph, *_SGC_FATHER)
+    christiana = _sgc_person(graph, *_SGC_BRIDE)
+
+    # INV-03: both groom nodes survive; only the refused union is missing.
+    assert graph.get_person(karl.id) is not None
+    assert graph.get_person(Sterbweiderich.id) is not None
+
+    # The union that already stood is untouched: edge and marriage both stay.
+    assert len(_spouse_edges_between(graph, karl.id, christiana.id)) == 1
+    standing = graph.recorded_marriage(karl.id, christiana.id)
+    assert standing is not None and "1902" in (standing[0] or ""), standing
+
+    # The father's union is withheld -- neither the edge nor the marriage.
+    assert _spouse_edges_between(graph, Sterbweiderich.id, christiana.id) == []
+    assert graph.recorded_marriage(Sterbweiderich.id, christiana.id) is None
+
+    # The parent-child edge the generation test read is untouched: the
+    # guard refused a spouse edge, never the person or an unrelated edge.
+    assert "parent-child" in graph.relation_types_between(Sterbweiderich.id, karl.id)
+
+    # The refusal is reviewable on all three records.  The two withheld
+    # endpoints say what marriage was not recorded; the third record -- the
+    # son whose union stands -- names the withheld pair explicitly.
+    bride_notes = _sgc_notes_starting_with(
+        graph.get_person(christiana.id),
+        "Marriage to Sterbweiderich Quellenfeld not recorded:",
+    )
+    father_notes = _sgc_notes_starting_with(
+        graph.get_person(Sterbweiderich.id),
+        "Marriage to Christiana Dornbrunn not recorded:",
+    )
+    son_notes = _sgc_notes_starting_with(
+        graph.get_person(karl.id),
+        "Marriage of Sterbweiderich Quellenfeld to Christiana Dornbrunn not recorded:",
+    )
+    for notes in (bride_notes, father_notes, son_notes):
+        assert notes, (christiana.notes, Sterbweiderich.notes, karl.notes)
+        assert any("wrong generation" in note for note in notes), notes
+        assert any("share the surname" in note for note in notes), notes
+
+    # The relatives-loop mirror refused the same edge too. Without it the
+    # withheld marriage's own wife cell would re-create the spouse edge and
+    # the export would show the bride married to both generations with only
+    # the date withheld.
+    mirror_notes = [
+        note
+        for person in (christiana, Sterbweiderich)
+        for note in graph.get_person(person.id).notes
+        if note.startswith("Not linked as spouse to ")
+    ]
+    assert mirror_notes, (christiana.notes, Sterbweiderich.notes)
+    assert any(
+        "wrong generation" in note and _SGC_BRIDE_URL in note
+        for note in mirror_notes
+    ), mirror_notes
+
+    # One name-free INFO ledger line per refusal (D050c's soft-guard shape):
+    # the console carries person ids only -- names live in the notes above.
+    ledger = [
+        record for record in caplog.records
+        if "[spouse-generation] action=withhold" in record.getMessage()
+    ]
+    assert ledger, "the withhold must log"
+    assert all(record.levelname == "INFO" for record in ledger)
+    for record in ledger:
+        message = record.getMessage()
+        for leaked in ("Karl", "Sterbweiderich", "Christiana", "Quellenfeld", "Dornbrunn"):
+            assert leaked not in message, message
+
+
+def test_no_spouse_generation_conflict_restores_the_ordinary_recording_path(
+    monkeypatch, tmp_path,
+):
+    """The field rollback restores the pre-M069 graph exactly.
+
+    Guard off, the father's union is recorded like any ordinary marriage --
+    spouse edge plus MarriageFact -- and the post-crawl fused-spouse pass then
+    performs its own pre-M069 split of the same-name bride across the two
+    generations (the very split the guard exists to prevent). No guard note
+    exists anywhere. Replacing BOTH graph predicates with raisers changes
+    nothing: the run completes and its GEDCOM export is byte-for-byte
+    identical to the plain rollback run, so the disabled path never consults
+    the predicate and is the pre-M069 recording path.
+    """
+    from odessa_tool.gedcom_export import write_gedcom
+
+    graph = _run_spouse_generation_crawl(monkeypatch, guard=False)
+    karl = _sgc_person(graph, *_SGC_SON)
+    Sterbweiderich = _sgc_person(graph, *_SGC_FATHER)
+
+    # The pre-M069 split is back: the same-name bride ends up as two ids,
+    # one per generation, each with the union the record stated.
+    brides = [
+        p for p in graph.people()
+        if (p.primary_given, p.primary_surname) == ("Christiana", "Dornbrunn")
+    ]
+    assert len(brides) == 2, [(p.id, p.notes) for p in brides]
+    son_bride = next(
+        p for p in brides if _spouse_edges_between(graph, karl.id, p.id)
+    )
+    father_bride = next(
+        p for p in brides if _spouse_edges_between(graph, Sterbweiderich.id, p.id)
+    )
+    assert son_bride.id != father_bride.id
+    assert len(_spouse_edges_between(graph, Sterbweiderich.id, father_bride.id)) == 1
+
+    for pair in ((karl.id, son_bride.id), (Sterbweiderich.id, father_bride.id)):
+        recorded = graph.recorded_marriage(*pair)
+        assert recorded is not None and "1902" in (recorded[0] or ""), recorded
+
+    # Nothing of the guard is left behind -- no note, on any record.
+    for person in graph.people():
+        assert not any(
+            "wrong generation" in note or "share the surname" in note
+            for note in person.notes
+        ), (person.id, person.notes)
+
+    baseline_path = tmp_path / "rollback.ged"
+    write_gedcom(graph, baseline_path)
+
+    exploded = _run_spouse_generation_crawl(
+        monkeypatch, guard=False, explode_predicate=True,
+    )
+    exploded_path = tmp_path / "rollback_predicate_untouched.ged"
+    write_gedcom(exploded, exploded_path)
+
+    assert exploded_path.read_bytes() == baseline_path.read_bytes(), (
+        "the rollback must not consult or be influenced by the predicate"
+    )

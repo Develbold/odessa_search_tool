@@ -111,7 +111,8 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
-from .models import RelationCandidate
+from .models import DeathContext, RelationCandidate
+from .war_death import parse_plain_death
 
 # A register header names its columns. Both a Father and a Mother column
 # are required: the single-"Parents" and combined "Father/Mother" layouts
@@ -753,6 +754,11 @@ class _Row:
     # fields None (byte-identical to the pre-T03 rows).
     death_year: str | None = None
     death_place: str | None = None
+    # A when-blob that states only a death/disappearance ("died",
+    # "vermisst") is a death context, not a place; the parser keeps it off
+    # both birth_place and death_place and carries the verbatim remark here.
+    death_context: DeathContext | None = None
+    death_context_remark: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -908,6 +914,12 @@ def _parse_rows(text: str) -> list[_Row]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
+        death_context = death_context_remark = None
+        if place is not None:
+            plain = parse_plain_death(place)
+            if plain is not None:
+                death_context, death_context_remark = plain, place
+                place = None
         mother = fields[int(roles["mother"])]
         composed_mother = _compose_mother_cell(fields, mother_cols)
         rows.append(_Row(
@@ -922,6 +934,8 @@ def _parse_rows(text: str) -> list[_Row]:
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
+            death_context=death_context,
+            death_context_remark=death_context_remark,
         ))
     # The kind decision is a per-DOCUMENT fact; logging it here (inside the
     # text-memoized body) gives exactly-one line per document at zero
@@ -1336,6 +1350,11 @@ class _RegPRow:
     raw: str
     death_year: str | None = None
     death_place: str | None = None
+    # A when-blob that states only a death/disappearance ("died",
+    # "vermisst") is a death context, not a place; the parser keeps it off
+    # both birth_place and death_place and carries the verbatim remark here.
+    death_context: DeathContext | None = None
+    death_context_remark: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -1419,6 +1438,12 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
+        death_context = death_context_remark = None
+        if place is not None:
+            plain = parse_plain_death(place)
+            if plain is not None:
+                death_context, death_context_remark = plain, place
+                place = None
         father, mother = _parse_reg_p_parents(fields[int(roles["parents"])])
         rows.append(_RegPRow(
             surname=name.group(1).strip(), given=name.group(2).strip(),
@@ -1428,6 +1453,8 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
+            death_context=death_context,
+            death_context_remark=death_context_remark,
         ))
     return rows
 
@@ -2198,10 +2225,13 @@ def register_candidates(
                 for field_name in ("birth_year", "birth_place", "death_year", "death_place")
                 if getattr(row, field_name)
             }
+            if row.death_context is not None:
+                subject_evidence["death_context"] = row.death_context_remark or row.raw
             result.person_facts.append(PersonFact(
                 full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
                 None, None, True,
                 document_url=document_url, evidence=subject_evidence,
+                death_context=row.death_context,
             ))
             for parent_name, inferred in (
                 (row.father_name(), True), (row.mother_name(), False),
@@ -2335,6 +2365,8 @@ def register_candidates(
             for field_name in ("birth_year", "birth_place", "death_year", "death_place")
             if getattr(row, field_name)
         }
+        if row.death_context is not None:
+            subject_evidence["death_context"] = row.death_context_remark or row.raw
         # T03 item 2/3: a death-kind row states no birth data of its own
         # (its when-blob is death data), so its mention is data-less for
         # identity routing and takes the record context the same record
@@ -2349,6 +2381,7 @@ def register_candidates(
             document_url=document_url, evidence=subject_evidence,
             context_birth_year=ctx_year, context_birth_place=ctx_place,
             identity_source="parent-pair" if suffix else None,
+            death_context=row.death_context,
         ))
         if split_by_parents:
             if suffix is None:

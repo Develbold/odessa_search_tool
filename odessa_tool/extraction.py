@@ -53,7 +53,7 @@ from .normalization import (
     person_identity_key,
 )
 from .parsing import split_paragraphs
-from .war_death import parse_war_death
+from .war_death import parse_plain_death, parse_war_death
 
 # The identity machinery's own year-extraction comparison (graph.py) -- the
 # record-context value collapse compares stated years through it, so no new
@@ -206,6 +206,19 @@ _FACT_EVIDENCE_FIELDS = (
 # has slid left apart from a genuine birth date/place cell.
 _REMARK_PREFIX_RE = re.compile(r"(?i)^(?:d|m|b|geb|verh|gest)\.\s")
 
+# A birth cell that is really a free-text death remark: the row's date/place
+# columns are blank and the remarks text slides into the slot _split_fields
+# leaves (the same shift the _REMARK_PREFIX_RE guard covers for "d. 1899").
+# Bare verbs and the dagger are recognised, with or without a dated tail
+# ("died", "died as child", "died 1890", "vermisst", "†").  Anchored, so a
+# real place such as "Diedenhofen" cannot match.  The remark itself is routed
+# to ``_parse_remarks``; it must never become birth_place.
+_PLAIN_DEATH_CELL_RE = re.compile(
+    r"^(?:(?:died|gest\.?|gestorben|verstorben|vermisst|missing|killed|"
+    r"gefallen)\b|\u2020)",
+    re.IGNORECASE,
+)
+
 # A children-row migration remark (M062/S01): the whole cell reads
 # "to Canada" / "nach Caucasus" -- it says where the person went, not where
 # they were born, so it must not become a birth_place. Anchored on the WHOLE
@@ -281,6 +294,29 @@ def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
         context = parse_war_death(part)
         if context is not None:
             facts["death_context"] = context
+            facts["death_context_remark"] = part
+            continue
+        # A bare death verb with a dated tail ("died 1890", "gest. 12 Mar
+        # 1890") is a dated death, not a context: parse the tail with the
+        # same date/place split the "d." path uses.
+        bare = re.match(
+            r"(?i)^(?:died|gest\.?|gestorben|verstorben|vermisst|missing|"
+            r"killed|gefallen|\u2020)\s*(.+)$",
+            part,
+        )
+        if bare and looks_like_date.match(bare.group(1).strip()):
+            dm = _DATE_WITH_PLACE_RE.match(bare.group(1).strip())
+            if dm:
+                facts["death_year"] = dm.group("date").strip()
+                if dm.group("place"):
+                    facts["death_place"] = dm.group("place").strip()
+            continue
+        # A war-less, date-less death remark ("died", "died as child",
+        # "vermisst") is a death context; it must never reach the birth
+        # columns (the Sara-shape parser defect).
+        plain = parse_plain_death(part)
+        if plain is not None:
+            facts["death_context"] = plain
             facts["death_context_remark"] = part
             continue
         m = re.match(r"(?i)^d\.\s*(.+)$", part)
@@ -470,7 +506,15 @@ def _row_from_fields(
     birth_year: str | None = None
     birth_place: str | None = None
     emigration_destination: str | None = None
-    if rest and not _REMARK_PREFIX_RE.match(rest[0]):
+    if rest and (
+        _REMARK_PREFIX_RE.match(rest[0])
+        or _PLAIN_DEATH_CELL_RE.match(rest[0].strip())
+    ):
+        # The birth cell is empty and the remarks text slid into it (a
+        # dated remark under _REMARK_PREFIX_RE, or a plain death remark).
+        # Treat the whole run as remarks; never read the verb as a place.
+        remarks = list(rest)
+    elif rest:
         # A migration remark in the birth cell (M062/S01): the cell states
         # where this person went, so it is not a birthplace at all. Keep the
         # destination and leave both birth fields empty rather than folding
