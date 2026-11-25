@@ -44,8 +44,8 @@ _DOC = "\n".join(
         "Film 7     R57neu/1351",
         "           Last            First              d/mo  Year Place                 Remarks",
         "husband:   Steinmark     Andreas           18 Dec 1910 Sterbweideenstal           m. 27 Nov 1936 in Sterbweideenstal",
-        "wife:      Tannberg      Klara              7 Mar 1914 Sterbweideenstal",
-        "children:                 Elwire            25 Oct 1937 Sterbweideenstal",
+        "wife:      Tannberg      Marta              7 Mar 1914 Sterbweideenstal",
+        "children:                 Adele            25 Oct 1937 Sterbweideenstal",
         "                          Alide             18 Aug 1929 Sterbweideenstal           d. 18 Aug 1929",
         "                          Andreas           12 Jul 1939 Sterbweideenstal",
         "",
@@ -207,3 +207,25 @@ def test_rollback_restores_the_exact_suffix_shadowing():
         "Alide", "Steinmark", _VARIANTS, 1, identity_suffix=suffix,
     )
     assert rejoined.id == variant_id
+
+
+def test_cli_and_config_plumbing_and_readme_documentation():
+    """The rollback is a real switch: default on, CLI off, documented."""
+    from pathlib import Path
+
+    from odessa_tool.cli import build_arg_parser
+    from odessa_tool.config import CrawlConfig
+
+    parser = build_arg_parser()
+    default_args = parser.parse_args(["--given", "Lydia", "--surname", "Steinmark", "--contact", "x@example.invalid"])
+    assert default_args.agreeing_suffix_rejoin is True
+    off_args = parser.parse_args([
+        "--given", "Lydia", "--surname", "Steinmark", "--contact", "x@example.invalid",
+        "--no-agreeing-suffix-rejoin",
+    ])
+    assert off_args.agreeing_suffix_rejoin is False
+    assert CrawlConfig(given_name="Lydia", surname="Steinmark").agreeing_suffix_rejoin is True
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "--no-agreeing-suffix-rejoin" in readme
+    assert "document-local disambiguator" in readme
