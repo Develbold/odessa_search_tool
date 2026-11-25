@@ -92,11 +92,11 @@ def _mixed_graph() -> PersonGraph:
     loner                                  (no edges at all)
     """
     graph = PersonGraph()
-    father = graph.get_or_create_person("Sterbweiderich", "Musterberg", VARIANTS, 0)
-    mother = graph.get_or_create_person("Christiana", "Siedkamp", VARIANTS, 0)
-    child_a = graph.get_or_create_person("Karl", "Musterberg", VARIANTS, 1)
-    child_b = graph.get_or_create_person("Gottlieb", "Musterberg", VARIANTS, 1)
-    grandchild = graph.get_or_create_person("Michael", "Musterberg", VARIANTS, 2)
+    father = graph.get_or_create_person("Sterbweiderich", "Steinmark", VARIANTS, 0)
+    mother = graph.get_or_create_person("Christiana", "Quellenfeld", VARIANTS, 0)
+    child_a = graph.get_or_create_person("Karl", "Steinmark", VARIANTS, 1)
+    child_b = graph.get_or_create_person("Gottlieb", "Steinmark", VARIANTS, 1)
+    grandchild = graph.get_or_create_person("Michael", "Steinmark", VARIANTS, 2)
     in_law = graph.get_or_create_person("Dorothea", "Kienholz", VARIANTS, 2)
     graph.get_or_create_person("Anonymous", "Loner", VARIANTS, 3)
 
@@ -136,7 +136,7 @@ def test_parallel_evidence_rows_do_not_duplicate_a_relative():
     have always collapsed to distinct ids. Two documents naming the same
     father/spouse must not turn one person into two entries."""
     graph = _mixed_graph()
-    father = next(p for p in graph.people() if p.primary_surname == "Musterberg")
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark")
     assert graph.spouses_of(father.id) == [pid for pid in graph.spouses_of(father.id)]
     # the father states one spouse (two rows) and one child (two rows)
     assert len(graph.spouses_of(father.id)) == 1
@@ -197,7 +197,7 @@ def test_a_topology_mutation_invalidates_the_answer(monkeypatch):
     """A new edge must be visible immediately: the index is keyed on
     ``_topology_version``, and every edge mutation bumps it (D085)."""
     graph = _mixed_graph()
-    father = next(p for p in graph.people() if p.primary_surname == "Musterberg"
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark"
                   and p.primary_given == "Sterbweiderich")
     newcomer = graph.get_or_create_person("Euphrosina", "Kienholz", VARIANTS, 2)
 
@@ -225,7 +225,7 @@ def test_edge_count_counts_rows_like_the_scan_it_replaced():
     relatives: the two spouse rows and two parent-child rows on the father
     must still count as four, exactly as the per-call scan counted them."""
     graph = _mixed_graph()
-    father = next(p for p in graph.people() if p.primary_surname == "Musterberg"
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark"
                   and p.primary_given == "Sterbweiderich")
     expected = sum(
         1 for rel in graph.relationships()
