@@ -410,8 +410,13 @@ _ROW_WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß-]+")
 # Non-name words that occur in genuine name-pair position: the register
 # table's own column headers and the synthetic filler rows' placeholder
 # surname/given. Committed and closed under review -- extending this set is a
-# conscious diff, exactly like extending the pool.
-_NON_NAME_WORDS = frozenset({"last", "first", "filler", "person", "beispiel"})
+# conscious diff, exactly like extending the pool. "Unknown" is the engine's
+# own placeholder token (``extraction._NOT_A_NAME``): it is a transcriber
+# statement that the cell names nobody, never a real personal name, so a row
+# writing it in the given-name position carries no name to audit.
+_NON_NAME_WORDS = frozenset(
+    {"last", "first", "filler", "person", "beispiel", "unknown"}
+)
 
 
 @dataclass(frozen=True)

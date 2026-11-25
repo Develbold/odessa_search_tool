@@ -795,6 +795,12 @@ class PersonGraph:
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
+        # Name-independent source anchors (partially-named rows only):
+        # anchor string -> person id. Purely additive beside
+        # ``_identity_index`` -- a fact without an anchor never reads it, and
+        # a non-matchable name still never enters the name index (D-08 /
+        # INV-02). See ``get_or_create_person``.
+        self._identity_anchor_index: dict[str, str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
         # Marriage provenance (R016/R031): per couple, the FactSource of
         # each marriage field that WON the merge -- recorded exactly when
@@ -976,7 +982,7 @@ class PersonGraph:
 
     def get_or_create_person(
         self, given: str, surname: str, variant_table: VariantTable, depth: int,
-        identity_suffix: str | None = None,
+        identity_suffix: str | None = None, identity_anchor: str | None = None,
     ) -> Person:
         # ODESSA source text sometimes writes a name in ALL CAPS for
         # emphasis (e.g. a surname in narrative prose); undo that here,
@@ -1004,6 +1010,24 @@ class PersonGraph:
         # Never read from or write to _identity_index for such a key; two
         # rows that share only a surname (or only a given name) must always
         # create separate nodes, never collapse into one Person.
+        #
+        # A non-matchable identity can still be *identified* -- not by its
+        # name, but by the name-independent source anchor its own row
+        # carries (docs/open_tasks.md section 12's reopening condition: a
+        # film number / register line / family-sheet row). That is the one
+        # thing the anchor index does: the SAME source row's facts (its own
+        # person mention and the parent-child edges it emits) resolve to one
+        # Person, while two different placeholder rows keep two nodes. The
+        # anchor index is never consulted for a fact without an anchor, so
+        # pre-existing identity behaviour is byte-identical.
+        anchor_id = self._identity_anchor_index.get(identity_anchor) if identity_anchor else None
+        if anchor_id is not None:
+            person = self._people[anchor_id]
+            person.given_names.add(given)
+            person.surnames.add(surname)
+            person.depth_discovered = min(person.depth_discovered, depth)
+            return person
+
         if key.is_matchable:
             existing_id = self._identity_index.get(index_key)
             if existing_id:
@@ -1011,6 +1035,11 @@ class PersonGraph:
                 person.given_names.add(given)
                 person.surnames.add(surname)
                 person.depth_discovered = min(person.depth_discovered, depth)
+                # A caller that supplied an anchor gets it registered even
+                # when the name index answered first, so a later fact from
+                # the same source row resolves through the anchor too.
+                if identity_anchor:
+                    self._identity_anchor_index[identity_anchor] = person.id
                 return person
 
         person = Person(
@@ -1029,6 +1058,8 @@ class PersonGraph:
         self._people[person.id] = person
         if key.is_matchable:
             self._identity_index[index_key] = person.id
+        if identity_anchor:
+            self._identity_anchor_index[identity_anchor] = person.id
         self.g.add_node(person.id)
         # D085: bumped at the END of the new-person path -- the only
         # _identity_index write in the codebase (and only when matchable,
@@ -1214,6 +1245,13 @@ class PersonGraph:
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            # D-08: a key missing either name part is never indexed (see
+            # ``get_or_create_person``), so there is no default or variant
+            # this fact could conflict with. A partially-named identity is
+            # identified by its source anchor instead, never by a
+            # birth-data suffix; return before any variant scan.
+            return None
         existing_id = self._identity_index.get((key.given, key.surname, None))
         if existing_id is None:
             # No default identity under this name -- e.g. a name that
@@ -5747,6 +5785,14 @@ class PersonGraph:
             self.direct_ancestors.add(keeper_id)
 
         del self._people[duplicate_id]
+        # Anchor-index entries the merged duplicate owned now point at the
+        # surviving identity (the same consolidation the name index gets
+        # below). Partial identities are not part of the same-name merge
+        # groups in practice, but a dangling anchor must never outlive the
+        # node it names.
+        for anchor, person_id in list(self._identity_anchor_index.items()):
+            if person_id == duplicate_id:
+                self._identity_anchor_index[anchor] = keeper_id
         # Consolidate the identity index: the duplicate's keys are removed and
         # the survivor keeps exactly ONE key, preferring the canonical default
         # (unsuffixed) key when either side had one. One canonical index entry

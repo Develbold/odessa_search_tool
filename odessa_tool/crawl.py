@@ -2598,8 +2598,12 @@ def process_search_hit(
         tuple[str, str], list[tuple[str, str, str | None, str | None, str | None, str | None]]
     ] = {}
     for pcf in extraction.parent_child_facts:
-        c_given, c_surname = split_full_name(pcf.child_name)
-        p_given, p_surname = split_full_name(pcf.parent_name)
+        c_given, c_surname = (
+            pcf.child_explicit_parts or split_full_name(pcf.child_name)
+        )
+        p_given, p_surname = (
+            pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
+        )
         if c_given and c_surname and p_given and p_surname:
             # D074: the parent side's identity resolution reads its own row
             # data when stated, else the record-context data extraction
@@ -2806,6 +2810,7 @@ def process_search_hit(
                         break
         fact_person = graph.get_or_create_person(
             fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
+            identity_anchor=pf.identity_anchor,
         )
         # M060/S02 provenance guard: a fact may only describe the person its
         # own source row names. When this fact is the row's own mention and
@@ -3149,9 +3154,27 @@ def process_search_hit(
         extraction.parent_child_facts, variant_table,
     )
     for pcf in extraction.parent_child_facts:
-        parent_given, parent_surname = split_full_name(pcf.parent_name)
-        child_given, child_surname = split_full_name(pcf.child_name)
-        if not (parent_given and parent_surname and child_given and child_surname):
+        # A partially-named side (exactly one usable name part) carries its
+        # explicit parts from extraction; the display name alone loses the
+        # empty part to split_full_name's single-token rule. The side may
+        # source this edge only through its name-independent source anchor
+        # (extraction's block+row identifier), which is what resolves it to
+        # that row's own Person instead of minting a fresh placeholder node
+        # and what keeps two placeholder rows apart. No anchor, no edge
+        # (INV-02: the person stays, the unprovable edge is withheld).
+        parent_given, parent_surname = (
+            pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
+        )
+        child_given, child_surname = (
+            pcf.child_explicit_parts or split_full_name(pcf.child_name)
+        )
+        if not (parent_given or parent_surname):
+            continue
+        if not (child_given or child_surname):
+            continue
+        if not (parent_given and parent_surname) and not pcf.parent_identity_anchor:
+            continue
+        if not (child_given and child_surname) and not pcf.child_identity_anchor:
             continue
         parent_key = person_identity_key(parent_given, parent_surname, variant_table)
         child_key = person_identity_key(child_given, child_surname, variant_table)
@@ -3259,6 +3282,7 @@ def process_search_hit(
                         parent_given, parent_surname, variant_table, parent_birth_year,
                     )
                 ),
+                identity_anchor=pcf.parent_identity_anchor,
             )
             # M042/S04 parent pair: the record's OWN other parent for this
             # child (extraction attaches it to every fact). Resolved with its
@@ -3384,6 +3408,7 @@ def process_search_hit(
         child_person = graph.get_or_create_person(
             child_given, child_surname, variant_table, depth + 1,
             identity_suffix=child_identity_suffix,
+            identity_anchor=pcf.child_identity_anchor,
         )
         # M061/S03: the positive counterpart of the withhold ledger below --
         # a mother cell written under the father's surname that the wife's

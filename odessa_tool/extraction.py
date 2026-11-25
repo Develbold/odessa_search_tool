@@ -1116,6 +1116,14 @@ class PersonFact:
     # usable). Crawl.py uses these directly instead of re-splitting raw_name,
     # preserving the empty part rather than discarding the person entirely.
     explicit_parts: tuple[str, str] | None = None
+    # A name-independent source anchor for a partially-named mention
+    # (docs/open_tasks.md section 12's reopening condition): the family
+    # sheet block and row ordinal the mention was parsed from, never the
+    # name text. ``get_or_create_person`` folds it into its own index so
+    # the same source row resolves to the same (always non-name-matchable)
+    # Person no matter how many facts that row emits, while two different
+    # placeholder rows stay two nodes. None for every fully-named mention.
+    identity_anchor: str | None = None
     # Where this fact came from and the matched source text that states
     # it, per supplied field (R015): the document URL, plus the row's own
     # source line keyed by field name (birth_year, birth_place,
@@ -1293,6 +1301,21 @@ class ParentChildFact:
     # grandparent's parentage is stated directly. None for every other
     # source, which keeps the pre-existing resolution untouched.
     parent_cell_origin: str | None = None
+    # Explicit (given, surname) parts for a PARTIALLY-named side (exactly
+    # one part usable), mirroring ``PersonFact.explicit_parts``: the crawl
+    # uses these instead of re-splitting the display name, preserving the
+    # empty part. None when the side is fully named, in which case the
+    # display name's split is authoritative.
+    parent_explicit_parts: tuple[str, str] | None = None
+    child_explicit_parts: tuple[str, str] | None = None
+    # The name-independent source anchors for those partially-named sides
+    # (see ``PersonFact.identity_anchor``). A partially-named side is only
+    # allowed to source an edge when its anchor is present: the anchor is
+    # what ties the edge endpoint to that row's own PersonFact node instead
+    # of minting a fresh placeholder node, and what keeps two placeholder
+    # siblings apart. None for a fully-named side.
+    parent_identity_anchor: str | None = None
+    child_identity_anchor: str | None = None
 
 
 @dataclass
@@ -1443,6 +1466,81 @@ def _family_sheet_candidates(
         # husband's.
         family_surname = sheet.husband.surname or sheet.wife.surname
 
+        # Name-independent source anchors for partially-named rows (the
+        # reopening condition recorded in docs/open_tasks.md section 12).
+        # The anchor is the family-sheet block's document order plus the
+        # row's ordinal within that block's parsed sheet -- never the name
+        # text -- so every fact one source row emits resolves to the same
+        # Person, every subject who re-reads the document agrees, and two
+        # distinct placeholder rows keep two identities.
+        #
+        # The block's own content hash scopes the position because the same
+        # URL can be read first as a snippet and later as the full document
+        # (D-01), and a block's index is then not comparable between the
+        # two texts. Equal block text at the same position hashes equal (so
+        # a repeated read of the same row still resolves to one Person);
+        # drifted text hashes differently, which mints the conservative
+        # duplicate instead of cross-linking two different placeholder
+        # rows. The hash is in-process only -- an anchor never leaves the
+        # graph -- so no output depends on a process-randomized value.
+        _block_scope = format(hash(block_lines) & 0xFFFFFFFF, "x")
+        _row_ordinals: dict[int, int] = {}
+
+        def _index_anchor_row(row: _PersonRow | None) -> None:
+            if row is None or id(row) in _row_ordinals:
+                return
+            _row_ordinals[id(row)] = len(_row_ordinals)
+
+        for _anchor_couple in sheet.couples:
+            _index_anchor_row(_anchor_couple.husband)
+            for _anchor_row in (*_anchor_couple.wives, *_anchor_couple.extra_husbands):
+                _index_anchor_row(_anchor_row)
+            for _anchor_father, _anchor_mother in _anchor_couple.unreconcilable_pairs:
+                _index_anchor_row(_anchor_father)
+                _index_anchor_row(_anchor_mother)
+        for _anchor_row in (
+            *sheet.husbands, *sheet.wives, *sheet.children,
+            *sheet.extra_grandparents,
+            sheet.husband_father, sheet.husband_mother,
+            sheet.wife_father, sheet.wife_mother,
+        ):
+            _index_anchor_row(_anchor_row)
+
+        def _row_anchor(row: _PersonRow) -> str | None:
+            """The name-independent source anchor for one parsed row, or
+            None for a row this block's ordinal map does not hold. The
+            format is opaque to every consumer: it is only ever compared
+            for equality inside the graph's anchor index, never parsed,
+            displayed or exported."""
+            ordinal = _row_ordinals.get(id(row))
+            if ordinal is None:
+                return None
+            return f"{document_url}#family-sheet:{_block_scope}:{block_index}:{ordinal}"
+
+        def _row_parts(
+            row: _PersonRow | None, fallback_surname: str | None = None,
+        ) -> tuple[str | None, tuple[str, str] | None, str | None]:
+            """(display name, explicit parts, anchor) for one row.
+
+            A row with a composed ``full_name`` returns that name and no
+            parts/anchor -- the historic parent-child/grandparent path,
+            which (unlike the ``fact()`` PersonFact gate) never applied the
+            ``_looks_like_name`` shape test, so byte-identical behaviour is
+            preserved for every row it accepted. A partially-named row
+            (exactly one usable cell) returns the usable part as its
+            display name plus the explicit (given, surname) parts and the
+            name-independent row anchor that lets the crawl link the edge
+            onto the row's own Person. Anything else (neither part usable)
+            returns (None, None, None) and emits nothing.
+            """
+            name = row.full_name(fallback_surname) if row is not None else None
+            if name:
+                return name, None, None
+            parts = row.partial_person(fallback_surname) if row is not None else None
+            if parts is None:
+                return None, None, None
+            return (parts[0] or parts[1]), parts, _row_anchor(row)
+
         def _collision_suffix_for(row: _PersonRow) -> str | None:
             """If this row's (given, family_surname) exactly matches the
             husband's, wife's, or a grandparent's within this same sheet
@@ -1553,8 +1651,12 @@ def _family_sheet_candidates(
             # a data-less-surname children row -- exactly the key the
             # context builder used for it.
             context_birth_year, context_birth_place = (None, None)
-            name = row.full_name(fallback_surname)
-            if name and _looks_like_name(name):
+            name, parts, anchor = _row_parts(row, fallback_surname)
+            # The PersonFact path keeps its historic ``_looks_like_name``
+            # shape gate: a composed name that is not name-shaped (e.g. the
+            # EXTR-01 digit-merged row) emits no PersonFact here, while the
+            # relationship path above still reads it exactly as before.
+            if name is not None and parts is None and _looks_like_name(name):
                 if row.birth_year is None and row.birth_place is None:
                     context_birth_year, context_birth_place = _record_context_for_mention(
                         context_blocks, block_index, _context_key(row.given, row.surname or fallback_surname),
@@ -1570,8 +1672,9 @@ def _family_sheet_candidates(
                     )
                 )
                 return
-            # Partially-named row: exactly one cell is usable.
-            parts = row.partial_person(fallback_surname)
+            # Partially-named row: exactly one cell is usable. Its
+            # name-independent row anchor rides along so the same row's
+            # ParentChildFact (if any) resolves onto this very Person.
             if parts is not None:
                 given_part, surname_part = parts
                 # Use the usable part as raw_name for display/logging.
@@ -1587,6 +1690,7 @@ def _family_sheet_candidates(
                         identity_suffix=identity_suffix,
                         is_subject=is_subject,
                         explicit_parts=(given_part, surname_part),
+                        identity_anchor=anchor,
                         document_url=document_url,
                         evidence=row_evidence,
                         death_context=row.death_context,
@@ -1725,8 +1829,14 @@ def _family_sheet_candidates(
                 _child_parents = tuple(p for p in ([_sc_husband] if _sc_husband else []) + list(_sc_wives) if p)
 
             for child in _sc_children:
-                child_name = child.full_name(family_surname)
-                if not child_name:
+                child_name, child_parts, child_anchor = _row_parts(child, family_surname)
+                if child_name is None:
+                    continue
+                # INV-02: a partially-named child may source the edge only
+                # through its name-independent row anchor. Without one the
+                # edge is withheld (the person is still emitted by fact()),
+                # never anchored on a guessed name part.
+                if child_parts is not None and child_anchor is None:
                     continue
                 child_suffix = _collision_suffix_for(child)
                 # D074 record-context per side: each side's row that states
@@ -1739,8 +1849,13 @@ def _family_sheet_candidates(
                         context_blocks, block_index, _context_key(child.given, family_surname),
                     )
                 for parent_row in _child_parents:
-                    parent_name = parent_row.full_name()
-                    if parent_name:
+                    parent_name, parent_parts, parent_anchor = _row_parts(parent_row)
+                    if parent_name is not None:
+                        # Same anchor rule for the parent side: a
+                        # partially-named parent needs the row anchor, or
+                        # the edge is withheld rather than guessed.
+                        if parent_parts is not None and parent_anchor is None:
+                            continue
                         parent_ctx_year, parent_ctx_place = (None, None)
                         if parent_row.birth_year is None and parent_row.birth_place is None:
                             parent_ctx_year, parent_ctx_place = _record_context_for_mention(
@@ -1785,6 +1900,10 @@ def _family_sheet_candidates(
                                 # record's own explicit couple.
                                 parent_sex=parent_row.sex,
                                 parent_cell_origin="family_sheet",
+                                parent_explicit_parts=parent_parts,
+                                child_explicit_parts=child_parts,
+                                parent_identity_anchor=parent_anchor,
+                                child_identity_anchor=child_anchor,
                             )
                         )
 
@@ -1842,11 +1961,18 @@ def _family_sheet_candidates(
                     context_blocks, block_index, _context_key(row.given, row.surname),
                 )
 
-            def _append_grandparent_fact(grandparent, co_grandparent, child_row, child_name) -> None:
+            def _append_grandparent_fact(grandparent, co_grandparent, child_row) -> None:
                 """One grandparent->child fact, carrying the record's own
                 parent PAIR (the other grandparent on this side)."""
-                grandparent_name = grandparent.full_name() if grandparent else None
-                if not grandparent_name:
+                grandparent_name, grandparent_parts, grandparent_anchor = _row_parts(grandparent)
+                child_name, child_parts, child_anchor = _row_parts(child_row)
+                if grandparent_name is None or child_name is None:
+                    return
+                # INV-02: a partially-named side sources the edge only via
+                # its own name-independent row anchor.
+                if grandparent_parts is not None and grandparent_anchor is None:
+                    return
+                if child_parts is not None and child_anchor is None:
                     return
                 gp_ctx_year, gp_ctx_place = _grandparent_ctx(grandparent)
                 co_ctx_year, co_ctx_place = _grandparent_ctx(co_grandparent)
@@ -1880,17 +2006,19 @@ def _family_sheet_candidates(
                         # direct grandparent statement.
                         parent_sex=grandparent.sex,
                         parent_cell_origin="grandparent",
+                        parent_explicit_parts=grandparent_parts,
+                        child_explicit_parts=child_parts,
+                        parent_identity_anchor=grandparent_anchor,
+                        child_identity_anchor=child_anchor,
                     )
                 )
 
-            _sc_husband_name = _sc_husband.full_name() if _sc_husband else None
-            if _sc_husband_name:
+            if _sc_husband is not None:
                 for grandparent, co_grandparent in ((_sc_hf, _sc_hm), (_sc_hm, _sc_hf)):
-                    _append_grandparent_fact(grandparent, co_grandparent, _sc_husband, _sc_husband_name)
-            _sc_wife_name = _sc_wife.full_name() if _sc_wife else None
-            if _sc_wife_name:
+                    _append_grandparent_fact(grandparent, co_grandparent, _sc_husband)
+            if _sc_wife is not None:
                 for grandparent, co_grandparent in ((_sc_wf, _sc_wm), (_sc_wm, _sc_wf)):
-                    _append_grandparent_fact(grandparent, co_grandparent, _sc_wife, _sc_wife_name)
+                    _append_grandparent_fact(grandparent, co_grandparent, _sc_wife)
             # Log unreconcilable grandparent pairs once per sheet (INV-03: persons
             # kept, parent edges withheld — mirroring the non-name-father-cell
             # precedent in registers.py).

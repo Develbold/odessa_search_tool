@@ -670,7 +670,7 @@ The fix itself is a targeted change to `_looks_like_name` or to
 `full_name()`. The D-05 live before/after UAT over keys `uat1..uat8` must run
 against a warm cache in the main working checkout after the fix is applied.
 
-## 12. Partially-named parents carry no parent edge (R005, M001/S02 T02)
+## 12. Partially-named parents: the edge is re-enabled behind a name-independent row anchor (R005, M001/S02 T02, reopened M071/S05 T01)
 
 **Withdrawn capability:** A `_PersonRow` whose given-name cell or surname cell
 is missing or holds a `_NOT_A_NAME` placeholder (`extraction.py:774`) now emits
@@ -694,6 +694,38 @@ can supply the missing name part; the tool cannot guess it.
 **Reopening:** Re-enable the parent edge when there is a reliable heuristic for
 which placeholder belongs to which real person -- e.g., a column that identifies
 the child by film number or register line, independent of their name.
+
+**Reopened (M071/S05 T01, 2026-11-25):** The name-independent anchor is the
+family-sheet block's document order plus the row's ordinal within the parsed
+sheet (the register line/film-number equivalent for this format). A
+partially-named side of a `ParentChildFact` now carries explicit `(given,
+surname)` parts plus that anchor; `PersonGraph` keeps a separate anchor index
+(`_identity_anchor_index`) beside the name index, so the same source row's
+facts resolve to one Person while two distinct placeholder rows (and the same
+row in two different documents) stay separate nodes. The name index is
+untouched: a non-matchable key is still never written to or read from it
+(D-08/INV-02), and `resolve_identity_suffix` now returns early for such a key
+(no birth-data suffix can exist for an identity the name index cannot hold).
+
+Scope of the re-enable: parent edges only. The sibling clique still skips a
+partially-named child (a sibling edge would need the same parts/anchor contract
+on `SiblingFact`), `MarriageFact` still requires two fully-named spouses, and a
+partially-named side with no anchor still withholds its edge while keeping its
+person (INV-03). The anchor is document-scoped and in-memory only, so a snippet
+read and a later full-text read of one document can mint two nodes for one
+partial person -- the conservative duplicate the partial-name contract already
+accepts (a human merges in Gramps).
+
+**Pinned by:** `tests/test_partial_parent_edge.py` (extraction contract: parts
+and anchor on each partial side, two placeholder siblings with distinct
+anchors, fully-named sheets unchanged, no-usable-cell rows emitting nothing;
+graph contract: anchorless partial identities stay separate while one anchor
+reuses one node, document-scoped anchors never merge across documents; end to
+end: the partially-named wife links both placeholder children, each keeps its
+own birth data, and the written GEDCOM round-trips with no dangling pointers).
+A partial side's routing metadata is dropped from
+`scripts/extraction_snapshot.py`, so the byte-stable extraction golden is
+unchanged.
 
 ## 13. Two sheets disagreeing on a parent's birth date: split on far years, note on day-level disagreement (D-08, INV-02, M001/S06 T02)
 
