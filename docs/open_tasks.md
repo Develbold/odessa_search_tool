@@ -10048,3 +10048,61 @@ agreeing-birth pair that differs only in given-name spelling. Neither the
 duplicate-node count nor the doubled edge is asserted by any current test; the
 fix needs a battery that pins "one spouse mention + one remark mention with
 the same surname hint => one node, one marriage edge".
+
+## 80. M071/S06: the four parser modules are wired into the format registry, and the operator replay's floor gate moved by 7 parent-child edges (2026-11-25)
+
+**What landed.** `odessa_tool/non_bessarabian.py` now:
+
+* registers the new formats the four M071 modules own -- `SHIP`
+  (`parsers_gedlist_ship`), `LAND` and `PROSE` (`parsers_prose_spouse_land`),
+  `WAR` (`parsers_war`), and the kobbess half of `OTHERH`
+  (`parsers_otherh`) -- so `registered_formats()` returns ten entries;
+* consults the modules' content detectors in `detect_document_format_details`
+  in a documented order (EWZ first, then SHIP, WAR, LAND, kobbess) through a
+  `ContextVar` re-entrancy guard, because PSL's SPOUSE/PROSE branch asks the
+  registry for its own classification;
+* projects the new records through the same cache-safe `ParsedRecord` seam as
+  every earlier format: person facts only for the row's own person (INV-01)
+  and relationship claims as review candidates, never `ParentChildFact` /
+  `MarriageFact` (D208);
+* bumps `PARSER_VERSION` to `"4"` so a warm parsed-document cache re-sniffs
+  documents the old classification hid.
+
+`tests/test_format_registry_integration.py` pins the integration (detection
+order, adapters, both projections per format, the cache replay, the refusal
+names and the debug line). The M054 GEDLIST parser is deliberately kept: the
+deeper `parsers_gedlist_ship` GEDLIST grammar changes values on the operator's
+reviewed GEDLIST facts, so enabling it is a data-semantics change that needs a
+reviewed baseline, not a wiring change. `SHIP` uses that module's grammar and
+its ship layouts are new coverage.
+
+**Measured operator-replay regression (open).** `tests/test_verdict_ground_truth_gate_real.py`'s
+pinned floor gate is red after the wiring:
+
+```
+.venv/bin/pytest tests/test_verdict_ground_truth_gate_real.py -q
+correct_total=1741, correct_found=1734, correct_lost=7, recalls_found=15/15
+```
+
+All seven losses are `relationship/parent-child` facts of one family (one
+parent's seven child edges); every child's identity key is still present in the
+fresh export, and the replay's export gains 22 people and loses 11
+relationships. The cause is the intended expansion itself: new
+subject-relative facts change identity resolution and the crawl path, so the
+family's edges land on a different (same-named) node. The golden baseline is an
+operator-reviewed artifact -- the gate's own contract forbids lowering
+`correct_found` to make a red run pass -- so it was **not** regenerated here.
+Operator action: re-review the replay against the corpus and, if the new
+attribution is the better reading, regenerate
+`tests/golden/ground_truth_baseline.json`; if it is not, disable the
+responsible format's registration in `non_bessarabian.py` (the projection
+dispatch is format-keyed, so one line does it) and record the outcome here.
+
+**Follow-up work.** (a) Enable the deeper GEDLIST grammar behind a reviewed
+re-measure (it triples that family's document reach: 27/27 vs 14/44, name-free
+counts in section 55). (b) The M053 coverage audit
+(`scripts/non_bessarabian_coverage.py`) still keeps its own local sniffing
+layer with no `LAND` / `WAR` / `SHIP` names; adopting the registry there is the
+baseline-breaking change its docstring already describes. The offline yield
+census (`scripts/non_bessarabian_yield_census.py`) does read the registry and
+now counts the new formats automatically.
