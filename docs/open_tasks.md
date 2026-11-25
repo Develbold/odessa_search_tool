@@ -10098,6 +10098,7 @@ attribution is the better reading, regenerate
 responsible format's registration in `non_bessarabian.py` (the projection
 dispatch is format-keyed, so one line does it) and record the outcome here.
 
+<<<<<<< Updated upstream
 **Follow-up work.** (a) Enable the deeper GEDLIST grammar behind a reviewed
 re-measure (it triples that family's document reach: 27/27 vs 14/44, name-free
 counts in section 55). (b) The M053 coverage audit
@@ -10106,3 +10107,73 @@ layer with no `LAND` / `WAR` / `SHIP` names; adopting the registry there is the
 baseline-breaking change its docstring already describes. The offline yield
 census (`scripts/non_bessarabian_yield_census.py`) does read the registry and
 now counts the new formats automatically.
+=======
+**Scope.** Do not fold this into M069/S01: that rule rests on exact content
+identity. This item stays open until the policy above is chosen. No names,
+places or person ids are recorded here; reproduce by pairing same-`stable_id`
+census output with the review statements' stated birth dates.
+
+## 82. Backlog (bug): fused-spouse split leaves same-stable_id duplicate nodes with cross-wired spouse edges (2026-11-25)
+
+A family-sheet patriarch exports as **three nodes sharing one `stable_id`**
+(`c7eaf51b…`, b. 10 Jan 1830 · Poland, d. 15 Sep 1896 · Sterbweideenstal), differing
+only in the recorded spouse:
+
+- node A (correct) — spouse b. 20 Oct 1825 (the source's one recorded wife);
+- node B (wrong) — spouse b. 27 Mar 1870 (actually the *son's* wife);
+- node C (wrong) — spouse b. 7 Mar 1914 (actually the *grandson's* wife).
+
+The source (`Sterbweideent.txt`, Film 6 `R57neu/1350b`) records the patriarch with
+exactly one wife (b. 1825). The two foreign spouse edges belong to his
+same-named son (b. 18 Nov 1867) and grandson (b. 18 Dec 1910). The fused-spouse
+pass split the patriarch into three nodes instead of re-attributing the two
+foreign spouse edges to the correct same-named descendants, leaving three
+same-`stable_id` nodes (2 excess). This is the fused-spouse-split residual the
+`stable_id` census (section 78) buckets under `nested`/`missing`, not the
+`parent_set_same` class M068 collapsed. The current census reads 166 duplicate
+clusters / 190 excess nodes.
+
+Two related defects in the same family:
+
+1. **Cross-year day/month-same duplicate.** The grandson is recorded twice —
+   b. 18 Dec 1910 (own sheet) and b. 18 Dec 1911 (father's children list), same
+   wife (b. 7 Mar 1914) — one person, two nodes with different `stable_id`s
+   (`598f31d5…` vs `ca25dce0…`). A 1-year discrepancy, distinct from section
+   81's same-year day/month case, so section 81 does not cover it.
+2. **Parent-cell attribution error.** The patriarch's father exports as the
+   mother's placeholder name instead of the source's father name.
+
+This belongs to M070's spouse-emission scope (S03/S04) but is a measured,
+distinct case; it is filed here as its own ticket pending a dedicated
+milestone. No names are recorded; reproduce via the `stable_id` census output
+and the review statements' stated birth dates.
+
+## 83. Backlog (bug): parent-cell residual — dropped parent edges and shifted parent cells (2026-11-25)
+
+The duplicate-`stable_id` census surfaces 65 same-name clusters where the same
+person (same birth, same spouse) carries **different parent cells** across its
+nodes. Sub-shapes (variant-folded, embedded dates stripped):
+
+- **44 "missing-parent"** — one node has a parent, another node's father or
+  mother cell is empty: a parent edge dropped on the split-off node.
+- **8 "cell-shift"** — a parent name sits in the wrong cell: the mother's name
+  in the father cell (4) or the father's name in the mother cell (4).
+- **8 "different-parent"** — genuinely different parent names (same name +
+  birth, different families): M068's deliberate statement-differing split,
+  kept separate under INV-02.
+- **6 "none"** — parent disagreement that is not a clean shift (further
+  variants / ambiguous).
+
+The **44 missing-parent + 8 cell-shift (52 clusters) are mechanical** targets:
+re-derive the dropped edge from the sibling node, and re-attribute the shifted
+name to its correct cell. The **8 different-parent + 6 none (14 clusters) are
+deliberately left for human review** (INV-02: merging two real people is worse
+than leaving duplicates).
+
+Not covered by M070 (identity index / death-before-birth / identical-birth
+sibling / spouse-emission / census), M075 (fused-spouse / cross-year / one
+parent parse case), nor section 81 (same-year day/month) or section 82
+(fused-spouse split). Filed here as its own ticket pending a dedicated
+milestone. No names; reproduce via the duplicate-`stable_id` census output and
+each cluster's stated parent cells.
+>>>>>>> Stashed changes
