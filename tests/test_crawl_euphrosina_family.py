@@ -187,9 +187,12 @@ def test_crawl_moves_the_marriage_and_every_child_onto_the_adult(monkeypatch, ca
     }
 
     # The adult owns the marriage and the children the infant was holding --
-    # the two register children whose mother cell names her, plus the sheet
-    # child the defect had parked on the dead identity. No child is listed
-    # twice.
+    # the two register children whose mother cell names her.  The sheet's own
+    # children rows are dated (1876/1879), so their edges are withheld from the
+    # dead infant by the chronology check (INV-03) instead of being parked on
+    # it and moved; the sheet's Christiana resolves onto the register
+    # Christiana's identity by name, so no digit-tainted duplicate child is
+    # listed.  No child is listed twice.
     ludwigs = [p for p in graph.people() if p.primary_given == "Ludwig"]
     assert len(ludwigs) == 1, [(p.id, p.birth_year) for p in ludwigs]
     ludwig = ludwigs[0]
@@ -198,10 +201,12 @@ def test_crawl_moves_the_marriage_and_every_child_onto_the_adult(monkeypatch, ca
     owned = sorted(
         graph._people[child_id].primary_given for child_id in graph.children_of(adult.id)
     )
-    assert len(owned) == len(set(owned)), owned
-    assert any(name.startswith("Christiana") for name in owned), owned
-    assert "Gustav" in owned, owned
-    assert len(owned) >= 3, owned
+    assert owned == ["Christiana", "Gustav"], owned
+    # M071/S05 T02: the sheet's fused name-cell child now carries a clean name
+    # and its own birth data, so no person in the graph is digit-tainted.
+    for person in graph.people():
+        name = f"{person.primary_given or ''} {person.primary_surname or ''}".strip()
+        assert not any(ch.isdigit() for ch in name), name
 
     # The move is ledgered name-free, once, naming both identities by id.
     lines = [

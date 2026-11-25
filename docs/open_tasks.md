@@ -670,6 +670,62 @@ The fix itself is a targeted change to `_looks_like_name` or to
 `full_name()`. The D-05 live before/after UAT over keys `uat1..uat8` must run
 against a warm cache in the main working checkout after the fix is applied.
 
+### Name-cell birth data fixed (the sibling shape, M071/S05 T02, 2026-11-25)
+
+A second shape of the same single-space collapse is now fixed in
+`extraction.py`. When the gutter between the given-name column and the birth
+column is a single space, `_split_fields` glues the person's birth date and
+place onto the name cell itself, so `<Surname>  <Given> <full date> <place>`
+arrives as `surname=<Surname>`, `given=<Given> <full date> <place>` and the
+row's own birth fields stay empty. The fused string carries digits, so
+`_looks_like_name` rejected it: the person fact was dropped while the
+parent-edge path (which never applied the shape gate) exported a Person whose
+name was the whole fused cell -- the three exported people section 53 records.
+
+The rule: `_peel_name_cell_birth` splits a trailing 4-digit-year date (plus an
+optional proper-noun place) off a plausible name cell, and `_row_from_fields`
+uses the peel as the row's own `birth_year` / `birth_place` for any component
+the labelled birth column does not already state (the labelled column wins).
+The peeled fields carry the row's own source line as evidence, exactly like
+their neighbours (R015), so the birth fact is cited by the line that stated it.
+
+Scope and conservatism:
+
+- The name part must be name-shaped with every word capitalized, or a lone
+  `_NOT_A_NAME` placeholder -- so a partially-named row whose fused cell also
+  states the birth data keeps its T01 row anchor and gains the birth facts.
+- The date must state a 4-digit year. A truncated 3-digit year is refused, the
+  same reading `registers.py` applies to its own truncated-year residue.
+- A trailing place must open like a proper noun (`Arzis`, `Neu Arzis`, or
+  `in Arzis`). A trailing remark (`d. 1930`, `m. ...`), a name carrying digits,
+  or any other unreadable tail peels nothing and the row keeps its previous
+  reading -- no birth data is invented.
+- The peel never touches the surname cell, so the section-11 shape where the
+  surname and given-name cells themselves merge stays exactly as it was (its
+  `xfail(strict=True)` reproduction still xfails).
+
+`scripts/extraction_snapshot.py` needed no change: the peel only moves data
+between existing row fields, so the byte-stable extraction golden is
+unchanged. A crawl re-derives every identity from the document text (the
+on-disk cache stores fetched responses, not parsed facts), so the previously
+fused identities are not carried forward once the fix ships.
+
+One intended consequence: the peeled birth data is now visible to the
+chronological checks. A child row whose own stated birth contradicts the
+parent it was parked on has its edge withheld at emission (INV-03) instead of
+being admitted undated and moved later by the family-consistency reattachment
+pass. Two e2e fixtures in `tests/test_crawl_euphrosina_family.py` and
+`tests/test_death_before_family_reattachment.py` had been counting a
+digit-tainted, undated child that the defect manufactured for exactly that
+move; they now assert the clean register children plus a digit-free graph.
+
+**Pinned by:** `tests/test_family_sheet_name_cell_birth.py` (wife: and
+mother: name-cell birth data lands in its own evidenced fact, the spouse
+candidate and both parent edges carry the clean name plus the stated birth
+data, a subject named only on a fused `mother:` row is now recognized, a
+partially-named cell keeps its anchor, and the negative surface: trailing
+remark, truncated year, date-in-name, clean multi-word given name unchanged).
+
 ## 12. Partially-named parents: the edge is re-enabled behind a name-independent row anchor (R005, M001/S02 T02, reopened M071/S05 T01)
 
 **Withdrawn capability:** A `_PersonRow` whose given-name cell or surname cell
@@ -5735,6 +5791,15 @@ cell itself (`<Surname>  <Given> <full date> <place>`); three exported
 people carried names of that shape. Any fix must move the peeled birth
 data into its own birth facts with row evidence, and re-derive identities
 that were computed from the fused names.
+
+**Resolved for the family-sheet shape (M071/S05 T02, 2026-11-25):**
+`extraction._peel_name_cell_birth` now moves that stated birth data onto
+the row's own `birth_year` / `birth_place` (cited by the row's source line)
+and the emitted name is the name alone, so a crawl no longer mints a
+Person whose name carries a date. See section 11's name-cell subsection for
+the rule, its scope, and its pinning tests. The register residue above is
+unchanged: those rows are `registers.py` shapes, not family sheets, and
+keep their conservative refusals.
 
 **Tests.** `tests/test_registers.py` adds three fixture documents mirroring
 the three observed header shapes plus a clean-label no-overtrigger pin;

@@ -261,6 +261,71 @@ def _split_date_place(field: str) -> tuple[str | None, str | None]:
     return date_text, place_text
 
 
+# EXTR-01's sibling shape (docs/open_tasks.md sections 11 and 53): a
+# family-sheet row written with a single space between the given-name
+# column and the birth column lets ``_split_fields`` glue the person's
+# birth date and place onto the name cell itself, so "<Given> <date>
+# <place>" arrives as the given cell and the row's own birth fields stay
+# empty. Left alone the fused string is a name no shape gate accepts (it
+# carries digits), so the person fact is dropped while the parent-edge
+# path mints a Person whose name contains the date.
+#
+# The peel is deliberately narrow: the name part must be a plausible name
+# cell (name-shaped words, or a lone _NOT_A_NAME placeholder for a
+# partially-named row), the date must state a 4-digit year (a truncated
+# 3-digit year is refused -- the same conservative reading registers.py
+# applies to its own truncated-year residue), and a trailing place must
+# open like a proper noun. Anything else (a trailing "d. 1930" remark, a
+# lone token, a name with digits) is left exactly as parsed.
+_NAME_CELL_BIRTH_RE = re.compile(
+    rf"^(?P<name>.+?)[^\S\n]+"
+    rf"(?P<date>(?:\d{{1,2}}[^\S\n]+)?(?:{_MONTH_RE}\.?[^\S\n]+)?\d{{4}}\b)"
+    rf"(?:[^\S\n]+(?P<place>.+))?$",
+    re.IGNORECASE,
+)
+_NAME_CELL_PLACE_RE = re.compile(r"^(?:in\s+)?[A-ZÀ-Ý]")
+
+
+def _usable_name_cell(text: str) -> bool:
+    """True when ``text`` is a name cell the name-cell peel can hand back.
+
+    Either a lone ``_NOT_A_NAME`` placeholder (a partially-named row whose
+    fused name cell also states the birth data) or a name-shaped string
+    (``_looks_like_name``) all of whose words open capitalized -- a
+    trailing lowercase token is a remark fragment ("d.", "m."), never part
+    of a name in this corpus, so it must not be peeled off as one.
+    """
+    if _is_placeholder(text):
+        return True
+    if not _looks_like_name(text):
+        return False
+    return all(word[:1].isupper() for word in text.split())
+
+
+def _peel_name_cell_birth(cell: str | None) -> tuple[str, str, str | None] | None:
+    """Split a fused ``<name> <date> <place>`` name cell.
+
+    Returns ``(name, date, place)`` when the cell states a real birth date
+    after a plausible name, else None; ``place`` is None when the cell
+    states only the date. A pure, read-only transform of one already-split
+    field: no I/O and no cross-row state, so a malformed cell simply returns
+    None and the row keeps exactly the reading it had before.
+    """
+    if not cell:
+        return None
+    match = _NAME_CELL_BIRTH_RE.match(cell.strip())
+    if not match:
+        return None
+    name = match.group("name").strip()
+    date = match.group("date").strip()
+    place = (match.group("place") or "").strip() or None
+    if not _usable_name_cell(name):
+        return None
+    if place is not None and not _NAME_CELL_PLACE_RE.match(place):
+        return None
+    return name, date, place
+
+
 def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
     """Pull death and marriage date/place -- and a war-death reading --
     out of a row's free-text remarks column, e.g. "m. 27 Jan 1902 in
@@ -459,6 +524,18 @@ def _row_from_fields(
             return None
         surname, given, rest = None, f[0], f[1:]
 
+    # EXTR-01's sibling shape: the name cell itself can state the person's
+    # birth date and place ("<Given> <date> <place>"), fused there by a
+    # single-space column gutter. Peel it before anything reads the name, so
+    # the emitted name is a name and the stated birth data becomes the row's
+    # own birth fields -- cited by this row's source line like every other
+    # field (R015), never invented.
+    peeled_year: str | None = None
+    peeled_place: str | None = None
+    peeled_birth = _peel_name_cell_birth(given)
+    if peeled_birth is not None:
+        given, peeled_year, peeled_place = peeled_birth
+
     # The birth date/place column is often empty. _split_fields splits on
     # runs of 2+ spaces rather than reading fixed column positions, so a
     # blank birth cell leaves no placeholder behind -- the remarks column
@@ -503,6 +580,16 @@ def _row_from_fields(
                 emigration_destination = destination
                 del remarks[_index]
                 break
+    # Adopt the name cell's peeled birth data only for a component the
+    # row's own birth column does not state: the labelled column wins, and
+    # the peel fills only what the fused cell stated while the columns left
+    # the slot empty. Both readings cite the same source line, so no new
+    # evidence claim is introduced (R015).
+    if birth_year is None:
+        birth_year = peeled_year
+    if birth_place is None:
+        birth_place = peeled_place
+
     death_year: str | None = None
     death_place: str | None = None
     marriage_year: str | None = None
