@@ -39,6 +39,7 @@ from .models import (
     statement_write_counts,
 )
 from .normalization import (
+    PersonKey,
     VariantTable,
     load_variant_table,
     normalize_place,
@@ -1691,12 +1692,43 @@ def _generation_gate_allows(
     return graph.within_generation_limit(person_id, max_generations)
 
 
+def _identity_gate_allows(key: PersonKey) -> bool:
+    """D-08/M071-S05: the enqueue gate for a NAME-KEYED queue entry.
+
+    A queue entry is a ``(given, surname, depth)`` name tuple whose only
+    jobs are to re-resolve that person at pop time (SearchQueue's resolver)
+    and to run that person's own name search.  A key missing either name
+    part can do neither:
+
+    * it never enters the identity name index (D-08), so the pop resolves
+      nothing and calls ``get_or_create_person`` with the bare name, which
+      MINTS a fresh placeholder Person -- birth-data-less, edge-less and
+      unanchored -- instead of reusing the anchored identity the source row
+      already produced (T01's ``_identity_anchor_index``).  That bare node
+      reaches ``graph.people()`` exports as a duplicate "Unknown Surname"
+      row, and the seeded descendant search runs under the bare name.
+    * ``site.search_all_categories`` folds the tuple into the phrase search
+      as ``"<given> <surname>"`` / ``"<surname> <given>"``; with either part
+      empty both collapse to the remaining part alone, a surname-only (or
+      given-only) phrase that cannot identify the person.
+
+    So such a person is recorded from its source row and keeps its node and
+    (with T01's anchor) its parent edges -- INV-03 keeps the person -- but is
+    never enqueued for its own search.  That matches what direct-first and
+    bfs already decline at the hop gate, and it leaves every NAMED
+    descendant's eligibility expansion untouched.  Apply this at every
+    name-keyed enqueue site; the relatives and sibling-clique loops already
+    require both name parts before they get here, so it is a no-op there.
+    """
+    return key.is_matchable
+
+
 def _seed_phase2_descendants(
     graph: PersonGraph,
     queue: SearchQueue,
     variant_table: VariantTable,
     visited_identities: set[tuple[str, str]],
-) -> None:
+) -> tuple[int, int]:
     """M027/S02: after ``activate_phase2``, seed the queue with every
     descendant of the collected direct-ancestor set that has not been
     visited yet, in a deterministic top-down order (generation descending
@@ -1707,14 +1739,27 @@ def _seed_phase2_descendants(
     (e.g. ``max_tree_search_depth`` = 0).  A descendant already sitting in
     the queue from phase 1 is re-seeded as a duplicate entry; the pop-time
     visited gate discards it, so the duplicate is harmless.
+
+    M071/S05/T03: a descendant whose canonical filed key is non-matchable
+    (D-08 -- a partially-named, anchored placeholder row) is NOT seeded.
+    Its name tuple neither resolves at pop nor forms a searchable phrase (see
+    ``_identity_gate_allows``), and before this gate the sweep minted a
+    fresh bare placeholder person per such filed name.  Returning the two
+    counts lets the phase transition log the sweep's shape in one line.
+
+    Returns ``(seeded, skipped_non_matchable)``.
     """
     seeds: list[tuple[tuple[int, int], int, str, tuple[str, str, int]]] = []
+    skipped_non_matchable = 0
     for person in graph.people():
         if not graph.is_phase2_descendant(person.id):
             continue
         key = person_identity_key(
             person.primary_given, person.primary_surname, variant_table,
         )
+        if not _identity_gate_allows(key):
+            skipped_non_matchable += 1
+            continue
         identity = (key.given, key.surname)
         if identity in visited_identities:
             continue
@@ -1733,6 +1778,7 @@ def _seed_phase2_descendants(
     seeds.sort()
     for _, _, _, entry in seeds:
         queue.append(entry)
+    return len(seeds), skipped_non_matchable
 
 
 # M060/S02 provenance guard: the column gutter of a register/family-sheet
@@ -3790,6 +3836,19 @@ def process_search_hit(
             (child_key, child_given, child_surname, child_person.id, False),
         ):
             key_identity = (key.given, key.surname)
+            if queue is not None and not _identity_gate_allows(key):
+                # M071/S05/T03: a partially-named side is anchored by its
+                # source row (T01) and keeps its person + edge, but its
+                # (given, surname, depth) entry can neither resolve at pop
+                # nor be searched by name -- enqueuing it minted a fresh
+                # bare placeholder under every strategy once the hop gate
+                # allowed the depth.  Never enqueue it.
+                logger.debug(
+                    "[depth %d] [identity-gate] action=skip reason=non-matchable "
+                    "person=%s",
+                    depth, key_id,
+                )
+                continue
             if (
                 queue is not None
                 and _hop_gate_allows(
@@ -5219,14 +5278,37 @@ def run_crawl(
             and queue.tier_counts()["ancestor"] == 0
         ):
             graph.activate_phase2()
-            _seed_phase2_descendants(graph, queue, variant_table, visited_identities)
+            seeded, skipped_non_matchable = _seed_phase2_descendants(
+                graph, queue, variant_table, visited_identities,
+            )
             phase2_started = True
+            logger.info(
+                "Phase 2 (ancestors-first): seeded %d descendant(s) for the downward "
+                "sweep; %d partially-named descendant(s) skipped (D-08: a given-less "
+                "key can be neither re-resolved nor searched by name).",
+                seeded, skipped_non_matchable,
+            )
 
         if not queue or budget_exhausted:
             break
 
         entry = (given, surname, depth) = queue.popleft()
         key = person_identity_key(given, surname, variant_table)
+        if not _identity_gate_allows(key):
+            # M071/S05/T03 defensive mirror of the enqueue gate: the pop is
+            # where a bare name would MINT a fresh placeholder Person (a
+            # given-less key never resolves against the identity index), so
+            # the invariant is enforced here too.  Every enqueue site already
+            # refuses such an entry; a line here means a future site forgot
+            # its gate, which is why it warns rather than silently dropping.
+            # Name-free by design (structured log convention).
+            queue.append_tier.pop(entry, None)
+            logger.warning(
+                "[identity-gate] action=drop reason=non-matchable depth=%d "
+                "(a one-part name cannot be re-resolved or searched; no person minted)",
+                depth,
+            )
+            continue
         identity = (key.given, key.surname)
         if identity in visited_identities:
             queue.append_tier.pop(entry, None)
