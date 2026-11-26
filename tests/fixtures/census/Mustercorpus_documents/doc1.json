@@ -1,0 +1,9 @@
+{
+  "kind": "document",
+  "url": "http://example.invalid/corpus/doc1.txt",
+  "full_chars": 130,
+  "stored_chars": 130,
+  "truncated": false,
+  "replayed_not_fetched": true,
+  "text": "Settlement Births, 1870-1900\n\nRehberg, Jakob  3 Jan 1900  firstborn son\nKessler, Anna  12 Feb 1901  daughter\nVogt, Wilhelm  5 Mai 1901  son"
+}

@@ -1,0 +1,5 @@
+id,stable_id,given_name,surname,other_given_names,other_surnames,father,mother,spouses,sex,birth_year,birth_place,death_year,death_place,depth_discovered,notes,sources,birth_year_sources,birth_place_sources,death_year_sources,death_place_sources,death_context_sources,emigration_destination_sources
+P1,stable-p1,Adam,Rehberg,Jakob,Moorfeld,,,P2,m,1867,,1934,,0,,, [],
+P2,stable-p2,Jakob,Kessler,,,,,,m,1901,,,1,,, []
+P3,stable-p3,Alide,Vennkamp,,,,,,f,1929,,,2,,, []
+P4,stable-p4,Amalie,Nebelkranz,,,,,,f,1931,,,2,,, []
