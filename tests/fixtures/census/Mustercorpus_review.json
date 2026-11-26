@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "subject": {"given": "Adam", "surname": "Rehberg"},
+  "people": [
+    {
+      "id": "P1",
+      "stable_id": "stable-p1",
+      "given_names": ["Adam", "Jakob"],
+      "surnames": ["Rehberg"],
+      "primary_given": "Adam",
+      "primary_surname": "Rehberg",
+      "generation": 0,
+      "export_types": ["full"],
+      "linked_gedcom": true,
+      "notes": [],
+      "warnings": [],
+      "facts": [],
+      "statements": [],
+      "sources": []
+    },
+    {
+      "id": "P2",
+      "stable_id": "stable-p2",
+      "given_names": ["Jakob"],
+      "surnames": ["Kessler"],
+      "primary_given": "Jakob",
+      "primary_surname": "Kessler",
+      "generation": 1,
+      "export_types": ["full"],
+      "linked_gedcom": true,
+      "notes": [],
+      "warnings": [],
+      "facts": [],
+      "statements": [],
+      "sources": []
+    },
+    {
+      "id": "P3",
+      "stable_id": "stable-p3",
+      "given_names": ["Alide"],
+      "surnames": ["Vennkamp"],
+      "primary_given": "Alide",
+      "primary_surname": "Vennkamp",
+      "generation": 2,
+      "export_types": ["full"],
+      "linked_gedcom": true,
+      "notes": [],
+      "warnings": [],
+      "facts": [],
+      "statements": [],
+      "sources": []
+    },
+    {
+      "id": "P4",
+      "stable_id": "stable-p4",
+      "given_names": ["Amalie"],
+      "surnames": ["Nebelkranz"],
+      "primary_given": "Amalie",
+      "primary_surname": "Nebelkranz",
+      "generation": 2,
+      "export_types": ["full"],
+      "linked_gedcom": true,
+      "notes": [],
+      "warnings": [],
+      "facts": [],
+      "statements": [],
+      "sources": []
+    }
+  ],
+  "marriages": [
+    {
+      "person_a": "P1",
+      "person_a_name": "Adam Rehberg",
+      "person_b": "P2",
+      "person_b_name": "Anna Kessler",
+      "facts": []
+    }
+  ],
+  "relationships": [],
+  "documents": [
+    {
+      "document": "doc1.json",
+      "url": "http://example.invalid/corpus/doc1.txt",
+      "kind": "document",
+      "full_chars": 120,
+      "stored_chars": 120,
+      "truncated": false,
+      "replayed_not_fetched": true
+    },
+    {
+      "document": "doc2.json",
+      "url": "http://example.invalid/corpus/doc2.txt",
+      "kind": "document",
+      "full_chars": 90,
+      "stored_chars": 90,
+      "truncated": false,
+      "replayed_not_fetched": true
+    }
+  ],
+  "documents_dir": "mustercorpus_documents"
+}
