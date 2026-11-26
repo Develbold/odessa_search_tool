@@ -264,7 +264,17 @@ def test_payload_path_classification():
         == "document"
     )
     assert cen.path_kind("x/Mustercorpus_kinship.csv", inv) == "payload-text"
+    assert cen.path_kind(".agents/vendor/readme.md", inv) == "vendored"
     assert cen.path_kind("src/cli.py", inv) == "other"
+
+
+def test_underscore_only_name_tokens_are_dropped():
+    entry = cen.PersonEntry("PY", "", "")
+    cen._add_name(entry, "____", "surname")
+    cen._add_name(entry, "_____", "given")
+    cen._add_name(entry, VENN_CAP, "surname")
+    assert not entry.surnames - {"vennkamp"}
+    assert not entry.givens
 
 
 # ------------------------------------------------------------ git integration

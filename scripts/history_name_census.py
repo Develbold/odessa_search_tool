@@ -130,6 +130,18 @@ _GED_NAME_RE = re.compile(r"1 NAME ([^\n/]*)/([^\n/]*)/")
 # to the removal list. Path only — no name is baked into this source.
 SANCTIONED_PROSE_PATHS = ("docs/test_subjects.md",)
 
+# Mirrors the scanner's documented --tree exclusions: vendored third-party
+# content with known name-like false positives. Third-party text can
+# coincide with a corpus surname without carrying any operator data, so the
+# census attributes nothing inside these prefixes (same triage as D-17).
+VENDORED_PREFIXES = (".agents/", ".claude/", ".devcontainer/")
+
+
+def is_vendored_path(path: str) -> bool:
+    """True inside the documented vendored-content prefixes (D-17 --tree)."""
+    folded = fold(path)
+    return any(folded.startswith(fold(prefix)) for prefix in VENDORED_PREFIXES)
+
 
 def is_sanctioned_prose_path(path: str) -> bool:
     """True when a path is the tracked sanctioned-prose document itself."""
@@ -206,13 +218,13 @@ class CensusResult:
 def _add_name(person: PersonEntry, display: str, kind: str) -> None:
     """Record one name variant (given or surname) on a person.
 
-    Tokens shorter than three letters are dropped: a standalone initial is
-    not a person identifier, and uni-matching one would flood the census
-    (a real corpus row carried the initial surname "B"; it must stay a
-    human-resolution data-quality case, not an 83k-hit matcher token).
+    Tokens shorter than three letters and tokens made only of word-chars
+    that are not letters (e.g. ``____`` placeholder artifacts from register
+    parsing) are dropped: a standalone initial or an underscore run is not a
+    person identifier, and uni-matching either floods the census with junk.
     """
     folded = fold(display)
-    if len(folded) < 3:
+    if len(folded) < 3 or not any(ch.isalpha() for ch in folded):
         return
     if kind == "given":
         person.givens.add(folded)
@@ -670,6 +682,8 @@ def path_kind(path: str, inv: CorpusInventory) -> str:
     """Classify one history path against the folded corpus base stem."""
     folded_base = fold(Path(path).name)
     folded_path = fold(path)
+    if is_vendored_path(path):
+        return "vendored"
     if folded_base == f"{inv.base}_review.json":
         return "review-json"
     if folded_base == f"{inv.base}_people.csv":
@@ -1166,6 +1180,22 @@ def _process_blob(
 ) -> None:
     """All matching for one decoded blob."""
     sha12 = sha[:_SHA12]
+    if paths and all(is_vendored_path(path) for path in paths):
+        state.blobs[sha12] = {
+            "sha_full": sha,
+            "sha": sha12,
+            "paths": paths[:12],
+            "path_count": len(paths),
+            "kinds": ["vendored"],
+            "payload_ids": 0,
+            "payload_sample": [],
+            "watchlist": 0,
+            "watchlist_displays": [],
+            "uni": 0,
+            "bi": 0,
+            "dirty": False,
+        }
+        return
     kinds = sorted({path_kind(path, matcher.inv) for path in paths}) or ["<no-path>"]
     if paths and all(is_sanctioned_prose_path(path) for path in paths):
         matches, _gate_rows = matcher.match_text(text, source=f"sanctioned:{sha12}")
