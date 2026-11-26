@@ -1534,6 +1534,60 @@ def _note_spouse_generation_collision(
     )
 
 
+def _withhold_post_crawl_spouse_generation_collisions(
+    graph: PersonGraph, logger: logging.Logger,
+) -> int:
+    """Re-run the M069 spouse-generation guard over the finished graph.
+
+    The record-time guard (``_spouse_generation_conflict_for_pair``) asks
+    ancestor/descendant before pair-specific identities have finished
+    resolving, so the primary father/son collision's parent edge is not yet
+    in the graph when the phantom marriage fact is recorded and the fact
+    escapes it (recorded into the marriages block, no spouse edge -- so the
+    census still counts ``would_withhold``). This pass runs after
+    ``reconcile_family_consistency`` and re-asks the same predicate over the
+    finished graph, withholding each surviving phantom marriage.
+
+    INV-03 shape, exactly as the record-time guard: the marriage fact is not
+    recorded and the edge stays rejected, every Person node survives, and all
+    three records carry a reviewable note -- the two withheld endpoints plus
+    the spouse whose union already stands. The one INFO ledger line per
+    withheld union is name-free (person ids only) because the names a
+    reviewer needs live in those notes. INV-02 is untouched: the predicate
+    matches canonical surnames for equality only, never an edit-distance or
+    phonetic guess.
+
+    ``--no-spouse-generation-conflict`` rolls the whole pass back -- the
+    graph method returns [] so nothing is withheld, logged or annotated.
+    Returns the number of withheld phantom marriages."""
+    withheld = graph.withhold_spouse_generation_collisions()
+    for bride_id, phantom_id, standing_id, reason in withheld:
+        bride = graph.get_person(bride_id)
+        phantom = graph.get_person(phantom_id)
+        logger.info(
+            "[spouse-generation] action=withhold "
+            "reason=same-surname-grooms-one-generation-apart "
+            "withheld_a=%s withheld_b=%s standing=%s",
+            bride_id, phantom_id, standing_id or "none",
+        )
+        note = f"Marriage to {{}} not recorded: {reason}"
+        if bride is not None:
+            graph.merge_person_attrs(
+                bride_id,
+                notes=[note.format(phantom.display_name() if phantom is not None else phantom_id)],
+            )
+        if phantom is not None:
+            graph.merge_person_attrs(
+                phantom_id,
+                notes=[note.format(bride.display_name() if bride is not None else bride_id)],
+            )
+        if bride is not None and phantom is not None:
+            _note_spouse_generation_collision(
+                graph, bride, phantom, reason, standing_id or None,
+            )
+    return len(withheld)
+
+
 def _withhold_impossible_parent_child_edges(
     graph: PersonGraph,
     person: Person,
@@ -5404,6 +5458,12 @@ def run_crawl(
             "Family-consistency pass: %d correction(s) (see [family-consistency] ledger).",
             len(consistency_changes),
         )
+    # M069/S04: post-crawl spouse-generation re-check over the finished graph
+    # (the record-time guard cannot see a parent edge that pair-specific
+    # identity routing finalizes later). One name-free [spouse-generation]
+    # ledger line per withheld phantom, INV-03 notes on the three records,
+    # every person node kept; --no-spouse-generation-conflict rolls it back.
+    _withhold_post_crawl_spouse_generation_collisions(graph, logger)
     # M073/S02: the flagged count comes back from the pass itself, so the
     # multi-spouse question is answered once instead of in a second
     # person-by-person walk here.

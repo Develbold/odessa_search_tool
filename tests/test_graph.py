@@ -1336,3 +1336,51 @@ def test_spouse_generation_conflict_spouse_names_the_already_recorded_groom():
     assert g.spouse_generation_conflict_spouse(bride.id, father.id, "1902") == son.id
     assert g.spouse_generation_conflict_spouse(bride.id, father.id, "1925") is None
     assert g.spouse_generation_conflict_spouse(bride.id, "P9999", "1902") is None
+
+
+def test_withhold_spouse_generation_collisions_removes_the_phantom_marriage():
+    """The record-time guard misses a collision whose parent edge is only
+    finalized later (pair-specific identity routing): the phantom marriage
+    fact is recorded but its spouse edge is never added. The post-crawl pass
+    re-checks the finished graph and removes the phantom marriage -- the one
+    whose groom is the candidate, not the standing spouse edge -- while
+    keeping the correct marriage and both person nodes (INV-03)."""
+    g, bride, father, son = _bride_with_father_and_son()
+    # The phantom: the bride is also recorded married to the father, same
+    # year, but no spouse edge was ever added for it (the register row
+    # produced only a marriage fact -- the real-corpus collision shape).
+    g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
+
+    withheld = g.withhold_spouse_generation_collisions()
+
+    assert len(withheld) == 1
+    bride_id, phantom_id, standing_id, reason = withheld[0]
+    assert bride_id == bride.id
+    assert phantom_id == father.id  # the father is the wrong generation
+    assert standing_id == son.id
+    assert "wrong generation" in reason
+    # The phantom marriage is gone; the correct one remains.
+    marriage_keys = {
+        frozenset((a, b)) for a, b, _y, _p, _s in g.recorded_marriages()
+    }
+    assert frozenset((bride.id, father.id)) not in marriage_keys
+    assert frozenset((bride.id, son.id)) in marriage_keys
+    # Both person nodes survive.
+    people_ids = {p.id for p in g.people()}
+    assert bride.id in people_ids
+    assert father.id in people_ids
+
+
+def test_withhold_spouse_generation_collisions_rolls_back_with_the_guard_flag():
+    """--no-spouse-generation-conflict sets the graph flag False, so the
+    post-crawl pass returns [] and the phantom marriage stays (the pre-M069
+    export shape is restored byte-for-byte)."""
+    g, bride, father, _son = _bride_with_father_and_son()
+    g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
+    g.spouse_generation_conflict_guard = False
+
+    assert g.withhold_spouse_generation_collisions() == []
+    marriage_keys = {
+        frozenset((a, b)) for a, b, _y, _p, _s in g.recorded_marriages()
+    }
+    assert frozenset((bride.id, father.id)) in marriage_keys

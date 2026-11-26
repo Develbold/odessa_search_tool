@@ -3522,6 +3522,47 @@ class PersonGraph:
             )
         return None
 
+    def withhold_spouse_generation_collisions(
+        self,
+    ) -> list[tuple[str, str, str, str]]:
+        """Surviving father/son collisions over the finished parent-child graph.
+
+        Each item is ``(bride_id, phantom_groom_id, standing_groom_id, reason)``
+        and the phantom marriage has already been removed from ``_marriages``.
+
+        The record-time guard asks ancestor/descendant before the crawl has
+        finished resolving pair-specific identities, so a collision whose
+        parent edge is only finalized later (in
+        ``reconcile_family_consistency``) escapes it: the phantom marriage
+        fact is recorded but its spouse edge is never added, and the census
+        still counts ``would_withhold``. This pass re-runs the exact same
+        predicate over the finished graph -- for each recorded marriage, the
+        groom that collides with a standing spouse edge is the phantom -- and
+        removes that phantom marriage, keeping every person node (INV-03)
+        and never guessing by name (INV-02). Returns [] when the guard is
+        rolled back (``--no-spouse-generation-conflict``).
+        """
+        if not self.spouse_generation_conflict_guard:
+            return []
+        withheld: list[tuple[str, str, str, str]] = []
+        for person_a, person_b, _year, _place, _sources in self.recorded_marriages():
+            for person_id, candidate_id in (
+                (person_a, person_b),
+                (person_b, person_a),
+            ):
+                reason = self.spouse_generation_conflict(person_id, candidate_id)
+                if reason is None:
+                    continue
+                standing = self.spouse_generation_conflict_spouse(
+                    person_id, candidate_id,
+                ) or ""
+                key = frozenset({person_id, candidate_id})
+                self._marriages.pop(key, None)
+                self._marriage_provenance.pop(key, None)
+                withheld.append((person_id, candidate_id, standing, reason))
+                break
+        return withheld
+
     def spouse_set_has_birth_year_conflict(
         self, person_id: str, candidate_spouse_id: str | None = None,
     ) -> bool:

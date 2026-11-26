@@ -10138,3 +10138,93 @@ Also record beside the numbers: the run's cache hit/miss counts, the export's
 people/relationship row counts and whether it carries a review index, and --
 if any `[spouse-generation] action=withhold` line appears -- its count (ids
 only; never paste the line's person ids into this file).
+
+### The operator run (executed 2026-11-25): CLEAN provenance, after-number 1 of 73 -- NOT retired
+
+The owed cache-only replay was executed on the main checkout (warm
+`.odessa_cache` and the reviewed corpus both present). Provenance is CLEAN,
+so the census figures below are a valid after-number measurement -- and they
+do **not** retire the collision:
+
+1. **Provenance CLEAN.** The runner's `--report-json` records exit 0,
+   `cache_hits=7574`, `cache_misses=0`, `live_requests=0`,
+   `search_log_live_request_lines=0`, `degraded=false`, `aborted=false`.
+   Crawl summary: 4767 people, 13220 relationships, 0 requests used (7574
+   served from cache); the replay export carries a review index (405 stored
+   documents).
+
+2. **The after-count is 1, not 0.** The census over the replay prints
+
+   ```
+   father_son_spouse_collisions 1 of 73 brides
+   father_son_spouse_refusals: missing_year=0 serial_remarriage=0 not_ancestor_related=31 different_surname=41
+   death_fact_birth_mismatch: 76
+   ```
+
+   `1 + 0 + 0 + 31 + 41 = 73` reconciles. The population moved 75 -> 73, but
+   the single `would_withhold` subject is still the milestone's own
+   father/son pair: a bride recorded married to two generations of one
+   surname, the two marriages dated three days apart. The gated quantity is
+   the **0**; the printed count is **1**, so the collision is not retired.
+
+3. **The guard fired once, on a different pair.** The replay's search log
+   carries exactly one `[spouse-generation] action=withhold` line (reason
+   `same-surname-grooms-one-generation-apart`). That withhold is a *second*
+   same-surname ancestor/descendant pair in a different family line -- a
+   real collision the guard did catch -- not the primary pair this milestone
+   was opened for. The primary pair's phantom marriage fact remains in the
+   review index's `marriages` block, sourced from a MARR register the run
+   logs as `refusal=no-parser-registered`, and no `[spouse-generation]`
+   withhold line corresponds to it. The marriage fact therefore enters the
+   marriages block through a path that neither produces a spouse edge nor
+   consults the guard, while the parent-child edge the guard's
+   ancestor/descendant check needs is finalized only later in the crawl.
+
+**Status: the after-number is 1, not 0 -- M069's "retired" success criterion
+is not met on the real corpus.** This is an observed failure, not a missing
+measurement. The milestone needs a remediation slice that (a) diagnoses why
+the phantom marriage fact is recorded without the guard consulting the
+ancestor/descendant signal, and (b) pins the primary pair's withhold as a
+regression test. The runner limitation above
+(`--no-spouse-generation-conflict` not forwarded) is unchanged and does not
+affect this measurement: the after arm runs the guard ON, which is the
+default.
+
+### The fix and the re-run (S04, 2026-11-25): after-count 0 of 72
+
+The record-time guard asks ancestor/descendant before the crawl has finished
+resolving pair-specific identities, so the primary collision's parent edge is
+not yet in the graph and the phantom marriage fact escapes it. S04 adds a
+post-crawl pass (`PersonGraph.withhold_spouse_generation_collisions`) that
+re-runs the same predicate over the finished parent-child graph and removes
+the surviving phantom marriage -- one name-free INFO ledger line, INV-03
+notes on the three records, both person nodes stay. Re-run on the same warm
+cache:
+
+1. **Provenance CLEAN.** exit 0, `cache_hits=7574`, `cache_misses=0`,
+   `live_requests=0`, `search_log_live_request_lines=0`, `degraded=false`.
+
+2. **The after-count is 0.** The census over the fixed replay prints
+
+   ```
+   father_son_spouse_collisions 0 of 72 brides
+   father_son_spouse_refusals: missing_year=0 serial_remarriage=0 not_ancestor_related=31 different_surname=41
+   ```
+
+   `0 + 0 + 0 + 31 + 41 = 72` reconciles. The population moved 73 -> 72: the
+   withheld subject now has one recorded partner and left the "two or more
+   marriages" population.
+
+3. **Two withhold lines, one per collision.** The replay log carries the
+   record-time withhold for the second family line plus the post-crawl
+   withhold for the primary pair (the bride, the father and the standing
+   son, in that role order). The phantom marriage is gone from the review
+   index's `marriages` block; both groom nodes and the bride stay.
+
+The regression is pinned by
+`tests/test_graph.py::test_withhold_spouse_generation_collisions_removes_the_phantom_marriage`
+(phantom marriage removed, correct marriage kept, both nodes survive) and
+`test_withhold_spouse_generation_collisions_rolls_back_with_the_guard_flag`
+(`--no-spouse-generation-conflict` restores the pre-M069 export). The floor
+battery is green (294 passed / 0 skipped on the plan's four files; broader
+spouse/identity/census groups 122 passed).

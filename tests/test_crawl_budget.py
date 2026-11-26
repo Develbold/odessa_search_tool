@@ -608,3 +608,116 @@ def test_no_spouse_generation_conflict_restores_the_ordinary_recording_path(
     assert exploded_path.read_bytes() == baseline_path.read_bytes(), (
         "the rollback must not consult or be influenced by the predicate"
     )
+
+
+def _bride_with_late_phantom_father_union():
+    """The bypass shape: a bride married to the son by edge and fact, plus a
+    phantom marriage fact to the same-surname father with no spouse edge.
+
+    This is how the primary collision reaches ``_marriages``: the record-time
+    guard asks ancestor/descendant before pair-specific identity routing has
+    finalized the parent edge, so the phantom fact is recorded while its edge
+    is withheld (M069/S04)."""
+    table = load_variant_table()
+    graph = PersonGraph()
+    bride = graph.get_or_create_person("Maria", "Dornbrunn", table, 0)
+    father = graph.get_or_create_person("Georg", "Quellenfeld", table, 0)
+    son = graph.get_or_create_person("Sterbweiderich", "Quellenfeld", table, 1)
+    evidence = Evidence(
+        document_url="https://example.invalid/sheet.txt", search_name="",
+        category="", snippet_text="evidence", pattern_name="test_pattern",
+    )
+    graph.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, evidence))
+    graph.add_relationship(
+        Relationship("parent-child", father.id, son.id, 0.9, evidence),
+    )
+    graph.record_marriage(bride.id, son.id, "27 Jan 1902", "Arzis")
+    graph.record_marriage(bride.id, father.id, "24 Jan 1902", "Arzis")
+    return graph, bride, father, son
+
+
+def test_post_crawl_spouse_generation_recheck_notes_three_records_and_logs_ids_only(
+    caplog,
+):
+    """The M069/S04 re-check's INV-03 contract on the bypass shape.
+
+    Re-asking the predicate over the finished graph must withhold the phantom
+    marriage fact with one name-free INFO ledger line, leave a reviewable note
+    on all three records (both withheld endpoints plus the spouse whose union
+    already stands), and keep every Person node."""
+    graph, bride, father, son = _bride_with_late_phantom_father_union()
+    logger = logging.getLogger("test_post_crawl_spouse_generation_recheck")
+    caplog.set_level(logging.INFO, logger=logger.name)
+
+    withheld = crawl._withhold_post_crawl_spouse_generation_collisions(
+        graph, logger,
+    )
+
+    assert withheld == 1
+    ledger = [
+        record for record in caplog.records
+        if "[spouse-generation] action=withhold" in record.getMessage()
+    ]
+    assert len(ledger) == 1
+    assert ledger[0].levelname == "INFO"
+    message = ledger[0].getMessage()
+    # Name-free: the ids a reviewer follows live in the notes, not the console.
+    for leaked in (
+        "Maria", "Georg", "Sterbweiderich", "Dornbrunn", "Quellenfeld", "Arzis",
+    ):
+        assert leaked not in message, message
+    for person_id in (bride.id, father.id, son.id):
+        assert person_id in message, message
+
+    # The phantom union is gone; the standing union survives.
+    pairs = {
+        frozenset((a, b)) for a, b, _y, _p, _s in graph.recorded_marriages()
+    }
+    assert frozenset((bride.id, father.id)) not in pairs
+    assert frozenset((bride.id, son.id)) in pairs
+
+    # INV-03: a reviewable note on all three records. The endpoints say
+    # "Marriage to" the withheld partner; the standing spouse says
+    # "Marriage of" the withheld pair, because its own union was not the
+    # one withheld.
+    for person in (bride, father):
+        notes = graph.get_person(person.id).notes
+        assert any(
+            note.startswith("Marriage to ") and "wrong generation" in note
+            for note in notes
+        ), (person.id, notes)
+    standing_notes = graph.get_person(son.id).notes
+    assert any(
+        note.startswith("Marriage of ") and "wrong generation" in note
+        for note in standing_notes
+    ), standing_notes
+
+    # Every person node stays.
+    node_ids = {person.id for person in graph.people()}
+    assert {bride.id, father.id, son.id} <= node_ids
+
+
+def test_post_crawl_spouse_generation_recheck_is_silent_when_rolled_back(
+    caplog,
+):
+    """--no-spouse-generation-conflict restores the pre-M069 shape: the
+    re-check withholds nothing, logs nothing and leaves the phantom marriage
+    in the marriages block."""
+    graph, bride, father, _son = _bride_with_late_phantom_father_union()
+    graph.spouse_generation_conflict_guard = False
+    logger = logging.getLogger("test_post_crawl_spouse_generation_recheck_off")
+    caplog.set_level(logging.INFO, logger=logger.name)
+
+    withheld = crawl._withhold_post_crawl_spouse_generation_collisions(
+        graph, logger,
+    )
+
+    assert withheld == 0
+    assert not [
+        record for record in caplog.records
+        if "[spouse-generation]" in record.getMessage()
+    ]
+    pairs = {
+        frozenset((a, b)) for a, b, _y, _p, _s in graph.recorded_marriages()
+    }
+    assert frozenset((bride.id, father.id)) in pairs
