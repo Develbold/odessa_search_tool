@@ -102,7 +102,7 @@ Mueller, Johann    1906         Weber, Maria       1931
 Weber, Maria       1907         Adler, Karl        1932
 """
 
-Sterbhagen_TEXT = """\
+RENZ_TEXT = """\
 Testdorf Village Families
 
 Mustermann, Anna oo Mueller, Johann
@@ -180,7 +180,7 @@ ALL_RECOGNISED_FIXTURES = [
     (DocumentFormat.GEDLIST, GEDLIST_TEXT),
     (DocumentFormat.CEM, CEM_TEXT),
     (DocumentFormat.SPOUSE, SPOUSE_TEXT),
-    (DocumentFormat.Sterbhagen, Sterbhagen_TEXT),
+    (DocumentFormat.RENZ, RENZ_TEXT),
     (DocumentFormat.OTHERH, OTHERH_TEXT),
     (DocumentFormat.PROSE, PROSE_TEXT),
 ]
@@ -189,7 +189,7 @@ ALL_RECOGNISED_FIXTURES = [
 #: this set when its parser was registered (M054/S01), GEDLIST when its own
 #: was registered (M054/S02), CEM when the cemetery listing's parser was
 #: registered (M054/S03), SPOUSE when its candidate-only parser was registered
-#: (M055/S02), Sterbhagen when its couple-row parser was registered (M055/S03) and
+#: (M055/S02), RENZ when its couple-row parser was registered (M055/S03) and
 #: OTHERH when the glueckbm parent-and-couple parser was registered
 #: (M055/S04): all six parse now, so the detection fixtures still cover them
 #: while the no-parser tests cannot.
@@ -202,7 +202,7 @@ UNPARSED_FIXTURES = [
         DocumentFormat.GEDLIST,
         DocumentFormat.CEM,
         DocumentFormat.SPOUSE,
-        DocumentFormat.Sterbhagen,
+        DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
     )
 ]
@@ -465,7 +465,7 @@ def test_registered_parser_is_dispatched(monkeypatch):
     assert parsed.format is DocumentFormat.REG_FM
     assert parsed.records == records
     assert parsed.refusal_reason is None
-    # EWZ, GEDLIST, CEM, SPOUSE, Sterbhagen and OTHERH are registered at import; the
+    # EWZ, GEDLIST, CEM, SPOUSE, RENZ and OTHERH are registered at import; the
     # monkeypatched REG_FM parser joins them.
     assert nb.registered_formats() == (
         DocumentFormat.REG_FM,
@@ -473,7 +473,7 @@ def test_registered_parser_is_dispatched(monkeypatch):
         DocumentFormat.GEDLIST,
         DocumentFormat.CEM,
         DocumentFormat.SPOUSE,
-        DocumentFormat.Sterbhagen,
+        DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
     )
 
@@ -483,14 +483,14 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
     nb.register_parser(DocumentFormat.REG_FM, lambda text: ())
     assert DocumentFormat.REG_FM in nb.registered_formats()
     nb.unregister_parser(DocumentFormat.REG_FM)
-    # EWZ's, GEDLIST's, CEM's, SPOUSE's, Sterbhagen's and OTHERH's import-time
+    # EWZ's, GEDLIST's, CEM's, SPOUSE's, RENZ's and OTHERH's import-time
     # registrations are the only ones left.
     assert nb.registered_formats() == (
         DocumentFormat.EWZ,
         DocumentFormat.GEDLIST,
         DocumentFormat.CEM,
         DocumentFormat.SPOUSE,
-        DocumentFormat.Sterbhagen,
+        DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
     )
 

@@ -54,7 +54,7 @@ SNIPPETS = {
     "father": "row 3: FATHER BRAUER, Jakob | CHILD GRUNEBERG, Wilhelm",
     "marriage-otherh": "row 7: GROOM GRUNEBERG, Wilhelm | BRIDE STEINMARK, Anna",
     "spouse": "row 1: GRUNEBERG, Wilhelm | wife STEINMARK, Anna",
-    "Sterbhagen": "row 2: BRAUER, Jakob oo BRAUER, Marta 1911",
+    "renz": "row 2: BRAUER, Jakob oo BRAUER, Marta 1911",
     "spouse-reverse": "row 4: STEINMARK, Anna | husband GRUNEBERG, Wilhelm",
 }
 
@@ -152,14 +152,14 @@ def _candidates() -> list[CandidateFact]:
             evidence_snippet=SNIPPETS["spouse"],
         ),
         CandidateFact(
-            format="Sterbhagen",
+            format="RENZ",
             kind="marriage",
             role="spouse",
             subject_name="Jakob Brauer",
             relative_name="Marta Brauer",
             document_url=URL_REGISTER,
             row_index=2,
-            evidence_snippet=SNIPPETS["Sterbhagen"],
+            evidence_snippet=SNIPPETS["renz"],
             marriage_year=1911,
         ),
         CandidateFact(
@@ -370,7 +370,7 @@ def test_api_candidates_groups_by_format_then_kind(rig):
     # Formats alphabetical; kinds in the store's vocabulary order
     # (spouse -> parent-child -> marriage), empty kinds omitted.
     assert [group["format"] for group in payload["groups"]] == [
-        "OTHERH", "Sterbhagen", "SPOUSE",
+        "OTHERH", "RENZ", "SPOUSE",
     ]
     assert [
         [kind_group["kind"] for kind_group in group["kinds"]]

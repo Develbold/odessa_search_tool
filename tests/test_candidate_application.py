@@ -1,6 +1,6 @@
 """M055/S05/T02: accepted review candidates applied through the existing gates.
 
-The non-Bessarabian relationship parsers (SPOUSE, Sterbhagen, OTHERH/glueckbm) emit
+The non-Bessarabian relationship parsers (SPOUSE, RENZ, OTHERH/glueckbm) emit
 ``CandidateFact`` rows behind the review gate and never touch the graph.  This
 suite proves the *other* half of that contract: an ACCEPTED candidate becomes
 the same ``RelationCandidate``/``Relationship`` shapes the document path
@@ -82,7 +82,7 @@ def make_parent_child(**overrides) -> CandidateFact:
 def make_marriage(**overrides) -> CandidateFact:
     """A well-formed synthetic direction-free marriage candidate."""
     fields = dict(
-        format="Sterbhagen",
+        format="RENZ",
         kind="marriage",
         role="spouse",
         subject_name="Friedrich Steinmark",
@@ -239,7 +239,7 @@ def test_accepted_marriage_candidate_records_union_and_its_data(tmp_path):
     (rel,) = list(graph.relationships())
     assert rel.type == "spouse"
     assert {rel.person_a, rel.person_b} == {groom.id, bride.id}
-    assert rel.evidence.pattern_name == "non_bessarabian_Sterbhagen_marriage_candidate"
+    assert rel.evidence.pattern_name == "non_bessarabian_renz_marriage_candidate"
 
     (recorded,) = graph.recorded_marriages()
     a_id, b_id, year, place, provenance = recorded

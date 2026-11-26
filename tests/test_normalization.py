@@ -15,7 +15,7 @@ from odessa_tool.normalization import (
 
 
 def test_normalize_name_strips_diacritics_and_case():
-    assert normalize_name("Müller") == "Woltsiek"
+    assert normalize_name("Müller") == "muller"
     # punctuation (including hyphens) is stripped, not preserved -- this
     # is intentional so "Anna-Maria" and "Anna Maria" normalize the same
     assert normalize_name("  Käthe-Marie  ") == "kathemarie"
@@ -29,14 +29,14 @@ def test_normalize_name_is_memoized():
     # D-12: a repeated call is served from the memo, and every test starts
     # with the memo empty (D-07's autouse fixture) so these counts are
     # exact rather than accumulated across the suite.
-    normalize_name("Woltsiek")
-    normalize_name("Woltsiek")
+    normalize_name("muller")
+    normalize_name("muller")
     info = normalize_name.cache_info()
     assert info.hits == 1
     assert info.misses == 1
     assert info.maxsize == 2_000_000
 
-    assert normalize_name("Müller") == "Woltsiek"
+    assert normalize_name("Müller") == "muller"
     assert normalize_name("") == ""
     assert normalize_name("  Käthe-Marie  ") == "kathemarie"
 
