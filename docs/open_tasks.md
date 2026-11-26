@@ -10360,6 +10360,7 @@ verified, never delete) plus the retired bare origin's own bundle
    assertion is green); `--all-objects` **0 hits** (the unreachable
    residue is pruned); `--tree` **0 hits**; fixture audit pool-clean.
    The census final pass reports **1,525 / 5,240** corpus persons still
+    [superseded 2026-11-26, later; see 84.2]
    attributed -- but only through the RESTORED tracked content below
    (deep history before the restore commit is clean).
 3. The replacement collateral on HEAD content was reverted: the
