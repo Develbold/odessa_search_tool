@@ -30,6 +30,7 @@ CANARY = "Nebel" + "kranz"
 CANARY_CAP = CANARY.capitalize()
 VENN = "Venn" + "kamp"
 VENN_CAP = VENN.capitalize()
+PARTNER = "Quint" + "us"
 
 
 def _load(name, path):
@@ -117,6 +118,49 @@ def test_tiers_never_watchlist_a_common_surname_unigram():
     # A pool surname must not be proposed as a unigram directive.
     directive = tiers["kessler"].directive
     assert not directive or "uni:" not in directive
+
+
+def test_short_name_tokens_are_dropped():
+    entry = cen.PersonEntry("PX", "", "")
+    cen._add_name(entry, "B", "surname")  # 1-char initial
+    cen._add_name(entry, "Al", "given")  # 2-char fragment
+    cen._add_name(entry, VENN_CAP, "surname")
+    assert "b" not in entry.surnames and "al" not in entry.givens
+    assert "vennkamp" in entry.surnames
+
+
+def test_watchlist_bigram_partner_surname_is_pair_only():
+    # A bi-partner token is operator-triaged as bigram-only; a bare unigram
+    # for it would false-positive on ordinary prose (the English "Siedkamp").
+    entry = cen.PersonEntry("PX", "Amalie", "")
+    cen._add_name(entry, "Amalie", "given")
+    cen._add_name(entry, CANARY_CAP, "surname")
+    inv = cen.CorpusInventory(
+        stem="Synth", base="synth", people={"PX": entry}, subject=(), doc_names=[]
+    )
+    watchlist = _spd.parse_watchlist("bi:%s|%s\n" % (PARTNER, CANARY))
+    tiers = cen.build_surname_tiers(inv, watchlist)
+    assert tiers[cen.fold(CANARY)].tier == cen.TIER_COMMON
+
+
+def test_given_dominant_surname_is_pair_only():
+    # Twenty people carry the token as a given name; one as a surname.
+    people = {}
+    for index in range(20):
+        person = cen.PersonEntry("G%d" % index, "", "")
+        cen._add_name(person, "Fritz", "given")
+        cen._add_name(person, "Rehberg", "surname")
+        people["G%d" % index] = person
+    last = cen.PersonEntry("PZ", "", "")
+    cen._add_name(last, "Wilhelm", "given")
+    cen._add_name(last, "Fritz", "surname")
+    people["PZ"] = last
+    inv = cen.CorpusInventory(
+        stem="Synth", base="synth", people=people, subject=(), doc_names=[]
+    )
+    tiers = cen.build_surname_tiers(inv, _spd.parse_watchlist(""))
+    assert tiers["fritz"].tier == cen.TIER_COMMON
+    assert "uni:" not in (tiers["fritz"].directive or "")
 
 
 # ------------------------------------------------------------------- matcher
@@ -356,3 +400,51 @@ def test_run_census_rejects_missing_watchlist(tmp_path):
             out_dir=str(tmp_path / "out2"),
             docs_dir=None,
         )
+
+
+def test_end_to_end_payload_attribution(tmp_path):
+    """A review-index blob in history must attribute people exactly."""
+    repo = tmp_path / "r3"
+    repo.mkdir()
+    _git(str(repo), "init", "-q")
+    (repo / "Mustercorpus_review.json").write_text(
+        json.dumps(
+            {
+                "people": [
+                    {"id": "P1", "primary_given": "Adam", "primary_surname": "Rehberg"},
+                    {"id": "P2", "primary_given": "Jakob", "primary_surname": "Kessler"},
+                ]
+            }
+        )
+    )
+    _git(str(repo), "add", "Mustercorpus_review.json")
+    _git(str(repo), "commit", "-q", "-m", "payload snapshot")
+    inv = cen.load_corpus(_FIXTURES / "Mustercorpus_review.json")
+    out = cen.run_census(
+        repo=str(repo),
+        corpus=inv,
+        watchlist=_synthetic_watchlist(),
+        out_dir=str(tmp_path / "out3"),
+        docs_dir=None,
+    )
+    with open(out.sidecar_path) as handle:
+        persons = {
+            record["id"]: record
+            for record in map(json.loads, handle)
+            if record.get("type") == "person"
+        }
+    assert persons["P1"]["payload_blob_count"] == 1
+    assert persons["P1"]["in_history"] is True
+    assert persons["P4"]["payload_blob_count"] == 0
+
+
+def test_prose_hits_skip_watchlist_covered_bigrams():
+    inv = cen.load_corpus(_FIXTURES / "Mustercorpus_review.json")
+    watchlist = _spd.parse_watchlist("bi:adam|rehberg\n")
+    tiers = cen.build_surname_tiers(inv, watchlist)
+    matcher = cen.CensusMatcher(tiers, watchlist, inv)
+    state = cen.SweepState()
+    state.persons["P1"] = cen._empty_person_record(inv.people["P1"], [])
+    hits, _gate = matcher.match_text("Adam Rehberg appeared", source="t9")
+    cen._record_prose_hits(state, "a" * 12, [], hits, matcher)
+    assert state.persons["P1"]["prose_hits"] == 0

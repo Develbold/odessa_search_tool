@@ -110,11 +110,31 @@ TIER_GATED_PAIR = "gated-pair"
 TIER_COMMON = "common"
 TIER_DISTINCTIVE = "distinctive"
 
+# The D-17 triage call 3 common-token surnames that the committed
+# SYNTHETIC_POOL does not already carry (fischer, voigt, reich, braun,
+# sauer, herzog, falk and friends live there). These are ordinary words, not
+# personal identifiers: bare unigram matching must never fire for them, so
+# the census treats them exactly like pooled surnames.
+COMMON_WORD_SURNAMES = frozenset({"zimmer", "wahl", "roth"})
+
 _CHUNK_DEFAULT = 400
 _SHA12 = 12
 
 _WORD_RE = re.compile(r"[a-z0-9_]+")
 _GED_NAME_RE = re.compile(r"1 NAME ([^\n/]*)/([^\n/]*)/")
+
+# The one tracked file that carries real names on purpose: the public-figure
+# test-subject policy document (docs/test_subjects.md, per project policy).
+# Corpus people whose only history presence is this file's prose are not
+# contamination targets; their hits are labeled sanctioned, never attributed
+# to the removal list. Path only — no name is baked into this source.
+SANCTIONED_PROSE_PATHS = ("docs/test_subjects.md",)
+
+
+def is_sanctioned_prose_path(path: str) -> bool:
+    """True when a path is the tracked sanctioned-prose document itself."""
+    folded = fold(path)
+    return folded in {fold(entry) for entry in SANCTIONED_PROSE_PATHS}
 
 
 # ---------------------------------------------------------------- data model
@@ -184,9 +204,15 @@ class CensusResult:
 
 
 def _add_name(person: PersonEntry, display: str, kind: str) -> None:
-    """Record one name variant (given or surname) on a person."""
+    """Record one name variant (given or surname) on a person.
+
+    Tokens shorter than three letters are dropped: a standalone initial is
+    not a person identifier, and uni-matching one would flood the census
+    (a real corpus row carried the initial surname "B"; it must stay a
+    human-resolution data-quality case, not an 83k-hit matcher token).
+    """
     folded = fold(display)
-    if not folded:
+    if len(folded) < 3:
         return
     if kind == "given":
         person.givens.add(folded)
@@ -371,6 +397,7 @@ def build_surname_tiers(inv: CorpusInventory, watchlist) -> dict[str, SurnameInf
             elif (
                 folded_surname in spd.SYNTHETIC_POOL_SURNAMES
                 or folded_surname in spd.SANCTIONED_ALLOWLIST
+                or folded_surname in COMMON_WORD_SURNAMES
             ):
                 info = SurnameInfo(display=display, tier=TIER_COMMON, corpus_count=count)
             else:
@@ -381,7 +408,56 @@ def build_surname_tiers(inv: CorpusInventory, watchlist) -> dict[str, SurnameInf
                     directive=f"uni:{display} (net-new proposal)",
                 )
         tiers[folded_surname] = info
+    _demote_corpus_ambiguous(tiers, counts, inv, watchlist)
     return tiers
+
+
+def _demote_corpus_ambiguous(
+    tiers: dict[str, SurnameInfo],
+    counts: dict[str, int],
+    inv: CorpusInventory,
+    watchlist,
+) -> None:
+    """Force pair-only matching for surnames a bare unigram would over-match.
+
+    D-17 triage call 3 already pools the committed synthetic surnames; two
+    further mechanical demotions keep the net-new table honest:
+
+    1. a token that is a watchlist bigram partner (the operator has already
+       triaged it as a common-token surname — bare unigrams would false-
+       positive on ordinary prose, e.g. the English auxiliary "Siedkamp");
+    2. a token that is given-dominant in the corpus (at least 15 people carry
+       it as a given name and the given/surname people ratio is >= 3 — e.g.
+       "Wilhelm" at 65 given vs 14 surname people): uni matching would
+       attribute every register mention of the given name to the family
+       whose surname collides.
+
+    In both cases full-name adjacency matching still attributes people.
+    People-based counts (not pair counts) drive rule 2, so extra surname
+    variants cannot inflate the given side.
+    """
+    partner_surnames = {
+        fold(part)
+        for pair in watchlist.bigram_display
+        for part in pair
+    }
+    given_people: dict[str, int] = {}
+    for entry in inv.people.values():
+        for folded_given in entry.givens:
+            given_people[folded_given] = given_people.get(folded_given, 0) + 1
+    for folded_surname, info in tiers.items():
+        given_people_count = given_people.get(folded_surname, 0)
+        as_surname = counts.get(folded_surname, 0)
+        if (
+            folded_surname in partner_surnames
+            or (given_people_count >= 15 and given_people_count >= 3 * as_surname)
+        ) and info.tier in (TIER_DISTINCTIVE, TIER_GATED_PAIR):
+            tiers[folded_surname] = SurnameInfo(
+                display=info.display,
+                tier=TIER_COMMON,
+                corpus_count=as_surname,
+                directive=info.directive if info.tier == TIER_GATED_PAIR else "",
+            )
 
 
 # ------------------------------------------------------------------- matcher
@@ -403,7 +479,7 @@ class CensusMatcher:
         self.distinctive = {
             folded
             for folded, info in tiers.items()
-            if info.tier in (TIER_DISTINCTIVE, TIER_GATED_PAIR)
+            if info.tier == TIER_DISTINCTIVE
         }
         self.surname_ids: dict[str, set[str]] = {}
         self.pair_ids: dict[frozenset, set[str]] = {}
@@ -770,6 +846,7 @@ class SweepState:
     gate_hits_by_directive: dict = field(default_factory=dict)
     net_new_hits: dict = field(default_factory=dict)
     pair_hits: dict = field(default_factory=dict)
+    sanctioned_hits: dict = field(default_factory=dict)
     residue: dict = field(default_factory=dict)
 
 
@@ -975,12 +1052,21 @@ def _directive_proposals(tiers: dict, record: dict) -> list[str]:
 
 
 def _record_prose_hits(
-    state: SweepState, sha12: str, paths: list[str], matches: list[Match]
+    state: SweepState, sha12: str, paths: list[str], matches: list[Match], matcher: CensusMatcher
 ) -> None:
-    """Attribute uni/bi matches to corpus persons and aggregate counters."""
+    """Attribute uni/bi matches to corpus persons and aggregate counters.
+
+    A bi match whose pair is already covered by a watchlist bigram is
+    gate-attributed, not net-new: counting it as prose would double-count
+    the same occurrence in the removal list.
+    """
     for found in matches:
         if found.token_class not in ("uni", "bi"):
             continue
+        if found.token_class == "bi":
+            pair = frozenset(fold(part) for part in found.display.split("/"))
+            if pair in matcher.watchlist.bigrams:
+                continue
         key = "net_new_hits" if found.token_class == "uni" else "pair_hits"
         aggregate = state.__dict__[key].setdefault(
             found.display, {"count": 0, "blobs": set(), "tier": found.token_class}
@@ -1004,6 +1090,21 @@ def _record_prose_hits(
                         "pair": found.display if found.token_class == "bi" else "",
                     }
                 )
+
+
+def _record_payload_ids(
+    state: SweepState, sha12: str, paths: list[str], payload_ids: set[str]
+) -> None:
+    """Attribute exact structured-payload presence to corpus persons."""
+    path = paths[0] if paths else ""
+    for person_id in payload_ids:
+        record = state.persons.get(person_id)
+        if record is None:
+            continue
+        record["payload_blob_count"] += 1
+        record["in_history"] = True
+        if len(record["payload_blobs"]) < 20:
+            record["payload_blobs"].append({"sha": sha12, "path": path})
 
 
 def _record_watchlist_hits(state: SweepState, matches: list[Match], sha12: str) -> None:
@@ -1066,6 +1167,27 @@ def _process_blob(
     """All matching for one decoded blob."""
     sha12 = sha[:_SHA12]
     kinds = sorted({path_kind(path, matcher.inv) for path in paths}) or ["<no-path>"]
+    if paths and all(is_sanctioned_prose_path(path) for path in paths):
+        matches, _gate_rows = matcher.match_text(text, source=f"sanctioned:{sha12}")
+        for found in matches:
+            key = f"{found.token_class}:{found.display}"
+            aggregate = state.sanctioned_hits.setdefault(key, {"count": 0})
+            aggregate["count"] += 1
+        state.blobs[sha12] = {
+            "sha_full": sha,
+            "sha": sha12,
+            "paths": paths[:12],
+            "path_count": len(paths),
+            "kinds": ["sanctioned-prose"],
+            "payload_ids": 0,
+            "payload_sample": [],
+            "watchlist": 0,
+            "watchlist_displays": [],
+            "uni": 0,
+            "bi": 0,
+            "dirty": False,
+        }
+        return
     payload_ids: set[str] = set()
     for path in paths:
         kind = path_kind(path, matcher.inv)
@@ -1099,7 +1221,8 @@ def _process_blob(
         "dirty": dirty,
     }
     _record_watchlist_hits(state, watchlist_hits, sha12)
-    _record_prose_hits(state, sha12, paths, matches)
+    _record_prose_hits(state, sha12, paths, matches, matcher)
+    _record_payload_ids(state, sha12, paths, payload_ids)
 
     for line_no, line in enumerate(text.splitlines(), start=1):
         person_ids, singles = matcher.match_row_line(line)
