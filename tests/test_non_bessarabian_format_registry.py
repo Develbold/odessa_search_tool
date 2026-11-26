@@ -191,8 +191,8 @@ ALL_RECOGNISED_FIXTURES = [
 #: registered (M054/S03), SPOUSE when its candidate-only parser was registered
 #: (M055/S02), RENZ when its couple-row parser was registered (M055/S03) and
 #: OTHERH when the glueckbm parent-and-couple parser was registered
-#: (M055/S04) and PROSE when the narrative-row parser was wired (M071/S06):
-#: the detection fixtures still cover them while the no-parser tests cannot.
+#: (M055/S04): all six parse now, so the detection fixtures still cover them
+#: while the no-parser tests cannot.
 UNPARSED_FIXTURES = [
     (fmt, text)
     for fmt, text in ALL_RECOGNISED_FIXTURES
@@ -204,7 +204,6 @@ UNPARSED_FIXTURES = [
         DocumentFormat.SPOUSE,
         DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
-        DocumentFormat.PROSE,
     )
 ]
 
@@ -468,10 +467,6 @@ def test_registered_parser_is_dispatched(monkeypatch):
     assert parsed.refusal_reason is None
     # EWZ, GEDLIST, CEM, SPOUSE, RENZ and OTHERH are registered at import; the
     # monkeypatched REG_FM parser joins them.
-    # EWZ, GEDLIST, CEM, SPOUSE, Sterbhagen, OTHERH, PROSE, LAND, WAR and SHIP are
-    # registered at import; the monkeypatched REG_FM parser joins them.
-    # EWZ, GEDLIST, CEM, SPOUSE, RENZ and OTHERH are registered at import; the
-    # monkeypatched REG_FM parser joins them.
     assert nb.registered_formats() == (
         DocumentFormat.REG_FM,
         DocumentFormat.EWZ,
@@ -480,10 +475,6 @@ def test_registered_parser_is_dispatched(monkeypatch):
         DocumentFormat.SPOUSE,
         DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
-        DocumentFormat.PROSE,
-        DocumentFormat.LAND,
-        DocumentFormat.WAR,
-        DocumentFormat.SHIP,
     )
 
 
@@ -494,10 +485,6 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
     nb.unregister_parser(DocumentFormat.REG_FM)
     # EWZ's, GEDLIST's, CEM's, SPOUSE's, RENZ's and OTHERH's import-time
     # registrations are the only ones left.
-    # EWZ's, GEDLIST's, CEM's, SPOUSE's, Sterbhagen's, OTHERH's, PROSE's, LAND's,
-    # WAR's and SHIP's import-time registrations are the only ones left.
-    # EWZ's, GEDLIST's, CEM's, SPOUSE's, RENZ's and OTHERH's import-time
-    # registrations are the only ones left.
     assert nb.registered_formats() == (
         DocumentFormat.EWZ,
         DocumentFormat.GEDLIST,
@@ -505,10 +492,6 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
         DocumentFormat.SPOUSE,
         DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
-        DocumentFormat.PROSE,
-        DocumentFormat.LAND,
-        DocumentFormat.WAR,
-        DocumentFormat.SHIP,
     )
 
 

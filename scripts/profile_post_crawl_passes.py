@@ -6,13 +6,6 @@ graph repair, not by the crawl itself. ``reconcile_family_consistency`` runs
 thirteen ordered sub-passes over the whole graph; before M073 each of them
 asked ``spouses_of`` / ``children_of`` / ``parents_of`` per person, and each
 of those helpers full-scanned every relationship -- O(people x edges). M073
-eleven distinct sub-pass methods over the whole graph (twelve calls -- the
-duplicate merge runs twice); before M073 each of them asked ``spouses_of`` /
-``children_of`` / ``parents_of`` per person, and each of those helpers
-full-scanned every relationship -- O(people x edges). M073
-thirteen ordered sub-passes over the whole graph; before M073 each of them
-asked ``spouses_of`` / ``children_of`` / ``parents_of`` per person, and each
-of those helpers full-scanned every relationship -- O(people x edges). M073
 made the helpers read one shared adjacency index (one O(E) walk per topology
 version) and gave ``_edge_count`` the same treatment, so the passes should be
 O(people + edges). This script is the measurement that says whether that
@@ -23,18 +16,6 @@ Given####/Surname#### couples over several generations with children, plus
 same-named duplicate nodes so the duplicate-merge sub-passes do real work),
 then run the REAL ``PersonGraph.reconcile_family_consistency`` under
 ``cProfile``. Per-sub-pass cumulative time is read back from the profile's
-own function statistics -- the sub-passes are the ``_reconcile_* /
-_reassign_* / _relocate_* / _merge_* / _split_* / _reattach_* / _link_* /
-_withhold_* / _note_*`` methods -- rather than by re-implementing the
-orchestration order here, so this script can never drift from the code it
-measures.
-own function statistics, keyed to the method names ``inspect.getsource``
-finds in ``reconcile_family_consistency`` itself (a ``self._x(`` regex over
-the orchestrator's source) -- never a hardcoded list, and never by
-re-implementing the orchestration order here, so this script cannot drift
-from the code it measures. Only DIRECT ``self._x(...)`` calls from the
-orchestrator are sub-passes; a private helper a sub-pass calls internally is
-excluded rather than counted as a sub-pass of its own.
 own function statistics -- the sub-passes are the ``_reconcile_* /
 _reassign_* / _relocate_* / _merge_* / _split_* / _reattach_* / _link_* /
 _withhold_* / _note_*`` methods -- rather than by re-implementing the
@@ -191,42 +172,11 @@ def profile_pass(
     return sub_passes, wall
 
 
-def _bounded_int(minimum: int, label: str):
-    """argparse type: an int >= ``minimum``, rejected with a clear message."""
-
-    def parse(raw: str) -> int:
-        try:
-            value = int(raw)
-        except ValueError:
-            raise argparse.ArgumentTypeError(
-                f"{label} must be an integer, got {raw!r}"
-            ) from None
-        if value < minimum:
-            raise argparse.ArgumentTypeError(
-                f"{label} must be >= {minimum}, got {value}"
-            )
-        return value
-
-    return parse
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Profile the post-crawl graph-repair sub-passes (M073/S03).",
     )
     parser.add_argument(
-        "--families", type=int, default=25,
-        help="synthetic families to build (default: 25; ~300 people, ~1500 edges)",
-    )
-    parser.add_argument(
-        "--top", type=int, default=10,
-        help="sub-pass rows to print (default: 10)",
-        "--families", type=_bounded_int(1, "--families"), default=25,
-        help="synthetic families to build (default: 25; ~300 people, ~1500 edges)",
-    )
-    parser.add_argument(
-        "--top", type=_bounded_int(0, "--top"), default=0,
-        help="sub-pass rows to print (default: all; 0 means all)",
         "--families", type=int, default=25,
         help="synthetic families to build (default: 25; ~300 people, ~1500 edges)",
     )
@@ -246,8 +196,6 @@ def main(argv: list[str] | None = None) -> int:
     edges = sum(1 for _ in graph.relationships())
 
     sub_passes, wall = profile_pass(graph, table)
-    expected = set(orchestrated_sub_passes())
-    missing = sorted(expected - set(sub_passes))
     total = sum(sub_passes.values()) or 1.0
 
     print(
@@ -255,56 +203,6 @@ def main(argv: list[str] | None = None) -> int:
         f"{args.families} synthetic families"
     )
     print(f"reconcile_family_consistency wall: {wall * 1000:.1f} ms")
-    print(f"sub-passes measured: {len(sub_passes)} of {len(orchestrated_sub_passes())}")
-    print()
-    print(f"{'sub-pass':44s} {'cum ms':>10s} {'share':>7s}")
-    print("-" * 64)
-    for name, cumtime in sorted(sub_passes.items(), key=lambda kv: -kv[1])[: args.top]:
-        print(f"{name:44s} {cumtime * 1000:10.1f} {cumtime / total * 100:6.1f}%")
-    if not sub_passes:
-        print("(no sub-pass frames in the profile -- did the pass run?)")
-    else:
-        dominant = max(sub_passes.items(), key=lambda kv: kv[1])
-        print()
-        print(
-            f"dominant sub-pass: {dominant[0]} "
-            f"({dominant[1] * 1000:.1f} ms, "
-            f"{dominant[1] / wall * 100:.1f}% of wall)"
-        )
-    print(f"sub-passes measured: {len(sub_passes)} of {len(expected)}")
-    if missing:
-        print(f"missing profile frames: {', '.join(missing)}")
-    print()
-    print(f"{'sub-pass':44s} {'cum ms':>10s} {'share':>7s}")
-    print("-" * 64)
-    ranked = sorted(sub_passes.items(), key=lambda kv: -kv[1])
-    if args.top > 0:
-        ranked = ranked[: args.top]
-    for name, cumtime in ranked:
-        print(f"{name:44s} {cumtime * 1000:10.1f} {cumtime / total * 100:6.1f}%")
-    if not sub_passes:
-        # A profiler that measured nothing must FAIL, not print an empty table
-        # and exit 0: that is exactly what a drift between the orchestrator's
-        # source and this script would look like.
-        print(
-            "error: no sub-pass frames in the profile -- the orchestrator's "
-            "source and this profiler disagree, or the pass did not run"
-        )
-        return 1
-    if missing:
-        print(
-            "error: the orchestrator calls sub-pass methods this profile never "
-            "recorded; refusing to report a partial measurement"
-        )
-        return 1
-
-    dominant = max(sub_passes.items(), key=lambda kv: kv[1])
-    print()
-    print(
-        f"dominant sub-pass: {dominant[0]} "
-        f"({dominant[1] * 1000:.1f} ms, "
-        f"{dominant[1] / wall * 100:.1f}% of wall)"
-    )
     print(f"sub-passes measured: {len(sub_passes)} of {len(orchestrated_sub_passes())}")
     print()
     print(f"{'sub-pass':44s} {'cum ms':>10s} {'share':>7s}")

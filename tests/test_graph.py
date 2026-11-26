@@ -1176,8 +1176,6 @@ def _bride_with_father_and_son(son_year="27 Jan 1902"):
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
     son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
     g.record_marriage(bride.id, son.id, son_year, "Arcis")
@@ -1189,8 +1187,6 @@ def test_spouse_generation_conflict_fires_for_father_son_same_surname_within_a_y
     reason = g.spouse_generation_conflict(bride.id, father.id, "24 Jan 1902")
     assert reason is not None
     # Reviewable wording: names both grooms, states the structural signals.
-    assert "Georg Quellenfeld" in reason and "Friedrich Quellenfeld" in reason
-    assert "Georg Quellenfeld" in reason and "Sterbweiderich Quellenfeld" in reason
     assert "Georg Quellenfeld" in reason and "Friedrich Quellenfeld" in reason
     assert "ancestor and descendant" in reason
     assert "1902" in reason
@@ -1212,10 +1208,6 @@ def test_spouse_generation_conflict_is_read_only():
         g.spouse_generation_conflict_spouse(bride.id, father.id, "1902")
         == son.id
     )
-    assert (
-        g.spouse_generation_conflict_spouse(bride.id, father.id, "1902")
-        == son.id
-    )
 
     assert dict(g._marriages) == marriages_before
     assert {p.id: tuple(p.notes) for p in g.people()} == notes_before
@@ -1230,13 +1222,10 @@ def test_spouse_generation_conflict_fires_when_the_existing_spouse_is_the_ancest
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
     son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", bride.id, father.id, 0.8, _evidence("register")))
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
     g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
     assert g.spouse_generation_conflict(bride.id, son.id, "1902") is not None
-    assert g.spouse_generation_conflict_spouse(bride.id, son.id, "1902") == father.id
     assert g.spouse_generation_conflict_spouse(bride.id, son.id, "1902") == father.id
 
 
@@ -1265,8 +1254,6 @@ def test_spouse_generation_conflict_silent_when_the_existing_year_is_missing():
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
     son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
     g.record_marriage(bride.id, son.id, None, "Arcis")  # recorded but undated
@@ -1288,8 +1275,6 @@ def test_spouse_generation_conflict_silent_for_unrelated_same_surname_pair():
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     first = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
     second = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
-    second = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
-    second = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", bride.id, first.id, 0.8, _evidence("a")))
     g.add_relationship(Relationship("spouse", bride.id, second.id, 0.8, _evidence("b")))
     g.record_marriage(bride.id, first.id, "1902", "Arcis")
@@ -1302,8 +1287,6 @@ def test_spouse_generation_conflict_silent_for_different_surnames():
     g = PersonGraph()
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     father = g.get_or_create_person("Georg", "Quellenfeld", VARIANTS, 0)
-    son = g.get_or_create_person("Friedrich", "Weber", VARIANTS, 1)
-    son = g.get_or_create_person("Sterbweiderich", "Weber", VARIANTS, 1)
     son = g.get_or_create_person("Friedrich", "Weber", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
@@ -1318,8 +1301,6 @@ def test_spouse_generation_conflict_never_uses_name_similarity():
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     father = g.get_or_create_person("Georg", "Quellenveldt", VARIANTS, 0)
     son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
     g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
     g.record_marriage(bride.id, son.id, "1902", "Arcis")
@@ -1333,8 +1314,6 @@ def test_spouse_generation_conflict_ignores_case_and_punctuation_in_the_surname(
     bride = g.get_or_create_person("Maria", "Dornbrunn", VARIANTS, 0)
     father = g.get_or_create_person("Georg", "QUELLENFELD,", VARIANTS, 0)
     son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Sterbweiderich", "Quellenfeld", VARIANTS, 1)
-    son = g.get_or_create_person("Friedrich", "Quellenfeld", VARIANTS, 1)
     assert g.get_person(father.id).primary_surname == "QUELLENFELD,"  # display text kept
     g.add_relationship(Relationship("spouse", bride.id, son.id, 0.8, _evidence("sheet")))
     g.add_relationship(Relationship("parent-child", father.id, son.id, 0.9, _evidence("father-son")))
@@ -1347,64 +1326,6 @@ def test_spouse_generation_conflict_silent_for_unknown_people_or_the_same_pair()
     assert g.spouse_generation_conflict(bride.id, "P9999", "1902") is None
     assert g.spouse_generation_conflict("P9999", father.id, "1902") is None
     assert g.spouse_generation_conflict(bride.id, son.id, "1902") is None
-
-
-def test_spouse_generation_conflict_spouse_names_the_already_recorded_groom():
-    """The companion predicate hands the crawl the id of the union whose
-    marriage already stands, so its INV-03 note can land on all three
-    records (the withheld couple plus that groom)."""
-    g, bride, father, son = _bride_with_father_and_son()
-    assert g.spouse_generation_conflict_spouse(bride.id, father.id, "1902") == son.id
-    assert g.spouse_generation_conflict_spouse(bride.id, father.id, "1925") is None
-    assert g.spouse_generation_conflict_spouse(bride.id, "P9999", "1902") is None
-
-
-def test_withhold_spouse_generation_collisions_removes_the_phantom_marriage():
-    """The record-time guard misses a collision whose parent edge is only
-    finalized later (pair-specific identity routing): the phantom marriage
-    fact is recorded but its spouse edge is never added. The post-crawl pass
-    re-checks the finished graph and removes the phantom marriage -- the one
-    whose groom is the candidate, not the standing spouse edge -- while
-    keeping the correct marriage and both person nodes (INV-03)."""
-    g, bride, father, son = _bride_with_father_and_son()
-    # The phantom: the bride is also recorded married to the father, same
-    # year, but no spouse edge was ever added for it (the register row
-    # produced only a marriage fact -- the real-corpus collision shape).
-    g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
-
-    withheld = g.withhold_spouse_generation_collisions()
-
-    assert len(withheld) == 1
-    bride_id, phantom_id, standing_id, reason = withheld[0]
-    assert bride_id == bride.id
-    assert phantom_id == father.id  # the father is the wrong generation
-    assert standing_id == son.id
-    assert "wrong generation" in reason
-    # The phantom marriage is gone; the correct one remains.
-    marriage_keys = {
-        frozenset((a, b)) for a, b, _y, _p, _s in g.recorded_marriages()
-    }
-    assert frozenset((bride.id, father.id)) not in marriage_keys
-    assert frozenset((bride.id, son.id)) in marriage_keys
-    # Both person nodes survive.
-    people_ids = {p.id for p in g.people()}
-    assert bride.id in people_ids
-    assert father.id in people_ids
-
-
-def test_withhold_spouse_generation_collisions_rolls_back_with_the_guard_flag():
-    """--no-spouse-generation-conflict sets the graph flag False, so the
-    post-crawl pass returns [] and the phantom marriage stays (the pre-M069
-    export shape is restored byte-for-byte)."""
-    g, bride, father, _son = _bride_with_father_and_son()
-    g.record_marriage(bride.id, father.id, "24 Jan 1902", "Arcis")
-    g.spouse_generation_conflict_guard = False
-
-    assert g.withhold_spouse_generation_collisions() == []
-    marriage_keys = {
-        frozenset((a, b)) for a, b, _y, _p, _s in g.recorded_marriages()
-    }
-    assert frozenset((bride.id, father.id)) in marriage_keys
 
 
 def test_spouse_generation_conflict_spouse_names_the_already_recorded_groom():

@@ -3426,8 +3426,6 @@ def _father_son_fixture(**overrides):
         "father_year": "1902",
         "son_id": "G2",
         "son_given": "Friedrich",
-        "son_given": "Sterbweiderich",
-        "son_given": "Friedrich",
         "son_surname": "Brenner",
         "son_year": "1902",
         "related": True,
@@ -3590,8 +3588,6 @@ def test_father_son_spouse_collision_partitions_the_population_and_reconciles():
         _person("B1", "Marta", "Kessler", "1879", sex="F"),
         _person("G1", "Karl", "Brenner", "1856"),
         _person("G2", "Friedrich", "Brenner", "1878"),
-        _person("G2", "Sterbweiderich", "Brenner", "1878"),
-        _person("G2", "Friedrich", "Brenner", "1878"),
         _person("B2", "Anna", "Kessler", "1870", sex="F"),
         _person("H1", "Wilhelm", "Vogt", "1840"),
         _person("H2", "Otto", "Vogt", "1872"),
@@ -3678,8 +3674,6 @@ def test_father_son_spouse_collision_report_is_name_free(tmp_path, capsys):
     output = capsys.readouterr().out
     for leaked in (
         "Marta", "Karl", "Friedrich", "Kessler", "Brenner", "stable-",
-        "Marta", "Karl", "Sterbweiderich", "Kessler", "Brenner", "stable-",
-        "Marta", "Karl", "Friedrich", "Kessler", "Brenner", "stable-",
         "G1", "G2", "B1", "1902", str(tmp_path),
     ):
         assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
@@ -3700,8 +3694,6 @@ def _father_son_bucket_export(directory: Path) -> Path:
         # would_withhold: same-surname grooms, father and son, one event.
         _person("S1", "Marta", "Kessler", "1879", sex="F"),
         _person("F1", "Karl", "Brenner", "1856"),
-        _person("F2", "Friedrich", "Brenner", "1878"),
-        _person("F2", "Sterbweiderich", "Brenner", "1878"),
         _person("F2", "Friedrich", "Brenner", "1878"),
         # serial_remarriage: same family, years apart.
         _person("S2", "Anna", "Kessler", "1870", sex="F"),
@@ -3876,61 +3868,6 @@ def test_father_son_spouse_collision_after_the_withheld_union_reports_zero(
     assert withheld + sum(_father_son_refusals(output).values()) == population
 
 
-def test_father_son_spouse_collision_after_the_withheld_union_reports_zero(
-    tmp_path, capsys
-):
-    """The post-guard export shape: zero, with the population moved by exactly
-    the withheld subject.
-
-    The S02 guard withholds the union whose two same-surname grooms are
-    ancestor and descendant, so the bride keeps only the standing son's
-    marriage. Reproduce that on the canonical five-bucket export by dropping
-    the father/bride row from the review index: the would-withhold bucket
-    empties, the other four refusals are untouched, and the twice-married
-    population drops from 5 to 4 because the withheld subject now has one
-    recorded partner. This is the fixture battery's after-count -- the
-    corpus-bound after-number stays the operator's cache-only replay."""
-    import json
-
-    mod = _load_script()
-    people_path = _father_son_bucket_export(tmp_path)
-    index_path = tmp_path / "fixture_review.json"
-    payload = json.loads(index_path.read_text(encoding="utf-8"))
-    before = [
-        marriage
-        for marriage in payload["marriages"]
-        if marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
-    ]
-    assert len(before) == 1, "the fixture must start with the colliding union"
-    payload["marriages"] = [
-        marriage
-        for marriage in payload["marriages"]
-        if not (
-            marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
-        )
-    ]
-    assert len(payload["marriages"]) == 9, (
-        "exactly the one colliding union must be removed"
-    )
-    index_path.write_text(json.dumps(payload), encoding="utf-8")
-
-    assert mod.main([
-        "--people", str(people_path),
-        "--relationships", str(tmp_path / "fixture_relationships.csv"),
-    ]) == 0
-    output = capsys.readouterr().out
-
-    assert _father_son_band(output) == (0, 4), output
-    assert _father_son_refusals(output) == {
-        "missing_year": 1,
-        "serial_remarriage": 1,
-        "not_ancestor_related": 1,
-        "different_surname": 1,
-    }, output
-    withheld, population = _father_son_band(output)
-    assert withheld + sum(_father_son_refusals(output).values()) == population
-
-
 # ---------------------------------------------------------------------------
 # Death-fact attribution counter (M069/S01). A death fact whose own evidence
 # row states a birth date contradicting the carrying node's birth is the
@@ -3990,8 +3927,6 @@ def test_death_fact_birth_mismatch_refuses_an_agreeing_birth():
     mismatch: the fact is properly attributed."""
     mod = _load_script()
     people, evidence = _death_fact_fixture(
-        death_text="father:    Kessler        Marta             7 Jan 1892 Friedenstal",
-        death_text="father:    Kessler        Marta             7 Jan 1892 Sterbweideenstal",
         death_text="father:    Kessler        Marta             7 Jan 1892 Friedenstal",
     )
     result = mod.census(people, [], fact_evidence=evidence)
@@ -4076,8 +4011,6 @@ def test_death_fact_birth_mismatch_partitions_the_population_and_reconciles():
     evidence = {
         ("D1", "death_year"): _DEATH_ROW_WITH_BIRTH,
         ("D2", "death_year"): (
-            "father:    Vogt        Anna             7 Jan 1892 Friedenstal"
-            "father:    Vogt        Anna             7 Jan 1892 Sterbweideenstal"
             "father:    Vogt        Anna             7 Jan 1892 Friedenstal"
         ),
         ("D3", "death_year"): _DEATH_ROW_WITH_BIRTH,
