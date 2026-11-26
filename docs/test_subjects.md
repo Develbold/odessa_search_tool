@@ -10,11 +10,11 @@ dropped from the source list on that basis; see the note at the bottom.
 
 | Name | `--given` | `--surname` | Years | Notable as | Notes |
 |---|---|---|---|---|---|
-| Christian Sterbweiderich Werner | Christian Sterbweiderich | Werner | 1759–1823 | Founder of the Sarata teacher training school | |
+| Christian Friedrich Werner | Christian Friedrich | Werner | 1759–1823 | Founder of the Sarata teacher training school | |
 | Ignaz Lindl | Ignaz | Lindl | 1774–1845 | Priest, co-founder of Sarata | |
 | Alois Schertzinger | Alois | Schertzinger | 1787–1864 | Co-founder of Sarata | |
 | Rudolf Faltin | Rudolf | Faltin | 1830–1918 | Protestant pastor in Kischinew | |
-| GottSterbweide Sterbdamm | GottSterbweide | Sterbdamm | 1846–1925 | Cattle trader, large landowner, settlement founder | very common surname -- expect noise |
+| Gottfried Sterbdamm | Gottfried | Sterbdamm | 1846–1925 | Cattle trader, large landowner, settlement founder | very common surname -- expect noise |
 | Gottlieb Sterbdamm | Gottlieb | Sterbdamm | 1853–1916 | Cattle trader, large landowner, settlement founder | very common surname -- expect noise |
 | Andreas Widmer | Andreas | Widmer | 1856–1931 | 1st Duma representative (1906) | we already saw an "Andreas Widmer" appear in a live Karl Stumpp run -- likely a namesake collision, not this person |
 | Johannes Gerstenberger | Johannes | Gerstenberger | 1862–1930 | Estate owner, 2nd Duma representative (1907) | |

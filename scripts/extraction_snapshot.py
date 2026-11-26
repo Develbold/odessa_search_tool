@@ -56,16 +56,6 @@ def snapshot_extraction(
     optional field on the same contract as ``death_context``: omitted while
     None, so every pre-M062 golden entry keeps its exact bytes and the key
     appears only when a children-row migration remark was recognized.
-
-    ``PersonFact.identity_anchor`` and ``ParentChildFact``'s
-    ``parent_explicit_parts``/``child_explicit_parts``/
-    ``parent_identity_anchor``/``child_identity_anchor`` are crawl ROUTING
-    metadata (docs/open_tasks.md section 12's name-independent source-row
-    anchor and the explicit parts it identifies a partially-named side by).
-    They never reach an export, so -- exactly like
-    ``parent_sex``/``parent_cell_origin`` above -- they are always dropped
-    from the snapshot: they must not churn the byte-stable extraction
-    contract the two original fixture entries are pinned on.
     """
     result = extract_relatives(document_text, subject_given, subject_surname, document_url)
     payload = asdict(result)
@@ -82,20 +72,9 @@ def snapshot_extraction(
         # the byte-stable extraction contract, exactly like
         # ``ParentChildFact.parent_sex``/``parent_cell_origin`` below.
         fact.pop("row_name_is_fact_subject", None)
-        # Section 12: the partially-named row's source anchor is routing
-        # metadata (which source row identified this person), never an
-        # extraction fact.
-        fact.pop("identity_anchor", None)
     for fact in payload.get("parent_child_facts", []):
         fact.pop("parent_sex", None)
         fact.pop("parent_cell_origin", None)
-        # Section 12: the partial side's explicit parts and name-independent
-        # row anchor are routing metadata, on the same contract.
-        for field_name in (
-            "parent_explicit_parts", "child_explicit_parts",
-            "parent_identity_anchor", "child_identity_anchor",
-        ):
-            fact.pop(field_name, None)
     for candidate in payload.get("relatives", []):
         for field_name in (
             "identity_suffix", "identity_source",

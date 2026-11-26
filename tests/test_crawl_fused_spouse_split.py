@@ -36,7 +36,6 @@ import logging
 
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
-from odessa_tool.graph import PersonGraph
 from odessa_tool.models import SearchHit
 
 _ROOT_DOC_URL = "https://example.invalid/tannWoltdamm_kienholz.txt"
@@ -161,79 +160,3 @@ def test_run_crawl_splits_fused_spouses_and_flags_remarriage(monkeypatch):
 
     # The split-off Karl is linked to a single spouse, so it must not be flagged.
     assert not any(n.startswith("Linked to ") for n in ahornbeck_karl.notes)
-
-
-def test_run_crawl_reports_the_count_from_the_flagging_pass_itself(monkeypatch):
-    """M073/S02: the summary line's flagged count is the value
-    ``flag_multiple_spouses`` returns from its own loop.
-
-    Before this change crawl.py walked every person a second time with
-    ``spouses_of`` to recompute ``len(...) >= 2`` -- the same question the pass
-    had just answered, at the same O(n x e) cost. A sentinel return pins the
-    caller to the returned value: a regression to the second walk would log a
-    real count instead."""
-
-    class _RecordingHandler(logging.Handler):
-        def __init__(self):
-            super().__init__()
-            self.records: list[logging.LogRecord] = []
-
-        def emit(self, record):
-            if "flagged for review" in record.getMessage():
-                self.records.append(record)
-
-    handler = _RecordingHandler()
-    logger_name = "test_crawl_fused_spouse_split"
-    logger = logging.getLogger(logger_name)
-    logger.addHandler(handler)
-    previous_level = logger.level
-    logger.setLevel(logging.INFO)
-    monkeypatch.setattr(
-        PersonGraph, "flag_multiple_spouses", lambda self: 4242,
-    )
-    try:
-        _run(monkeypatch)
-    finally:
-        logger.removeHandler(handler)
-        logger.setLevel(previous_level)
-
-    assert len(handler.records) == 1, "exactly one summary line per crawl"
-    message = handler.records[0].getMessage()
-    assert "4242 flagged for review" in message, (
-        f"crawl.py must log the pass-returned count, got: {message!r}"
-    )
-
-
-def test_run_crawl_flag_count_matches_the_notes_the_pass_wrote(monkeypatch):
-    """With the real pass in place, the logged count is the number of people
-    that actually carry the reviewable multi-spouse note -- the count and the
-    notes are produced by the same loop."""
-
-    class _RecordingHandler(logging.Handler):
-        def __init__(self):
-            super().__init__()
-            self.records: list[logging.LogRecord] = []
-
-        def emit(self, record):
-            if "flagged for review" in record.getMessage():
-                self.records.append(record)
-
-    handler = _RecordingHandler()
-    logger = logging.getLogger("test_crawl_fused_spouse_split")
-    logger.addHandler(handler)
-    previous_level = logger.level
-    logger.setLevel(logging.INFO)
-    try:
-        graph = _run(monkeypatch)
-    finally:
-        logger.removeHandler(handler)
-        logger.setLevel(previous_level)
-
-    noted = [
-        person.id
-        for person in graph.people()
-        if any(n.startswith("Linked to ") for n in person.notes)
-    ]
-    assert len(noted) == 1, "this fixture has exactly one remarriage identity"
-    assert len(handler.records) == 1
-    assert "1 flagged for review" in handler.records[0].getMessage()

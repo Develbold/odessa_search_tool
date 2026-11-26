@@ -38,8 +38,10 @@ class DeathContext:
     ``Person.death_year``: a ``missing`` remark is a disappearance, not
     a dated death.
 
-    ``war`` is ``"World War I"`` or ``"World War II"``; ``kind`` is
-    ``"died"``, ``"killed"``, ``"missing"`` or ``"captivity"``.
+    ``war`` is ``"World War I"`` or ``"World War II"``, or the honest
+    ``"unstated"`` sentinel for a death/disappearance remark that names no
+    war (``parse_plain_death``); ``kind`` is ``"died"``, ``"killed"``,
+    ``"missing"`` or ``"captivity"``.
     Frozen so a parsed context can be shared verbatim between documents
     and merge attempts without one subject's reading leaking into
     another's.

@@ -33,7 +33,7 @@ same name:
 
 ```
 [sibling, this person is the sibling of <child>, pattern register_sibling]
-source ...reg186.txt -- "<child surname>, <child given> 31 Dec 1883 ... Sterbweiderich ..."
+source ...reg186.txt -- "<child surname>, <child given> 31 Dec 1883 ... Friedrich ..."
 ```
 
 That register row is a *different* person (b. 31 Dec 1883, a different parent

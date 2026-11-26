@@ -92,7 +92,6 @@ import os
 import re
 
 from collections import OrderedDict
-from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
@@ -121,15 +120,7 @@ logger = logging.getLogger("odessa")
 #: documents were cached under version 2 with a cacheable ``missing-roles``
 #: refusal, so without the bump a warm cache would keep the classification
 #: (and the parser) from ever seeing them.
-#: 4 -- M071/S06 wires the four M071 parser modules into detection and the
-#: dispatch table: SHIP and LAND are new formats, WAR is a marker-gated
-#: family the registry previously classified as SPOUSE / REG-FM / OTHERH /
-#: conflicting-headers, PROSE gains a parser where none existed, the GEDLIST
-#: parser is replaced by the deeper one, and kobbess tables leave the
-#: ``missing-roles`` refusal for ``OTHERH``.  Every document in those families
-#: carries an old classification in a warm cache, so the bump is what lets
-#: the new detection and parsers see them.
-PARSER_VERSION = "4"
+PARSER_VERSION = "3"
 
 #: How far into a document the column header is looked for.
 _HEADER_SCAN_LINES = 60
@@ -249,9 +240,6 @@ class DocumentFormat(str, Enum):
     Sterbhagen = "Sterbhagen"
     OTHERH = "OTHERH"
     PROSE = "PROSE"
-    LAND = "LAND"
-    WAR = "WAR"
-    SHIP = "SHIP"
     UNKNOWN = "UNKNOWN"
 
 
@@ -529,16 +517,8 @@ def _header_signature(
     return complete, ambiguous, missing
 
 
-def _detect_registry_core_details(text: str | None) -> FormatDetection:
-    """The register-family / bucket detection this module has always done.
-
-    This is the registry's own answer, computed without consulting the M071
-    satellite parser modules.  :func:`detect_document_format_details` wraps
-    it with that consult; :func:`parsers_prose_spouse_land.detect_psl_layout`
-    asks the registry for its SPOUSE / PROSE classification, so the wrapper
-    must be able to answer with the core alone (see
-    ``_SATELLITE_DETECTION_IN_PROGRESS``).
-    """
+def detect_document_format_details(text: str | None) -> FormatDetection:
+    """Classify a document from its content, fail-closed, with the reason."""
     if not text or not text.strip():
         return FormatDetection(
             DocumentFormat.UNKNOWN, None, REFUSAL_EMPTY_DOCUMENT
@@ -649,121 +629,6 @@ def _detect_registry_core_details(text: str | None) -> FormatDetection:
         return FormatDetection(DocumentFormat.OTHERH, columnar[0][0])
 
     return FormatDetection(DocumentFormat.PROSE, None)
-
-
-#: ``True`` while :func:`detect_document_format_details` is consulting a
-#: satellite detector.  ``parsers_prose_spouse_land.detect_psl_layout``
-#: classifies SPOUSE and PROSE by asking the registry, so a nested call must
-#: receive the core answer instead of re-entering the satellite consult
-#: (infinite recursion).  A ``ContextVar`` rather than a module flag keeps the
-#: guard correct for a threaded caller.
-_SATELLITE_DETECTION_IN_PROGRESS: ContextVar[bool] = ContextVar(
-    "non_bessarabian_satellite_detection", default=False
-)
-
-#: Core classifications that a ship/emigration document currently falls into
-#: (the survey's own measurement: the 44 Gedlist/Ship documents were split
-#: between ``OTHERH``, ``PROSE``, ``SPOUSE`` and the two header refusals).  A
-#: document of one of these core classes is offered to the ship detector; a
-#: definitive register family is not, because its header is stronger evidence
-#: than a title-word gate.
-_SHIP_OVERRIDABLE_CORE = frozenset(
-    {
-        DocumentFormat.UNKNOWN,
-        DocumentFormat.OTHERH,
-        DocumentFormat.PROSE,
-        DocumentFormat.SPOUSE,
-    }
-)
-
-
-def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
-    """Core detection plus the M071 parser modules' content signatures.
-
-    Order is load-bearing and follows the modules' own wiring notes:
-
-    1. **EWZ wins over every satellite.**  The War Records category is 98 %
-       the EWZ resettlement index, whose ``gest.`` death reading the registry's
-       EWZ parser owns; the War detector deliberately leaves EWZ alone, but a
-       document the registry already read as EWZ must never be re-bucketed.
-    2. **SHIP**, before the registry's generic branches, and before WAR for the
-       one real document both claim (a DAI index published under ``ships``).
-       The core's own 20-line legend probe keeps GEDLIST: the deeper 400-line
-       grammar is not registered for that format here (see the registration
-       comment), so re-classifying a prefaced list as GEDLIST would only change
-       the refusal a document already gets.
-    3. **WAR**, marker-gated on the document's own collection words, before the
-       register role-pair rules (a War marriage index is SPOUSE-shaped and a
-       War birth index REG-FM-shaped).
-    4. **LAND**, whose parcel header (Twp + Rge + Section + a name column) is
-       what the registry refuses today as ``conflicting-headers``.
-    5. **kobbess**, the OTHERH layout whose husband header names one half of the
-       role pair and is therefore refused as ``missing-roles`` today.
-
-    Everything else keeps the core answer unchanged.
-    """
-    core = _detect_registry_core_details(text)
-    if core.format is DocumentFormat.EWZ:
-        return core
-
-    from . import parsers_gedlist_ship as gedlist_ship
-
-    ship_detection = gedlist_ship.detect_gedlist_ship_layout(text)
-    if (
-        ship_detection.layout is not None
-        and ship_detection.layout is not gedlist_ship.GsLayout.GEDLIST
-        and core.format in _SHIP_OVERRIDABLE_CORE
-    ):
-        return FormatDetection(
-            DocumentFormat.SHIP, ship_detection.header_line_index
-        )
-
-    from . import parsers_war as war_records
-
-    war_detection = war_records.detect_war_layout(text)
-    if war_detection.layout is not None:
-        return FormatDetection(
-            DocumentFormat.WAR, war_detection.header_line_index
-        )
-
-    from . import parsers_prose_spouse_land as psl
-
-    psl_detection = psl.detect_psl_layout(text)
-    if psl_detection.format is psl.PSLFormat.LAND:
-        return FormatDetection(
-            DocumentFormat.LAND, psl_detection.header_line_index
-        )
-
-    if (
-        core.format is DocumentFormat.UNKNOWN
-        and core.reason == REFUSAL_MISSING_ROLES
-    ):
-        from . import parsers_otherh as otherh
-
-        otherh_detection = otherh.detect_otherh_layout(text)
-        if otherh_detection.layout is otherh.OtherHLayout.KOBBESS:
-            return FormatDetection(
-                DocumentFormat.OTHERH, otherh_detection.header_line_index
-            )
-
-    return core
-
-
-def detect_document_format_details(text: str | None) -> FormatDetection:
-    """Classify a document from its content, fail-closed, with the reason.
-
-    The registry's own core answer plus the M071 parser modules' signatures
-    (:func:`_detect_with_satellite_parsers`).  A nested call made while a
-    satellite detector is consulting the registry (PSL's SPOUSE / PROSE
-    branch does) receives the core answer and never re-enters the consult.
-    """
-    if _SATELLITE_DETECTION_IN_PROGRESS.get():
-        return _detect_registry_core_details(text)
-    token = _SATELLITE_DETECTION_IN_PROGRESS.set(True)
-    try:
-        return _detect_with_satellite_parsers(text)
-    finally:
-        _SATELLITE_DETECTION_IN_PROGRESS.reset(token)
 
 
 def detect_document_format(text: str | None) -> DocumentFormat:
@@ -889,183 +754,6 @@ def parse_document(
         header_line_index=detection.header_line_index,
         document_url=url,
     )
-
-
-# ---------------------------------------------------------------------------
-# M071 satellite parser modules: dispatch-table adapters
-# ---------------------------------------------------------------------------
-#
-# The four M071 modules own their layouts' row models and subject-relative
-# projections; this registry owns the detection order, the dispatch table and
-# the parsed-document cache.  The adapters below translate a module's document
-# into the registry's cache-safe ``ParsedRecord`` rows -- the cache stores
-# records only, never the source text, so a warm-cache replay must be able to
-# project without the module's row objects.
-#
-# Each module ships its own ``records_as_parsed``; the wrappers use it wherever
-# it preserves everything the projection reads.  WAR is the one exception:
-# the module adapter drops a parent-child row's own person data (the child's
-# stated birth, which is that layout's headline fact) and a marriage row's
-# event date, because both live on the record's persons/edges rather than on
-# the flattened rows.  ``_war_records_as_parsed`` keeps them in the registry's
-# existing fields so a cached replay cannot lose them.
-
-
-def _raise_parsing_refusal(document_url: str, reason: str | None) -> None:
-    """Translate a module refusal into the registry's own refusal.
-
-    ``parser-error`` names a broken parser, not a property of the document, so
-    it is raised as an ordinary exception and lands in the registry's
-    fail-closed catch-all (which keeps it uncacheable); every other reason is
-    document-deterministic and therefore a cacheable ``ParsingRefusal``.
-    """
-    if reason == REFUSAL_PARSER_ERROR:
-        raise RuntimeError(f"satellite parser failed: url={document_url}")
-    raise ParsingRefusal(reason or REFUSAL_PARSER_ERROR)
-
-
-def _parse_otherh_records(text: str) -> Iterable[ParsedRecord]:
-    """Dispatch an OTHERH document to the layout that owns its grammar.
-
-    The glueckbm grammar keeps its one home in this module
-    (:func:`_parse_glueckbm_records`, M055/S04); the kobbess two-line index is
-    read by ``parsers_otherh``.  The old OTHERH bucket table (a columnar header
-    no signature claims) still refuses ``otherh-layout-unreadable`` -- now from
-    the module's detector rather than this parser's header check.
-    """
-    from .parsers_otherh import (
-        OtherHLayout,
-        detect_otherh_layout,
-        parse_otherh_document,
-        records_as_parsed,
-    )
-
-    if detect_otherh_layout(text).layout is not OtherHLayout.KOBBESS:
-        return _parse_glueckbm_records(text)
-
-    document = parse_otherh_document(text)
-    if document.refusal_reason:
-        _raise_parsing_refusal(document.document_url, document.refusal_reason)
-    return records_as_parsed(document)
-
-
-def _parse_psl_records(text: str) -> Iterable[ParsedRecord]:
-    """Read a PROSE or LAND document through ``parsers_prose_spouse_land``.
-
-    The SPOUSE branch of that module is not registered here: the M055/S02
-    ``_parse_spouse_records`` parser already owns that format and its review
-    projection, and the module's SPOUSE lift reuses the same column grammar.
-    """
-    from .parsers_prose_spouse_land import parse_psl_document, records_as_parsed
-
-    document = parse_psl_document(text)
-    if document.refusal_reason:
-        _raise_parsing_refusal(document.document_url, document.refusal_reason)
-    return records_as_parsed(document)
-
-
-def _parse_gedlist_ship_records(text: str) -> Iterable[ParsedRecord]:
-    """Read a GEDLIST sigil list or one of the ship/emigration tables."""
-    from .parsers_gedlist_ship import (
-        parse_gedlist_ship_document,
-        records_as_parsed,
-    )
-
-    document = parse_gedlist_ship_document(text)
-    if document.refusal_reason:
-        _raise_parsing_refusal(document.document_url, document.refusal_reason)
-    return records_as_parsed(document)
-
-
-def _war_records_as_parsed(document) -> tuple[ParsedRecord, ...]:
-    """Cache-safe records for a ``parsers_war.WarDocument``.
-
-    Kept here (rather than using the module's ``records_as_parsed``) because
-    the registry's cache holds records only and the projection must be able to
-    replay a WAR-BIRTH row's own person data and a WAR-MARRIAGE row's stated
-    date.  The module's adapter deliberately cannot express those, which is
-    why its own docstring asks the wiring to dispatch to
-    ``project_war_document``; the registry instead keeps the data in the flat
-    row, the same seam every cached format uses.
-
-    * MARRIAGE -> one ``kind="spouse"`` row per row that names both spouses
-      (a row naming one person states no relationship and no birth -- an age at
-      marriage is not a birth date, so nothing is emitted for it);
-    * BIRTH -> one ``kind="birth"`` row carrying the child's own stated birth
-      plus the fully-named parent cells as ``father``/``mother``;
-    * EXECUTION -> one ``kind="death"`` row with the executed person's stated
-      birth/death;
-    * INDEX -> one ``kind="person"`` name-mention row.
-    """
-    from .parsers_war import WarLayout
-
-    rows: list[ParsedRecord] = []
-    for record in document.records:
-        anchor = record.persons[0] if record.persons else None
-        if document.layout is WarLayout.MARRIAGE:
-            spouse = next(
-                (person for person in record.persons if person.role == "spouse"),
-                None,
-            )
-            if anchor is None or spouse is None:
-                continue
-            edge = record.edges[0] if record.edges else None
-            rows.append(
-                ParsedRecord(
-                    row_index=record.row_index,
-                    raw_line=record.raw_line,
-                    role="spouse",
-                    kind="spouse",
-                    name=anchor.name,
-                    spouse=spouse.name,
-                    event_date=edge.event_date if edge else None,
-                    event_place=edge.event_place if edge else None,
-                )
-            )
-            continue
-
-        if anchor is None:
-            continue
-        # ``parsers_war`` anchors every parent-child edge on the parent with a
-        # direction-free ``role="parent"`` and records the parent's sex from
-        # the column it came from; the registry's flat ``father``/``mother``
-        # cells carry that distinction.
-        father = next(
-            (edge.anchor for edge in record.edges if edge.anchor_sex == "M"),
-            None,
-        )
-        mother = next(
-            (edge.anchor for edge in record.edges if edge.anchor_sex == "F"),
-            None,
-        )
-        rows.append(
-            ParsedRecord(
-                row_index=record.row_index,
-                raw_line=record.raw_line,
-                role="person",
-                kind=record.kind,
-                name=anchor.name,
-                sex=anchor.sex,
-                birth_date=anchor.birth_date,
-                birth_place=anchor.birth_place,
-                death_date=anchor.death_date,
-                death_place=anchor.death_place,
-                father=father,
-                mother=mother,
-            )
-        )
-    return tuple(rows)
-
-
-def _parse_war_records(text: str) -> Iterable[ParsedRecord]:
-    """Read a War Records document through ``parsers_war``."""
-    from .parsers_war import parse_war_document
-
-    document = parse_war_document(text)
-    if document.refusal_reason:
-        _raise_parsing_refusal(document.document_url, document.refusal_reason)
-    return _war_records_as_parsed(document)
-
 
 
 # --- EWZ: the resettlement film index --------------------------------
@@ -1251,20 +939,12 @@ def _parse_ewz_records(text: str) -> Iterable[ParsedRecord]:
 # + <death date> + <death place>``; the dates and places may be absent in any
 # combination, down to a bare ``Surname, Given`` name-only row.
 #
-# The document states no parents and no spouse, so this family emits
+# The document states no parents and no spouse, so this parser emits
 # birth/death person facts only: no parent-cell and no marriage field is ever
 # set, hence no parent-child or marriage edge can be inferred from GEDLIST.
 #
-# M071/S06 wired the *new* formats (SHIP, LAND, WAR, PROSE, kobbess) and left
-# this family's row parser in place.  ``parsers_gedlist_ship`` (M071/S04) also
-# ships a deeper GEDLIST grammar that reads the footnote-marker, blank-value
-# and prose-preface shapes this parser refuses; registering it would change
-# values on the operator's already-reviewed GEDLIST facts, so it is not
-# enabled here -- that is a data-semantics change that needs a reviewed
-# baseline (see docs/open_tasks.md section 80).  The record shape is identical
-# (``role="person"``, no relationship fields), so either grammar projects
-# through the generic person-fact path.
-
+# ``c`` (christened) and ``b`` (buried) are out of scope per the survey's
+# recoverable set (birth/death) and are deliberately left unread.
 
 #: A standalone sigil: whitespace on both sides, so a ``+`` inside a name or a
 #: place is not a delimiter.  The capturing group keeps the sigil in
@@ -2988,304 +2668,6 @@ def _project_glueckbm_candidates(
             )
 
 
-def _project_kobbess_person_facts(
-    parsed: ParsedDocument,
-    subject_given: str,
-    subject_surname: str,
-    result: NonBessarabianResult,
-) -> None:
-    """Emit the kobbess line's own person fact for the crawl subject.
-
-    A kobbess row is *about* the person printed on its own line (unlike a
-    glueckbm row, which is about a relationship), so that row's stated birth
-    data is a person fact.  ``parsers_otherh.records_as_parsed`` files such a
-    line with ``role="person"``; glueckbm rows never use that role, so the
-    two layouts are distinguishable in the cached rows without a layout field.
-    The marriage candidates those rows may also state are emitted by
-    :func:`_project_glueckbm_candidates`, which reads their ``spouse`` cell.
-    """
-    from .extraction import PersonFact
-
-    want = _identity(subject_given, subject_surname)
-    seen: set[tuple] = set()
-    for record in parsed.records:
-        if record.role != "person" or not record.name:
-            continue
-        given, surname = _split_full_name(record.name)
-        if _identity(given, surname) != want:
-            continue
-        birth_year = _year_of(record.birth_date)
-        death_year = _year_of(record.death_date)
-        fact_key = (
-            record.name,
-            birth_year,
-            record.birth_place,
-            death_year,
-            record.death_place,
-            record.sex,
-        )
-        if fact_key in seen:
-            continue
-        seen.add(fact_key)
-        evidence = {
-            name: record.raw_line
-            for name, value in (
-                ("birth_year", birth_year),
-                ("birth_place", record.birth_place),
-                ("death_year", death_year),
-                ("death_place", record.death_place),
-                ("sex", record.sex),
-            )
-            if value
-        }
-        result.person_facts.append(
-            PersonFact(
-                record.name,
-                birth_year,
-                record.birth_place,
-                death_year,
-                record.death_place,
-                record.sex,
-                None,
-                True,
-                document_url=parsed.document_url,
-                evidence=evidence,
-            )
-        )
-
-
-def _project_war_records(
-    parsed: ParsedDocument,
-    subject_given: str,
-    subject_surname: str,
-    result: NonBessarabianResult,
-) -> None:
-    """Project ``parsers_war`` rows: own-person facts, relationship candidates.
-
-    The WAR layouts are review-gated exactly as the module's own projection
-    defines them:
-
-    * a ``kind="spouse"`` row (WAR-MARRIAGE) states a couple and yields one
-      marriage candidate with sorted direction-free endpoints; a marriage row
-      never yields a person fact (an age at marriage is not a birth date);
-    * a ``kind="birth"``/``"death"``/``"person"`` row is about its own
-      person, so a row naming the subject yields their stated person fact;
-    * a ``father``/``mother`` cell on a row (WAR-BIRTH) states a parent-child
-      claim anchored on the parent, emitted when either endpoint is the
-      subject, and never a graph edge.
-
-    Dedupe keys match the module projection: candidates on their content-\n    derived id, person facts on their own natural key.
-    """
-    from .extraction import PersonFact
-
-    want = _identity(subject_given, subject_surname)
-    seen_person: set[tuple] = set()
-    seen_candidate: set[str] = set()
-
-    def keep(candidate: CandidateFact) -> None:
-        candidate_id = candidate_stable_id(candidate)
-        if candidate_id in seen_candidate:
-            return
-        seen_candidate.add(candidate_id)
-        result.candidates.append(candidate)
-
-    for record in parsed.records:
-        if record.kind == "spouse" and record.spouse:
-            anchor_identity = _identity(*_split_full_name(record.name))
-            relative_identity = _identity(*_split_full_name(record.spouse))
-            if anchor_identity == relative_identity:
-                continue
-            if want not in (anchor_identity, relative_identity):
-                continue
-            first, second = sorted(
-                (record.name, record.spouse),
-                key=lambda name: (name.casefold(), name),
-            )
-            keep(
-                CandidateFact(
-                    format=DocumentFormat.WAR.value,
-                    kind="marriage",
-                    role="spouse",
-                    subject_name=first,
-                    relative_name=second,
-                    document_url=parsed.document_url,
-                    row_index=record.row_index,
-                    evidence_snippet=record.raw_line,
-                    marriage_year=_candidate_year(record.event_date),
-                    marriage_place=record.event_place,
-                )
-            )
-            continue
-
-        given, surname = _split_full_name(record.name)
-        own_identity = _identity(given, surname) if record.name else None
-        if own_identity == want:
-            # Every WAR layout except MARRIAGE has a row that is about its own
-            # person (BIRTH, EXECUTION, INDEX), and a BIRTH row states that
-            # birth even when it also proposes parent edges.  A marriage row
-            # (``kind="spouse"``) never yields a person fact -- an age at
-            # marriage is not a birth date -- and this branch is not reached
-            # for it (the marriage branch above ``continue``s).
-            birth_year = _year_of(record.birth_date)
-            death_year = _year_of(record.death_date)
-            fact_key = (
-                record.name,
-                birth_year,
-                record.birth_place,
-                death_year,
-                record.death_place,
-                record.sex,
-            )
-            if fact_key not in seen_person:
-                seen_person.add(fact_key)
-                evidence = {
-                    name: record.raw_line
-                    for name, value in (
-                        ("birth_year", birth_year),
-                        ("birth_place", record.birth_place),
-                        ("death_year", death_year),
-                        ("death_place", record.death_place),
-                        ("sex", record.sex),
-                    )
-                    if value
-                }
-                result.person_facts.append(
-                    PersonFact(
-                        record.name,
-                        birth_year,
-                        record.birth_place,
-                        death_year,
-                        record.death_place,
-                        record.sex,
-                        None,
-                        True,
-                        document_url=parsed.document_url,
-                        evidence=evidence,
-                    )
-                )
-
-        for parent_name in (record.father, record.mother):
-            if not parent_name or not record.name:
-                continue
-            parent_identity = _identity(*_split_full_name(parent_name))
-            if want not in (own_identity, parent_identity):
-                continue
-            if parent_identity == own_identity:
-                continue
-            keep(
-                CandidateFact(
-                    format=DocumentFormat.WAR.value,
-                    kind="parent-child",
-                    role="parent",
-                    subject_name=parent_name,
-                    relative_name=record.name,
-                    document_url=parsed.document_url,
-                    row_index=record.row_index,
-                    evidence_snippet=record.raw_line,
-                    relative_birth_year=_candidate_year(record.birth_date),
-                    relative_birth_place=record.birth_place,
-                )
-            )
-
-
-def _project_prose_records(
-    parsed: ParsedDocument,
-    subject_given: str,
-    subject_surname: str,
-    result: NonBessarabianResult,
-) -> None:
-    """Project a PROSE narrative document as the M071 module defines it.
-
-    A narrative row states relationships, so those become review candidates
-    (anchored on the parent for a parent-child claim, sorted endpoints for a
-    marriage); a row that states none is a name mention and contributes a
-    person fact with no vitals.  No date is read by this grammar, so no fact or
-    candidate invents one.  The SPOUSE and LAND branches are not here: SPOUSE
-    keeps its own M055 parser and LAND's ``kind="person"`` rows fall through
-    to the generic person-fact projection (they carry no vitals at all).
-    """
-    from .extraction import PersonFact
-
-    want = _identity(subject_given, subject_surname)
-    seen_person: set[str] = set()
-    seen_candidate: set[str] = set()
-
-    def keep(candidate: CandidateFact) -> None:
-        candidate_id = candidate_stable_id(candidate)
-        if candidate_id in seen_candidate:
-            return
-        seen_candidate.add(candidate_id)
-        result.candidates.append(candidate)
-
-    for record in parsed.records:
-        if record.kind == "parent-child" and record.name and record.child:
-            parent_identity = _identity(*_split_full_name(record.name))
-            child_identity = _identity(*_split_full_name(record.child))
-            if parent_identity == child_identity:
-                continue
-            if want not in (parent_identity, child_identity):
-                continue
-            keep(
-                CandidateFact(
-                    format=DocumentFormat.PROSE.value,
-                    kind="parent-child",
-                    role="parent",
-                    subject_name=record.name,
-                    relative_name=record.child,
-                    document_url=parsed.document_url,
-                    row_index=record.row_index,
-                    evidence_snippet=record.raw_line,
-                )
-            )
-            continue
-        if record.kind == "marriage" and record.name and record.spouse:
-            anchor_identity = _identity(*_split_full_name(record.name))
-            relative_identity = _identity(*_split_full_name(record.spouse))
-            if anchor_identity == relative_identity:
-                continue
-            if want not in (anchor_identity, relative_identity):
-                continue
-            first, second = sorted(
-                (record.name, record.spouse),
-                key=lambda name: (name.casefold(), name),
-            )
-            keep(
-                CandidateFact(
-                    format=DocumentFormat.PROSE.value,
-                    kind="marriage",
-                    role="spouse",
-                    subject_name=first,
-                    relative_name=second,
-                    document_url=parsed.document_url,
-                    row_index=record.row_index,
-                    evidence_snippet=record.raw_line,
-                )
-            )
-            continue
-        if not record.name:
-            continue
-        given, surname = _split_full_name(record.name)
-        if _identity(given, surname) != want:
-            continue
-        if record.name.casefold() in seen_person:
-            continue
-        seen_person.add(record.name.casefold())
-        result.person_facts.append(
-            PersonFact(
-                record.name,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                True,
-                document_url=parsed.document_url,
-                evidence={"name": record.raw_line},
-            )
-        )
-
-
 def _project_records(
     parsed: ParsedDocument,
     subject_given: str,
@@ -3300,19 +2682,16 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
-    SPOUSE, Sterbhagen, OTHERH, WAR and PROSE are gated out before any fact is
-    built.  Their records carry a ``spouse`` cell and (for glueckbm and the
-    War birth index) parent cells, so the generic branches below would emit a
-    ``MarriageFact`` and ``ParentChildFact`` rows -- relationship edges the
-    crawl would store before any human reviewed them.  Those formats are
-    therefore projected into review candidates only (see
-    :func:`_project_spouse_candidates`, :func:`_project_Sterbhagen_candidates`,
-    :func:`_project_glueckbm_candidates` plus
-    :func:`_project_kobbess_person_facts`, :func:`_project_war_records` and
-    :func:`_project_prose_records`); the format's contract is that nothing
-    reaches the graph until an accepted decision is applied.  EWZ, GEDLIST,
-    CEM, SHIP and LAND fall through to the fact projection unchanged -- none of
-    them states a relationship the parser reads.
+    SPOUSE, Sterbhagen and OTHERH/glueckbm are gated out before any fact is built.
+    Their records carry a ``spouse`` cell and (for glueckbm) parent cells, so
+    the generic branches below would emit a ``MarriageFact`` and
+    ``ParentChildFact`` rows -- relationship edges the crawl would store
+    before any human reviewed them.  Those formats are therefore projected
+    into review candidates only (see :func:`_project_spouse_candidates`,
+    :func:`_project_Sterbhagen_candidates` and
+    :func:`_project_glueckbm_candidates`); the format's contract is that
+    nothing reaches the graph until S05 applies an accepted decision.  Every
+    other format falls through to the fact projection unchanged.
 
     Dedup keys are the fact's own natural key, so a parser that repeats a row
     (or a cache replay) cannot double-emit.  No surname is inferred on this
@@ -3337,19 +2716,6 @@ def _project_records(
         _project_glueckbm_candidates(
             parsed, subject_given, subject_surname, result
         )
-        # The kobbess half of the OTHERH bucket states its own person's birth
-        # data on the row's own line; glueckbm rows never carry role="person".
-        _project_kobbess_person_facts(
-            parsed, subject_given, subject_surname, result
-        )
-        return
-
-    if parsed.format is DocumentFormat.WAR:
-        _project_war_records(parsed, subject_given, subject_surname, result)
-        return
-
-    if parsed.format is DocumentFormat.PROSE:
-        _project_prose_records(parsed, subject_given, subject_surname, result)
         return
 
     from .extraction import MarriageFact, ParentChildFact, PersonFact
@@ -3612,12 +2978,8 @@ def non_bessarabian_candidates(
 #: the per-document log line are format-neutral and need no per-format branch.
 register_parser(DocumentFormat.EWZ, _parse_ewz_records)
 
-#: GEDLIST keeps its M054 parser: M071/S06 wires the four modules' *new*
-#: formats (SHIP, LAND, WAR, PROSE, OTHERH/kobbess) and leaves this family's
-#: already-reviewed row semantics untouched.  The deeper
-#: ``parsers_gedlist_ship`` grammar is available and is what SHIP uses; enabling
-#: it for GEDLIST changes values in the operator's reviewed facts, so it is
-#: deliberately not registered here (docs/open_tasks.md section 80).
+#: GEDLIST needs no column geometry -- its sigils are the delimiter -- so the
+#: registration is the whole parser integration (MEM793).
 register_parser(DocumentFormat.GEDLIST, _parse_gedlist_records)
 
 #: CEM is another fixed-width table: the same hybrid splitter establishes its
@@ -3656,33 +3018,5 @@ register_parser(DocumentFormat.Sterbhagen, _parse_Sterbhagen_records)
 #: every other table whose header no signature claims; those documents refuse
 #: by name (``otherh-layout-unreadable``) inside the parser, so registering it
 #: changes their refusal code from ``no-parser-registered`` to that named,
-#: document-deterministic one and nothing else.  M071/S06 dispatches the bucket
-#: between the glueckbm grammar above (still its one home) and the kobbess
-#: two-line index in ``parsers_otherh``; a kobbess line yields its own person
-#: fact, a kobbess couple yields a marriage candidate.
-register_parser(DocumentFormat.OTHERH, _parse_otherh_records)
-
-#: PROSE is the M071/S02 narrative-row grammar (``parsers_prose_spouse_land``).
-#: It contributes review candidates for the relationships a narrative row
-#: states and a name-mention person fact for the rest; no date is read, so no
-#: vital is invented.  Before M071 the format had no parser and every prose
-#: document refused ``no-parser-registered``.
-register_parser(DocumentFormat.PROSE, _parse_psl_records)
-
-#: LAND is the M071/S02 land/plat parcel index, a new format: its Twp + Rge +
-#: Section + name header is what the registry refused as ``conflicting-headers``
-#: before.  A parcel row states a person and their parcel, no relationship and
-#: no vital event, so the generic projection emits one name-mention fact.
-register_parser(DocumentFormat.LAND, _parse_psl_records)
-
-#: WAR is the M071/S03 War Records family, a new format: four content-detected
-#: layouts (marriage, birth-with-parents, execution, person index), all
-#: marker-gated on the document's own collection words.  Marriage and
-#: parent-child claims are review candidates -- never graph edges -- while the
-#: row's own stated birth/death is a subject-relative person fact.
-register_parser(DocumentFormat.WAR, _parse_war_records)
-
-#: SHIP is the M071/S04 Ship & Immigration family, a new format: a flat index,
-#: a sectioned arrival list or a frame-grouped name list.  None states a
-#: relationship, so the generic person-fact projection is safe.
-register_parser(DocumentFormat.SHIP, _parse_gedlist_ship_records)
+#: document-deterministic one and nothing else.
+register_parser(DocumentFormat.OTHERH, _parse_glueckbm_records)

@@ -1309,8 +1309,8 @@ fact ids below are export-local and deterministic for the same input):
   same sex, INFO-coded (INV-03 class).
 
 - **Class 2 -- a place pair missing from the curated place groups
-  over-split three identities (3 facts).**  `Sterbweideenstal` and
-  `Sterbweideenstahl` are one place per the reviewer; the curated
+  over-split three identities (3 facts).**  `Friedenstal` and
+  `Friedenstahl` are one place per the reviewer; the curated
   place_groups merge `Neu Arzis`/`Neu Arcis` but not this pair, so the
   identity suffix (D045 canonicalization) differs and two Magdalena
   same-named splits and one Karl same-named split stayed separate --
@@ -4437,7 +4437,7 @@ prints a name-free, deterministic report:
 
 **Measured synthetic prototype (pinned by
 `tests/test_measure_person_identity.py`).** A nine-row INV-05 synthetic
-corpus -- two mentions of one person with identical 1896/Sterbweideenstal
+corpus -- two mentions of one person with identical 1896/Friedenstal
 content stated two ways, a same-named b.1899 split, two same-named rows
 with no birth data, a variant-spelled surname pair, one unmatchable
 row, and one unique undated row -- measures:
@@ -4464,7 +4464,7 @@ export yet.  The milestone's measured starting point (`48-ROADMAP.md`,
 - **3,704 stable (fact) keys map to more than one current fact** (9,512
   facts, maximum multiplicity **24**);
 - the three-node shape from the milestone context: two same-named people
-  with identical 1896/Sterbweideenstal birth data plus one with birth year
+  with identical 1896/Friedenstal birth data plus one with birth year
   1899 -- i.e. one name key containing one residual-collision group of
   two and one correctly split person.
 
