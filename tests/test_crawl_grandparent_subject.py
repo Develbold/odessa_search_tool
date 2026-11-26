@@ -33,7 +33,7 @@ from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.models import SearchHit
 
-_ROOT_DOC_URL = "https://example.invalid/Siedstift_Musterberg.txt"
+_ROOT_DOC_URL = "https://example.invalid/tannWoltdamm_musterberg.txt"
 _GRANDMOTHER_DOC_URL = "https://example.invalid/Sterbweideent.txt"
 
 _ROOT_DOC_TEXT = (
