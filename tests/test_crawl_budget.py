@@ -721,3 +721,335 @@ def test_post_crawl_spouse_generation_recheck_is_silent_when_rolled_back(
         frozenset((a, b)) for a, b, _y, _p, _s in graph.recorded_marriages()
     }
     assert frozenset((bride.id, father.id)) in pairs
+
+
+# ----------------------------------------------------------------------
+# M069/S04: the primary father/son collision -- the bypass shape through the
+# real orchestrator, and the census's after-count 0 on this crawl's own
+# export.
+#
+# The collision here is the one the record-time guard is structurally blind
+# to (T01): the phantom marriage fact is a MARR-register row whose groom
+# resolves name-only to the father's generation, and the parent-child edge
+# plus the standing spouse edge are finalized only after that fact has been
+# recorded.  The MARR branch emits no RelationCandidate at all, so the
+# phantom union never gets a spouse edge either; the fact lands in the
+# marriages block alone.
+#
+# The pinned contract: the post-crawl re-check withholds the phantom
+# marriage on the finished graph with one name-free ledger line and an
+# INV-03 note on all three records, and the census over the export this
+# crawl writes prints ``father_son_spouse_collisions 0``.  With the guard
+# rolled back the same corpus prints ``1`` -- the fixture really is the
+# collision shape, so the zero is the withhold's doing.
+#
+# INV-05: every name is drawn from SYNTHETIC_POOL.  The subject is the
+# father and his MARR register is processed first: its row states only the
+# event, so the phantom marriage fact is recorded while the bride has no
+# spouse edge at all.  The parents' sheet then finalizes the parent-child
+# edge the generation test reads, and the son's family sheet last adds the
+# standing spouse edge -- i.e. both signals land after the phantom fact,
+# exactly the plan's bypass order.
+# ----------------------------------------------------------------------
+
+_PC_ROOT = ("Georg", "Quellenfeld")
+_PC_SON = ("Karl", "Quellenfeld")
+_PC_BRIDE = ("Ida", "Vogt")
+
+_PC_MARR_URL = "https://example.invalid/m069_primary_marr.txt"
+_PC_PARENTS_URL = "https://example.invalid/m069_primary_parents.txt"
+_PC_SON_URL = "https://example.invalid/m069_primary_son.txt"
+
+# A MARR header carries Groom+Bride columns; both marriage rows name the
+# same bride and the two generations of one surname, three days apart.
+_PC_MARR_HEADER = (
+    "Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs"
+)
+
+
+def _pc_marr_row(groom, when, bride, film="1198694 74 18"):
+    """One fixed-width MARR data row in the committed fixture's layout.
+
+    The register parser derives its column cuts from the header/datum
+    gutters (groom at 0, when at 22, bride at 45, provenance at 61), so the
+    cells are padded to those starts -- a single-space-joined row refuses
+    the document instead of misreading the couples."""
+    return f"{groom:<22}{when:<23}{bride:<16}{film}"
+
+
+_PC_MARR = "\n".join([
+    "Alt Arcis Marriage Records, 1900-1905",
+    "",
+    _PC_MARR_HEADER,
+    "",
+    _pc_marr_row("Quellenfeld, Karl", "27 Jan 1902 Arcis", "Vogt, Ida"),
+    _pc_marr_row("Quellenfeld, Georg", "24 Jan 1902 Arcis", "Vogt, Ida"),
+    _pc_marr_row("Weber, Otto", "31 May 1900 Arcis", "Mueller, Anna"),
+    _pc_marr_row("Kessler, Sterbweiderich", "07 Oct 1897 Arcis", "Braun, Emma"),
+    _pc_marr_row("Schmidt, Jakob", "09 Sep 1897 Arcis", "Fischer, Anna"),
+    "",
+])
+_PC_PARENTS = (
+    "husband:   Quellenfeld   Georg      1 Jan 1850 Arzis\n"
+    "wife:      Moosbeck      Marta      1 Jan 1852 Arzis\n"
+    "children:                Karl       1 Jan 1878 Arzis\n"
+)
+_PC_SON_SHEET = (
+    "husband:   Quellenfeld   Karl       1 Jan 1878 Arzis\n"
+    "wife:      Vogt          Ida        1 Jan 1880 Arzis   m. 27 Jan 1902 in Arcis\n"
+)
+_PC_DOCS = {
+    _PC_MARR_URL: _PC_MARR,
+    _PC_PARENTS_URL: _PC_PARENTS,
+    _PC_SON_URL: _PC_SON_SHEET,
+}
+# The parents' sheet is the father's second document (the parent edge is
+# finalized after the phantom fact), and the son's sheet is his only one
+# (the standing spouse edge).  The bride is searched but answers with no
+# documents on purpose: a re-read of her MARR row after the standing edge
+# existed would take the record-time guard's path instead of the bypass
+# this fixture pins.
+_PC_HITS = {
+    _PC_ROOT: [_PC_MARR_URL, _PC_PARENTS_URL],
+    _PC_SON: [_PC_SON_URL],
+}
+
+_PC_NAMES = (*_PC_ROOT, *_PC_SON, *_PC_BRIDE, "Marta", "Moosbeck")
+
+
+def _census_module():
+    """Import scripts/report_identity_defects.py by path (the census's own
+    loader pattern in tests/test_report_identity_defects.py).
+
+    The module is registered in ``sys.modules`` before execution because the
+    script declares a module-level dataclass."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "report_identity_defects.py"
+    spec = importlib.util.spec_from_file_location(
+        "report_identity_defects_primary_collision", path,
+    )
+    assert spec is not None and spec.loader is not None, path
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_primary_collision_crawl(monkeypatch, *, guard=True):
+    """The primary collision corpus through the real orchestrator, stub
+    transport.  Returns ``(graph, document_texts, snippet_texts)``."""
+    def fake_discover(session, logger):
+        return {}
+
+    def fake_search(
+        session, form_config, given, surname, logger, village_filter,
+        max_hits, state=None,
+    ):
+        return [
+            SearchHit(document_url=url, snippet=_PC_DOCS[url])
+            for url in _PC_HITS.get((given, surname), [])
+        ]
+
+    def fake_fetch(session, url, logger):
+        return _PC_DOCS.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    config = CrawlConfig(
+        given_name=_PC_ROOT[0],
+        surname=_PC_ROOT[1],
+        max_tree_search_depth=1,
+        max_generations=5,
+        max_requests=50,
+        spouse_generation_conflict_guard=guard,
+        kinship_graph=False,
+        contact="test@example.invalid",
+    )
+    document_texts: dict[str, str] = {}
+    snippet_texts: dict[str, str] = {}
+    graph = crawl.run_crawl(
+        config, logging.getLogger("test_crawl_budget"),
+        document_texts=document_texts, snippet_texts=snippet_texts,
+    )
+    return graph, document_texts, snippet_texts
+
+
+def _census_over_the_crawl_export(graph, document_texts, snippet_texts, tmp_path):
+    """Write this crawl's CSV + review export and run the census over it.
+
+    Returns ``(collisions, population, refusals, stdout)`` parsed from the
+    census's own printed lines, so the assertion reads the instrument
+    instead of inferring its arithmetic."""
+    import contextlib
+    import io
+
+    from odessa_tool import csv_export, review_export
+
+    csv_export.export_csv(
+        graph,
+        tmp_path / "fixture_people.csv",
+        tmp_path / "fixture_relationships.csv",
+    )
+    review_export.export_review(
+        graph, document_texts, snippet_texts,
+        tmp_path / "fixture_review.json", tmp_path / "documents",
+        subject_given=_PC_ROOT[0], subject_surname=_PC_ROOT[1],
+        linked_ids=None, review_graphs_dir=None,
+    )
+
+    module = _census_module()
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        exit_code = module.main(["--directory", str(tmp_path)])
+    assert exit_code == 0
+    output = buffer.getvalue()
+
+    counts = next(
+        line for line in output.splitlines()
+        if line.startswith("father_son_spouse_collisions ")
+    )
+    refusals_line = next(
+        line for line in output.splitlines()
+        if line.startswith("father_son_spouse_refusals:")
+    )
+    collisions, population = (
+        int(value) for value in
+        (counts.split()[1], counts.split()[3])
+    )
+    refusals = {
+        key: int(value) for key, value in (
+            pair.split("=") for pair in refusals_line.split(":", 1)[1].split()
+        )
+    }
+    return collisions, population, refusals, output
+
+
+def _pc_person(graph, given, surname):
+    matches = [
+        person for person in graph.people()
+        if (person.primary_given, person.primary_surname) == (given, surname)
+    ]
+    assert len(matches) == 1, (given, surname, [person.id for person in matches])
+    return matches[0]
+
+
+def test_primary_father_son_collision_is_withheld_post_crawl(
+    monkeypatch, tmp_path, caplog,
+):
+    """The primary pair's phantom marriage is withheld by the post-crawl
+    re-check, with the INV-03/name-free-ledger contract, and the census over
+    this crawl's own export counts zero.
+
+    The withhold must be the post-crawl pass's (no ``[depth N]`` prefix):
+    the record-time guard cannot see the collision in this document order,
+    which is exactly the bypass the pass exists to close."""
+    with caplog.at_level(logging.INFO, logger="test_crawl_budget"):
+        graph, document_texts, snippet_texts = _run_primary_collision_crawl(
+            monkeypatch,
+        )
+
+    father = _pc_person(graph, *_PC_ROOT)
+    son = _pc_person(graph, *_PC_SON)
+    bride = _pc_person(graph, *_PC_BRIDE)
+
+    # The parent edge and the standing spouse edge both exist on the finished
+    # graph -- the signals the record-time guard needed and did not have.
+    assert "parent-child" in graph.relation_types_between(father.id, son.id)
+    assert len(_spouse_edges_between(graph, son.id, bride.id)) == 1
+
+    # The phantom union is gone from the marriages block; the standing one
+    # stays.  The phantom never had a spouse edge (the MARR branch emits no
+    # RelationCandidate), so the export cannot show a second marriage.
+    pairs = {
+        frozenset((person_a, person_b))
+        for person_a, person_b, _year, _place, _sources in graph.recorded_marriages()
+    }
+    assert frozenset((bride.id, father.id)) not in pairs
+    assert frozenset((bride.id, son.id)) in pairs
+    assert _spouse_edges_between(graph, father.id, bride.id) == []
+
+    # INV-03: every person node survives, and all three records carry the
+    # reviewable note (both withheld endpoints plus the spouse whose union
+    # already stands).
+    node_ids = {person.id for person in graph.people()}
+    assert {father.id, son.id, bride.id} <= node_ids
+    for person, prefix in (
+        (bride, "Marriage to "),
+        (father, "Marriage to "),
+        (son, "Marriage of "),
+    ):
+        notes = [
+            note for note in graph.get_person(person.id).notes
+            if note.startswith(prefix) and "wrong generation" in note
+        ]
+        assert notes, (person.id, graph.get_person(person.id).notes)
+        assert "not recorded" in notes[0], notes[0]
+
+    # One ledger line, and it is the post-crawl shape: the record-time guard
+    # never fired here, so the pass is the only thing that could withhold.
+    ledger = [
+        record for record in caplog.records
+        if "[spouse-generation] action=withhold" in record.getMessage()
+    ]
+    assert len(ledger) == 1, [record.getMessage() for record in ledger]
+    assert ledger[0].levelname == "INFO"
+    message = ledger[0].getMessage()
+    assert "[depth" not in message, message
+    for leaked in _PC_NAMES:
+        assert leaked not in message, message
+    for person_id in (bride.id, father.id, son.id):
+        assert person_id in message, message
+
+    # The census's own after-count on the export this crawl wrote.
+    collisions, population, refusals, output = _census_over_the_crawl_export(
+        graph, document_texts, snippet_texts, tmp_path,
+    )
+    assert collisions == 0
+    assert population == 0, "the withheld subject keeps one partner, not two"
+    assert not any(refusals.values()), refusals
+    assert collisions + sum(refusals.values()) == population
+    for leaked in _PC_NAMES:
+        assert leaked not in output, f"INV-05: the census leaked {leaked!r}"
+
+
+def test_primary_father_son_collision_rolls_back_to_the_census_count_one(
+    monkeypatch, tmp_path, caplog,
+):
+    """The same corpus with ``--no-spouse-generation-conflict`` is what the
+    census counts as one collision.
+
+    Without this arm the zero above could be a fixture that never held the
+    shape: with the guard off neither the record-time guard nor the
+    post-crawl pass withholds, the bride keeps both recorded marriages, and
+    the census prints ``1 of 1`` on its own exported fixture."""
+    with caplog.at_level(logging.INFO, logger="test_crawl_budget"):
+        graph, document_texts, snippet_texts = _run_primary_collision_crawl(
+            monkeypatch, guard=False,
+        )
+
+    father = _pc_person(graph, *_PC_ROOT)
+    son = _pc_person(graph, *_PC_SON)
+    bride = _pc_person(graph, *_PC_BRIDE)
+    pairs = {
+        frozenset((person_a, person_b))
+        for person_a, person_b, _year, _place, _sources in graph.recorded_marriages()
+    }
+    assert frozenset((bride.id, father.id)) in pairs
+    assert frozenset((bride.id, son.id)) in pairs
+    assert not [
+        record for record in caplog.records
+        if "[spouse-generation]" in record.getMessage()
+    ]
+
+    collisions, population, refusals, _output = _census_over_the_crawl_export(
+        graph, document_texts, snippet_texts, tmp_path,
+    )
+    assert collisions == 1
+    assert population == 1
+    assert not any(refusals.values()), refusals
+    assert collisions + sum(refusals.values()) == population

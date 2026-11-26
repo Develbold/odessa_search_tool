@@ -10228,3 +10228,45 @@ The regression is pinned by
 (`--no-spouse-generation-conflict` restores the pre-M069 export). The floor
 battery is green (294 passed / 0 skipped on the plan's four files; broader
 spouse/identity/census groups 122 passed).
+
+### T03: the fresh CLEAN re-run and the end-to-end regression pin (2026-11-26)
+
+T03 re-ran the cache-only replay from scratch with the fixed engine and
+pinned the bypass at crawl level:
+
+1. **Provenance CLEAN.** `--on-miss abort` (stricter than the earlier
+   `empty404` arm) exited 0: `cache_hits=7574`, `cache_misses=0`,
+   `live_requests=0`, `search_log_live_request_lines=0`, `degraded=false`,
+   `misses_served=0`. Crawl summary: 4767 people, 13220 relationships,
+   0 requests used. The export carries a review index (405 stored
+   documents, 0 snippets) and 436 recorded marriages.
+
+2. **After-count 0 of 72** on the replay's own export, refusals
+   `missing_year=0 serial_remarriage=0 not_ancestor_related=31
+   different_surname=41` (`0 + 31 + 41 = 72`). 4710 people rows,
+   13108 relationship rows.
+
+3. **Two withhold lines**: the record-time one for the second family line
+   (depth-prefixed) and the post-crawl one for the primary pair. The
+   post-crawl line is name-free (ids only) after stripping its fixed
+   tokens; the phantom union is absent from the export's marriages block,
+   the standing union is present, and all three nodes are exported with
+   one "wrong generation" / "not recorded" note each.
+
+Artifact layout (all gitignored operator state): `odessa_results/M069_replay`
+is the fresh after-fix run above; the pre-fix arm censused 1 of 73 in the
+earlier record is preserved as `odessa_results/M069_replay_prefix_engine`
+(re-confirmed 1 of 73 on 2026-11-26), so the pair is reproducible without a
+code revert. Both arms used `--max-tree-search-depth 1`.
+
+Regression pin:
+`tests/test_crawl_budget.py::test_primary_father_son_collision_is_withheld_post_crawl`
+runs the primary shape through the real orchestrator over stub transport
+(MARR-register phantom fact, parent edge and standing spouse edge finalized
+after it), asserts the post-crawl withhold's ledger/note/nodes contract, and
+runs the census over the export that crawl writes (`0 of 0` -- the withheld
+subject leaves the twice-married population). Its sibling
+`test_primary_father_son_collision_rolls_back_to_the_census_count_one`
+proves the same corpus counts `1 of 1` with the guard rolled back, so the
+zero is the withhold's doing. Floor battery: 298 passed on the plan's four
+files; whole offline suite 4252 passed, 1 skipped, 2 xfailed.
