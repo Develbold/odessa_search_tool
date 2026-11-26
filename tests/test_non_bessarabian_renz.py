@@ -297,7 +297,7 @@ def test_the_url_never_selects_the_format(Sterbhagen_parser):
     assert under_villages.records == under_war.records
 
 
-def test_a_document_below_the_couple_minimum_is_not_Sterbhagen():
+def test_a_document_below_the_couple_minimum_is_not_renz():
     """Detection's floor is part of the contract: fewer than three couple
     rows is not a village family list, so no parser is dispatched at all.
     (The parser keeps its own floor too -- see the refusal battery.)"""
@@ -746,7 +746,7 @@ def test_the_engine_creates_no_edge_from_a_Sterbhagen_document():
     from odessa_tool.graph import PersonGraph
     from odessa_tool.normalization import load_variant_table
 
-    logger = logging.getLogger("test_non_bessarabian_Sterbhagen")
+    logger = logging.getLogger("test_non_bessarabian_renz")
     logger.addHandler(logging.NullHandler())
     table = load_variant_table()
 

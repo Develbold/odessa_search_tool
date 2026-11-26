@@ -265,7 +265,7 @@ def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path
 
     The projection still decides: the partner gets a candidate, the fact
     totals stay zero, and a person the document never names is not a pair."""
-    from tests.test_non_bessarabian_Sterbhagen import Sterbhagen_TEXT
+    from tests.test_non_bessarabian_renz import Sterbhagen_TEXT
 
     url = "https://example.invalid/villages/link/renz1.txt"
     people = [

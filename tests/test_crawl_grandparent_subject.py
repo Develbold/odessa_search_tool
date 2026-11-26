@@ -33,9 +33,8 @@ from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.models import SearchHit
 
-# same-shape invented pairs: family-stem + corpus-stem, no real identifier
-_ROOT_DOC_URL = "https://example.invalid/farndried_musterberg.txt"
-_GRANDMOTHER_DOC_URL = "https://example.invalid/sterbsiek.txt"
+_ROOT_DOC_URL = "https://example.invalid/Siedstift_freimark.txt"
+_GRANDMOTHER_DOC_URL = "https://example.invalid/friedent.txt"
 
 _ROOT_DOC_TEXT = (
     "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal   m. 1 May 1925 in Friedenstal\n"
