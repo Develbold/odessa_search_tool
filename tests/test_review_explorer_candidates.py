@@ -54,7 +54,7 @@ SNIPPETS = {
     "father": "row 3: FATHER BRAUER, Jakob | CHILD GRUNEBERG, Wilhelm",
     "marriage-otherh": "row 7: GROOM GRUNEBERG, Wilhelm | BRIDE STEINMARK, Anna",
     "spouse": "row 1: GRUNEBERG, Wilhelm | wife STEINMARK, Anna",
-    "renz": "row 2: BRAUER, Jakob oo BRAUER, Marta 1911",
+    "RENZ": "row 2: BRAUER, Jakob oo BRAUER, Marta 1911",
     "spouse-reverse": "row 4: STEINMARK, Anna | husband GRUNEBERG, Wilhelm",
 }
 
@@ -99,13 +99,13 @@ def _build_graph() -> PersonGraph:
 
 
 def _export(tmp_path: Path) -> Path:
-    index_path = tmp_path / "gruneberg_review.json"
+    index_path = tmp_path / "gruneWoltdamm_review.json"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
         {},
         index_path,
-        tmp_path / "gruneberg_review_documents",
+        tmp_path / "gruneWoltdamm_review_documents",
         subject_given="Wilhelm",
         subject_surname="Gruneberg",
         review_graphs_dir=None,
@@ -159,7 +159,7 @@ def _candidates() -> list[CandidateFact]:
             relative_name="Marta Brauer",
             document_url=URL_REGISTER,
             row_index=2,
-            evidence_snippet=SNIPPETS["renz"],
+            evidence_snippet=SNIPPETS["RENZ"],
             marriage_year=1911,
         ),
         CandidateFact(
@@ -299,18 +299,18 @@ def test_store_path_derivation_matches_the_candidate_module():
     candidate module); the two must name the same file for both the
     ``_review.json`` shape and the fallback shape."""
     for name in (
-        "Gruneberg_Wilhelm_review.json",
+        "GruneWoltdamm_Wilhelm_review.json",
         "some_export.json",
     ):
         index_path = Path("/tmp/results") / name
         assert review_explorer._candidate_store_path_for_index(index_path) == (
             candidate_facts.candidate_store_path_for_index(index_path)
         )
-    assert _store_path(Path("x/Gruneberg_review.json")).name == (
-        "Gruneberg_review_candidates.jsonl"
+    assert _store_path(Path("x/GruneWoltdamm_review.json")).name == (
+        "GruneWoltdamm_review_candidates.jsonl"
     )
     # The sidecar always stays beside the index, never above it.
-    derived = _store_path(Path("x/Gruneberg_review.json"))
+    derived = _store_path(Path("x/GruneWoltdamm_review.json"))
     assert derived.parent == Path("x")
 
 

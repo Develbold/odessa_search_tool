@@ -37,7 +37,7 @@ relationships the row states: ``parent-child`` for a birth row's fully-named
 parent, ``marriage`` for a couple row).  That is the parser's whole output:
 persons and edges, never a graph mutation.
 
-Relationship edges are **review-gated** (D208).  ``SPOUSE``, ``Sterbhagen`` and
+Relationship edges are **review-gated** (D208).  ``SPOUSE``, ``RENZ`` and
 ``OTHERH`` are the relationship formats whose edges may not reach the graph
 before a human accepts them, and every relationship format this module reads
 follows the same rule: :func:`project_war_document` projects a relationship

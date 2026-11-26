@@ -13,7 +13,7 @@ families whose rows still state a person and, sometimes, a relationship:
 
   or a cemetery listing row
 
-      Weber, Johann: 1897/1916, son of Kessler, Sterbweiderich and Vogt, Christiana
+      Weber, Johann: 1897/1916, son of Kessler, Friedrich and Vogt, Christiana
 
   The anchor name makes the row a statement about one person.  The relation
   phrases in the same line state edges: ``son of``/``daughter of``/``child
@@ -299,7 +299,7 @@ _EXTRA_RELATION_KINDS: dict[str, tuple[str | None, str, str | None]] = {
 _AND_NAME_RE = re.compile(rf"\s+and\s+(?P<name>{_NAME_CAPTURE})")
 
 #: A comma-form extension for ``extraction``'s captures: its ``_NAME_GROUP``
-#: has no comma in the class, so a real ``son of Kessler, Sterbweiderich`` captures
+#: has no comma in the class, so a real ``son of Kessler, Friedrich`` captures
 #: the surname only.  The given half is re-attached here, verbatim.
 _COMMA_GIVEN_RE = re.compile(rf"\s*,\s*(?P<given>{_NAME_TOKEN})")
 
@@ -661,7 +661,7 @@ def _captured_name(
     """One captured name and the offset just past it.
 
     ``extraction``'s ``_NAME_GROUP`` stops at a comma, so the corpus's real
-    ``son of Kessler, Sterbweiderich`` yields ``Kessler`` alone.  The given half
+    ``son of Kessler, Friedrich`` yields ``Kessler`` alone.  The given half
     immediately after the capture is appended verbatim; nothing is parsed or
     repaired.  The result must be a two-part name to become a person.  The
     returned offset is past the *extended* name, which is where a following

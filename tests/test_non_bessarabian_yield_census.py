@@ -392,19 +392,28 @@ def test_bessarabian_document_is_out_of_scope(tmp_path):
 
 
 def test_formats_without_a_parser_are_reported_separately(tmp_path):
-    """A prose page is in scope but has no parser, so it is counted under
-    ``unparsed_formats`` instead of vanishing from the census."""
+    """Every recognised format now has a registered parser (M071/S06 wired
+    PROSE, LAND, WAR and SHIP), so a prose page is counted under its format
+    with its named refusal instead of vanishing from the census."""
     report = _census(tmp_path)
 
-    assert report["unparsed_formats"] == {"PROSE": 1}
+    assert report["unparsed_formats"] == {}
     assert report["corpus"]["registered_formats"] == [
         "CEM",
         "EWZ",
         "GEDLIST",
+        "LAND",
         "OTHERH",
+        "PROSE",
         "RENZ",
+        "SHIP",
         "SPOUSE",
+        "WAR",
     ]
+    prose = report["per_format"]["PROSE"]
+    assert prose["documents"] == 1
+    assert prose["refused_documents"] == 1
+    assert prose["refusals"] == {"prose-layout-unreadable": 1}
     assert report["per_format"]["CEM"]["documents"] == 0
 
 
@@ -596,9 +605,13 @@ def test_missing_candidate_store_is_an_empty_sample_not_an_error(tmp_path):
         "CEM",
         "EWZ",
         "GEDLIST",
+        "LAND",
         "OTHERH",
+        "PROSE",
         "RENZ",
+        "SHIP",
         "SPOUSE",
+        "WAR",
     ]
     assert precision["per_format"]["SPOUSE"]["verdict"] == "not-applicable"
     assert precision["per_format"]["SPOUSE"]["precision"] is None

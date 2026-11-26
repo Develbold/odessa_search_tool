@@ -118,7 +118,7 @@ CLEAN_DOC = "\n".join([
     _header(),
     "",
     _row("Weber, Otto", "31 May", "1940 Alt Arcis", "Mueller, Anna", "1198694", "74  18"),
-    _row("Kessler, Sterbweiderich", "7 Oct", "1937 Alt Arcis", "Braun, Emma", "1198694", "17  60"),
+    _row("Kessler, Friedrich", "7 Oct", "1937 Alt Arcis", "Braun, Emma", "1198694", "17  60"),
     _row("Schmidt, Jakob", "9 Sep", "1937 Alt Arcis", "Vogt, Ida", "1198694", "14  49"),
     _row("Dornfeld, Konrad", "15 Jun", "1938 Neu Arcis", "Weber, Lydia", "1198694", "20  55"),
     _row("Fischer, Georg", "21 Apr", "1941 Alt Arcis", "Klein, Anna", "1198694", "33  70"),

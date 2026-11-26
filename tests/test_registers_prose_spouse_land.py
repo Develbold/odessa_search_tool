@@ -75,14 +75,14 @@ PROSE_TEXT = "\n".join(
         "They may be freely copied for nonprofit purposes.",
         "",
         "Mustermann, Karl - 12 Aug 1888 - 3 Mar 1956, age 67, sp. Mueller, Anna",
-        "Weber, Johann - died 9 Aug 1931, age 84, son of Kessler, Sterbweiderich and Vogt, Christiana",
+        "Weber, Johann - died 9 Aug 1931, age 84, son of Kessler, Friedrich and Vogt, Christiana",
         "Adler, Maria - 1897/1916, wife of Rehberg, Wilhelm",
-        "Kessler, Georg - 4 Apr 1903 - 5 May 1925, son of Kessler, Sterbweiderich",
+        "Kessler, Georg - 4 Apr 1903 - 5 May 1925, son of Kessler, Friedrich",
         "Rehberg, Wilhelm - 2 Feb 1901 - 1 Jan 1970, husband of Adler, Maria",
         "Vogt, Christiana - 1890/1950, sister of Weber, Elisabeth",
         "Adler, Karl - died 1931, son of Adler, Karl",
-        "Kessler, Sterbweiderich - 1864/1940, widower of Vogt, Christiana",
-        "Weber, Elisabeth - 1893/1961, dau. of Kessler, Sterbweiderich",
+        "Kessler, Friedrich - 1864/1940, widower of Vogt, Christiana",
+        "Weber, Elisabeth - 1893/1961, dau. of Kessler, Friedrich",
         "Mueller, Anna - 1891/1965, bro. of Vogt, Christiana",
         "",
     ]
@@ -110,10 +110,10 @@ PROSE_MORE_PHRASES = "\n".join(
         "Testdorf Notes (T. Example)",
         "",
         "Mustermann, Karl - 1860/1930, child of Weber, Johann and Adler, Maria",
-        "Adler, Maria - 1862/1940, married Kessler, Sterbweiderich",
+        "Adler, Maria - 1862/1940, married Kessler, Friedrich",
         "Mueller, Anna - 1865/1945, Tochter der Vogt, Christiana",
         "Weber, Johann - 1855/1925, Sohn des Rehberg, Wilhelm",
-        "Kessler, Sterbweiderich - 1858/1920, widower of Mueller, Anna",
+        "Kessler, Friedrich - 1858/1920, widower of Mueller, Anna",
         "",
     ]
 )
@@ -137,7 +137,7 @@ SPOUSE_ROWS = [
     ("Weber, Johann", "1886", "Alt Arcis", "Adler, Maria", "12346", "13", ""),
     ("Adler, Maria", "1890", "Neu Arcis", "Weber, Johann", "12346", "14", ""),
     ("Kessler, Georg", "1903", "Testdorf", "", "12347", "15", "no spouse stated"),
-    ("Vogt, Christiana", "1864", "Alt Arcis", "Kessler, Sterbweiderich", "12348", "16", ""),
+    ("Vogt, Christiana", "1864", "Alt Arcis", "Kessler, Friedrich", "12348", "16", ""),
 ]
 
 SPOUSE_BODY = [
@@ -380,7 +380,7 @@ def test_prose_son_of_two_parents_states_two_edges() -> None:
     assert record.persons[0].sex == "M"
     parent_edges = [edge for edge in record.edges if edge.kind == "parent-child"]
     assert {edge.anchor for edge in parent_edges} == {
-        "Kessler, Sterbweiderich",
+        "Kessler, Friedrich",
         "Vogt, Christiana",
     }
     assert all(edge.relative == "Weber, Johann" for edge in parent_edges)
@@ -422,7 +422,7 @@ def test_prose_self_parent_edge_is_rejected_and_the_person_survives() -> None:
 
 def test_prose_widower_of_states_a_marriage() -> None:
     record = _prose_records()[7]
-    assert record.persons[0].name == "Kessler, Sterbweiderich"
+    assert record.persons[0].name == "Kessler, Friedrich"
     assert record.persons[0].sex == "M"
     assert record.edges[0].kind == "marriage"
 
@@ -476,7 +476,7 @@ def test_prose_married_states_a_marriage() -> None:
     record = document.records[1]
     assert record.persons[0].name == "Adler, Maria"
     assert record.edges[0].kind == "marriage"
-    assert record.edges[0].relative == "Kessler, Sterbweiderich"
+    assert record.edges[0].relative == "Kessler, Friedrich"
     # "married" states no sex for either endpoint.
     assert record.persons[0].sex is None
 
@@ -578,7 +578,7 @@ def test_spouse_self_marriage_is_rejected_and_persons_survive() -> None:
         ("Weber, Johann", "1886", "Alt Arcis", "Adler, Maria", "1", "1", ""),
         ("Adler, Maria", "1890", "Neu Arcis", "Weber, Johann", "1", "1", ""),
         ("Kessler, Georg", "1903", "Testdorf", "Vogt, Christiana", "1", "1", ""),
-        ("Vogt, Christiana", "1864", "Alt Arcis", "Kessler, Sterbweiderich", "1", "1", ""),
+        ("Vogt, Christiana", "1864", "Alt Arcis", "Kessler, Friedrich", "1", "1", ""),
     ]
     body = [
         name.ljust(24) + year.ljust(12) + place.ljust(16) + spouse.ljust(24) + film.ljust(9) + page.ljust(7) + remarks
@@ -732,7 +732,7 @@ def test_prose_subject_as_child_emits_parent_child_candidates() -> None:
     kinds = {candidate.kind for candidate in result.candidates}
     assert kinds == {"parent-child"}
     assert {candidate.subject_name for candidate in result.candidates} == {
-        "Kessler, Sterbweiderich",
+        "Kessler, Friedrich",
         "Vogt, Christiana",
     }
     assert all(candidate.relative_name == "Weber, Johann" for candidate in result.candidates)
@@ -740,12 +740,12 @@ def test_prose_subject_as_child_emits_parent_child_candidates() -> None:
 
 
 def test_prose_subject_as_parent_emits_the_same_claim() -> None:
-    result = _prose_result("Sterbweiderich", "Kessler")
+    result = _prose_result("Friedrich", "Kessler")
     parent = [
         candidate
         for candidate in result.candidates
         if candidate.kind == "parent-child"
-        and candidate.subject_name == "Kessler, Sterbweiderich"
+        and candidate.subject_name == "Kessler, Friedrich"
     ]
     assert any(candidate.relative_name == "Kessler, Georg" for candidate in parent)
     assert any(candidate.relative_name == "Weber, Elisabeth" for candidate in parent)
@@ -787,7 +787,7 @@ def test_prose_candidates_are_stable_for_both_viewpoints() -> None:
 
 
 def test_prose_candidates_carry_no_invented_dates() -> None:
-    result = _prose_result("Sterbweiderich", "Kessler")
+    result = _prose_result("Friedrich", "Kessler")
     for candidate in result.candidates:
         assert candidate.subject_birth_year is None
         assert candidate.subject_birth_place is None

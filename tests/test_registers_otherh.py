@@ -96,7 +96,7 @@ def _glueckbm_row(father, mother, child, date, place, source):
 GLUECKBM_ROWS = [
     ("Mustermann, Karl", "Mueller, Anna", "Elisabeth", "1 Jan 1900", "Testdorf", "1/2"),
     ("Weber, Johann", "Adler, Maria", "Karl", "2 Feb 1901", "Alt Arcis", "1/3"),
-    ("Kessler, Sterbweiderich", "Vogt, Christiana", "Anna", "3 Mar 1902", "Neu Arcis", "2/4"),
+    ("Kessler, Friedrich", "Vogt, Christiana", "Anna", "3 Mar 1902", "Neu Arcis", "2/4"),
     ("Rehberg, Wilhelm", "Mustermann, Magdalena", "Johann", "4 Apr 1903", "Testdorf", "2/5"),
     ("Mustermann, Karl", "Mueller, Anna", "--- marriage ---", "5 May 1925", "Testdorf", "3/6"),
     ("Adler, Karl", "Weber, Elisabeth", "stillborn son", "6 Jun 1904", "Testdorf", "3/7"),
@@ -210,7 +210,7 @@ KOBBESS_RECORDS = [
         ("Vogt, Christian", "", ""),
     ),
     (
-        ("Kessler, Sterbweiderich", "1888?", "Testdorf", "9", "R57neu/5", "Testdorf"),
+        ("Kessler, Friedrich", "1888?", "Testdorf", "9", "R57neu/5", "Testdorf"),
         ("Vogt, Christiana", "1880", "Neu Arcis"),
     ),
 ]
@@ -638,13 +638,13 @@ def test_kobbess_uncertain_year_is_kept_verbatim():
         person
         for record in records
         for person in record.persons
-        if person.name == "Kessler, Sterbweiderich"
+        if person.name == "Kessler, Friedrich"
     )
     assert husband.birth_date == "1888?"
     # The candidate vocabulary carries the year as an int, read but not
     # repaired; the verbatim cell stays in the evidence line.
     document = otherh.parse_otherh_document(KOBBESS_TEXT, url=KOBBESS_URL)
-    result = otherh.project_otherh_document(document, "Sterbweiderich", "Kessler")
+    result = otherh.project_otherh_document(document, "Friedrich", "Kessler")
     assert result.person_facts[0].birth_year == "1888"
 
 
@@ -876,7 +876,7 @@ def test_kobbess_duplicate_records_yield_one_candidate():
 def test_kobbess_record_naming_somebody_else_emits_nothing():
     """INV-01: another person's record is that person's claim, not the subject's."""
     document = otherh.parse_otherh_document(KOBBESS_TEXT, url=KOBBESS_URL)
-    result = otherh.project_otherh_document(document, "August", "Woltdammmann")
+    result = otherh.project_otherh_document(document, "August", "Bergmann")
     assert result.person_facts == ()
     assert result.candidates == ()
 

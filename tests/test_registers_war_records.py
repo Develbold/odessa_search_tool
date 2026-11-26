@@ -87,7 +87,7 @@ MARRIAGE_HEADER = ["Husband", "A", "Spouse", "B", "C", "D", "E", "Village", "Rem
 MARRIAGE_ROWS = [
     ["Mustermann, Karl", "24", "Mueller, Anna", "22", "1928", "3", "1", "Testdorf", ""],
     ["Weber, Johann", "25", "Adler, Maria", "23", "1930", "2", "0", "Alt Arcis", ""],
-    ["Kessler, Sterbweiderich", "30", "____", "", "", "", "", "Testdorf", "page torn"],
+    ["Kessler, Friedrich", "30", "____", "", "", "", "", "Testdorf", "page torn"],
     ["Rehberg, Wilhelm", "28", "Rehberg, Wilhelm", "28", "1931", "1", "0", "Neu Arcis", ""],
     ["Vogt, Christiana", "21", "Kessler, Georg", "22", "1932", "4", "2", "Testdorf", ""],
     ["Mueller, Anna", "22", "Mustermann, Karl", "24", "1928", "3", "1", "Testdorf", ""],
@@ -130,7 +130,7 @@ WIFE_HEADER = ["Husband", "Wife", "Year", "Village", "Remarks"]
 WIFE_ROWS = [
     ["Mustermann, Karl", "Mueller, Anna", "1928", "Testdorf", ""],
     ["Weber, Johann", "Adler, Maria", "1930", "Alt Arcis", ""],
-    ["Kessler, Sterbweiderich", "Vogt, Christiana", "1931", "Testdorf", ""],
+    ["Kessler, Friedrich", "Vogt, Christiana", "1931", "Testdorf", ""],
     ["Rehberg, Wilhelm", "Weber, Elisabeth", "1932", "Neu Arcis", ""],
     ["Kessler, Georg", "Mueller, Anna", "1933", "Testdorf", ""],
 ]
@@ -163,13 +163,13 @@ BIRTH_HEADER = [
 ]
 BIRTH_ROWS = [
     # Both parents fully named: two parent-child edges.
-    ["Mustermann, Karl", "12 Oct", "1888", "Testdorf", "Kessler, Sterbweiderich", "Vogt, Christiana", "", "T81-305", "2432867", ""],
+    ["Mustermann, Karl", "12 Oct", "1888", "Testdorf", "Kessler, Friedrich", "Vogt, Christiana", "", "T81-305", "2432867", ""],
     # Father given-name only, mother fully named: one edge and one note.
     ["Weber, Johann", "", "1895", "Alt Arcis", "Kessler", "Vogt, Christiana", "", "T81-305", "2432868", ""],
     # No parents: a birth fact, no edge.
     ["Adler, Maria", "2 Feb", "1901", "Neu Arcis", "", "", "", "T81-305", "2432869", ""],
-    ["Kessler, Georg", "", "1903", "Testdorf", "Kessler, Sterbweiderich", "", "", "T81-305", "2432870", ""],
-    ["Kessler, Sterbweiderich", "4 Apr", "1864", "Testdorf", "", "", "", "T81-305", "2432871", ""],
+    ["Kessler, Georg", "", "1903", "Testdorf", "Kessler, Friedrich", "", "", "T81-305", "2432870", ""],
+    ["Kessler, Friedrich", "4 Apr", "1864", "Testdorf", "", "", "", "T81-305", "2432871", ""],
     ["Vogt, Christiana", "", "1868", "Testdorf", "", "", "", "T81-305", "2432872", ""],
     # Father is the row's own person: the self-edge is rejected, person stays.
     ["Rehberg, Wilhelm", "1 Jan", "1900", "Testdorf", "Rehberg, Wilhelm", "", "", "T81-305", "2432873", "self"],
@@ -207,7 +207,7 @@ EXECUTION_HEADER = [
     "Extractor",
 ]
 EXECUTION_ROWS = [
-    ["Mustermann, Karl", "Sterbweiderich", "1885", "1 Oct 1938", "7823", "#25, 17 Jun 1992", "Example"],
+    ["Mustermann, Karl", "Friedrich", "1885", "1 Oct 1938", "7823", "#25, 17 Jun 1992", "Example"],
     ["Weber, Johann", "Wilhelm", "1909", "27 Oct 1937", "145", "#38, 18 Sep 1991", "Example"],
     ["Adler, Maria", "Gustav", "1886", "1 Oct 1938", "7837", "#25, 17 Jun 1992", "Example"],
     ["Kessler, Georg", "Dominik", "1891", "29 Jan 1938", "2600", "#47, 20 Nov 1991", "Example"],
@@ -239,7 +239,7 @@ INDEX_HEADER = ["Last Name, First", "Village", "Profession", "Year", "Film", "Pa
 INDEX_ROWS = [
     ["Mustermann, Karl", "Testdorf", "architect", "1939", "317", "2447522", ""],
     ["Weber, Johann", "Alt Arcis", "Doctor med", "1939", "317", "2447519", ""],
-    ["Kessler, Sterbweiderich", "Alt Arcis", "Doctor med", "1939", "317", "2447519", ""],
+    ["Kessler, Friedrich", "Alt Arcis", "Doctor med", "1939", "317", "2447519", ""],
     ["Adler, Maria", "Neu Arcis", "agronomist", "1939", "317", "2447521", "licensed"],
     ["Rehberg, Wilhelm", "Neu Arcis", "lawyer", "1939", "317", "2447520", ""],
     ["Anselm,", "Testdorf", "pastor", "1939", "317", "2447522", ""],
@@ -488,7 +488,7 @@ def test_blank_or_placeholder_spouse_states_one_person_and_no_edge() -> None:
     records = _marriage_records()
     person_only = [record for record in records if record.kind == "person"]
     assert len(person_only) == 1
-    assert [person.name for person in person_only[0].persons] == ["Kessler, Sterbweiderich"]
+    assert [person.name for person in person_only[0].persons] == ["Kessler, Friedrich"]
     assert person_only[0].edges == ()
 
 
@@ -577,7 +577,7 @@ def test_full_parent_cells_become_parent_child_edges() -> None:
     assert first.kind == "parent-child"
     assert len(first.edges) == 2
     assert [edge.anchor for edge in first.edges] == [
-        "Kessler, Sterbweiderich",
+        "Kessler, Friedrich",
         "Vogt, Christiana",
     ]
     assert all(edge.relative == "Mustermann, Karl" for edge in first.edges)
@@ -807,13 +807,13 @@ def test_birth_subject_as_child_emits_parent_child_candidates() -> None:
     parent_child = [c for c in result.candidates if c.kind == "parent-child"]
     assert len(parent_child) == 2
     assert all(c.role == "parent" for c in parent_child)
-    assert {c.subject_name for c in parent_child} == {"Kessler, Sterbweiderich", "Vogt, Christiana"}
+    assert {c.subject_name for c in parent_child} == {"Kessler, Friedrich", "Vogt, Christiana"}
     assert all(c.relative_name == "Mustermann, Karl" for c in parent_child)
 
 
 def test_birth_subject_as_parent_emits_the_same_anchored_claim() -> None:
     child_view = _birth_result("Karl", "Mustermann")
-    parent_view = _birth_result("Sterbweiderich", "Kessler")
+    parent_view = _birth_result("Friedrich", "Kessler")
     child_ids = {
         candidate_stable_id(c)
         for c in child_view.candidates
@@ -829,7 +829,7 @@ def test_birth_subject_as_parent_emits_the_same_anchored_claim() -> None:
 
 def test_birth_subject_as_parent_emits_facts_only_from_its_own_row() -> None:
     """The row is about the child; a parent's vitals come from their own row."""
-    result = _birth_result("Sterbweiderich", "Kessler")
+    result = _birth_result("Friedrich", "Kessler")
     assert [fact.birth_year for fact in result.person_facts] == ["1864"]
     assert result.candidates
 
@@ -945,7 +945,7 @@ def test_notes_are_name_free() -> None:
         "Kessler",
         "Rehberg",
         "Vogt",
-        "Sterbweiderich",
+        "Friedrich",
         "Christiana",
         "Karl",
         "Anna",

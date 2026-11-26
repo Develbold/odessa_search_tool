@@ -68,11 +68,11 @@ def make_parent_child(**overrides) -> CandidateFact:
         format="OTHERH",
         kind="parent-child",
         role="father",
-        subject_name="Friedrich Steinmark",
+        subject_name="Sterbweiderich Steinmark",
         relative_name="Lydia Steinmark",
         document_url=_PARENT_URL,
         row_index=1,
-        evidence_snippet="Steinmark, Lydia | Friedrich | Christiana",
+        evidence_snippet="Steinmark, Lydia | Sterbweiderich | Christiana",
         relative_birth_year=1883,
     )
     fields.update(overrides)
@@ -85,11 +85,11 @@ def make_marriage(**overrides) -> CandidateFact:
         format="RENZ",
         kind="marriage",
         role="spouse",
-        subject_name="Friedrich Steinmark",
+        subject_name="Sterbweiderich Steinmark",
         relative_name="Christiana Dornfeld",
         document_url=_MARRIAGE_URL,
         row_index=2,
-        evidence_snippet="Friedrich Steinmark --- Christiana Dornfeld 1875 Arzis",
+        evidence_snippet="Sterbweiderich Steinmark --- Christiana Dornfeld 1875 Arzis",
         marriage_year=1875,
         marriage_place="Arzis",
     )
@@ -177,7 +177,7 @@ def test_accepted_spouse_candidate_creates_one_edge_through_the_gates(tmp_path):
 def test_accepted_parent_child_candidate_points_parent_to_child(tmp_path):
     """The parent-anchored row yields the document path's parent -> child edge."""
     graph = PersonGraph()
-    parent = _person(graph, "Friedrich", "Steinmark", 0)
+    parent = _person(graph, "Sterbweiderich", "Steinmark", 0)
     graph.merge_person_attrs(parent.id, birth_year="1850")
     child = _person(graph, "Lydia", "Steinmark", 1)
     graph.merge_person_attrs(child.id, birth_year="1883")
@@ -226,7 +226,7 @@ def test_mother_role_candidate_also_points_parent_to_child(tmp_path):
 def test_accepted_marriage_candidate_records_union_and_its_data(tmp_path):
     """A marriage candidate builds the spouse edge and records the union."""
     graph = PersonGraph()
-    groom = _person(graph, "Friedrich", "Steinmark", 0)
+    groom = _person(graph, "Sterbweiderich", "Steinmark", 0)
     bride = _person(graph, "Christiana", "Dornfeld", 0)
 
     fact = make_marriage()
@@ -370,12 +370,12 @@ def test_accepted_parent_child_candidate_failing_the_gap_check_is_withheld(tmp_p
 def test_accepted_parent_child_candidate_failing_the_structural_check_is_withheld(tmp_path):
     """An accepted candidate cannot create an ancestor cycle.
 
-    ``Friedrich`` is already recorded as ``Lydia``'s parent; a candidate
+    ``Sterbweiderich`` is already recorded as ``Lydia``'s parent; a candidate
     asserting the reverse would make someone their own ancestor, so the
     structural gate withholds it exactly as it does on the document path.
     """
     graph = PersonGraph()
-    parent = _person(graph, "Friedrich", "Steinmark", 0)
+    parent = _person(graph, "Sterbweiderich", "Steinmark", 0)
     child = _person(graph, "Lydia", "Steinmark", 0)
     graph.add_relationship(
         Relationship(
@@ -396,7 +396,7 @@ def test_accepted_parent_child_candidate_failing_the_structural_check_is_withhel
     # The candidate reverses the direction: Lydia is stated as the parent.
     fact = make_parent_child(
         subject_name="Lydia Steinmark",
-        relative_name="Friedrich Steinmark",
+        relative_name="Sterbweiderich Steinmark",
         relative_birth_year=1850,
     )
     store = _store(tmp_path, fact)
@@ -468,7 +468,7 @@ def test_identity_conflict_routes_the_relative_to_the_stated_identity(tmp_path):
 def test_identity_ambiguity_withholds_a_data_less_parent_child_candidate(tmp_path):
     """No birth data plus two same-named identities is a guess, so no edge."""
     graph = PersonGraph()
-    parent = _person(graph, "Friedrich", "Steinmark", 0)
+    parent = _person(graph, "Sterbweiderich", "Steinmark", 0)
     graph.merge_person_attrs(parent.id, birth_year="1850")
     default_child = _person(graph, "Lydia", "Steinmark", 0)
     split_child = graph.get_or_create_person(
@@ -493,7 +493,7 @@ def test_identity_ambiguity_withholds_a_data_less_parent_child_candidate(tmp_pat
 def test_unknown_parent_child_role_is_withheld_fail_closed(tmp_path):
     """An unmapped direction label never guesses its way onto a node pair."""
     graph = PersonGraph()
-    _person(graph, "Friedrich", "Steinmark", 0)
+    _person(graph, "Sterbweiderich", "Steinmark", 0)
 
     fact = make_parent_child(role="cousin")
     store = _store(tmp_path, fact)

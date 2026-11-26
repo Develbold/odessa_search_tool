@@ -88,7 +88,7 @@ WAR_MARRIAGE_HEADER = [
 WAR_MARRIAGE_ROWS = [
     ["Mustermann, Karl", "24", "Mueller, Anna", "22", "1928", "3", "1", "Testdorf", ""],
     ["Weber, Johann", "25", "Adler, Maria", "23", "1930", "2", "0", "Alt Arcis", ""],
-    ["Kessler, Sterbweiderich", "30", "Vogt, Christiana", "21", "1931", "1", "0", "Testdorf", ""],
+    ["Kessler, Friedrich", "30", "Vogt, Christiana", "21", "1931", "1", "0", "Testdorf", ""],
     ["Rehberg, Wilhelm", "28", "Weber, Elisabeth", "24", "1932", "1", "0", "Neu Arcis", ""],
     ["Vogt, Christiana", "21", "Kessler, Georg", "22", "1933", "4", "2", "Testdorf", ""],
 ]
@@ -111,11 +111,11 @@ WAR_BIRTH_URL = "https://example.invalid/war/dai/link/testdai305a.txt"
 WAR_BIRTH_STARTS = [0, 24, 32, 38, 56, 76, 98]
 WAR_BIRTH_HEADER = ["Last, First Name", "D/M", "Year", "Place", "Father", "Mother", "#"]
 WAR_BIRTH_ROWS = [
-    ["Mustermann, Karl", "12 Oct", "1888", "Testdorf", "Kessler, Sterbweiderich", "Vogt, Christiana", "T81-305"],
+    ["Mustermann, Karl", "12 Oct", "1888", "Testdorf", "Kessler, Friedrich", "Vogt, Christiana", "T81-305"],
     ["Weber, Johann", "", "1895", "Alt Arcis", "Kessler", "Vogt, Christiana", "T81-305"],
     ["Adler, Maria", "2 Feb", "1901", "Neu Arcis", "", "", "T81-305"],
-    ["Kessler, Georg", "", "1903", "Testdorf", "Kessler, Sterbweiderich", "", "T81-305"],
-    ["Kessler, Sterbweiderich", "4 Apr", "1864", "Testdorf", "", "", "T81-305"],
+    ["Kessler, Georg", "", "1903", "Testdorf", "Kessler, Friedrich", "", "T81-305"],
+    ["Kessler, Friedrich", "4 Apr", "1864", "Testdorf", "", "", "T81-305"],
     ["Vogt, Christiana", "", "1868", "Testdorf", "", "", "T81-305"],
 ]
 WAR_BIRTH_TEXT = "\n".join(
@@ -197,7 +197,7 @@ KOBBESS_TEXT = "\n".join(
         # person-only record about its own person.
         _kobbess_husband("Adler, Karl", "", "Testdorf"),
         _kobbess_wife("?", "", ""),
-        _kobbess_husband("Kessler, Sterbweiderich", "1888?", "Testdorf"),
+        _kobbess_husband("Kessler, Friedrich", "1888?", "Testdorf"),
         _kobbess_wife("Vogt, Christiana", "1880", "Neu Arcis"),
         _kobbess_husband("Vogt, Christian", "1870", "Testdorf"),
         _kobbess_wife("Kessler, Anna", "1872", "Testdorf"),
@@ -403,7 +403,7 @@ def test_war_birth_yields_the_childs_birth_fact_and_parent_candidates():
     # parent and carrying the child's stated birth.
     assert len(result.candidates) == 2
     assert {candidate.subject_name for candidate in result.candidates} == {
-        "Kessler, Sterbweiderich",
+        "Kessler, Friedrich",
         "Vogt, Christiana",
     }
     assert all(candidate.kind == "parent-child" for candidate in result.candidates)
@@ -422,7 +422,7 @@ def test_war_birth_parent_view_reaches_the_same_candidate():
         WAR_BIRTH_TEXT, "Karl", "Mustermann", WAR_BIRTH_URL
     )
     parent = nb.non_bessarabian_candidates(
-        WAR_BIRTH_TEXT, "Sterbweiderich", "Kessler", WAR_BIRTH_URL
+        WAR_BIRTH_TEXT, "Friedrich", "Kessler", WAR_BIRTH_URL
     )
     child_ids = {candidate_stable_id(candidate) for candidate in child.candidates}
     parent_ids = {candidate_stable_id(candidate) for candidate in parent.candidates}

@@ -2567,7 +2567,6 @@ def register_candidates(
             context_birth_year=ctx_year, context_birth_place=ctx_place,
             identity_source="parent-pair" if suffix else None,
             death_context=row.death_context,
-            death_context=row.death_context,
         ))
         if split_by_parents:
             if suffix is None:

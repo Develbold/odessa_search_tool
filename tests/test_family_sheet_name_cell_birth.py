@@ -46,11 +46,11 @@ _DOC = "https://example.invalid/family_sheet_name_cell_birth.txt"
 # Both a wife: row and a mother: (grandparent) row state their own birth date
 # and place INSIDE the given-name cell.  Every other row uses the required
 # 2+-space column separation.
-_HUSBAND_LINE = "husband:   Quellenfeld     Jakob             1865 Sterbweideenstal"
+_HUSBAND_LINE = "husband:   Quellenfeld     Jakob             1865 Friedenstal"
 _WIFE_LINE = "wife:      Dornbrunn       Rosina 12 Mar 1879 Arzis"
 _CHILD_LINE = "children:  Emil                              1905 Arzis"
-_FATHER_LINE = "father:    Quellenfeld     Georg             1845 Sterbweideenstal"
-_MOTHER_LINE = "mother:    Woltdammholz        Christine 3 Feb 1848 Arzis"
+_FATHER_LINE = "father:    Quellenfeld     Georg             1845 Friedenstal"
+_MOTHER_LINE = "mother:    Bergholz        Christine 3 Feb 1848 Arzis"
 
 _SHEET = (
     _HUSBAND_LINE + "\n"
@@ -129,7 +129,7 @@ def test_parent_edge_carries_the_clean_name_and_the_rows_birth_data():
 
 def test_mother_row_name_cell_birth_lands_in_its_own_fact():
     result = extract_relatives(_SHEET, *_HUSBAND, _DOC)
-    mother = _facts(result, "Christine Woltdammholz")
+    mother = _facts(result, "Christine Bergholz")
     assert len(mother) == 1, [pf.raw_name for pf in result.person_facts]
     assert mother[0].birth_year == "3 Feb 1848"
     assert mother[0].birth_place == "Arzis"
@@ -138,8 +138,8 @@ def test_mother_row_name_cell_birth_lands_in_its_own_fact():
     grandparent_edges = {
         f.parent_name: f for f in _edges_to(result, "Jakob Quellenfeld")
     }
-    assert "Christine Woltdammholz" in grandparent_edges
-    assert grandparent_edges["Christine Woltdammholz"].parent_birth_year == "3 Feb 1848"
+    assert "Christine Bergholz" in grandparent_edges
+    assert grandparent_edges["Christine Bergholz"].parent_birth_year == "3 Feb 1848"
 
 
 def test_identity_is_rederived_from_the_fused_mother_cell():
@@ -150,10 +150,10 @@ def test_identity_is_rederived_from_the_fused_mother_cell():
     recognized at all and the whole sheet was skipped.  After the peel the
     same document is the subject's own record.
     """
-    result = extract_relatives(_SHEET, "Christine", "Woltdammholz", _DOC)
+    result = extract_relatives(_SHEET, "Christine", "Bergholz", _DOC)
     subject_facts = [pf for pf in result.person_facts if pf.is_subject]
     assert len(subject_facts) == 1, [pf.raw_name for pf in result.person_facts]
-    assert subject_facts[0].raw_name == "Christine Woltdammholz"
+    assert subject_facts[0].raw_name == "Christine Bergholz"
     assert subject_facts[0].birth_year == "3 Feb 1848"
 
 

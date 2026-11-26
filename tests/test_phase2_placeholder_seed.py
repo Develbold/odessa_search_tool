@@ -32,7 +32,7 @@ These tests pin:
 * the one-line phase-2 observability summary.
 
 INV-05: every name is SYNTHETIC_POOL vocabulary (Kessler / Wilhelm / Georg /
-Christine / Woltdammholz / Katharina / Emma) and the placeholder token is the
+Christine / Bergholz / Katharina / Emma) and the placeholder token is the
 engine's own "Unknown"; places are the fixtures' Arzis.  Synthetic fixtures
 only, no real family data.
 """
@@ -65,7 +65,7 @@ _TEXT = (
     "children:  Unknown         1898 Arzis\n"
     "           Unknown         1902 Arzis\n"
     "father:    Kessler         Georg            1840 Arzis\n"
-    "mother:    Woltdammholz        Christine        1844 Arzis\n"
+    "mother:    Bergholz        Christine        1844 Arzis\n"
 )
 
 # The same shape with a NAMED child: the eligibility expansion the sweep
@@ -75,7 +75,7 @@ _TEXT_NAMED_CHILD = (
     "wife:      Kessler         Katharina        1870 Arzis\n"
     "children:  Emma             1898 Arzis\n"
     "father:    Kessler         Georg            1840 Arzis\n"
-    "mother:    Woltdammholz        Christine        1844 Arzis\n"
+    "mother:    Bergholz        Christine        1844 Arzis\n"
 )
 
 _STRATEGIES = ("ancestors-first", "direct-first", "bfs")

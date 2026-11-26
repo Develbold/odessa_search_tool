@@ -8415,7 +8415,7 @@ because detection broadened to documents a v1 cache had stored as `PROSE`.
 
 A record carrying `spouse` is what the generic projection turns into a
 `MarriageFact` -- a relationship edge. `_project_records` now dispatches
-`DocumentFormat.Sterbhagen` to `_project_Sterbhagen_candidates` and returns **before any
+`DocumentFormat.RENZ` to `_project_Sterbhagen_candidates` and returns **before any
 fact type is imported**, so a Sterbhagen document yields zero person facts, zero
 parent-child facts, zero marriages and zero edges. Candidates carry the S01
 `CandidateFact` shape (`format="Sterbhagen"`, `kind="marriage"`, `role="spouse"`,
@@ -8467,7 +8467,7 @@ parsed-document cache, writes nothing, 25 s.
 | Sterbhagen | 9 (9 / 0) | 5,686 | 642 | 412 | 0 | 642 | 806 | 4 | 4 |
 | SPOUSE | 1 (1 / 0) | 1,395 | 109 | 109 | 0 | 109 | 123 | 2 | 2 |
 
-(`rows` for a relationship format counts *records* -- Sterbhagen couple blocks,
+(`rows` for a relationship format counts *records* -- RENZ couple blocks,
 SPOUSE data rows -- not physical lines. `pairs` and `candidates` are summed
 per person, so one person named in several couples yields several
 candidates; 806 candidates over 642 pairs means the same person recurs in
@@ -10514,7 +10514,7 @@ census output with the review statements' stated birth dates.
 ## 86. Backlog (bug): fused-spouse split leaves same-stable_id duplicate nodes with cross-wired spouse edges (recorded on the M074 line, 2026-11-25)
 
 A family-sheet patriarch exports as **three nodes sharing one `stable_id`**
-(`c7eaf51b…`, b. 10 Jan 1830 · Poland, d. 15 Sep 1896 · Sterbweideenstal), differing
+(`c7eaf51b…`, b. 10 Jan 1830 · Poland, d. 15 Sep 1896 · Friedenstal), differing
 only in the recorded spouse:
 
 - node A (correct) — spouse b. 20 Oct 1825 (the source's one recorded wife);

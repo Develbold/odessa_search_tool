@@ -155,7 +155,7 @@ _GEDLIST_LEGEND_SCAN = 400
 _GEDLIST_LEGEND = ("* = Born", "+ = Died")
 
 #: A standalone ``*``/``+`` sigil: whitespace before it, and whitespace or the
-#: end of line after it.  A ``*`` glued to a name (``Georg* Sterbweiderich``, a
+#: end of line after it.  A ``*`` glued to a name (``Georg* Friedrich``, a
 #: footnote marker) or to a year (``1876*``) is *not* a delimiter and stays in
 #: the value it belongs to.
 _GEDLIST_SIGIL_RE = re.compile(r"\s+([*+])(?=\s|$)")
@@ -913,7 +913,7 @@ def parse_gedlist_records(text: str) -> tuple[GsRecord, ...]:
 
     Three real-corpus shapes the shallower M054 parser refused are read here:
 
-    * a literal ``*``/``+`` inside a name or a value (``Georg* Sterbweiderich``,
+    * a literal ``*``/``+`` inside a name or a value (``Georg* Friedrich``,
       ``1876*``) -- a footnote marker, not a delimiter, because a delimiter has
       whitespace on both sides;
     * a trailing sigil with no value (``Butler, William *``) -- the source

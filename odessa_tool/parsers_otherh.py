@@ -38,7 +38,7 @@ states, with their own vitals and the column-stated sex) and
 marriage row or a kobbess couple record).  That is the parsers' whole
 output: persons and edges, never a graph mutation.
 
-Relationship edges are **review-gated** (D208).  ``SPOUSE``, ``Sterbhagen`` and
+Relationship edges are **review-gated** (D208).  ``SPOUSE``, ``RENZ`` and
 ``OTHERH`` are the three relationship formats whose edges may not reach the
 graph before a human accepts them, and :func:`project_otherh_document`
 therefore projects them into
@@ -700,7 +700,7 @@ def parse_glueckbm_records(text: str) -> tuple[OtherHRecord, ...]:
     * a **marriage row** states the groom and the bride and the row's
       DATE/PLACE as the marriage's.  One marriage edge is proposed, anchored
       on the groom in the document's own order (the review projection sorts
-      the endpoints, exactly as Sterbhagen does).
+      the endpoints, exactly as RENZ does).
 
     Refusals propagate with the grammar's own reasons, so the refusal
     vocabulary is unchanged by this view.

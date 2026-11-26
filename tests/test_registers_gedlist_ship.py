@@ -112,17 +112,17 @@ GEDLIST_TEXT = "\n".join(
         # Name only.
         _render([0], ["Vogt, Christiana"], 120),
         # A literal '*' inside the name: a footnote marker, not a delimiter.
-        _render([0], ["Steinmark, Georg* Sterbweiderich *  6 Jul 1822 * Alt Arcis"], 120),
+        _render([0], ["Steinmark, Georg* Friedrich *  6 Jul 1822 * Alt Arcis"], 120),
         # A single birth value with no date signal is the place, not the date.
         _render([0], ["Adler, Jakob                              * Testdorf"], 120),
         # A footnote asterisk glued to the year stays verbatim.
-        _render([0], ["Woltdammmann, Wilhelm          *       1876*"], 120),
+        _render([0], ["Bergmann, Wilhelm          *       1876*"], 120),
         # Christened ('c') and buried ('b') are on the legend but unread.
         _render([0], ["Weber, Johann              * 13 Feb 1892 c Testdorf"], 120),
         _render([0], ["Mueller, Anna              *       1900"], 120)
         + "                  + 1988 b Neu Testen",
         # A note cell is not a place.
-        _render([0], ["Falk, Sterbweiderich            * 12 Aug 1813 * Alt Arcis"], 120)
+        _render([0], ["Falk, Friedrich            * 12 Aug 1813 * Alt Arcis"], 120)
         + " +      INFANT + Alt Arcis",
         # A trailing sigil with a blank cell states "born" and no value.
         _render([0], ["Winteraue, Ludwig          *"], 120),
@@ -235,7 +235,7 @@ DECLARATION_ROWS = [
     ["Vogt, Christiana", "????", "Russia", "", "", "New York", "May 1884", "1", "346"],
     ["Adler, Jakob", "1865", "Russia", "", "", "Pembine", "May 1893", "1", "314"],
     ["Weber, Johann", "10 Jan 1888", "Russia", "Testdorf", "Emperor Siedkamp", "New York", "16 May 1893", "3-4-5", "86"],
-    ["Steinmark, Sterbweiderich", "1890", "Russia", "", "", "New York", "Apr 1900", "2", "7"],
+    ["Steinmark, Friedrich", "1890", "Russia", "", "", "New York", "Apr 1900", "2", "7"],
 ]
 DECLARATION_TEXT = "\n".join(
     [
@@ -358,7 +358,7 @@ TWO_BAND_ROWS = [
     ["00214", "BERGMANN           Anna", "19", "Alt Arcis"],
     ["00215", "FALK               Georg", "25", "Neu Arcis"],
     ["00215", "FALK               Wilhelm", "23", "Neu Arcis"],
-    ["00216", "KESSLER            Sterbweiderich", "30", "Testdorf"],
+    ["00216", "KESSLER            Friedrich", "30", "Testdorf"],
     ["00216", "KESSLER            Elisabeth", "28", "Testdorf"],
     ["00217", "MUELLER            Johann", "26", "Alt Arcis"],
     ["00217", "MUELLER            Christiana", "24", "Alt Arcis"],
@@ -390,7 +390,7 @@ UNSORTED_ROWS = [
     ["00213", "ADLER              Anna", "17", "Testdorf"],
     ["00214", "TANNBERG           Georg", "21", "Alt Arcis"],
     ["00214", "FALK               Wilhelm", "19", "Alt Arcis"],
-    ["00215", "MUELLER            Sterbweiderich", "25", "Neu Arcis"],
+    ["00215", "MUELLER            Friedrich", "25", "Neu Arcis"],
     ["00215", "KESSLER            Elisabeth", "23", "Neu Arcis"],
     ["00216", "BERGMANN           Johann", "30", "Testdorf"],
     ["00216", "STEINMARK          Christiana", "28", "Testdorf"],
@@ -554,10 +554,10 @@ NAME_LIST_TEXT = "\n".join(
         "",
         "5434114",
         "Weber, Johann",
-        "Steinmark, Sterbweiderich",
-        "Woltdammmann, Wilhelm",
+        "Steinmark, Friedrich",
+        "Bergmann, Wilhelm",
         "Mueller, Anna",
-        "Falk, Sterbweiderich",
+        "Falk, Friedrich",
         "",
     ]
 )
@@ -617,7 +617,7 @@ SHIP_NO_GRAMMAR_TEXT = "\n".join(
         "Georg Rehberg",
         "Wilhelm Kessler",
         "Jakob Vogt",
-        "Sterbweiderich Adler",
+        "Friedrich Adler",
         "Johann Weber",
         "",
     ]
@@ -735,7 +735,7 @@ def test_gedlist_name_only_row_is_a_person_mention() -> None:
 def test_gedlist_literal_asterisk_in_a_name_is_not_a_delimiter() -> None:
     records = _records(GEDLIST_TEXT, GEDLIST_URL).records
     record = next(
-        r for r in records if r.person.name == "Steinmark, Georg* Sterbweiderich"
+        r for r in records if r.person.name == "Steinmark, Georg* Friedrich"
     )
     assert record.person.birth_date == "6 Jul 1822"
     assert record.person.birth_place == "Alt Arcis"
@@ -750,7 +750,7 @@ def test_gedlist_single_value_without_a_date_signal_is_the_place() -> None:
 
 def test_gedlist_footnote_asterisk_glued_to_a_year_is_kept_verbatim() -> None:
     records = _records(GEDLIST_TEXT, GEDLIST_URL).records
-    record = next(r for r in records if r.person.name == "Woltdammmann, Wilhelm")
+    record = next(r for r in records if r.person.name == "Bergmann, Wilhelm")
     assert record.person.birth_date == "1876*"
     # The projection reads the year out of the verbatim cell.
     assert gs._year_text(record.person.birth_date) == "1876"
@@ -772,7 +772,7 @@ def test_gedlist_christened_and_buried_values_are_cut_and_noted() -> None:
 
 def test_gedlist_note_cell_is_not_a_place() -> None:
     records = _records(GEDLIST_TEXT, GEDLIST_URL).records
-    record = next(r for r in records if r.person.name == "Falk, Sterbweiderich")
+    record = next(r for r in records if r.person.name == "Falk, Friedrich")
     assert record.person.death_date is None
     assert record.person.death_place == "Alt Arcis"  # INFANT is not a place
 
@@ -1391,8 +1391,8 @@ def test_notes_are_name_free_codes() -> None:
         "Weber",
         "Johann",
         "Steinmark",
-        "Sterbweiderich",
-        "Woltdammmann",
+        "Friedrich",
+        "Bergmann",
         "Wilhelm",
         "Mueller",
         "Falk",
