@@ -169,7 +169,7 @@ _REG_TEXT = (
     + _reg_row("Quellenfeld, Christiana", "23 Jun 1881", "Neu Arcis", "Peter", "") + "\n"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 
 def _stub_transport(monkeypatch) -> None:

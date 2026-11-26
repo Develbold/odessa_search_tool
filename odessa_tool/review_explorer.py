@@ -464,8 +464,8 @@ def _candidate_store_path_for_index(index_path: Path) -> Path:
     explorer cannot import it (source pin), so the test suite pins the two
     derivations equal, the same drift pin ``_GRAPH_NAME_RE`` carries:
 
-    ``GruneWoltdamm_Wilhelm_review.json`` ->
-    ``GruneWoltdamm_Wilhelm_review_candidates.jsonl``
+    ``Gruneberg_Wilhelm_review.json`` ->
+    ``Gruneberg_Wilhelm_review_candidates.jsonl``
 
     Always a sibling of the index (never escaping its parent), and a
     gitignored artifact by convention (INV-05: the file carries real

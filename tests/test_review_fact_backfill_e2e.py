@@ -41,7 +41,7 @@ STABLE_ANNA = "b" * 40
 
 #: The review index keeps its filename across a re-crawl, which is exactly
 #: why the verdict sidecar beside it outlives the ``P<n>`` handles inside it.
-BASE = "GruneWoltdamm_Wilhelm_review.json"
+BASE = "Gruneberg_Wilhelm_review.json"
 
 
 # ---------------------------------------------------------------------------

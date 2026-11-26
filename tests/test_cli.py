@@ -797,7 +797,7 @@ def _harness_export(monkeypatch, tmp_path: Path, capsys) -> Path:
         odessa_logger.removeHandler(handler)
     capsys.readouterr()  # drop the crawl leg's console output
 
-    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index_path = tmp_path / "Gruneberg_Wilhelm_review.json"
     index = json.loads(index_path.read_text(encoding="utf-8"))
     store = VerdictStore.for_index(index_path)
 
@@ -855,7 +855,7 @@ def test_review_harness_missing_documents_store_exits_2_naming_the_file(
     the index (the README contract and run()'s own docstring), never a
     report that misreads lost evidence as fixed (UAT-06)."""
     index_path = _harness_export(monkeypatch, tmp_path, capsys)
-    documents_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_documents"
+    documents_dir = tmp_path / "Gruneberg_Wilhelm_review_documents"
     assert documents_dir.is_dir()
     import shutil
 
@@ -865,7 +865,7 @@ def test_review_harness_missing_documents_store_exits_2_naming_the_file(
 
     result = capsys.readouterr()  # one drain: err and out must come from the same read
     assert exit_code == 2
-    assert "GruneWoltdamm_Wilhelm_review.json" in result.err
+    assert "Gruneberg_Wilhelm_review.json" in result.err
     assert "documents store" in result.err
     assert result.out == ""
 
@@ -979,9 +979,9 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
 
     assert _review_run(monkeypatch, tmp_path) == 0
 
-    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
-    documents_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_documents"
-    graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
+    index_path = tmp_path / "Gruneberg_Wilhelm_review.json"
+    documents_dir = tmp_path / "Gruneberg_Wilhelm_review_documents"
+    graphs_dir = tmp_path / "Gruneberg_Wilhelm_review_graphs"
     assert index_path.is_file(), "review index not written by a default run"
     assert documents_dir.is_dir(), "review documents store not written by a default run"
     assert not graphs_dir.exists(), (
@@ -990,7 +990,7 @@ def test_default_formats_write_a_complete_review_export(tmp_path, monkeypatch, c
 
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert index["subject"] == {"given": "Wilhelm", "surname": "Gruneberg"}
-    assert index["documents_dir"] == "GruneWoltdamm_Wilhelm_review_documents"
+    assert index["documents_dir"] == "Gruneberg_Wilhelm_review_documents"
     assert "graphs_dir" not in index, "no graphs store is written any more"
     entry = next(e for e in index["documents"] if e["url"] == _REVIEW_DOC_URL)
     # Both dicts hold the URL: the fetched full text wins (document kind).
@@ -1049,7 +1049,7 @@ def test_default_run_does_not_pre_render_family_graphs(tmp_path, monkeypatch, ca
     out = capsys.readouterr().out
     assert "Review family graphs render on demand" in out
     assert "Wrote review graphs" not in out
-    graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
+    graphs_dir = tmp_path / "Gruneberg_Wilhelm_review_graphs"
     assert not graphs_dir.exists(), "no export-time graph store may be written"
 
 
@@ -1119,10 +1119,10 @@ def test_review_only_reaches_crawl_config_and_writes_only_the_review_export(
         "--review-only must resolve to CrawlConfig.export_formats, not exist as "
         "a parser-only flag the export leg re-invents"
     )
-    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index_path = tmp_path / "Gruneberg_Wilhelm_review.json"
     assert index_path.is_file(), "review index not written by --review-only"
-    assert (tmp_path / "GruneWoltdamm_Wilhelm_review_documents").is_dir()
-    assert not (tmp_path / "GruneWoltdamm_Wilhelm_review_graphs").exists()
+    assert (tmp_path / "Gruneberg_Wilhelm_review_documents").is_dir()
+    assert not (tmp_path / "Gruneberg_Wilhelm_review_graphs").exists()
     for pattern in ("*.ged", "*.graphml", "*.csv", "*.dot", "*.png"):
         assert not list(tmp_path.glob(pattern)), (
             f"{pattern} written despite --review-only"
@@ -1160,7 +1160,7 @@ def test_review_only_accepts_explicit_formats_review_and_the_typed_default(
         run_dir = tmp_path / "--".join(extra)
         exit_code = _review_run(monkeypatch, run_dir, *extra, "--review-only")
         assert exit_code == 0
-        assert (run_dir / "GruneWoltdamm_Wilhelm_review.json").is_file(), (
+        assert (run_dir / "Gruneberg_Wilhelm_review.json").is_file(), (
             f"review-only run with {extra} wrote no review index"
         )
         for pattern in ("*.ged", "*.graphml", "*.csv", "*.dot", "*.png"):

@@ -71,7 +71,7 @@ GOLDEN_PATH = FIXTURES_DIR / "extraction_golden.json"
 # Wilhelm Rehberg / Elisabeth Kessler marriage; its father row (Gustav
 # Rehberg) is also sheet 2's husband, so one document carries Gustav
 # with two different subject-relative readings.
-_SYNTHETIC_REHWoltdamm_TWO_SHEETS = (
+_SYNTHETIC_REHBERG_TWO_SHEETS = (
     "husband:   Rehberg         Wilhelm           11 Mar 1889 Rehberg\n"
     "wife:      Kessler         Elisabeth          2 Sep 1891 Kandel\n"
     "father:    Rehberg         Gustav             4 Jan 1861 Rehberg\n"
@@ -130,7 +130,7 @@ Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                    
 # original fixture entries already use him -- nowhere inside a
 # document's text, so nothing he reads emits anything.
 _SYNTHETIC_DOCS = {
-    "synthetic_rehWoltdamm_two_sheets": _SYNTHETIC_REHWoltdamm_TWO_SHEETS,
+    "synthetic_rehberg_two_sheets": _SYNTHETIC_REHBERG_TWO_SHEETS,
     "synthetic_register_full": _SYNTHETIC_REGISTER_FULL,
     "synthetic_register_snippet": _SYNTHETIC_REGISTER_SNIPPET,
     "synthetic_death_register": _SYNTHETIC_DEATH_REGISTER,
@@ -149,11 +149,11 @@ GOLDEN_SUBJECTS = [
     ("document_german_narrative.txt", "Katharina", "Mustermann"),
     # -- (a) INV-01: one two-family document, FIVE subject-relative --
     # -- readings, each its own golden key --
-    ("synthetic_rehWoltdamm_two_sheets", "Wilhelm", "Rehberg"),
-    ("synthetic_rehWoltdamm_two_sheets", "Rosine", "Baumann"),
-    ("synthetic_rehWoltdamm_two_sheets", "Emil", "Rehberg"),
-    ("synthetic_rehWoltdamm_two_sheets", "Christine", "Vogt"),
-    ("synthetic_rehWoltdamm_two_sheets", "Gustav", "Rehberg"),
+    ("synthetic_rehberg_two_sheets", "Wilhelm", "Rehberg"),
+    ("synthetic_rehberg_two_sheets", "Rosine", "Baumann"),
+    ("synthetic_rehberg_two_sheets", "Emil", "Rehberg"),
+    ("synthetic_rehberg_two_sheets", "Christine", "Vogt"),
+    ("synthetic_rehberg_two_sheets", "Gustav", "Rehberg"),
     # -- (b) register: matched subject with multiple same-name rows, --
     # -- and the absent-subject negative pin (empty output) --
     ("synthetic_register_full", "Lydia", "Steinmark"),
@@ -165,7 +165,7 @@ GOLDEN_SUBJECTS = [
     ("synthetic_death_register", "Friedrich", "Weber"),
     # -- (e) no-hit path: a family-sheet document the subject never --
     # -- mentions at all (windows empty) --
-    ("synthetic_rehWoltdamm_two_sheets", "Karl", "Stumpp"),
+    ("synthetic_rehberg_two_sheets", "Karl", "Stumpp"),
 ]
 
 _ABSENT_GIVEN = "Karl"
@@ -173,7 +173,7 @@ _ABSENT_SURNAME = "Stumpp"
 
 # The five subjects of entry (a), one shared doc id: the INV-01 battery's
 # spine, and the boundary downstream slices must keep byte-identical.
-_MULTI_FAMILY_DOC_ID = "synthetic_rehWoltdamm_two_sheets"
+_MULTI_FAMILY_DOC_ID = "synthetic_rehberg_two_sheets"
 _MULTI_FAMILY_SUBJECTS = (
     ("Wilhelm", "Rehberg"),   # sheet 1's husband
     ("Rosine", "Baumann"),    # sheet 2's wife
@@ -321,7 +321,7 @@ def test_absent_subject_entries_pin_the_no_hit_path():
     )
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
     assert golden["synthetic_register_full|Karl|Stumpp"] == empty
-    assert golden["synthetic_rehWoltdamm_two_sheets|Karl|Stumpp"] == empty
+    assert golden["synthetic_rehberg_two_sheets|Karl|Stumpp"] == empty
 
 
 def test_golden_file_serialization_shape_is_the_committed_convention():

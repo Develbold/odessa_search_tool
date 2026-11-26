@@ -187,7 +187,7 @@ def _record(
 def _write_sidecar(
     tmp_path: Path, records: list[dict], name: str | None = None
 ) -> Path:
-    path = tmp_path / (name or "GruneWoltdamm_Wilhelm_review_verdicts.jsonl")
+    path = tmp_path / (name or "Gruneberg_Wilhelm_review_verdicts.jsonl")
     path.write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
         encoding="utf-8",

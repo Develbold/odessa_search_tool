@@ -25,7 +25,7 @@ sibling edge.
 Both documents use the place ``Neu Arcis`` (a place token, not a name) so the
 subject ``Friedrich Weber`` -- stated b. 1870 in both -- resolves to ONE node:
 ``Arzis`` and ``Neu Arcis`` are distinct curated places, and mixing them
-would split the subject and defeat the singularfriedSterbweiderich assertion. All
+would split the subject and defeat the singular-friedrich assertion. All
 names are SYNTHETIC_POOL names (INV-05); the register reuses the reviewed
 REG-FM column geometry from ``tests/test_registers.py``'s ``_DOC``.
 """

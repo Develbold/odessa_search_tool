@@ -150,8 +150,8 @@ def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypat
 
     # -- Build the PRE-S01 export through the real engine seam + writer. ---
     prev_graph = _build_register_graph()
-    index_path = tmp_path / "SteinmarkFriedSterbweiderich_review.json"
-    documents_dir = tmp_path / "SteinmarkFriedSterbweiderich_review_documents"
+    index_path = tmp_path / "Steinmark_Friedrich_review.json"
+    documents_dir = tmp_path / "Steinmark_Friedrich_review_documents"
     export_review(
         prev_graph,
         {_URL: REG_CHILDREN_TEXT},

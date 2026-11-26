@@ -74,8 +74,8 @@ def _build_graph() -> tuple[PersonGraph, dict[str, str]]:
 def rig(tmp_path_factory) -> types.SimpleNamespace:
     """A real export + the real explorer serving it over loopback HTTP."""
     root = tmp_path_factory.mktemp("review_stable")
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     graph, ids = _build_graph()
     export_review(
         graph,

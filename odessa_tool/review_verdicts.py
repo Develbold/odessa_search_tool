@@ -126,7 +126,7 @@ RECALL_FACT_FIELDS: tuple[str, ...] = (
 def store_path_for_index(index_path: Path) -> Path:
     """Derive the JSONL sidecar path from a ``_review.json`` index path.
 
-    ``GruneWoltdamm_Wilhelm_review.json`` → ``GruneWoltdamm_Wilhelm_review_verdicts.jsonl``
+    ``Gruneberg_Wilhelm_review.json`` → ``Gruneberg_Wilhelm_review_verdicts.jsonl``
 
     If the index name does not end in ``_review.json`` the fallback appends
     ``_verdicts.jsonl`` to the stem.  The result is always a sibling of the

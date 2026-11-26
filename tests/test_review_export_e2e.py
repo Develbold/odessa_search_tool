@@ -49,9 +49,9 @@ _REG_TEXT = (
     "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
-_DOCS_NAME = "GruneWoltdamm_Wilhelm_review_documents"
-_GRAPHS_NAME = "GruneWoltdamm_Wilhelm_review_graphs"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
+_DOCS_NAME = "Gruneberg_Wilhelm_review_documents"
+_GRAPHS_NAME = "Gruneberg_Wilhelm_review_graphs"
 
 
 def _stub_transport(monkeypatch, hits: list[SearchHit]) -> None:
@@ -451,14 +451,14 @@ def test_default_run_stamps_linked_gedcom_membership_matching_the_linked_gedcom(
         for person in people if person["linked_gedcom"]
     }
     assert true_names, "the subject at least is always linked"
-    exported = set(_indi_names(tmp_path / "GruneWoltdamm_Wilhelm_linked.ged"))
+    exported = set(_indi_names(tmp_path / "Gruneberg_Wilhelm_linked.ged"))
     assert exported == true_names, (
         "the linked_gedcom-true index entries must agree with the people "
         "written into the exported linked GEDCOM"
     )
     # The stamp filters: the linked GEDCOM lists the stamped people only,
     # and the plain (full) GEDCOM lists at least the same set.
-    full_exported = set(_indi_names(tmp_path / "GruneWoltdamm_Wilhelm.ged"))
+    full_exported = set(_indi_names(tmp_path / "Gruneberg_Wilhelm.ged"))
     assert exported <= full_exported, (
         "the linked GEDCOM is a subset of the full one"
     )
@@ -474,5 +474,5 @@ def test_review_only_run_serves_the_index_unmarked(monkeypatch, tmp_path):
     assert "linked_gedcom" not in index_text, (
         "a review-only export serves the list honestly without the badge field"
     )
-    assert not (tmp_path / "GruneWoltdamm_Wilhelm.ged").exists()
-    assert not (tmp_path / "GruneWoltdamm_Wilhelm_linked.ged").exists()
+    assert not (tmp_path / "Gruneberg_Wilhelm.ged").exists()
+    assert not (tmp_path / "Gruneberg_Wilhelm_linked.ged").exists()

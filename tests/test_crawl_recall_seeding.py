@@ -26,7 +26,7 @@ _ROOT = ("Otto", "Weber")
 _SEED_A = ("Anna", "Ahrensfeld")
 _SEED_B = ("Friedrich", "Kessler")
 
-_SEED_B_DOC_URL = "https://example.invalid/seedfriedSterbweiderich_kessler"
+_SEED_B_DOC_URL = "https://example.invalid/seed_friedrich_kessler"
 # A family sheet where _SEED_B is the searched subject (husband), with a
 # spouse and a child.  Used to prove the terminal-seed contract: the seed
 # is searched, but its relatives are recorded and never queued.

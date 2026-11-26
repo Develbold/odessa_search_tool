@@ -110,11 +110,11 @@ def _facts_by_name(result) -> dict:
 def test_children_row_migration_remark_carries_its_destination():
     facts = _facts_by_name(_extract(_SHEET_TEXT))
 
-    elfriedSterbweidee = facts["Elfriede Tannenfeld"]
-    assert elfriedSterbweidee.emigration_destination == "Canada"
+    el_friede = facts["Elfriede Tannenfeld"]
+    assert el_friede.emigration_destination == "Canada"
     # The remark is not a birthplace, and it is not a birth year either.
-    assert elfriedSterbweidee.birth_place is None
-    assert elfriedSterbweidee.birth_year is None
+    assert el_friede.birth_place is None
+    assert el_friede.birth_year is None
 
 
 def test_children_row_migration_remark_cites_the_verbatim_row():
@@ -163,10 +163,10 @@ def test_migration_remark_after_a_real_birth_cell_keeps_both():
     )
     facts = _facts_by_name(_extract(sheet))
 
-    elfriedSterbweidee = facts["Elfriede Tannenfeld"]
-    assert elfriedSterbweidee.birth_year == "1 Apr 1886"
-    assert elfriedSterbweidee.birth_place == "Wittenberg"
-    assert elfriedSterbweidee.emigration_destination == "Canada"
+    el_friede = facts["Elfriede Tannenfeld"]
+    assert el_friede.birth_year == "1 Apr 1886"
+    assert el_friede.birth_place == "Wittenberg"
+    assert el_friede.emigration_destination == "Canada"
 
 
 def test_extraction_logs_one_count_line_per_document(caplog):

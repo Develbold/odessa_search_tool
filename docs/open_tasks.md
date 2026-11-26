@@ -4349,8 +4349,8 @@ stranded carries, `gone`, `cleared`, a recall report and an
 has no `odessa_results/` and no `.odessa_cache/` (both gitignored, and the
 project tree contains no `*_review_verdicts.jsonl`), so the T03 step that
 runs the tool against
-`odessa_results/MusterWoltdamm_Lydia_review_verdicts.jsonl` +
-`odessa_results/MusterWoltdamm_Lydia_review.json` could not be completed here.
+`odessa_results/Musterberg_Lydia_review_verdicts.jsonl` +
+`odessa_results/Musterberg_Lydia_review.json` could not be completed here.
 The milestone's measured starting point (48-ROADMAP.md) remains the
 reference: 6,134 people, 467 resolved verdicts, 93 applied to the wrong
 fact/person via a recycled id, 223 stranded although their stable key
@@ -4458,7 +4458,7 @@ cleanly onto its own id.
 isolated M048 worktree has no `odessa_results/` and no `.odessa_cache/`
 (both gitignored), so the census has **not** been run against the real
 export yet.  The milestone's measured starting point (`48-ROADMAP.md`,
-`48-CONTEXT.md`; 2026-11-09 MusterWoltdamm_Lydia export) remains the reference:
+`48-CONTEXT.md`; 2026-11-09 Musterberg_Lydia export) remains the reference:
 
 - **6,134 people** in the export;
 - **3,704 stable (fact) keys map to more than one current fact** (9,512
@@ -4492,7 +4492,7 @@ recorded baseline above rather than a re-fabricated number.  From the
 project root with a real export present:
 
 ```
-python scripts/measure_person_identity.py odessa_results/MusterWoltdamm_Lydia_people.csv
+python scripts/measure_person_identity.py odessa_results/Musterberg_Lydia_people.csv
 ```
 
 Record the name-free counters beside the baseline above (the report
@@ -4675,7 +4675,7 @@ kinship CSV and census are unchanged.
 
 **The measuring instrument.** `scripts/audit_review_verdicts.py` is a
 read-only auditor for a review index plus its verdict sidecar (defaults:
-`odessa_results/MusterWoltdamm_Lydia_review.json` and the sibling
+`odessa_results/Musterberg_Lydia_review.json` and the sibling
 `*_review_verdicts.jsonl`). It loads the index through the explorer's own
 `ReviewSession`, builds the current fact map, and reads the sidecar with
 the store's last-line-wins-per-fact_id rule, so it classifies exactly the
@@ -6366,7 +6366,7 @@ for the latter:
 
 ```bash
 $REPO/.venv/bin/python scripts/replay_stored_corpus.py \
-    --index odessa_results/MusterWoltdamm_Lydia_review.json \
+    --index odessa_results/Musterberg_Lydia_review.json \
     --subject <Given>|<Surname> --subject <Given>|<Surname> \
     --output-dir odessa_results/M060_S06_replay_graph
 ```
@@ -6842,7 +6842,7 @@ live-request lines. Export: **4,475 people rows / 13,175 relationship rows**
 (pre-split baseline: 4,471 / 13,174). Evidence JSON:
 `odessa_results/M061-replay-evidence.json`, SHA-256
 `3cfb737781b357f639573aee09ffce2cd1e39cb3ce83d98b6d48ac7ccf4e4026`; the
-validated export `MusterWoltdamm_Lydia.ged` hashes
+validated export `Musterberg_Lydia.ged` hashes
 `076ab9d6d2f09b6289a75710da5c87806096395f9a2e2682f7ec7a8bbe4c1fd7`, and
 the full count block is in the gitignored
 `odessa_results/M061-export-validation.json`.
@@ -6896,7 +6896,7 @@ A/B.
 ### Reproduce the S05 before/after
 
 ```bash
-python3 scripts/validate_gedcom.py --json odessa_results/M061_replay/MusterWoltdamm_Lydia.ged
+python3 scripts/validate_gedcom.py --json odessa_results/M061_replay/Musterberg_Lydia.ged
 python3 scripts/m060_s06_replay_census.py --export-dir odessa_results/M061_replay --json
 python3 scripts/m061_replay_census.py --export-dir odessa_results/M061_replay \
     --father '<given>|<surname>' --expect-fused \
@@ -6934,7 +6934,7 @@ reviewed-corpus verdict gate (needs the operator export + warm cache).
 **Evidence digests.** Replay evidence
 `odessa_results/M061-replay-evidence.json` SHA-256
 `3cfb737781b357f639573aee09ffce2cd1e39cb3ce83d98b6d48ac7ccf4e4026`;
-validated export `MusterWoltdamm_Lydia.ged` SHA-256
+validated export `Musterberg_Lydia.ged` SHA-256
 `076ab9d6d2f09b6289a75710da5c87806096395f9a2e2682f7ec7a8bbe4c1fd7`.
 The name-free replay block (all 18 checks true) is
 `odessa_results/M061-export-validation.json`. Clean replay counts: 7,018
@@ -8391,7 +8391,7 @@ person name, row text, export filename or local path.
 
 `odessa_tool/non_bessarabian.py::_parse_Sterbhagen_records` reads the real block
 layout, not the survey's one-line form: a surname-section marker
-(`-AHLWoltdamm-`), the subject at column 0, an optional year line, an indented
+(`-AHLBERG-`), the subject at column 0, an optional year line, an indented
 `oo` / `-1-oo` / `-2-oo` couple sigil, the indented spouse, its optional year
 line, the `. . .` block rule. One `ParsedRecord` per couple: both names
 verbatim, `kind="marriage"`, a direction-free `role="spouse"`, the zero-based
@@ -10325,3 +10325,20 @@ verified, never delete) plus the retired bare origin's own bundle
    watchlist extension (FAM-12../BI-9.. proposals) is a proposal file
    only until Hans merges it; until then the gate's coverage is the
    pre-existing 11 uni + 8 bi directives.
+
+### 84.1 addendum — the M074 line's restoration (2026-11-26, later)
+
+During the step-2 walkthrough the M074 worktree and branch were restored to
+their true pre-removal state via the pre-removal bundle
+(`milestone/M074 = ab9236b4`, "Wired SHIP..."): the parsers and their tests
+are back byte-identical to their pre-removal content (recovery copies vs
+bundle trees: 0 differing lines for the fully-corrupted ones), the branch
+pointer that an earlier `reset --hard` in the wrong worktree had dragged
+onto the M069 line is back on the M074 line, and the suite there is green
+(4,629 passed / 0 failed). The M074 line's inherited history still carries
+the pre-removal M058-era watchlist tokens (~125 blob hits, counted by the
+--history gate) — applying the M059 map to that line is parked as part of
+the M060 follow-up, the same accepted-residue pattern as the M069 tree's
+restored content. The recovery archive
+(`.gsd/m069_inflight_recovery_2026-11-26/`) stays as the clean reference
+for the 14 lines GSD never committed.

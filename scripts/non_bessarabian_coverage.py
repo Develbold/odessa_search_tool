@@ -138,7 +138,7 @@ SCHEMA_VERSION = 1
 
 #: The review export this project's measurement notes use.  The default
 #: mirrors ``scripts/audit_review_verdicts.py`` -- override with ``--index``.
-DEFAULT_REVIEW = Path("odessa_results/MusterWoltdamm_Lydia_review.json")
+DEFAULT_REVIEW = Path("odessa_results/Musterberg_Lydia_review.json")
 
 EXIT_OK = 0
 EXIT_INPUT_ERROR = 2

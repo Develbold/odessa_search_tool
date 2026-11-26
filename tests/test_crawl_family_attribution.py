@@ -237,7 +237,7 @@ def test_three_family_jakob_parents_are_linked_in_graph(monkeypatch):
 # Test group 2: subject-relativity (INV-01) at crawl level
 # ===========================================================================
 
-def test_three_familyfriedSterbweiderich_only_emma_as_spouse_in_graph(monkeypatch):
+def test_three_family_friedrich_only_emma_as_spouse_in_graph(monkeypatch):
     """For subject Friedrich Mueller, only Emma Dornbrunn is his spouse in the graph.
 
     INV-01 at crawl level: the same document text must yield only Friedrich's
@@ -260,7 +260,7 @@ def test_three_familyfriedSterbweiderich_only_emma_as_spouse_in_graph(monkeypatc
     )
 
 
-def test_three_familyfriedSterbweiderich_parents_are_wilhelm_and_sophie_in_graph(monkeypatch):
+def test_three_family_friedrich_parents_are_wilhelm_and_sophie_in_graph(monkeypatch):
     """For subject Friedrich Mueller, Wilhelm Mueller and Sophie Bergholz are his parents.
 
     INV-01: the same document yields different grandparent attribution per subject.

@@ -177,7 +177,7 @@ _Sterbhagen_INLINE_RE = re.compile(r"^(?P<left>\S.*?)\s+\boo\b\s+(?P<right>\S.*?
 #: too, so a block is never broken by the drawing's own tail.
 _Sterbhagen_FILLER_RE = re.compile(r"^[\s.\-\u2013\u2014_*]+$")
 
-#: A surname-section marker (``-AHLWoltdamm-``): starts a new section, so the
+#: A surname-section marker (``-AHLBERG-``): starts a new section, so the
 #: previous section's last subject is not carried across into it.
 _Sterbhagen_SECTION_RE = re.compile(r"^\s*-\S+-\s*$")
 
@@ -1409,7 +1409,7 @@ def _parse_spouse_records(text: str) -> Iterable[ParsedRecord]:
 # the public ``villages/link/danz-*.txt`` / ``gueld-*.txt`` / ``hoff-*.txt``
 # files (docs/vital_record_formats.md section 1), is::
 #
-#     -AHLWoltdamm-                     <- surname section marker
+#     -AHLBERG-                     <- surname section marker
 #
 #     Anna Ahlberg                  <- subject, at column 0, "Given Surname"
 #     1880                          <- the subject's own stated year (optional)

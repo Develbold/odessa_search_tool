@@ -44,8 +44,8 @@ _URL_BIRTH = "https://example.invalid/steinmark-christina-birth-register.txt"
 _URL_DEATH = "https://example.invalid/steinmark-christina-death-register.txt"
 _URL_CORROBORATION = "https://example.invalid/steinmark-corroborated-mother-register.txt"
 _URL_SHEET_FIRST = "https://example.invalid/steinmark-first-family-sheet.txt"
-_URL_SHEET_SECOND = "https://example.invalid/tannWoltdamm-second-family-sheet.txt"
-_URL_SECOND_WIFE_BIRTH = "https://example.invalid/tannWoltdamm-emil-birth-register.txt"
+_URL_SHEET_SECOND = "https://example.invalid/tannberg-second-family-sheet.txt"
+_URL_SECOND_WIFE_BIRTH = "https://example.invalid/tannberg-emil-birth-register.txt"
 
 # The reviewed REG-FM geometry (tests/test_registers.py's layout). The rows
 # below are written against the header's own column starts so the parser's

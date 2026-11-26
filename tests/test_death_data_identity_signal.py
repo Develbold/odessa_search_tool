@@ -263,7 +263,7 @@ FRIEDSterbweideRICH_DOC = (
     "wife:      Bergmann        Wilhelmine       22 Jul 1891 Bendery\n"
     "children:                  Friedrich        1 May 1914             d. 4 May 1914\n"
 )
-FRIEDSterbweideRICH_URL = "https://example.invalid/weberfriedSterbweiderich.txt"
+FRIEDSterbweideRICH_URL = "https://example.invalid/weber-friedrich.txt"
 
 # The death-before-birth case (T01's resolve_identity_suffix signal): two
 # same-named sons in TWO documents. The adult (b. 1907, married 1928) and
@@ -359,7 +359,7 @@ def _parent_child_edges(graph):
     }
 
 
-def testfriedSterbweiderich_children_attach_and_infant_stays_distinct(monkeypatch):
+def test_friedrich_children_attach_and_infant_stays_distinct(monkeypatch):
     _patch(monkeypatch, {
         ("Friedrich", "Weber"): [SearchHit(document_url=FRIEDSterbweideRICH_URL, snippet="")],
     })

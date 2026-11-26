@@ -35,7 +35,7 @@ from odessa_tool.models import FactSource
 from odessa_tool.normalization import load_variant_table
 
 # The corpus anchors from docs/open_tasks.md section 4 and section 5/6:
-#   ~46,000 individuals with birth/death/sex facts (MusterWoltdamm_Lydia.ged baseline)
+#   ~46,000 individuals with birth/death/sex facts (Musterberg_Lydia.ged baseline)
 #   median cached document: ~175 KB
 #   largest cached document: 3.3 MB
 #   full unfiltered export: 67 MB
@@ -218,7 +218,7 @@ def main(argv: list[str] | None = None) -> None:
           f"the measured {pct(matched)} premium.")
     print()
     print("Anchors used:")
-    print(f"  ~{_ANCHOR_N_PEOPLE:,} individuals  (MusterWoltdamm_Lydia.ged baseline)")
+    print(f"  ~{_ANCHOR_N_PEOPLE:,} individuals  (Musterberg_Lydia.ged baseline)")
     print(f"  {_ANCHOR_MEDIAN_DOC_KB} KB median cached document (docs/open_tasks.md §5)")
     print(f"  {_ANCHOR_LARGEST_DOC_MB} MB largest cached document")
     print(f"  {_ANCHOR_FULL_EXPORT_MB} MB full unfiltered export (baseline)")

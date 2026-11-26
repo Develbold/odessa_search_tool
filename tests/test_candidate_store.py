@@ -349,7 +349,7 @@ def test_malformed_warning_does_not_echo_line_content(
     tmp_path: Path, capsys
 ) -> None:
     store = store_at(tmp_path)
-    secret = "GruneWoltdamm_SHOULD_NOT_BE_ECHOED"
+    secret = "Gruneberg_SHOULD_NOT_BE_ECHOED"
     store.path.write_text("{" + secret + "\n", encoding="utf-8")
 
     assert store.load() == {}

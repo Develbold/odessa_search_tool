@@ -118,8 +118,8 @@ def _make_session(tmp_path: Path) -> ReviewSession:
     """Build and load a review session with an empty sidecar."""
     root = tmp_path / "export"
     root.mkdir()
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -844,8 +844,8 @@ def test_load_still_warns_and_malformed_lines_agrees(tmp_path: Path, capsys) -> 
 def open_facts_export(tmp_path_factory) -> tuple[Path, Path]:
     """A real export for route-level tests, separate from the payload tests."""
     root = tmp_path_factory.mktemp("open_facts_export")
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},

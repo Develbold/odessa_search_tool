@@ -47,7 +47,7 @@ from scripts import audit_missing_people as audit
 # ---------------------------------------------------------------------------
 
 _ROOT = ("Wilhelm", "Gruneberg")
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 _SHEET_URL = "https://example.invalid/battery_family_sheet.txt"
 # The root family's own sheet: the only block the root's subject-relative
@@ -866,9 +866,9 @@ def test_audit_leaves_sidecar_index_documents_and_cache_byte_identical(battery_e
     assert after_sidecar == before_sidecar, "the verdicts sidecar changed"
     assert after_cache == before_cache, "the cache dir changed across the audit"
     assert tuple(sorted(os.listdir(out_dir))) == (
-        "GruneWoltdamm_Wilhelm_missing_audit.json",
+        "Gruneberg_Wilhelm_missing_audit.json",
     ), f"the audit wrote more than its own report: {after_out}"
-    assert Path(report["report_path"]) == out_dir / "GruneWoltdamm_Wilhelm_missing_audit.json"
+    assert Path(report["report_path"]) == out_dir / "Gruneberg_Wilhelm_missing_audit.json"
     # and the audit really read the cache (the pin would be hollow otherwise)
     assert report["runtime"]["cache_entries_seen"] == 2
     assert report["runtime"]["cache_search_entries"] == 1
@@ -1023,7 +1023,7 @@ def test_verify_present_recovers_present_persons_and_keeps_misses_open(battery_e
     report file."""
     scene = _build_scene(
         battery_env, "scene", subject=_ROOT, documents={_SHEET_URL: _ROOT_SHEET},
-        review_graphs_dir=battery_env / "scene" / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=battery_env / "scene" / "Gruneberg_Wilhelm_review_graphs",
         linked_ids="component",
     )
     index = _index_path(scene)
@@ -1042,7 +1042,7 @@ def test_verify_present_recovers_present_persons_and_keeps_misses_open(battery_e
     after = _tree_snapshot(scene)
     assert before == after, "the export dir changed across the checklist run"
     assert tuple(sorted(os.listdir(out_dir))) == (
-        "GruneWoltdamm_Wilhelm_presence_missing_audit.json",
+        "Gruneberg_Wilhelm_presence_missing_audit.json",
     ), f"the checklist wrote more than its own report: {sorted(os.listdir(out_dir))}"
     assert report["report_path"].endswith("_presence_missing_audit.json")
     assert report["mode"] == "verify-present"
@@ -1057,7 +1057,7 @@ def test_verify_present_recovers_present_persons_and_keeps_misses_open(battery_e
     assert checks["linked-gedcom"]["status"] == "pass"
     assert checks["linked-gedcom"]["evidence"]["stamp"] is True
     assert checks["family-graph"]["status"] == "pass"
-    assert (scene / "GruneWoltdamm_Wilhelm_review_graphs"
+    assert (scene / "Gruneberg_Wilhelm_review_graphs"
             / checks["family-graph"]["evidence"]["file"]).is_file()
     assert heinrich["loop_reading"] == "not-needed (person present in the fresh export)"
     karl = _verify_row(report, "Karl")
@@ -1081,7 +1081,7 @@ def test_verify_present_r036_bites_on_falsified_evidence_text(battery_env):
     row), and presence alone does not recover the person."""
     scene = _build_scene(
         battery_env, "scene", subject=_ROOT, documents={_SHEET_URL: _ROOT_SHEET},
-        review_graphs_dir=battery_env / "scene" / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=battery_env / "scene" / "Gruneberg_Wilhelm_review_graphs",
         linked_ids="component",
     )
     index = _index_path(scene)
@@ -1108,7 +1108,7 @@ def test_verify_present_stamp_and_graph_honesty_bite(battery_env):
     stamp still lands."""
     scene = _build_scene(
         battery_env, "scene", subject=_ROOT, documents={_SHEET_URL: _ROOT_SHEET},
-        review_graphs_dir=battery_env / "scene" / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=battery_env / "scene" / "Gruneberg_Wilhelm_review_graphs",
         linked_ids="component",
     )
     index = _index_path(scene)

@@ -72,13 +72,13 @@ _ALL_RELATIVES = _KNOWN_ANCESTORS | _KNOWN_DESCENDANTS | _KNOWN_COLLATERAL
 
 def _make_stubs(
     hits_for_otto: list[SearchHit],
-    hits_forfriedSterbweiderich: list[SearchHit] | None = None,
+    hits_for_friedrich: list[SearchHit] | None = None,
     *,
     extra_hits: dict[tuple[str, str], list[SearchHit]] | None = None,
 ):
     """Return (fake_discover_form, fake_search_all_categories, fake_fetch_document).
 
-    hits_for_otto and hits_forfriedSterbweiderich are per-person hit lists.  All
+    hits_for_otto and hits_for_friedrich are per-person hit lists.  All
     other people return no hits.  extra_hits overrides specific (given, surname) pairs.
     """
     docs: dict[str, str] = {
@@ -98,8 +98,8 @@ def _make_stubs(
             return extra_hits[key]
         if key == ("Otto", "Brenner"):
             return hits_for_otto
-        if hits_forfriedSterbweiderich is not None and key == ("Friedrich", "Brenner"):
-            return hits_forfriedSterbweiderich
+        if hits_for_friedrich is not None and key == ("Friedrich", "Brenner"):
+            return hits_for_friedrich
         return []
 
     def fake_fetch_document(session, url, logger):
@@ -158,10 +158,10 @@ def test_ancestors_searched_before_descendants_and_collateral(monkeypatch):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_forfriedSterbweiderich = [
+    hits_for_friedrich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
+    stubs = _make_stubs(hits_for_otto, hits_for_friedrich)
     calls = _run(_config(max_tree_search_depth=2), stubs, monkeypatch)
 
     given_names = [g for g, _ in calls]
@@ -212,7 +212,7 @@ def test_late_discovered_ancestor_searched_before_earlier_queued_collateral(monk
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich=[])
+    stubs = _make_stubs(hits_for_otto, hits_for_friedrich=[])
     calls = _run(_config(max_tree_search_depth=1), stubs, monkeypatch)
 
     given_names = [g for g, _ in calls]
@@ -237,7 +237,7 @@ def test_late_discovered_ancestor_log_promotion(monkeypatch, caplog):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich=[])
+    stubs = _make_stubs(hits_for_otto, hits_for_friedrich=[])
     with caplog.at_level(logging.INFO, logger="test_crawl_direct_first"):
         calls = _run(_config(max_tree_search_depth=1), stubs, monkeypatch)
 
@@ -263,13 +263,13 @@ def test_strategy_identical_eligibility(monkeypatch):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_forfriedSterbweiderich = [
+    hits_for_friedrich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
 
     searched: dict[str, list[tuple[str, str]]] = {}
     for strategy in ("direct-first", "bfs"):
-        stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
+        stubs = _make_stubs(hits_for_otto, hits_for_friedrich)
         calls = _run(_config(max_tree_search_depth=2, strategy=strategy), stubs, monkeypatch)
         searched[strategy] = calls
 
@@ -303,12 +303,12 @@ def test_strategy_identical_eligibility(monkeypatch):
     # strict superset of the direct-first set.
     df1_calls = _run(
         _config(max_tree_search_depth=1, strategy="direct-first"),
-        _make_stubs(hits_for_otto, hits_forfriedSterbweiderich),
+        _make_stubs(hits_for_otto, hits_for_friedrich),
         monkeypatch,
     )
     af1_calls = _run(
         _config(max_tree_search_depth=1, strategy="ancestors-first"),
-        _make_stubs(hits_for_otto, hits_forfriedSterbweiderich),
+        _make_stubs(hits_for_otto, hits_for_friedrich),
         monkeypatch,
     )
     df1_set = set(df1_calls)
@@ -336,10 +336,10 @@ def test_bfs_search_order_is_fifo(monkeypatch):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_forfriedSterbweiderich = [
+    hits_for_friedrich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
+    stubs = _make_stubs(hits_for_otto, hits_for_friedrich)
     calls = _run(_config(max_tree_search_depth=2, strategy="bfs"), stubs, monkeypatch)
     given_names = [g for g, _ in calls]
 
@@ -524,10 +524,10 @@ def _full_fixture_hits():
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_forfriedSterbweiderich = [
+    hits_for_friedrich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
-    return _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
+    return _make_stubs(hits_for_otto, hits_for_friedrich)
 
 
 def test_ancestors_first_phase1_reaches_oldest_ancestors_beyond_hop_gate(monkeypatch):
@@ -607,11 +607,11 @@ def _full_fixture_with_grandchild():
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_forfriedSterbweiderich = [
+    hits_for_friedrich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
     return _make_stubs(
-        hits_for_otto, hits_forfriedSterbweiderich,
+        hits_for_otto, hits_for_friedrich,
         extra_hits={("Karl", "Brenner"): [SearchHit(document_url=_URL_KARL_FAMILY, snippet=_TEXT_KARL_FAMILY)]},
     )
 

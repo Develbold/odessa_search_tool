@@ -38,9 +38,9 @@ from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.models import SearchHit
 
-_ROOT_DOC_URL = "https://example.invalid/tannWoltdamm_kienholz.txt"
-_AHORNBECK_DOC_URL = "https://example.invalid/tannWoltdamm_ahornbeck.txt"
-_QUELLENFELD_DOC_URL = "https://example.invalid/tannWoltdamm_quellenfeld.txt"
+_ROOT_DOC_URL = "https://example.invalid/tannberg_kienholz.txt"
+_AHORNBECK_DOC_URL = "https://example.invalid/tannberg_ahornbeck.txt"
+_QUELLENFELD_DOC_URL = "https://example.invalid/tannberg_quellenfeld.txt"
 
 # Sheet 1: Karl Tannberg (b. 1858) x Kienholz (b. 1854) -> Friedrich/Jakob/Maria.
 _ROOT_DOC_TEXT = (

@@ -132,8 +132,8 @@ def _make_export(root: Path, graph: PersonGraph) -> Path:
     """Write one review export into ``root`` under a fixed index name, so
     both cycles resolve ``store_path_for_index`` to the same shared sidecar
     (the index filename is what names the sidecar)."""
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         graph,
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},

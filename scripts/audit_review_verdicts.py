@@ -71,7 +71,7 @@ verdicts); 2 the review index is missing, unreadable or unsupported.
 
 Usage:
   python scripts/audit_review_verdicts.py \
-      [--review odessa_results/MusterWoltdamm_Lydia_review.json] \
+      [--review odessa_results/Musterberg_Lydia_review.json] \
       [--verdicts <sibling>_review_verdicts.jsonl] \
       [--json] [--include-comments]
 """
@@ -98,7 +98,7 @@ from odessa_tool.review_verdicts import (  # noqa: E402
 )
 
 SUMMARY_PREFIX = "audit_review_verdicts:"
-DEFAULT_REVIEW = Path("odessa_results/MusterWoltdamm_Lydia_review.json")
+DEFAULT_REVIEW = Path("odessa_results/Musterberg_Lydia_review.json")
 
 EXIT_OK = 0
 EXIT_INPUT_ERROR = 2

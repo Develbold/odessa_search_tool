@@ -189,7 +189,7 @@ def test_normalize_place_merges_known_place_spellings():
     assert normalize_place("Kloestitz") == normalize_place("Klostitz")
 
 
-def test_normalize_place_mergesfriedSterbweideenstalfriedSterbweideensthahl():
+def test_normalize_place_merges_friedenstal_friedensthahl():
     # "friedensthahl" (double-h) caused identity splits because it was not in
     # the curated group alongside "friedenstal" / "friedensthal".
     assert normalize_place("Friedenstal") == normalize_place("Friedensthahl")
@@ -491,9 +491,9 @@ def test_satellite_surname_group_does_not_merge_different_given_names():
     # Mirrors test_variant_table_does_not_merge_unrelated_people: a different
     # given name under the same surname pair yields two distinct keys.
     table = load_variant_table()
-    keyfriedSterbweiderich = person_identity_key("Friedrich", _SURNAME_A, table)
+    key_friedrich = person_identity_key("Friedrich", _SURNAME_A, table)
     key_wilhelm = person_identity_key("Wilhelm", _SURNAME_B, table)
-    assert keyfriedSterbweiderich != key_wilhelm
+    assert key_friedrich != key_wilhelm
 
 
 # ---------------------------------------------------------------------------

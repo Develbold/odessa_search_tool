@@ -128,13 +128,13 @@ def test_spouse_candidate_uses_its_own_couples_marriage_year(monkeypatch):
         p for p in graph.people()
         if p.primary_given == "Anna" and p.primary_surname == "Weber" and p.birth_place == "Teplitz"
     )
-    youngfriedSterbweiderich = next(
+    young_friedrich = next(
         p for p in graph.people()
         if p.primary_given == "Friedrich" and p.birth_place == "Teplitz"
     )
 
     assert not any("Not linked as spouse" in note for note in young_anna.notes)
     assert any(
-        rel.type == "spouse" and {rel.person_a, rel.person_b} == {young_anna.id, youngfriedSterbweiderich.id}
+        rel.type == "spouse" and {rel.person_a, rel.person_b} == {young_anna.id, young_friedrich.id}
         for rel in graph.relationships()
     )

@@ -53,7 +53,7 @@ _REG_TEXT = (
     "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 
 def _snapshot(root: Path) -> list[tuple[str, int, int]]:
@@ -276,7 +276,7 @@ def test_api_people_exposes_linked_gedcom_agreeing_with_the_exported_ged(served)
         for p in people if p["linked_gedcom"]
     }
     assert true_names, "the subject at least is always linked"
-    exported = _indi_names(served.export_root / "GruneWoltdamm_Wilhelm_linked.ged")
+    exported = _indi_names(served.export_root / "Gruneberg_Wilhelm_linked.ged")
     assert exported == true_names, (
         "the linked_gedcom-true /api/people entries must agree with the people "
         "written into the exported linked GEDCOM"
@@ -371,7 +371,7 @@ def test_cli_export_does_not_pre_render_graphs(served):
     explorer renders when their page opens."""
     index = served.index
     assert "graphs_dir" not in index, "a CLI run must not write a graph store"
-    assert not (served.export_root / "GruneWoltdamm_Wilhelm_review_graphs").exists()
+    assert not (served.export_root / "Gruneberg_Wilhelm_review_graphs").exists()
 
     assert index["relationships"], "fixture must contain family edges"
     assert all("graph" not in person for person in index["people"]), (
@@ -484,7 +484,7 @@ def test_export_without_graphs_dir_renders_svg_on_demand(monkeypatch, tmp_path):
     assert index_path.is_file()
     index = json.loads(index_path.read_text(encoding="utf-8"))
     assert "graphs_dir" not in index
-    assert not (tmp_path / "GruneWoltdamm_Wilhelm_review_graphs").exists()
+    assert not (tmp_path / "Gruneberg_Wilhelm_review_graphs").exists()
 
     endpoint_ids = {
         endpoint
@@ -976,7 +976,7 @@ def test_pre_m008_png_export_serves_the_img_form(monkeypatch, tmp_path):
     # matching index entry (the PNG bytes are synthetic -- magic + payload,
     # INV-05: no real render, no real data).
     index = json.loads(index_path.read_text(encoding="utf-8"))
-    graphs_dir = tmp_path / "GruneWoltdamm_Wilhelm_review_graphs"
+    graphs_dir = tmp_path / "Gruneberg_Wilhelm_review_graphs"
     graphs_dir.mkdir()
     index["graphs_dir"] = graphs_dir.name
     endpoint_ids = {

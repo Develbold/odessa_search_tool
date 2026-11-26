@@ -118,7 +118,7 @@ _WILHELM2_TEXT = (
     "children:                  Magdalene         1899 Waldheim\n"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 _COMMENT_P1 = "birth year looks off by a decade"
 _COMMENT_MARRIAGE = "married 1923, not 1922"
 _COMMENT_REG_EDGE = "wrong father for Lydia"

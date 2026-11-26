@@ -31,7 +31,7 @@ embeds no personal data and prints counts and ids only. Output files go to
 
 Usage:
   python3 scripts/replay_stored_corpus.py \
-      --index odessa_results/MusterWoltdamm_Lydia_review.json \
+      --index odessa_results/Musterberg_Lydia_review.json \
       --subject <Given>|<Surname> --subject <Given>|<Surname> \
       --output-dir odessa_results/M060_S06_replay_graph \
       [--no-death-before-family-reattach]
@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
                              "omit for the full cross product")
     parser.add_argument("--output-dir", required=True,
                         help="must be a gitignored directory")
-    parser.add_argument("--export-base-name", default="MusterWoltdamm_Lydia")
+    parser.add_argument("--export-base-name", default="Musterberg_Lydia")
     parser.add_argument("--no-death-before-family-reattach", action="store_true",
                         help="roll the S06 family move back (sub-pass 7 only)")
     parser.add_argument("--min-confidence", type=float, default=0.5)

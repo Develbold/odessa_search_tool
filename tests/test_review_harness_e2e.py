@@ -89,7 +89,7 @@ _REG_TEXT = (
 # register document.
 _PROSE_TEXT = "Heinrich Gruneberg married Lydia Steinmark in 1926.\n"
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 _COMMENT_P1 = "flip demo: birth year off by a decade"
 _COMMENT_MARRIAGE = "flip demo: married 1923, not 1922"

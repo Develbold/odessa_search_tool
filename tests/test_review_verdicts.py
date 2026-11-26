@@ -31,7 +31,7 @@ from odessa_tool.review_verdicts import (
 # Synthetic identifiers (INV-05)
 # ---------------------------------------------------------------------------
 
-_PERSON_ID = "p-gruneWoltdamm-wilhelm-1895"
+_PERSON_ID = "p-gruneberg-wilhelm-1895"
 _FACT_KIND = "birth_date"
 _FACT_ID = "fact-001"
 
@@ -42,9 +42,9 @@ _FACT_ID = "fact-001"
 
 
 def test_store_path_standard(tmp_path: Path) -> None:
-    index = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index = tmp_path / "Gruneberg_Wilhelm_review.json"
     result = store_path_for_index(index)
-    assert result == tmp_path / "GruneWoltdamm_Wilhelm_review_verdicts.jsonl"
+    assert result == tmp_path / "Gruneberg_Wilhelm_review_verdicts.jsonl"
     assert result.parent == index.parent
 
 
@@ -67,9 +67,9 @@ def test_store_path_stays_in_parent(tmp_path: Path) -> None:
 
 
 def test_for_index_derives_path(tmp_path: Path) -> None:
-    index = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index = tmp_path / "Gruneberg_Wilhelm_review.json"
     store = VerdictStore.for_index(index)
-    assert store.path == tmp_path / "GruneWoltdamm_Wilhelm_review_verdicts.jsonl"
+    assert store.path == tmp_path / "Gruneberg_Wilhelm_review_verdicts.jsonl"
 
 
 # ---------------------------------------------------------------------------

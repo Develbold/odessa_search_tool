@@ -5,7 +5,7 @@ family list (``oo`` sigil), 6 docs, 20,249 rows, one couple per row".  The
 real documents are the Sterbhagen Compilations under the ``Village Compilations``
 category, and they are **block-structured**, not a table::
 
-    -AHLWoltdamm-                     <- surname section marker
+    -AHLBERG-                     <- surname section marker
 
     Anna Ahlberg                  <- subject, column 0, "Given Surname"
     1880                          <- the subject's own stated year (optional)
@@ -120,7 +120,7 @@ Sterbhagen_TEXT = "\n".join(
         "NOTE: Capitalized given names are the names by which these individuals",
         "      were known.",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "",
         *Sterbhagen_BODY,
         "",
@@ -153,7 +153,7 @@ Sterbhagen_NAME_SHAPE_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "Anna (Christiana) Ahlberg",
         "        oo",
         "                ? Brenner",
@@ -175,7 +175,7 @@ Sterbhagen_TWO_COUPLES_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "Anna Ahlberg",
         "        oo",
         "                Johann Brenner",
@@ -195,7 +195,7 @@ Sterbhagen_NO_SUBJECT_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "        oo",
         "                Johann Brenner",
         Sterbhagen_RULE,
@@ -214,7 +214,7 @@ Sterbhagen_NO_SPOUSE_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "",
         "Anna Ahlberg",
         "        oo",
@@ -261,7 +261,7 @@ def test_fixture_is_a_block_list_with_six_couple_markers():
     ]
     assert len(marker_indexes) == 6
     assert lines.count(Sterbhagen_RULE) == 6
-    assert lines[7] == "-AHLWoltdamm-"
+    assert lines[7] == "-AHLBERG-"
     assert any(line.strip() == "-1-oo" for line in lines)
     assert any(line.strip() == "-2-oo" for line in lines)
     # Exactly one block states marriage data after the sigil.
@@ -441,7 +441,7 @@ def test_a_variant_spelling_stays_a_distinct_person(Sterbhagen_parser):
         [
             "Testdorf Village Families",
             "",
-            "-AHLWoltdamm-",
+            "-AHLBERG-",
             "Anna Ahlberg",
             "        oo",
             "                Johann Brenner",

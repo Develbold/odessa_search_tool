@@ -344,8 +344,8 @@ def _utc_now() -> str:
 def candidate_store_path_for_index(index_path: Path) -> Path:
     """Derive the candidate JSONL sidecar path from a ``_review.json`` index.
 
-    ``GruneWoltdamm_Wilhelm_review.json`` ->
-    ``GruneWoltdamm_Wilhelm_review_candidates.jsonl``
+    ``Gruneberg_Wilhelm_review.json`` ->
+    ``Gruneberg_Wilhelm_review_candidates.jsonl``
 
     The same convention ``review_verdicts.store_path_for_index`` uses for the
     verdict sidecar: a sibling of the index, never escaping its parent

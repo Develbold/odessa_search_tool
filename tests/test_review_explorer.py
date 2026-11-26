@@ -134,8 +134,8 @@ def _build_graph() -> PersonGraph:
 def export(tmp_path_factory) -> tuple[Path, Path]:
     """A real export written by the real exporter, in a temp dir."""
     root = tmp_path_factory.mktemp("review_export")
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -289,8 +289,8 @@ def _raw_request(
 def verdict_export(tmp_path_factory) -> tuple[Path, Path]:
     """A second, separate export used by all verdict write-path tests."""
     root = tmp_path_factory.mktemp("verdict_export")
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -870,7 +870,7 @@ def test_export_dir_untouched_by_documents_requests(server):
     _json(srv.base + f"/api/documents/{_sha1_name(URL_FAMILY)}")
     _json(srv.base + f"/api/documents/{_sha1_name(URL_REGISTER)}")
     _raw_get(srv.port, "/api/documents/..%2F..%2Findex.json")   # traversal
-    _raw_get(srv.port, "/api/documents/../../gruneWoltdamm_review.json")
+    _raw_get(srv.port, "/api/documents/../../gruneberg_review.json")
     _json(srv.base + "/api/documents/" + "0" * 40 + ".json")   # unknown name
 
     after = _snapshot(srv.export_root)
@@ -887,8 +887,8 @@ def relationships_verdict_server(tmp_path):
     ``test_export_dir_untouched_by_requests`` snapshots at its start)."""
     root = tmp_path / "relationships_verdict_export"
     root.mkdir()
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -1208,7 +1208,7 @@ def test_relationships_offline_battery_all_four_kinds_and_verdict_state(tmp_path
         ],
         "documents": [],
     }
-    index_path = tmp_path / "gruneWoltdamm_review.json"
+    index_path = tmp_path / "gruneberg_review.json"
     index_path.write_text(json.dumps(index), encoding="utf-8")
     session = ReviewSession(index, index_path, tmp_path)
 
@@ -1343,7 +1343,7 @@ def test_document_route_traversal_guard(server):
     status, _, payload = _raw_get(port, "/api/documents/..%2F..%2Findex.json")
     assert status == 404 and "documents-store" in payload["error"]
     # A literal ../ path is not even a document route (generic 404).
-    status, _, payload = _raw_get(port, "/api/documents/../../gruneWoltdamm_review.json")
+    status, _, payload = _raw_get(port, "/api/documents/../../gruneberg_review.json")
     assert status == 404
     # Uppercase hex is not a store filename.
     status, _, payload = _json(base + f"/api/documents/{_sha1_name(URL_FAMILY).upper()}")
@@ -1635,8 +1635,8 @@ def linked_server(tmp_path_factory) -> types.SimpleNamespace:
     # table resolves back to the exact Person the crawl created).
     root_id = graph.get_or_create_person("Wilhelm", "Gruneberg", VARIANTS, 0).id
     linked_ids = frozenset(graph.connected_people(root_id))
-    index_path = root / "gruneWoltdamm_review.json"
-    documents_dir = root / "gruneWoltdamm_review_documents"
+    index_path = root / "gruneberg_review.json"
+    documents_dir = root / "gruneberg_review_documents"
     export_review(
         graph,
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -1770,8 +1770,8 @@ def test_verdict_restart_persistence(tmp_path):
     """Verdicts survive an explorer restart: build a server, write a
     verdict, shut down, build a second server on the same index -- the
     verdict is present in the second server's GET /api/verdicts."""
-    index_path = tmp_path / "gruneWoltdamm_review.json"
-    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    index_path = tmp_path / "gruneberg_review.json"
+    docs_dir = tmp_path / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -2329,8 +2329,8 @@ def test_graphs_dir_absent_names_dynamic_svgs_for_family_people(tmp_path):
     """An export with no graphs_dir key (the default now) still produces a
     graph payload for every person: family-edged people name the on-demand
     ``P<n>.svg``, everyone else honestly reports no-family-edges."""
-    index_path = tmp_path / "gruneWoltdamm_review.json"
-    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    index_path = tmp_path / "gruneberg_review.json"
+    docs_dir = tmp_path / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -2371,9 +2371,9 @@ def test_graphs_dir_present_resolves_to_sibling_and_entries_pass_through(tmp_pat
     """Export with review_graphs_dir: graphs_dir resolves to the index's sibling,
     and S01 graph entries (file/reason) pass through unchanged."""
     from odessa_tool.review_export import export_review as _export_review
-    index_path = tmp_path / "gruneWoltdamm_review.json"
-    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
-    graphs_dir = tmp_path / "gruneWoltdamm_review_graphs"
+    index_path = tmp_path / "gruneberg_review.json"
+    docs_dir = tmp_path / "gruneberg_review_documents"
+    graphs_dir = tmp_path / "gruneberg_review_graphs"
     _export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -2408,9 +2408,9 @@ def test_person_entry_without_graph_key_falls_back_to_dynamic(tmp_path):
     """A person entry with no graph key under a graphs-bearing index still
     gets an on-demand SVG when the person has family edges; the static
     store simply has nothing to pass through for them."""
-    index_path = tmp_path / "gruneWoltdamm_review.json"
-    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
-    graphs_dir = tmp_path / "gruneWoltdamm_review_graphs"
+    index_path = tmp_path / "gruneberg_review.json"
+    docs_dir = tmp_path / "gruneberg_review_documents"
+    graphs_dir = tmp_path / "gruneberg_review_graphs"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -2436,8 +2436,8 @@ def test_person_entry_without_graph_key_falls_back_to_dynamic(tmp_path):
 def test_malformed_graphs_dir_raises_valueerror_naming_index(tmp_path, bad_name):
     """A malformed graphs_dir value in the index raises ValueError naming the
     index path."""
-    index_path = tmp_path / "gruneWoltdamm_review.json"
-    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    index_path = tmp_path / "gruneberg_review.json"
+    docs_dir = tmp_path / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -2496,9 +2496,9 @@ def graphs_export(tmp_path_factory) -> tuple[Path, Path, Path]:
     """A real export with a graphs store, built by the real exporter."""
     from odessa_tool.review_export import export_review as _export_review
     root = tmp_path_factory.mktemp("graphs_export")
-    index_path = root / "gruneWoltdamm_review.json"
-    docs_dir = root / "gruneWoltdamm_review_documents"
-    graphs_dir = root / "gruneWoltdamm_review_graphs"
+    index_path = root / "gruneberg_review.json"
+    docs_dir = root / "gruneberg_review_documents"
+    graphs_dir = root / "gruneberg_review_graphs"
     _export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -2605,7 +2605,7 @@ def test_graph_route_404_traversal_nested(graphs_server):
     # resolve() check.  We use a literal slash in the HTTP path so the
     # server sees the raw segments before unquote.
     srv = graphs_server
-    status, _, payload = _raw_get(srv.port, "/api/graphs/../../gruneWoltdamm_review.json")
+    status, _, payload = _raw_get(srv.port, "/api/graphs/../../gruneberg_review.json")
     # Either caught by the regex (bad name) or the traversal guard.
     assert status == 404
 
@@ -2767,9 +2767,9 @@ def pre_m008_png_export(tmp_path_factory) -> tuple[Path, Path]:
     (magic + payload, INV-05: no real render, no real data); the route
     serves bytes, and byte-identity is what must be proven."""
     root = tmp_path_factory.mktemp("pre_m008_png_export")
-    index_path = root / "gruneWoltdamm_review.json"
-    docs_dir = root / "gruneWoltdamm_review_documents"
-    graphs_dir = root / "gruneWoltdamm_review_graphs"
+    index_path = root / "gruneberg_review.json"
+    docs_dir = root / "gruneberg_review_documents"
+    graphs_dir = root / "gruneberg_review_graphs"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},
@@ -4689,8 +4689,8 @@ def test_shell_url_routing_reachable_over_live_server(server):
 def _fresh_server(tmp_path: Path) -> types.SimpleNamespace:
     """A throwaway explorer over a fresh export, so a write-path test never
     pollutes the shared module-scoped fixtures."""
-    index_path = tmp_path / "gruneWoltdamm_review.json"
-    docs_dir = tmp_path / "gruneWoltdamm_review_documents"
+    index_path = tmp_path / "gruneberg_review.json"
+    docs_dir = tmp_path / "gruneberg_review_documents"
     export_review(
         _build_graph(),
         {URL_FAMILY: FAMILY_TEXT, URL_REGISTER: REGISTER_TEXT},

@@ -262,7 +262,7 @@ def test_three_family_sheet_jakob_parents_are_linked():
 # INV-01 subject-relativity: the same THREE_FAMILY_SHEET must yield different
 # relatives per subject — only the couple containing the matched husband.
 
-def test_three_family_sheetfriedSterbweiderich_only_emma_as_spouse():
+def test_three_family_sheet_friedrich_only_emma_as_spouse():
     """For subject Friedrich Mueller, only Emma Dornbrunn must be a spouse candidate.
 
     T02 fix needed (INV-01): the current engine emits ALL sheet.wives for any
@@ -285,7 +285,7 @@ def test_three_family_sheetfriedSterbweiderich_only_emma_as_spouse():
     )
 
 
-def test_three_family_sheetfriedSterbweiderich_parents_are_wilhelm_and_sophie():
+def test_three_family_sheet_friedrich_parents_are_wilhelm_and_sophie():
     """For subject Friedrich Mueller, Wilhelm Mueller and Sophie Bergholz must
     be linked to him as parents (not to Anna Braun or to Johann Mueller).
 

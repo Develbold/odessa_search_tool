@@ -274,7 +274,7 @@ _P2_PARENTS = (
     "children:                 Otto             1 Jan 1890 Arzis\n"
     "children:                 August           1 Jan 1893 Arzis\n"
 )
-_P2_GRANDPARENTS_URL = "https://example.invalid/p2friedSterbweiderich_grandparents.txt"
+_P2_GRANDPARENTS_URL = "https://example.invalid/p2_friedrich_grandparents.txt"
 _P2_GRANDPARENTS = (
     "husband:   Brenner        Wilhelm          1 Jan 1835 Arzis\n"
     "wife:      Fischer        Martha           1 Jan 1837 Arzis\n"
