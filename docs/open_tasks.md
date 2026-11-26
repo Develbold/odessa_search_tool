@@ -10412,3 +10412,36 @@ restored content. The recovery archive
 (`.gsd/m069_inflight_recovery_2026-11-26/`) stays as the clean reference
 for the 14 lines GSD never committed.
 
+
+### 84.2 addendum — the final figures after the re-derivation and the M074 restoration (2026-11-26, evening)
+
+Supersedes the stale figures in 84 above; this is the verified state at
+the closing gate run:
+
+- Suite, both lines: the M069 line **4,277 passed / 0 failed**
+  (includes the merged census battery), the M074 line at its true
+  pre-removal head **4,629 passed / 0 failed** in its own venv.
+- Gates: `--tree` **0 hits**, `--history` **133 hits, 0 assertion
+  failures**, `--all-objects` sweep **8,923 hits** (the M074 line's
+  inherited original history re-imported with its restoration: the M058-era
+  reintroduction blobs plus the payload-era parents in that line's shared
+  base -- the accepted M060 residue, documented in 84.1).
+- Census final pass: **1,825 / 5,240** corpus persons attributed in
+  reachable history (clean **3,415**); row-shaped names in reachable
+  history: **928**; net-new surname candidates: **73**. The persons
+  attribute only through (a) the restored M074 line's inherited original
+  history (the M074-line M060 follow-up) and (b) the tracked D-17-sanctioned
+  residue on the M069 line (the variant table, isolated constants, prose
+  Hans owns).
+- The final replace map is stripped of the two known-collateral rule
+  classes (the bare `muller` rule that rewrote fold-probe expectations and
+  the bare RENZ rules that crossed the registry's underscore-joined
+  identity forms); the canonical map file reflects this. The
+  fold-probe and RENZ identity re-derivations are committed on the M069
+  line.
+- Parked as before: the per-family watchlist merge (requires each family's
+  tracked occurrences resolved first), the M074-line M060 pass, the
+  operator `.gsd`/ state split between the two checkouts (bundles/maps and
+  the recovery archive in the operator checkout's `.gsd/`; the corpus
+  snapshot, census report and proposal files in the census worktree's
+  `.gsd/`) -- consolidate at the next GSD session.
