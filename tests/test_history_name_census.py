@@ -191,7 +191,7 @@ def test_bigram_detection_both_orders_and_joins():
     for line in (
         "Adam Rehberg",
         "Rehberg, Adam  3 Jan 1900",
-        "rehWoltdamm_adam 1900",
+        "rehberg_adam 1900",
     ):
         hits = m.match_line(line, source="t4")
         assert [h for h in hits if h.token_class == "bi"], line
