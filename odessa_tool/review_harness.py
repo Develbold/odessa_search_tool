@@ -187,6 +187,9 @@ REASON_NO_SOURCE = "no recorded source"
 REASON_ABSENT_TEXT = "cited without stored text"
 REASON_TRUNCATED = "stored text truncated"
 REASON_PARTIAL_NAME = "partial name"
+# Reached only when a recognized identity-note prefix has a shape no
+# defined question covers: M070/S01 answers the four known shapes from the
+# canonical identity index, so this is a shape refusal, never a guess.
 REASON_IDENTITY_NOTE = "identity-layer note: no replay question defined"
 REASON_SOURCES_DISAGREE = "sources-disagree note: value reproduced by design (plurality policy)"
 REASON_UNRECOGNIZED_NOTE = "unrecognized warning note format"
@@ -1121,8 +1124,9 @@ def _classify_warning(export: ReviewExport, replay, fact: FactEntry,
 
     Judgments whose note cannot be honestly answered never reach the
     indexes: a partially-named owner (D-08) can never win a match, an
-    identity-layer note has no replay question yet, and an unrecognized
-    note format is never guessed.
+    identity-layer note whose shape no defined question covers keeps the
+    generic identity-note refusal (M070/S01), and an unrecognized note
+    format is never guessed.
     """
     verdict = rec["verdict"]
     comment = rec.get("comment") or ""

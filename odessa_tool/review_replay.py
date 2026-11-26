@@ -126,9 +126,10 @@ KIND_IDENTITY_NOTE = "identity_note"
 # wording with a different pattern (prose/list patterns).
 _SHEET_PC_PATTERN = "family_sheet_parent_child_fact"
 
-# The engine's identity-layer notes (graph.py), recognized but
-# deliberately not replayed into a question: no replay question is
-# defined for split/rejoin/merge judgments yet.
+# The engine's identity-layer notes (graph.py), recognized and given
+# their own kind marker so review_harness can ask the split/rejoin/merge
+# replay question (M070/S01).  The marker is what keeps them distinct
+# from an unrecognized note format, which is never guessed.
 _IDENTITY_NOTE_PREFIXES = (
     "Identity kept distinct",
     "Possible distinct person merged:",
@@ -298,8 +299,9 @@ def parse_warning_note(text: str, variant_table: VariantTable) -> ParsedWarning 
         )
     for prefix in _IDENTITY_NOTE_PREFIXES:
         if text.startswith(prefix):
-            # The whole note is the opaque blob: identity-layer judgments
-            # have no replay question yet, so nothing else is extracted.
+            # The whole note is the opaque blob: the split/rejoin/merge
+            # question (M070/S01) is answered from the identity index by
+            # review_harness, not from anything extractable here.
             return ParsedWarning(
                 kind=KIND_IDENTITY_NOTE, rel_type=None, reason=text,
                 endpoints=(), url=None, pattern=None,
