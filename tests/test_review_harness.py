@@ -2006,6 +2006,316 @@ def test_place_spellings_question_never_guesses(
     assert report.counts["unreplayable"] == (1 if expected_status == rh.STATUS_UNREPLAYABLE else 0)
 
 
+# ----------------------------------------------------------------------
+# M070/S01/T03: the four identity-note kinds' answers are pinned offline
+# ----------------------------------------------------------------------
+
+def _identity_replay_over(graph, *, corpus_readability=frozenset()):
+    """A real ``GraphReplay`` over a hand-built ``PersonGraph``.
+
+    The identity-note question reads only ``identity_keys_for`` and the
+    reproduced ``rejections`` scan -- every other surface is empty here
+    -- but the index, its inverse and the judgment parse are the
+    production code paths, and the graph is built by the real producers
+    (``get_or_create_person`` / ``merge_person_attrs``), never a
+    harness-side stub of the answer."""
+    table = rh.load_variant_table()
+    person_keys = {
+        person.id: rh.person_identity_key(
+            person.primary_given, person.primary_surname, table,
+        )
+        for person in graph.people()
+    }
+    judgments = tuple(
+        review_replay.WarningJudgment(
+            kind=parsed.kind, owner=person_keys[person.id],
+            rel_type=parsed.rel_type, endpoints=parsed.endpoints,
+            url=parsed.url, pattern=parsed.pattern,
+            reason=parsed.reason, note=note,
+        )
+        for person in graph.people()
+        for note in person.notes
+        for parsed in [review_replay.parse_warning_note(note, table)]
+        if parsed is not None
+    )
+    index = graph.identity_index_snapshot()
+    return review_replay.GraphReplay(
+        graph=graph, person_keys=person_keys, rejections=judgments,
+        parent_child_pairs=frozenset(), edge_records=frozenset(),
+        edge_types_by_pair={}, recorded_marriages=frozenset(),
+        sheet_rejections=frozenset(), relative_rejections=frozenset(),
+        marriage_refusals=frozenset(), marriage_conflicts=frozenset(),
+        lifespan_flags=frozenset(), visit_conflicts=frozenset(),
+        corpus_readability=frozenset(corpus_readability),
+        identity_key_counts={},
+        identity_index=index,
+        identity_keys_by_person={pid: key for key, pid in index.items()},
+    )
+
+
+def _classify_identity(replay, owner, note):
+    """Classify one identity note through the harness's own entry point.
+
+    ``export`` is unused by the identity-note question (the note, the
+    owner key and the replay are the whole question), so it is passed as
+    None rather than pretending otherwise."""
+    fact = rh.FactEntry(
+        fact_id="warn/P1/" + hashlib.sha1(
+            f"P1\x00{note}".encode("utf-8")
+        ).hexdigest()[:12],
+        kind="warning", entry={"text": note, "document_url": None},
+        owner={"id": "P1"},
+    )
+    return rh._classify_identity_note(
+        export=None, replay=replay, fact=fact,
+        rec={"verdict": "incorrect", "comment": ""},
+        owner=owner, note_text=note, document_url=None,
+    )
+
+
+def test_identity_kept_distinct_answers_still_split_rejoined_and_absent():
+    """M070/S01/T03: the split kind answers its defined question in every
+    identity state -- two canonical identities (still_split), one
+    (rejoined, gated on readability), none (not_derived, never a lift) --
+    and the same state answers the same word twice."""
+    from odessa_tool.graph import PersonGraph
+
+    table = rh.load_variant_table()
+    owner = rh.person_identity_key("Magdalene", "Gruneberg", table)
+
+    split_graph = PersonGraph()
+    split_graph.get_or_create_person("Magdalene", "Gruneberg", table, 0)
+    split_person = split_graph.get_or_create_person(
+        "Magdalene", "Gruneberg", table, 0, identity_suffix="1899",
+    )
+    split_note = next(
+        n for n in split_person.notes if n.startswith("Identity kept distinct")
+    )
+
+    # Two canonical identities under the name: still split (conservative).
+    split_replay = _identity_replay_over(split_graph)
+    assert len(split_replay.identity_keys_for(owner)) == 2
+    case = _classify_identity(split_replay, owner, split_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_STILL_REJECTED, "still_split", None,
+    )
+
+    # One canonical identity: the split dissolved -> rejoined, lifted.
+    rejoined_graph = PersonGraph()
+    rejoined_graph.get_or_create_person("Magdalene", "Gruneberg", table, 0)
+    rejoined_replay = _identity_replay_over(rejoined_graph)
+    assert len(rejoined_replay.identity_keys_for(owner)) == 1
+    case = _classify_identity(rejoined_replay, owner, split_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_REJECTION_LIFTED, "rejoined", None,
+    )
+
+    # The same rejoin on an unreadable store: the lift is withheld (MEM110),
+    # never guessed -- the answer word still names the state.
+    case = _classify_identity(
+        _identity_replay_over(
+            rejoined_graph,
+            corpus_readability=frozenset({"https://example.invalid/lost.txt"}),
+        ),
+        owner, split_note,
+    )
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_UNREPLAYABLE, "rejoined", rh.REASON_TRUNCATED,
+    )
+
+    # No identity at all: the name is absent from the replay -> not-derived
+    # (the T02 residual's zero-key boundary), never a lift claim.
+    empty_replay = _identity_replay_over(PersonGraph())
+    assert empty_replay.identity_keys_for(owner) == ()
+    case = _classify_identity(empty_replay, owner, split_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_NOT_DERIVED, "not_derived", None,
+    )
+    assert _classify_identity(empty_replay, owner, split_note) == case, (
+        "the same graph state and note must answer the same word twice"
+    )
+
+
+def test_possible_distinct_person_merged_answers_merged_split_and_absent():
+    """M070/S01/T03: the merge kind answers its defined question -- the
+    note reproduced on one identity (merged), two canonical identities
+    (split, gated), one identity with no note (not_derived)."""
+    from odessa_tool.graph import PersonGraph
+
+    table = rh.load_variant_table()
+    owner = rh.person_identity_key("Ludwig", "Fischer", table)
+
+    merged_graph = PersonGraph()
+    merged_person = merged_graph.get_or_create_person("Ludwig", "Fischer", table, 0)
+    merged_graph.merge_person_attrs(merged_person.id, birth_year="1890")
+    merged_graph.merge_person_attrs(merged_person.id, birth_year="1940")
+    merge_note = next(
+        n for n in merged_person.notes
+        if n.startswith("Possible distinct person merged:")
+    )
+    merged_replay = _identity_replay_over(merged_graph)
+    assert merged_replay.identity_keys_for(owner) == (
+        (owner.given, owner.surname, None),
+    )
+    case = _classify_identity(merged_replay, owner, merge_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_STILL_REJECTED, "merged", None,
+    )
+
+    # Two canonical identities: the replay keeps the mentions apart, so the
+    # complaint is lifted and the answer word is 'split'.
+    split_graph = PersonGraph()
+    split_graph.get_or_create_person("Ludwig", "Fischer", table, 0)
+    split_graph.get_or_create_person(
+        "Ludwig", "Fischer", table, 0, identity_suffix="1890",
+    )
+    split_replay = _identity_replay_over(split_graph)
+    assert len(split_replay.identity_keys_for(owner)) == 2
+    case = _classify_identity(split_replay, owner, merge_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_REJECTION_LIFTED, "split", None,
+    )
+    case = _classify_identity(
+        _identity_replay_over(
+            split_graph,
+            corpus_readability=frozenset({"https://example.invalid/lost.txt"}),
+        ),
+        owner, merge_note,
+    )
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_UNREPLAYABLE, "split", rh.REASON_TRUNCATED,
+    )
+
+    # One identity and the note no longer arises: not-derived, no lift.
+    plain_graph = PersonGraph()
+    plain_graph.get_or_create_person("Ludwig", "Fischer", table, 0)
+    case = _classify_identity(
+        _identity_replay_over(plain_graph), owner, merge_note,
+    )
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_NOT_DERIVED, "not_derived", None,
+    )
+
+
+def test_sources_disagree_keeps_its_value_level_refusal():
+    """M070/S01/T03: the plurality note is not a split/rejoin/merge state,
+    so it always answers its explicit refusal -- reproducibly, and
+    independent of how many same-named identities the replay holds."""
+    from odessa_tool.graph import PersonGraph
+    from odessa_tool.models import FactSource
+
+    table = rh.load_variant_table()
+    owner = rh.person_identity_key("Wilhelm", "Gruneberg", table)
+
+    graph = PersonGraph()
+    person = graph.get_or_create_person("Wilhelm", "Gruneberg", table, 0)
+    graph.merge_person_attrs(
+        person.id, birth_year="1 Jan 1906",
+        fact_sources={"birth_year": FactSource("https://example.invalid/a.txt", "row a")},
+    )
+    graph.merge_person_attrs(
+        person.id, birth_year="18 Jan 1908",
+        fact_sources={"birth_year": FactSource("https://example.invalid/b.txt", "row b")},
+    )
+    graph.merge_person_attrs(
+        person.id, birth_year="18 Jan 1908",
+        fact_sources={"birth_year": FactSource("https://example.invalid/c.txt", "row c")},
+    )
+    disagree_note = next(
+        n for n in person.notes if n.startswith("Sources disagree on")
+    )
+
+    replay = _identity_replay_over(graph)
+    case = _classify_identity(replay, owner, disagree_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_UNREPLAYABLE, "not_derived", rh.REASON_SOURCES_DISAGREE,
+    )
+    assert _classify_identity(replay, owner, disagree_note) == case, (
+        "the refusal must be reproducible"
+    )
+
+    # A split name gets the identical refusal: the identity population can
+    # never turn the value-level note into a state answer.
+    split_graph = PersonGraph()
+    split_graph.get_or_create_person("Wilhelm", "Gruneberg", table, 0)
+    split_graph.get_or_create_person(
+        "Wilhelm", "Gruneberg", table, 0, identity_suffix="1870",
+    )
+    split_case = _classify_identity(
+        _identity_replay_over(split_graph), owner, disagree_note,
+    )
+    assert (split_case.status, split_case.reason) == (
+        rh.STATUS_UNREPLAYABLE, rh.REASON_SOURCES_DISAGREE,
+    )
+
+
+def test_place_spellings_merged_answers_merged_and_not_merged():
+    """M070/S01/T03: the place kind answers 'merged' when the note is
+    reproduced OR the curated fold still holds, 'not_merged' (gated) only
+    when the fold dissolved, and returns None for a recognised prefix
+    whose shape no question covers (the caller keeps the generic refusal)."""
+    from odessa_tool.graph import PersonGraph
+
+    table = rh.load_variant_table()
+    owner = rh.person_identity_key("Heinrich", "Gruneberg", table)
+
+    # The engine still derives the merge note: still merged.
+    merged_graph = PersonGraph()
+    merged_person = merged_graph.get_or_create_person("Heinrich", "Gruneberg", table, 0)
+    merged_graph.merge_person_attrs(merged_person.id, birth_place="Neu Arzis")
+    merged_graph.merge_person_attrs(merged_person.id, birth_place="Neu Arcis")
+    place_note = next(
+        n for n in merged_person.notes if n.startswith("Place spellings merged:")
+    )
+    case = _classify_identity(_identity_replay_over(merged_graph), owner, place_note)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_STILL_REJECTED, "merged", None,
+    )
+
+    plain_graph = PersonGraph()
+    plain_graph.get_or_create_person("Heinrich", "Gruneberg", table, 0)
+    plain_replay = _identity_replay_over(plain_graph)
+
+    # This corpus no longer emits the note, but the curated groups still
+    # fold the stated spellings: the merge decision stands -> still merged.
+    fold_holds = (
+        "Place spellings merged: birth place 'Neu Arzis' and 'Neu Arcis' "
+        "are one place per the curated place groups -- keeping the first."
+    )
+    case = _classify_identity(plain_replay, owner, fold_holds)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_STILL_REJECTED, "merged", None,
+    )
+
+    # The fold no longer holds: the complaint is answered -> not_merged,
+    # lifted only when the whole store is readable.
+    dissolved = (
+        "Place spellings merged: birth place 'Waldheim' and 'Waldhem' are "
+        "one place per the curated place groups -- keeping the first."
+    )
+    case = _classify_identity(plain_replay, owner, dissolved)
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_REJECTION_LIFTED, "not_merged", None,
+    )
+    case = _classify_identity(
+        _identity_replay_over(
+            plain_graph,
+            corpus_readability=frozenset({"https://example.invalid/lost.txt"}),
+        ),
+        owner, dissolved,
+    )
+    assert (case.status, case.derived_now, case.reason) == (
+        rh.STATUS_UNREPLAYABLE, "not_merged", rh.REASON_TRUNCATED,
+    )
+
+    # A recognised prefix whose shape no defined question covers: None, so
+    # the caller keeps the generic identity-note refusal -- never guessed.
+    assert _classify_identity(
+        plain_replay, owner,
+        "Place spellings merged: two spellings were merged per the curated groups.",
+    ) is None
+
+
 def test_unrecognized_and_partial_name_warnings_are_honest_unreplayable(tmp_path):
     """A hand-written unrecognized note is never guessed into a judgment,
     and a partially-named owner can never win a replay match (D-08) --
@@ -2540,6 +2850,79 @@ def test_recall_report_classifies_still_missing_at_baseline(exported):
     assert report.counts["still_missing"] == 1
     assert report.counts["now_found"] == 0
     assert report.counts["unreplayable"] == 0
+
+
+def test_recall_same_named_gap_is_disambiguated_through_the_identity_index(exported):
+    """M070/S01/T03: a person recall names only (given, surname), so the
+    key-exact INV-02 match cannot tell a same-named gap from the export's
+    own people -- and it must not: the answer stays already-present.  What
+    disambiguates the gap is the replay's canonical identity index, which
+    reports the two identities the name covers (the 1895 default and the
+    1870 split) and the person each maps to, so the reviewer can see the
+    report landed on a same-named pair.  The companion absence (a name
+    with no canonical identity at all) reads an empty index and
+    still_missing: a genuine gap, not a name collision.  The index is a
+    reading surface only -- it never widens the recall match."""
+    index = exported.index
+    p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
+    p4 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="1870")
+    assert p1["id"] != p4["id"], (
+        "the fixture's same-named pair must be two export people (one key)"
+    )
+
+    store = VerdictStore.for_index(exported.index_path)
+    same_named = store.record_recall_person(
+        given="Wilhelm", surname="Gruneberg",
+        comment="the 1870 Wilhelm's children are still missing",
+    )
+    absent = store.record_recall_person(
+        given="Emil", surname="Gruneberg",
+        comment="no such person in the export",
+    )
+
+    report = rh.run_harness(exported.index_path)
+
+    # Key-exact, conservative: the export carries the name, so the report
+    # cannot be claimed found -- the index does not widen the match.
+    collision = _case_by_fact_id(report, same_named["fact_id"])
+    assert collision.status == rh.STATUS_UNREPLAYABLE
+    assert collision.reason == rh.REASON_ALREADY_PRESENT
+
+    # A name with no identity anywhere is an honest still-missing gap.
+    genuine = _case_by_fact_id(report, absent["fact_id"])
+    assert genuine.status == rh.STATUS_STILL_MISSING
+    assert genuine.reason is None
+
+    export = rh.load_review_export(exported.index_path)
+    replay = review_replay.replay_graph(export)
+    table = export.variant_table
+    wilhelm = rh.person_identity_key("Wilhelm", "Gruneberg", table)
+    emil = rh.person_identity_key("Emil", "Gruneberg", table)
+
+    # The disambiguation: one name key, two canonical identities, two
+    # distinct replayed people.  The index names which node is which side
+    # of the split, and only the split-off node carries the engine note.
+    identities = replay.identity_keys_for(wilhelm)
+    assert identities == (
+        (wilhelm.given, wilhelm.surname, None),
+        (wilhelm.given, wilhelm.surname, "1870"),
+    )
+    ids = [replay.identity_index[key] for key in identities]
+    assert len(set(ids)) == 2
+    assert {replay.person_keys[pid] for pid in ids} == {wilhelm}
+    assert replay.identity_key_counts[wilhelm] == 2
+    split_owners = {
+        person.id
+        for person in replay.graph.people()
+        if person.id in ids
+        and any(note.startswith("Identity kept distinct") for note in person.notes)
+    }
+    assert split_owners == {replay.identity_index[identities[1]]}
+
+    # The genuine gap: no canonical identity under that name at all, so the
+    # still_missing answer is attributable to absence, not to a collision.
+    assert replay.identity_keys_for(emil) == ()
+    assert emil not in replay.identity_key_counts
 
 
 def test_roadmap_demo_changed_engine_rule_moves_the_recall_to_now_found(

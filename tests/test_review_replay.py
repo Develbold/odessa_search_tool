@@ -520,6 +520,53 @@ def test_replay_identity_index_mirrors_the_live_canonical_index(exported):
     assert magdalene_keys == [(*magdalene_keys[0][:2], "1899")]
 
 
+def test_identity_index_keys_are_exactly_the_live_get_or_create_keys(exported):
+    """M070/S01/T03: every published index key is a key the live
+    ``get_or_create_person`` computes and matches -- re-entering it returns
+    the indexed person (idempotent), the graph's inverse reports it back,
+    the suffix is already canonical, and the indexed population is exactly
+    the matchable replayed people.  A replay-side reconstruction that
+    drifted from the live key would fail each of those."""
+    from odessa_tool.graph import _canonical_identity_suffix
+
+    export = _load(exported)
+    replay = rr.replay_graph(export)
+    table = export.variant_table
+
+    indexed_ids: set[str] = set()
+    for (given, surname, suffix), person_id in replay.identity_index.items():
+        assert suffix is None or suffix == _canonical_identity_suffix(suffix), (
+            "an index suffix must already be canonical"
+        )
+        # Re-entering the published key through the live function returns
+        # the indexed person: the key IS the live key.
+        person = replay.graph.get_or_create_person(
+            given, surname, table, 0, identity_suffix=suffix,
+        )
+        assert person.id == person_id
+        assert replay.graph.identity_index_key_for_person(person_id) == (
+            given, surname, suffix,
+        )
+        assert replay.identity_keys_by_person[person_id] == (given, surname, suffix)
+        person_key = replay.person_keys[person_id]
+        assert (person_key.given, person_key.surname) == (given, surname)
+        indexed_ids.add(person_id)
+    assert indexed_ids, "the fixture must populate the identity index"
+
+    # The population is exactly the matchable replayed people: every
+    # matchable person is indexed once, and a D-08 partial name (never
+    # indexable) is not.
+    for person in replay.graph.people():
+        if replay.person_keys[person.id].is_matchable:
+            assert person.id in indexed_ids, (
+                f"matchable person {person.id} must be indexed"
+            )
+        else:
+            assert person.id not in indexed_ids, (
+                f"non-matchable person {person.id} must never be indexed"
+            )
+
+
 # ----------------------------------------------------------------------
 # Determinism, honesty, silence
 # ----------------------------------------------------------------------
