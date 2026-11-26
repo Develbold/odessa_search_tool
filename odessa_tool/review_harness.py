@@ -69,8 +69,8 @@ Honest scope (D039 as amended by M004/S03):
   NOT replayed" is superseded for the five INV-03 judgment kinds by the
   whole-graph replay: those judgments are re-made by the real engine
   (extraction -> identity resolution -> sanity -> structural integrity
-  -> graph mutations) through ``crawl.process_search_hit``.  The
-  Every identity-note state question (finding 19a) reads the replay's
+  -> graph mutations) through ``crawl.process_search_hit``.  Every
+  identity-note state question (finding 19a) reads the replay's
   canonical identity index (M070/S01): "Identity kept distinct" answers
   ``still_rejected`` / ``rejection_lifted`` / ``not-derived`` by whether
   the owner's name has more than one / exactly one / zero canonical keys;
