@@ -25,7 +25,7 @@ _URL = "https://example.invalid/plain_death_remark.txt"
 
 _FAMILY_SHEET = "\n".join(
     [
-        "husband:   Steinmark     Sterbweiderich         1 Jan 1856 Arzis",
+        "husband:   Steinmark     Friedrich         1 Jan 1856 Arzis",
         "wife:      Quellenfeld   Christiana        1 Jan 1858 Arzis",
         "children:                 Otto              2 Mar 1880 Neu Arcis",
         "                          Sabine                                  died",
@@ -38,11 +38,11 @@ _REGISTER = "\n".join(
         "Neu Arcis Birth Records, 1900-1920",
         "",
         "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge",
-        "Steinmark, Sabine                             died          Sterbweiderich       Quellenfeld, Christiana 2766533/1 14",
-        "Steinmark, Otto              2 Mar  1880 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana 2766533/1 15",
-        "Steinmark, Pauline           25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana 2766533/1 17",
+        "Steinmark, Sabine                             died          Friedrich       Quellenfeld, Christiana 2766533/1 14",
+        "Steinmark, Otto              2 Mar  1880 Neu Arcis     Friedrich       Quellenfeld, Christiana 2766533/1 15",
+        "Steinmark, Pauline           25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana 2766533/1 17",
         "Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
-        "Kessler, Magdalene           15 Jul 1860 Arzis         Sterbweiderich       Weber, Christina         2766533/1 18",
+        "Kessler, Magdalene           15 Jul 1860 Arzis         Friedrich       Weber, Christina         2766533/1 18",
         "",
     ]
 )
@@ -53,7 +53,7 @@ def _fact(result, name):
 
 
 def test_family_sheet_bare_died_is_a_death_context_not_a_birth_place():
-    result = extract_relatives(_FAMILY_SHEET, "Sterbweiderich", "Steinmark", _URL)
+    result = extract_relatives(_FAMILY_SHEET, "Friedrich", "Steinmark", _URL)
     sabine = _fact(result, "Sabine Steinmark")
     assert sabine.birth_place is None
     assert sabine.birth_year is None
@@ -66,7 +66,7 @@ def test_family_sheet_bare_died_is_a_death_context_not_a_birth_place():
 
 def test_family_sheet_died_as_child_is_a_death_context():
     doc = _FAMILY_SHEET.replace("died", "died as child")
-    result = extract_relatives(doc, "Sterbweiderich", "Steinmark", _URL)
+    result = extract_relatives(doc, "Friedrich", "Steinmark", _URL)
     sabine = _fact(result, "Sabine Steinmark")
     assert sabine.birth_place is None
     assert sabine.death_context is not None
@@ -75,7 +75,7 @@ def test_family_sheet_died_as_child_is_a_death_context():
 
 def test_family_sheet_dated_died_tail_is_a_dated_death():
     doc = _FAMILY_SHEET.replace("died", "died 1890")
-    result = extract_relatives(doc, "Sterbweiderich", "Steinmark", _URL)
+    result = extract_relatives(doc, "Friedrich", "Steinmark", _URL)
     sabine = _fact(result, "Sabine Steinmark")
     assert sabine.birth_place is None
     assert sabine.death_year == "1890"
@@ -84,7 +84,7 @@ def test_family_sheet_dated_died_tail_is_a_dated_death():
 
 def test_a_real_place_beginning_with_the_verb_is_still_a_place():
     doc = _FAMILY_SHEET.replace("died", "Diedenhofen")
-    result = extract_relatives(doc, "Sterbweiderich", "Steinmark", _URL)
+    result = extract_relatives(doc, "Friedrich", "Steinmark", _URL)
     sabine = _fact(result, "Sabine Steinmark")
     assert sabine.birth_place == "Diedenhofen"
     assert sabine.death_context is None
@@ -113,13 +113,13 @@ def test_register_person_fact_carries_the_death_context():
 def test_a_spouse_summary_died_is_not_the_childs_death_context():
     doc = "\n".join(
         [
-            "husband:   Steinmark     Sterbweiderich         1 Jan 1856 Arzis",
+            "husband:   Steinmark     Friedrich         1 Jan 1856 Arzis",
             "wife:      Quellenfeld   Christiana        1 Jan 1858 Arzis",
             "children:                 Otto              2 Mar 1880 Neu Arcis   m. Marta Rehberg, died",
             "",
         ]
     )
-    result = extract_relatives(doc, "Sterbweiderich", "Steinmark", _URL)
+    result = extract_relatives(doc, "Friedrich", "Steinmark", _URL)
     otto = _fact(result, "Otto Steinmark")
     assert otto.birth_place == "Neu Arcis"
     assert otto.death_context is None

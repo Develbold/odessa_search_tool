@@ -39,6 +39,7 @@ from .models import (
     statement_write_counts,
 )
 from .normalization import (
+    PersonKey,
     VariantTable,
     load_variant_table,
     normalize_place,
@@ -1534,60 +1535,6 @@ def _note_spouse_generation_collision(
     )
 
 
-def _withhold_post_crawl_spouse_generation_collisions(
-    graph: PersonGraph, logger: logging.Logger,
-) -> int:
-    """Re-run the M069 spouse-generation guard over the finished graph.
-
-    The record-time guard (``_spouse_generation_conflict_for_pair``) asks
-    ancestor/descendant before pair-specific identities have finished
-    resolving, so the primary father/son collision's parent edge is not yet
-    in the graph when the phantom marriage fact is recorded and the fact
-    escapes it (recorded into the marriages block, no spouse edge -- so the
-    census still counts ``would_withhold``). This pass runs after
-    ``reconcile_family_consistency`` and re-asks the same predicate over the
-    finished graph, withholding each surviving phantom marriage.
-
-    INV-03 shape, exactly as the record-time guard: the marriage fact is not
-    recorded and the edge stays rejected, every Person node survives, and all
-    three records carry a reviewable note -- the two withheld endpoints plus
-    the spouse whose union already stands. The one INFO ledger line per
-    withheld union is name-free (person ids only) because the names a
-    reviewer needs live in those notes. INV-02 is untouched: the predicate
-    matches canonical surnames for equality only, never an edit-distance or
-    phonetic guess.
-
-    ``--no-spouse-generation-conflict`` rolls the whole pass back -- the
-    graph method returns [] so nothing is withheld, logged or annotated.
-    Returns the number of withheld phantom marriages."""
-    withheld = graph.withhold_spouse_generation_collisions()
-    for bride_id, phantom_id, standing_id, reason in withheld:
-        bride = graph.get_person(bride_id)
-        phantom = graph.get_person(phantom_id)
-        logger.info(
-            "[spouse-generation] action=withhold "
-            "reason=same-surname-grooms-one-generation-apart "
-            "withheld_a=%s withheld_b=%s standing=%s",
-            bride_id, phantom_id, standing_id or "none",
-        )
-        note = f"Marriage to {{}} not recorded: {reason}"
-        if bride is not None:
-            graph.merge_person_attrs(
-                bride_id,
-                notes=[note.format(phantom.display_name() if phantom is not None else phantom_id)],
-            )
-        if phantom is not None:
-            graph.merge_person_attrs(
-                phantom_id,
-                notes=[note.format(bride.display_name() if bride is not None else bride_id)],
-            )
-        if bride is not None and phantom is not None:
-            _note_spouse_generation_collision(
-                graph, bride, phantom, reason, standing_id or None,
-            )
-    return len(withheld)
-
-
 def _withhold_impossible_parent_child_edges(
     graph: PersonGraph,
     person: Person,
@@ -1745,12 +1692,43 @@ def _generation_gate_allows(
     return graph.within_generation_limit(person_id, max_generations)
 
 
+def _identity_gate_allows(key: PersonKey) -> bool:
+    """D-08/M071-S05: the enqueue gate for a NAME-KEYED queue entry.
+
+    A queue entry is a ``(given, surname, depth)`` name tuple whose only
+    jobs are to re-resolve that person at pop time (SearchQueue's resolver)
+    and to run that person's own name search.  A key missing either name
+    part can do neither:
+
+    * it never enters the identity name index (D-08), so the pop resolves
+      nothing and calls ``get_or_create_person`` with the bare name, which
+      MINTS a fresh placeholder Person -- birth-data-less, edge-less and
+      unanchored -- instead of reusing the anchored identity the source row
+      already produced (T01's ``_identity_anchor_index``).  That bare node
+      reaches ``graph.people()`` exports as a duplicate "Unknown Surname"
+      row, and the seeded descendant search runs under the bare name.
+    * ``site.search_all_categories`` folds the tuple into the phrase search
+      as ``"<given> <surname>"`` / ``"<surname> <given>"``; with either part
+      empty both collapse to the remaining part alone, a surname-only (or
+      given-only) phrase that cannot identify the person.
+
+    So such a person is recorded from its source row and keeps its node and
+    (with T01's anchor) its parent edges -- INV-03 keeps the person -- but is
+    never enqueued for its own search.  That matches what direct-first and
+    bfs already decline at the hop gate, and it leaves every NAMED
+    descendant's eligibility expansion untouched.  Apply this at every
+    name-keyed enqueue site; the relatives and sibling-clique loops already
+    require both name parts before they get here, so it is a no-op there.
+    """
+    return key.is_matchable
+
+
 def _seed_phase2_descendants(
     graph: PersonGraph,
     queue: SearchQueue,
     variant_table: VariantTable,
     visited_identities: set[tuple[str, str]],
-) -> None:
+) -> tuple[int, int]:
     """M027/S02: after ``activate_phase2``, seed the queue with every
     descendant of the collected direct-ancestor set that has not been
     visited yet, in a deterministic top-down order (generation descending
@@ -1761,14 +1739,27 @@ def _seed_phase2_descendants(
     (e.g. ``max_tree_search_depth`` = 0).  A descendant already sitting in
     the queue from phase 1 is re-seeded as a duplicate entry; the pop-time
     visited gate discards it, so the duplicate is harmless.
+
+    M071/S05/T03: a descendant whose canonical filed key is non-matchable
+    (D-08 -- a partially-named, anchored placeholder row) is NOT seeded.
+    Its name tuple neither resolves at pop nor forms a searchable phrase (see
+    ``_identity_gate_allows``), and before this gate the sweep minted a
+    fresh bare placeholder person per such filed name.  Returning the two
+    counts lets the phase transition log the sweep's shape in one line.
+
+    Returns ``(seeded, skipped_non_matchable)``.
     """
     seeds: list[tuple[tuple[int, int], int, str, tuple[str, str, int]]] = []
+    skipped_non_matchable = 0
     for person in graph.people():
         if not graph.is_phase2_descendant(person.id):
             continue
         key = person_identity_key(
             person.primary_given, person.primary_surname, variant_table,
         )
+        if not _identity_gate_allows(key):
+            skipped_non_matchable += 1
+            continue
         identity = (key.given, key.surname)
         if identity in visited_identities:
             continue
@@ -1787,6 +1778,7 @@ def _seed_phase2_descendants(
     seeds.sort()
     for _, _, _, entry in seeds:
         queue.append(entry)
+    return len(seeds), skipped_non_matchable
 
 
 # M060/S02 provenance guard: the column gutter of a register/family-sheet
@@ -1814,7 +1806,7 @@ def _leading_name_cell_identity(
     Deliberately narrow, because the guard it feeds must never withhold a
     legitimate fact: the cell is the text before the first column gutter, it
     must hold no label colon and no digit (a labeled family-sheet row such
-    as ``husband:   Brenner   Sterbweiderich  1 Mar 1850`` therefore never
+    as ``husband:   Brenner   Friedrich  1 Mar 1850`` therefore never
     qualifies), and the part before the comma must be ONE token. A row whose
     leading cell is a bare given name (a children-list line) or a year
     column has no parseable name cell and the guard simply does not run --
@@ -2652,8 +2644,12 @@ def process_search_hit(
         tuple[str, str], list[tuple[str, str, str | None, str | None, str | None, str | None]]
     ] = {}
     for pcf in extraction.parent_child_facts:
-        c_given, c_surname = split_full_name(pcf.child_name)
-        p_given, p_surname = split_full_name(pcf.parent_name)
+        c_given, c_surname = (
+            pcf.child_explicit_parts or split_full_name(pcf.child_name)
+        )
+        p_given, p_surname = (
+            pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
+        )
         if c_given and c_surname and p_given and p_surname:
             # D074: the parent side's identity resolution reads its own row
             # data when stated, else the record-context data extraction
@@ -2860,6 +2856,7 @@ def process_search_hit(
                         break
         fact_person = graph.get_or_create_person(
             fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
+            identity_anchor=pf.identity_anchor,
         )
         # M060/S02 provenance guard: a fact may only describe the person its
         # own source row names. When this fact is the row's own mention and
@@ -3203,9 +3200,27 @@ def process_search_hit(
         extraction.parent_child_facts, variant_table,
     )
     for pcf in extraction.parent_child_facts:
-        parent_given, parent_surname = split_full_name(pcf.parent_name)
-        child_given, child_surname = split_full_name(pcf.child_name)
-        if not (parent_given and parent_surname and child_given and child_surname):
+        # A partially-named side (exactly one usable name part) carries its
+        # explicit parts from extraction; the display name alone loses the
+        # empty part to split_full_name's single-token rule. The side may
+        # source this edge only through its name-independent source anchor
+        # (extraction's block+row identifier), which is what resolves it to
+        # that row's own Person instead of minting a fresh placeholder node
+        # and what keeps two placeholder rows apart. No anchor, no edge
+        # (INV-02: the person stays, the unprovable edge is withheld).
+        parent_given, parent_surname = (
+            pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
+        )
+        child_given, child_surname = (
+            pcf.child_explicit_parts or split_full_name(pcf.child_name)
+        )
+        if not (parent_given or parent_surname):
+            continue
+        if not (child_given or child_surname):
+            continue
+        if not (parent_given and parent_surname) and not pcf.parent_identity_anchor:
+            continue
+        if not (child_given and child_surname) and not pcf.child_identity_anchor:
             continue
         parent_key = person_identity_key(parent_given, parent_surname, variant_table)
         child_key = person_identity_key(child_given, child_surname, variant_table)
@@ -3313,6 +3328,7 @@ def process_search_hit(
                         parent_given, parent_surname, variant_table, parent_birth_year,
                     )
                 ),
+                identity_anchor=pcf.parent_identity_anchor,
             )
             # M042/S04 parent pair: the record's OWN other parent for this
             # child (extraction attaches it to every fact). Resolved with its
@@ -3438,6 +3454,7 @@ def process_search_hit(
         child_person = graph.get_or_create_person(
             child_given, child_surname, variant_table, depth + 1,
             identity_suffix=child_identity_suffix,
+            identity_anchor=pcf.child_identity_anchor,
         )
         # M061/S03: the positive counterpart of the withhold ledger below --
         # a mother cell written under the father's surname that the wife's
@@ -3819,6 +3836,19 @@ def process_search_hit(
             (child_key, child_given, child_surname, child_person.id, False),
         ):
             key_identity = (key.given, key.surname)
+            if queue is not None and not _identity_gate_allows(key):
+                # M071/S05/T03: a partially-named side is anchored by its
+                # source row (T01) and keeps its person + edge, but its
+                # (given, surname, depth) entry can neither resolve at pop
+                # nor be searched by name -- enqueuing it minted a fresh
+                # bare placeholder under every strategy once the hop gate
+                # allowed the depth.  Never enqueue it.
+                logger.debug(
+                    "[depth %d] [identity-gate] action=skip reason=non-matchable "
+                    "person=%s",
+                    depth, key_id,
+                )
+                continue
             if (
                 queue is not None
                 and _hop_gate_allows(
@@ -5248,14 +5278,37 @@ def run_crawl(
             and queue.tier_counts()["ancestor"] == 0
         ):
             graph.activate_phase2()
-            _seed_phase2_descendants(graph, queue, variant_table, visited_identities)
+            seeded, skipped_non_matchable = _seed_phase2_descendants(
+                graph, queue, variant_table, visited_identities,
+            )
             phase2_started = True
+            logger.info(
+                "Phase 2 (ancestors-first): seeded %d descendant(s) for the downward "
+                "sweep; %d partially-named descendant(s) skipped (D-08: a given-less "
+                "key can be neither re-resolved nor searched by name).",
+                seeded, skipped_non_matchable,
+            )
 
         if not queue or budget_exhausted:
             break
 
         entry = (given, surname, depth) = queue.popleft()
         key = person_identity_key(given, surname, variant_table)
+        if not _identity_gate_allows(key):
+            # M071/S05/T03 defensive mirror of the enqueue gate: the pop is
+            # where a bare name would MINT a fresh placeholder Person (a
+            # given-less key never resolves against the identity index), so
+            # the invariant is enforced here too.  Every enqueue site already
+            # refuses such an entry; a line here means a future site forgot
+            # its gate, which is why it warns rather than silently dropping.
+            # Name-free by design (structured log convention).
+            queue.append_tier.pop(entry, None)
+            logger.warning(
+                "[identity-gate] action=drop reason=non-matchable depth=%d "
+                "(a one-part name cannot be re-resolved or searched; no person minted)",
+                depth,
+            )
+            continue
         identity = (key.given, key.surname)
         if identity in visited_identities:
             queue.append_tier.pop(entry, None)
@@ -5458,12 +5511,6 @@ def run_crawl(
             "Family-consistency pass: %d correction(s) (see [family-consistency] ledger).",
             len(consistency_changes),
         )
-    # M069/S04: post-crawl spouse-generation re-check over the finished graph
-    # (the record-time guard cannot see a parent edge that pair-specific
-    # identity routing finalizes later). One name-free [spouse-generation]
-    # ledger line per withheld phantom, INV-03 notes on the three records,
-    # every person node kept; --no-spouse-generation-conflict rolls it back.
-    _withhold_post_crawl_spouse_generation_collisions(graph, logger)
     # M073/S02: the flagged count comes back from the pass itself, so the
     # multi-spouse question is answered once instead of in a second
     # person-by-person walk here.

@@ -101,7 +101,7 @@ def test_place_merge_keeps_the_incumbents_provenance():
 def test_no_fact_sources_records_no_provenance():
     g = PersonGraph()
     p = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
-    g.merge_person_attrs(p.id, birth_year="1902", birth_place="Sterbweideenstal", sex="M")
+    g.merge_person_attrs(p.id, birth_year="1902", birth_place="Friedenstal", sex="M")
     assert p.birth_year == "1902"
     assert p.fact_provenance == {}
 
@@ -112,13 +112,13 @@ def test_absent_or_none_field_records_nothing_and_overwrites_nothing():
     g.merge_person_attrs(
         p.id,
         birth_year="1902",
-        birth_place="Sterbweideenstal",
+        birth_place="Friedenstal",
         # Provenance for only one of the two winning fields, plus a None
         # entry: the other field's win records nothing.
         fact_sources={"birth_year": FactSource(_URL_A, "row A"), "birth_place": None},
     )
     assert p.fact_provenance == {"birth_year": FactSource(_URL_A, "row A")}
-    assert p.birth_place == "Sterbweideenstal"
+    assert p.birth_place == "Friedenstal"
     # A later None entry must not clear an incumbent's provenance either.
     g.merge_person_attrs(p.id, birth_year="1902", fact_sources={"birth_year": None})
     assert p.fact_provenance["birth_year"] == FactSource(_URL_A, "row A")

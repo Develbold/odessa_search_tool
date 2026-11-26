@@ -474,24 +474,24 @@ def _long_name_family() -> tuple[PersonGraph, str]:
     g = PersonGraph()
     fam = (
         ("Wilhelmine", "Steinmark"),  # the subject's parents
-        ("Sterbweiderich", "Steinmark"),
+        ("Friedrich", "Steinmark"),
         ("Konrad", "Steinmark"),  # the subject
         ("Katharina", "Steinmark"),  # long-name siblings: five on one row
         ("Euphrosina", "Steinmark"),
         ("Magdalene", "Steinmark"),
         ("Christiana", "Steinmark"),
         ("Dorothea", "Steinmark"),
-        ("Amalie", "Woltdammmann"),  # the spouse
+        ("Amalie", "Bergmann"),  # the spouse
         ("Gottlieb", "Steinmark"),  # three children on the children row
         ("Ludwig", "Steinmark"),
         ("Anna", "Steinmark"),
     )
     ids = {given: g.get_or_create_person(given, surname, VARIANTS, 1).id for given, surname in fam}
     for sibling in ("Katharina", "Euphrosina", "Magdalene", "Christiana", "Dorothea"):
-        _edge(g, "parent-child", ids["Sterbweiderich"], ids[sibling])
+        _edge(g, "parent-child", ids["Friedrich"], ids[sibling])
         _edge(g, "parent-child", ids["Wilhelmine"], ids[sibling])
         _edge(g, "sibling", ids["Konrad"], ids[sibling])
-    _edge(g, "parent-child", ids["Sterbweiderich"], ids["Konrad"])
+    _edge(g, "parent-child", ids["Friedrich"], ids["Konrad"])
     _edge(g, "parent-child", ids["Wilhelmine"], ids["Konrad"])
     _edge(g, "spouse", ids["Konrad"], ids["Amalie"])
     for child in ("Gottlieb", "Ludwig", "Anna"):
@@ -579,7 +579,7 @@ def test_name_collision_scale_binds_hard_when_centers_coincide():
 #: for.
 _LONG_GIVEN = (
     "Euphrosina", "Christiana", "Wilhelmine", "Magdalene", "Katharina",
-    "Elisabeth", "Karolina", "ElSterbweidee", "Barbara", "Johanna", "Pauline",
+    "Elisabeth", "Karolina", "Elfriede", "Barbara", "Johanna", "Pauline",
     "Justine", "Rosina", "Sabine", "Alide", "Marta", "Luise", "Adele",
     "Lydia", "Magdaline",
 )
@@ -591,7 +591,7 @@ def _dense_sibling_family() -> tuple[PersonGraph, str]:
     measured clearance factor reaches _LABEL_SCALE_MAX, so the horizontal
     stretch alone cannot separate them."""
     g = PersonGraph()
-    father = g.get_or_create_person("Sterbweiderich", "Achternkamp", VARIANTS, 1)
+    father = g.get_or_create_person("Friedrich", "Achternkamp", VARIANTS, 1)
     mother = g.get_or_create_person("Wilhelmine", "Quellenfeld", VARIANTS, 1)
     subject = g.get_or_create_person("Konrad", "Achternkamp", VARIANTS, 0)
     for parent in (father, mother):
@@ -625,7 +625,7 @@ def _small_long_name_family() -> tuple[PersonGraph, str]:
     measured factor stays below the ceiling, so every generational row
     must keep its single painted row."""
     g = PersonGraph()
-    father = g.get_or_create_person("Sterbweiderich", "Achternkamp", VARIANTS, 1)
+    father = g.get_or_create_person("Friedrich", "Achternkamp", VARIANTS, 1)
     mother = g.get_or_create_person("Wilhelmine", "Quellenfeld", VARIANTS, 1)
     subject = g.get_or_create_person("Konrad", "Achternkamp", VARIANTS, 0)
     for parent in (father, mother):

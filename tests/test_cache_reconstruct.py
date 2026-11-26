@@ -57,7 +57,7 @@ _DOC_URL_FINAL = ODESSA_BASE_URL + "/collections/families/stumpp_family.txt"
 _DOC_TEXT = (
     "husband:   Stumpp          Karl              15 Jan 1896 Alexanderhilf\n"
     "wife:      Braun           Sophie             3 Mar 1899 Arzis\n"
-    "children:                  Sterbweiderich          9 Jul 1922 Arzis\n"
+    "children:                  Friedrich          9 Jul 1922 Arzis\n"
 )
 
 # An inline synthetic search page with a POST form (the real site's

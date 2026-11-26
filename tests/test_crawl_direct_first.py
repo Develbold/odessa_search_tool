@@ -16,7 +16,7 @@ Stays offline using the same monkeypatch pattern as tests/test_crawl_budget.py:
 INV-05: all names are from SYNTHETIC_POOL (scan_personal_data.py) — no real
 personal data.  Synthetic fixture family:
   Root: Otto Brenner
-  Ancestors (depth 1): Sterbweiderich Brenner (father), Marta Keller (mother)
+  Ancestors (depth 1): Friedrich Brenner (father), Marta Keller (mother)
   Ancestors (depth 2): Wilhelm Brenner (grandfather), Martha Fischer (grandmother)
   Descendants: Karl Brenner (son), Emma Brenner (daughter)
   Collateral: August Brenner (sibling), Anna Weber (spouse)
@@ -39,7 +39,7 @@ from odessa_tool.models import SearchHit
 
 _URL_NUCLEAR = "https://example.invalid/otto_nuclear.txt"
 _URL_PARENTS = "https://example.invalid/otto_parents.txt"
-_URL_GRANDPARENTS = "https://example.invalid/Sterbweiderich_grandparents.txt"
+_URL_GRANDPARENTS = "https://example.invalid/friedrich_grandparents.txt"
 
 # Otto as husband; reveals wife (collateral) and children (descendants).
 _TEXT_NUCLEAR = (
@@ -49,22 +49,22 @@ _TEXT_NUCLEAR = (
     "children:                 Emma             1 Jan 1922 Arzis\n"
 )
 
-# Otto as child of Sterbweiderich/Marta; reveals parents (ancestors) and sibling August.
+# Otto as child of Friedrich/Marta; reveals parents (ancestors) and sibling August.
 _TEXT_PARENTS = (
-    "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Brenner        Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
     "children:                 Otto             1 Jan 1890 Arzis\n"
     "children:                 August           1 Jan 1893 Arzis\n"
 )
 
-# Sterbweiderich as child of Wilhelm/Martha; reveals grandparents.
+# Friedrich as child of Wilhelm/Martha; reveals grandparents.
 _TEXT_GRANDPARENTS = (
     "husband:   Brenner        Wilhelm          1 Jan 1835 Arzis\n"
     "wife:      Fischer        Martha           1 Jan 1837 Arzis\n"
-    "children:                 Sterbweiderich        1 Jan 1860 Arzis\n"
+    "children:                 Friedrich        1 Jan 1860 Arzis\n"
 )
 
-_KNOWN_ANCESTORS = {"Sterbweiderich", "Marta", "Wilhelm", "Martha"}
+_KNOWN_ANCESTORS = {"Friedrich", "Marta", "Wilhelm", "Martha"}
 _KNOWN_DESCENDANTS = {"Karl", "Emma"}
 _KNOWN_COLLATERAL = {"August", "Anna"}
 _ALL_RELATIVES = _KNOWN_ANCESTORS | _KNOWN_DESCENDANTS | _KNOWN_COLLATERAL
@@ -72,13 +72,13 @@ _ALL_RELATIVES = _KNOWN_ANCESTORS | _KNOWN_DESCENDANTS | _KNOWN_COLLATERAL
 
 def _make_stubs(
     hits_for_otto: list[SearchHit],
-    hits_for_Sterbweiderich: list[SearchHit] | None = None,
+    hits_forfriedSterbweiderich: list[SearchHit] | None = None,
     *,
     extra_hits: dict[tuple[str, str], list[SearchHit]] | None = None,
 ):
     """Return (fake_discover_form, fake_search_all_categories, fake_fetch_document).
 
-    hits_for_otto and hits_for_Sterbweiderich are per-person hit lists.  All
+    hits_for_otto and hits_forfriedSterbweiderich are per-person hit lists.  All
     other people return no hits.  extra_hits overrides specific (given, surname) pairs.
     """
     docs: dict[str, str] = {
@@ -98,8 +98,8 @@ def _make_stubs(
             return extra_hits[key]
         if key == ("Otto", "Brenner"):
             return hits_for_otto
-        if hits_for_Sterbweiderich is not None and key == ("Sterbweiderich", "Brenner"):
-            return hits_for_Sterbweiderich
+        if hits_forfriedSterbweiderich is not None and key == ("Friedrich", "Brenner"):
+            return hits_forfriedSterbweiderich
         return []
 
     def fake_fetch_document(session, url, logger):
@@ -158,10 +158,10 @@ def test_ancestors_searched_before_descendants_and_collateral(monkeypatch):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_for_Sterbweiderich = [
+    hits_forfriedSterbweiderich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_for_Sterbweiderich)
+    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
     calls = _run(_config(max_tree_search_depth=2), stubs, monkeypatch)
 
     given_names = [g for g, _ in calls]
@@ -197,9 +197,9 @@ def test_ancestors_searched_before_descendants_and_collateral(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_late_discovered_ancestor_searched_before_earlier_queued_collateral(monkeypatch):
-    """The ancestor Sterbweiderich is discovered in Hit 2 of Otto's search, meaning
+    """The ancestor Friedrich is discovered in Hit 2 of Otto's search, meaning
     Anna and Karl/Emma (collateral/descendants from Hit 1) are enqueued
-    before Sterbweiderich.  In direct-first mode Sterbweiderich must still be searched
+    before Friedrich.  In direct-first mode Friedrich must still be searched
     before Anna (earlier-enqueued collateral).
 
     This tests the pop-time re-classification guarantee: ordering is decided
@@ -207,24 +207,24 @@ def test_late_discovered_ancestor_searched_before_earlier_queued_collateral(monk
     all earlier-queued collateral entries.
     """
     # Hit ordering: nuclear first (enqueues Anna/Karl/Emma), parents second
-    # (enqueues Sterbweiderich/Marta/August).  Anna is enqueued before Sterbweiderich.
+    # (enqueues Friedrich/Marta/August).  Anna is enqueued before Friedrich.
     hits_for_otto = [
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_for_Sterbweiderich=[])
+    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich=[])
     calls = _run(_config(max_tree_search_depth=1), stubs, monkeypatch)
 
     given_names = [g for g, _ in calls]
-    assert "Sterbweiderich" in given_names, "Sterbweiderich (ancestor) must be searched"
+    assert "Friedrich" in given_names, "Friedrich (ancestor) must be searched"
     assert "Anna" in given_names, "Anna (collateral) must be searched"
 
-    Sterbweiderich_pos = given_names.index("Sterbweiderich")
+    friedrich_pos = given_names.index("Friedrich")
     anna_pos = given_names.index("Anna")
-    assert Sterbweiderich_pos < anna_pos, (
-        f"Sterbweiderich (ancestor, enqueued late) must be searched before Anna "
+    assert friedrich_pos < anna_pos, (
+        f"Friedrich (ancestor, enqueued late) must be searched before Anna "
         f"(collateral, enqueued first). "
-        f"Got Sterbweiderich@{Sterbweiderich_pos}, Anna@{anna_pos} in: {given_names}"
+        f"Got Friedrich@{friedrich_pos}, Anna@{anna_pos} in: {given_names}"
     )
 
 
@@ -237,12 +237,12 @@ def test_late_discovered_ancestor_log_promotion(monkeypatch, caplog):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_for_Sterbweiderich=[])
+    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich=[])
     with caplog.at_level(logging.INFO, logger="test_crawl_direct_first"):
         calls = _run(_config(max_tree_search_depth=1), stubs, monkeypatch)
 
     given_names = [g for g, _ in calls]
-    assert given_names.index("Sterbweiderich") < given_names.index("Anna")
+    assert given_names.index("Friedrich") < given_names.index("Anna")
 
 
 # ---------------------------------------------------------------------------
@@ -263,13 +263,13 @@ def test_strategy_identical_eligibility(monkeypatch):
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_for_Sterbweiderich = [
+    hits_forfriedSterbweiderich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
 
     searched: dict[str, list[tuple[str, str]]] = {}
     for strategy in ("direct-first", "bfs"):
-        stubs = _make_stubs(hits_for_otto, hits_for_Sterbweiderich)
+        stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
         calls = _run(_config(max_tree_search_depth=2, strategy=strategy), stubs, monkeypatch)
         searched[strategy] = calls
 
@@ -303,12 +303,12 @@ def test_strategy_identical_eligibility(monkeypatch):
     # strict superset of the direct-first set.
     df1_calls = _run(
         _config(max_tree_search_depth=1, strategy="direct-first"),
-        _make_stubs(hits_for_otto, hits_for_Sterbweiderich),
+        _make_stubs(hits_for_otto, hits_forfriedSterbweiderich),
         monkeypatch,
     )
     af1_calls = _run(
         _config(max_tree_search_depth=1, strategy="ancestors-first"),
-        _make_stubs(hits_for_otto, hits_for_Sterbweiderich),
+        _make_stubs(hits_for_otto, hits_forfriedSterbweiderich),
         monkeypatch,
     )
     df1_set = set(df1_calls)
@@ -329,17 +329,17 @@ def test_bfs_search_order_is_fifo(monkeypatch):
     """BFS strategy produces arrival (FIFO) order for the fixture.
 
     With BFS, the search-call sequence matches the enqueue order:
-    Otto → Karl, Emma, Anna (from Hit 1) → Sterbweiderich, Marta, August (from Hit 2)
-    → Wilhelm, Martha (from Sterbweiderich's search).
+    Otto → Karl, Emma, Anna (from Hit 1) → Friedrich, Marta, August (from Hit 2)
+    → Wilhelm, Martha (from Friedrich's search).
     """
     hits_for_otto = [
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_for_Sterbweiderich = [
+    hits_forfriedSterbweiderich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
-    stubs = _make_stubs(hits_for_otto, hits_for_Sterbweiderich)
+    stubs = _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
     calls = _run(_config(max_tree_search_depth=2, strategy="bfs"), stubs, monkeypatch)
     given_names = [g for g, _ in calls]
 
@@ -347,7 +347,7 @@ def test_bfs_search_order_is_fifo(monkeypatch):
 
     # Depth-1 Hit-1 arrivals come before depth-1 Hit-2 arrivals in BFS
     depth1_hit1 = ["Karl", "Emma", "Anna"]   # from nuclear doc
-    depth1_hit2 = ["Sterbweiderich", "Marta", "August"]  # from parents doc
+    depth1_hit2 = ["Friedrich", "Marta", "August"]  # from parents doc
     for h1 in depth1_hit1:
         if h1 not in given_names:
             continue
@@ -519,15 +519,15 @@ def _run_graph(config, stubs, monkeypatch):
 
 
 def _full_fixture_hits():
-    """Otto's nuclear + parents sheets, and Sterbweiderich's grandparents sheet."""
+    """Otto's nuclear + parents sheets, and Friedrich's grandparents sheet."""
     hits_for_otto = [
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_for_Sterbweiderich = [
+    hits_forfriedSterbweiderich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
-    return _make_stubs(hits_for_otto, hits_for_Sterbweiderich)
+    return _make_stubs(hits_for_otto, hits_forfriedSterbweiderich)
 
 
 def test_ancestors_first_phase1_reaches_oldest_ancestors_beyond_hop_gate(monkeypatch):
@@ -557,7 +557,7 @@ def test_ancestors_first_phase1_reaches_oldest_ancestors_beyond_hop_gate(monkeyp
     # phase 2 re-anchoring.
     people_by_id = {p.id: p for p in graph.people()}
     ancestor_given = {people_by_id[pid].primary_given for pid in graph.direct_ancestors}
-    assert {"Sterbweiderich", "Marta", "Wilhelm", "Martha"}.issubset(ancestor_given), (
+    assert {"Friedrich", "Marta", "Wilhelm", "Martha"}.issubset(ancestor_given), (
         f"direct_ancestors missing a climbed ancestor: {ancestor_given}"
     )
 
@@ -607,11 +607,11 @@ def _full_fixture_with_grandchild():
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ]
-    hits_for_Sterbweiderich = [
+    hits_forfriedSterbweiderich = [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ]
     return _make_stubs(
-        hits_for_otto, hits_for_Sterbweiderich,
+        hits_for_otto, hits_forfriedSterbweiderich,
         extra_hits={("Karl", "Brenner"): [SearchHit(document_url=_URL_KARL_FAMILY, snippet=_TEXT_KARL_FAMILY)]},
     )
 
@@ -620,7 +620,7 @@ def test_ancestors_first_phase2_enumerates_descendants_beyond_the_hop_gate(monke
     """Phase 2 re-anchors on the collected direct ancestors and sweeps their
     descendants downward with no depth/generation cap: the grandchild Gustav
     (depth 2, beyond the max_tree_search_depth=1 hop gate) and the
-    collateral-through-ancestor August (Otto's sibling, a child of Sterbweiderich)
+    collateral-through-ancestor August (Otto's sibling, a child of Friedrich)
     are both searched.  Sophie -- Karl's spouse, married into the family, not
     a descendant of the ancestor set -- is NOT swept (sideways spread stays
     hop-capped)."""
@@ -637,7 +637,7 @@ def test_ancestors_first_phase2_enumerates_descendants_beyond_the_hop_gate(monke
         f"grandchild Gustav must be reached by the phase-2 downward sweep: {given_names}"
     )
     # August is collateral by root-relative lineage (Otto's sibling) but a
-    # descendant of Sterbweiderich -- the ancestor-anchored scope must reach him.
+    # descendant of Friedrich -- the ancestor-anchored scope must reach him.
     assert "August" in given_names, (
         f"collateral-through-ancestor August must be reached by phase 2: {given_names}"
     )

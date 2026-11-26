@@ -53,24 +53,24 @@ def _reg_doc(rows: list[str]) -> str:
     )
 
 
-# Five children of Sterbweiderich Steinmark + Christiana Quellenfeld.  NEITHER
-# parent has a name row: Sterbweiderich and Christiana occur only in the
+# Five children of Friedrich Steinmark + Christiana Quellenfeld.  NEITHER
+# parent has a name row: Friedrich and Christiana occur only in the
 # Father/Mother cells, which is exactly the shape the parent->child
 # derivation exists for (a child whose only trace is a parent's row).
 REG_CHILDREN_TEXT = _reg_doc([
-    _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Pauline", "25 Oct 1909", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Pauline", "25 Oct 1909", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Otto", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Otto", "9 Sep 1906", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
 ])
 
-_FATHER = ("Sterbweiderich", "Steinmark")
+_FATHER = ("Friedrich", "Steinmark")
 _MOTHER = ("Christiana", "Quellenfeld")
 _LYDIA = ("Lydia", "Steinmark")
 
@@ -122,16 +122,16 @@ def _register_child_candidates(given: str, surname: str):
 # ---------------------------------------------------------------------------
 
 def test_parent_cell_subject_mints_the_child_node():
-    """Replaying Sterbweiderich Steinmark alone -- a father cell in every row and
+    """Replaying Friedrich Steinmark alone -- a father cell in every row and
     no name row of his own -- must mint Lydia Steinmark as a node, carrying
     HER row's birth year, not the subject's (the subject states none)."""
     graph = _replay([_FATHER])
-    Sterbweiderich = _person_by_name(graph, _FATHER)
+    friedrich = _person_by_name(graph, _FATHER)
     lydia = _person_by_name(graph, _LYDIA)
-    assert Sterbweiderich is not None, "the replayed subject must be a node"
+    assert friedrich is not None, "the replayed subject must be a node"
     assert lydia is not None, "a child named only in a parent's row must become a node"
     assert lydia.birth_year == "20 Oct 1904"
-    assert Sterbweiderich.birth_year is None, "the subject's own row states no birth data"
+    assert friedrich.birth_year is None, "the subject's own row states no birth data"
 
 
 def test_parent_cell_subject_stores_a_parent_child_edge():
@@ -139,25 +139,25 @@ def test_parent_cell_subject_stores_a_parent_child_edge():
     ``person_a`` (parent) and the child in ``person_b`` -- the edge the
     GEDCOM FAM structure and the review explorer read."""
     graph = _replay([_FATHER])
-    Sterbweiderich = _person_by_name(graph, _FATHER)
+    friedrich = _person_by_name(graph, _FATHER)
     lydia = _person_by_name(graph, _LYDIA)
-    assert Sterbweiderich is not None and lydia is not None
-    edge = _directed_edge(graph, "parent-child", Sterbweiderich, lydia)
+    assert friedrich is not None and lydia is not None
+    edge = _directed_edge(graph, "parent-child", friedrich, lydia)
     assert edge is not None, "the derived child must carry a parent-child edge from the subject"
-    assert edge.person_a == Sterbweiderich.id
+    assert edge.person_a == friedrich.id
     assert edge.person_b == lydia.id
 
 
 def test_both_parent_cells_derive_edges_to_the_child():
     """The mother column derives the same relation independently: replaying
-    Sterbweiderich AND Christiana gives Lydia parent-child edges to BOTH parents,
+    Friedrich AND Christiana gives Lydia parent-child edges to BOTH parents,
     which is what a later recall of the child needs to resolve."""
     graph = _replay([_FATHER, _MOTHER])
-    Sterbweiderich = _person_by_name(graph, _FATHER)
+    friedrich = _person_by_name(graph, _FATHER)
     christiana = _person_by_name(graph, _MOTHER)
     lydia = _person_by_name(graph, _LYDIA)
-    assert Sterbweiderich is not None and christiana is not None and lydia is not None
-    father_edge = _directed_edge(graph, "parent-child", Sterbweiderich, lydia)
+    assert friedrich is not None and christiana is not None and lydia is not None
+    father_edge = _directed_edge(graph, "parent-child", friedrich, lydia)
     mother_edge = _directed_edge(graph, "parent-child", christiana, lydia)
     assert father_edge is not None, "father cell must derive the edge"
     assert mother_edge is not None, "mother cell must derive the edge"
@@ -204,15 +204,15 @@ def test_a_non_parent_subject_emits_no_register_child():
 # ---------------------------------------------------------------------------
 
 _IMPOSSIBLE_MOTHER_TEXT = _reg_doc([
-    _reg_row("Steinmark, Lydia", "16 Oct 1884", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Lydia", "16 Oct 1884", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Magdalene", "18 Jan 1886", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Magdalene", "18 Jan 1886", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Pauline", "25 Oct 1887", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Pauline", "25 Oct 1887", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Emma", "3 Jul 1888", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Emma", "3 Jul 1888", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Otto", "9 Sep 1889", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Otto", "9 Sep 1889", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
 ])
 

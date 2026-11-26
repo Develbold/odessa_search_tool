@@ -36,7 +36,7 @@ _SCRIPT_PATH = (
 )
 
 # SYNTHETIC_POOL vocabulary (INV-05).
-_GIVEN = "ElSterbweidee"
+_GIVEN = "Elfriede"
 _SURNAME = "Tannenfeld"
 _GIVEN_2 = "Wilhelm"
 _SURNAME_2 = "Gruneberg"

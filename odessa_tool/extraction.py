@@ -277,8 +277,8 @@ def _split_date_place(field: str) -> tuple[str | None, str | None]:
 def _parse_remarks(remarks: str) -> dict[str, str | DeathContext]:
     """Pull death and marriage date/place -- and a war-death reading --
     out of a row's free-text remarks column, e.g. "m. 27 Jan 1902 in
-    Arzis, d. 13 Jun 1929 in Sterbweideenstal", "d. 1927", "d. Jul 1929 in
-    Sterbweideenstal" (no day), or "d. in WW" / "vermisst im 1. Weltkrieg"
+    Arzis, d. 13 Jun 1929 in Friedenstal", "d. 1927", "d. Jul 1929 in
+    Friedenstal" (no day), or "d. in WW" / "vermisst im 1. Weltkrieg"
     (M045).  A remark like "m. Gottlieb Rehberg" (a child's spouse's
     name, not a date) is left alone -- only text that looks like a date
     (starts with a digit, or a month abbreviation) after "m."/"d." is
@@ -2688,7 +2688,7 @@ def extract_relatives(
             # M032: same-name split. Two same-named facts are two different
             # people, not the same person named from two angles, when either
             # (a) their own birth data conflicts beyond the machinery's
-            # threshold (the Sterbweiderich-no-children defect: father b. 1894 vs
+            # threshold (the Friedrich-no-children defect: father b. 1894 vs
             # infant b. 1914, a 20y gap), or (b) a death-before-birth
             # impossibility holds (docs §37 Case 2: an infant d. 1890
             # cannot be an adult b. 1907, even when the 13y birth gap sits

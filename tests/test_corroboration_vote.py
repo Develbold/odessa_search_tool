@@ -403,7 +403,7 @@ def test_corroboration_vote_survives_the_real_crawl_and_reaches_the_gedcom(
     The export-level note must round-trip through python-gedcom, because
     the URL-bearing note CONC-chunks at 200 chars and a raw-line grep
     would read only the first chunk."""
-    doc_a = _e2e_sheet("Sterbweiderich", "1930", "1906")
+    doc_a = _e2e_sheet("Friedrich", "1930", "1906")
     doc_b = _e2e_sheet("Anna", "1932", "18 Jan 1908")
     doc_c = _e2e_sheet("Konrad", "1934", "1908")
     graph = _run_vote_sheet_crawl(monkeypatch, doc_a, doc_b, doc_c)

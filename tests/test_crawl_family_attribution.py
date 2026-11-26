@@ -28,15 +28,15 @@ from odessa_tool.models import SearchHit
 # tests are self-contained and have no import dependency on extraction tests.
 _THREE_FAMILY_DOC_URL = "https://example.invalid/three_family.txt"
 _THREE_FAMILY_TEXT = (
-    "husband:  Mueller      Johann    1880 Sterbweideenstal\n"
+    "husband:  Mueller      Johann    1880 Friedenstal\n"
     "wife:     Braun        Anna      1884 Arzis\n"
     "children: Karl                   1905\n"
-    "father:   Mueller      Peter     1850 Sterbweideenstal\n"
+    "father:   Mueller      Peter     1850 Friedenstal\n"
     "mother:   Weber        Maria     1855 Arzis\n"
-    "husband:  Mueller      Sterbweiderich  1878 Tarutino\n"
+    "husband:  Mueller      Friedrich  1878 Tarutino\n"
     "wife:     Dornbrunn    Emma       1882 Tarutino\n"
-    "father:   Mueller      Wilhelm   1845 Sterbweideenstal\n"
-    "mother:   Woltdammholz     Sophie    1848 Sterbweideenstal\n"
+    "father:   Mueller      Wilhelm   1845 Friedenstal\n"
+    "mother:   Bergholz     Sophie    1848 Friedenstal\n"
     "husband:  Mueller      Jakob     1875 Arzis\n"
     "wife:     Quellenfeld  Rosina    1879 Arzis\n"
     "father:   Mueller      Andreas   1840 Tarutino\n"
@@ -47,8 +47,8 @@ _THREE_FAMILY_TEXT = (
 # data in the same compilation block.
 _CROWDED_DOC_URL = "https://example.invalid/crowded_names.txt"
 _CROWDED_TEXT = (
-    "husband:  Mueller      Johann    1870 Sterbweideenstal\n"
-    "wife:     Woltdammholz     Anna      1872 Sterbweideenstal\n"
+    "husband:  Mueller      Johann    1870 Friedenstal\n"
+    "wife:     Bergholz     Anna      1872 Friedenstal\n"
     "husband:  Mueller      Johann    1880 Tarutino\n"
     "wife:     Winteraue    Sophie    1882 Tarutino\n"
 )
@@ -155,9 +155,9 @@ def test_three_family_johann_parents_are_peter_and_maria(monkeypatch):
 
 
 def test_three_family_no_cross_family_grandparent_edge_to_anna(monkeypatch):
-    """Wilhelm Mueller and Sophie Woltdammholz must NOT appear as Anna Braun's parents.
+    """Wilhelm Mueller and Sophie Bergholz must NOT appear as Anna Braun's parents.
 
-    The pre-T02 engine positionally assigned parent_pairs[1] (Sterbweiderich's
+    The pre-T02 engine positionally assigned parent_pairs[1] (Friedrich's
     parents) as wife_father/wife_mother, producing a cross-family edge to
     Anna Braun (wives[0]). This test asserts the edge is absent in the graph.
     """
@@ -177,11 +177,11 @@ def test_three_family_no_cross_family_grandparent_edge_to_anna(monkeypatch):
     ]
 
     assert not any("Wilhelm" in n for n in anna_parent_names), (
-        f"Wilhelm Mueller (Sterbweiderich's father) must not be linked to Anna Braun. "
+        f"Wilhelm Mueller (Friedrich's father) must not be linked to Anna Braun. "
         f"Anna's parents: {anna_parent_names}"
     )
-    assert not any("Sophie" in n or "Woltdammholz" in n for n in anna_parent_names), (
-        f"Sophie Woltdammholz (Sterbweiderich's mother) must not be linked to Anna Braun. "
+    assert not any("Sophie" in n or "Bergholz" in n for n in anna_parent_names), (
+        f"Sophie Bergholz (Friedrich's mother) must not be linked to Anna Braun. "
         f"Anna's parents: {anna_parent_names}"
     )
 
@@ -237,48 +237,48 @@ def test_three_family_jakob_parents_are_linked_in_graph(monkeypatch):
 # Test group 2: subject-relativity (INV-01) at crawl level
 # ===========================================================================
 
-def test_three_family_Sterbweiderich_only_emma_as_spouse_in_graph(monkeypatch):
-    """For subject Sterbweiderich Mueller, only Emma Dornbrunn is his spouse in the graph.
+def test_three_familyfriedSterbweiderich_only_emma_as_spouse_in_graph(monkeypatch):
+    """For subject Friedrich Mueller, only Emma Dornbrunn is his spouse in the graph.
 
-    INV-01 at crawl level: the same document text must yield only Sterbweiderich's
-    couple when the crawl root is Sterbweiderich Mueller.
+    INV-01 at crawl level: the same document text must yield only Friedrich's
+    couple when the crawl root is Friedrich Mueller.
     """
-    _stub_three_family(monkeypatch, "Sterbweiderich", "Mueller")
-    graph = _run_crawl("Sterbweiderich", "Mueller")
+    _stub_three_family(monkeypatch, "Friedrich", "Mueller")
+    graph = _run_crawl("Friedrich", "Mueller")
     idx = _people_by_name(graph)
 
-    Sterbweiderich = _one(idx, "Sterbweiderich", "Mueller")
+    friedrich = _one(idx, "Friedrich", "Mueller")
     emma = _one(idx, "Emma", "Dornbrunn")
-    spouse_ids = _spouses_of(graph, Sterbweiderich.id)
+    spouse_ids = _spouses_of(graph, friedrich.id)
 
     assert emma.id in spouse_ids, (
-        f"Emma Dornbrunn must be Sterbweiderich's spouse. Spouse IDs: {spouse_ids}"
+        f"Emma Dornbrunn must be Friedrich's spouse. Spouse IDs: {spouse_ids}"
     )
     assert len(spouse_ids) == 1, (
-        f"Sterbweiderich Mueller must have exactly one spouse, got {len(spouse_ids)}: "
+        f"Friedrich Mueller must have exactly one spouse, got {len(spouse_ids)}: "
         f"{spouse_ids}"
     )
 
 
-def test_three_family_Sterbweiderich_parents_are_wilhelm_and_sophie_in_graph(monkeypatch):
-    """For subject Sterbweiderich Mueller, Wilhelm Mueller and Sophie Woltdammholz are his parents.
+def test_three_familyfriedSterbweiderich_parents_are_wilhelm_and_sophie_in_graph(monkeypatch):
+    """For subject Friedrich Mueller, Wilhelm Mueller and Sophie Bergholz are his parents.
 
     INV-01: the same document yields different grandparent attribution per subject.
     """
-    _stub_three_family(monkeypatch, "Sterbweiderich", "Mueller")
-    graph = _run_crawl("Sterbweiderich", "Mueller")
+    _stub_three_family(monkeypatch, "Friedrich", "Mueller")
+    graph = _run_crawl("Friedrich", "Mueller")
     idx = _people_by_name(graph)
 
-    Sterbweiderich = _one(idx, "Sterbweiderich", "Mueller")
+    friedrich = _one(idx, "Friedrich", "Mueller")
     wilhelm = _one(idx, "Wilhelm", "Mueller")
-    sophie = _one(idx, "Sophie", "Woltdammholz")
+    sophie = _one(idx, "Sophie", "Bergholz")
 
-    parents = _parents_of(graph, Sterbweiderich.id)
+    parents = _parents_of(graph, friedrich.id)
     assert wilhelm.id in parents, (
-        f"Wilhelm Mueller must be Sterbweiderich's parent. Sterbweiderich's parents: {parents}"
+        f"Wilhelm Mueller must be Friedrich's parent. Friedrich's parents: {parents}"
     )
     assert sophie.id in parents, (
-        f"Sophie Woltdammholz must be Sterbweiderich's parent. Sterbweiderich's parents: {parents}"
+        f"Sophie Bergholz must be Friedrich's parent. Friedrich's parents: {parents}"
     )
 
 
@@ -325,7 +325,7 @@ def test_crowded_same_named_cluster_distinct_person_nodes(monkeypatch):
     birth_years = {p.birth_year for p in johanns if p.birth_year}
 
     assert "1870" in birth_years, (
-        f"Johann Mueller 1870 (Sterbweideenstal) must appear as a distinct node. "
+        f"Johann Mueller 1870 (Friedenstal) must appear as a distinct node. "
         f"Found birth years: {birth_years}"
     )
     assert "1880" in birth_years, (
@@ -337,7 +337,7 @@ def test_crowded_same_named_cluster_distinct_person_nodes(monkeypatch):
 def test_crowded_same_named_cluster_own_spouses(monkeypatch):
     """Each Johann Mueller node must be linked only to his own spouse.
 
-    Johann 1870 -> Anna Woltdammholz; Johann 1880 -> Sophie Winteraue.
+    Johann 1870 -> Anna Bergholz; Johann 1880 -> Sophie Winteraue.
     Neither must hold the other couple's wife as a spouse.
     """
 
@@ -368,11 +368,11 @@ def test_crowded_same_named_cluster_own_spouses(monkeypatch):
     graph = crawl.run_crawl(config, _LOGGER)
     idx = _people_by_name(graph)
 
-    anna = idx.get(("Anna", "Woltdammholz"), [])
+    anna = idx.get(("Anna", "Bergholz"), [])
     sophie = idx.get(("Sophie", "Winteraue"), [])
 
     # We need at least these wives present
-    assert anna, "Anna Woltdammholz must appear as a person in the graph"
+    assert anna, "Anna Bergholz must appear as a person in the graph"
     assert sophie, "Sophie Winteraue must appear as a person in the graph"
 
     # Neither Johann should be married to both wives
@@ -382,6 +382,6 @@ def test_crowded_same_named_cluster_own_spouses(monkeypatch):
         sophie_ids = {p.id for p in sophie}
         both = (spouse_ids & anna_ids) and (spouse_ids & sophie_ids)
         assert not both, (
-            f"Johann Mueller {j.birth_year} must not be linked to both Anna Woltdammholz "
+            f"Johann Mueller {j.birth_year} must not be linked to both Anna Bergholz "
             f"AND Sophie Winteraue. Spouse IDs: {spouse_ids}"
         )

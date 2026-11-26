@@ -36,17 +36,17 @@ from odessa_tool.extraction import (
 # Each wife row carries its own "m. YYYY" remark so we get two distinct
 # MarriageFacts.
 MULTI_WIFE_SHEET = (
-    "husband:  Quellenfeld      Georg             1848 Sterbweideenstal  d. 1921\n"
+    "husband:  Quellenfeld      Georg             1848 Friedenstal  d. 1921\n"
     "wife 1:   Dornbrunn        Maria             1850 Arzis        m. 1872\n"
-    "wife 2:   Woltdammholz         Anna              1855 Tarutino     m. 1880\n"
-    "children: Karl                               1873 Sterbweideenstal\n"
-    "          Wilhelm                            1876 Sterbweideenstal\n"
+    "wife 2:   Bergholz         Anna              1855 Tarutino     m. 1880\n"
+    "children: Karl                               1873 Friedenstal\n"
+    "          Wilhelm                            1876 Friedenstal\n"
 )
 
 # (d): two husbands + one wife
 MULTI_HUSBAND_SHEET = (
-    "husband 1:  Quellenfeld    Georg             1848 Sterbweideenstal  m. 1870\n"
-    "husband 2:  Sommerweide    Sterbweiderich         1852 Tarutino     m. 1885\n"
+    "husband 1:  Quellenfeld    Georg             1848 Friedenstal  m. 1870\n"
+    "husband 2:  Sommerweide    Friedrich         1852 Tarutino     m. 1885\n"
     "wife:       Dornbrunn      Maria             1855 Arzis\n"
 )
 
@@ -54,46 +54,46 @@ MULTI_HUSBAND_SHEET = (
 #      either parent_pair, and husband_father/husband_mother/wife_father/
 #      wife_mother keep their standard positional assignment.
 MOTHER2_SHEET = (
-    "husband:  Quellenfeld      Georg             1848 Sterbweideenstal\n"
+    "husband:  Quellenfeld      Georg             1848 Friedenstal\n"
     "wife:     Dornbrunn        Maria             1850 Arzis\n"
-    "father:   Quellenfeld      Adam              1820 Sterbweideenstal\n"
+    "father:   Quellenfeld      Adam              1820 Friedenstal\n"
     "mother:   Winteraue        Elisabeth         1823 Arzis\n"
     "mother 2: Silberaue        Katharina         1826 Leipzig\n"
 )
 
 # (f): plain unnumbered single-spouse sheet (regression baseline)
 PLAIN_SHEET = (
-    "husband:  Quellenfeld      Georg             1848 Sterbweideenstal\n"
+    "husband:  Quellenfeld      Georg             1848 Friedenstal\n"
     "wife:     Dornbrunn        Maria             1850 Arzis        m. 1872\n"
-    "children: Karl                               1873 Sterbweideenstal\n"
+    "children: Karl                               1873 Friedenstal\n"
 )
 
 # T02 fixtures: parent-child attribution under ambiguous spouse lists.
 # Two husbands + one wife + children -- child edges must go to the wife only.
 MULTI_HUSBAND_WITH_CHILDREN_SHEET = (
-    "husband 1:  Quellenfeld    Georg             1848 Sterbweideenstal  m. 1870\n"
-    "husband 2:  Sommerweide    Sterbweiderich         1852 Tarutino     m. 1885\n"
+    "husband 1:  Quellenfeld    Georg             1848 Friedenstal  m. 1870\n"
+    "husband 2:  Sommerweide    Friedrich         1852 Tarutino     m. 1885\n"
     "wife:       Dornbrunn      Maria             1855 Arzis\n"
-    "children:   Karl                             1871 Sterbweideenstal\n"
-    "            Wilhelm                          1874 Sterbweideenstal\n"
+    "children:   Karl                             1871 Friedenstal\n"
+    "            Wilhelm                          1874 Friedenstal\n"
 )
 
 # Both sides numbered -- no parent edges at all, but children still emitted.
 BOTH_NUMBERED_WITH_CHILDREN_SHEET = (
-    "husband 1:  Quellenfeld    Georg             1848 Sterbweideenstal\n"
-    "husband 2:  Sommerweide    Sterbweiderich         1852 Tarutino\n"
+    "husband 1:  Quellenfeld    Georg             1848 Friedenstal\n"
+    "husband 2:  Sommerweide    Friedrich         1852 Tarutino\n"
     "wife 1:     Dornbrunn      Maria             1850 Arzis\n"
-    "wife 2:     Woltdammholz       Anna              1855 Tarutino\n"
-    "children:   Karl                             1873 Sterbweideenstal\n"
-    "            Wilhelm                          1876 Sterbweideenstal\n"
+    "wife 2:     Bergholz       Anna              1855 Tarutino\n"
+    "children:   Karl                             1873 Friedenstal\n"
+    "            Wilhelm                          1876 Friedenstal\n"
 )
 
 # Plain single-spouse sheet with two children -- baseline for INV-03 count comparison.
 PLAIN_WITH_TWO_CHILDREN_SHEET = (
-    "husband:  Quellenfeld      Georg             1848 Sterbweideenstal\n"
+    "husband:  Quellenfeld      Georg             1848 Friedenstal\n"
     "wife:     Dornbrunn        Maria             1850 Arzis        m. 1872\n"
-    "children: Karl                               1873 Sterbweideenstal\n"
-    "          Wilhelm                            1876 Sterbweideenstal\n"
+    "children: Karl                               1873 Friedenstal\n"
+    "          Wilhelm                            1876 Friedenstal\n"
 )
 
 
@@ -158,7 +158,7 @@ def test_multi_wife_both_wives_as_person_facts_when_subject_is_husband():
 def test_multi_wife_wife2_is_person_fact_when_subject_is_wife2():
     """When the crawl subject is wife 2, she must appear as is_subject=True."""
     result = extract_relatives(
-        MULTI_WIFE_SHEET, "Anna", "Woltdammholz", "https://example.invalid/doc.txt"
+        MULTI_WIFE_SHEET, "Anna", "Bergholz", "https://example.invalid/doc.txt"
     )
     subject_facts = [pf for pf in result.person_facts if pf.is_subject]
     assert subject_facts, "No is_subject PersonFact emitted for wife 2"
@@ -249,7 +249,7 @@ def test_multi_husband_sheet_both_husbands_in_list():
     assert len(sheet.husbands) == 2, f"Expected 2 husbands, got {sheet.husbands}"
     given = {h.given for h in sheet.husbands}
     assert "Georg" in given
-    assert "Sterbweiderich" in given
+    assert "Friedrich" in given
 
 
 def test_multi_husband_sheet_wife_present():
@@ -393,8 +393,8 @@ def test_multi_wife_children_attach_to_husband_only():
     assert not any("Dornbrunn" in n for n in parent_names), (
         f"Wife 1 (Dornbrunn) must not appear as parent: {parent_names}"
     )
-    assert not any("Woltdammholz" in n for n in parent_names), (
-        f"Wife 2 (Woltdammholz) must not appear as parent: {parent_names}"
+    assert not any("Bergholz" in n for n in parent_names), (
+        f"Wife 2 (Bergholz) must not appear as parent: {parent_names}"
     )
 
 

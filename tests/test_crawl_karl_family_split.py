@@ -104,7 +104,7 @@ _REGISTER = _register(
         _reg_row("Quirlbach, Johann", "10 May", "1881 Neu Arcis", "Karl", _MARRIED_CELL, pge="14"),
         _reg_row("Quirlbach, Karolina", "2 Mar", "1884 Neu Arcis", "Karl", _MARRIED_CELL, pge="15"),
         _reg_row("Quirlbach, Christina", "14 Nov", "1886 Neu Arcis", "Karl", f"Quirlbach, {_CONTROL_CELL_GIVEN}", pge="16"),
-        _reg_row("Weber, Otto", "2 Mar", "1884 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
+        _reg_row("Weber, Otto", "2 Mar", "1884 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
         _reg_row("Dornbrunn, Jakob", "28 Dec", "1886 Arzis", "Adam", "Quellmoor, Eva", pge="18"),
     ],
 )

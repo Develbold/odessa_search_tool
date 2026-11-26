@@ -56,7 +56,7 @@ _DOC_MISSING_SURNAME = "https://example.invalid/missing_surname.txt"
 _TEXT_MISSING_SURNAME = (
     "husband:   Ehrenhold       Georg            1870 Arzis\n"
     "wife:      unknown         Katharina        1875 Arzis\n"
-    "children:                  Sterbweiderich        1898 Arzis\n"
+    "children:                  Friedrich        1898 Arzis\n"
 )
 
 

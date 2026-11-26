@@ -1278,7 +1278,7 @@ def test_war_dead_person_exports_a_name_free_death_context_fact(tmp_path: Path):
     the review harness derives when replaying."""
     graph = PersonGraph()
     killed = DeathContext("World War I", "killed", "1918")
-    soldier = graph.get_or_create_person("Sterbweiderich", "Keller", VARIANTS, 0)
+    soldier = graph.get_or_create_person("Friedrich", "Keller", VARIANTS, 0)
     graph.merge_person_attrs(
         soldier.id,
         death_context=killed,
@@ -1315,7 +1315,7 @@ def test_war_dead_person_exports_a_name_free_death_context_fact(tmp_path: Path):
     # The fact itself is name-free: only war, kind, year, and the cited
     # document metadata -- never the person's given name or surname.
     serialized = json.dumps(fact)
-    assert "Sterbweiderich" not in serialized and "Keller" not in serialized
+    assert "Friedrich" not in serialized and "Keller" not in serialized
 
     # A missing remark states no year: the canonical string keeps the
     # separator with an empty year rather than inventing one.

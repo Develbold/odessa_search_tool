@@ -65,7 +65,7 @@ def _graph_with_spouse_family() -> tuple[PersonGraph, dict[str, object]]:
     """
     graph = PersonGraph()
     karl = _p(graph, "Karl", "Mustermann")
-    Sterbweiderich = _p(graph, "Sterbweiderich", "Mustermann")
+    friedrich = _p(graph, "Friedrich", "Mustermann")
     christine = _p(graph, "Christine", "Mueller")
     anna = _p(graph, "Anna", "Weber")
     maria = _p(graph, "Maria", "Weber")
@@ -78,8 +78,8 @@ def _graph_with_spouse_family() -> tuple[PersonGraph, dict[str, object]]:
     adele = _p(graph, "Adele", "Vogt")
     lydia = _p(graph, "Lydia", "Vogt")
 
-    _spouse(graph, Sterbweiderich, christine)
-    _pc(graph, Sterbweiderich, karl)
+    _spouse(graph, friedrich, christine)
+    _pc(graph, friedrich, karl)
     _pc(graph, christine, karl)
 
     _spouse(graph, karl, anna)
@@ -102,7 +102,7 @@ def _graph_with_spouse_family() -> tuple[PersonGraph, dict[str, object]]:
 
     return graph, {
         "root": karl,
-        "father": Sterbweiderich,
+        "father": friedrich,
         "mother": christine,
         "spouse": anna,
         "spouse_sibling": maria,
@@ -163,20 +163,20 @@ def test_closure_keeps_every_family_it_touches_whole() -> None:
 def test_closure_equals_kin_when_no_kin_shares_a_family_with_a_non_kin() -> None:
     graph = PersonGraph()
     karl = _p(graph, "Karl", "Mustermann")
-    Sterbweiderich = _p(graph, "Sterbweiderich", "Mustermann")
+    friedrich = _p(graph, "Friedrich", "Mustermann")
     christine = _p(graph, "Christine", "Mueller")
     anna = _p(graph, "Anna", "Mustermann")
 
-    _spouse(graph, Sterbweiderich, christine)
-    _pc(graph, Sterbweiderich, karl)
+    _spouse(graph, friedrich, christine)
+    _pc(graph, friedrich, karl)
     _pc(graph, christine, karl)
-    _pc(graph, Sterbweiderich, anna)
+    _pc(graph, friedrich, anna)
     _pc(graph, christine, anna)
 
     closure = kinship_family_closure_ids(graph, karl.id, 0.5)
     kin = kinship_dot_member_ids(kinship_of(graph, karl.id), karl.id)
 
-    assert closure == kin == _ids(karl, Sterbweiderich, christine, anna)
+    assert closure == kin == _ids(karl, friedrich, christine, anna)
 
 
 def test_closure_is_a_single_pass_and_does_not_follow_non_kin_outwards() -> None:
@@ -200,14 +200,14 @@ def test_closure_is_a_single_pass_and_does_not_follow_non_kin_outwards() -> None
 def test_closure_respects_min_confidence_for_the_family_pass() -> None:
     graph = PersonGraph()
     karl = _p(graph, "Karl", "Mustermann")
-    Sterbweiderich = _p(graph, "Sterbweiderich", "Mustermann")
+    friedrich = _p(graph, "Friedrich", "Mustermann")
     christine = _p(graph, "Christine", "Mueller")
     anna = _p(graph, "Anna", "Weber")
     wilhelm = _p(graph, "Wilhelm", "Weber")
     elisabeth = _p(graph, "Elisabeth", "Kessler")
 
-    _spouse(graph, Sterbweiderich, christine)
-    _pc(graph, Sterbweiderich, karl)
+    _spouse(graph, friedrich, christine)
+    _pc(graph, friedrich, karl)
     _pc(graph, christine, karl)
     _spouse(graph, karl, anna)
 
@@ -216,7 +216,7 @@ def test_closure_respects_min_confidence_for_the_family_pass() -> None:
     _pc(graph, wilhelm, anna, confidence=0.2)
     _pc(graph, elisabeth, anna, confidence=0.2)
 
-    seed = _ids(karl, Sterbweiderich, christine, anna)
+    seed = _ids(karl, friedrich, christine, anna)
 
     assert kinship_family_closure_ids(graph, karl.id, 0.5) == seed
     assert kinship_family_closure_ids(graph, karl.id, 0.0) == seed | _ids(

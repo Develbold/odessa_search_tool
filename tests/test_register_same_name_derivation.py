@@ -187,18 +187,18 @@ def test_parent_cell_only_subject_keeps_the_spouse_derivation():
     # birth data in. This pins that the ambiguity guard does not over-withhold
     # the parent-cell-only path.
     parent_only_doc = _doc(
-        _row("Weber, Lydia", "20 Oct", "1904", "Neu Arcis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1 14"),
-        _row("Weber, Magdalene", "18 Jan", "1908", "Neu Arcis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1 15"),
-        _row("Weber, Pauline", "25 Oct", "1909", "Neu Arcis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1 16"),
-        _row("Weber, Emma", "9 Sep", "1911", "Neu Arcis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1 17"),
-        _row("Weber, Otto", "12 Mar", "1913", "Neu Arcis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1 18"),
+        _row("Weber, Lydia", "20 Oct", "1904", "Neu Arcis", "Friedrich", "Quellenfeld, Christiana", "2766533/1 14"),
+        _row("Weber, Magdalene", "18 Jan", "1908", "Neu Arcis", "Friedrich", "Quellenfeld, Christiana", "2766533/1 15"),
+        _row("Weber, Pauline", "25 Oct", "1909", "Neu Arcis", "Friedrich", "Quellenfeld, Christiana", "2766533/1 16"),
+        _row("Weber, Emma", "9 Sep", "1911", "Neu Arcis", "Friedrich", "Quellenfeld, Christiana", "2766533/1 17"),
+        _row("Weber, Otto", "12 Mar", "1913", "Neu Arcis", "Friedrich", "Quellenfeld, Christiana", "2766533/1 18"),
     )
 
     r = register_candidates(
         parent_only_doc, "Christiana", "Quellenfeld", _URL,
         subject_birth_year="1881",
     )
-    assert [c.raw_name for c in _spouse_candidates(r)] == ["Sterbweiderich Weber"]
+    assert [c.raw_name for c in _spouse_candidates(r)] == ["Friedrich Weber"]
     # No name row means no parent pair, so no sibling is derived either.
     assert _sibling_candidates(r) == []
     # INV-03: the couple's five children are still derived -- withholding one

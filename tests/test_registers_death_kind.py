@@ -23,7 +23,7 @@ Pinned here:
   death demonstrably never enters a birth slot.
 
 All names are from SYNTHETIC_POOL (INV-05) -- the Weber/Mueller/Dornfeld/
-Steinmark/Quellenfeld/Woltdammmann/Kessler families already used by the
+Steinmark/Quellenfeld/Bergmann/Kessler families already used by the
 tracked fixtures; the real-corpus acceptance is the operator's warm-cache
 re-export at the main checkout, recorded in the slice plan, never
 fabricated here.
@@ -68,18 +68,18 @@ def _register_doc(title: str, rows: list[str]) -> str:
 
 
 # A pure death register: the when-blob is the DEATH date. The first row is
-# the register-shaped Woltdammmann pin: the deceased carries the same name as
+# the register-shaped Bergmann pin: the deceased carries the same name as
 # the father the row states (same given+surname), and the death date (29
 # Sep 1853) sits BEFORE the adult's real 1878 marriage -- pre-T03 the date
 # rode the birth slots; post-T03 it is death data on the split identity.
 DEATH_REGISTER_DOC = _register_doc(
     "Neu Arcis Death Records, 1850-1860 (R. Vennhaus)",
     [
-        "Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-        "Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-        "Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
+        "Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+        "Weber, Otto                   2 Mar 1854 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+        "Weber, Amalie                14 Nov 1855 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
         "Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            Quellmoor, Eva          1766532/1 109",
-        "Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       Quellenfeld, Christiana 2766533/1 14",
+        "Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       Quellenfeld, Christiana 2766533/1 14",
         "Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                                   2766533/1 14",
     ],
 )
@@ -107,17 +107,17 @@ DEATH_BIRTHPLACE_DOC = "\n".join([
     "Neu Arcis Death Records, 1861-1880 (R. Vennhaus)",
     "",
     _DEATH_BIRTHPLACE_HEADER,
-    _death_birthplace_row("Weber, Sterbweiderich", "29 Sep", "1853 Arzis", "Sterbweiderich", "Mueller, Christina", "1766533/1", "14  Arzis"),
-    _death_birthplace_row("Weber, Otto", "2 Mar", "1854 Arzis", "Sterbweiderich", "Mueller, Christina", "1766533/1", "14  Arzis"),
+    _death_birthplace_row("Weber, Friedrich", "29 Sep", "1853 Arzis", "Friedrich", "Mueller, Christina", "1766533/1", "14  Arzis"),
+    _death_birthplace_row("Weber, Otto", "2 Mar", "1854 Arzis", "Friedrich", "Mueller, Christina", "1766533/1", "14  Arzis"),
     _death_birthplace_row("Dornbrunn, Jakob", "28 Dec", "1856 Arzis", "Adam", "Quellmoor, Eva", "1766532/1", "109 Arzis"),
-    _death_birthplace_row("Steinmark, Magdalene", "18 Jan", "1858 Arzis", "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1", "14  Arzis"),
+    _death_birthplace_row("Steinmark, Magdalene", "18 Jan", "1858 Arzis", "Friedrich", "Quellenfeld, Christiana", "2766533/1", "14  Arzis"),
     _death_birthplace_row("Quellenfeld, Christiana", "23 Jun", "1858 Arzis", "Peter", "", "2766533/1", "14  Arzis"),
 ]) + "\n"
 
 # The register-shaped adult's own sheet: his birth data and his real 1878
 # marriage -- the marriage the infant death row must not kill.
 ADULT_SEED_DOC = (
-    "husband:   Weber            Sterbweiderich        1 Jan 1852 Arzis\n"
+    "husband:   Weber            Friedrich        1 Jan 1852 Arzis\n"
     "wife:      Mueller          Christina        1 Jan 1855 Arzis  m. 3 Jun 1878 in Arzis\n"
 )
 _ADULT_SEED_URL = "https://example.invalid/weber-seed.txt"
@@ -128,11 +128,11 @@ _ADULT_SEED_URL = "https://example.invalid/weber-seed.txt"
 BIRTH_DOC_DATA_LESS_ROW = _register_doc(
     "Neu Arcis Birth Records, 1850-1860 (R. Vennhaus)",
     [
-        "Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-        "Weber, Wilhelm                3 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-        "Weber, Wilhelm                                         Sterbweiderich       Mueller, Christina      1766533/1 14",
+        "Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+        "Weber, Wilhelm                3 Mar 1854 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+        "Weber, Wilhelm                                         Friedrich       Mueller, Christina      1766533/1 14",
         "Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            Quellmoor, Eva          1766532/1 109",
-        "Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       Quellenfeld, Christiana 2766533/1 14",
+        "Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       Quellenfeld, Christiana 2766533/1 14",
         "Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                                   2766533/1 14",
     ],
 )
@@ -145,11 +145,11 @@ _DATA_LESS_ROW_URL = "https://example.invalid/weber-undated-row.txt"
 KIND_UNDECIDABLE_DOC = _register_doc(
     "Film 1766533 - a Koblenz Extraction",
     [
-        "Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-        "Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-        "Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
+        "Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+        "Weber, Otto                   2 Mar 1854 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+        "Weber, Amalie                14 Nov 1855 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
         "Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            Quellmoor, Eva          1766532/1 109",
-        "Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       Quellenfeld, Christiana 2766533/1 14",
+        "Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       Quellenfeld, Christiana 2766533/1 14",
         "Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                                   2766533/1 14",
     ],
 )
@@ -165,11 +165,11 @@ DISAGREEING_DEATH_COLUMN_DOC = "\n".join([
     "Neu Arcis Birth Records (synthetic)",
     "",
     "Last, First                   Date   Date of Death  Place         Father          Mother",
-    "Weber, Sterbweiderich             29 Sep 1853           Arzis         Sterbweiderich       Mueller, Christina",
-    "Weber, Otto                   2 Mar 1854           Arzis         Sterbweiderich       Mueller, Christina",
-    "Weber, Amalie                14 Nov 1855           Arzis         Sterbweiderich       Mueller, Christina",
+    "Weber, Friedrich             29 Sep 1853           Arzis         Friedrich       Mueller, Christina",
+    "Weber, Otto                   2 Mar 1854           Arzis         Friedrich       Mueller, Christina",
+    "Weber, Amalie                14 Nov 1855           Arzis         Friedrich       Mueller, Christina",
     "Dornbrunn, Jakob             28 Dec 1856           Arzis         Adam            Quellmoor, Eva",
-    "Steinmark, Magdalene         18 Jan 1858           Arzis         Sterbweiderich       Quellenfeld, Christiana",
+    "Steinmark, Magdalene         18 Jan 1858           Arzis         Friedrich       Quellenfeld, Christiana",
     "Quellenfeld, Christiana      23 Jun 1858           Arzis         Peter",
 ]) + "\n"
 
@@ -177,11 +177,11 @@ DISAGREEING_BIRTH_COLUMN_DOC = "\n".join([
     "Neu Arcis Death Records (synthetic)",
     "",
     "Last, First     D/M   Year   Birth Date       Father          Mother",
-    "Weber, Sterbweiderich       1853   Arzis             Sterbweiderich       Mueller, Christina",
-    "Weber, Otto            1854   Arzis             Sterbweiderich       Mueller, Christina",
-    "Weber, Amalie          1855   Arzis             Sterbweiderich       Mueller, Christina",
+    "Weber, Friedrich       1853   Arzis             Friedrich       Mueller, Christina",
+    "Weber, Otto            1854   Arzis             Friedrich       Mueller, Christina",
+    "Weber, Amalie          1855   Arzis             Friedrich       Mueller, Christina",
     "Dornbrunn, Jakob       1856   Arzis             Adam            Quellmoor, Eva",
-    "Steinmark, Magdalene   1858   Arzis             Sterbweiderich       Quellenfeld, Christiana",
+    "Steinmark, Magdalene   1858   Arzis             Friedrich       Quellenfeld, Christiana",
     "Quellenfeld, Christiana 1858  Arzis             Peter",
 ]) + "\n"
 
@@ -192,13 +192,13 @@ MULTI_SECTION_DOC = "\n".join([
     "Neu Arcis Birth Records (synthetic)",
     "",
     _REG_HEADER,
-    "Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-    "Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-    "Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
+    "Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+    "Weber, Otto                   2 Mar 1854 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+    "Weber, Amalie                14 Nov 1855 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
     "Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            Quellmoor, Eva          1766532/1 109",
     "",
     "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge",
-    "Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       Quellenfeld, Christiana 2766533/1 14",
+    "Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       Quellenfeld, Christiana 2766533/1 14",
     "Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                                   2766533/1 14",
 ]) + "\n"
 
@@ -250,15 +250,15 @@ _BIRTH_GOLDEN_DOC = (
     "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge\n"
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-    "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
     "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109\n"
     "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8\n"
     "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
 )
 _MAGDALENE_RAW_ROW = (
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich"
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich"
     "       Quellenfeld, Christiana  2766533/1 14"
 )
 _GOLDEN_URL = "https://example.invalid/arc190ba.txt"
@@ -277,7 +277,7 @@ def test_kind_derivation_reads_the_document_leading_lines():
     assert _derive_record_kind(DEATH_REGISTER_DOC, index, header) == ("death", None)
     for title, want in (
         ("Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)", "birth"),
-        ("Geburtsregister von Sterbweideenstal", "birth"),
+        ("Geburtsregister von Friedenstal", "birth"),
         ("Neu Arcis Birth and Death Records", None),  # more than one class named
         ("Film 1766533 - a Koblenz Extraction", None),  # the survey's no-kind class
     ):
@@ -292,7 +292,7 @@ def test_german_kind_vocabulary():
         ("Geburtsregister von Arzis", "birth"),
         ("Geborene zu Neu Arcis, 1870-1880", "birth"),
         ("Todesfall-Register Neu Arcis", "death"),
-        ("Sterberegister von Sterbweideenstal", "death"),
+        ("Sterberegister von Friedenstal", "death"),
         ("Gestorbene zu Arzis", "death"),
         ("Taufregister von Arzis", "baptism"),
     ):
@@ -313,7 +313,7 @@ def test_death_kind_rows_state_death_data_and_never_birth_data():
         "a death-kind row's dates must never sit in the birth slots"
     )
     assert all(r.death_year is not None for r in rows)
-    deceased = next(r for r in rows if r.given == "Sterbweiderich" and r.surname == "Weber")
+    deceased = next(r for r in rows if r.given == "Friedrich" and r.surname == "Weber")
     assert deceased.death_year == "29 Sep 1853"
     assert deceased.death_place == "Arzis"
 
@@ -325,7 +325,7 @@ def test_death_register_birthplace_column_does_not_enter_death_place():
     "Neu Arcis 29 Neu Arcis" defect)."""
     rows = _parse_rows(DEATH_BIRTHPLACE_DOC)
     assert rows, "the death register with a Birthplace column parses (kind=death)"
-    deceased = next(r for r in rows if r.given == "Sterbweiderich" and r.surname == "Weber")
+    deceased = next(r for r in rows if r.given == "Friedrich" and r.surname == "Weber")
     assert deceased.death_year == "29 Sep 1853"
     assert deceased.death_place == "Arzis"
     for r in rows:
@@ -333,10 +333,10 @@ def test_death_register_birthplace_column_does_not_enter_death_place():
 
 
 def test_death_kind_candidates_emit_death_facts_with_no_birth_data_and_context_free_pcfs():
-    result = register_candidates(DEATH_REGISTER_DOC, "Sterbweiderich", "Weber", _DEATH_REGISTER_URL)
-    # Exactly two facts named Sterbweiderich Weber: the row's own mention
+    result = register_candidates(DEATH_REGISTER_DOC, "Friedrich", "Weber", _DEATH_REGISTER_URL)
+    # Exactly two facts named Friedrich Weber: the row's own mention
     # (subject, death data) and the father cell's mention (sex M, nothing).
-    weber_facts = [f for f in result.person_facts if f.raw_name == "Sterbweiderich Weber"]
+    weber_facts = [f for f in result.person_facts if f.raw_name == "Friedrich Weber"]
     assert len(weber_facts) == 2
     father_fact, deceased_fact = sorted(weber_facts, key=lambda f: f.is_subject)
     assert father_fact.sex == "M" and father_fact.death_year is None \
@@ -352,8 +352,8 @@ def test_death_kind_candidates_emit_death_facts_with_no_birth_data_and_context_f
     assert deceased_fact.context_birth_year is None and deceased_fact.context_birth_place is None
     # Both parent-child facts carry NO child birth data and no child
     # context -- the register describes a death, not a birth.
-    pcfs = [p for p in result.parent_child_facts if p.child_name == "Sterbweiderich Weber"]
-    assert {p.parent_name for p in pcfs} == {"Sterbweiderich Weber", "Christina Mueller"}
+    pcfs = [p for p in result.parent_child_facts if p.child_name == "Friedrich Weber"]
+    assert {p.parent_name for p in pcfs} == {"Friedrich Weber", "Christina Mueller"}
     assert all(
         p.child_birth_year is None and p.child_birth_place is None
         and p.child_context_birth_year is None and p.child_context_birth_place is None
@@ -396,7 +396,7 @@ def test_birth_kind_register_emission_is_byte_identical_golden():
             evidence={"birth_year": _MAGDALENE_RAW_ROW, "birth_place": _MAGDALENE_RAW_ROW},
         ),
         PersonFact(
-            raw_name="Sterbweiderich Steinmark", sex="M", document_url=_GOLDEN_URL,
+            raw_name="Friedrich Steinmark", sex="M", document_url=_GOLDEN_URL,
             evidence={"sex": _MAGDALENE_RAW_ROW},
             evidence_notes={"sex": "(father's surname inferred from the family surname)"},
             # M060/S02: a parent cell's fact is not the row's own mention --
@@ -413,7 +413,7 @@ def test_birth_kind_register_emission_is_byte_identical_golden():
     ]
     assert result.parent_child_facts == [
         ParentChildFact(
-            "Sterbweiderich Steinmark", "Magdalene Steinmark", _GOLDEN_URL, _MAGDALENE_RAW_ROW,
+            "Friedrich Steinmark", "Magdalene Steinmark", _GOLDEN_URL, _MAGDALENE_RAW_ROW,
             child_birth_year="18 Jan 1908", child_birth_place="Neu Arcis",
             evidence_note="(father's surname inferred from the family surname)",
             # M042/S04: the row's opposite column names this child's other
@@ -430,7 +430,7 @@ def test_birth_kind_register_emission_is_byte_identical_golden():
         ParentChildFact(
             "Christiana Quellenfeld", "Magdalene Steinmark", _GOLDEN_URL, _MAGDALENE_RAW_ROW,
             child_birth_year="18 Jan 1908", child_birth_place="Neu Arcis",
-            co_parent_name="Sterbweiderich Steinmark",
+            co_parent_name="Friedrich Steinmark",
             parent_cell_only=True,
             parent_sex="F",
             parent_cell_origin="register",
@@ -453,7 +453,7 @@ def test_kind_undecidable_document_refuses_and_logs(caplog):
     assert _parse_rows(KIND_UNDECIDABLE_DOC) == []
     assert registers._refusal_reason(KIND_UNDECIDABLE_DOC) == REFUSAL_KIND_UNDECIDABLE
     with caplog.at_level(logging.DEBUG, logger="odessa"):
-        result = register_candidates(KIND_UNDECIDABLE_DOC, "Sterbweiderich", "Weber", _URL)
+        result = register_candidates(KIND_UNDECIDABLE_DOC, "Friedrich", "Weber", _URL)
     assert not result.person_facts and not result.parent_child_facts
     assert any(
         REFUSAL_KIND_UNDECIDABLE in m and _URL in m for m in caplog.messages
@@ -465,7 +465,7 @@ def test_kind_disagrees_document_refuses_and_logs_both_directions(caplog):
         for doc in (DISAGREEING_DEATH_COLUMN_DOC, DISAGREEING_BIRTH_COLUMN_DOC):
             assert _parse_rows(doc) == []
             assert registers._refusal_reason(doc) == REFUSAL_KIND_DISAGREES
-            result = register_candidates(doc, "Sterbweiderich", "Weber", _URL)
+            result = register_candidates(doc, "Friedrich", "Weber", _URL)
             assert not result.person_facts and not result.parent_child_facts
     assert any(
         REFUSAL_KIND_DISAGREES in m and _URL in m for m in caplog.messages
@@ -476,7 +476,7 @@ def test_multi_section_document_refuses_and_logs(caplog):
     assert _parse_rows(MULTI_SECTION_DOC) == []
     assert registers._refusal_reason(MULTI_SECTION_DOC) == REFUSAL_MULTI_SECTION
     with caplog.at_level(logging.DEBUG, logger="odessa"):
-        result = register_candidates(MULTI_SECTION_DOC, "Sterbweiderich", "Weber", _URL)
+        result = register_candidates(MULTI_SECTION_DOC, "Friedrich", "Weber", _URL)
     assert not result.person_facts and not result.parent_child_facts
     assert any(
         REFUSAL_MULTI_SECTION in m and _URL in m for m in caplog.messages
@@ -494,14 +494,14 @@ def test_refusal_reason_codes_match_the_vocabulary_strings():
 # ----------------------------------------------------------------------
 
 def test_death_register_infant_reproduction_leaves_the_adult_unpoisoned(monkeypatch):
-    graph = _run_crawl(monkeypatch, "Sterbweiderich", "Weber", {
-        ("Sterbweiderich", "Weber"): [
+    graph = _run_crawl(monkeypatch, "Friedrich", "Weber", {
+        ("Friedrich", "Weber"): [
             SearchHit(document_url=_ADULT_SEED_URL, snippet=""),
             SearchHit(document_url=_DEATH_REGISTER_URL, snippet=""),
         ],
         ("Christina", "Mueller"): [],
     })
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    ids = _identities(graph, "friedrich", "weber")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     suffix, split_id = next((s, pid) for s, pid in ids.items() if s is not None)

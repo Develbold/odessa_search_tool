@@ -107,7 +107,7 @@ def test_eight_person_shape_matches_old_formula_after_every_step():
     graph, table, root = _graph_with_root()
     _assert_differential(graph, context="after root anchored: ")
 
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     grandfather = graph.get_or_create_person("Wilhelm", "Brenner", table, 2)
     uncle = graph.get_or_create_person("August", "Brenner", table, 2)
     sibling = graph.get_or_create_person("Anna", "Brenner", table, 1)
@@ -192,7 +192,7 @@ def test_isolates_stay_unconnected():
     """Created-but-never-linked people classify unconnected through other
     people's edges and re-classification cycles."""
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     isolate_a = graph.get_or_create_person("Given30001", "Surname30001", table, 1)
     isolate_b = graph.get_or_create_person("Given30002", "Surname30002", table, 1)
     graph.add_relationship(_rel("parent-child", father.id, root.id))
@@ -319,7 +319,7 @@ def test_set_generation_root_twice_and_re_anchor():
     nothing; a different root re-classifies everyone -- both formulas must
     agree through every step."""
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     grandfather = graph.get_or_create_person("Wilhelm", "Brenner", table, 2)
     graph.add_relationship(_rel("parent-child", grandfather.id, father.id))
     graph.add_relationship(_rel("parent-child", father.id, root.id))
@@ -407,7 +407,7 @@ def test_topology_version_bumps_per_actual_edge_and_root_anchor():
     graph, table, root = _graph_with_root()
     assert graph.topology_version == 1, "set_generation_root anchors the classification"
 
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     spouse = graph.get_or_create_person("Marta", "Keller", table, 1)
     assert graph.topology_version == 1, "person creation bumps identity, not topology"
     assert graph.identity_version == 3
@@ -439,7 +439,7 @@ def test_sets_reclassify_immediately_after_edge_addition():
     """After an edge addition the previously-built sets re-classify on the
     next lineage call with no explicit flush (the version check does it)."""
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     grandfather = graph.get_or_create_person("Wilhelm", "Brenner", table, 2)
     graph.add_relationship(_rel("parent-child", father.id, root.id))
     _assert_differential(graph, context="initial build: ")
@@ -473,7 +473,7 @@ def test_rebuild_runs_exactly_once_per_topology_version(monkeypatch):
     counting proxies installed on the networkx module (graph.py resolves
     nx.ancestors/nx.descendants/nx.node_connected_component at call time)."""
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     grandfather = graph.get_or_create_person("Wilhelm", "Brenner", table, 2)
     child = graph.get_or_create_person("Karl", "Tannberg", table, 1)
     graph.add_relationship(_rel("parent-child", grandfather.id, father.id))
@@ -534,7 +534,7 @@ def test_memo_sets_contain_only_graph_node_ids():
     is excluded from its own pcg sets (why the self-check must stay first)
     but is a member of its own component."""
     graph, table, root = _graph_with_root()
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     grandfather = graph.get_or_create_person("Wilhelm", "Brenner", table, 2)
     graph.add_relationship(_rel("parent-child", grandfather.id, father.id))
     graph.add_relationship(_rel("parent-child", father.id, root.id))

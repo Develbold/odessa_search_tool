@@ -24,14 +24,14 @@ _LOG = logging.getLogger("test_crawl_recall_seeding")
 
 _ROOT = ("Otto", "Weber")
 _SEED_A = ("Anna", "Ahrensfeld")
-_SEED_B = ("Sterbweiderich", "Kessler")
+_SEED_B = ("Friedrich", "Kessler")
 
-_SEED_B_DOC_URL = "https://example.invalid/seed_Sterbweiderich_kessler"
+_SEED_B_DOC_URL = "https://example.invalid/seedfriedSterbweiderich_kessler"
 # A family sheet where _SEED_B is the searched subject (husband), with a
 # spouse and a child.  Used to prove the terminal-seed contract: the seed
 # is searched, but its relatives are recorded and never queued.
 _SEED_B_DOC_TEXT = (
-    "husband:   Kessler         Sterbweiderich        1 Jan 1900 Arzis\n"
+    "husband:   Kessler         Friedrich        1 Jan 1900 Arzis\n"
     "wife:      Weber           Anna             2 Feb 1900 Arzis     m. 1920\n"
     "children:                  Karl             3 Mar 1925 Arzis\n"
 )
@@ -160,7 +160,7 @@ def test_live_recalls_seeded_root_first_with_provenance_note(tmp_path, monkeypat
     assert "2 seeded search subject(s)" in msg
     assert "0 fact-kind skipped" in msg
     assert "0 partial-name skipped" in msg
-    assert "Anna" not in msg and "Sterbweiderich" not in msg
+    assert "Anna" not in msg and "Friedrich" not in msg
 
 
 def test_live_recalls_are_seeded_at_max_depth_and_do_not_expand(tmp_path, monkeypatch):

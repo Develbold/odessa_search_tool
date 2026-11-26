@@ -12,7 +12,7 @@ seams that make it real:
   node a duplicate lookup returned (``_recorded_parent_statements``).
 
 Two synthetic family sheets share the child name Hans Brenner with different
-stated parent pairs (Otto Brenner + Marta Kessler vs Sterbweiderich Brenner +
+stated parent pairs (Otto Brenner + Marta Kessler vs Friedrich Brenner +
 Katharina Weber). The second sheet is reached as a search hit for the child,
 so its facts are the record's own statement about that name. Every name is
 drawn from ``scripts/scan_personal_data.py``'s SYNTHETIC_POOL (INV-05).
@@ -36,11 +36,11 @@ _DOC_B_URL = "https://example.invalid/parent_statement_b.txt"
 # Document A: the first family's sheet -- the child's default identity.
 _DOC_A = "\n".join(
     [
-        "Family group sheet extract, Sterbweideenstal (R. Vennhaus)",
+        "Family group sheet extract, Friedenstal (R. Vennhaus)",
         "",
-        "husband:   Brenner       Otto        1880 Sterbweideenstal",
-        "wife:      Kessler       Marta       1885 Sterbweideenstal",
-        "children:                 Hans        1905 Sterbweideenstal",
+        "husband:   Brenner       Otto        1880 Friedenstal",
+        "wife:      Kessler       Marta       1885 Friedenstal",
+        "children:                 Hans        1905 Friedenstal",
     ]
 )
 
@@ -51,9 +51,9 @@ _DOC_B = "\n".join(
     [
         "Family group sheet extract, Tarutino (R. Vennhaus)",
         "",
-        "husband:   Brenner       Sterbweiderich   1875 Sterbweideenstal",
+        "husband:   Brenner       Friedrich   1875 Friedenstal",
         "wife:      Weber         Katharina   1880 Neu Arzis",
-        "children:                 Hans        1905 Sterbweideenstal",
+        "children:                 Hans        1905 Friedenstal",
     ]
 )
 
@@ -63,13 +63,13 @@ _VARIANTS = load_variant_table()
 # as the crawl seam builds them (canonical name + the ROW's stated vitals).
 _A_PAIR = frozenset(
     {
-        build_parent_statement("Otto", "Brenner", "1880", "Sterbweideenstal", _VARIANTS),
-        build_parent_statement("Marta", "Kessler", "1885", "Sterbweideenstal", _VARIANTS),
+        build_parent_statement("Otto", "Brenner", "1880", "Friedenstal", _VARIANTS),
+        build_parent_statement("Marta", "Kessler", "1885", "Friedenstal", _VARIANTS),
     }
 )
 _B_PAIR = frozenset(
     {
-        build_parent_statement("Sterbweiderich", "Brenner", "1875", "Sterbweideenstal", _VARIANTS),
+        build_parent_statement("Friedrich", "Brenner", "1875", "Friedenstal", _VARIANTS),
         build_parent_statement("Katharina", "Weber", "1880", "Neu Arzis", _VARIANTS),
     }
 )
@@ -270,11 +270,11 @@ def test_rollback_flag_is_documented_and_reaches_the_config(tmp_path, monkeypatc
 
 _CONTEXT_DOC = "\n".join(
     [
-        "Family group sheet extract, Sterbweideenstal (R. Vennhaus)",
+        "Family group sheet extract, Friedenstal (R. Vennhaus)",
         "",
-        "husband:   Brenner       Otto        1880 Sterbweideenstal",
-        "wife:      Kessler       Marta       1885 Sterbweideenstal",
-        "children:                 Anna        1910 Sterbweideenstal",
+        "husband:   Brenner       Otto        1880 Friedenstal",
+        "wife:      Kessler       Marta       1885 Friedenstal",
+        "children:                 Anna        1910 Friedenstal",
     ]
 )
 
@@ -297,7 +297,7 @@ def test_record_seam_persists_the_row_statement_not_the_context_fallback(monkeyp
             ParentChildFact(
                 "Brenner, Otto", "Kessler, Anna", doc_url, "husband: Brenner Otto",
                 parent_context_birth_year="1880",
-                parent_context_birth_place="Sterbweideenstal",
+                parent_context_birth_place="Friedenstal",
                 child_birth_year="1910",
             )
         )

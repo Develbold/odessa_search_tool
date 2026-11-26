@@ -2017,7 +2017,7 @@ def test_shell_renders_the_warnings_section_with_verdict_controls():
 
 
 _RECALL_PERSON_BODY = {
-    "recall_kind": "person", "given": "Sterbweiderich", "surname": "Steinmark",
+    "recall_kind": "person", "given": "Friedrich", "surname": "Steinmark",
     "relation": "sibling", "anchor_person_id": "P1",
     "comment": "the brother the family sheet never mentions",
 }
@@ -2035,7 +2035,7 @@ def test_recall_post_person_anchored_round_trip(verdict_server):
     assert record["fact_id"].startswith("missing/")
     assert record["verdict"] == "missing"
     assert record["recall_kind"] == "person"
-    assert record["given"] == "Sterbweiderich" and record["surname"] == "Steinmark"
+    assert record["given"] == "Friedrich" and record["surname"] == "Steinmark"
     assert record["relation"] == "sibling"
     assert record["anchor_person_id"] == "P1"
     assert record["person_id"] == "P1"  # uniform person key: the anchor
@@ -4828,7 +4828,7 @@ def test_person_payload_surfaces_the_death_context_fact(tmp_path: Path):
     rendered generically)."""
     context = DeathContext("World War I", "killed", "1918")
     graph = PersonGraph()
-    soldier = graph.get_or_create_person("Sterbweiderich", "Keller", VARIANTS, 0)
+    soldier = graph.get_or_create_person("Friedrich", "Keller", VARIANTS, 0)
     graph.merge_person_attrs(
         soldier.id,
         death_context=context,
@@ -4846,7 +4846,7 @@ def test_person_payload_surfaces_the_death_context_fact(tmp_path: Path):
         {},
         index_path,
         documents_dir,
-        subject_given="Sterbweiderich",
+        subject_given="Friedrich",
         subject_surname="Keller",
         review_graphs_dir=None,
         linked_ids=None,
@@ -4862,7 +4862,7 @@ def test_person_payload_surfaces_the_death_context_fact(tmp_path: Path):
     assert fact["value"] == context.display_value() == "World War I|killed|1918"
     assert fact["document_url"] == URL_REGISTER
     assert fact["evidence_text"] == "gefallen im 1. Weltkrieg"
-    assert "Sterbweiderich" not in json.dumps(fact) and "Keller" not in json.dumps(fact)
+    assert "Friedrich" not in json.dumps(fact) and "Keller" not in json.dumps(fact)
     # The payload is the index entry deep-copied: the same fact object
     # shape the API serves, no explorer-side projection that could drop it.
     assert payload["facts"] == session.people_by_id[soldier.id]["facts"]

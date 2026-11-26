@@ -51,7 +51,7 @@ _CHILDREN = (
     ("Sophia", "1907"),
     ("Wilhelm", "1909"),
     ("Johannes", "1911"),
-    ("Sterbweiderich", "1913"),
+    ("Friedrich", "1913"),
 )
 
 

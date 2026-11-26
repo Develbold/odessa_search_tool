@@ -294,7 +294,7 @@ _AMBIGUOUS_REGISTER = "\n".join([
     "",
     _REG_HEADER,
     _reg_row("Quirlbach, Johann", "10 May", "1881 Neu Arcis", "Karl", _MARRIED_CELL),
-    _reg_row("Weber, Otto", "2 Mar", "1884 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
+    _reg_row("Weber, Otto", "2 Mar", "1884 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
     _reg_row("Dornbrunn, Jakob", "28 Dec", "1886 Arzis", "Adam", "Quellmoor, Eva", pge="18"),
     _reg_row("Moorfeld, Pauline", "4 Jun", "1887 Arzis", "Adam", "Dornbrunn, Eva", pge="19"),
     _reg_row("Quirlbach, Christina", "14 Nov", "1890 Arzis", "Karl", "Quirlbach, Berta", pge="20"),

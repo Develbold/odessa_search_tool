@@ -57,17 +57,17 @@ def _reg_doc(rows: list[str]) -> str:
 
 
 # A columnar vital register with the required minimum of 5 data rows.
-# Four Steinmark children share the same parents (Sterbweiderich + Christiana
+# Four Steinmark children share the same parents (Friedrich + Christiana
 # Quellenfeld): Karl, Gustav, Heinrich and Wilhelm are therefore siblings.
 # Christiana's own row names her father (Peter), so she is a node too.
 REG_SIBLINGS_TEXT = _reg_doc([
-    _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
     _reg_row("Quellenfeld, Christiana", "23 Jun 1881", "Neu Arcis", "Peter", ""),
 ])
@@ -90,16 +90,16 @@ REG_SECOND_FAMILY_TEXT = _reg_doc([
 
 # Same surname, DIFFERENT parents: Otto Steinmark shares the family surname
 # but his father is Wilhelm and his mother Anna Mueller -- a different
-# couple from Sterbweiderich + Christiana. Karl and Otto must NOT get a sibling
+# couple from Friedrich + Christiana. Karl and Otto must NOT get a sibling
 # edge (a shared surname alone is not parentage).
 REG_DIFFERENT_PARENTS_TEXT = _reg_doc([
-    _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
     _reg_row("Steinmark, Otto", "12 Mar 1909", "Neu Arcis", "Wilhelm",
              "Mueller, Anna"),
-    _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
     _reg_row("Mueller, Anna", "3 Feb 1885", "Neu Arcis", "Peter", ""),
 ])
@@ -157,7 +157,7 @@ def _edge_between(graph: PersonGraph, rel_type: str, a, b):
 
 def test_register_siblings_both_become_nodes_with_shared_parent_edges():
     """Karl and Gustav are both nodes and each carries parent-child edges
-    to the shared parents Sterbweiderich and Christiana -- proving the register
+    to the shared parents Friedrich and Christiana -- proving the register
     document data WAS extracted.  Only the sibling edge was absent."""
     graph = _replay([
         ("Karl", "Steinmark"), ("Gustav", "Steinmark"),
@@ -166,10 +166,10 @@ def test_register_siblings_both_become_nodes_with_shared_parent_edges():
     ])
     karl = _person_by_name(graph, ("Karl", "Steinmark"))
     gustav = _person_by_name(graph, ("Gustav", "Steinmark"))
-    Sterbweiderich = _person_by_name(graph, ("Sterbweiderich", "Steinmark"))
+    friedrich = _person_by_name(graph, ("Friedrich", "Steinmark"))
     christiana = _person_by_name(graph, ("Christiana", "Quellenfeld"))
     assert karl is not None and gustav is not None, "both siblings must be nodes"
-    assert Sterbweiderich is not None and christiana is not None, "shared parents must be nodes"
+    assert friedrich is not None and christiana is not None, "shared parents must be nodes"
 
     def parents_of(child):
         return {
@@ -178,8 +178,8 @@ def test_register_siblings_both_become_nodes_with_shared_parent_edges():
             if r.type == "parent-child" and r.person_b == child.id
         }
 
-    assert "Sterbweiderich" in parents_of(karl) and "Christiana" in parents_of(karl)
-    assert "Sterbweiderich" in parents_of(gustav) and "Christiana" in parents_of(gustav)
+    assert "Friedrich" in parents_of(karl) and "Christiana" in parents_of(karl)
+    assert "Friedrich" in parents_of(gustav) and "Christiana" in parents_of(gustav)
 
 
 # ---------------------------------------------------------------------------
@@ -220,15 +220,15 @@ def test_register_sibling_edge_generalizes_to_another_family():
 
 def test_register_spouse_edge_from_a_parents_perspective():
     """The father and mother a row names are a couple. Replaying the
-    parents as subjects (Sterbweiderich, then Christiana) stores a ``spouse``
+    parents as subjects (Friedrich, then Christiana) stores a ``spouse``
     edge between them -- derived from the child rows' Father/Mother cells,
     i.e. from another (the child's) perspective, per INV-01 only when the
     subject is one of the two spouses."""
-    graph = _replay([("Sterbweiderich", "Steinmark"), ("Christiana", "Quellenfeld")])
-    Sterbweiderich = _person_by_name(graph, ("Sterbweiderich", "Steinmark"))
+    graph = _replay([("Friedrich", "Steinmark"), ("Christiana", "Quellenfeld")])
+    friedrich = _person_by_name(graph, ("Friedrich", "Steinmark"))
     christiana = _person_by_name(graph, ("Christiana", "Quellenfeld"))
-    assert Sterbweiderich is not None and christiana is not None
-    assert _edge_between(graph, "spouse", Sterbweiderich, christiana) is not None
+    assert friedrich is not None and christiana is not None
+    assert _edge_between(graph, "spouse", friedrich, christiana) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -272,12 +272,12 @@ def test_register_does_not_fabricate_a_spouse_edge_without_a_couple():
 
 
 def test_register_spouse_candidates_for_parent_cell_only_subjects():
-    """Sterbweiderich has no name row in REG_SIBLINGS_TEXT: he occurs only in
+    """Friedrich has no name row in REG_SIBLINGS_TEXT: he occurs only in
     his children's Father cells.  That must still be enough to emit the
     spouse candidate to Christiana; Christiana's own-row presence is not
     what proves the father-side derivation."""
     result = registers.register_candidates(
-        REG_SIBLINGS_TEXT, "Sterbweiderich", "Steinmark", _URL,
+        REG_SIBLINGS_TEXT, "Friedrich", "Steinmark", _URL,
     )
     spouses = [c for c in result.candidates if c.relation_type == "spouse"]
     assert [(c.raw_name, c.pattern_name) for c in spouses] == [
@@ -293,15 +293,15 @@ def test_register_spouse_candidate_for_mother_cell_only_subject():
     """The symmetric parent-cell-only case: neither parent has a name row,
     yet the mother cell alone still derives the stated couple."""
     text = _reg_doc([
-        _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+        _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Friedrich",
                  "Quellenfeld, Christiana"),
-        _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+        _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Friedrich",
                  "Quellenfeld, Christiana"),
-        _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+        _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
                  "Quellenfeld, Christiana"),
-        _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+        _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
                  "Quellenfeld, Christiana"),
-        _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Sterbweiderich",
+        _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Friedrich",
                  "Quellenfeld, Christiana"),
     ])
     result = registers.register_candidates(
@@ -309,7 +309,7 @@ def test_register_spouse_candidate_for_mother_cell_only_subject():
     )
     spouses = [c for c in result.candidates if c.relation_type == "spouse"]
     assert [(c.raw_name, c.pattern_name) for c in spouses] == [
-        ("Sterbweiderich Steinmark", "register_spouse")
+        ("Friedrich Steinmark", "register_spouse")
     ]
 
 
@@ -319,10 +319,10 @@ def test_register_does_not_emit_a_self_spouse_candidate():
     index must withhold the pair rather than manufacture a self edge."""
     text = _reg_doc([
         _reg_row(f"Steinmark, {given}", "20 Oct 1904", "Neu Arcis",
-                 "Sterbweiderich", "Steinmark, Sterbweiderich")
+                 "Friedrich", "Steinmark, Friedrich")
         for given in ("Karl", "Gustav", "Heinrich", "Wilhelm", "Emma")
     ])
     result = registers.register_candidates(
-        text, "Sterbweiderich", "Steinmark", _URL,
+        text, "Friedrich", "Steinmark", _URL,
     )
     assert [c for c in result.candidates if c.relation_type == "spouse"] == []

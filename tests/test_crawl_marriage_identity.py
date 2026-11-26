@@ -32,10 +32,10 @@ _MUELLER_TEXT = (
     "mother:    Weber           Anna             1 Jan 1878 Neusatz\n"
 )
 # A completely unrelated "Anna Weber" -- born 1866 in Sarata, wife of
-# Sterbweiderich Fischer, married in 1885 (age 19; the 1878 grandmother above
+# Friedrich Fischer, married in 1885 (age 19; the 1878 grandmother above
 # would have been 7).
 _FISCHER_TEXT = (
-    "husband:   Fischer         Sterbweiderich        1 Jan 1860 Arzis   m. 5 May 1885 in Arzis\n"
+    "husband:   Fischer         Friedrich        1 Jan 1860 Arzis   m. 5 May 1885 in Arzis\n"
     "wife:      Weber           Anna             1 Jan 1866 Sarata\n"
     "children:                  Otto             1 Jan 1890 Arzis\n"
 )
@@ -77,9 +77,9 @@ def test_marriage_attaches_to_the_spouse_the_document_is_about(monkeypatch):
     assert len(annas) == 2, "the two unrelated Anna Webers must be kept distinct"
     grandmother = next(p for p in annas if p.birth_place == "Neusatz")
     fischer_wife = next(p for p in annas if p.birth_place == "Sarata")
-    Sterbweiderich = next(p for p in graph.people() if p.primary_given == "Sterbweiderich")
+    friedrich = next(p for p in graph.people() if p.primary_given == "Friedrich")
 
-    fischer_family = next(fam for fam in graph.families() if fam.husb_id == Sterbweiderich.id)
+    fischer_family = next(fam for fam in graph.families() if fam.husb_id == friedrich.id)
     assert fischer_family.wife_id == fischer_wife.id
     assert fischer_family.marriage_year == "5 May 1885"
     assert fischer_family.marriage_place == "Arzis"
@@ -88,7 +88,7 @@ def test_marriage_attaches_to_the_spouse_the_document_is_about(monkeypatch):
     # must neither be checked against her dates nor noted on her.
     assert not any("Marriage to" in note for note in grandmother.notes)
     assert not any("Marriage to" in note for note in fischer_wife.notes)
-    assert not any("Marriage to" in note for note in Sterbweiderich.notes)
+    assert not any("Marriage to" in note for note in friedrich.notes)
 
 
 # Two same-named couples on two sheets of one document: the marriage
@@ -99,11 +99,11 @@ def test_marriage_attaches_to_the_spouse_the_document_is_about(monkeypatch):
 # wife is "born" 17 years after her own wedding.
 _TWO_COUPLES_URL = "https://example.invalid/fischer_two_generations.txt"
 _TWO_COUPLES_TEXT = (
-    "husband:   Fischer         Sterbweiderich        1 Jan 1900 Teplitz  m. 10 Jun 1925 in Teplitz\n"
+    "husband:   Fischer         Friedrich        1 Jan 1900 Teplitz  m. 10 Jun 1925 in Teplitz\n"
     "wife:      Weber           Anna             1 Jan 1902 Teplitz\n"
     "children:                  Emil             1 Jan 1930 Teplitz\n"
     "\n"
-    "husband:   Fischer         Sterbweiderich        1 Jan 1860 Arzis    m. 5 May 1885 in Arzis\n"
+    "husband:   Fischer         Friedrich        1 Jan 1860 Arzis    m. 5 May 1885 in Arzis\n"
     "wife:      Weber           Anna             1 Jan 1866 Sarata\n"
     "children:                  Otto             1 Jan 1890 Arzis\n"
 )
@@ -112,14 +112,14 @@ _TWO_COUPLES_TEXT = (
 def test_spouse_candidate_uses_its_own_couples_marriage_year(monkeypatch):
     graph = _run(
         CrawlConfig(
-            given_name="Sterbweiderich",
+            given_name="Friedrich",
             surname="Fischer",
             max_tree_search_depth=0,
             max_requests=50,
             contact="test@example.invalid",
         ),
         {_TWO_COUPLES_URL: _TWO_COUPLES_TEXT},
-        {("Sterbweiderich", "Fischer"): _TWO_COUPLES_URL},
+        {("Friedrich", "Fischer"): _TWO_COUPLES_URL},
         monkeypatch,
         "test_crawl_marriage_identity",
     )
@@ -128,13 +128,13 @@ def test_spouse_candidate_uses_its_own_couples_marriage_year(monkeypatch):
         p for p in graph.people()
         if p.primary_given == "Anna" and p.primary_surname == "Weber" and p.birth_place == "Teplitz"
     )
-    young_Sterbweiderich = next(
+    youngfriedSterbweiderich = next(
         p for p in graph.people()
-        if p.primary_given == "Sterbweiderich" and p.birth_place == "Teplitz"
+        if p.primary_given == "Friedrich" and p.birth_place == "Teplitz"
     )
 
     assert not any("Not linked as spouse" in note for note in young_anna.notes)
     assert any(
-        rel.type == "spouse" and {rel.person_a, rel.person_b} == {young_anna.id, young_Sterbweiderich.id}
+        rel.type == "spouse" and {rel.person_a, rel.person_b} == {young_anna.id, youngfriedSterbweiderich.id}
         for rel in graph.relationships()
     )

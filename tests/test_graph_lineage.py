@@ -161,7 +161,7 @@ def test_uncle_and_father_share_a_generation_but_not_a_tier():
 
     grandfather = graph.get_or_create_person("Gregor", "Altmann", table, 2)
     father = graph.get_or_create_person("Rudolf", "Altmann", table, 1)
-    uncle = graph.get_or_create_person("SiegSterbweide", "Altmann", table, 1)
+    uncle = graph.get_or_create_person("Siegfried", "Altmann", table, 1)
 
     graph.add_relationship(_rel("parent-child", grandfather.id, father.id))
     graph.add_relationship(_rel("parent-child", grandfather.id, uncle.id))
@@ -177,10 +177,10 @@ def test_cousin_and_spouse_share_the_root_generation_but_are_not_the_root():
     the root is 'self'; the others must be 'collateral'."""
     graph, table, root = _graph_with_root()
 
-    grandfather = graph.get_or_create_person("Philipp", "Woltdammmann", table, 2)
-    father = graph.get_or_create_person("Tobias", "Woltdammmann", table, 1)
-    uncle = graph.get_or_create_person("Ulrich", "Woltdammmann", table, 1)
-    cousin = graph.get_or_create_person("Veronika", "Woltdammmann", table, 2)
+    grandfather = graph.get_or_create_person("Philipp", "Bergmann", table, 2)
+    father = graph.get_or_create_person("Tobias", "Bergmann", table, 1)
+    uncle = graph.get_or_create_person("Ulrich", "Bergmann", table, 1)
+    cousin = graph.get_or_create_person("Veronika", "Bergmann", table, 2)
     spouse = graph.get_or_create_person("Wolfgang", "Tannberg", table, 1)
 
     graph.add_relationship(_rel("parent-child", grandfather.id, father.id))

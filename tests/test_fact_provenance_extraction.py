@@ -18,10 +18,10 @@ _URL = "https://example.invalid/fact_provenance_sheet.txt"
 # One labeled row and one children-continuation row per person: each is
 # that person's own source line in this format.
 _HUSBAND_LINE = (
-    "husband:   Brenner        Johann            5 Mar 1875 Sterbweideenstal            d. 1923 in Sterbweideenstal"
+    "husband:   Brenner        Johann            5 Mar 1875 Friedenstal            d. 1923 in Friedenstal"
 )
 _WIFE_LINE = "wife:      Keller         Maria             1880 Neu Arzis"
-_CHILD_LINE = "children:                 Otto              1902 Sterbweideenstal"
+_CHILD_LINE = "children:                 Otto              1902 Friedenstal"
 
 _SHEET = "\n".join([_HUSBAND_LINE, _WIFE_LINE, _CHILD_LINE])
 
@@ -68,15 +68,15 @@ def test_each_field_cites_the_row_that_supplied_it():
 _TWO_BLOCK_DOC = "\n".join(
     [
         # The child row: supplies birth only.
-        "husband:   Brenner        Sterbweiderich         1 Mar 1850 Sterbweideenstal            d. 1910 in Sterbweideenstal",
+        "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. 1910 in Friedenstal",
         "wife:      Keller         Katharina         22 Sep 1855 Neu Arzis",
-        "children:                 Otto              1902 Sterbweideenstal",
+        "children:                 Otto              1902 Friedenstal",
         # Blank line separates the two sheets so _segment_family_group_sheets
         # parses them as distinct blocks and the facts_by_key merge can
         # consolidate Otto's two rows into one PersonFact.
         "",
         # The own-marriage sheet: supplies sex and death for the same person.
-        "husband:   Brenner        Otto              1902 Sterbweideenstal            d. 1955",
+        "husband:   Brenner        Otto              1902 Friedenstal            d. 1955",
         "wife:      Weber          Anna              1910 Neu Arzis",
     ]
 )
@@ -105,9 +105,9 @@ _REG_URL = "https://example.invalid/fact_provenance_register.txt"
 _REG_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
@@ -131,7 +131,7 @@ def test_register_subject_fact_cites_the_row_it_parsed():
 
 def test_register_parent_sex_fact_cites_the_row_with_the_inference_marker():
     result = _register_facts()
-    father = next(f for f in result.person_facts if f.raw_name == "Sterbweiderich Steinmark" and f.sex == "M")
+    father = next(f for f in result.person_facts if f.raw_name == "Friedrich Steinmark" and f.sex == "M")
     assert father.document_url == _REG_URL
     # The row IS the evidence for the column-stated sex -- the bare row,
     # a plain substring of the stored text (R-snip). The inference marker

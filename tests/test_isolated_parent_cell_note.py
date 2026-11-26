@@ -106,8 +106,8 @@ _SHEET_YOUNGER = (
 # Five data rows keep the document columnar; the padding rows name unrelated
 # families so the register's parent-pair derivations stay inert.
 _PAD_ROWS = [
-    _reg_row("Weber, Otto", "2 Mar", "1884 Arzis", "Sterbweiderich", "Mueller, Christina", pge="16"),
-    _reg_row("Weber, Amalie", "14 Nov", "1885 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
+    _reg_row("Weber, Otto", "2 Mar", "1884 Arzis", "Friedrich", "Mueller, Christina", pge="16"),
+    _reg_row("Weber, Amalie", "14 Nov", "1885 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
     _reg_row("Dornbrunn, Jakob", "28 Dec", "1886 Arzis", "Adam", "Quellmoor, Eva", pge="18"),
     _reg_row("Dornbrunn, Eva", "3 Jan", "1889 Arzis", "Adam", "Quellmoor, Eva", pge="19"),
 ]

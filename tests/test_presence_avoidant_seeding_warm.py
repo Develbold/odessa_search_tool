@@ -26,7 +26,7 @@ the golden pins:
   (e) no-auto-clear   the recalls stay live (D076).
 
 INV-05: every name is pooled-synthetic (Otto Weber, Anna Ahrensfeld and
-Sterbweiderich Kessler, the same synthetic names the S03 T01/T02 batteries
+Friedrich Kessler, the same synthetic names the S03 T01/T02 batteries
 use); no gitignored corpus, no network.  The recalled persons carry a
 distinct surname so their name never leaks into the name-free summary
 (whose sidecar path embeds the root's base name "Weber_Otto")."""
@@ -50,7 +50,7 @@ _LOG = logging.getLogger("test_presence_avoidant_seeding_warm")
 
 _ROOT = ("Otto", "Weber")
 _PRESENT_SEED = ("Anna", "Ahrensfeld")
-_ABSENT_SEED = ("Sterbweiderich", "Kessler")
+_ABSENT_SEED = ("Friedrich", "Kessler")
 
 # A live request is any non-`(cached)` GET/POST line the engine logs
 # ("GET  #N url" / "POST #N url"); the raising-sentinel session makes even

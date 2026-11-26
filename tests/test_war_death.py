@@ -58,7 +58,7 @@ def test_war_year_variants(remark: str, war: str, kind: str, year: str | None) -
         "Anna Krieg",
         "his father fought in the war",
         "d. 1927",
-        "d. 13 Jun 1929 in Sterbweideenstal",
+        "d. 13 Jun 1929 in Friedenstal",
         "the war ended in 1918",
         "served in World War I",
         "",

@@ -93,13 +93,13 @@ _SYNTHETIC_REHWoltdamm_TWO_SHEETS = (
 _SYNTHETIC_REGISTER_FULL = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
-Steinmark, Lydia               2 May 1911 Sterbweideental    Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia               2 May 1911 Friedental    Friedrich       Quellenfeld, Christiana  2766533/1 14
 """
 
 # (d) The D-01 snippet-vs-full pair: the register document's header line
@@ -117,11 +117,11 @@ _SYNTHETIC_REGISTER_SNIPPET = (
 _SYNTHETIC_DEATH_REGISTER = """Neu Arcis Death Records, 1850-1860 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14
-Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14
-Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14
+Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       Mueller, Christina      1766533/1 14
+Weber, Otto                   2 Mar 1854 Arzis         Friedrich       Mueller, Christina      1766533/1 14
+Weber, Amalie                14 Nov 1855 Arzis         Friedrich       Mueller, Christina      1766533/1 14
 Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            Quellmoor, Eva          1766532/1 109
-Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       Quellenfeld, Christiana 2766533/1 14
+Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       Quellenfeld, Christiana 2766533/1 14
 Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                                    2766533/1 14
 """
 
@@ -162,7 +162,7 @@ GOLDEN_SUBJECTS = [
     # -- same subject: a second, distinct key (D-01 text-keyed pair) --
     ("synthetic_register_snippet", "Lydia", "Steinmark"),
     # -- (c) death-kind register, read by the subject its rows name --
-    ("synthetic_death_register", "Sterbweiderich", "Weber"),
+    ("synthetic_death_register", "Friedrich", "Weber"),
     # -- (e) no-hit path: a family-sheet document the subject never --
     # -- mentions at all (windows empty) --
     ("synthetic_rehWoltdamm_two_sheets", "Karl", "Stumpp"),
@@ -301,7 +301,7 @@ def test_death_kind_register_pins_the_death_fields():
     # (c) The death register's subject fact carries the row's when-blob
     # as DEATH data (T03's contract), with the birth slots empty.
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
-    d = json.loads(golden["synthetic_death_register|Sterbweiderich|Weber"])
+    d = json.loads(golden["synthetic_death_register|Friedrich|Weber"])
     deceased = next(f for f in d["person_facts"] if f["is_subject"])
     assert deceased["birth_year"] is None and deceased["birth_place"] is None
     assert deceased["death_year"] == "29 Sep 1853" and deceased["death_place"] == "Arzis"

@@ -26,18 +26,18 @@ _REGISTER_URL = "https://example.invalid/reg186.txt"
 _SHEET_URL = "https://example.invalid/sheet.txt"
 
 # A REG-FM birth register where "Weber, Gustav" (b. 1887) and "Weber, Maria"
-# (b. 1883) share the same parent pair (Sterbweiderich + Wilhelmine Rehberg), so
+# (b. 1883) share the same parent pair (Friedrich + Wilhelmine Rehberg), so
 # the two rows are full register siblings. The extra unrelated rows satisfy
 # the register parser's minimum-data-row gate.
 _REGISTER = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Weber, Maria                  31 Dec 1883 Neu Arcis     Sterbweiderich       Rehberg, Wilhelmine      1766532/2 94  49
-Weber, Gustav                 24 Dec 1887 Neu Arcis     Sterbweiderich       Rehberg, Wilhelmine      1766532/2 109 32
+Weber, Maria                  31 Dec 1883 Neu Arcis     Friedrich       Rehberg, Wilhelmine      1766532/2 94  49
+Weber, Gustav                 24 Dec 1887 Neu Arcis     Friedrich       Rehberg, Wilhelmine      1766532/2 109 32
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 """
 
 # A Koblenz family sheet where husband "Gustav Weber" (b. 1892) and wife

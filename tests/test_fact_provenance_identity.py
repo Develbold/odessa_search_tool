@@ -35,10 +35,10 @@ _URL = "https://example.invalid/synthetic-provenance.txt"
 # the same event written for Johann. The leading ``Surname, Given`` cell is
 # followed by the register's own column gutter (2+ spaces).
 _DEATH_ROW_NAMING_GOTTLIEB = (
-    "Kienholz, Gottlieb            28 Dec 1861 Sterbweideenstal"
+    "Kienholz, Gottlieb            28 Dec 1861 Friedenstal"
 )
 _DEATH_ROW_NAMING_JOHANN = (
-    "Kienholz, Johann              28 Dec 1861 Sterbweideenstal"
+    "Kienholz, Johann              28 Dec 1861 Friedenstal"
 )
 
 
@@ -80,7 +80,7 @@ def test_death_row_naming_another_person_never_lands_on_the_subject(
     poisoned = PersonFact(
         raw_name="Johann Kienholz",
         death_year="28 Dec 1861",
-        death_place="Sterbweideenstal",
+        death_place="Friedenstal",
         document_url=_URL,
         evidence={
             "death_year": _DEATH_ROW_NAMING_GOTTLIEB,
@@ -110,7 +110,7 @@ def test_matching_row_still_merges(monkeypatch):
     honest = PersonFact(
         raw_name="Johann Kienholz",
         death_year="28 Dec 1861",
-        death_place="Sterbweideenstal",
+        death_place="Friedenstal",
         document_url=_URL,
         evidence={
             "death_year": _DEATH_ROW_NAMING_JOHANN,
@@ -121,7 +121,7 @@ def test_matching_row_still_merges(monkeypatch):
     _process_hit(graph, person, ExtractionResult(person_facts=[honest]), monkeypatch)
 
     assert person.death_year == "28 Dec 1861"
-    assert person.death_place == "Sterbweideenstal"
+    assert person.death_place == "Friedenstal"
     assert person.fact_provenance["death_year"].document_url == _URL
     assert person.fact_provenance["death_year"].evidence_text == _DEATH_ROW_NAMING_JOHANN
     assert _withhold_notes(person) == []
@@ -166,7 +166,7 @@ def test_parent_cell_flag_is_false_for_a_register_parent_fact():
         (fact.raw_name, fact.row_name_is_fact_subject) for fact in result.person_facts
     }
     assert ("Otto Weber", True) in flags
-    assert ("Sterbweiderich Weber", False) in flags
+    assert ("Friedrich Weber", False) in flags
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ def test_person_node_survives_with_a_field_and_source_note(monkeypatch):
     poisoned = PersonFact(
         raw_name="Johann Kienholz",
         death_year="28 Dec 1861",
-        death_place="Sterbweideenstal",
+        death_place="Friedenstal",
         document_url=_URL,
         evidence={"death_year": _DEATH_ROW_NAMING_GOTTLIEB},
     )
@@ -202,7 +202,7 @@ def test_withheld_fact_writes_a_name_free_ledger_line(monkeypatch, caplog):
     poisoned = PersonFact(
         raw_name="Johann Kienholz",
         death_year="28 Dec 1861",
-        death_place="Sterbweideenstal",
+        death_place="Friedenstal",
         document_url=_URL,
         evidence={
             "death_year": _DEATH_ROW_NAMING_GOTTLIEB,
@@ -224,7 +224,7 @@ def test_withheld_fact_writes_a_name_free_ledger_line(monkeypatch, caplog):
     assert "reason=source-row-names-other-person" in line
     assert "person=" + person.id in line
     assert "fields=death_year,death_place" in line
-    for name in ("Gottlieb", "Kienholz", "Johann", "Sterbweideenstal"):
+    for name in ("Gottlieb", "Kienholz", "Johann", "Friedenstal"):
         assert name not in line
     assert "http" not in line.lower()
 
@@ -238,15 +238,15 @@ _DEATH_REGISTER_DOC = "\n".join([
     "",
     "Last, First                   Date   Year Place         Father          "
     "Mother                   Film/It   Pge",
-    "Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       "
+    "Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       "
     "Mueller, Christina      1766533/1 14",
-    "Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       "
+    "Weber, Otto                   2 Mar 1854 Arzis         Friedrich       "
     "Mueller, Christina      1766533/1 14",
-    "Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       "
+    "Weber, Amalie                14 Nov 1855 Arzis         Friedrich       "
     "Mueller, Christina      1766533/1 14",
     "Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            "
     "Quellmoor, Eva          1766532/1 109",
-    "Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       "
+    "Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       "
     "Quellenfeld, Christiana 2766533/1 14",
 ]) + "\n"
 
@@ -270,7 +270,7 @@ def test_real_register_death_row_still_merges_and_parent_sex_lands():
 
     father = next(
         person for person in graph.people()
-        if person.primary_given == "Sterbweiderich" and person.primary_surname == "Weber"
+        if person.primary_given == "Friedrich" and person.primary_surname == "Weber"
     )
     assert father.sex == "M", father.notes
     assert _withhold_notes(father) == []

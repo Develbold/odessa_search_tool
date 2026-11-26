@@ -20,16 +20,16 @@ from scripts import compare_extraction as cx
 # document, synthetic.
 _FAMILY_SHEET_DOC = (
     "husband:   Ahrensfeld          Johann            24 Feb 1898 Leipzig\n"
-    "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+    "wife:      Steinmark        Magdalena         25 Dec 1894 Friedenstal\n"
     "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
+    "mother:    Bergholz       Maria              8 Jun 1875 Kulm\n"
 )
 
 # Reused from tests/test_registers.py -- a REG-FM register document, synthetic.
 _REGISTER_DOC = (
     "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n\n"
     "Last, First                   Date   Year Place         Father          Mother               Film/It   Pge\n"
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis    Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis    Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
 )
 
 _URL_FAMILY_SHEET = "https://example.invalid/collections/leipzig.txt"

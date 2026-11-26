@@ -11,7 +11,7 @@ premise) neither feed nor receive context.
 
 The reproduction scenarios use only SYNTHETIC_POOL names (INV-05):
 the Jakob/Vennbrook real-corpus defect shape is represented with the pooled
-Vogt/Woltdammmann family instead -- same shape, audit-neutral and
+Vogt/Bergmann family instead -- same shape, audit-neutral and
 watchlist-neutral literals. Merged-fact note: within one document, any
 data-stating fact under the same (name, suffix) key merges into the
 data-less mention's fact (extraction.py's cross-row merge), so a merged
@@ -52,7 +52,7 @@ THREE_JAKOBS_DOC = (
     "\n"
     "his own family; his own row states no birth data\n"
     "husband:   Vogt            Jakob\n"
-    "wife:      Woltdammmann        Anna            1 Jan 1902 Tarutino    m. 3 Jun 1921 in Sterbweideenstal\n"
+    "wife:      Bergmann        Anna            1 Jan 1902 Tarutino    m. 3 Jun 1921 in Friedenstal\n"
     "children:                  Jakob           1 Jan 1937 Arzis\n"
 )
 
@@ -103,8 +103,8 @@ def test_rows_stating_no_birth_data_contribute_nothing():
     # birth statements; a death-only remark is death data, not birth data.
     doc = (
         "husband:   Vogt            Jakob\n"
-        "wife:      Woltdammmann        Anna    m. 3 Jun 1921 in Sterbweideenstal\n"
-        "children:                  Sterbweiderich       d. 12 Jun 1901 in Arzis\n"
+        "wife:      Bergmann        Anna    m. 3 Jun 1921 in Friedenstal\n"
+        "children:                  Friedrich       d. 12 Jun 1901 in Arzis\n"
     )
     _blocks, doc_map = _record_context_birth_data(doc)
     assert doc_map == {}
@@ -268,11 +268,11 @@ def test_one_year_across_rows_with_partial_detail_collapses():
 def test_partially_named_row_takes_no_context():
     doc = (
         "husband:   Vogt            no entry\n"
-        "wife:      Woltdammmann        Anna            1 Jan 1902 Tarutino\n"
+        "wife:      Bergmann        Anna            1 Jan 1902 Tarutino\n"
         "\n"
         "husband:   Vogt            Jakob           1 Jan 1901 Arzis\n"
     )
-    result = extract_relatives(doc, "Anna", "Woltdammmann", _PAGE_URL)
+    result = extract_relatives(doc, "Anna", "Bergmann", _PAGE_URL)
     partial = [pf for pf in result.person_facts if pf.explicit_parts is not None]
     assert partial, "expected the partially-named row to be emitted"
     assert all(pf.context_birth_year is None and pf.context_birth_place is None for pf in partial)
@@ -283,7 +283,7 @@ def test_prose_candidate_takes_no_context():
         "Jakob Vogt, son of Heinrich Vogt, was recorded in the Arzis list.\n"
         "\n"
         "husband:   Vogt            Jakob           1 Jan 1901 Arzis\n"
-        "wife:      Woltdammmann        Anna            1 Jan 1902 Tarutino\n"
+        "wife:      Bergmann        Anna            1 Jan 1902 Tarutino\n"
         "children:                  Jakob           1 Jan 1937 Arzis\n"
     )
     result = extract_relatives(doc, "Jakob", "Vogt", _PAGE_URL)
@@ -328,7 +328,7 @@ _SEARCHES = {
     # A later search under a different name surfaces the same page
     # again -- the rejoin path (the machinery's canonical-suffix rejoin)
     # then routes the repeat mention, instead of minting a fragment.
-    ("Anna", "Woltdammmann"): [SearchHit(document_url=_PAGE_URL, snippet="")],
+    ("Anna", "Bergmann"): [SearchHit(document_url=_PAGE_URL, snippet="")],
 }
 
 
@@ -399,7 +399,7 @@ def test_marriage_and_children_land_on_the_record_stated_identity(patched_crawl,
     spouse_ids = {r.person_a for r in spouse_edges} | {r.person_b for r in spouse_edges}
     spouse_ids = spouse_ids - {stated_man.id}
     spouse = graph._people[max(spouse_ids)]
-    assert spouse.primary_surname == "Woltdammmann"
+    assert spouse.primary_surname == "Bergmann"
     marriages = {
         frozenset({m[0], m[1]}): m for m in graph.recorded_marriages()
     }
@@ -455,7 +455,7 @@ def test_repeat_mention_rejoins_the_canonical_suffix(patched_crawl, caplog):
     caplog.set_level(logging.INFO)
     graph = crawl.run_crawl(_crawl_config(), logging.getLogger("test_record_context_identity"))
 
-    # Anna Woltdammmann's search of the same page ran the page through the
+    # Anna Bergmann's search of the same page ran the page through the
     # engine a second time; the name-only husband row resolved through
     # the record context again -- the machinery's rejoin path this time,
     # not a fresh mint (three identities, not four).

@@ -68,7 +68,7 @@ def _family_sheet(husband: str, wife: str, children: list[str]) -> str:
 
 # The measured shape: a dateless child row in the first document.
 _DOC_A_DATELESS = _family_sheet(
-    "Mueller      Sterbweiderich  1 Jan 1856 Arzis",
+    "Mueller      Friedrich  1 Jan 1856 Arzis",
     "Weber        Anna",
     [
         "Karl       1 Jan 1878 Arzis",
@@ -109,7 +109,7 @@ def _parent_ids(graph: PersonGraph, child) -> set[str]:
 
 def _build_graph(doc_b: str | None = None) -> PersonGraph:
     graph = PersonGraph()
-    _replay(graph, "Sterbweiderich", "Mueller", _DOC_A_DATELESS, _URL_A)
+    _replay(graph, "Friedrich", "Mueller", _DOC_A_DATELESS, _URL_A)
     if doc_b is not None:
         _replay(graph, "Otto", "Mueller", doc_b, _URL_B)
     return graph
@@ -123,7 +123,7 @@ def _build_graph(doc_b: str | None = None) -> PersonGraph:
 def test_impossible_parent_child_edge_is_withheld_when_the_date_arrives(caplog):
     graph = _build_graph(_DOC_B_IMPOSSIBLE)
 
-    father = _person(graph, "Sterbweiderich", "Mueller")
+    father = _person(graph, "Friedrich", "Mueller")
     mother = _person(graph, "Anna", "Weber")
     otto = _person(graph, "Otto", "Mueller")
     assert father is not None and mother is not None and otto is not None
@@ -164,7 +164,7 @@ def test_withholding_is_logged_as_a_warning(caplog):
 
 def test_a_child_dated_thirteen_years_after_the_father_keeps_the_edge():
     graph = _build_graph(_DOC_B_THIRTEEN_YEARS)
-    father = _person(graph, "Sterbweiderich", "Mueller")
+    father = _person(graph, "Friedrich", "Mueller")
     otto = _person(graph, "Otto", "Mueller")
     assert father is not None and otto is not None
     assert otto.birth_year == "1 Jan 1869"
@@ -175,7 +175,7 @@ def test_a_child_dated_thirteen_years_after_the_father_keeps_the_edge():
 
 def test_a_dateless_child_keeps_the_edge():
     graph = _build_graph(None)
-    father = _person(graph, "Sterbweiderich", "Mueller")
+    father = _person(graph, "Friedrich", "Mueller")
     otto = _person(graph, "Otto", "Mueller")
     assert father is not None and otto is not None
     assert otto.birth_year is None
@@ -210,7 +210,7 @@ def test_census_counts_the_impossible_gap_when_present_and_zero_after_the_fix():
     # Positive (pre-fix) shape, using the fixture's own stated years: the
     # father b.1856 and the child b.1863 are 7 years apart -> one defect.
     people = [
-        _people_row("f", "Sterbweiderich", "Mueller", "1 Jan 1856"),
+        _people_row("f", "Friedrich", "Mueller", "1 Jan 1856"),
         _people_row("c", "Otto", "Mueller", "1 Jan 1863"),
         _people_row("c13", "Otto", "Mueller", "1 Jan 1869"),
         _people_row("c_dateless", "Otto", "Mueller", ""),

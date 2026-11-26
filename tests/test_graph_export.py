@@ -15,7 +15,7 @@ LOGGER = logging.getLogger("test")
 def _sample_graph() -> PersonGraph:
     g = PersonGraph()
     a = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
-    b = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 1)
+    b = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 1)
     ev = Evidence(document_url="u1", search_name="", category="", snippet_text="s", pattern_name="p")
     g.add_relationship(Relationship("parent-child", b.id, a.id, 0.9, ev))
     return g
@@ -30,7 +30,7 @@ def test_export_graphml_includes_all_people_and_relationships(tmp_path: Path):
     assert loaded.number_of_nodes() == 2
     assert loaded.number_of_edges() == 1
     labels = {data["label"] for _, data in loaded.nodes(data=True)}
-    assert labels == {"Karl Stumpp", "Sterbweiderich Stumpp"}
+    assert labels == {"Karl Stumpp", "Friedrich Stumpp"}
 
 
 def test_export_graphml_carries_the_stable_id_additively(tmp_path: Path):

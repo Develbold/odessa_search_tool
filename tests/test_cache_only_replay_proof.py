@@ -98,15 +98,15 @@ _DOC_A_URL = "https://example.invalid/m063_replay_a.txt"
 # document B's dated same-named wife (disjoint recorded parent pairs).
 _DOC_A = "\n".join(
     [
-        "Family group sheet extract, Sterbweideenstal (R. Vennhaus)",
+        "Family group sheet extract, Friedenstal (R. Vennhaus)",
         "",
-        "husband:   Brenner       Otto        1880 Sterbweideenstal",
+        "husband:   Brenner       Otto        1880 Friedenstal",
         "wife 1:    Kessler       Marta",
-        "father:    Kessler       Michael     1850 Sterbweideenstal",
-        "mother:    Braun         Anna        1855 Sterbweideenstal",
+        "father:    Kessler       Michael     1850 Friedenstal",
+        "mother:    Braun         Anna        1855 Friedenstal",
         "wife 2:    Weber         Katharina   1890 Neu Arzis          m. 1905",
-        "children:                 Hans        1906 Sterbweideenstal",
-        "                          Anna        1909 Sterbweideenstal",
+        "children:                 Hans        1906 Friedenstal",
+        "                          Anna        1909 Friedenstal",
     ]
 )
 
@@ -120,11 +120,11 @@ _DOC_B = "\n".join(
     [
         "Family group sheet extract, Tarutino (R. Vennhaus)",
         "",
-        "husband:   Steinke       Sterbweiderich   1860 Sterbweideenstal",
+        "husband:   Steinke       Friedrich   1860 Friedenstal",
         "wife:      Kessler       Marta       1885 Neu Arzis          m. 1904",
-        "father:    Kessler       Wilhelm     1830 Sterbweideenstal",
-        "mother:    Keller        Rosina      1835 Sterbweideenstal",
-        "children:                 Otto        1907 Sterbweideenstal",
+        "father:    Kessler       Wilhelm     1830 Friedenstal",
+        "mother:    Keller        Rosina      1835 Friedenstal",
+        "children:                 Otto        1907 Friedenstal",
     ]
 )
 
@@ -144,17 +144,17 @@ _HARVEST_URL = "https://example.invalid/m063_replay_harvest.txt"
 
 _HARVEST_DOC = "\n".join(
     [
-        "Family group sheet extract, Sterbweideenstal (R. Vennhaus)",
+        "Family group sheet extract, Friedenstal (R. Vennhaus)",
         "",
-        "husband:   Brenner       Otto        1880 Sterbweideenstal",
+        "husband:   Brenner       Otto        1880 Friedenstal",
         "wife:      Keller        Anna        1885 Neu Arzis          m. 1902",
-        "children:                 Hans        1905 Sterbweideenstal",
-        "husband:   Kienholz      Sterbweiderich   1870 Sterbweideenstal",
-        "wife:      Quellenfeld   Katharina   1875 Sterbweideenstal        geb. Brenner",
-        "children:                 Emma        1900 Sterbweideenstal",
-        "husband:   Steinke       Georg       1865 Sterbweideenstal",
-        "wife:      Kessler       Marta       1870 Sterbweideenstal        verh. Steinke",
-        "children:                 Otto        1895 Sterbweideenstal",
+        "children:                 Hans        1905 Friedenstal",
+        "husband:   Kienholz      Friedrich   1870 Friedenstal",
+        "wife:      Quellenfeld   Katharina   1875 Friedenstal        geb. Brenner",
+        "children:                 Emma        1900 Friedenstal",
+        "husband:   Steinke       Georg       1865 Friedenstal",
+        "wife:      Kessler       Marta       1870 Friedenstal        verh. Steinke",
+        "children:                 Otto        1895 Friedenstal",
     ]
 )
 
@@ -212,7 +212,7 @@ def _fake_extract_factory(real_extract):
                     _B_BLOCK_LINES,
                     "1885",
                     parent_birth_year=parent_year,
-                    parent_birth_place="Sterbweideenstal",
+                    parent_birth_place="Friedenstal",
                     child_birth_year="1885",
                 )
             )

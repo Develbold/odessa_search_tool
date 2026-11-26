@@ -7,7 +7,7 @@ use, but they are only about a fifth of the documents it fetches; the
 rest are fixed-width register tables like this one::
 
     Last, First                   Date   Year Place         Father          Mother
-    Kessler, Magdalene            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana
+    Kessler, Magdalene            18 Jan 1906 Neu Arcis     Friedrich       Mueller, Christiana
 
 Three things make these harder than they look, and each is handled
 below rather than hoped away:
@@ -15,7 +15,7 @@ below rather than hoped away:
 * They are **fixed-width**, so a cell whose content fills its column is
   separated from the next by a single space. ``_split_fields``' runs of
   2+ spaces gives a different field count for rows of identical layout
-  and happily produces a person called "Neu Arcis Sterbweiderich".
+  and happily produces a person called "Neu Arcis Friedrich".
 * The father cell names a **given name only** -- the surname is implied
   by the family -- so using it at all means inferring a surname, which
   nothing else in this project does.
@@ -111,8 +111,7 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
-from .models import DeathContext, RelationCandidate
-from .war_death import parse_plain_death
+from .models import RelationCandidate
 
 # A register header names its columns. Both a Father and a Mother column
 # are required: the single-"Parents" and combined "Father/Mother" layouts
@@ -754,11 +753,6 @@ class _Row:
     # fields None (byte-identical to the pre-T03 rows).
     death_year: str | None = None
     death_place: str | None = None
-    # A when-blob that states only a death/disappearance ("died",
-    # "vermisst") is a death context, not a place; the parser keeps it off
-    # both birth_place and death_place and carries the verbatim remark here.
-    death_context: DeathContext | None = None
-    death_context_remark: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -914,12 +908,6 @@ def _parse_rows(text: str) -> list[_Row]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
-        death_context = death_context_remark = None
-        if place is not None:
-            plain = parse_plain_death(place)
-            if plain is not None:
-                death_context, death_context_remark = plain, place
-                place = None
         mother = fields[int(roles["mother"])]
         composed_mother = _compose_mother_cell(fields, mother_cols)
         rows.append(_Row(
@@ -934,8 +922,6 @@ def _parse_rows(text: str) -> list[_Row]:
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
-            death_context=death_context,
-            death_context_remark=death_context_remark,
         ))
     # The kind decision is a per-DOCUMENT fact; logging it here (inside the
     # text-memoized body) gives exactly-one line per document at zero
@@ -1045,13 +1031,136 @@ _MARR_NAME_RE = re.compile(r"^([^,]+),\s*(\S+)")
 #
 # The label itself is the evidence of the fusion, so a fused cell is split at
 # the content shapes its label names: one leading 3-4 digit year for a fused
-# Year column, and the tokens before the "Surname," comma token for a fused
-# Place column. A clean spouse label ("Bride Last, First") declares no fused
-# column and peels nothing; a cell that does not begin those shapes keeps
-# today's reading -- nothing is guessed from unlabelled content.
+# Year column, one leading 1-3 digit age for a fused Age column, and the
+# tokens before the "Surname," comma token for a fused Place column. A clean
+# spouse label ("Bride Last, First") declares no fused column and peels
+# nothing; a cell that does not begin those shapes keeps today's reading --
+# nothing is guessed from unlabelled content.
 
-_MARR_WHEN_WORD_RE = re.compile(r"\b(?:date|year|place|village)\b")
+_MARR_WHEN_WORD_RE = re.compile(r"\b(?:date|year|age|place|village)\b")
 _MARR_PAGE_LABEL_RE = re.compile(r"\b(?:pge|page|pg)\b")
+_MARR_AGE_LABEL_RE = re.compile(r"\bage\b")
+
+
+# --- the source-glued residue: a named policy per source shape ------------
+#
+# After the label-side peel above, seven rows in the measured corpus still
+# carried a digit-tainted name or a polluted marriage place. They are not
+# column geometry: the register/transcriber itself wrote the offending content
+# in the name or when band (docs/open_tasks.md section 53, "The residue"). The
+# policy is conservative and per-shape -- a cell that does not state
+# "Surname, Given" is withheld rather than guessed at (INV-02), while a
+# label-declared year band drops its own incomplete year instead of leaving
+# it in the place. A wider sweep surfaced two same-family shapes handled by
+# label evidence rather than content guessing: the age a fused "Age Bride"
+# header glued ahead of the name, and the film/register/page runs a wrapped
+# header left in the when band. Each shape has a name so a crawl log (and the
+# residue test) can attribute every withheld or cleaned row to the decision
+# that did it.
+MARR_POLICY_NAME_CELL_BIRTH_DATE = "marr-name-cell-birth-date"
+MARR_POLICY_NAME_CELL_AGE_NOTE = "marr-name-cell-age-note"
+MARR_POLICY_TRUNCATED_YEAR_BAND = "marr-truncated-year-band"
+MARR_POLICY_FUSED_AGE_BAND = "marr-fused-age-band"
+MARR_POLICY_TRAILING_PAGE_BAND = "marr-page-band"
+
+# The given-name slot of a residue cell holds a birth date ("Grams, 8/1/98",
+# "Grams, 1875") or an age ("years, 60" / "Grams, 60"). Neither is a given
+# name; the first comma still ends the surname piece, so the same split as
+# _MARR_NAME_RE isolates the offending token.
+_MARR_NAME_CELL_DATE_RE = re.compile(r"^\d{1,4}(?:[./-]\d{1,4})+$")
+_MARR_NAME_CELL_YEAR_RE = re.compile(r"^\d{4}$")
+_MARR_NAME_CELL_AGE_RE = re.compile(r"^\d{1,3}$")
+# A transcriber's age note ahead of the name: "60 years, Grams, Anna".
+_MARR_AGE_NOTE_PREFIX_RE = re.compile(r"^\d{1,3}\s+years?\s*,", re.IGNORECASE)
+# The same note with its pieces inverted by the source's own transcription:
+# the observed "years, 60" bride cell.
+_MARR_AGE_NOTE_CELL_RE = re.compile(r"^years?\s*,\s*\d{1,3}\s*$", re.IGNORECASE)
+# A Year column's own band whose year lost a digit ("183 Alt Arcis"): the
+# label says the band begins with the year, so a leading 3-digit run there is
+# a truncated year, never the place.
+_MARR_TRUNCATED_YEAR_BAND_RE = re.compile(r"^\s*\d{3}(?:\s|$)")
+
+
+def _marr_name_cell_policy(cell: str) -> str | None:
+    """The named residue policy that withholds a MARR name cell, or None.
+
+    A pure read of the cell's own content: the supported name shape is
+    "Surname, Given", so a given slot holding a date ("Grams, 8/1/98",
+    "Grams, 1875") or an age ("years, 60", "Grams, 60"), and an age note
+    written ahead of the name ("60 years, Grams, Anna"), are source content
+    that is not a name. The caller attributes the withheld row to the
+    returned policy; nothing is peeled, because content-based peeling here
+    is exactly the unsound guess this parser refuses.
+    """
+    stripped = cell.strip()
+    if _MARR_AGE_NOTE_PREFIX_RE.match(stripped) or _MARR_AGE_NOTE_CELL_RE.match(stripped):
+        return MARR_POLICY_NAME_CELL_AGE_NOTE
+    m = _MARR_NAME_RE.match(stripped)
+    if not m:
+        return None
+    given = m.group(2).strip()
+    if _MARR_NAME_CELL_DATE_RE.match(given) or _MARR_NAME_CELL_YEAR_RE.match(given):
+        return MARR_POLICY_NAME_CELL_BIRTH_DATE
+    if _MARR_NAME_CELL_AGE_RE.match(given):
+        return MARR_POLICY_NAME_CELL_AGE_NOTE
+    return None
+
+
+def _marr_band_states_truncated_year(field: str, label: str) -> bool:
+    """True when a when cell's label names a year column and the cell's
+    leading token is a 3-digit year fragment ("183 Alt Arcis"). The label
+    is the evidence -- a Year band's first token is its year by position.
+    """
+    if "year" not in _role_label(label).lower():
+        return False
+    return _MARR_TRUNCATED_YEAR_BAND_RE.match(field) is not None
+
+
+# A when cell that carries real when content followed by one or more short
+# digit runs has absorbed the film/register/page columns (a wrapped header
+# whose second label line the single-line MARR header finder does not see:
+# "... 4 Nov 1919   379  290"). Those trailing numbers are provenance, never
+# part of a village place, so they are dropped; a 4-digit year is not short
+# and stays in the blob for the date. A band that is nothing but short digit
+# runs is a row whose date is missing and only that provenance remains: it
+# states no place either.
+_MARR_TRAILING_PAGE_TOKENS_RE = re.compile(r"(?:\s+\d{1,3})+\s*$")
+_MARR_PAGE_ONLY_RE = re.compile(r"^\d{1,3}(?:\s+\d{1,3})*$")
+
+
+def _marr_band_states_page_provenance(field: str) -> bool:
+    """True when a when cell's digits are provenance rather than a place:
+    trailing short runs after real content, or a band of nothing but short
+    digit runs whose date is missing. A bare 4-digit year is not this shape
+    -- it is the date the row states and must reach ``_date_and_place``."""
+    stripped = field.strip()
+    if not stripped:
+        return False
+    if _MARR_PAGE_ONLY_RE.match(stripped):
+        return True
+    if not any(ch.isalpha() for ch in field):
+        return False
+    return _MARR_TRAILING_PAGE_TOKENS_RE.search(field) is not None
+
+
+def _drop_page_provenance(field: str) -> str:
+    """The when cell without its page/film provenance digit runs; a band of
+    nothing but that provenance becomes empty."""
+    if _MARR_PAGE_ONLY_RE.match(field.strip()):
+        return ""
+    return _MARR_TRAILING_PAGE_TOKENS_RE.sub("", field).strip()
+
+
+def _peel_leading_age(cell: str) -> tuple[str | None, str]:
+    """(age, rest-of-cell), or (None, cell): the age a fused Age column
+    contributes ahead of a name cell ("25 Klein, Anna" -> age "25" before
+    "Klein, Anna"). The age is not a name token and ``_MarriageRow`` carries
+    no age field, so the caller only keeps it out of the name; a digit run
+    that is not followed by more content is not this shape."""
+    m = re.match(r"\s*(\d{1,3})\s+(\S.*)$", cell)
+    if not m:
+        return None, cell
+    return m.group(1), m.group(2)
 
 
 def _peel_leading_year(cell: str) -> tuple[str | None, str]:
@@ -1086,33 +1195,54 @@ def _peel_fused_place(cell: str) -> tuple[str | None, str]:
     return " ".join(cell[:first].split()), cell[first:]
 
 
-def _marr_fused_spouse_cell(cell: str, label: str) -> tuple[str, str | None, str | None]:
-    """(name-cell, fused-year, fused-place) for one spouse cell and its
-    header label. The peel runs only when the label itself names a when
-    column fused with the name column ("Year Bride Last, First", "Year
-    Marr Place Bride Last, First"); any other label reads the cell
-    unchanged."""
-    low = label.lower()
+def _marr_fused_spouse_cell(
+    cell: str, label: str,
+) -> tuple[str, str | None, str | None, str | None]:
+    """(name-cell, fused-year, fused-place, fused-age-policy) for one spouse
+    cell and its header label. The peel runs only when the label itself names
+    a when column fused with the name column ("Year Bride Last, First",
+    "Age Bride", "Year Marr Place Bride Last, First"); any other label reads
+    the cell unchanged. The policy is non-None only when a fused Age column's
+    age was dropped, so the caller can attribute the peel."""
+    low = _role_label(label).lower()
     if not _MARR_WHEN_WORD_RE.search(low):
-        return cell, None, None
-    year, rest = _peel_leading_year(cell)
+        return cell, None, None, None
+    rest = cell
+    policy = None
+    if _MARR_AGE_LABEL_RE.search(low):
+        age, rest = _peel_leading_age(rest)
+        if age is not None:
+            policy = MARR_POLICY_FUSED_AGE_BAND
+    year, rest = _peel_leading_year(rest)
     place = None
     if "place" in low:
         place, rest = _peel_fused_place(rest)
-    return rest, year, place
+    return rest, year, place, policy
 
 
 def _marr_when_field(field: str, label: str) -> str:
     """A when cell whose label is a provenance-fused place column ("Pge
     Place") carries the register page ahead of the place. The page is
     dropped -- it is provenance, never a place -- and a page-only band
-    (place empty in the data) leaves no place at all."""
-    low = label.lower()
-    if "place" not in low or not _MARR_PAGE_LABEL_RE.search(low):
-        return field
-    m = re.match(r"\s*\d+\s*(.*)$", field)
-    if m:
-        return m.group(1).strip()
+    (place empty in the data) leaves no place at all.
+
+    A label-named Year band drops its own truncated 3-digit year for the
+    same reason: an incomplete year is a date fragment, and left in the
+    band it would be read as the marriage place (docs section 53's third
+    residue shape). The rest of the band -- the real place -- is kept.
+
+    Finally, a band that absorbed the film/register/page columns after its
+    real content sheds those trailing digit runs: they are provenance and
+    would otherwise be the exported marriage place."""
+    low = _role_label(label).lower()
+    if "place" in low and _MARR_PAGE_LABEL_RE.search(low):
+        m = re.match(r"\s*\d+\s*(.*)$", field)
+        if m:
+            field = m.group(1).strip()
+    if _marr_band_states_truncated_year(field, label):
+        field = re.sub(r"^\s*\d{3}\s*", "", field, count=1).strip()
+    if _marr_band_states_page_provenance(field):
+        field = _drop_page_provenance(field)
     return field
 
 
@@ -1120,7 +1250,11 @@ def _marr_name(cell: str) -> str | None:
     """The full "Given Surname" name from a MARR name cell, or None when
     the cell does not state a "Surname, Given" name. Stops at the first
     whitespace after the given name so a bride cell's trailing provenance
-    (film/page/register/remarks) is never folded into the name."""
+    (film/page/register/remarks) is never folded into the name. A cell in
+    one of the source-glued residue shapes (``_marr_name_cell_policy``) is
+    not a name either and yields None rather than a digit-tainted one."""
+    if _marr_name_cell_policy(cell) is not None:
+        return None
     m = _MARR_NAME_RE.match(cell.strip())
     if not m:
         return None
@@ -1177,28 +1311,50 @@ def _parse_marr_rows(text: str) -> list[_MarriageRow]:
         return []
 
     rows: list[_MarriageRow] = []
+    # The named residue policies, counted per document so one DEBUG line
+    # attributes every withheld row (and every dropped truncated year) to the
+    # shape that caused it. Memoized with the parse: once per document text.
+    policy_counts: dict[str, int] = {}
     for raw in _data_rows(lines):
         fields = _cut(raw, cuts)
         if max(int(roles["groom"]), int(roles["bride"])) >= len(fields):
             continue
-        groom_cell, groom_year, groom_place = _marr_fused_spouse_cell(
+        groom_cell, groom_year, groom_place, groom_peel = _marr_fused_spouse_cell(
             fields[int(roles["groom"])], labels[int(roles["groom"])],
         )
-        bride_cell, bride_year, bride_place = _marr_fused_spouse_cell(
+        bride_cell, bride_year, bride_place, bride_peel = _marr_fused_spouse_cell(
             fields[int(roles["bride"])], labels[int(roles["bride"])],
         )
+        for policy in (groom_peel, bride_peel):
+            if policy:
+                policy_counts[policy] = policy_counts.get(policy, 0) + 1
         groom = _marr_name(groom_cell)
         bride = _marr_name(bride_cell)
         if not groom or not bride:
+            for policy in (_marr_name_cell_policy(groom_cell),
+                           _marr_name_cell_policy(bride_cell)):
+                if policy:
+                    policy_counts[policy] = policy_counts.get(policy, 0) + 1
             continue
         # The when-blob: the row's own when columns (page dropped from a
-        # provenance-fused place label), then any year a fused spouse label
-        # peeled back off a name cell -- the cut had absorbed it.
-        when_parts = [
-            f for f in (_marr_when_field(fields[i], labels[i])
-                        for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
-            if f
-        ]
+        # provenance-fused place label, truncated year dropped from a Year
+        # band), then any year a fused spouse label peeled back off a name
+        # cell -- the cut had absorbed it.
+        when_parts = []
+        for i in roles["when"]:  # type: ignore[union-attr]
+            if i >= len(fields):
+                continue
+            if _marr_band_states_truncated_year(fields[i], labels[i]):
+                policy_counts[MARR_POLICY_TRUNCATED_YEAR_BAND] = (
+                    policy_counts.get(MARR_POLICY_TRUNCATED_YEAR_BAND, 0) + 1
+                )
+            elif _marr_band_states_page_provenance(fields[i]):
+                policy_counts[MARR_POLICY_TRAILING_PAGE_BAND] = (
+                    policy_counts.get(MARR_POLICY_TRAILING_PAGE_BAND, 0) + 1
+                )
+            value = _marr_when_field(fields[i], labels[i])
+            if value:
+                when_parts.append(value)
         for peeled in (groom_year, bride_year):
             if peeled:
                 when_parts.append(peeled)
@@ -1215,7 +1371,22 @@ def _parse_marr_rows(text: str) -> list[_MarriageRow]:
             marriage_place=place,
             raw=raw.rstrip(),
         ))
+    if policy_counts:
+        _log_residue_policy_counts(text, policy_counts)
     return rows
+
+
+def _log_residue_policy_counts(text: str, counts: dict[str, int]) -> None:
+    """One DEBUG line per MARR document that hit a source-glued residue
+    policy, naming each policy and how many rows/bands it withheld. Called
+    from inside the text-memoized ``_parse_marr_rows``, so a crawl log shows
+    exactly one line per document at zero per-visit cost."""
+    logger.debug(
+        "marr residue withheld (%d cells/bands): %s -- %s",
+        sum(counts.values()),
+        ", ".join(f"{name}={n}" for name, n in sorted(counts.items())),
+        text.splitlines()[0][:80],
+    )
 
 
 # --- REG-P: the register with a single "Parents" column -------------------
@@ -1224,7 +1395,7 @@ def _parse_marr_rows(text: str) -> list[_MarriageRow]:
 # separate Father and Mother columns it packs both parents into ONE
 # free-text "Parents" cell -- in at least eight incompatible encodings
 # (docs/vital_record_formats.md section 2): "Johann Ablass" (two bare
-# words), "Sterbweiderich A./Rosina Sauer" (father / mother-maidenname),
+# words), "Friedrich A./Rosina Sauer" (father / mother-maidenname),
 # "Abel, Christian, Klein, Chris" (comma form), blank, one bare word,
 # three/four-plus bare words, and a rare "h:/w:" prefix that names a
 # spouse, not a parent.
@@ -1289,7 +1460,7 @@ def _parse_reg_p_parents(cell: str) -> tuple[str, str]:
     unambiguous are parsed; every other shape yields ("", "") so no
     fabricated parent is emitted (failing closed, 5d):
 
-    * Slash form "Sterbweiderich/Eva Meyer": father = the left side (a given
+    * Slash form "Friedrich/Eva Meyer": father = the left side (a given
       name whose surname is implied by the patrilineal family), mother =
       the right side (given name + stated maiden surname, given/surname
       ordering). Split on the single "/"; a multi-slash or empty side is
@@ -1350,11 +1521,6 @@ class _RegPRow:
     raw: str
     death_year: str | None = None
     death_place: str | None = None
-    # A when-blob that states only a death/disappearance ("died",
-    # "vermisst") is a death context, not a place; the parser keeps it off
-    # both birth_place and death_place and carries the verbatim remark here.
-    death_context: DeathContext | None = None
-    death_context_remark: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -1362,7 +1528,7 @@ class _RegPRow:
         The father cell is a given name only -- the surname is implied by
         the patrilineal family, exactly as REG-FM's father column. A
         single word names a father under the child's own surname
-        (inferred); two words ("Sterbweiderich A." -- two given names, or a
+        (inferred); two words ("Friedrich A." -- two given names, or a
         given name plus an initial) are genuinely ambiguous and emit
         nothing (INV-02). Unlike REG-FM's ``_Row.father_name`` there is no
         "second word states the family surname" case here: in the REG-P
@@ -1438,12 +1604,6 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
-        death_context = death_context_remark = None
-        if place is not None:
-            plain = parse_plain_death(place)
-            if plain is not None:
-                death_context, death_context_remark = plain, place
-                place = None
         father, mother = _parse_reg_p_parents(fields[int(roles["parents"])])
         rows.append(_RegPRow(
             surname=name.group(1).strip(), given=name.group(2).strip(),
@@ -1453,8 +1613,6 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
-            death_context=death_context,
-            death_context_remark=death_context_remark,
         ))
     return rows
 
@@ -1731,7 +1889,7 @@ def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
     father's surname inferred from the family surname) rather than the raw
     cells, so two siblings whose cells differ only in transcription still
     collapse onto one key via ``normalize_name``, while two different
-    fathers both named "Sterbweiderich" under different family surnames stay
+    fathers both named "Friedrich" under different family surnames stay
     apart (the child's surname IS the father's in a patrilineal register).
     """
     father = row.father_name()
@@ -1748,7 +1906,7 @@ def _pair_key_scope(
     record states for that child (M053/S03 T02).
 
     A parent pair alone names a COUPLE, not the people who descend from it:
-    a village register's "Sterbweiderich Steinmark + Christine Dornfeld" is one
+    a village register's "Friedrich Steinmark + Christine Dornfeld" is one
     pair shared by every one of their children, so the bare pair also
     merged the siblings the register distinguishes by birth.
 
@@ -2225,13 +2383,10 @@ def register_candidates(
                 for field_name in ("birth_year", "birth_place", "death_year", "death_place")
                 if getattr(row, field_name)
             }
-            if row.death_context is not None:
-                subject_evidence["death_context"] = row.death_context_remark or row.raw
             result.person_facts.append(PersonFact(
                 full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
                 None, None, True,
                 document_url=document_url, evidence=subject_evidence,
-                death_context=row.death_context,
             ))
             for parent_name, inferred in (
                 (row.father_name(), True), (row.mother_name(), False),
@@ -2365,8 +2520,6 @@ def register_candidates(
             for field_name in ("birth_year", "birth_place", "death_year", "death_place")
             if getattr(row, field_name)
         }
-        if row.death_context is not None:
-            subject_evidence["death_context"] = row.death_context_remark or row.raw
         # T03 item 2/3: a death-kind row states no birth data of its own
         # (its when-blob is death data), so its mention is data-less for
         # identity routing and takes the record context the same record
@@ -2381,7 +2534,6 @@ def register_candidates(
             document_url=document_url, evidence=subject_evidence,
             context_birth_year=ctx_year, context_birth_place=ctx_place,
             identity_source="parent-pair" if suffix else None,
-            death_context=row.death_context,
         ))
         if split_by_parents:
             if suffix is None:

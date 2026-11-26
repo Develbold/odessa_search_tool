@@ -48,8 +48,8 @@ _REG_TEXT = (
     "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge\n"
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
     "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
 )
 
@@ -771,7 +771,7 @@ def test_recall_reports_survive_explorer_restart(monkeypatch, tmp_path):
         anchor_id = json.loads(people_body)["people"][0]["id"]
         filings = [
             {
-                "recall_kind": "person", "given": "Sterbweiderich", "surname": "Steinmark",
+                "recall_kind": "person", "given": "Friedrich", "surname": "Steinmark",
                 "relation": "sibling", "anchor_person_id": anchor_id,
                 "comment": "the brother the export never derived",
             },

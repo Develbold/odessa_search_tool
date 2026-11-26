@@ -117,17 +117,17 @@ def _default_relative(graph: PersonGraph, given: str, surname: str, birth_year: 
 def test_candidate_identity_suffix_wins_over_the_default_node(monkeypatch, caplog):
     graph = PersonGraph()
     subject = _subject(graph)
-    default_relative = _default_relative(graph, "Sterbweiderich", "Weber", "1 Jan 1916")
+    default_relative = _default_relative(graph, "Friedrich", "Weber", "1 Jan 1916")
 
     candidate = _sibling_candidate(
-        "Sterbweiderich Weber",
+        "Friedrich Weber",
         identity_suffix=_PARENT_PAIR,
         identity_source="parent-pair",
     )
     with caplog.at_level(logging.DEBUG):
         _run_seam(monkeypatch, graph, subject, [candidate])
 
-    variants = graph.identity_variants("Sterbweiderich", "Weber", _VARIANTS)
+    variants = graph.identity_variants("Friedrich", "Weber", _VARIANTS)
     assert len(variants) == 1, "the row's parent pair must mint one distinct identity"
     distinct = variants[0]
     assert distinct.id != default_relative.id
@@ -155,14 +155,14 @@ def test_candidate_identity_suffix_wins_over_the_default_node(monkeypatch, caplo
 def test_conflicting_birth_year_candidate_splits_instead_of_attaching(monkeypatch):
     graph = PersonGraph()
     subject = _subject(graph)
-    default_relative = _default_relative(graph, "Sterbweiderich", "Weber", "1 Jan 1916")
+    default_relative = _default_relative(graph, "Friedrich", "Weber", "1 Jan 1916")
 
     candidate = _sibling_candidate(
-        "Sterbweiderich Weber", birth_year="8 May 1878", birth_place="Arzis",
+        "Friedrich Weber", birth_year="8 May 1878", birth_place="Arzis",
     )
     _run_seam(monkeypatch, graph, subject, [candidate])
 
-    variants = graph.identity_variants("Sterbweiderich", "Weber", _VARIANTS)
+    variants = graph.identity_variants("Friedrich", "Weber", _VARIANTS)
     assert len(variants) == 1
     split = variants[0]
     assert split.birth_year == "8 May 1878", "the split identity keeps its own birth year"
@@ -178,14 +178,14 @@ def test_identity_suffix_endpoint_conflict_retries_on_birth_data(monkeypatch, ca
     graph = PersonGraph()
     subject = _subject(graph)
     parent_pair_node = graph.get_or_create_person(
-        "Sterbweiderich", "Weber", _VARIANTS, 1, identity_suffix=_PARENT_PAIR,
+        "Friedrich", "Weber", _VARIANTS, 1, identity_suffix=_PARENT_PAIR,
     )
     graph.merge_person_attrs(
         parent_pair_node.id, birth_year="1 Jan 1916", birth_place="Arzis",
     )
 
     candidate = _sibling_candidate(
-        "Sterbweiderich Weber",
+        "Friedrich Weber",
         birth_year="8 May 1878",
         birth_place="Arzis",
         identity_suffix=_PARENT_PAIR,
@@ -194,7 +194,7 @@ def test_identity_suffix_endpoint_conflict_retries_on_birth_data(monkeypatch, ca
     with caplog.at_level(logging.DEBUG):
         _run_seam(monkeypatch, graph, subject, [candidate])
 
-    split = graph.get_or_create_person("Sterbweiderich", "Weber", _VARIANTS, 1)
+    split = graph.get_or_create_person("Friedrich", "Weber", _VARIANTS, 1)
     assert split.id != parent_pair_node.id
     assert split.birth_year == "8 May 1878"
     assert _has_edge(graph, subject.id, split.id, "sibling")
@@ -214,14 +214,14 @@ def test_unresolvable_endpoint_conflict_withholds_the_edge(monkeypatch, caplog):
     subject = _subject(graph)
     # The default identity and the suffix identity both already record a
     # conflicting birth year (a first-wins merge can genuinely produce this).
-    _default_relative(graph, "Sterbweiderich", "Weber", "1 Jan 1916")
+    _default_relative(graph, "Friedrich", "Weber", "1 Jan 1916")
     conflicting = graph.get_or_create_person(
-        "Sterbweiderich", "Weber", _VARIANTS, 1, identity_suffix="1878",
+        "Friedrich", "Weber", _VARIANTS, 1, identity_suffix="1878",
     )
     graph.merge_person_attrs(conflicting.id, birth_year="1 Jan 1916")
 
     candidate = _sibling_candidate(
-        "Sterbweiderich Weber",
+        "Friedrich Weber",
         birth_year="8 May 1878",
         identity_suffix="1878",
         identity_source="parent-pair",

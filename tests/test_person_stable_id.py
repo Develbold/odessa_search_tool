@@ -96,9 +96,9 @@ def _content_key(content: dict) -> tuple:
 
 
 _SYNTHETIC_POPULATION = (
-    _content("Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"),
-    _content("Karl", "Braun", birth_year="1896", birth_place="Sterbweideenstal"),
-    _content("Emil", "Steinmark", death_year="1954", death_place="Sterbweideenstal"),
+    _content("Anna", "Braun", birth_year="1896", birth_place="Friedenstal"),
+    _content("Karl", "Braun", birth_year="1896", birth_place="Friedenstal"),
+    _content("Emil", "Steinmark", death_year="1954", death_place="Friedenstal"),
     _content("Maria", "Steinmark"),
 )
 
@@ -111,11 +111,11 @@ _SYNTHETIC_POPULATION = (
 def test_accessor_matches_the_identity_contract():
     graph = PersonGraph()
     person = _person(
-        "Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Anna", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
 
     assert graph.person_stable_id(person) == stable_person_id(
-        "Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Anna", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
 
 
@@ -134,11 +134,11 @@ def test_accessor_returns_a_full_sha1_hex_digest():
 
 def test_accessor_is_deterministic_and_order_independent():
     graph = PersonGraph()
-    person = _person("Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal")
+    person = _person("Anna", "Braun", birth_year="1896", birth_place="Friedenstal")
     first = graph.person_stable_id(person)
     assert graph.person_stable_id(person) == first
     assert graph.person_stable_id(
-        _person("Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal")
+        _person("Anna", "Braun", birth_year="1896", birth_place="Friedenstal")
     ) == first
 
 
@@ -210,7 +210,7 @@ def test_two_creation_orders_produce_the_same_stable_ids():
 )
 def test_differing_vital_data_changes_the_id(changed: dict):
     graph = PersonGraph()
-    base = _content("Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal")
+    base = _content("Anna", "Braun", birth_year="1896", birth_place="Friedenstal")
     variant = {**base, **changed}
 
     def stable(content: dict) -> str:
@@ -243,7 +243,7 @@ def test_same_named_people_split_by_birth_year_have_distinct_ids():
             "Anna", "Braun", table, 0, identity_suffix=birth_year
         )
         graph.merge_person_attrs(
-            person.id, birth_year=birth_year, birth_place="Sterbweideenstal"
+            person.id, birth_year=birth_year, birth_place="Friedenstal"
         )
         people.append(graph.get_person(person.id))
 

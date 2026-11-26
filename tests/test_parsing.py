@@ -31,7 +31,7 @@ def test_parse_results_p_fallback_style():
     # the boilerplate first <p> is too short/without a link-bearing pattern
     # to matter; both real result paragraphs should be found
     urls = {h.document_url for h in hits}
-    assert "https://odessa3.org/collections/church/Sterbweideenstal_baptisms.txt" in urls
+    assert "https://odessa3.org/collections/church/friedenstal_baptisms.txt" in urls
     assert "https://odessa3.org/collections/church/arzis_marriages.txt" in urls
 
 
@@ -61,8 +61,8 @@ def test_passes_village_filter_empty_filter_keeps_everything():
 
 
 def test_passes_village_filter_matches_snippet_or_places():
-    hit = SearchHit(snippet="born in Sterbweideenstal in 1885", places_found="")
-    assert passes_village_filter(hit, ["Sterbweideenstal"]) is True
+    hit = SearchHit(snippet="born in Friedenstal in 1885", places_found="")
+    assert passes_village_filter(hit, ["Friedenstal"]) is True
     assert passes_village_filter(hit, ["Odessa"]) is False
 
 

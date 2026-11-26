@@ -98,7 +98,7 @@ def _Sterbhagen_block(subject, subject_year, marker, spouse, spouse_year):
 Sterbhagen_BLOCKS = [
     _Sterbhagen_block("Anna Ahlberg", "1880", "oo", "Johann Brenner", "1878"),
     _Sterbhagen_block("Christina Ahlberg", "", "oo", "Karl Dornfeld", "1875"),
-    _Sterbhagen_block("Sterbweiderich Ahlberg", "1872", "-1-oo", "Maria Ehrenhold", "1874"),
+    _Sterbhagen_block("Friedrich Ahlberg", "1872", "-1-oo", "Maria Ehrenhold", "1874"),
     _Sterbhagen_block("", "", "-2-oo", "Ida Falk", "1880"),
     _Sterbhagen_block("Jakob Ahlberg", "1870", "oo 1873 Testdorf", "Elisabetha Vogt", "1869"),
     _Sterbhagen_block("Wilhelm Ahlberg", "1855", "oo", "Magdalena Kessler", ""),
@@ -222,7 +222,7 @@ Sterbhagen_NO_SPOUSE_TEXT = "\n".join(
         "Christina Ahlberg",
         "        oo",
         "",
-        "Sterbweiderich Ahlberg",
+        "Friedrich Ahlberg",
         "        oo",
         "",
         "Wilhelm Ahlberg",
@@ -318,8 +318,8 @@ def test_one_record_per_couple_with_both_names(Sterbhagen_parser):
     assert [(record.name, record.spouse) for record in parsed.records] == [
         ("Anna Ahlberg", "Johann Brenner"),
         ("Christina Ahlberg", "Karl Dornfeld"),
-        ("Sterbweiderich Ahlberg", "Maria Ehrenhold"),
-        ("Sterbweiderich Ahlberg", "Ida Falk"),
+        ("Friedrich Ahlberg", "Maria Ehrenhold"),
+        ("Friedrich Ahlberg", "Ida Falk"),
         ("Jakob Ahlberg", "Elisabetha Vogt"),
         ("Wilhelm Ahlberg", "Magdalena Kessler"),
     ]
@@ -361,13 +361,13 @@ def test_a_second_marriage_is_its_own_record_with_its_own_evidence(Sterbhagen_pa
     two records must not be merged (they name different spouses) and the
     second block's evidence starts at its own sigil, not at the first."""
     records = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL).records
-    Sterbweiderich = [record for record in records if record.name == "Sterbweiderich Ahlberg"]
-    assert [record.spouse for record in Sterbweiderich] == [
+    friedrich = [record for record in records if record.name == "Friedrich Ahlberg"]
+    assert [record.spouse for record in friedrich] == [
         "Maria Ehrenhold",
         "Ida Falk",
     ]
-    assert Sterbweiderich[1].raw_line.splitlines()[0] == "        -2-oo"
-    assert "Maria Ehrenhold" not in Sterbweiderich[1].raw_line
+    assert friedrich[1].raw_line.splitlines()[0] == "        -2-oo"
+    assert "Maria Ehrenhold" not in friedrich[1].raw_line
 
 
 def test_the_stated_marriage_data_is_read(Sterbhagen_parser):

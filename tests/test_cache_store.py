@@ -125,7 +125,7 @@ def test_write_is_byte_deterministic_and_smaller_than_plain_json(tmp_path):
     """mtime=0 makes two writes of the same entry byte-identical, and
     compression makes repetitive synthetic text strictly smaller than
     the uncompressed v1 layout."""
-    text = ("husband:   Example          Sterbweiderich          1 Jan 1901 Someplace\n" * 40)
+    text = ("husband:   Example          Friedrich          1 Jan 1901 Someplace\n" * 40)
     data = {"status_code": 200, "url": "https://odessa3.org/x.html", "text": text,
             "headers": {"Content-Type": "text/plain"}}
     key = cache_store.cache_key("GET", data["url"])

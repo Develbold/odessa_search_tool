@@ -421,13 +421,13 @@ def _child_index_row(father, mother, child, date, place, source):
 
 _CHILD_INDEX_ROWS = [
     _child_index_row("Quellenfeld, Peter", "Dornbrunn, Maria", "Quellenfeld, Georg",
-                     "20 Oct 1875", "Sterbweideenstal", "Film 1"),
+                     "20 Oct 1875", "Friedenstal", "Film 1"),
     _child_index_row("Quellenfeld, Peter", "Dornbrunn, Maria", "Quellenfeld, Wilhelm",
-                     "7 Mar 1877", "Sterbweideenstal", "Film 1"),
+                     "7 Mar 1877", "Friedenstal", "Film 1"),
     _child_index_row("Dornfeld, Adam", "Quellmoor, Eva", "Dornfeld, Jakob",
                      "28 Dec 1880", "Arzis", "Film 1"),
     _child_index_row("Ahornbeck, Georg", "Silberaue, Katharina", "Ahornbeck, Karl",
-                     "3 Jun 1882", "Sterbweideenstal", "Film 2"),
+                     "3 Jun 1882", "Friedenstal", "Film 2"),
     _child_index_row("Winteraue, Paul", "Ehrenfels, Justine", "Winteraue, Maria",
                      "15 Oct 1885", "Arzis", "Film 2"),
 ]
@@ -449,7 +449,7 @@ CHILD_INDEX_SECTIONED_DOC = "\n".join([
     *_CHILD_INDEX_ROWS,
     "--- marriage ---",
     _child_index_row("Quellenfeld, Georg", "Dornbrunn, Maria", "Winteraue, Maria",
-                     "4 May 1905", "Sterbweideenstal", "Film 2"),
+                     "4 May 1905", "Friedenstal", "Film 2"),
     _child_index_row("Dornfeld, Jakob", "Quellmoor, Eva", "Ahornbeck, Ida",
                      "9 Sep 1907", "Arzis", "Film 2"),
 ]) + "\n"
@@ -472,13 +472,13 @@ BIRTH_THEN_DEATH_SECTION_DOC = "\n".join([
     _fixture_line([("Last, First", _STD_NAME_W), ("Year", _STD_YEAR_W),
                    ("Place", _STD_PLACE_W), ("Father", 16), ("Mother", 16)]),
     _fixture_line([("Quellenfeld, Georg", _STD_NAME_W), ("1875", _STD_YEAR_W),
-                   ("Sterbweideenstal", _STD_PLACE_W), ("Peter", 16), ("Dornbrunn, Maria", 16)]),
+                   ("Friedenstal", _STD_PLACE_W), ("Peter", 16), ("Dornbrunn, Maria", 16)]),
     _fixture_line([("Quellenfeld, Wilhelm", _STD_NAME_W), ("1877", _STD_YEAR_W),
-                   ("Sterbweideenstal", _STD_PLACE_W), ("Peter", 16), ("Dornbrunn, Maria", 16)]),
+                   ("Friedenstal", _STD_PLACE_W), ("Peter", 16), ("Dornbrunn, Maria", 16)]),
     _fixture_line([("Dornfeld, Jakob", _STD_NAME_W), ("1880", _STD_YEAR_W),
                    ("Arzis", _STD_PLACE_W), ("Adam", 16), ("Quellmoor, Eva", 16)]),
     _fixture_line([("Ahornbeck, Karl", _STD_NAME_W), ("1882", _STD_YEAR_W),
-                   ("Sterbweideenstal", _STD_PLACE_W), ("Georg", 16), ("Silberaue, Katharina", 16)]),
+                   ("Friedenstal", _STD_PLACE_W), ("Georg", 16), ("Silberaue, Katharina", 16)]),
     _fixture_line([("Winteraue, Maria", _STD_NAME_W), ("1885", _STD_YEAR_W),
                    ("Arzis", _STD_PLACE_W), ("Paul", 16), ("Ehrenfels, Justine", 16)]),
     "--- deaths ---",
@@ -499,10 +499,10 @@ BIRTH_THEN_DEATH_SECTION_DOC = "\n".join([
 
 _PARENT_LABEL_ROWS = [
     # (subject, year, place, father, mother surname, mother given)
-    ("Quellenfeld, Georg", "1875", "Sterbweideenstal", "Sterbweiderich", "Dornbrunn", "Maria"),
-    ("Quellenfeld, Wilhelm", "1877", "Sterbweideenstal", "Sterbweiderich", "Dornbrunn", "Maria"),
+    ("Quellenfeld, Georg", "1875", "Friedenstal", "Friedrich", "Dornbrunn", "Maria"),
+    ("Quellenfeld, Wilhelm", "1877", "Friedenstal", "Friedrich", "Dornbrunn", "Maria"),
     ("Dornfeld, Jakob", "1880", "Arzis", "Adam", "Quellmoor", "Eva"),
-    ("Ahornbeck, Karl", "1882", "Sterbweideenstal", "Georg", "Silberaue", "Katharina"),
+    ("Ahornbeck, Karl", "1882", "Friedenstal", "Georg", "Silberaue", "Katharina"),
     ("Winteraue, Maria", "1885", "Arzis", "Paul", "Ehrenfels", "Justine"),
 ]
 
@@ -545,13 +545,13 @@ TWO_LINE_HEADER_DOC = "\n".join([
     "Last, First           Year  Place       Father",
     " " * 48 + "Mother",
     _fixture_line([("Quellenfeld, Georg", _STD_NAME_W), ("1875", _STD_YEAR_W),
-                   ("Sterbweideenstal", _STD_PLACE_W), ("Peter", 8), ("Dornbrunn, Maria", 20)]),
+                   ("Friedenstal", _STD_PLACE_W), ("Peter", 8), ("Dornbrunn, Maria", 20)]),
     _fixture_line([("Quellenfeld, Wilhelm", _STD_NAME_W), ("1877", _STD_YEAR_W),
-                   ("Sterbweideenstal", _STD_PLACE_W), ("Peter", 8), ("Dornbrunn, Maria", 20)]),
+                   ("Friedenstal", _STD_PLACE_W), ("Peter", 8), ("Dornbrunn, Maria", 20)]),
     _fixture_line([("Dornfeld, Jakob", _STD_NAME_W), ("1880", _STD_YEAR_W),
                    ("Arzis", _STD_PLACE_W), ("Adam", 8), ("Quellmoor, Eva", 20)]),
     _fixture_line([("Ahornbeck, Karl", _STD_NAME_W), ("1882", _STD_YEAR_W),
-                   ("Sterbweideenstal", _STD_PLACE_W), ("Georg", 8), ("Silberaue, Katharina", 20)]),
+                   ("Friedenstal", _STD_PLACE_W), ("Georg", 8), ("Silberaue, Katharina", 20)]),
     _fixture_line([("Winteraue, Maria", _STD_NAME_W), ("1885", _STD_YEAR_W),
                    ("Arzis", _STD_PLACE_W), ("Paul", 8), ("Ehrenfels, Justine", 20)]),
 ]) + "\n"
@@ -572,7 +572,7 @@ def test_child_index_header_parses_instead_of_refusing():
     assert (first.surname, first.given) == ("Quellenfeld", "Georg")
     assert first.father == "Quellenfeld, Peter"
     assert first.mother == "Dornbrunn, Maria"
-    assert (first.birth_year, first.birth_place) == ("20 Oct 1875", "Sterbweideenstal")
+    assert (first.birth_year, first.birth_place) == ("20 Oct 1875", "Friedenstal")
 
 
 def test_child_index_label_qualifiers_do_not_name_a_role():
@@ -623,11 +623,11 @@ def test_child_index_father_surname_must_agree_with_the_family():
         "",
         _CHILD_INDEX_HEADER,
         _child_index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Georg",
-                         "20 Oct 1875", "Sterbweideenstal", "Film 1"),
+                         "20 Oct 1875", "Friedenstal", "Film 1"),
         _child_index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Wilhelm",
-                         "7 Mar 1877", "Sterbweideenstal", "Film 1"),
+                         "7 Mar 1877", "Friedenstal", "Film 1"),
         _child_index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Ida",
-                         "3 Jun 1882", "Sterbweideenstal", "Film 1"),
+                         "3 Jun 1882", "Friedenstal", "Film 1"),
         _child_index_row("Quellenfeld, Adam", "Quellmoor, Eva", "Dornfeld, Jakob",
                          "28 Dec 1880", "Arzis", "Film 2"),
         _child_index_row("Ahornbeck, Georg", "Silberaue, Katharina", "Ahornbeck, Karl",
@@ -651,9 +651,9 @@ def test_possessive_parent_labels_parse_instead_of_refusing():
     assert _refusal_reason(POSSESSIVE_PARENT_LABELS_DOC) is None
     rows = _parse_rows(POSSESSIVE_PARENT_LABELS_DOC)
     assert len(rows) == 5
-    assert rows[0].father == "Sterbweiderich"
+    assert rows[0].father == "Friedrich"
     assert rows[0].mother == "Dornbrunn, Maria"
-    assert rows[0].father_name() == "Sterbweiderich Quellenfeld"
+    assert rows[0].father_name() == "Friedrich Quellenfeld"
     assert rows[0].mother_name() == "Maria Dornbrunn"
 
 
@@ -662,7 +662,7 @@ def test_possessive_parent_labels_emit_both_parent_edges():
         POSSESSIVE_PARENT_LABELS_DOC, "Georg", "Quellenfeld", _URL
     )
     assert {pcf.parent_name for pcf in result.parent_child_facts} == {
-        "Sterbweiderich Quellenfeld", "Maria Dornbrunn",
+        "Friedrich Quellenfeld", "Maria Dornbrunn",
     }
 
 
@@ -684,10 +684,10 @@ def test_two_mother_columns_are_composed_into_one_stated_mother():
     # INV-03: the subject's own PersonFact is still emitted.
     result = register_candidates(TWO_MOTHER_LABELS_DOC, "Georg", "Quellenfeld", _URL)
     assert {pf.raw_name for pf in result.person_facts} == {
-        "Georg Quellenfeld", "Sterbweiderich Quellenfeld", "Maria Dornbrunn",
+        "Georg Quellenfeld", "Friedrich Quellenfeld", "Maria Dornbrunn",
     }
     assert {pcf.parent_name for pcf in result.parent_child_facts} == {
-        "Sterbweiderich Quellenfeld", "Maria Dornbrunn",
+        "Friedrich Quellenfeld", "Maria Dornbrunn",
     }
 
 
@@ -751,7 +751,7 @@ def test_two_line_header_is_merged_and_parsed():
     rows = _parse_rows(TWO_LINE_HEADER_DOC)
     assert len(rows) == 5
     assert (rows[0].given, rows[0].birth_year, rows[0].birth_place) == (
-        "Georg", "1875", "Sterbweideenstal",
+        "Georg", "1875", "Friedenstal",
     )
     assert (rows[0].father, rows[0].mother) == ("Peter", "Dornbrunn, Maria")
     assert rows[0].father_name() == "Peter Quellenfeld"
@@ -766,10 +766,10 @@ def test_two_line_header_merge_rejects_a_data_row_in_the_pair():
         "Arzis Birth Register (synthetic)",
         "",
         "Last, First                   Year  Place       Father",
-        "Quellenfeld, Georg            1875  Sterbweideenstal Peter           No mother stated",
-        "Quellenfeld, Wilhelm          1877  Sterbweideenstal Peter           Dornbrunn, Maria",
+        "Quellenfeld, Georg            1875  Friedenstal Peter           No mother stated",
+        "Quellenfeld, Wilhelm          1877  Friedenstal Peter           Dornbrunn, Maria",
         "Dornfeld, Jakob               1880  Arzis       Adam            Quellmoor, Eva",
-        "Ahornbeck, Karl               1882  Sterbweideenstal Georg           Silberaue, Katharina",
+        "Ahornbeck, Karl               1882  Friedenstal Georg           Silberaue, Katharina",
         "Winteraue, Maria              1885  Arzis       Paul            Ehrenfels, Justine",
     ]) + "\n"
     assert _find_header(doc) == (None, None)

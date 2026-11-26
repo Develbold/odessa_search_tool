@@ -71,7 +71,7 @@ def _graph_with_marriage_provenance(
     g.merge_person_attrs(wife.id, sex="F")
     g.add_relationship(Relationship("spouse", husband.id, wife.id, 0.8, _evidence()))
     g.record_marriage(
-        husband.id, wife.id, "1932", "Sterbweideenstal",
+        husband.id, wife.id, "1932", "Friedenstal",
         fact_sources={
             "marriage_year": FactSource(document_url=marriage_year_url, evidence_text=marriage_year_ev),
             "marriage_place": FactSource(document_url=marriage_place_url, evidence_text=marriage_place_ev),
@@ -296,7 +296,7 @@ def test_marr_citation_carries_page_and_text(tmp_path: Path):
 
     assert "1 MARR" in text
     assert "2 DATE 1932" in text
-    assert "2 PLAC Sterbweideenstal" in text
+    assert "2 PLAC Friedenstal" in text
     assert "2 SOUR @S1@" in text
     assert f"3 PAGE {URL1}" in text
     assert "3 DATA" in text
@@ -342,14 +342,14 @@ def test_marr_no_provenance_emits_no_sour_and_still_exports(tmp_path: Path):
     g.merge_person_attrs(husband.id, sex="M")
     g.merge_person_attrs(wife.id, sex="F")
     g.add_relationship(Relationship("spouse", husband.id, wife.id, 0.8, _evidence()))
-    g.record_marriage(husband.id, wife.id, "1932", "Sterbweideenstal")  # no fact_sources
+    g.record_marriage(husband.id, wife.id, "1932", "Friedenstal")  # no fact_sources
     out = tmp_path / "out.ged"
     write_gedcom(g, out)
     text = out.read_text(encoding="utf-8")
 
     assert "1 MARR" in text
     assert "2 DATE 1932" in text
-    assert "2 PLAC Sterbweideenstal" in text
+    assert "2 PLAC Friedenstal" in text
     assert "2 SOUR" not in text
     assert re.search(r"0 @S\d+@ SOUR", text) is None
 
@@ -384,7 +384,7 @@ def test_marr_citation_matches_review_export_index(tmp_path: Path):
     year_url = "https://example.invalid/register-marriage.txt"
     year_ev = "Otto Brenner m. Anna Weber 1932"
     place_url = "https://example.invalid/family-sheet.txt"
-    place_ev = "married at Sterbweideenstal"
+    place_ev = "married at Friedenstal"
     g = _graph_with_marriage_provenance(
         marriage_year_url=year_url, marriage_year_ev=year_ev,
         marriage_place_url=place_url, marriage_place_ev=place_ev,

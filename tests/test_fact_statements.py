@@ -87,7 +87,7 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
     person = _person(
         sex="F",
         birth_year="1896",
-        birth_place="Sterbweideenstal",
+        birth_place="Friedenstal",
         death_year="1982",
         death_place="Stuttgart",
         death_context=ctx,
@@ -96,7 +96,7 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
 
     assert person.sex == "F"
     assert person.birth_year == "1896"
-    assert person.birth_place == "Sterbweideenstal"
+    assert person.birth_place == "Friedenstal"
     assert person.death_year == "1982"
     assert person.death_place == "Stuttgart"
     assert person.death_context is ctx
@@ -296,7 +296,7 @@ def test_evidence_is_deduped_on_evidence_text_and_note():
 
     first = person._append_statement(
         "birth_place",
-        "Sterbweideenstal",
+        "Friedenstal",
         document_url=url,
         evidence=(_source(url, "row B"),),
     )
@@ -305,7 +305,7 @@ def test_evidence_is_deduped_on_evidence_text_and_note():
     version = person.statement_version
     grown = person._append_statement(
         "birth_place",
-        "Sterbweideenstal",
+        "Friedenstal",
         document_url=url,
         evidence=(
             _source("https://example.invalid/elsewhere", "row B"),
@@ -385,9 +385,9 @@ def test_direct_winner_write_cannot_serve_a_stale_memo():
 
 def test_a_new_statement_value_for_the_same_pointer_is_not_stale():
     person = _person()
-    statement = person._append_statement("birth_place", "Sterbweideenstal", document_url="u1")
+    statement = person._append_statement("birth_place", "Friedenstal", document_url="u1")
     person._set_winner("birth_place", statement.statement_id)
-    assert person.birth_place == "Sterbweideenstal"
+    assert person.birth_place == "Friedenstal"
     assert person._value_cache["birth_place"][0][1] == person.statement_version
 
 
@@ -446,8 +446,8 @@ def test_assign_scalar_does_not_canonicalize_places_in_the_model():
     # Canonicalization is a merge-policy decision (PersonGraph), never a
     # read-time rewrite: a value assigned here reads back byte-for-byte.
     person = _person()
-    person.birth_place = "  Sterbweideenstal "
-    assert person.birth_place == "  Sterbweideenstal "
+    person.birth_place = "  Friedenstal "
+    assert person.birth_place == "  Friedenstal "
 
 
 def test_assign_scalar_reuses_one_source_less_statement_per_value():
@@ -1432,7 +1432,7 @@ def test_one_statement_summary_line_per_run_with_counts_only(monkeypatch, caplog
     assert deduped >= 0
     # The line carries no name and no stated value: counts only.
     for leaked in (
-        "Marta", "Kessler", "Brenner", "Otto", "Sterbweideenstal",
+        "Marta", "Kessler", "Brenner", "Otto", "Friedenstal",
         "1900", "1906", "1860", "1865",
     ):
         assert leaked not in lines[0], f"{leaked!r} leaked into {lines[0]!r}"

@@ -271,7 +271,7 @@ def test_grandparent_on_the_subjects_own_sheet_was_already_searchable(monkeypatc
     defect (and why the failing shape needs a relative's document)."""
     url_own = "https://example.invalid/own_parents.txt"
     text_own = (
-        "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+        "husband:   Brenner        Friedrich        1 Jan 1860 Arzis\n"
         "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
         "children:                 Otto             1 Jan 1890 Arzis\n"
         "father:    Brenner        Wilhelm          1 Jan 1835 Arzis\n"

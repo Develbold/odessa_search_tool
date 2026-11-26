@@ -16,7 +16,7 @@ the stable-id accessor are the real code.
 INV-05: every name is from SYNTHETIC_POOL.  Synthetic fixture family:
   Root: Otto Brenner
   Spouse: Anna Weber; children Karl Brenner, Emma Brenner
-  Parents: Sterbweiderich Brenner + Marta Keller; sibling August Brenner
+  Parents: Friedrich Brenner + Marta Keller; sibling August Brenner
   Grandparents: Wilhelm Brenner + Martha Fischer
   Karl's own family: spouse Sophie Vogt, child Gustav Brenner
 The Karl family document is what forces the two strategies to mint different
@@ -41,7 +41,7 @@ from odessa_tool.models import SearchHit
 
 _URL_NUCLEAR = "https://example.invalid/otto_nuclear.txt"
 _URL_PARENTS = "https://example.invalid/otto_parents.txt"
-_URL_GRANDPARENTS = "https://example.invalid/Sterbweiderich_grandparents.txt"
+_URL_GRANDPARENTS = "https://example.invalid/friedrich_grandparents.txt"
 _URL_KARL = "https://example.invalid/karl_family.txt"
 
 _TEXT_NUCLEAR = (
@@ -52,7 +52,7 @@ _TEXT_NUCLEAR = (
 )
 
 _TEXT_PARENTS = (
-    "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Brenner        Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
     "children:                 Otto             1 Jan 1890 Arzis\n"
     "children:                 August           1 Jan 1893 Arzis\n"
@@ -61,7 +61,7 @@ _TEXT_PARENTS = (
 _TEXT_GRANDPARENTS = (
     "husband:   Brenner        Wilhelm          1 Jan 1835 Arzis\n"
     "wife:      Fischer        Martha           1 Jan 1837 Arzis\n"
-    "children:                 Sterbweiderich        1 Jan 1860 Arzis\n"
+    "children:                 Friedrich        1 Jan 1860 Arzis\n"
 )
 
 _TEXT_KARL = (
@@ -82,7 +82,7 @@ _HITS = {
         SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
         SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
     ],
-    ("Sterbweiderich", "Brenner"): [
+    ("Friedrich", "Brenner"): [
         SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS),
     ],
     ("Karl", "Brenner"): [

@@ -24,7 +24,7 @@ so this battery pins the contract it promises:
 INV-05: every person here is synthetic.  The names come from
 ``scripts/scan_personal_data.py``'s committed ``SYNTHETIC_POOL`` (Anna,
 Johann, Maria, Eva, Otto, Ida, Georg, Peter, Konrad, Braun, Steinmark,
-Fischer) and the places are committed place spellings (Sterbweideenstal,
+Fischer) and the places are committed place spellings (Friedenstal,
 Alt Arcis).  The CSVs are written to ``tmp_path`` only.
 
 The main fixture is deliberately census-shaped, and its numbers are pinned
@@ -73,8 +73,8 @@ MAIN_PEOPLE = (
     ("N1", "Johann", "Steinmark", "1890", "Alt Arcis", "", ""),
     ("N2", "Johann", "Steinmark", "1890", "Alt Arcis", "", ""),
     # S: same name and birth data, identical (single-parent) sets.
-    ("S1", "Maria", "Fischer", "1892", "Sterbweideenstal", "", ""),
-    ("S2", "Maria", "Fischer", "1892", "Sterbweideenstal", "", ""),
+    ("S1", "Maria", "Fischer", "1892", "Friedenstal", "", ""),
+    ("S2", "Maria", "Fischer", "1892", "Friedenstal", "", ""),
     # M: same name, one member records a parent, the other records none.
     ("M1", "Eva", "Steinmark", "", "", "", ""),
     ("M2", "Eva", "Steinmark", "", "", "", ""),
@@ -83,7 +83,7 @@ MAIN_PEOPLE = (
     ("P1", "Otto", "Fischer", "", "", "", ""),
     ("P2", "Otto", "Fischer", "", "", "", ""),
     # G: a singleton stable id -- never a cluster.
-    ("G1", "Ida", "Braun", "1875", "Sterbweideenstal", "", ""),
+    ("G1", "Ida", "Braun", "1875", "Friedenstal", "", ""),
     # Parents.  Distinct given names (and, for the two Konrad nodes, distinct
     # birth years) keep each parent its own stable id, so none forms a
     # cluster of its own.
@@ -155,7 +155,7 @@ FORBIDDEN_IN_REPORT = (
     "Anna", "Johann", "Maria", "Eva", "Otto", "Ida",
     "Georg", "Peter", "Konrad",
     "Braun", "Steinmark", "Fischer",
-    "Sterbweideenstal", "Alt Arcis", "alt arcis",
+    "Friedenstal", "Alt Arcis", "alt arcis",
     "D1", "D2", "N1", "N2", "S1", "S2", "M1", "M2", "P1", "P2", "G1",
     "PG", "PP", "PK1", "PK2", "U1",
     "corpus_people.csv", "corpus_relationships.csv",
@@ -255,8 +255,8 @@ def test_three_node_cluster_is_one_cluster_and_two_excess_nodes():
 
 def test_singleton_stable_ids_are_not_clusters():
     people = (
-        ("G1", "Ida", "Braun", "1875", "Sterbweideenstal", "", ""),
-        ("G2", "Gustav", "Fischer", "1876", "Sterbweideenstal", "", ""),
+        ("G1", "Ida", "Braun", "1875", "Friedenstal", "", ""),
+        ("G2", "Gustav", "Fischer", "1876", "Friedenstal", "", ""),
     )
 
     result = census.census(_people_rows(people), [])
@@ -297,8 +297,8 @@ def test_each_attribution_shape_is_reachable_in_isolation():
 
     # same: identical non-empty sets.
     same_people = (
-        ("Z1", "Maria", "Fischer", "1892", "Sterbweideenstal", "", ""),
-        ("Z2", "Maria", "Fischer", "1892", "Sterbweideenstal", "", ""),
+        ("Z1", "Maria", "Fischer", "1892", "Friedenstal", "", ""),
+        ("Z2", "Maria", "Fischer", "1892", "Friedenstal", "", ""),
         ("P1", "Georg", "Braun", "", "", "", ""),
     )
     same_edges = ((PARENT_CHILD, "P1", "Z1"), (PARENT_CHILD, "P1", "Z2"))

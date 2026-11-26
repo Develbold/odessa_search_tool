@@ -97,7 +97,7 @@ GLUECKBM_ROWS = [
         "1 Jan 1880", "Testdorf", "1234567-1-001-002",
     ),
     _glueckbm_row(
-        "Weber, Karl", "Kessler, Magdalena", "Sterbweiderich",
+        "Weber, Karl", "Kessler, Magdalena", "Friedrich",
         "2 Feb 1881", "Testdorf", "1234567-1-001-003",
     ),
     _glueckbm_row(
@@ -818,7 +818,7 @@ def test_a_repeated_row_collapses_to_one_candidate():
         GLUECKBM_ROWS[1], GLUECKBM_ROWS[1] + "\n" + GLUECKBM_ROWS[1]
     )
     result = nb.non_bessarabian_candidates(
-        text, "Sterbweiderich", "Weber", GLUECKBM_URL
+        text, "Friedrich", "Weber", GLUECKBM_URL
     )
     assert len(result.candidates) == 2  # father + mother, once each
     assert [candidate.role for candidate in result.candidates] == [

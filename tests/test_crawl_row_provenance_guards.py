@@ -55,13 +55,13 @@ _DOC_B_URL = "https://example.invalid/row_prov_b.txt"
 # premise document B's foreign birth year violates (1906 - 1900 < 12).
 _DOC_A = "\n".join(
     [
-        "Family group sheet extract, Sterbweideenstal (R. Vennhaus)",
+        "Family group sheet extract, Friedenstal (R. Vennhaus)",
         "",
-        "husband:   Brenner       Otto        1880 Sterbweideenstal",
+        "husband:   Brenner       Otto        1880 Friedenstal",
         "wife 1:    Kessler       Marta",
         "wife 2:    Weber         Katharina   1890 Neu Arzis          m. 1905",
-        "children:                 Hans        1906 Sterbweideenstal",
-        "                          Anna        1909 Sterbweideenstal",
+        "children:                 Hans        1906 Friedenstal",
+        "                          Anna        1909 Friedenstal",
     ]
 )
 
@@ -72,10 +72,10 @@ _DOC_B = "\n".join(
     [
         "Family group sheet extract, Tarutino (R. Vennhaus)",
         "",
-        "husband:   Steinke       Sterbweiderich   1860 Sterbweideenstal",
-        "wife:      Quellenfeld   Katharina   1865 Sterbweideenstal",
-        "children:                 Marta       1900 Sterbweideenstal",
-        "                          Otto        1903 Sterbweideenstal",
+        "husband:   Steinke       Friedrich   1860 Friedenstal",
+        "wife:      Quellenfeld   Katharina   1865 Friedenstal",
+        "children:                 Marta       1900 Friedenstal",
+        "                          Otto        1903 Friedenstal",
     ]
 )
 
@@ -258,17 +258,17 @@ _HARVEST_URL = "https://example.invalid/surname_harvest.txt"
 # married name (harvested and withheld by default).
 _HARVEST_DOC = "\n".join(
     [
-        "Family group sheet extract, Sterbweideenstal (R. Vennhaus)",
+        "Family group sheet extract, Friedenstal (R. Vennhaus)",
         "",
-        "husband:   Brenner       Otto        1880 Sterbweideenstal",
+        "husband:   Brenner       Otto        1880 Friedenstal",
         "wife:      Keller        Anna        1885 Neu Arzis          m. 1902",
-        "children:                 Hans        1905 Sterbweideenstal",
-        "husband:   Kienholz      Sterbweiderich   1870 Sterbweideenstal",
-        "wife:      Quellenfeld   Katharina   1875 Sterbweideenstal        geb. Brenner",
-        "children:                 Emma        1900 Sterbweideenstal",
-        "husband:   Steinke       Georg       1865 Sterbweideenstal",
-        "wife:      Kessler       Marta       1870 Sterbweideenstal        verh. Steinke",
-        "children:                 Otto        1895 Sterbweideenstal",
+        "children:                 Hans        1905 Friedenstal",
+        "husband:   Kienholz      Friedrich   1870 Friedenstal",
+        "wife:      Quellenfeld   Katharina   1875 Friedenstal        geb. Brenner",
+        "children:                 Emma        1900 Friedenstal",
+        "husband:   Steinke       Georg       1865 Friedenstal",
+        "wife:      Kessler       Marta       1870 Friedenstal        verh. Steinke",
+        "children:                 Otto        1895 Friedenstal",
     ]
 )
 

@@ -18,7 +18,7 @@ one, and its numbers are pinned below:
 - nine rows, one of them unmatchable (no given name);
 - three name keys, two of them colliding (five Anna/Braun rows, two
   Johann/Steinmark rows -- the latter also pins variant resolution);
-- three residual identity collisions: two 1896/Sterbweideenstal rows that
+- three residual identity collisions: two 1896/Friedenstal rows that
   canonicalize together, two no-birth-data rows left for a human merge,
   and the two variant-spelled Johann rows;
 - six person ids involved in a merge.
@@ -56,11 +56,11 @@ _FIELDNAMES = (
 # (id, given, surname, birth_year, birth_place, death_year, death_place)
 _ROWS = (
     # Two mentions of one person: identical content stated two ways
-    # ("1896" vs "12 Mar 1896", "Sterbweideenstal" vs "Sterbweideenstal").
-    ("P1", "Anna", "Braun", "1896", "Sterbweideenstal", "", ""),
-    ("P2", "Anna", "Braun", "12 Mar 1896", "Sterbweideenstal", "", ""),
+    # ("1896" vs "12 Mar 1896", "Friedenstal" vs "friedenstal").
+    ("P1", "Anna", "Braun", "1896", "Friedenstal", "", ""),
+    ("P2", "Anna", "Braun", "12 Mar 1896", "friedenstal", "", ""),
     # Same name, different birth year: a distinct person (split).
-    ("P3", "Anna", "Braun", "1899", "Sterbweideenstal", "", ""),
+    ("P3", "Anna", "Braun", "1899", "Friedenstal", "", ""),
     # Two same-named people with no birth/death data: the residual
     # collision INV-02 deliberately leaves for a human merge.
     ("P4", "Anna", "Braun", "", "", "", ""),
@@ -68,7 +68,7 @@ _ROWS = (
     ("P5", "Johann", "Steinmark", "1890", "Alt Arcis", "1950", ""),
     ("P6", "Johann", "Steynmark", "1890", "Alt Arcis", "1950", ""),
     # Unmatchable: no given name, so D-08 excludes it from every grouping.
-    ("P7", "", "Braun", "1896", "Sterbweideenstal", "", ""),
+    ("P7", "", "Braun", "1896", "Friedenstal", "", ""),
     # A unique, undated person: one name key, one identity key.
     ("P8", "Maria", "Steinmark", "", "", "", ""),
     # Same name and no data as P4: one residual collision group of two.
@@ -169,7 +169,7 @@ def test_report_contains_no_names_places_ids_or_paths(tmp_path, capsys):
         "Steinmark",
         "Steynmark",
         "Maria",
-        "Sterbweideenstal",
+        "Friedenstal",
         "Alt Arcis",
         "P1",
         "P9",
@@ -223,8 +223,8 @@ def test_variant_spellings_merge_into_one_identity(tmp_path):
 
 def test_unmatchable_rows_are_excluded_from_name_keys(tmp_path):
     rows = (
-        ("P1", "", "Braun", "1896", "Sterbweideenstal", "", ""),
-        ("P2", "", "Braun", "1899", "Sterbweideenstal", "", ""),
+        ("P1", "", "Braun", "1896", "Friedenstal", "", ""),
+        ("P2", "", "Braun", "1899", "Friedenstal", "", ""),
         ("P3", "", "Braun", "", "", "", ""),
     )
     path = _write_people_csv(tmp_path / "surname_only_people.csv", rows)
@@ -333,7 +333,7 @@ def test_bom_prefixed_csv_is_read_normally(tmp_path, capsys):
     with path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.writer(handle)
         writer.writerow(census.REQUIRED_COLUMNS)
-        writer.writerow(["P1", "Anna", "Braun", "1896", "Sterbweideenstal", "", ""])
+        writer.writerow(["P1", "Anna", "Braun", "1896", "Friedenstal", "", ""])
 
     assert census.main([str(path)]) == 0
 

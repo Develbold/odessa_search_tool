@@ -10,7 +10,7 @@ data.
 Uses the real-world case: Katharina Kienholz (born 22 Sep 1880, Neusatz) is
 discovered as Gottlieb Tannberg's mother on the Steinmark/Tannberg family
 sheet, then searched in her own right at depth 1 -- where ODESSA returns
-the "Sterbweideenstal" Koblenz extraction naming her again, this time only as
+the "Friedenstal" Koblenz extraction naming her again, this time only as
 the mother of an unrelated son, Bernhard Tannberg.
 
 Also exercises a second, related real-world bug this same real data
@@ -34,33 +34,33 @@ from odessa_tool.config import CrawlConfig
 from odessa_tool.models import SearchHit
 
 _ROOT_DOC_URL = "https://example.invalid/Siedstift_Musterberg.txt"
-_GRANDMOTHER_DOC_URL = "https://example.invalid/Sterbweideent.txt"
+_GRANDMOTHER_DOC_URL = "https://example.invalid/friedent.txt"
 
 _ROOT_DOC_TEXT = (
-    "husband:   Tannberg       Gottlieb          15 Dec 1904 Sterbweideenstal   m. 1 May 1925 in Sterbweideenstal\n"
+    "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal   m. 1 May 1925 in Friedenstal\n"
     "wife:      Steinmark        Lydia             20 Oct 1904 Neu Arzis\n"
-    "children:                  Otto              16 Aug 1926 Sterbweideenstal\n"
-    "                           Adele             15 Oct 1934 Sterbweideenstal\n"
-    "father:    Tannberg       Karl               1 Mar 1860 Sterbweideenstal           d. 1923 in Sterbweideenstal\n"
-    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Sterbweideenstal\n"
-    "father:    Steinmark        Sterbweiderich         28 Jun 1880                       d. Jul 1931 in Sterbweideenstal\n"
+    "children:                  Otto              16 Aug 1926 Friedenstal\n"
+    "                           Adele             15 Oct 1934 Friedenstal\n"
+    "father:    Tannberg       Karl               1 Mar 1860 Friedenstal           d. 1923 in Friedenstal\n"
+    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Friedenstal\n"
+    "father:    Steinmark        Friedrich         28 Jun 1880                       d. Jul 1931 in Friedenstal\n"
     "mother:    Quellenfeld            Christiana        23 Jun 1881 Neu Arzis\n"
 )
 
-# Real ODESSA text (odessa3.org/collections/bess/koblenz/link/Sterbweideent.txt):
+# Real ODESSA text (odessa3.org/collections/bess/koblenz/link/friedent.txt):
 # Katharina Kienholz named again here, only as Bernhard's mother.
 _GRANDMOTHER_DOC_TEXT = (
-    "husband:   Tannberg       Bernhard          20 Dec 1908 Sterbweideenstal           m. 19 May 1929\n"
+    "husband:   Tannberg       Bernhard          20 Dec 1908 Friedenstal           m. 19 May 1929\n"
     "wife:      Ahornbeck           Rosina            24 May 1908 Korntal\n"
     "children:                  Emil               1 Jun 1930                       d. 3 Aug 1930\n"
     "                           Oskar             19 Oct 1932\n"
     "                           Adolf              5 May 1934\n"
     "                           Adele             24 Sep 1936                       d. 23 Dec 1936\n"
     "                           Gerhard            5 May 1941\n"
-    "father:    Tannberg       Karl               1 Mar 1860 Sterbweideenstal           d. 1923 in Sterbweideenstal\n"
-    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Sterbweideenstal\n"
+    "father:    Tannberg       Karl               1 Mar 1860 Friedenstal           d. 1923 in Friedenstal\n"
+    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Friedenstal\n"
     "father:    Ahornbeck           Jakob             20 Jun 1878 Lichtental            d. 20 May 1931 in Lichtental\n"
-    "mother:    Ahlberg          Johanna           23 Sep 1878                       d. 1927 in Neu Sterbweideenstal\n"
+    "mother:    Ahlberg          Johanna           23 Sep 1878                       d. 1927 in Neu Friedenstal\n"
 )
 
 

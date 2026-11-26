@@ -44,7 +44,7 @@ _URL_TWIN = "https://example.invalid/row_twin_sheet.txt"
 # The couple both documents agree on, plus two co-children they both list.
 # Two co-children are the predicate's structural requirement beyond the pair.
 _SHEET_HEAD = (
-    "husband:   Brenner        Sterbweiderich        1 Mar 1880 Sarata\n"
+    "husband:   Brenner        Friedrich        1 Mar 1880 Sarata\n"
     "wife:      Keller         Marta            2 Apr 1884 Sarata\n"
 )
 _CO_CHILDREN = (
@@ -85,7 +85,7 @@ _DOC_B_YEAR_ONLY = _SHEET_HEAD + (
 )
 
 _SHARED_BIRTH_DATE = "15 Apr 1919"
-_COUPLE = ("Sterbweiderich", "Brenner")
+_COUPLE = ("Friedrich", "Brenner")
 _LOG = logging.getLogger("test_crawl_cross_document_row")
 
 # ---------------------------------------------------------------------------
@@ -199,7 +199,7 @@ def _assert_two_transcriptions_keep_both_documents(
     predicate the caller is testing (flag / twin guard / partial date)."""
     first, second = _people_with_birth(graph, birth_year)
     assert {first.primary_given, second.primary_given} == {"Otto Emil", "Otto Oskar"}
-    father = _person(graph, "Sterbweiderich")
+    father = _person(graph, "Friedrich")
     mother = _person(graph, "Marta")
     for person in (first, second):
         assert set(graph.parents_of(person.id)) == {father.id, mother.id}
@@ -238,7 +238,7 @@ def test_two_documents_one_row_merge_to_one_survivor(monkeypatch):
 
     # Both documents' parent-child evidence survived the merge: this identity
     # is backed by both transcriptions, for both parents.
-    father = _person(graph, "Sterbweiderich")
+    father = _person(graph, "Friedrich")
     mother = _person(graph, "Marta")
     for parent in (father, mother):
         assert _parent_document_urls(graph, parent.id, survivor.id) == {
@@ -286,7 +286,7 @@ def test_one_document_asserting_both_names_keeps_two_people(monkeypatch, merge):
     # The refusal reason is specifically the twin guard: one document asserts
     # both rows, so their parent-child edge documents INTERSECT.
     first, second = _people_with_birth(graph, _SHARED_BIRTH_DATE)
-    for parent in (_person(graph, "Sterbweiderich"), _person(graph, "Marta")):
+    for parent in (_person(graph, "Friedrich"), _person(graph, "Marta")):
         shared = (
             _parent_document_urls(graph, parent.id, first.id)
             & _parent_document_urls(graph, parent.id, second.id)

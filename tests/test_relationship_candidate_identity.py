@@ -36,27 +36,27 @@ _BIRTH_DOC = "\n".join([
     "Neu Arcis Birth Records, 1900-1920 (synthetic)",
     "",
     _HEADER,
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-    "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-    "Steinmark, Ludwig                                      Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-    "Steinmark, Gottlieb                       Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Ludwig                                      Friedrich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Gottlieb                       Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
     "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
     "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
     "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",
 ]) + "\n"
 
-# The subject Sterbweiderich Weber appears as the Father cell, so the rows name
+# The subject Friedrich Weber appears as the Father cell, so the rows name
 # his children. Otto and Amalie are dated; Wilhelm's row states no birth
 # data at all and must carry the parent-pair identity.
 _CHILD_DOC = "\n".join([
     "Neu Arcis Birth Records, 1900-1920 (synthetic)",
     "",
     _HEADER,
-    "Weber, Sterbweiderich             18 Jan 1858 Arzis         Sterbweiderich       Mueller, Christina       2766533/1 14",
-    "Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina       2766533/1 14",
-    "Weber, Wilhelm                                         Sterbweiderich       Mueller, Christina       2766533/1 14",
-    "Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       Mueller, Christina       2766533/1 14",
+    "Weber, Friedrich             18 Jan 1858 Arzis         Friedrich       Mueller, Christina       2766533/1 14",
+    "Weber, Otto                   2 Mar 1854 Arzis         Friedrich       Mueller, Christina       2766533/1 14",
+    "Weber, Wilhelm                                         Friedrich       Mueller, Christina       2766533/1 14",
+    "Weber, Amalie                14 Nov 1855 Arzis         Friedrich       Mueller, Christina       2766533/1 14",
     "Dornfeld, Jakob              28 Dec 1861 Arzis         Johann Georg    Quellmoor, Eva           2766532/1 109",
     "Achterberg, Jakob             7 May 1835 Arzis         Jakob           Ehrenfels, Justine       2766532/1 8",
 ]) + "\n"
@@ -67,11 +67,11 @@ _DEATH_DOC = "\n".join([
     "Neu Arcis Death Records, 1850-1860 (synthetic)",
     "",
     _HEADER,
-    "Weber, Sterbweiderich             29 Sep 1853 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-    "Weber, Otto                   2 Mar 1854 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
-    "Weber, Amalie                14 Nov 1855 Arzis         Sterbweiderich       Mueller, Christina      1766533/1 14",
+    "Weber, Friedrich             29 Sep 1853 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+    "Weber, Otto                   2 Mar 1854 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
+    "Weber, Amalie                14 Nov 1855 Arzis         Friedrich       Mueller, Christina      1766533/1 14",
     "Dornbrunn, Jakob             28 Dec 1856 Arzis         Adam            Quellmoor, Eva          1766532/1 109",
-    "Steinmark, Magdalene         18 Jan 1858 Arzis         Sterbweiderich       Quellenfeld, Christiana 2766533/1 14",
+    "Steinmark, Magdalene         18 Jan 1858 Arzis         Friedrich       Quellenfeld, Christiana 2766533/1 14",
     "Quellenfeld, Christiana      23 Jun 1858 Arzis         Peter                                   2766533/1 14",
 ]) + "\n"
 
@@ -127,7 +127,7 @@ def test_dated_sibling_leaves_the_identity_fields_unset():
 
 
 def test_date_less_child_identity_is_the_child_rows_parent_pair():
-    children = _candidates(_CHILD_DOC, "Sterbweiderich", "Weber", "register_child")
+    children = _candidates(_CHILD_DOC, "Friedrich", "Weber", "register_child")
     wilhelm = next(c for c in children if c.raw_name == "Wilhelm Weber")
 
     expected = _parent_pair_suffix(_row(_CHILD_DOC, "Wilhelm", "Weber"))
@@ -138,7 +138,7 @@ def test_date_less_child_identity_is_the_child_rows_parent_pair():
 
 
 def test_dated_child_leaves_the_identity_fields_unset():
-    children = _candidates(_CHILD_DOC, "Sterbweiderich", "Weber", "register_child")
+    children = _candidates(_CHILD_DOC, "Friedrich", "Weber", "register_child")
     dated = {c.raw_name: c for c in children if c.birth_year is not None}
     assert set(dated) == {"Otto Weber", "Amalie Weber"}
     for candidate in dated.values():
@@ -149,7 +149,7 @@ def test_dated_child_leaves_the_identity_fields_unset():
 def test_death_kind_sibling_rows_carry_the_parent_pair_identity():
     # A death-kind row never states a birth year, so the parent pair is the
     # only stable endpoint signal it has.
-    rows = _candidates(_DEATH_DOC, "Sterbweiderich", "Weber", "register_sibling")
+    rows = _candidates(_DEATH_DOC, "Friedrich", "Weber", "register_sibling")
     assert {c.raw_name for c in rows} == {"Otto Weber", "Amalie Weber"}
     for candidate in rows:
         row = _row(_DEATH_DOC, *candidate.raw_name.split(" ", 1))
@@ -160,7 +160,7 @@ def test_death_kind_sibling_rows_carry_the_parent_pair_identity():
 
 def test_spouse_candidates_leave_the_identity_fields_unset():
     # M046/S01 guard and the S04 spouse endpoint work own the spouse path.
-    spouses = _candidates(_CHILD_DOC, "Sterbweiderich", "Weber", "register_spouse")
+    spouses = _candidates(_CHILD_DOC, "Friedrich", "Weber", "register_spouse")
     assert spouses, "the fixture must still emit a spouse candidate"
     for candidate in spouses:
         assert candidate.identity_suffix is None
@@ -187,8 +187,8 @@ def test_the_parent_pair_suffix_is_canonical_and_stable():
 def test_identity_source_is_always_a_known_provenance_token():
     all_candidates = [
         *_candidates(_BIRTH_DOC, "Magdalene", "Steinmark", "register_sibling"),
-        *_candidates(_CHILD_DOC, "Sterbweiderich", "Weber", "register_child"),
-        *_candidates(_DEATH_DOC, "Sterbweiderich", "Weber", "register_child"),
+        *_candidates(_CHILD_DOC, "Friedrich", "Weber", "register_child"),
+        *_candidates(_DEATH_DOC, "Friedrich", "Weber", "register_child"),
     ]
     assert all(isinstance(c, RelationCandidate) for c in all_candidates)
     allowed = {"birth-data", "parent-pair", "birth-data-conflict"}

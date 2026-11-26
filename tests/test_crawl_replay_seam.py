@@ -46,7 +46,7 @@ _SHEET = (
     "wife:      Weber           Anna             1 Jan 1884 Arzis\n"
     "children:  Berta                            1 Jan 1905 Arzis\n"
     "children:  Otto                             1 Jan 1907 Arzis\n"
-    "father:    Mueller         Gustav           1 Jan 1800 Sterbweideenstal\n"
+    "father:    Mueller         Gustav           1 Jan 1800 Friedenstal\n"
     "mother:    Dornbrunn       Emma             1 Jan 1845 Tarutino\n"
 )
 

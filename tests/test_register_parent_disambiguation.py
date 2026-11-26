@@ -11,7 +11,7 @@ This is the crawl-level proof of the unit-level split pinned in
 tests/test_registers.py -- the real orchestrator over stubbed transport,
 exactly the test_crawl_budget convention. Every name is from the committed
 synthetic pool (INV-05): Mueller/Weber/Dornfeld/Steinmark/Quellenfeld/
-Woltdammmann/Kessler.
+Bergmann/Kessler.
 """
 
 from __future__ import annotations
@@ -51,10 +51,10 @@ FOUR_WOMEN_DOC = "\n".join([
     "",
     _REG_HEADER,
     _row("Mueller, Maria", "14 Feb", "1867 Arzis", "Johann", "Quellenfeld, Christina", "1766533/1", "14"),
-    _row("Mueller, Maria", "2 Mar", "1871 Arzis", "Wilhelm", "Woltdammmann, Rosina", "1766533/1", "15"),
+    _row("Mueller, Maria", "2 Mar", "1871 Arzis", "Wilhelm", "Bergmann, Rosina", "1766533/1", "15"),
     _row("Mueller, Maria", "5 Apr", "1878 Arzis", "Georg", "Dornfeld, Justine", "1766533/1", "16"),
-    _row("Mueller, Maria", "3 Jun", "1929 Arzis", "Sterbweiderich", "Steinmark, Anna", "1766533/1", "17"),
-    _row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Sterbweiderich", "Weber, Christina", "2766533/1", "18"),
+    _row("Mueller, Maria", "3 Jun", "1929 Arzis", "Friedrich", "Steinmark, Anna", "1766533/1", "17"),
+    _row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Friedrich", "Weber, Christina", "2766533/1", "18"),
 ]) + "\n"
 
 _DOCS = {_URL: FOUR_WOMEN_DOC}
@@ -63,9 +63,9 @@ _DOCS = {_URL: FOUR_WOMEN_DOC}
 # to (never a shared fused pair).
 _EXPECTED_PARENTS = {
     "14 Feb 1867": {"Johann Mueller", "Christina Quellenfeld"},
-    "2 Mar 1871": {"Wilhelm Mueller", "Rosina Woltdammmann"},
+    "2 Mar 1871": {"Wilhelm Mueller", "Rosina Bergmann"},
     "5 Apr 1878": {"Georg Mueller", "Justine Dornfeld"},
-    "3 Jun 1929": {"Sterbweiderich Mueller", "Anna Steinmark"},
+    "3 Jun 1929": {"Friedrich Mueller", "Anna Steinmark"},
 }
 
 # The S02 split's fixed note -- verbatim from graph.get_or_create_person.
@@ -146,8 +146,8 @@ def test_four_same_named_women_split_by_parent_pair(monkeypatch):
         assert _IDENTITY_KEPT_DISTINCT_NOTE in node.notes, node.notes
         for note in node.notes:
             for parent in {
-                "Johann", "Wilhelm", "Georg", "Sterbweiderich",
-                "Quellenfeld", "Woltdammmann", "Dornfeld", "Steinmark",
+                "Johann", "Wilhelm", "Georg", "Friedrich",
+                "Quellenfeld", "Bergmann", "Dornfeld", "Steinmark",
             }:
                 assert parent not in note, (
                     f"a split note must not embed a parent name, got: {note!r}"

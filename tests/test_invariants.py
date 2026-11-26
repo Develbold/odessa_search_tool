@@ -117,15 +117,15 @@ def test_inv_01_a_document_is_re_read_for_every_subject_that_finds_it(monkeypatc
 # (Morgenbach/Dornfeld/Heidekamp/Vennhaus/Lichtenfeld, SYNTHETIC_POOL), so
 # this scenario shares no data with the crawl-level scenario above.
 _TWO_FAMILY_SHEET = (
-    "husband:  Morgenbach   Johann     1880 Sterbweideenstal\n"
+    "husband:  Morgenbach   Johann     1880 Friedenstal\n"
     "wife:     Dornfeld     Anna       1884 Arzis\n"
     "children: Emil                    1905\n"
-    "father:   Morgenbach   Peter      1850 Sterbweideenstal\n"
+    "father:   Morgenbach   Peter      1850 Friedenstal\n"
     "mother:   Vennhaus     Maria      1855 Arzis\n"
-    "husband:  Morgenbach   Sterbweiderich  1878 Tarutino\n"
+    "husband:  Morgenbach   Friedrich  1878 Tarutino\n"
     "wife:     Heidekamp    Emma       1882 Tarutino\n"
-    "father:   Morgenbach   Wilhelm    1845 Sterbweideenstal\n"
-    "mother:   Lichtenfeld  Sophie     1848 Sterbweideenstal\n"
+    "father:   Morgenbach   Wilhelm    1845 Friedenstal\n"
+    "mother:   Lichtenfeld  Sophie     1848 Friedenstal\n"
 )
 _TWO_FAMILY_URL = "https://example.invalid/morgenbach-zwei-familien.txt"
 
@@ -140,12 +140,12 @@ def test_inv_01_a_multi_family_sheet_yields_each_subject_its_own_couple():
     johann = extract_relatives(
         _TWO_FAMILY_SHEET, "Johann", "Morgenbach", _TWO_FAMILY_URL
     )
-    Sterbweiderich = extract_relatives(
-        _TWO_FAMILY_SHEET, "Sterbweiderich", "Morgenbach", _TWO_FAMILY_URL
+    friedrich = extract_relatives(
+        _TWO_FAMILY_SHEET, "Friedrich", "Morgenbach", _TWO_FAMILY_URL
     )
 
     # Johann: parents are exactly his own pair (Peter Morgenbach / Maria
-    # Vennhaus); Wilhelm's pair belongs to Sterbweiderich's couple and must not
+    # Vennhaus); Wilhelm's pair belongs to Friedrich's couple and must not
     # reach Johann in either direction.
     johann_parents = [
         pcf.parent_name for pcf in johann.parent_child_facts
@@ -165,24 +165,24 @@ def test_inv_01_a_multi_family_sheet_yields_each_subject_its_own_couple():
         f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
     )
 
-    # Sterbweiderich, same document text: HIS pair (Wilhelm Morgenbach / Sophie
+    # Friedrich, same document text: HIS pair (Wilhelm Morgenbach / Sophie
     # Lichtenfeld) and his only wife (Emma Heidekamp) -- none of Johann's
     # couple's facts.
-    Sterbweiderich_parents = [
-        pcf.parent_name for pcf in Sterbweiderich.parent_child_facts
-        if pcf.child_name and "Sterbweiderich" in pcf.child_name
+    friedrich_parents = [
+        pcf.parent_name for pcf in friedrich.parent_child_facts
+        if pcf.child_name and "Friedrich" in pcf.child_name
     ]
-    assert len(Sterbweiderich_parents) == 2 and (
-        any("Wilhelm" in n for n in Sterbweiderich_parents)
-        and any("Sophie" in n for n in Sterbweiderich_parents)
+    assert len(friedrich_parents) == 2 and (
+        any("Wilhelm" in n for n in friedrich_parents)
+        and any("Sophie" in n for n in friedrich_parents)
     ), f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
-    assert not any("Peter" in n or "Maria" in n for n in Sterbweiderich_parents), (
+    assert not any("Peter" in n or "Maria" in n for n in friedrich_parents), (
         f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
     )
-    Sterbweiderich_spouses = [
-        rc.raw_name for rc in Sterbweiderich.relatives if rc.relation_type == "spouse"
+    friedrich_spouses = [
+        rc.raw_name for rc in friedrich.relatives if rc.relation_type == "spouse"
     ]
-    assert len(Sterbweiderich_spouses) == 1 and "Heidekamp" in Sterbweiderich_spouses[0], (
+    assert len(friedrich_spouses) == 1 and "Heidekamp" in friedrich_spouses[0], (
         f"{invariants.INV_01.statement} {invariants.INV_01.consequence}"
     )
 
@@ -341,7 +341,7 @@ def test_inv_03_a_rejected_chronological_edge_keeps_the_person_a_node_and_a_note
 # -- INV-03 scenario 2: a structural rejection, its own synthetic --------
 # families (mirrors tests/test_crawl_structural.py's shape, not its data).
 #
-# Two unrelated families that both happen to have a "Woltdammmann" husband
+# Two unrelated families that both happen to have a "Bergmann" husband
 # and a child named "Ida".  Ida's own birth year+place is identical in both
 # sheets, so the birth-data conflict check cannot separate them.  The second
 # sheet names ONLY a father (no wife row), so the record states no complete
@@ -352,12 +352,12 @@ def test_inv_03_a_rejected_chronological_edge_keeps_the_person_a_node_and_a_note
 _INV03_STRUCT_DOC_A_URL = "https://example.invalid/bergmann_a.txt"
 _INV03_STRUCT_DOC_B_URL = "https://example.invalid/bergmann_b.txt"
 _INV03_STRUCT_FAMILY_A_TEXT = (
-    "husband:   Woltdammmann        Hans             1 Jan 1870 Arzis\n"
+    "husband:   Bergmann        Hans             1 Jan 1870 Arzis\n"
     "wife:      Klein           Marta            1 Jan 1873 Arzis\n"
     "children:                  Ida              1 Jan 1900 Arzis\n"
 )
 _INV03_STRUCT_FAMILY_B_TEXT = (
-    "husband:   Woltdammmann        Paul             1 Jan 1868 Teplitz\n"
+    "husband:   Bergmann        Paul             1 Jan 1868 Teplitz\n"
     "children:                  Ida              1 Jan 1900 Arzis\n"
 )
 
@@ -367,7 +367,7 @@ def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(mo
         return {}
 
     def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
-        if (given, surname) == ("Ida", "Woltdammmann"):
+        if (given, surname) == ("Ida", "Bergmann"):
             return [
                 SearchHit(document_url=_INV03_STRUCT_DOC_A_URL, snippet=_INV03_STRUCT_FAMILY_A_TEXT),
                 SearchHit(document_url=_INV03_STRUCT_DOC_B_URL, snippet=_INV03_STRUCT_FAMILY_B_TEXT),
@@ -385,7 +385,7 @@ def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(mo
     monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
 
     config = CrawlConfig(
-        given_name="Ida", surname="Woltdammmann",
+        given_name="Ida", surname="Bergmann",
         max_tree_search_depth=1, max_requests=50, contact="test@example.invalid",
     )
     logger = logging.getLogger("test_invariants")
@@ -422,7 +422,7 @@ def test_inv_03_a_rejected_structural_edge_keeps_the_person_a_node_and_a_note(mo
 
 # -- INV-01 on the phase-2 path (M027/S02): subject-relative extraction -------
 # still relative to the searched subject during the ancestor-anchored
-# downward sweep.  Root Otto Brenner; father Sterbweiderich (ancestor); Otto's son
+# downward sweep.  Root Otto Brenner; father Friedrich (ancestor); Otto's son
 # Karl has a son Gustav (depth 2) -- beyond the max_tree_search_depth=1 hop
 # gate, so ONLY the phase-2 downward sweep reaches him.  Gustav's own sheet
 # names his wife Luise; when phase 2 searches Gustav, extraction must anchor
@@ -436,7 +436,7 @@ _INV01_P2_OTTO_TEXT = (
 )
 _INV01_P2_PARENTS_URL = "https://example.invalid/p2_inv01_parents.txt"
 _INV01_P2_PARENTS_TEXT = (
-    "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Brenner        Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
     "children:                 Otto             1 Jan 1890 Arzis\n"
 )
@@ -537,15 +537,15 @@ def test_inv_01_subject_relative_extraction_holds_on_the_phase2_path(monkeypatch
 
 # -- INV-03 on the phase-2 path (M027/S02): a rejected edge never drops ------
 # the person, even when the rejection happens during the ancestor-anchored
-# downward sweep.  Root Otto Falk; father Sterbweiderich (ancestor); Otto's sibling
+# downward sweep.  Root Otto Falk; father Friedrich (ancestor); Otto's sibling
 # Emil (a phase-2 descendant) has a child Paul whose birth year is too close
 # to Emil's to be plausible, so the parent-child edge is rejected -- but Paul
 # stays a Person node with a note, and is never walked further.  All names
-# SYNTHETIC_POOL (INV-05): Falk/Voigt, Otto/Sterbweiderich/Marta/Emil/Luise/Hans/
+# SYNTHETIC_POOL (INV-05): Falk/Voigt, Otto/Friedrich/Marta/Emil/Luise/Hans/
 # Paul/Maria.
 _INV03_P2_OTTO_URL = "https://example.invalid/p2_inv03_otto.txt"
 _INV03_P2_OTTO_TEXT = (
-    "husband:   Falk            Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Falk            Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Voigt           Marta            1 Jan 1862 Arzis\n"
     "children:                 Otto             1 Jan 1890 Arzis\n"
     "children:                 Emil             1 Jan 1893 Arzis\n"
@@ -1019,7 +1019,7 @@ _INV04_ACTION_URL = "https://odessa3.org/cgi-bin/query.cgi"
 _INV04_DOC_TEXT = (
     "husband:   Stumpp          Karl              15 Jan 1896 Alexanderhilf\n"
     "wife:      Braun           Sophie             3 Mar 1899 Arzis\n"
-    "children:                  Sterbweiderich          9 Jul 1922 Arzis\n"
+    "children:                  Friedrich          9 Jul 1922 Arzis\n"
 )
 
 
@@ -1206,14 +1206,14 @@ def test_inv_04_the_soft_budget_finishes_the_current_person_within_its_stated_bo
         f"the person mid-search must be finished, not abandoned. {invariants.INV_04.statement} "
         f"{invariants.INV_04.consequence}"
     )
-    assert "Sterbweiderich" in people_by_given, (
+    assert "Friedrich" in people_by_given, (
         f"the person mid-search must be finished, not abandoned. {invariants.INV_04.statement} "
         f"{invariants.INV_04.consequence}"
     )
 
     # No new person was started: only the searched person's own two name
     # orders ever reached the transport as a submitted query, even though
-    # Sophie and Sterbweiderich were discovered and queued (max_tree_search_
+    # Sophie and Friedrich were discovered and queued (max_tree_search_
     # depth=1 above) and would have been searched next had the budget not
     # run out first.
     query_field = form_info["query_field_name"]

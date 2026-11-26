@@ -38,7 +38,7 @@ _VALID = """\
 2 FORM LINEAGE-LINKED
 1 CHAR UTF-8
 0 @I1@ INDI
-1 NAME Sterbweiderich /Mustermann/
+1 NAME Friedrich /Mustermann/
 1 _STID stid-father
 1 _SID P1
 1 SEX M
@@ -122,7 +122,7 @@ def test_validator_does_not_mutate_the_file(tmp_path):
 def test_writer_output_validates_clean(tmp_path):
     """The real exporter's output must satisfy its own validator."""
     graph = PersonGraph()
-    father = graph.get_or_create_person("Sterbweiderich", "Mustermann", VARIANTS, 0)
+    father = graph.get_or_create_person("Friedrich", "Mustermann", VARIANTS, 0)
     mother = graph.get_or_create_person("Christine", "Mueller", VARIANTS, 0)
     child = graph.get_or_create_person("Karl", "Mustermann", VARIANTS, 1)
 

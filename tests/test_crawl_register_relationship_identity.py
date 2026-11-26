@@ -57,13 +57,13 @@ _FAMILY_SHEET_URL = "https://example.invalid/steinmark-family-sheet.txt"
 _REGISTER_URL = "https://example.invalid/steinmark-birth-register.txt"
 
 # The subject's own family sheet: Lydia Steinmark is one of the children,
-# born 18 Oct 1883 in Neu Arcis, with Sterbweiderich + Christiana Quellenfeld as
+# born 18 Oct 1883 in Neu Arcis, with Friedrich + Christiana Quellenfeld as
 # her parents and Otto as her real sibling. The register reuses the same
 # child name in a different family (see the fixtures).
 _FAMILY_SHEET_TEXT = (
     "Family Sheet\n"
     "\n"
-    "husband:  Steinmark    Sterbweiderich   1 Jan 1856 Arzis\n"
+    "husband:  Steinmark    Friedrich   1 Jan 1856 Arzis\n"
     "wife:     Quellenfeld  Christiana  1 Jan 1858 Arzis\n"
     "children:              Lydia      18 Oct 1883 Neu Arcis\n"
     "                       Otto        2 Mar 1880 Neu Arcis\n"
@@ -171,7 +171,7 @@ def test_date_less_register_row_mints_a_parent_pair_identity_not_a_sibling(monke
     assert dateless_suffix is not None, "the row's parent pair must resolve"
     assert dateless_row.birth_place is not None, "the row states a birth place"
     assert (dateless_row.father_name(), dateless_row.mother_name()) != (
-        "Sterbweiderich Steinmark", "Christiana Quellenfeld",
+        "Friedrich Steinmark", "Christiana Quellenfeld",
     ), "the date-less row must name the OTHER family's parent pair, not the subject's"
 
     # It carries the register-parents identity: resolving that suffix lands
@@ -251,7 +251,7 @@ def test_dated_register_conflict_splits_instead_of_attaching_to_family_sheet_chi
     # ... and no parent edge from the family-sheet parents to the split node:
     # the register row's own parents keep that edge instead.
     family_sheet_parents = (
-        _default_identity(graph, "Sterbweiderich", "Steinmark"),
+        _default_identity(graph, "Friedrich", "Steinmark"),
         _default_identity(graph, "Christiana", "Quellenfeld"),
     )
     for parent in family_sheet_parents:

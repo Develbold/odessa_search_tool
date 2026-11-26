@@ -44,9 +44,9 @@ _REG_TEXT = (
     "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge\n"
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-    "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+    "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
     "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109\n"
     "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8\n"
     "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
@@ -184,10 +184,10 @@ def test_register_birt_and_parent_sex_carry_citations(monkeypatch, tmp_path: Pat
     assert any(re.match(r"2 SOUR @S\d+@", l) for l in birt), "Lydia's BIRT missing SOUR"
     assert any(f"3 PAGE {_REG_URL}" == l for l in birt), "Lydia's BIRT PAGE not citing register URL"
 
-    # At least one SEX M (Sterbweiderich's, assigned from the Father column)
+    # At least one SEX M (Friedrich's, assigned from the Father column)
     # must carry a SOUR citation
     sex_m_indices = [i for i, l in enumerate(lines) if l == "1 SEX M"]
-    assert sex_m_indices, "No SEX M found (expected for Sterbweiderich from Father column)"
+    assert sex_m_indices, "No SEX M found (expected for Friedrich from Father column)"
     has_sex_citation = any(
         i + 1 < len(lines) and re.match(r"2 SOUR @S\d+@", lines[i + 1])
         for i in sex_m_indices

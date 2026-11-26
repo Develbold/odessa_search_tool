@@ -16,7 +16,7 @@ test_crawl_identity_conflict.py: Karl Mueller's grandmother "Anna Weber"
 (born 1878 Neusatz) is discovered via Karl's own family sheet, then
 gets her own subject visit at depth 1 -- but her search there returns a
 document about a completely unrelated "Anna Weber" (born 1866 Sarata,
-wife of Sterbweiderich Fischer)."""
+wife of Friedrich Fischer)."""
 
 from __future__ import annotations
 
@@ -37,12 +37,12 @@ _DOC_B_TEXT = (
     "mother:    Weber           Anna             1 Jan 1878 Neusatz\n"
 )
 # A completely unrelated "Anna Weber" -- born 1866 in Sarata, wife of
-# Sterbweiderich Fischer, with her own child Otto. This is the document Anna
+# Friedrich Fischer, with her own child Otto. This is the document Anna
 # Weber's own subject-visit search happens to return -- it is NOT about
 # Karl's grandmother, even though the BFS resolves her as the same
 # (default, unsuffixed) Person node the grandmother already occupies.
 _DOC_A_TEXT = (
-    "husband:   Fischer         Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Fischer         Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Weber           Anna             1 Jan 1866 Sarata\n"
     "children:                  Otto             1 Jan 1890 Arzis\n"
 )
@@ -85,9 +85,9 @@ def test_run_crawl_does_not_attach_spouse_edge_from_a_different_same_named_subje
     grandmother = next(p for p in annas if p.birth_place == "Neusatz")
     fischer_wife = next(p for p in annas if p.birth_place == "Sarata")
 
-    Sterbweiderich = next(p for p in graph.people() if p.primary_given == "Sterbweiderich" and p.primary_surname == "Fischer")
+    friedrich = next(p for p in graph.people() if p.primary_given == "Friedrich" and p.primary_surname == "Fischer")
 
-    # The spouse candidate from Doc A ("husband: Sterbweiderich Fischer") must
+    # The spouse candidate from Doc A ("husband: Friedrich Fischer") must
     # not be attached to the grandmother -- the BFS-resolved (default,
     # unsuffixed) "Anna Weber" node -- since Doc A's own account of its
     # subject (born 1866 Sarata) conflicts with the grandmother's already-
@@ -97,7 +97,7 @@ def test_run_crawl_does_not_attach_spouse_edge_from_a_different_same_named_subje
         for rel in graph.relationships()
         if rel.type == "spouse" and grandmother.id in (rel.person_a, rel.person_b)
     }
-    assert Sterbweiderich.id not in grandmother_spouse_ids
+    assert friedrich.id not in grandmother_spouse_ids
 
     # Belt-and-suspenders: no spouse edge from the grandmother to anyone
     # was fabricated by this document either way.

@@ -27,13 +27,13 @@ Column layout used by STRADDLES_DOC and the two format-correct documents:
 # Straddle check: 40 + 12 = 52 > 48 → straddle → _column_cuts returns None.
 # ---------------------------------------------------------------------------
 STRADDLES_DOC = (
-    "Birth Register Sterbweideenstal (synthetic)\n"
+    "Birth Register Friedenstal (synthetic)\n"
     "\n"
     "Last, First           Year  Place       Father Given  Mother\n"
-    "Quellenfeld, Georg    1875  Sterbweideenstal Peter   Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm  1877  Sterbweideenstal Peter   Dornbrunn, Maria\n"
+    "Quellenfeld, Georg    1875  Friedenstal Peter   Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm  1877  Friedenstal Peter   Dornbrunn, Maria\n"
     "Dornfeld, Jakob       1880  Arzis       Adam    Quellmoor, Eva\n"
-    "Ahornbeck, Karl       1882  Sterbweideenstal Georg   Silberaue, Katharina\n"
+    "Ahornbeck, Karl       1882  Friedenstal Georg   Silberaue, Katharina\n"
     "Winteraue, Maria      1885  Arzis       Paul    Ehrenfels, Justine\n"
 )
 
@@ -47,10 +47,10 @@ ROLES_INCOMPLETE_DOC = (
     "Arzis Birth Register (synthetic)\n"
     "\n"
     "Entry                         Date   Year Place         Father          Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   Sterbweiderich       Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   Sterbweiderich       Dornbrunn, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   Friedrich       Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   Friedrich       Dornbrunn, Maria\n"
     "Dornfeld, Jakob               28 Dec 1880 Arzis         Adam            Quellmoor, Eva\n"
-    "Ahornbeck, Karl                3 Jun 1882 Sterbweideenstal   Georg           Silberaue, Katharina\n"
+    "Ahornbeck, Karl                3 Jun 1882 Friedenstal   Georg           Silberaue, Katharina\n"
     "Winteraue, Maria              15 Oct 1885 Arzis         Paul            Ehrenfels, Justine\n"
 )
 
@@ -62,13 +62,13 @@ ROLES_INCOMPLETE_DOC = (
 # "1848 Quellenfeld" -- a fabricated parent with a digit in the name.
 # ---------------------------------------------------------------------------
 NON_NAME_FATHER_YEAR_DOC = (
-    "Sterbweideenstal Birth Records (synthetic)\n"
+    "Friedenstal Birth Records (synthetic)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   1848            Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   1848            Dornbrunn, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   1848            Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   1848            Dornbrunn, Maria\n"
     "Dornfeld, Jakob               28 Dec 1880 Arzis         1855            Quellmoor, Eva\n"
-    "Ahornbeck, Karl                3 Jun 1882 Sterbweideenstal   1858            Silberaue, Katharina\n"
+    "Ahornbeck, Karl                3 Jun 1882 Friedenstal   1858            Silberaue, Katharina\n"
     "Winteraue, Maria              15 Oct 1885 Arzis         1851            Ehrenfels, Justine\n"
 )
 
@@ -82,10 +82,10 @@ NON_NAME_FATHER_ABBREV_DOC = (
     "Tarutino Birth Records (synthetic)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   Kbl.            Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   Kbl.            Dornbrunn, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   Kbl.            Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   Kbl.            Dornbrunn, Maria\n"
     "Dornfeld, Jakob               28 Dec 1880 Arzis         Kbl.            Quellmoor, Eva\n"
-    "Ahornbeck, Karl                3 Jun 1882 Sterbweideenstal   Kbl.            Silberaue, Katharina\n"
+    "Ahornbeck, Karl                3 Jun 1882 Friedenstal   Kbl.            Silberaue, Katharina\n"
     "Winteraue, Maria              15 Oct 1885 Arzis         Kbl.            Ehrenfels, Justine\n"
 )
 
@@ -100,21 +100,21 @@ TOO_FEW_HEADER_TOKENS_DOC = (
     "Arzis Birth Register (synthetic)\n"
     "\n"
     "Father          Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   Sterbweiderich       Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   Sterbweiderich       Dornbrunn, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   Friedrich       Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   Friedrich       Dornbrunn, Maria\n"
     "Dornfeld, Jakob               28 Dec 1880 Arzis         Adam            Quellmoor, Eva\n"
-    "Ahornbeck, Karl                3 Jun 1882 Sterbweideenstal   Georg           Silberaue, Katharina\n"
+    "Ahornbeck, Karl                3 Jun 1882 Friedenstal   Georg           Silberaue, Katharina\n"
     "Winteraue, Maria              15 Oct 1885 Arzis         Paul            Ehrenfels, Justine\n"
 )
 
 # too-few-data-rows: a well-formed header, but only two name-shaped data rows
 # under _MIN_DATA_ROWS.
 TOO_FEW_DATA_ROWS_DOC = (
-    "Sterbweideenstal Birth Records (synthetic)\n"
+    "Friedenstal Birth Records (synthetic)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   Sterbweiderich       Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   Sterbweiderich       Dornbrunn, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   Friedrich       Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   Friedrich       Dornbrunn, Maria\n"
 )
 
 # combined-father-mother-column: one column header names both parents
@@ -125,10 +125,10 @@ COMBINED_FATHER_MOTHER_DOC = (
     "Arzis Birth Register (synthetic)\n"
     "\n"
     "Entry                         Date   Year Place         Father/Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   Sterbweiderich, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   Sterbweiderich, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   Friedrich, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   Friedrich, Maria\n"
     "Dornfeld, Jakob               28 Dec 1880 Arzis         Adam, Eva\n"
-    "Ahornbeck, Karl                3 Jun 1882 Sterbweideenstal   Georg, Katharina\n"
+    "Ahornbeck, Karl                3 Jun 1882 Friedenstal   Georg, Katharina\n"
     "Winteraue, Maria              15 Oct 1885 Arzis         Paul, Justine\n"
 )
 
@@ -137,12 +137,12 @@ COMBINED_FATHER_MOTHER_DOC = (
 # surnamed Quellenfeld, so father_name() returns None for ambiguity -- not
 # because the cell is a non-name. The INFO non-name log must NOT fire here.
 AMBIGUOUS_TWO_WORD_FATHER_DOC = (
-    "Sterbweideenstal Birth Records (synthetic)\n"
+    "Friedenstal Birth Records (synthetic)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother\n"
-    "Quellenfeld, Georg            20 Oct 1875 Sterbweideenstal   Johann Georg    Dornbrunn, Maria\n"
-    "Quellenfeld, Wilhelm           7 Mar 1877 Sterbweideenstal   Johann Georg    Dornbrunn, Maria\n"
+    "Quellenfeld, Georg            20 Oct 1875 Friedenstal   Johann Georg    Dornbrunn, Maria\n"
+    "Quellenfeld, Wilhelm           7 Mar 1877 Friedenstal   Johann Georg    Dornbrunn, Maria\n"
     "Dornfeld, Jakob               28 Dec 1880 Arzis         Jakob Adam      Quellmoor, Eva\n"
-    "Ahornbeck, Karl                3 Jun 1882 Sterbweideenstal   Georg Karl      Silberaue, Katharina\n"
+    "Ahornbeck, Karl                3 Jun 1882 Friedenstal   Georg Karl      Silberaue, Katharina\n"
     "Winteraue, Maria              15 Oct 1885 Arzis         Paul Andreas    Ehrenfels, Justine\n"
 )

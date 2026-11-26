@@ -175,8 +175,8 @@ SYNTHETIC_POOL_GIVEN = frozenset(
         # name alone is not an identifier once surnames are synthetic -- D-17
         # triage call 2) plus the given names of the pooled synthetic scenarios.
         "adam", "daniel", "johann", "arnold", "christian", "wilhelmine",
-        "rosina", "elisabetha", "magdaline", "otto", "Sterbweiderich", "georg",
-        "peter", "andreas", "michael", "erwin", "alide", "elSterbweidee",
+        "rosina", "elisabetha", "magdaline", "otto", "friedrich", "georg",
+        "peter", "andreas", "michael", "erwin", "alide", "elfriede",
         "sabine", "pauline", "justine", "karolina", "euphrosina", "august",
         "catharina", "dorothea", "berta", "eva", "hans", "ludwig", "adolf",
         "amalie", "sophie", "lina", "marta", "ida", "luise", "gottlieb", "christina", "konrath", "paul",
@@ -394,7 +394,7 @@ _CHILDREN_LABEL = "children"
 
 # Register ``SURNAME, Given`` pairs, anywhere in the line so the parents
 # columns are covered too -- but only when the surname starts the line, follows
-# a quote, or follows two or more spaces. Prose pairs ("in Sterbweideenstal,
+# a quote, or follows two or more spaces. Prose pairs ("in Friedenstal,
 # Bessarabia", "geb. Musterfrau, Tochter") sit after a single space and are
 # excluded; the same rule keeps import lines (``Evidence, Relationship``) and
 # mid-sentence name mentions out. Python's lookbehind must be fixed-width, so
@@ -410,8 +410,13 @@ _ROW_WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß-]+")
 # Non-name words that occur in genuine name-pair position: the register
 # table's own column headers and the synthetic filler rows' placeholder
 # surname/given. Committed and closed under review -- extending this set is a
-# conscious diff, exactly like extending the pool.
-_NON_NAME_WORDS = frozenset({"last", "first", "filler", "person", "beispiel"})
+# conscious diff, exactly like extending the pool. "Unknown" is the engine's
+# own placeholder token (``extraction._NOT_A_NAME``): it is a transcriber
+# statement that the cell names nobody, never a real personal name, so a row
+# writing it in the given-name position carries no name to audit.
+_NON_NAME_WORDS = frozenset(
+    {"last", "first", "filler", "person", "beispiel", "unknown"}
+)
 
 
 @dataclass(frozen=True)

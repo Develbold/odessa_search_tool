@@ -205,7 +205,7 @@ from odessa_tool.extraction import extract_relatives
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # Place tokens from the reviewed place lexicon, so this script's text stays
 # inside the same vocabulary the fixtures use (INV-05).
-_PLACES = ("Neu Arcis", "Sterbweideenstal", "Arzis", "Kulm", "Sarata", "Kandel")
+_PLACES = ("Neu Arcis", "Friedenstal", "Arzis", "Kulm", "Sarata", "Kandel")
 
 
 def _num(k: int) -> str:
@@ -269,7 +269,7 @@ def build_sheet_corpus(n_sheets: int, n_subjects: int) -> str:
 # geometry (the safe-gutter derivation needs them to keep the Date column
 # from being cut inside a cell).
 _TEMPLATE_ROW = (
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       "
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       "
     "Quellenfeld, Christiana  2766533/1 14"
 )
 

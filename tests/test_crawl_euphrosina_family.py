@@ -76,7 +76,7 @@ _BIRTH = _register(
         _reg_row("Farnwald, Christiana", "3 Jul", "1872 Neu Arcis", "Ludwig", "Farnwald, Anna"),
         _reg_row("Farnwald, Gustav", "1 Jan", "1882 Neu Arcis", "Ludwig", "Farnwald, Anna"),
         _reg_row("Kessler, Jakob", "28 Dec", "1861 Neu Arcis", "Johann", "Moosbeck, Eva"),
-        _reg_row("Dornfeld, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Quellmoor, Christina"),
     ],
 )
 # The infant's own death row (14 Aug 1848) plus rows for unrelated people.
@@ -85,10 +85,10 @@ _DEATH = _register(
     [
         _reg_row("Farnwald, Anna", "14 Aug", "1848 Neu Arcis", "", ""),
         _reg_row("Kessler, Jakob", "28 Dec", "1871 Neu Arcis", "Johann", "Moosbeck, Eva"),
-        _reg_row("Dornfeld, Magdalene", "15 Jul", "1870 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Magdalene", "15 Jul", "1870 Arzis", "Friedrich", "Quellmoor, Christina"),
         _reg_row("Kessler, Eva", "3 Sep", "1878 Arzis", "Johann", "Moosbeck, Eva"),
-        _reg_row("Dornfeld, Otto", "2 Mar", "1874 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
-        _reg_row("Dornfeld, Ida", "2 Mar", "1876 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Otto", "2 Mar", "1874 Arzis", "Friedrich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Ida", "2 Mar", "1876 Arzis", "Friedrich", "Quellmoor, Christina"),
     ],
 )
 # The family sheet: the wife row states no dates of its own, so the couple
@@ -97,7 +97,7 @@ _SHEET = (
     "husband:  Farnwald     Ludwig     1 Jan 1815 Sarata\n"
     "wife:     Farnwald     Anna                      m. 1875 in Neu Arcis\n"
     "children:              Christiana 1 Jan 1876 Neu Arcis\n"
-    "                       Sterbweiderich  1 Jan 1879 Neu Arcis\n"
+    "                       Friedrich  1 Jan 1879 Neu Arcis\n"
 )
 # The same-named adult fragment: the source states her own birth here. The
 # crawl merges that stated 1835 birth into the 1848 identity as a source
@@ -187,9 +187,12 @@ def test_crawl_moves_the_marriage_and_every_child_onto_the_adult(monkeypatch, ca
     }
 
     # The adult owns the marriage and the children the infant was holding --
-    # the two register children whose mother cell names her, plus the sheet
-    # child the defect had parked on the dead identity. No child is listed
-    # twice.
+    # the two register children whose mother cell names her.  The sheet's own
+    # children rows are dated (1876/1879), so their edges are withheld from the
+    # dead infant by the chronology check (INV-03) instead of being parked on
+    # it and moved; the sheet's Christiana resolves onto the register
+    # Christiana's identity by name, so no digit-tainted duplicate child is
+    # listed.  No child is listed twice.
     ludwigs = [p for p in graph.people() if p.primary_given == "Ludwig"]
     assert len(ludwigs) == 1, [(p.id, p.birth_year) for p in ludwigs]
     ludwig = ludwigs[0]
@@ -198,10 +201,12 @@ def test_crawl_moves_the_marriage_and_every_child_onto_the_adult(monkeypatch, ca
     owned = sorted(
         graph._people[child_id].primary_given for child_id in graph.children_of(adult.id)
     )
-    assert len(owned) == len(set(owned)), owned
-    assert any(name.startswith("Christiana") for name in owned), owned
-    assert "Gustav" in owned, owned
-    assert len(owned) >= 3, owned
+    assert owned == ["Christiana", "Gustav"], owned
+    # M071/S05 T02: the sheet's fused name-cell child now carries a clean name
+    # and its own birth data, so no person in the graph is digit-tainted.
+    for person in graph.people():
+        name = f"{person.primary_given or ''} {person.primary_surname or ''}".strip()
+        assert not any(ch.isdigit() for ch in name), name
 
     # The move is ledgered name-free, once, naming both identities by id.
     lines = [

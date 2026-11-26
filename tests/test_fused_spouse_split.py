@@ -245,3 +245,150 @@ def test_flag_multiple_spouses_is_idempotent_no_duplicate_notes():
         n for n in g.get_person(karl.id).notes if n.startswith("Linked to ")
     ]
     assert len(linked_notes) == 1
+
+
+def test_flag_multiple_spouses_returns_the_flagged_count():
+    """M073/S02: the pass returns its own count so the caller (crawl.py's
+    summary line) never walks every person a second time asking the same
+    ``len(spouses_of(...)) >= 2`` question. The returned number must be the
+    number of people that actually got a note -- notes and count come out of
+    the same loop."""
+    g = PersonGraph()
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
+    Farndstift = _spouse(g, "Katharina", "Farndstift", None)
+    _marry(g, karl, Vennhorst)
+    _marry(g, karl, Farndstift)
+
+    # Two further multi-spouse people, plus single-spouse and childless
+    # people that must not count.
+    second = g.get_or_create_person("Otto", SURNAME, VARIANTS, 0)
+    _marry(g, second, _spouse(g, "Anna", "Vennhorst", "1860"))
+    _marry(g, second, _spouse(g, "Berta", "Zimmer", None))
+    single = g.get_or_create_person("Hans", "Weber", VARIANTS, 0)
+    _marry(g, single, g.get_or_create_person("Maria", "Weber", VARIANTS, 1))
+    g.get_or_create_person("Emil", "Weber", VARIANTS, 1)
+
+    flagged = g.flag_multiple_spouses()
+
+    noted = [
+        person.id
+        for person in g.people()
+        if any(n.startswith("Linked to ") for n in person.notes)
+    ]
+    assert flagged == 2
+    assert sorted(noted) == sorted([karl.id, second.id])
+    # Idempotent re-run reports the same number, not a growing one.
+    assert g.flag_multiple_spouses() == flagged
+
+
+def test_flag_multiple_spouses_costs_one_index_build_not_a_scan_per_person(
+    monkeypatch,
+):
+    """The O(n x e) shape the pass used to pay: ``spouses_of`` full-scanned
+    every relationship once per person. It now reads the shared family index,
+    so the whole pass walks ``relationships()`` at most once (the lazy index
+    build) no matter how many people it inspects."""
+    g = PersonGraph()
+    for index in range(12):
+        person = g.get_or_create_person(f"Given{index}", SURNAME, VARIANTS, 0)
+        _marry(g, person, _spouse(g, f"Spouse{index}", "Vennhorst", None))
+        _marry(g, person, _spouse(g, f"Other{index}", "Zimmer", None))
+
+    walks = {"count": 0}
+    real = g.relationships
+
+    def counting_relationships():
+        walks["count"] += 1
+        yield from real()
+
+    monkeypatch.setattr(g, "relationships", counting_relationships)
+
+    flagged = g.flag_multiple_spouses()
+
+    assert flagged == 12
+    assert walks["count"] <= 1, (
+        f"the pass walked every relationship {walks['count']} times for "
+        f"{len(list(g.people()))} people; it must read the index instead of "
+        "scanning per person"
+    )
+
+
+def test_flag_multiple_spouses_counts_a_parallel_evidence_row_once():
+    """The family index keeps one entry per relationship ROW, so the same
+    spouse pair recorded from two documents appears twice in the raw index
+    (MEM1192). The flagging pass reads the public helper, which dedupes at its
+    own boundary: one spouse is one marriage, and a duplicated evidence row
+    must not manufacture a 'Linked to 2 spouses' review note."""
+    g = PersonGraph()
+    karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    Vennhorst = _spouse(g, "Katharina", "Vennhorst", "1854")
+    _marry(g, karl, Vennhorst)
+    # Second document, different pattern -> a genuinely parallel evidence row.
+    g.add_relationship(Relationship(
+        type="spouse", person_a=karl.id, person_b=Vennhorst.id, confidence=0.9,
+        evidence=_evidence("https://example.invalid/b.txt", "second_pattern"),
+    ))
+
+    assert len([
+        rel for rel in g.relationships() if rel.type == "spouse"
+    ]) == 2, "the fixture must carry a duplicated row, not one row"
+    assert g.spouses_of(karl.id) == [Vennhorst.id]
+
+    assert g.flag_multiple_spouses() == 0
+    assert not any(
+        n.startswith("Linked to ") for n in g.get_person(karl.id).notes
+    )
+
+
+def test_split_fused_spouses_costs_index_reads_not_a_scan_per_person(
+    monkeypatch,
+):
+    """The O(n x e) shape the split used to pay: ``spouses_of`` full-scanned
+    every relationship once per person, and ``children_of`` did the same for
+    every split. It now reads the shared family index, so the pass walks
+    ``relationships()`` once per topology state -- a handful of walks that
+    scale with the number of SPLITS (each moves edges), never with the number
+    of people inspected.
+
+    The fixture keeps the split rare on purpose: 20 people, 3 fused, so the
+    pre-index shape's >= 20 walks cannot hide behind split-driven rebuilds.
+    Non-vacuity is pinned from both sides: the split must really act (splits
+    > 0) and the pass must really ask per person (spouse reads >= people)."""
+    g = PersonGraph()
+    spouse_reads = {"count": 0}
+    for index in range(20):
+        person = g.get_or_create_person(f"Given{index:03d}", SURNAME, VARIANTS, 0)
+        if index < 3:
+            _marry(g, person, _spouse(g, f"Early{index}", "Vennhorst", "1800"))
+            _marry(g, person, _spouse(g, f"Late{index}", "Zimmer", "1900"))
+        else:
+            _marry(g, person, _spouse(g, f"Only{index}", "Vennhorst", "1850"))
+
+    people = len(list(g.people()))
+    real_spouses_of = g.spouses_of
+
+    def counting_spouses_of(person_id):
+        spouse_reads["count"] += 1
+        return real_spouses_of(person_id)
+
+    monkeypatch.setattr(g, "spouses_of", counting_spouses_of)
+
+    walks = {"count": 0}
+    real_relationships = g.relationships
+
+    def counting_relationships():
+        walks["count"] += 1
+        yield from real_relationships()
+
+    monkeypatch.setattr(g, "relationships", counting_relationships)
+
+    splits = g.split_fused_spouses()
+
+    assert splits == 3, splits
+    assert spouse_reads["count"] >= people, spouse_reads["count"]
+    assert walks["count"] * 5 < people, (
+        f"the split walked every relationship {walks['count']} times for "
+        f"{people} people and {splits} splits; it must read the shared family "
+        "index instead of scanning per person"
+    )

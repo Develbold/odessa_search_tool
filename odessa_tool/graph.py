@@ -795,6 +795,12 @@ class PersonGraph:
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
+        # Name-independent source anchors (partially-named rows only):
+        # anchor string -> person id. Purely additive beside
+        # ``_identity_index`` -- a fact without an anchor never reads it, and
+        # a non-matchable name still never enters the name index (D-08 /
+        # INV-02). See ``get_or_create_person``.
+        self._identity_anchor_index: dict[str, str] = {}
         self._marriages: dict[frozenset[str], tuple[str | None, str | None]] = {}
         # Marriage provenance (R016/R031): per couple, the FactSource of
         # each marriage field that WON the merge -- recorded exactly when
@@ -835,9 +841,12 @@ class PersonGraph:
         # re-anchoring the generation root is set_generation_root
         # (topology -- the root anchors every classification), and an
         # _identity_index entry is otherwise written once at creation.
-        # merge_person_attrs / record_marriage / the date tallies need no
+        # merge_person_attrs / the date tallies need no
         # bump: no topology, no index change, and person_identity_key is a
-        # pure function of the raw name. Direct mutation of self.g /
+        # pure function of the raw name. record_marriage bumps neither of
+        # these -- it changes no node and no edge -- but it does bump
+        # ``_marriage_version`` below, which keys the marriage-year
+        # projection. Direct mutation of self.g /
         # _parent_child_graph / _identity_index outside the public methods
         # voids both memos silently.
         self._identity_version: int = 0
@@ -865,6 +874,24 @@ class PersonGraph:
         # always has -- it is a count of evidence, not of distinct relatives,
         # and the keeper choice depends on that distinction staying put.
         self._family_edge_counts: dict[str, int] = {}
+        # M073/S02: person -> [recorded marriage year, ...] (one entry per
+        # recorded union endpoint, ``None`` when that union states no year),
+        # rebuilt lazily by ``_recorded_marriage_years_by_person`` when
+        # ``_marriage_years_version`` falls behind ``_marriage_version``.
+        # The post-crawl passes project a person's dated family events once
+        # per candidate (``_dated_family_event_years`` and its two siblings),
+        # and building this map inside each of those calls made the pass
+        # O(candidates x marriages). It needs its OWN counter, not
+        # ``_topology_version``: ``record_marriage`` changes no edge (called
+        # during the crawl, before any topology bump) and ``_move_marriage``
+        # re-keys a union before its caller bumps topology, so a
+        # topology-keyed memo could serve a stale key set in between. Every
+        # ``_marriages`` mutation bumps ``_marriage_version`` -- the same
+        # D085 rule the family/lineage indexes follow, applied to the one
+        # projection that is not derived from edges.
+        self._marriage_version: int = 0
+        self._marriage_years_version: int | None = None
+        self._marriage_years_by_person: dict[str, list[int | None]] = {}
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -955,7 +982,7 @@ class PersonGraph:
 
     def get_or_create_person(
         self, given: str, surname: str, variant_table: VariantTable, depth: int,
-        identity_suffix: str | None = None,
+        identity_suffix: str | None = None, identity_anchor: str | None = None,
     ) -> Person:
         # ODESSA source text sometimes writes a name in ALL CAPS for
         # emphasis (e.g. a surname in narrative prose); undo that here,
@@ -983,6 +1010,24 @@ class PersonGraph:
         # Never read from or write to _identity_index for such a key; two
         # rows that share only a surname (or only a given name) must always
         # create separate nodes, never collapse into one Person.
+        #
+        # A non-matchable identity can still be *identified* -- not by its
+        # name, but by the name-independent source anchor its own row
+        # carries (docs/open_tasks.md section 12's reopening condition: a
+        # film number / register line / family-sheet row). That is the one
+        # thing the anchor index does: the SAME source row's facts (its own
+        # person mention and the parent-child edges it emits) resolve to one
+        # Person, while two different placeholder rows keep two nodes. The
+        # anchor index is never consulted for a fact without an anchor, so
+        # pre-existing identity behaviour is byte-identical.
+        anchor_id = self._identity_anchor_index.get(identity_anchor) if identity_anchor else None
+        if anchor_id is not None:
+            person = self._people[anchor_id]
+            person.given_names.add(given)
+            person.surnames.add(surname)
+            person.depth_discovered = min(person.depth_discovered, depth)
+            return person
+
         if key.is_matchable:
             existing_id = self._identity_index.get(index_key)
             if existing_id:
@@ -990,6 +1035,11 @@ class PersonGraph:
                 person.given_names.add(given)
                 person.surnames.add(surname)
                 person.depth_discovered = min(person.depth_discovered, depth)
+                # A caller that supplied an anchor gets it registered even
+                # when the name index answered first, so a later fact from
+                # the same source row resolves through the anchor too.
+                if identity_anchor:
+                    self._identity_anchor_index[identity_anchor] = person.id
                 return person
 
         person = Person(
@@ -1008,6 +1058,8 @@ class PersonGraph:
         self._people[person.id] = person
         if key.is_matchable:
             self._identity_index[index_key] = person.id
+        if identity_anchor:
+            self._identity_anchor_index[identity_anchor] = person.id
         self.g.add_node(person.id)
         # D085: bumped at the END of the new-person path -- the only
         # _identity_index write in the codebase (and only when matchable,
@@ -1193,6 +1245,13 @@ class PersonGraph:
         given = normalize_display_casing(given)
         surname = normalize_display_casing(surname)
         key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            # D-08: a key missing either name part is never indexed (see
+            # ``get_or_create_person``), so there is no default or variant
+            # this fact could conflict with. A partially-named identity is
+            # identified by its source anchor instead, never by a
+            # birth-data suffix; return before any variant scan.
+            return None
         existing_id = self._identity_index.get((key.given, key.surname, None))
         if existing_id is None:
             # No default identity under this name -- e.g. a name that
@@ -2691,6 +2750,8 @@ class PersonGraph:
         existing_year, existing_place = self._marriages.get(key, (None, None))
         canonical = canonical_place(place) if place else None
         self._marriages[key] = (existing_year or year, existing_place or canonical)
+        # M073/S02: the marriage-year projection is keyed on this counter.
+        self._marriage_version += 1
         # Provenance (R016), mirroring merge_person_attrs' winner-record
         # rule: recorded exactly when this call's value wins the merge --
         # here that means the slot was empty, since marriage merging is
@@ -3522,47 +3583,6 @@ class PersonGraph:
             )
         return None
 
-    def withhold_spouse_generation_collisions(
-        self,
-    ) -> list[tuple[str, str, str, str]]:
-        """Surviving father/son collisions over the finished parent-child graph.
-
-        Each item is ``(bride_id, phantom_groom_id, standing_groom_id, reason)``
-        and the phantom marriage has already been removed from ``_marriages``.
-
-        The record-time guard asks ancestor/descendant before the crawl has
-        finished resolving pair-specific identities, so a collision whose
-        parent edge is only finalized later (in
-        ``reconcile_family_consistency``) escapes it: the phantom marriage
-        fact is recorded but its spouse edge is never added, and the census
-        still counts ``would_withhold``. This pass re-runs the exact same
-        predicate over the finished graph -- for each recorded marriage, the
-        groom that collides with a standing spouse edge is the phantom -- and
-        removes that phantom marriage, keeping every person node (INV-03)
-        and never guessing by name (INV-02). Returns [] when the guard is
-        rolled back (``--no-spouse-generation-conflict``).
-        """
-        if not self.spouse_generation_conflict_guard:
-            return []
-        withheld: list[tuple[str, str, str, str]] = []
-        for person_a, person_b, _year, _place, _sources in self.recorded_marriages():
-            for person_id, candidate_id in (
-                (person_a, person_b),
-                (person_b, person_a),
-            ):
-                reason = self.spouse_generation_conflict(person_id, candidate_id)
-                if reason is None:
-                    continue
-                standing = self.spouse_generation_conflict_spouse(
-                    person_id, candidate_id,
-                ) or ""
-                key = frozenset({person_id, candidate_id})
-                self._marriages.pop(key, None)
-                self._marriage_provenance.pop(key, None)
-                withheld.append((person_id, candidate_id, standing, reason))
-                break
-        return withheld
-
     def spouse_set_has_birth_year_conflict(
         self, person_id: str, candidate_spouse_id: str | None = None,
     ) -> bool:
@@ -3834,6 +3854,9 @@ class PersonGraph:
         new_key = frozenset({new_id, spouse_id})
         if old_key in self._marriages:
             self._marriages[new_key] = self._marriages.pop(old_key)
+            # M073/S02: the union's person key set moved; the year projection
+            # must not keep naming the old endpoint.
+            self._marriage_version += 1
         if old_key in self._marriage_provenance:
             self._marriage_provenance[new_key] = self._marriage_provenance.pop(old_key)
 
@@ -4231,6 +4254,13 @@ class PersonGraph:
             if rel.type != "parent-child":
                 continue
             self.g.remove_edge(old_id, child_id, key=key)
+            # add_relationship bumps the topology counter too, but it may
+            # return early on a duplicate-evidence edge, and the removal
+            # above already changed topology (D085) -- so the family /
+            # lineage indexes must be invalidated here, or a re-point that
+            # collapsed onto already-recorded evidence would leave
+            # ``parents_of`` naming the old parent.
+            self._topology_version += 1
             self.add_relationship(Relationship(
                 type=rel.type, person_a=new_id, person_b=child_id,
                 confidence=rel.confidence, evidence=rel.evidence,
@@ -4285,7 +4315,7 @@ class PersonGraph:
         on either side says nothing about whether the two are one person, and
         treating that silence as a match let an adult's death event be matched
         against the father of an unrelated same-named child (the 1861
-        Sterbweideenstal death that landed on a b.1882 Johann). The person's own
+        Friedenstal death that landed on a b.1882 Johann). The person's own
         recorded parents are always included, unconditionally.
 
         ``logger`` is optional: when given, every withheld borrow writes one
@@ -4961,12 +4991,24 @@ class PersonGraph:
         endpoints of a union carry it: the source states that marriage for
         each of them, and the pair is recorded even when the spouse edge was
         refused. A union with no stated year keeps ``None`` so a caller that
-        only needs the dated ones can filter once."""
+        only needs the dated ones can filter once.
+
+        M073/S02: the result is memoized on ``_marriage_version``. Every
+        caller (the pass's per-person and per-candidate event projections)
+        read it through ``.get(person_id)`` and iterate, so one shared map
+        serves the whole pass -- the same lazy, version-keyed shape
+        ``_family_index`` uses for the edge-derived helpers. Without the
+        memo each ``_dated_family_event_years`` call rebuilt the whole map,
+        which made the projection O(candidates x marriages)."""
+        if self._marriage_years_version == self._marriage_version:
+            return self._marriage_years_by_person
         by_person: dict[str, list[int | None]] = {}
         for key, (year, _place) in self._marriages.items():
             parsed = _extract_year(year)
             for person_id in key:
                 by_person.setdefault(person_id, []).append(parsed)
+        self._marriage_years_by_person = by_person
+        self._marriage_years_version = self._marriage_version
         return by_person
 
     def _family_postdates_stated_death(self, person_id: str, other_id: str) -> bool:
@@ -5657,6 +5699,7 @@ class PersonGraph:
             ))
 
         # Move recorded marriages and their provenance onto the keeper.
+        moved_marriages = False
         for key in list(self._marriages):
             if duplicate_id not in key:
                 continue
@@ -5668,11 +5711,16 @@ class PersonGraph:
                 self._marriages[new_key] = (existing_year or year, existing_place or place)
             else:
                 self._marriages[new_key] = (year, place)
+            moved_marriages = True
             if key in self._marriage_provenance:
                 provenance = self._marriage_provenance.pop(key)
                 target = self._marriage_provenance.setdefault(new_key, {})
                 for field_name, source in provenance.items():
                     target.setdefault(field_name, source)
+        if moved_marriages:
+            # M073/S02: the unions now name the keeper, so the marriage-year
+            # projection keyed on the old endpoint is stale.
+            self._marriage_version += 1
 
         # Remove the duplicate's edges and node before re-adding moved edges,
         # so a new edge cannot be confused with one of its own old copies.
@@ -5737,6 +5785,14 @@ class PersonGraph:
             self.direct_ancestors.add(keeper_id)
 
         del self._people[duplicate_id]
+        # Anchor-index entries the merged duplicate owned now point at the
+        # surviving identity (the same consolidation the name index gets
+        # below). Partial identities are not part of the same-name merge
+        # groups in practice, but a dangling anchor must never outlive the
+        # node it names.
+        for anchor, person_id in list(self._identity_anchor_index.items()):
+            if person_id == duplicate_id:
+                self._identity_anchor_index[anchor] = keeper_id
         # Consolidate the identity index: the duplicate's keys are removed and
         # the survivor keeps exactly ONE key, preferring the canonical default
         # (unsuffixed) key when either side had one. One canonical index entry
@@ -6207,6 +6263,9 @@ class PersonGraph:
         year, place = self._marriages.pop(old_key)
         existing_year, existing_place = self._marriages.get(new_key, (None, None))
         self._marriages[new_key] = (existing_year or year, existing_place or place)
+        # M073/S02: the union's person key set moved; the year projection
+        # must not keep naming the old endpoint.
+        self._marriage_version += 1
         provenance = self._marriage_provenance.pop(old_key, {})
         if provenance:
             target = self._marriage_provenance.setdefault(new_key, {})

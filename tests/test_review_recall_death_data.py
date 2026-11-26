@@ -16,7 +16,7 @@ synthetic corpora reproducing the two fusion cases:
   still_missing -> now_found.
 
 Every name is drawn from the committed synthetic pool (INV-05):
-Weber/Mueller/Woltdammmann/Jakob/Sterbweiderich/Wilhelmine/Quellenfeld/Dornfeld/
+Weber/Mueller/Bergmann/Jakob/Friedrich/Wilhelmine/Quellenfeld/Dornfeld/
 Steinmark/Kessler.
 
 The test files recall reports through the REAL ``VerdictStore`` API and
@@ -45,13 +45,13 @@ from odessa_tool.review_verdicts import VerdictStore
 # facts.  The infant's row states NO birth place so a matching place cannot
 # gate the death-before-birth signal off as a same-person lifespan error.
 _DEATH_BEFORE_BIRTH_ADULT_DOC = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1907 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1907 Arzis\n"
     "wife:      Mueller         Maria            1 Jan 1910 Arzis  m. 3 Jun 1928 in Arzis\n"
 )
 _DEATH_BEFORE_BIRTH_INFANT_DOC = (
     "husband:   Weber           Jakob            1 Jan 1860 Arzis\n"
-    "wife:      Woltdammmann        Wilhelmine       1 Jan 1862 Arzis\n"
-    "children:                  Sterbweiderich        1 Jan 1889             d. 1890 in Arzis\n"
+    "wife:      Bergmann        Wilhelmine       1 Jan 1862 Arzis\n"
+    "children:                  Friedrich        1 Jan 1889             d. 1890 in Arzis\n"
 )
 _DEATH_BEFORE_BIRTH_ADULT_URL = "https://example.invalid/weber-adult.txt"
 _DEATH_BEFORE_BIRTH_INFANT_URL = "https://example.invalid/weber-infant.txt"
@@ -90,10 +90,10 @@ _DEATH_REGISTER_DOC = "\n".join([
     "",
     _REGISTER_HEADER,
     _register_row("Mueller, Maria", "14 Feb", "1867 Arzis", "Johann", "Quellenfeld, Christina", "1766533/1", "14"),
-    _register_row("Mueller, Maria", "2 Mar", "1871 Arzis", "Wilhelm", "Woltdammmann, Rosina", "1766533/1", "15"),
+    _register_row("Mueller, Maria", "2 Mar", "1871 Arzis", "Wilhelm", "Bergmann, Rosina", "1766533/1", "15"),
     _register_row("Mueller, Maria", "5 Apr", "1878 Arzis", "Georg", "Dornfeld, Justine", "1766533/1", "16"),
-    _register_row("Mueller, Maria", "3 Jun", "1929 Arzis", "Sterbweiderich", "Steinmark, Anna", "1766533/1", "17"),
-    _register_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Sterbweiderich", "Weber, Christina", "2766533/1", "18"),
+    _register_row("Mueller, Maria", "3 Jun", "1929 Arzis", "Friedrich", "Steinmark, Anna", "1766533/1", "17"),
+    _register_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Friedrich", "Weber, Christina", "2766533/1", "18"),
 ]) + "\n"
 
 # The four death years the S02 split must keep apart; "3 Jun 1929" is the
@@ -122,10 +122,10 @@ def _hand_death_export(tmp_path: Path, *, documents: list[dict], texts: dict,
     sha1-named document files (the test_review_harness._hand_recall_index
     precedent).  The corpus reproduces the death-data fusion cases the
     CLI's single subject never produces.  ``subject`` is the export's one
-    crawl subject (defaults to the S01 anchor Sterbweiderich Weber)."""
+    crawl subject (defaults to the S01 anchor Friedrich Weber)."""
     index = {
         "schema_version": 1,
-        "subject": subject or {"given": "Sterbweiderich", "surname": "Weber"},
+        "subject": subject or {"given": "Friedrich", "surname": "Weber"},
         "documents_dir": "docs",
         "people": people,
         "relationships": relationships or [],
@@ -156,7 +156,7 @@ def _case_by_fact_id(report: rh.HarnessReport, fact_id: str) -> rh.HarnessCase:
 
 
 def test_fused_spouse_recall_now_found(tmp_path: Path):
-    """The reviewer's "fused spouse" recall -- Maria Mueller, Sterbweiderich
+    """The reviewer's "fused spouse" recall -- Maria Mueller, Friedrich
     Weber's wife, whose 3 Jun 1928 marriage the fused infant death (1890)
     refused -- flips still_missing -> now_found on an offline whole-graph
     replay.  The current engine's death-before-birth split keeps the
@@ -177,7 +177,7 @@ def test_fused_spouse_recall_now_found(tmp_path: Path):
         # export does not show it -- a stored edge would answer
         # already-present, never now_found).
         people=[
-            {"id": "P1", "primary_given": "Sterbweiderich",
+            {"id": "P1", "primary_given": "Friedrich",
              "primary_surname": "Weber", "facts": []},
         ],
     )
@@ -186,7 +186,7 @@ def test_fused_spouse_recall_now_found(tmp_path: Path):
     rec = store.record_recall_person(
         given="Maria", surname="Mueller", relation="spouse",
         anchor_person_id="P1",
-        comment="Sterbweiderich's wife Maria, whose marriage the fused infant death refused",
+        comment="Friedrich's wife Maria, whose marriage the fused infant death refused",
     )
 
     report = rh.run_harness(hand["index_path"])
@@ -209,14 +209,14 @@ def test_fused_spouse_recall_now_found(tmp_path: Path):
     export = rh.load_review_export(hand["index_path"])
     replay = review_replay.replay_graph(export)
     table = rh.load_variant_table()
-    Sterbweiderich_key = rh.person_identity_key("Sterbweiderich", "Weber", table)
+    friedrich_key = rh.person_identity_key("Friedrich", "Weber", table)
     maria_key = rh.person_identity_key("Maria", "Mueller", table)
 
-    pair = frozenset((Sterbweiderich_key, maria_key))
+    pair = frozenset((friedrich_key, maria_key))
     assert "spouse" in replay.edge_types_by_pair[pair], (
-        "the replayed graph must carry the adult Sterbweiderich <-> Maria spouse edge"
+        "the replayed graph must carry the adult Friedrich <-> Maria spouse edge"
     )
-    assert replay.identity_key_counts[Sterbweiderich_key] == 2, (
+    assert replay.identity_key_counts[friedrich_key] == 2, (
         "the death-before-birth split must leave adult + infant as two distinct nodes"
     )
 
@@ -225,7 +225,7 @@ def test_fused_spouse_recall_now_found(tmp_path: Path):
     split_notes = [
         note
         for person in replay.graph.people()
-        if replay.person_keys[person.id] == Sterbweiderich_key
+        if replay.person_keys[person.id] == friedrich_key
         for note in person.notes
         if note.startswith("Identity kept distinct")
     ]
@@ -234,8 +234,8 @@ def test_fused_spouse_recall_now_found(tmp_path: Path):
     )
     note = split_notes[0]
     assert _IDENTITY_KEPT_DISTINCT_NOTE in note
-    for name in ("Sterbweiderich", "Weber", "Maria", "Mueller", "Jakob",
-                 "Woltdammmann", "Wilhelmine"):
+    for name in ("Friedrich", "Weber", "Maria", "Mueller", "Jakob",
+                 "Bergmann", "Wilhelmine"):
         assert name not in note, f"a split note must not embed a name, got: {note!r}"
 
 
@@ -336,7 +336,7 @@ def test_fused_mother_recall_now_found(tmp_path: Path):
         assert _IDENTITY_KEPT_DISTINCT_NOTE in node.notes, node.notes
         for note in node.notes:
             for name in ("Maria", "Mueller", "Johann", "Wilhelm", "Georg",
-                         "Sterbweiderich", "Quellenfeld", "Woltdammmann", "Dornfeld",
+                         "Friedrich", "Quellenfeld", "Bergmann", "Dornfeld",
                          "Steinmark"):
                 assert name not in note, (
                     f"a split note must not embed a name, got: {note!r}"

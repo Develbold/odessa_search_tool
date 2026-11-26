@@ -44,7 +44,7 @@ def _export(graph: PersonGraph, root: Path) -> Path:
         {},
         index_path,
         documents_dir,
-        subject_given="Sterbweiderich",
+        subject_given="Friedrich",
         subject_surname="Keller",
         linked_ids=None,
         review_graphs_dir=None,
@@ -60,7 +60,7 @@ def _war_death_graph() -> tuple[PersonGraph, dict[str, str]]:
     faithful to the index fact and never reconciles the two.
     """
     graph = PersonGraph()
-    killed = graph.get_or_create_person("Sterbweiderich", "Keller", VARIANTS, 0)
+    killed = graph.get_or_create_person("Friedrich", "Keller", VARIANTS, 0)
     graph.merge_person_attrs(
         killed.id,
         death_context=DeathContext("World War I", "killed", "1918"),
@@ -128,7 +128,7 @@ def test_human_and_json_reports_are_name_free(tmp_path: Path):
     machine = rdc.format_json(counts)
 
     for output in (human, machine):
-        for secret in ("Sterbweiderich", "Keller", "Lorenz", "Sterbstift", "Otto",
+        for secret in ("Friedrich", "Keller", "Lorenz", "Sterbstift", "Otto",
                        "Nebel", "Theodor", "Nachtigall", "Jakob", "Brauer",
                        REGISTER_TEXT.strip()):
             assert secret not in output
@@ -195,7 +195,7 @@ def test_non_canonical_death_context_value_is_refused(tmp_path: Path):
         "people": [
             {
                 "id": "P1",
-                "primary_given": "Sterbweiderich",
+                "primary_given": "Friedrich",
                 "primary_surname": "Keller",
                 "facts": [
                     {

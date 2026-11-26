@@ -5,10 +5,10 @@ data and no birth data, named after the same-named adult -- poisoned the
 adult: the data-less mention routed to the default identity under the
 name (which is the adult), the death data merged there, and
 sanity.check_marriage refused the adult's real later marriage. The
-review defect shape is the Sterbweiderich Woltdammmann case; per INV-05 this
-file represents it with pooled synthetic names (Sterbweiderich Weber / his
-wife Christina Mueller / Otto / for the register shape Sterbweiderich Vogt +
-Woltdammmann + Kessler, Neu Arcis).
+review defect shape is the Friedrich Bergmann case; per INV-05 this
+file represents it with pooled synthetic names (Friedrich Weber / his
+wife Christina Mueller / Otto / for the register shape Friedrich Vogt +
+Bergmann + Kessler, Neu Arcis).
 
 The record itself carries the structural proof these are two people: its
 parent-child fact names the same canonical person on BOTH sides, and a
@@ -51,16 +51,16 @@ from odessa_tool.normalization import load_variant_table
 # remark (the infant), plus a data-stating child. No marriage here --
 # the marriage comes from the second document.
 INFANT_SHEET_DOC = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1852 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1852 Arzis\n"
     "wife:      Mueller         Christina        1 Jan 1855 Arzis\n"
-    "children:                  Sterbweiderich        d. 29 Sep 1853 in Arzis\n"
+    "children:                  Friedrich        d. 29 Sep 1853 in Arzis\n"
     "children:                  Otto             1 Jan 1880 Arzis\n"
 )
 
 # The second document supplying the adult's real marriage -- the marriage
 # year is AFTER the infant's death year, so a merged death would refuse it.
 MARRIAGE_DOC = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1852 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1852 Arzis\n"
     "wife:      Mueller         Christina        1 Jan 1855 Arzis  m. 3 Jun 1878 in Arzis\n"
 )
 
@@ -70,13 +70,13 @@ _MARRIAGE_URL = "https://example.invalid/weber-marriage.txt"
 # The register (b) shape's adult: his own sheet states his birth data and
 # records the same marriage the register row's death must not kill.
 VOGT_SEED_DOC = (
-    "husband:   Vogt            Sterbweiderich        1 Jan 1870 Arzis\n"
-    "wife:      Woltdammmann        Anna             1 Jan 1873 Arzis  m. 3 Jun 1898 in Arzis\n"
+    "husband:   Vogt            Friedrich        1 Jan 1870 Arzis\n"
+    "wife:      Bergmann        Anna             1 Jan 1873 Arzis  m. 3 Jun 1898 in Arzis\n"
 )
 
 # A REG-FM register whose row name matches the father cell's implied name
 # (same given+surname parent/child -- a patrilineal register of a
-# Sterbweiderich-named family). PRE-T03 the row's date rides the birth slots
+# Friedrich-named family). PRE-T03 the row's date rides the birth slots
 # (the parser's masquerade T03 removes); AFTER T03 the same row's date
 # arrives as death data and no birth data. The assertions below are
 # deliberately slot-agnostic: the same-name structure split must hold
@@ -85,12 +85,12 @@ VOGT_REGISTER_DOC = (
     "Neu Arcis Death Records, 1900-1910 (R. Vennhaus)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge\n"
-    "Vogt, Sterbweiderich               21 Sep 1901 Neu Arcis     Sterbweiderich       Woltdammmann, Anna           2766533/1 14\n"
-    "Vogt, Otto                    2 Mar 1903 Neu Arcis      Sterbweiderich       Woltdammmann, Anna           2766533/1 14\n"
-    "Vogt, Maria                   8 Mar 1904 Neu Arcis      Sterbweiderich       Woltdammmann, Anna           2766533/1 14\n"
-    "Vogt, Johann                  2 Feb 1905 Neu Arcis      Sterbweiderich       Woltdammmann, Anna           2766533/1 14\n"
+    "Vogt, Friedrich               21 Sep 1901 Neu Arcis     Friedrich       Bergmann, Anna           2766533/1 14\n"
+    "Vogt, Otto                    2 Mar 1903 Neu Arcis      Friedrich       Bergmann, Anna           2766533/1 14\n"
+    "Vogt, Maria                   8 Mar 1904 Neu Arcis      Friedrich       Bergmann, Anna           2766533/1 14\n"
+    "Vogt, Johann                  2 Feb 1905 Neu Arcis      Friedrich       Bergmann, Anna           2766533/1 14\n"
     "Kessler, Berta                30 Jul 1905 Neu Arcis     Konrad          Weber, Rosine            2766533/1 15\n"
-    "Vogt, Amalie                 14 Nov 1906 Neu Arcis     Sterbweiderich       Woltdammmann, Anna           2766533/1 14\n"
+    "Vogt, Amalie                 14 Nov 1906 Neu Arcis     Friedrich       Bergmann, Anna           2766533/1 14\n"
 )
 
 _VOGT_SEED_URL = "https://example.invalid/vogt-seed.txt"
@@ -107,7 +107,7 @@ JAKOB_PAGE_DOC = (
     "\n"
     "his own family; his own row states no birth data\n"
     "husband:   Vogt            Jakob\n"
-    "wife:      Woltdammmann        Anna            1 Jan 1902 Tarutino    m. 3 Jun 1921 in Sterbweideenstal\n"
+    "wife:      Bergmann        Anna            1 Jan 1902 Tarutino    m. 3 Jun 1921 in Friedenstal\n"
     "children:                  Jakob           1 Jan 1937 Arzis\n"
 )
 _JAKOB_SEED_DOC = (
@@ -121,10 +121,10 @@ _JAKOB_PAGE_URL = "https://example.invalid/voigt-family-page.txt"
 # son named after his father keeps HIS suffix and the degenerate rule must
 # never touch this shape (extraction routes it).
 COLLISION_SHEET_DOC = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1870 Arzis\n"
     "wife:      Mueller         Christina        1 Jan 1873 Arzis\n"
     "children:                  Otto             1 Jan 1900 Arzis\n"
-    "                           Sterbweiderich        1 Jan 1902 Arzis\n"
+    "                           Friedrich        1 Jan 1902 Arzis\n"
 )
 _COLLISION_URL = "https://example.invalid/name-collision-sheet.txt"
 
@@ -212,11 +212,11 @@ def _parent_child_edges(graph):
 
 def test_family_sheet_infant_death_lands_on_a_distinct_identity_not_the_adult(monkeypatch):
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Weber"): [SearchHit(document_url=_INFANT_SHEET_URL, snippet="")],
+        ("Friedrich", "Weber"): [SearchHit(document_url=_INFANT_SHEET_URL, snippet="")],
         ("Otto", "Weber"): [],
     })
-    graph = crawl.run_crawl(_config("Sterbweiderich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    graph = crawl.run_crawl(_config("Friedrich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
+    ids = _identities(graph, "friedrich", "weber")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     suffix, infant_id = _split_identity(graph, ids)
@@ -245,18 +245,18 @@ def test_adult_marriage_survives_check_marriage(monkeypatch):
     docs = [SearchHit(document_url=_INFANT_SHEET_URL, snippet=""),
             SearchHit(document_url=_MARRIAGE_URL, snippet="")]
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Weber"): docs,
+        ("Friedrich", "Weber"): docs,
         ("Otto", "Weber"): [],
     })
-    graph = crawl.run_crawl(_config("Sterbweiderich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    graph = crawl.run_crawl(_config("Friedrich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
+    ids = _identities(graph, "friedrich", "weber")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     wife = next(p for p in graph.people() if p.primary_surname == "Mueller")
     spouse_ids = _spouse_ids(graph, adult.id)
     assert wife.id in spouse_ids, "the adult's marriage was not recorded"
     # Pre-fix the merged death (29 Sep 1853) refused the marriage year
-    # 1878 ("marriage year 1878 is after Sterbweiderich Weber's death year
+    # 1878 ("marriage year 1878 is after Friedrich Weber's death year
     # 1853"); post-fix the adult carries no death and the marriage passes.
     assert sanity.check_marriage(adult, wife, "3 Jun 1878") is None
 
@@ -266,11 +266,11 @@ def test_infant_death_provenance_never_cites_the_adult(monkeypatch):
     death fields stay the infant's own fact fields (own row provenance),
     and the adult's birth provenance never names the infant's row."""
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Weber"): [SearchHit(document_url=_INFANT_SHEET_URL, snippet="")],
+        ("Friedrich", "Weber"): [SearchHit(document_url=_INFANT_SHEET_URL, snippet="")],
         ("Otto", "Weber"): [],
     })
-    graph = crawl.run_crawl(_config("Sterbweiderich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    graph = crawl.run_crawl(_config("Friedrich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
+    ids = _identities(graph, "friedrich", "weber")
     adult = graph._people[ids[None]]
     _suffix, infant_id = _split_identity(graph, ids)
     infant = graph._people[infant_id]
@@ -293,14 +293,14 @@ def test_register_same_name_father_child_row_keeps_adult_unpoisoned(monkeypatch)
     one carries the row's date, the adult carries none of it, and his
     recorded marriage passes check_marriage."""
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Vogt"): [
+        ("Friedrich", "Vogt"): [
             SearchHit(document_url=_VOGT_SEED_URL, snippet=""),
             SearchHit(document_url=_VOGT_REGISTER_URL, snippet=""),
         ],
-        ("Anna", "Woltdammmann"): [],
+        ("Anna", "Bergmann"): [],
     })
-    graph = crawl.run_crawl(_config("Sterbweiderich", "Vogt"), logging.getLogger("test_same_name_parent_child_split"))
-    ids = _identities(graph, "Sterbweiderich", "vogt")
+    graph = crawl.run_crawl(_config("Friedrich", "Vogt"), logging.getLogger("test_same_name_parent_child_split"))
+    ids = _identities(graph, "friedrich", "vogt")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     _suffix, split_id = _split_identity(graph, ids)
@@ -318,7 +318,7 @@ def test_register_same_name_father_child_row_keeps_adult_unpoisoned(monkeypatch)
     assert (adult.id, split_id) in _parent_child_edges(graph)
 
     # The adult's real marriage survives.
-    wife = next(p for p in graph.people() if p.primary_surname == "Woltdammmann")
+    wife = next(p for p in graph.people() if p.primary_surname == "Bergmann")
     assert wife.id in _spouse_ids(graph, adult.id)
     assert sanity.check_marriage(adult, wife, "3 Jun 1898") is None
 
@@ -330,30 +330,30 @@ def test_register_same_name_father_child_row_keeps_adult_unpoisoned(monkeypatch)
 def test_helper_returns_suffix_only_for_the_same_canonical_name():
     graph = PersonGraph()
     table = load_variant_table()
-    parent = graph.get_or_create_person("Sterbweiderich", "Weber", table, 0)
-    suffix = graph.resolve_degenerate_same_name_child_suffix(parent.id, "Sterbweiderich", "Weber", table)
+    parent = graph.get_or_create_person("Friedrich", "Weber", table, 0)
+    suffix = graph.resolve_degenerate_same_name_child_suffix(parent.id, "Friedrich", "Weber", table)
     assert suffix == f"distinct-from-{parent.id}"
     # A different canonical name is NOT a degenerate same-name pair.
     assert graph.resolve_degenerate_same_name_child_suffix(parent.id, "Otto", "Weber", table) is None
-    assert graph.resolve_degenerate_same_name_child_suffix(parent.id, "Sterbweiderich", "Mueller", table) is None
+    assert graph.resolve_degenerate_same_name_child_suffix(parent.id, "Friedrich", "Mueller", table) is None
     # D-08: a non-matchable name can never be identity-matched.
     assert graph.resolve_degenerate_same_name_child_suffix(parent.id, "", "Weber", table) is None
-    assert graph.resolve_degenerate_same_name_child_suffix(parent.id, "Sterbweiderich", "", table) is None
+    assert graph.resolve_degenerate_same_name_child_suffix(parent.id, "Friedrich", "", table) is None
     # An unknown parent id cannot name the collapse.
-    assert graph.resolve_degenerate_same_name_child_suffix("P9999", "Sterbweiderich", "Weber", table) is None
+    assert graph.resolve_degenerate_same_name_child_suffix("P9999", "Friedrich", "Weber", table) is None
 
 
 def test_child_with_own_birth_data_routes_through_its_collision_suffix(monkeypatch):
     """The son named after his father carries his own birth data, so the
     extractor's collision suffix routes him and the degenerate rule never
-    fires: exactly two Sterbweiderich identities, both data-suffixed, and the
+    fires: exactly two Friedrich identities, both data-suffixed, and the
     father->son edge built through the ordinary gates."""
     _patch(monkeypatch, {
         ("Otto", "Weber"): [SearchHit(document_url=_COLLISION_URL, snippet="")],
-        ("Sterbweiderich", "Weber"): [],
+        ("Friedrich", "Weber"): [],
     })
     graph = crawl.run_crawl(_config("Otto", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    ids = _identities(graph, "friedrich", "weber")
     assert set(ids.keys()) == {None, "1902"}, ids
     father = graph._people[ids[None]]
     son = graph._people[ids["1902"]]
@@ -372,7 +372,7 @@ def test_data_less_husband_mention_still_routes_via_record_context(monkeypatch):
             SearchHit(document_url=_JAKOB_SEED_URL, snippet=""),
             SearchHit(document_url=_JAKOB_PAGE_URL, snippet=""),
         ],
-        ("Anna", "Woltdammmann"): [SearchHit(document_url=_JAKOB_PAGE_URL, snippet="")],
+        ("Anna", "Bergmann"): [SearchHit(document_url=_JAKOB_PAGE_URL, snippet="")],
     })
     graph = crawl.run_crawl(_config("Jakob", "Vogt"), logging.getLogger("test_same_name_parent_child_split"))
     ids = _identities(graph, "jakob", "vogt")
@@ -392,11 +392,11 @@ def test_distinct_from_suffix_behaves_like_any_other_identity_suffix(monkeypatch
         same-named person mints its own suffix instead of rejoining the
         data-less infant identity."""
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Weber"): [SearchHit(document_url=_INFANT_SHEET_URL, snippet="")],
+        ("Friedrich", "Weber"): [SearchHit(document_url=_INFANT_SHEET_URL, snippet="")],
         ("Otto", "Weber"): [],
     })
-    graph = crawl.run_crawl(_config("Sterbweiderich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    graph = crawl.run_crawl(_config("Friedrich", "Weber"), logging.getLogger("test_same_name_parent_child_split"))
+    ids = _identities(graph, "friedrich", "weber")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     suffix, infant_id = _split_identity(graph, ids)
@@ -408,18 +408,18 @@ def test_distinct_from_suffix_behaves_like_any_other_identity_suffix(monkeypatch
     table = load_variant_table()
     # (1) the canonical index: pass the suffix back through the public
     # constructor and expect the same Person, not a fragment.
-    rejoined = graph.get_or_create_person("Sterbweiderich", "Weber", table, 0,
+    rejoined = graph.get_or_create_person("Friedrich", "Weber", table, 0,
                                           identity_suffix=suffix)
     assert rejoined.id == infant.id, "the canonical index must reuse the split identity"
     # Equally with the suffix at the raw distinct-from shape the rule
     # minted: canonicalization folds it to the same index entry.
-    rejoined_raw = graph.get_or_create_person("Sterbweiderich", "Weber", table, 0,
+    rejoined_raw = graph.get_or_create_person("Friedrich", "Weber", table, 0,
                                               identity_suffix=f"distinct-from-{adult.id}")
     assert rejoined_raw.id == infant.id
     # (3) a third same-named man's birth data conflicts with the default
     # and does NOT rejoin the data-less infant variant: it mints its own
     # suffix identity.
-    minted = graph.resolve_identity_suffix("Sterbweiderich", "Weber", table, "12 Jul 1799", None)
+    minted = graph.resolve_identity_suffix("Friedrich", "Weber", table, "12 Jul 1799", None)
     assert minted == "1799", minted
-    third = graph.get_or_create_person("Sterbweiderich", "Weber", table, 0, identity_suffix=minted)
+    third = graph.get_or_create_person("Friedrich", "Weber", table, 0, identity_suffix=minted)
     assert third.id not in (adult.id, infant.id)

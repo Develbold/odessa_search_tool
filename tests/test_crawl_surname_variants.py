@@ -39,7 +39,7 @@ _SURNAME_B = "Vennried"
 _DOC_URL = "https://example.invalid/surname-variants.txt"
 
 _SUBJECT_GIVEN = "Jakob"
-_FATHER_GIVEN = "Sterbweiderich"
+_FATHER_GIVEN = "Friedrich"
 _BROTHER_GIVEN = "Wilhelm"
 
 
@@ -55,7 +55,7 @@ def _family_doc(subject_spelling: str, other_spelling: str) -> str:
     return f"""Family group sheet extract, Arzis (R. Vennhaus)
 
 husband:   {subject_spelling}       {father_given}        1862 Arzis
-wife:      Woltdammholz     Katharina        1866 Arzis
+wife:      Bergholz     Katharina        1866 Arzis
 children:               {subject_given}            1890 Arzis
 
 {subject_given} {subject_spelling} was the son of {father_given} {other_spelling} and the brother of {brother_given} {other_spelling}.
