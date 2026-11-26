@@ -10228,3 +10228,70 @@ The regression is pinned by
 (`--no-spouse-generation-conflict` restores the pre-M069 export). The floor
 battery is green (294 passed / 0 skipped on the plan's four files; broader
 spouse/identity/census groups 122 passed).
+
+## 83. INV-05 history name census: the whole-reachable-history name baseline, the corpus cross-check, and the removal-list inputs (2026-11-26)
+
+`scripts/history_name_census.py` (new, tracked on `wip/inv05-history-census`,
+read-only, name-free by construction; `--corpus`/`--watchlist` are required
+CLI arguments with no committed defaults because the operator corpus filename
+is itself a real identifier) sweeps every blob reachable from all refs and
+cross-checks names against the operator corpus. Outputs live UNTRACKED in
+the census checkout's `.gsd/` (`inv05_history_census.md` + `.jsonl`
+sidecar); both carry real names and must never be committed. The sidecar is
+the input for the eventual rewrite tooling.
+
+This section is name-free; family identities resolve only through the
+operator watchlist (same discipline as section 10).
+
+Method: watchlist passes delegate to `scan_personal_data.scan_text` so
+gate-token hits reconcile exactly with `--history` (verified: **8,923**
+hits on the census blob set, equal to the gate's count today, which is
+**red** -- exit 1, same 8,923 blob hits plus **1 structural assertion
+failure: configured remotes exist**, which breaks the R002 assumption the
+`--history` gate asserts). Distinctive corpus surnames match as whole words
+AND as underscore-joined forms (closing the section-569 blind spot);
+watchlist-bigram-partner surnames, pooled/allowlisted surnames, D-17
+triage-call-3 common tokens, and given-dominant tokens (>= 15 people as a
+given, ratio >= 3) are pair-only (never bare unigrams); row-shaped names
+reuse the scanner's audited row regexes; corpus-shaped payload blobs
+(review JSON / people CSV / GED) yield exact person-id extractions.
+
+Measured (2026-11-26, from the census worktree; fingerprint before/after
+held, so no snapshot committed mid-sweep):
+
+- dirty blobs **1,579** of 2,246 decoded blobs across **20** refs; every
+  ref carries some (checkpoints/stash carry the corpus payload, `main`'s
+  line carries only non-payload tracked-file matches);
+- corpus people present in reachable history: **5,232 / 5,240** (8 clean --
+  the newest corpus additions, absent from the history payload snapshot of
+  2026-11-17);
+- distinct row-shaped names in history: **31,603**;
+- net-new surnames (uni-directive candidates, NOT yet watchlisted): **667**,
+  top tiers are real corpus families with hundreds of members each; bare-
+  unigram proposals need human word-collision review (one short
+  lower-cased-word surname collision is called out in the report); full
+  proposals with hit counts and blob lists are in the report (B.2);
+- commit-message scan found net-new name pairs in **4** reachable commit
+  messages (a subject-name pair, a non-Bessarabian family-name mention);
+- unreachable residue (`--all-objects` minus reachable): **7,345** blob
+  objects with **69** gate hits + **7,345-corpus-pass hits** documented
+  report-only (pre-rewrite relics plus gc-pending payload; pruned at the
+  next sweep);
+- the configured bare origin (created 2026-11-25) carries **1,070** of the
+  1,579 dirty blobs on its `main` line -- the corpus payload itself is NOT
+  among them, but ~1,050 tracked-file reintroduction blobs are;
+- introducing-commit attribution: the corpus payload entered via the
+  2026-11-17/2026-11-20 auto-recovery and exec-temp snapshot commits
+  (top offenders `745fe72`, `015e0ed0`); the tracked-file reintroductions
+  via the 2026-09/2026-11 feature commits (M058-type, since cleaned in
+  tree -- history blobs remain reachable from all lines).
+
+Follow-ups owned here (in dependency order): (1) decide removal granularity
+-- blob-level purge for payload paths + token replacement for tracked-file
+reintroductions, mirroring T03/T05; (2) extend the operator watchlist from
+the report's uni/bi proposals (directive order stays load-bearing); (3)
+resolve the `--history` remote assertion failure (R002: the bare origin's
+line needs its own rewrite + a consented force-push, or origin removal);
+(4) M059's rewrite work consumes the sidecar; (5) re-run
+`history_name_census.py` post-rewrite for verification (its watchlist pass
+reconciles with `--history` byte-exactly by construction).
