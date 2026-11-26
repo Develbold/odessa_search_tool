@@ -205,7 +205,7 @@ def test_cli_main_stamps_export_types_on_a_review_only_run(tmp_path: Path, monke
     assert exit_code == 0
 
     index = json.loads(
-        (tmp_path / "GruneWoltdamm_Wilhelm_review.json").read_text(encoding="utf-8")
+        (tmp_path / "Gruneberg_Wilhelm_review.json").read_text(encoding="utf-8")
     )
     people = {p["id"]: p for p in index["people"]}
     assert people["P1"]["export_types"] == list(EXPORT_TYPE_ORDER)

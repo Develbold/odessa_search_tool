@@ -34,7 +34,7 @@ from scripts import audit_review_verdicts as audit
 # Synthetic index (schema_version 1, D151 stable ids)
 # ---------------------------------------------------------------------------
 
-_BASE_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_BASE_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 
 def _person(pid: str, given: str, surname: str, facts: list[dict], warnings=None) -> dict:

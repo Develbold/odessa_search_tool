@@ -89,7 +89,7 @@ def _build_graph() -> tuple[PersonGraph, dict[str, object]]:
     """The origin's tree, a spouse's childhood family, that parent's second
     marriage, and two families that must never join any scope.
 
-    * Sterbweiderich + Christine --blood parents--> Karl (root);
+    * Friedrich + Christine --blood parents--> Karl (root);
     * Karl + Anna --marriage-- (Anna is affinal);
     * Wilhelm --single recorded parent--> Anna (Wilhelm is not kin);
     * Wilhelm + Barbara --marriage--> Otto (Wilhelm's second household);
@@ -101,7 +101,7 @@ def _build_graph() -> tuple[PersonGraph, dict[str, object]]:
     """
     graph = PersonGraph()
     karl = _p(graph, "Karl", "Mustermann")
-    Sterbweiderich = _p(graph, "Sterbweiderich", "Mustermann")
+    friedrich = _p(graph, "Friedrich", "Mustermann")
     christine = _p(graph, "Christine", "Mueller")
     anna = _p(graph, "Anna", "Weber")
     wilhelm = _p(graph, "Wilhelm", "Weber")
@@ -116,9 +116,9 @@ def _build_graph() -> tuple[PersonGraph, dict[str, object]]:
     adele = _p(graph, "Adele", "Vogt")
     lydia = _p(graph, "Lydia", "Vogt")
 
-    # The blood line: Sterbweiderich + Christine are Karl's parents.
-    _spouse(graph, Sterbweiderich, christine)
-    _pc(graph, Sterbweiderich, karl)
+    # The blood line: Friedrich + Christine are Karl's parents.
+    _spouse(graph, friedrich, christine)
+    _pc(graph, friedrich, karl)
     _pc(graph, christine, karl)
 
     # Karl's marriage: Anna is kin by marriage, not by blood.
@@ -149,7 +149,7 @@ def _build_graph() -> tuple[PersonGraph, dict[str, object]]:
 
     return graph, {
         "root": karl,
-        "father": Sterbweiderich,
+        "father": friedrich,
         "mother": christine,
         "spouse": anna,
         "spouse_parent": wilhelm,

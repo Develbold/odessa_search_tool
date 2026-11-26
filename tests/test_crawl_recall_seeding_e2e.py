@@ -66,8 +66,8 @@ _RECALL_COMMENT = (
     "first run never reached"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
-_VERDICTS_NAME = "GruneWoltdamm_Wilhelm_review_verdicts.jsonl"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
+_VERDICTS_NAME = "Gruneberg_Wilhelm_review_verdicts.jsonl"
 
 
 def _config(tmp_path) -> CrawlConfig:
@@ -213,10 +213,10 @@ def test_found_person_recall_runs_the_loop_end_to_end_then_review_exports_it(
     index_path = tmp_path / _INDEX_NAME
     export_review(
         graph, document_texts, snippet_texts,
-        index_path, tmp_path / "GruneWoltdamm_Wilhelm_review_documents",
+        index_path, tmp_path / "Gruneberg_Wilhelm_review_documents",
         subject_given=_ROOT[0], subject_surname=_ROOT[1],
         linked_ids=None,
-        review_graphs_dir=tmp_path / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=tmp_path / "Gruneberg_Wilhelm_review_graphs",
         logger=_LOG,
     )
     index = json.loads(index_path.read_text(encoding="utf-8"))

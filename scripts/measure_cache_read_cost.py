@@ -118,8 +118,8 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
 # (odessa_tool/data/name_variants.json place_groups) the INV-05 scanner
 # treats as load-bearing parsing data -- never watchlisted, never real names.
 _PLACES = (
-    "Arzis", "Sterbweideenstal", "Sarata", "Hoffnungstal", "Kassel",
-    "Neudorf", "Woltstiftliebental", "Lichtental", "Dennewitz", "Borodino",
+    "Arzis", "Friedenstal", "Sarata", "Hoffnungstal", "Kassel",
+    "Neudorf", "Grossliebental", "Lichtental", "Dennewitz", "Borodino",
 )
 _KINDS = ("birth", "marriage", "death")
 

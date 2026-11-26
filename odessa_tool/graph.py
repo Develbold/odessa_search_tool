@@ -892,6 +892,24 @@ class PersonGraph:
         self._marriage_version: int = 0
         self._marriage_years_version: int | None = None
         self._marriage_years_by_person: dict[str, list[int | None]] = {}
+        # M073/S02: person -> [recorded marriage year, ...] (one entry per
+        # recorded union endpoint, ``None`` when that union states no year),
+        # rebuilt lazily by ``_recorded_marriage_years_by_person`` when
+        # ``_marriage_years_version`` falls behind ``_marriage_version``.
+        # The post-crawl passes project a person's dated family events once
+        # per candidate (``_dated_family_event_years`` and its two siblings),
+        # and building this map inside each of those calls made the pass
+        # O(candidates x marriages). It needs its OWN counter, not
+        # ``_topology_version``: ``record_marriage`` changes no edge (called
+        # during the crawl, before any topology bump) and ``_move_marriage``
+        # re-keys a union before its caller bumps topology, so a
+        # topology-keyed memo could serve a stale key set in between. Every
+        # ``_marriages`` mutation bumps ``_marriage_version`` -- the same
+        # D085 rule the family/lineage indexes follow, applied to the one
+        # projection that is not derived from edges.
+        self._marriage_version: int = 0
+        self._marriage_years_version: int | None = None
+        self._marriage_years_by_person: dict[str, list[int | None]] = {}
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -3583,6 +3601,47 @@ class PersonGraph:
             )
         return None
 
+    def withhold_spouse_generation_collisions(
+        self,
+    ) -> list[tuple[str, str, str, str]]:
+        """Surviving father/son collisions over the finished parent-child graph.
+
+        Each item is ``(bride_id, phantom_groom_id, standing_groom_id, reason)``
+        and the phantom marriage has already been removed from ``_marriages``.
+
+        The record-time guard asks ancestor/descendant before the crawl has
+        finished resolving pair-specific identities, so a collision whose
+        parent edge is only finalized later (in
+        ``reconcile_family_consistency``) escapes it: the phantom marriage
+        fact is recorded but its spouse edge is never added, and the census
+        still counts ``would_withhold``. This pass re-runs the exact same
+        predicate over the finished graph -- for each recorded marriage, the
+        groom that collides with a standing spouse edge is the phantom -- and
+        removes that phantom marriage, keeping every person node (INV-03)
+        and never guessing by name (INV-02). Returns [] when the guard is
+        rolled back (``--no-spouse-generation-conflict``).
+        """
+        if not self.spouse_generation_conflict_guard:
+            return []
+        withheld: list[tuple[str, str, str, str]] = []
+        for person_a, person_b, _year, _place, _sources in self.recorded_marriages():
+            for person_id, candidate_id in (
+                (person_a, person_b),
+                (person_b, person_a),
+            ):
+                reason = self.spouse_generation_conflict(person_id, candidate_id)
+                if reason is None:
+                    continue
+                standing = self.spouse_generation_conflict_spouse(
+                    person_id, candidate_id,
+                ) or ""
+                key = frozenset({person_id, candidate_id})
+                self._marriages.pop(key, None)
+                self._marriage_provenance.pop(key, None)
+                withheld.append((person_id, candidate_id, standing, reason))
+                break
+        return withheld
+
     def spouse_set_has_birth_year_conflict(
         self, person_id: str, candidate_spouse_id: str | None = None,
     ) -> bool:
@@ -4315,7 +4374,7 @@ class PersonGraph:
         on either side says nothing about whether the two are one person, and
         treating that silence as a match let an adult's death event be matched
         against the father of an unrelated same-named child (the 1861
-        Sterbweideenstal death that landed on a b.1882 Johann). The person's own
+        Friedenstal death that landed on a b.1882 Johann). The person's own
         recorded parents are always included, unconditionally.
 
         ``logger`` is optional: when given, every withheld borrow writes one

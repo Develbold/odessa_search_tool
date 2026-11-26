@@ -101,13 +101,13 @@ similarity (INV-02).
 Usage::
 
     python scripts/measure_parent_suffix_fusion_risk.py \
-        --people odessa_results/MusterWoltdamm_Lydia_people.csv \
-        --relationships odessa_results/MusterWoltdamm_Lydia_relationships.csv
+        --people odessa_results/Musterberg_Lydia_people.csv \
+        --relationships odessa_results/Musterberg_Lydia_relationships.csv
     python scripts/measure_parent_suffix_fusion_risk.py --people ... \
         --relationships ... --json
     python scripts/measure_parent_suffix_fusion_risk.py \
-        --baseline-index <pre-repair>/MusterWoltdamm_Lydia_review.json \
-        --candidate-index <repaired>/MusterWoltdamm_Lydia_review.json
+        --baseline-index <pre-repair>/Musterberg_Lydia_review.json \
+        --candidate-index <repaired>/Musterberg_Lydia_review.json
 
 Exit codes: 0 = census/diff recorded; 2 = unusable input (missing file, a
 CSV without the required columns, or an unreadable/invalid review index).

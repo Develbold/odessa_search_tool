@@ -357,7 +357,7 @@ def test_corrupt_line_does_not_break_the_projection(
     """A corrupt store degrades to the good records, never a crash; the
     warning names the position and never the content (INV-05)."""
     store = store_at(tmp_path)
-    secret = "GruneWoltdamm_SHOULD_NOT_BE_ECHOED"
+    secret = "Gruneberg_SHOULD_NOT_BE_ECHOED"
     candidate_id = store.record_candidate(make_candidate())["candidate_id"]
     store.path.write_text(
         store.path.read_text(encoding="utf-8") + "{" + secret + "\n",

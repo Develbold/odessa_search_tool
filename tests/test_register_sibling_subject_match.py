@@ -37,16 +37,16 @@ _HEADER = (
 )
 
 # A birth-kind register where the subject Magdalene Steinmark has a dated row
-# in family 1 (Sterbweiderich + Christiana Quellenfeld) and a SECOND Magdalene row
+# in family 1 (Friedrich + Christiana Quellenfeld) and a SECOND Magdalene row
 # in family 2 (Wilhelm + Justine Dornfeld) that states a birth place but no
 # birth year. Family 1's co-child is Lydia, family 2's is Gottlieb.
 _DATE_LESS_DIFFERENT_FAMILY_DOC = "\n".join([
     "Neu Arcis Birth Records, 1900-1920 (synthetic)",
     "",
     _HEADER,
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
     "Steinmark, Magdalene                          Neu Arcis     Wilhelm         Dornfeld, Justine        2766533/1 15",
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 16",
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 16",
     "Steinmark, Gottlieb                           Neu Arcis     Wilhelm         Dornfeld, Justine        2766533/1 17",
     "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
     "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
@@ -58,9 +58,9 @@ _DATE_LESS_DIFFERENT_PLACE_DOC = "\n".join([
     "Neu Arcis Birth Records, 1900-1920 (synthetic)",
     "",
     _HEADER,
-    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
     "Steinmark, Magdalene                          Alt Arcis     Wilhelm         Dornfeld, Justine        2766533/1 15",
-    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 16",
+    "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 16",
     "Steinmark, Gottlieb                           Alt Arcis     Wilhelm         Dornfeld, Justine        2766533/1 17",
     "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
     "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
@@ -72,11 +72,11 @@ _DEATH_DOC = "\n".join([
     "Neu Arcis Death Records, 1850-1860 (synthetic)",
     "",
     _HEADER,
-    "Steinmark, Magdalene          29 Sep 1853 Arzis         Sterbweiderich       Quellenfeld, Christiana  1766533/1 14",
-    "Steinmark, Lydia               2 Mar 1854 Arzis         Sterbweiderich       Quellenfeld, Christiana  1766533/1 15",
+    "Steinmark, Magdalene          29 Sep 1853 Arzis         Friedrich       Quellenfeld, Christiana  1766533/1 14",
+    "Steinmark, Lydia               2 Mar 1854 Arzis         Friedrich       Quellenfeld, Christiana  1766533/1 15",
     "Steinmark, Gottlieb           14 Nov 1855 Arzis         Wilhelm         Dornfeld, Justine        1766533/1 16",
     "Dornbrunn, Jakob              28 Dec 1856 Arzis         Adam            Quellmoor, Eva           1766532/1 109",
-    "Weber, Sterbweiderich              18 Jan 1858 Arzis         Sterbweiderich       Mueller, Christina       2766533/1 14",
+    "Weber, Friedrich              18 Jan 1858 Arzis         Friedrich       Mueller, Christina       2766533/1 14",
     "Quellenfeld, Christiana       23 Jun 1858 Arzis         Peter                                    2766533/1 14",
 ]) + "\n"
 
@@ -90,7 +90,7 @@ _NO_POSITIVE_SOURCE_DOC = "\n".join([
     "Steinmark, Gottlieb                           Neu Arcis     Wilhelm         Dornfeld, Justine        2766533/1 17",
     "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
     "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
-    "Weber, Sterbweiderich              18 Jan 1858 Arzis         Sterbweiderich       Mueller, Christina       2766533/1 14",
+    "Weber, Friedrich              18 Jan 1858 Arzis         Friedrich       Mueller, Christina       2766533/1 14",
 ]) + "\n"
 
 # All rows are dated and state no birth place -- the boundary for a
@@ -99,9 +99,9 @@ _DATED_NO_PLACE_DOC = "\n".join([
     "Neu Arcis Birth Records, 1900-1920 (synthetic)",
     "",
     _HEADER,
-    "Steinmark, Magdalene          18 Jan 1908               Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-    "Steinmark, Lydia              20 Oct 1904               Sterbweiderich       Quellenfeld, Christiana  2766533/1 16",
-    "Steinmark, Gottlieb           14 Nov 1905               Sterbweiderich       Quellenfeld, Christiana  2766533/1 17",
+    "Steinmark, Magdalene          18 Jan 1908               Friedrich       Quellenfeld, Christiana  2766533/1 14",
+    "Steinmark, Lydia              20 Oct 1904               Friedrich       Quellenfeld, Christiana  2766533/1 16",
+    "Steinmark, Gottlieb           14 Nov 1905               Friedrich       Quellenfeld, Christiana  2766533/1 17",
     "Achterberg, Jakob              7 May 1835               Jakob           Ehrenfels, Justine       2766532/1 8",
     "Dornfeld, Jakob               28 Dec 1861               Johann Georg    Quellmoor, Eva           2766532/1 109",
 ]) + "\n"

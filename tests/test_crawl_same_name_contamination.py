@@ -62,7 +62,7 @@ _SHEET_1882 = (
     "                       Sophia     1 Jan 1907 Sarata\n"
     "                       Wilhelm    1 Jan 1909 Sarata\n"
     "                       Gustav     1 Jan 1911 Sarata\n"
-    "                       Sterbweiderich  1 Jan 1913 Sarata\n"
+    "                       Friedrich  1 Jan 1913 Sarata\n"
 )
 # The 1888 family sheet: the split-off son, his own wife and their children.
 # Both sheets state the SAME birth place (the measured real corpus shape):
@@ -83,7 +83,7 @@ _CHILD_BIRTHS_1882 = {
     "Sophia": "1907",
     "Wilhelm": "1909",
     "Gustav": "1911",
-    "Sterbweiderich": "1913",
+    "Friedrich": "1913",
 }
 _CHILD_BIRTHS_1888 = {"Emma": "1914", "Gottlieb": "1916"}
 _CHILDREN_1882 = set(_CHILD_BIRTHS_1882)

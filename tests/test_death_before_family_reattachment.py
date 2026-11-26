@@ -94,7 +94,7 @@ def _infant_and_adult(graph: PersonGraph):
     graph.record_marriage(infant.id, husband.id, "1875", "Neu Arcis")
 
     first_child = _person(graph, "Christiana", "Kienholz", birth_year="1876")
-    second_child = _person(graph, "Sterbweiderich", "Kienholz", birth_year="1879")
+    second_child = _person(graph, "Friedrich", "Kienholz", birth_year="1879")
     grown_child = _person(graph, "Gustav", "Kienholz", birth_year="1882")
     _edge(graph, infant.id, first_child.id, "parent-child")
     _edge(graph, infant.id, second_child.id, "parent-child")
@@ -287,7 +287,7 @@ def test_a_recorded_marriage_without_a_spouse_edge_still_moves_the_family():
     # The same-named adult fragment states no facts of its own and holds the
     # rest of the family; the source's marriage rows name both marriages.
     adult = _person(graph, "Anna", "Kienholz", suffix="1848")
-    first = _person(graph, "Sterbweiderich", "Kienholz", birth_year="1886")
+    first = _person(graph, "Friedrich", "Kienholz", birth_year="1886")
     second = _person(graph, "Wilhelm", "Kienholz", birth_year="1881")
     _edge(graph, adult.id, first.id, "parent-child")
     _edge(graph, adult.id, second.id, "parent-child")
@@ -379,7 +379,7 @@ def _same_family_fixture(graph: PersonGraph, *, with_sibling_link: bool):
     husband = _person(graph, "Ludwig", "Kienholz", birth_year="1815", sex="M")
     graph.record_marriage(infant.id, husband.id, "1875", "Neu Arcis")
     first_child = _person(graph, "Christiana", "Kienholz", birth_year="1876")
-    second_child = _person(graph, "Sterbweiderich", "Kienholz", birth_year="1879")
+    second_child = _person(graph, "Friedrich", "Kienholz", birth_year="1879")
     for child in (first_child, second_child):
         _edge(graph, infant.id, child.id, "parent-child")
         _edge(graph, husband.id, child.id, "parent-child")
@@ -549,7 +549,7 @@ def test_family_that_starts_before_the_death_is_left_alone():
     _edge(graph, father.id, husband.id, "spouse")
     # Dated before the death: not a candidate at all.
     early_child = _person(graph, "Christiana", "Kienholz", birth_year="1845")
-    late_child = _person(graph, "Sterbweiderich", "Kienholz", birth_year="1852")
+    late_child = _person(graph, "Friedrich", "Kienholz", birth_year="1852")
     _edge(graph, father.id, early_child.id, "parent-child")
     _edge(graph, father.id, late_child.id, "parent-child")
     _edge(graph, adult.id, husband.id, "spouse")
@@ -752,7 +752,7 @@ _E2E_BIRTH = _register(
         _reg_row("Kienholz, Magdalene", "3 Jul", "1872 Neu Arcis", "Ludwig", "Kienholz, Anna"),
         _reg_row("Kienholz, Gustav", "1 Jan", "1882 Neu Arcis", "Ludwig", "Kienholz, Anna"),
         _reg_row("Dornfeld, Jakob", "28 Dec", "1861 Neu Arcis", "Johann", "Quellmoor, Eva"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina"),
     ],
 )
 _E2E_DEATH = _register(
@@ -760,9 +760,9 @@ _E2E_DEATH = _register(
     [
         _reg_row("Kienholz, Anna", "14 Aug", "1848 Neu Arcis", "", ""),
         _reg_row("Dornfeld, Jakob", "28 Dec", "1871 Neu Arcis", "Johann", "Quellmoor, Eva"),
-        _reg_row("Kessler, Magdalene", "15 Jul", "1870 Arzis", "Sterbweiderich", "Weber, Christina"),
-        _reg_row("Weber, Otto", "2 Mar", "1874 Arzis", "Sterbweiderich", "Mueller, Christina"),
-        _reg_row("Weber, Ida", "2 Mar", "1876 Arzis", "Sterbweiderich", "Mueller, Christina"),
+        _reg_row("Kessler, Magdalene", "15 Jul", "1870 Arzis", "Friedrich", "Weber, Christina"),
+        _reg_row("Weber, Otto", "2 Mar", "1874 Arzis", "Friedrich", "Mueller, Christina"),
+        _reg_row("Weber, Ida", "2 Mar", "1876 Arzis", "Friedrich", "Mueller, Christina"),
     ],
 )
 # The family sheet: a name-only wife row (no birth data of its own), so the
@@ -771,7 +771,7 @@ _E2E_SHEET = (
     "husband:  Kienholz     Ludwig     1 Jan 1815 Sarata\n"
     "wife:     Kienholz     Anna                      m. 1875 in Neu Arcis\n"
     "children:              Christiana 1 Jan 1876 Neu Arcis\n"
-    "                       Sterbweiderich  1 Jan 1879 Neu Arcis\n"
+    "                       Friedrich  1 Jan 1879 Neu Arcis\n"
 )
 # The same-named adult fragment: the source states her birth separately.
 _E2E_ADULT = (

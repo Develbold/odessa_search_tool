@@ -24,17 +24,17 @@ _REG_URL = "https://example.invalid/provenance_register.txt"
 # sex and death). The father:/mother: rows name grandparents whose birth
 # data reaches the graph ONLY through the parent_child_facts path.
 _BLOCK1 = [
-    "husband:   Brenner        Sterbweiderich         1 Mar 1850 Sterbweideenstal            d. 1910 in Sterbweideenstal",
+    "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. 1910 in Friedenstal",
     "wife:      Keller         Katharina         22 Sep 1855 Neu Arzis",
-    "children:                 Otto              1902 Sterbweideenstal",
-    "                          Emma              1905 Sterbweideenstal            d. 1907",
-    "father:    Brenner        Georg             12 Jun 1825 Sterbweideenstal            d. 1889",
+    "children:                 Otto              1902 Friedenstal",
+    "                          Emma              1905 Friedenstal            d. 1907",
+    "father:    Brenner        Georg             12 Jun 1825 Friedenstal            d. 1889",
     "mother:    Steinke        Dorothea          1830 Neu Arzis",
 ]
 _BLOCK2 = [
-    "husband:   Brenner        Otto              1902 Sterbweideenstal            d. 1955",
+    "husband:   Brenner        Otto              1902 Friedenstal            d. 1955",
     "wife:      Weber          Anna              1910 Neu Arzis",
-    "children:                 Hans              1930 Sterbweideenstal",
+    "children:                 Hans              1930 Friedenstal",
 ]
 _SHEET_DOC = "\n".join([*_BLOCK1, "", *_BLOCK2])  # blank line separates the two sheets
 _OTTO_CHILD_ROW = _BLOCK1[2]
@@ -48,14 +48,14 @@ _KATHARINA_ROW = _BLOCK1[1]
 # more precisely than the family sheet, and its Father/Mother columns
 # name his parents -- the only source of the father's column-stated sex.
 # The Otto row keeps the proven fixture's column geometry exactly
-# ("Sterbweideenstal" is two characters longer than "Neu Arcis", so the
+# ("Friedenstal" is two characters longer than "Neu Arcis", so the
 # Father column keeps its start offset with one space less).
 _REG_DOC = """Neu Arzis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Brenner, Otto                 19 Oct 1902 Sterbweideenstal Sterbweiderich       Keller, Katharina        2766533/1 14
-Brenner, Magdalene            18 Jan 1908 Neu Arcis   Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis   Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Brenner, Otto                 19 Oct 1902 Friedenstal Friedrich       Keller, Katharina        2766533/1 14
+Brenner, Magdalene            18 Jan 1908 Neu Arcis   Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis   Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis   Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis    Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis   Peter                                    2766533/1 14
@@ -144,17 +144,17 @@ def test_child_fact_provenance_cites_the_children_row(monkeypatch):
 
 def test_register_parent_sex_provenance_names_the_register_row(monkeypatch):
     graph = _run_crawl(monkeypatch)
-    Sterbweiderich = _by_given(graph, "Sterbweiderich")
-    # Sterbweiderich appears as the husband on Block 1 of the family sheet, so his
+    friedrich = _by_given(graph, "Friedrich")
+    # Friedrich appears as the husband on Block 1 of the family sheet, so his
     # sex is first established by the husband: label there (person_facts loop
     # runs before the register); the register's Father column agrees but the
     # incumbent's citation wins.
-    sex_source = Sterbweiderich.fact_provenance["sex"]
+    sex_source = friedrich.fact_provenance["sex"]
     assert sex_source.document_url == _SHEET_URL
     assert sex_source.evidence_text == _BLOCK1[0]
     # His birth data also came from his husband row on the family sheet.
-    assert Sterbweiderich.birth_year == "1 Mar 1850"
-    by = Sterbweiderich.fact_provenance["birth_year"]
+    assert friedrich.birth_year == "1 Mar 1850"
+    by = friedrich.fact_provenance["birth_year"]
     assert by.document_url == _SHEET_URL
     assert by.evidence_text == _BLOCK1[0]
     assert by.evidence_text.startswith("husband:")
@@ -197,9 +197,9 @@ _MARRIAGE_SHEET_URL = "https://example.invalid/marriage_sheet.txt"
 # Same column geometry as _BLOCK2; the m. remark sits on the husband row,
 # exercising the "wife row first, husband row fallback" rule.
 _MARRIAGE_BLOCK = [
-    "husband:   Brenner        Otto              1902 Sterbweideenstal            m. 1932 in Sterbweideenstal",
+    "husband:   Brenner        Otto              1902 Friedenstal            m. 1932 in Friedenstal",
     "wife:      Weber          Anna              1910 Neu Arzis",
-    "children:                 Hans              1930 Sterbweideenstal",
+    "children:                 Hans              1930 Friedenstal",
 ]
 _MARRIAGE_SHEET = "\n".join(_MARRIAGE_BLOCK)
 
@@ -237,7 +237,7 @@ def test_marriage_provenance_carries_url_and_block_snippet(monkeypatch):
     recorded = graph.recorded_marriages()
     assert len(recorded) == 1, f"expected exactly one recorded marriage, got {recorded}"
     a_id, b_id, year, place, prov = recorded[0]
-    assert (year, place) == ("1932", "Sterbweideenstal")
+    assert (year, place) == ("1932", "Friedenstal")
     names = {graph.get_person(pid).display_name() for pid in (a_id, b_id)}
     assert names == {"Otto Brenner", "Anna Weber"}, f"wrong couple recorded: {names}"
     # Both fields cite the MarriageFact's own document and the block

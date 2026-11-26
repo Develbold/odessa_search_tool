@@ -74,7 +74,7 @@ _SHEET_TEXT = (
     "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim   d. 1942\n"
     "wife:      Brauer          Anna             3 Mar 1901 Tarutino     m. 1922\n"
     "children:                  Heinrich         12 Jul 1923 Waldheim\n"
-    "father:    Gruneberg       Gustav           1 Jan 1810 Sterbweideenstal\n"
+    "father:    Gruneberg       Gustav           1 Jan 1810 Friedenstal\n"
 )
 
 # Anna's own marriage sheet: the wife row's marriage remark (1905) is
@@ -158,18 +158,18 @@ _REG_TEXT = (
     "\n"
     "Last, First                   Date         Year Place      Father          "
     "Mother                   Film/It\n"
-    + _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
     + _reg_row("Quellenfeld, Christiana", "23 Jun 1881", "Neu Arcis", "Peter", "") + "\n"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 
 def _stub_transport(monkeypatch) -> None:
@@ -927,12 +927,12 @@ def test_same_sex_marriage_withhold_note_parses_to_marriage_refusal():
     """The same-sex guard reuses the engine's marriage-refusal format with
     its own reason text (D050c): parsed, its own kind, never guessed."""
     parsed = rr.parse_warning_note(
-        "Marriage to Jakob Woltdammmann not recorded: both spouses carry the same recorded sex (M)",
+        "Marriage to Jakob Bergmann not recorded: both spouses carry the same recorded sex (M)",
         _table(),
     )
     assert parsed.kind == rr.KIND_MARRIAGE_REFUSAL
     assert parsed.rel_type is None
-    assert parsed.endpoints == (person_identity_key("Jakob", "Woltdammmann", _table()),)
+    assert parsed.endpoints == (person_identity_key("Jakob", "Bergmann", _table()),)
     assert parsed.url is None and parsed.pattern is None
     assert "same recorded sex" in parsed.reason
 
@@ -969,7 +969,7 @@ def test_the_guard_reason_phrase_is_distinct_from_the_families_same_sex_note():
     graph.families()' two-parent same-sex note, so a reviewer can tell
     the two conditions apart by note text alone."""
     parsed = rr.parse_warning_note(
-        "Marriage to Jakob Woltdammmann not recorded: both spouses carry the same recorded sex (M)",
+        "Marriage to Jakob Bergmann not recorded: both spouses carry the same recorded sex (M)",
         _table(),
     )
     assert parsed is not None

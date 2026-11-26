@@ -45,7 +45,7 @@ Kloestitz, Klostitz   # +901
 Lichtental, Lichtenthal, Lichtentahl   # +835  # S02 tahl sweep
 Alt Posttal, Alt Postal, Alt Posstal, Alt Posttahl, Alt Postahl, Alt Posstahl   # +729  # S02 tahl sweep
 Hoffnungstal, Hoffnungsthal, Hoffnungstahl   # +719  # S02 tahl sweep
-Sterbweideenstal, Sterbweideensthal, Sterbweideensthahl, Sterbweideenstahl   # +670  # S02 T01 tal-to-tahl sweep re-touches this pair idempotently -- it must not duplicate the entry  # S02 tahl sweep
+Friedenstal, Friedensthal, Friedensthahl, Friedenstahl   # +670  # S02 T01 tal-to-tahl sweep re-touches this pair idempotently -- it must not duplicate the entry  # S02 tahl sweep
 Teplitz, Toeplitz   # +563  vowel: teplitz~toeplitz
 Josefsdorf, Josephsdorf   # +556
 Schaba, Schabo, Schabbo   # +496  vowel: schaba~schabo
@@ -199,7 +199,7 @@ Brischtsche, Brischtscha   # +12  vowel: brischtscha~brischtsche
 Karlinowka, Carolinowka, Karolinuwka, Karolinowka   # +12  vowel: carolinowka~karlinowka, carolinowka~karolinuwka, karlinowka~karolinowka ...
 Annovka, Anovka   # +11
 Marievka, Mariovka, Marievca   # +11  vowel: marievka~mariovka
-Woltkuhle, Woltkuhlei   # +11  vowel: Woltkuhle~Woltkuhlei
+Woltkuhle, Benderi   # +11  vowel: Woltkuhle~benderi
 Cogealac, Kogealak, Kogealac   # +11
 Alexandrow, Alexandrowa, Alexandrew   # +11  vowel: alexandrew~alexandrow, alexandrow~alexandrowa
 Annapol, Anapol, Annapoll   # +11
@@ -223,7 +223,7 @@ Sapust, Sapusta   # +9  vowel: sapust~sapusta
 Raditsch, Ruditsch   # +9  vowel: raditsch~ruditsch
 Stanislawka, Stanislowka   # +9  vowel: stanislawka~stanislowka
 Lidowka, Liduwka, Lidawka   # +9  vowel: lidawka~lidowka, lidawka~liduwka, lidowka~liduwka
-Franciszowka, Franciszkowka, Woltriedeszowka   # +9  vowel: franciszkowka~franzeszowka, franciszowka~franzeszowka
+Franciszowka, Franciszkowka, Franzeszowka   # +9  vowel: franciszkowka~franzeszowka, franciszowka~franzeszowka
 Romanow I, Romanow II   # +9
 Kaluka, Kaluca   # +9
 Solodyri, Solodyrie   # +9  vowel: solodyri~solodyrie
@@ -272,13 +272,13 @@ Neudorf, Neuedorf, Neuderf   # +6  vowel: neuderf~neudorf, neuderf~neuedorf
 Czernowitz, Cernowitz   # +6
 Luxemburg, Luxemberg   # +6  vowel: luxemberg~luxemburg
 Terrapol, Terrapil, Terepol   # +6  vowel: terepol~terrapol, terrapil~terrapol
-Sterbweiderichstal, Sterbweiderichsthal, Sterbweiderichstahl   # +6  # S02 tahl sweep
+Friedrichstal, Friedrichsthal, Friedrichstahl   # +6  # S02 tahl sweep
 Bratuscheni, Bratuschani   # +6  vowel: bratuschani~bratuscheni
 Uschowo, Uschowa, Uschowe   # +6  vowel: uschowa~uschowe, uschowa~uschowo, uschowe~uschowo
 Niespodsianka II, Niespodsianka III   # +6
 Ostrowka, Ostruwka   # +6  vowel: ostrowka~ostruwka
 Swobodarka, Swobodarke   # +6  vowel: swobodarka~swobodarke
-Woltrieddorf, Frankdorf   # +6
+Franzdorf, Frankdorf   # +6
 Anatolia, Annatalia, Anatolie   # +6  vowel: anatolia~anatolie, anatolia~annatalia
 Bryszcze L, Bryszcze LL   # +6
 Grabina, Grabna   # +6  vowel: grabina~grabna
@@ -338,10 +338,10 @@ Ecaterinovca, Ekaterinovka   # +4
 Hermannstadt, Herrmannstadt   # +4
 Hatzfeld, Hotzfeld   # +4  vowel: hatzfeld~hotzfeld
 Belzi, Baelzi   # +4  vowel: baelzi~belzi
-Sterbweidea, Sterbweide   # +4  vowel: Sterbweide~Sterbweidea
+Frieda, Sterbweide   # +4  vowel: Sterbweide~frieda
 Pommerania, Pomerania   # +4
 Janufka, Janofka   # +4  vowel: janofka~janufka
-Sterbweideenthal, Sterbweideental, Sterbweideentahl   # +4  # S02 tahl sweep
+Friedenthal, Friedental, Friedentahl   # +4  # S02 tahl sweep
 Slobodka, Slabodka   # +4  vowel: slabodka~slobodka
 Werba, Werbe   # +4  vowel: werba~werbe
 Matschulek, Matschulik   # +4  vowel: matschulek~matschulik
@@ -364,7 +364,7 @@ Felocianow, Felicianow   # +4  vowel: felicianow~felocianow
 Sataschitz, Satuschitz   # +4  vowel: sataschitz~satuschitz
 Berestetschko, Berestitschko   # +4  vowel: berestetschko~berestitschko
 Felicianoff, Felicianef   # +4  vowel: felicianef~felicianoff
-Woltstiftliebental, Woltstiftliebenthal, Woltstiftliebentahl   # +3  # S02 tahl sweep
+Grossliebental, Grossliebenthal, Grossliebentahl   # +3  # S02 tahl sweep
 Freudenfeld, Freidenfeld   # +3  vowel: freidenfeld~freudenfeld
 Freudental, Freudenthal, Freudentahl   # +3  # S02 tahl sweep
 Bajusch, Baijusch   # +3  vowel: baijusch~bajusch

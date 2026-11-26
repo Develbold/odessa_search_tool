@@ -118,9 +118,9 @@ from the motivating defect):
 ```
 Last, First                   Date   Year Place         Father          Mother               Film/It   Pge Remarks
 
-REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, REDACTED  1766533/1 14
-REDACTED, Sterbweiderich            28 Aug 1878 Sterbweideenstahl  Karl            REDACTED, REDACTED 1766533/1 14  W.REDACTED Mueller
-Mueller, REDACTED           23 Jun 1879 Neu Arcis     Peter                                1766533/1 14  Wife/Sterbweiderich REDACTED
+REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Friedrich       Mueller, REDACTED  1766533/1 14
+REDACTED, Friedrich            28 Aug 1878 Friedenstahl  Karl            REDACTED, REDACTED 1766533/1 14  W.REDACTED Mueller
+Mueller, REDACTED           23 Jun 1879 Neu Arcis     Peter                                1766533/1 14  Wife/Friedrich REDACTED
 ```
 
 and from `stpete/bess/link/bes187xb.txt`:
@@ -166,8 +166,8 @@ back.
 Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
 
 Woltdamm, Samuel          31 May 1940 Alt Arcis Matt?, Maria      1198694 74 18  Maria from Sarata
-Doffinger, Sterbweiderich   7 Oct 1937 Alt Arcis Farndsiek, Emma      1198694 17 60  Frierich from Sterbweideenstal; Emma -Kuschpalat
-Farndweide, Sterbweiderich  9 Sep 1937 Alt Arcis Sterbkuhle, Ida       1198694 14 49  widow of Sterbweiderich Rompfer
+Doffinger, Friedrich   7 Oct 1937 Alt Arcis Farndsiek, Emma      1198694 17 60  Frierich from Friedenstal; Emma -Kuschpalat
+Farndweide, Friedrich  9 Sep 1937 Alt Arcis Sterbkuhle, Ida       1198694 14 49  widow of Friedrich Rompfer
 ```
 
 Recoverable: **both spouses' full names**, **marriage date**, **marriage
@@ -182,8 +182,8 @@ family in the whole corpus: of 27,407 rows, 27,385 groom fields and
 ```
 REDACTED, REDACTED                   18 Oct 1883 Neudorf        Johann REDACTED
 REDACTED, REDACTED                    30 Nov 1881 Neudorf        REDACTED/REDACTED REDACTED
-REDACTED, Johann (?)                  16 Apr 1885 Klein Neudorf  Sterbweiderich/REDACTED REDACTED
-REDACTED, REDACTED               8 May 1878 Woltdammdorf     h: Christian     ... nee REDACTED; widow 40-020
+REDACTED, Johann (?)                  16 Apr 1885 Klein Neudorf  Friedrich/REDACTED REDACTED
+REDACTED, REDACTED               8 May 1878 Bergdorf     h: Christian     ... nee REDACTED; widow 40-020
 ```
 
 One column, at least eight incompatible encodings. Measured over 77,111
@@ -192,13 +192,13 @@ rows:
 | Parents column shape | rows | share | example |
 |---|---:|---:|---|
 | two bare words | 17,787 | 23.1% | `Johann Ablass` |
-| `Father/Mother Maidenname` | 17,596 | 22.8% | `Sterbweiderich A./REDACTED Sauer` |
+| `Father/Mother Maidenname` | 17,596 | 22.8% | `Friedrich A./REDACTED Sauer` |
 | comma form | 14,040 | 18.2% | `Abel, Christian, Klein, Chris` |
 | blank | 13,542 | 17.6% | |
 | one bare word | 8,549 | 11.1% | `Father-Gottlieb` |
 | three bare words | 3,496 | 4.5% | `Johann Jakob Ackermann` |
-| four or more words | 2,074 | 2.7% | `Jacob Woltstiftmann  Justina Schm` |
-| `h:` / `w:` prefix — **a spouse, not a parent** | 27 | 0.0% | `H: Georg, MN: ?, from Woltstiftliebental` |
+| four or more words | 2,074 | 2.7% | `Jacob Grossmann  Justina Schm` |
+| `h:` / `w:` prefix — **a spouse, not a parent** | 27 | 0.0% | `H: Georg, MN: ?, from Grossliebental` |
 
 Note `Abel, Christian, Klein, Chris` and `Margaretha Schnec` — this column
 is narrow enough that names are routinely truncated mid-word at the column
@@ -213,7 +213,7 @@ Last, First                    D/M   Year Birth Place                           
 
 REDACTED, REDACTED            24 Mar 1902 Ossowa, Shitomir                           A3342EWZ50-E062 2578  geb. Falion
 REDACTED, REDACTED            15 Aug 1871 Josefstal, Geb. Odessa                     A3342EWZ50-E061 1698  geb. REDACTED, gest. 1916 Josefstal
-Farndlohe, Woltriediska                      1884 Karlsruhe                                  A3342EWZ50-E062 1228  geb. Paul, Michael's wife
+Farndlohe, Franziska                      1884 Karlsruhe                                  A3342EWZ50-E062 1228  geb. Paul, Michael's wife
 ```
 
 Recoverable: **name**, **birth date**, **birth place**, **maiden name**
@@ -307,17 +307,17 @@ emit misaligned people.
 Names are truncated to fit, silently, with no ellipsis:
 
 ```
-Farndweide, Wilhelm Johann Sterbweideric      (bes187xb.txt, name column 36 wide)
-Winkingerode, Hedwig Klara Woltriedisk
-Allmendinger, Albert Sterbweideric            (arc190ba.txt)
+Farndweide, Wilhelm Johann Friedric      (bes187xb.txt, name column 36 wide)
+Winkingerode, Hedwig Klara Franzisk
+Allmendinger, Albert Friedric            (arc190ba.txt)
 Heinrich Ackermann/Marg. Schr            (gluc REG-P Parents column)
 ```
 
 322 of 216,822 `REG-FM` rows (0.15%) have a name within one character of
-the column width. That is a floor, not the real rate: `Albert Sterbweideric`
+the column width. That is a floor, not the real rate: `Albert Friedric`
 is truncated and is one character short of its column. There is no way to
 detect this from the file, and no way to repair it. It Mueller produce
-`Sterbweideric Farndweide` as a distinct person from `Sterbweiderich Farndweide`.
+`Friedric Farndweide` as a distinct person from `Friedrich Farndweide`.
 Given the project's no-fuzzy-matching rule, that duplicate is the correct
 outcome — it just needs to be understood as expected, not as a bug.
 
@@ -380,8 +380,8 @@ REDACTED, REDACTED   21 Apr 1878 Brienne  Wilhelm    REDACTED, REDACTED
 And from the motivating document itself:
 
 ```
-REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, REDACTED
-REDACTED, Magdalena                        Sterbweideenstahl  Karl            REDACTED, REDACTED
+REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Friedrich       Mueller, REDACTED
+REDACTED, Magdalena                        Friedenstahl  Karl            REDACTED, REDACTED
 ```
 
 Two women, both `REDACTED` + a spelling of `Magdalena`, on the same page,
@@ -465,7 +465,7 @@ Why this one:
 - It is the format from the motivating defect. `arc190ba.txt` is a
   `REG-FM` birth register, and parsing it supplies exactly the decisive
   third opinion the defect needed: `REDACTED, REDACTED / 18 Jan 1906 /
-  Neu Arcis / Sterbweiderich / Mueller, REDACTED`.
+  Neu Arcis / Friedrich / Mueller, REDACTED`.
 - It is the only large family that yields **parent-child edges** (`EWZ`
   and `GEDLIST` yield none; `MARR` yields spouse edges only). 49
   documents, ~217k rows.
@@ -509,9 +509,9 @@ above does about it:
 
 ### 5a. The implied father surname — the biggest new inference
 
-A `REG-FM` father cell reads `Sterbweiderich`, not `Sterbweiderich REDACTED`. The
+A `REG-FM` father cell reads `Friedrich`, not `Friedrich REDACTED`. The
 surname is implied by the child's. Turning that into a graph node named
-`Sterbweiderich REDACTED` is **an inference the source does not make**, and it
+`Friedrich REDACTED` is **an inference the source does not make**, and it
 is a new kind of inference for this codebase — nothing in `extraction.py`
 today invents a surname.
 

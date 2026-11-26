@@ -50,15 +50,15 @@ URL_B = "https://example.invalid/emigration_b.txt"
 
 # A row that states a genuine place AND a migration remark: extraction keeps
 # both claims and both cite this same verbatim row.
-ROW_A = "children:   ElSterbweidee Tannenfeld   1 Apr 1886 Wittenberg      to Canada"
+ROW_A = "children:   Elfriede Tannenfeld   1 Apr 1886 Wittenberg      to Canada"
 # A second document restating the same destination with the same place.
-ROW_B = "children:   ElSterbweidee Tannenfeld   1 Apr 1886 Wittenberg      nach Canada"
+ROW_B = "children:   Elfriede Tannenfeld   1 Apr 1886 Wittenberg      nach Canada"
 # The common remark-only cell: it states no place at all.
 ROW_NO_PLACE = "children:   Wilhelm Tannenfeld                       to Canada"
 # A conflicting destination from a second document.
-ROW_CONFLICT = "children:   ElSterbweidee Tannenfeld                       nach Caucasus"
+ROW_CONFLICT = "children:   Elfriede Tannenfeld                       nach Caucasus"
 
-GIVEN = "ElSterbweidee"
+GIVEN = "Elfriede"
 SURNAME = "Tannenfeld"
 
 
@@ -490,13 +490,13 @@ def test_validator_script_reports_ok_and_no_errors_on_stdout(tmp_path: Path):
 _SHEET_URL = "https://example.invalid/emigration_children_sheet.txt"
 
 # One family sheet as the crawl really reads it: Rosine states a genuine
-# birthplace, while ElSterbweidee and Wilhelm state only where they went.  The
+# birthplace, while Elfriede and Wilhelm state only where they went.  The
 # remark-only children row is the pre-M062 regression shape: read
 # positionally it became "birth_place = to Canada", so this fixture would
 # fail the negative check below if that reading ever came back.
 _ROSINE_ROW = "children:                  Rosine        1 Apr 1886 Wittenberg"
 _ELFRIEDE_REMARK_ROW = (
-    "children:                  ElSterbweidee                        to Canada"
+    "children:                  Elfriede                        to Canada"
 )
 _WILHELM_REMARK_ROW = (
     "children:                  Wilhelm                         nach Caucasus"
@@ -575,7 +575,7 @@ def test_destination_never_survives_in_a_birth_place_or_fact_value(
     # fabricated from it, and no statement value of ANY fact field keeps
     # the remark's wording.
     for given, destination, phrase in (
-        ("ElSterbweidee", "Canada", "to Canada"),
+        ("Elfriede", "Canada", "to Canada"),
         ("Wilhelm", "Caucasus", "nach Caucasus"),
     ):
         people = _named(graph, given, SURNAME)

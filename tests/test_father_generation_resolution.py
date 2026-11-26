@@ -96,10 +96,10 @@ _ELDER_BIRTHS = _register(
     "Neu Arcis Birth Records, 1855-1865 (R. Vennhaus)",
     [
         _reg_row("Steinmark, Alexander", "4 Feb", "1860 Neu Arcis", "Peter", "Quellenfeld, Rosina", pge="14"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="15"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="15"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="16"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="18"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="18"),
     ],
 )
 
@@ -109,10 +109,10 @@ _YOUNGER_BIRTHS = _register(
     "Neu Arcis Birth Records, 1865-1875 (R. Vennhaus)",
     [
         _reg_row("Steinmark, Ida", "18 Jan", "1868 Neu Arcis", "Peter", "Tannberg, Rosine", pge="14"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="15"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="15"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="16"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="18"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="18"),
     ],
 )
 
@@ -123,10 +123,10 @@ _UNKNOWN_MOTHER_BIRTHS = _register(
         # chronology alone picks the elder; the non-wife mother cell is
         # withheld rather than minted.
         _reg_row("Steinmark, Emil", "9 Mar", "1848 Neu Arcis", "Peter", "Dornbrunn, Katharina", pge="14"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="15"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="15"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="16"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="18"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="18"),
     ],
 )
 
@@ -137,10 +137,10 @@ _AMBIGUOUS_BIRTHS = _register(
         # Peters are chronologically plausible, so the father edge is
         # withheld instead of guessed.
         _reg_row("Steinmark, Otto", "2 Mar", "1868 Neu Arcis", "Peter", "Dornbrunn, Katharina", pge="14"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="15"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="15"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="16"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="18"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="18"),
     ],
 )
 
@@ -154,20 +154,20 @@ _DEATH_FIRST_REGISTER = _register(
     "Neu Arcis Death Records, 1865-1875 (R. Vennhaus)",
     [
         _reg_row("Steinmark, Gustav", "2 Mar", "1869 Neu Arcis", "Peter", "Quellenfeld, Rosina", pge="14"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="15"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="16"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="15"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="16"),
         _reg_row("Dornbrunn, Jakob", "28 Dec", "1866 Arzis", "Adam", "Quellmoor, Eva", pge="17"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="18"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="18"),
     ],
 )
 _BIRTH_LATER_REGISTER = _register(
     "Neu Arcis Birth Records, 1865-1875 (R. Vennhaus)",
     [
         _reg_row("Steinmark, Gustav", "9 Mar", "1868 Neu Arcis", "Peter", "Tannberg, Rosine", pge="14"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="15"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="15"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="16"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="17"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="18"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="17"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="18"),
     ],
 )
 
@@ -175,10 +175,10 @@ _DEATH_REGISTER = _register(
     "Neu Arcis Death Records, 1860-1870 (R. Vennhaus)",
     [
         _reg_row("Steinmark, Christina", "20 Oct", "1867 Neu Arcis", "Peter", "Quellenfeld, Rosina", pge="14"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="14"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="15"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="14"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="15"),
         _reg_row("Dornbrunn, Jakob", "28 Dec", "1866 Arzis", "Adam", "Quellmoor, Eva", pge="109"),
-        _reg_row("Steinmark, Magdalene", "18 Jan", "1868 Arzis", "Sterbweiderich", "Quellenfeld, Christiana", pge="16"),
+        _reg_row("Steinmark, Magdalene", "18 Jan", "1868 Arzis", "Friedrich", "Quellenfeld, Christiana", pge="16"),
     ],
 )
 

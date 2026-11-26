@@ -2,19 +2,19 @@
 run_crawl's post-crawl pass.
 
 Reproduces the fused-spouse case with synthetic names/villages of the same
-shape. A root subject (Sterbweiderich Tannberg, a child of the first couple)
+shape. A root subject (Friedrich Tannberg, a child of the first couple)
 reaches a "Karl Tannberg" who appears as the husband (father) of three
 different family sheets, each with a different mother: Kienholz (b. 1854),
 Ahornbeck (b. 1878) and Quellenfeld (no birth year).
 
 Karl's own birth data is kept close together (b. 1858 vs 1859, both
-Sterbweideenstal) so name-only identity matching fuses the two real Karls into
+Friedenstal) so name-only identity matching fuses the two real Karls into
 one Person during the crawl (INV-02): their own birth years sit inside
 resolve_identity_suffix's 18-year typo tolerance. The only signal left is
 their spouses' birth years, 24 years apart. run_crawl's post-crawl
 split_fused_spouses() must therefore separate them into exactly two Karl
 identities -- one keeping Kienholz + the no-year Quellenfeld (the compatible
-cluster) with children Sterbweiderich/Jakob/Maria, one carrying Ahornbeck with
+cluster) with children Friedrich/Jakob/Maria, one carrying Ahornbeck with
 children Gottlieb/Bernhard -- and flag_multiple_spouses() must leave the
 remarriage Karl (still linked to 2 spouses) with the 'Linked to 2 spouses'
 note for human review.
@@ -39,30 +39,30 @@ from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import SearchHit
 
-_ROOT_DOC_URL = "https://example.invalid/tannWoltdamm_kienholz.txt"
-_AHORNBECK_DOC_URL = "https://example.invalid/tannWoltdamm_ahornbeck.txt"
-_QUELLENFELD_DOC_URL = "https://example.invalid/tannWoltdamm_quellenfeld.txt"
+_ROOT_DOC_URL = "https://example.invalid/tannberg_kienholz.txt"
+_AHORNBECK_DOC_URL = "https://example.invalid/tannberg_ahornbeck.txt"
+_QUELLENFELD_DOC_URL = "https://example.invalid/tannberg_quellenfeld.txt"
 
-# Sheet 1: Karl Tannberg (b. 1858) x Kienholz (b. 1854) -> Sterbweiderich/Jakob/Maria.
+# Sheet 1: Karl Tannberg (b. 1858) x Kienholz (b. 1854) -> Friedrich/Jakob/Maria.
 _ROOT_DOC_TEXT = (
-    "husband:   Tannberg       Karl              1 Mar 1858 Sterbweideenstal\n"
-    "wife:      Kienholz       Anna              1 Mar 1854 Sterbweideenstal\n"
-    "children:                 Sterbweiderich         1 Jan 1880 Sterbweideenstal\n"
-    "                          Jakob             1 Feb 1882 Sterbweideenstal\n"
-    "                          Maria             1 Mar 1884 Sterbweideenstal\n"
+    "husband:   Tannberg       Karl              1 Mar 1858 Friedenstal\n"
+    "wife:      Kienholz       Anna              1 Mar 1854 Friedenstal\n"
+    "children:                 Friedrich         1 Jan 1880 Friedenstal\n"
+    "                          Jakob             1 Feb 1882 Friedenstal\n"
+    "                          Maria             1 Mar 1884 Friedenstal\n"
 )
 
 # Sheet 2: Karl Tannberg (b. 1859) x Ahornbeck (b. 1878) -> Gottlieb/Bernhard.
 _AHORNBECK_DOC_TEXT = (
-    "husband:   Tannberg       Karl              1 Mar 1859 Sterbweideenstal\n"
-    "wife:      Ahornbeck      Elisabeth         20 Jun 1878 Sterbweideenstal\n"
-    "children:                 Gottlieb          1 Jan 1900 Sterbweideenstal\n"
-    "                          Bernhard          1 Feb 1902 Sterbweideenstal\n"
+    "husband:   Tannberg       Karl              1 Mar 1859 Friedenstal\n"
+    "wife:      Ahornbeck      Elisabeth         20 Jun 1878 Friedenstal\n"
+    "children:                 Gottlieb          1 Jan 1900 Friedenstal\n"
+    "                          Bernhard          1 Feb 1902 Friedenstal\n"
 )
 
 # Sheet 3: Karl Tannberg (b. 1858) x Quellenfeld (no birth year) -- the remarriage.
 _QUELLENFELD_DOC_TEXT = (
-    "husband:   Tannberg       Karl              1 Mar 1858 Sterbweideenstal\n"
+    "husband:   Tannberg       Karl              1 Mar 1858 Friedenstal\n"
     "wife:      Quellenfeld    Katharina\n"
 )
 
@@ -72,7 +72,7 @@ def _run(monkeypatch):
         return {}
 
     def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
-        if (given, surname) == ("Sterbweiderich", "Tannberg"):
+        if (given, surname) == ("Friedrich", "Tannberg"):
             return [SearchHit(document_url=_ROOT_DOC_URL, snippet=_ROOT_DOC_TEXT)]
         if (given, surname) == ("Karl", "Tannberg"):
             return [
@@ -94,7 +94,7 @@ def _run(monkeypatch):
     monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
 
     config = CrawlConfig(
-        given_name="Sterbweiderich",
+        given_name="Friedrich",
         surname="Tannberg",
         max_tree_search_depth=2,
         max_requests=50,
@@ -130,10 +130,10 @@ def test_run_crawl_splits_fused_spouses_and_flags_remarriage(monkeypatch):
     # The original identity keeps the compatible cluster: Kienholz (b. 1854)
     # plus the no-birth-year Quellenfeld (a no-year spouse conflicts with
     # nothing and stays with the first cluster), with children
-    # Sterbweiderich/Jakob/Maria.
+    # Friedrich/Jakob/Maria.
     assert _spouse_names(graph, remarriage_karl) == ["Anna Kienholz", "Katharina Quellenfeld"]
     assert _child_names(graph, remarriage_karl) == [
-        "Sterbweiderich Tannberg", "Jakob Tannberg", "Maria Tannberg",
+        "Friedrich Tannberg", "Jakob Tannberg", "Maria Tannberg",
     ]
 
     # The split-off identity carries Ahornbeck (b. 1878) and her children.

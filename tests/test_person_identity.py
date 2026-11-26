@@ -74,11 +74,11 @@ def _stable_id(content: dict) -> str:
 #: person, a same-named person split by year, a same-named person split by
 #: place, two who share a surname only, and one with no birth/death data.
 _SYNTHETIC_POPULATION = (
-    _content("Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"),
-    _content("Anna", "Braun", birth_year="1899", birth_place="Sterbweideenstal"),
+    _content("Anna", "Braun", birth_year="1896", birth_place="Friedenstal"),
+    _content("Anna", "Braun", birth_year="1899", birth_place="Friedenstal"),
     _content("Anna", "Braun", birth_year="1896", birth_place="Gnadental"),
-    _content("Karl", "Braun", birth_year="1896", birth_place="Sterbweideenstal"),
-    _content("Emil", "Steinmark", death_year="1954", death_place="Sterbweideenstal"),
+    _content("Karl", "Braun", birth_year="1896", birth_place="Friedenstal"),
+    _content("Emil", "Steinmark", death_year="1954", death_place="Friedenstal"),
     _content("Maria", "Steinmark"),
 )
 
@@ -160,13 +160,13 @@ def test_stable_id_is_a_full_40_char_sha1_hex_digest():
 def test_identical_birth_data_collapses_to_one_stable_id():
     """Two mentions of one person, however their birth data is shaped."""
     bare = stable_person_id(
-        "Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Anna", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
     full_date = stable_person_id(
-        "Anna", "Braun", birth_year="12 Mar 1896", birth_place="Sterbweideenstal"
+        "Anna", "Braun", birth_year="12 Mar 1896", birth_place="Friedenstal"
     )
     noisy_place = stable_person_id(
-        "Anna", "Braun", birth_year="1896", birth_place="Sterbweideensthal"
+        "Anna", "Braun", birth_year="1896", birth_place="friedensthal"
     )
     assert bare == full_date == noisy_place
 
@@ -174,18 +174,18 @@ def test_identical_birth_data_collapses_to_one_stable_id():
 def test_same_name_different_birth_year_splits():
     """The three-node shape: two 1896 duplicates plus one born 1899.
 
-    The two 1896/Sterbweideenstal mentions are one person (one id); the 1899
+    The two 1896/Friedenstal mentions are one person (one id); the 1899
     mention is a second person (a different id).  This is the corpus shape
     the census in T03 reports on.
     """
     duplicate_a = stable_person_id(
-        "Gottlieb", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Gottlieb", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
     duplicate_b = stable_person_id(
-        "Gottlieb", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Gottlieb", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
     later_birth = stable_person_id(
-        "Gottlieb", "Braun", birth_year="1899", birth_place="Sterbweideenstal"
+        "Gottlieb", "Braun", birth_year="1899", birth_place="Friedenstal"
     )
 
     assert duplicate_a == duplicate_b
@@ -195,7 +195,7 @@ def test_same_name_different_birth_year_splits():
 
 def test_same_name_different_birth_place_splits():
     here = stable_person_id(
-        "Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Anna", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
     elsewhere = stable_person_id(
         "Anna", "Braun", birth_year="1896", birth_place="Gnadental"
@@ -277,7 +277,7 @@ def test_undated_and_dated_same_named_people_are_distinct():
 
 def test_repeated_calls_are_deterministic():
     content = _content(
-        "Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal"
+        "Anna", "Braun", birth_year="1896", birth_place="Friedenstal"
     )
     assert len({_stable_id(content) for _ in range(5)}) == 1
 
@@ -306,9 +306,9 @@ def test_variant_resolution_matches_the_shipped_table_by_default():
 
 def test_identity_key_is_a_frozen_value_comparable_key():
     """Equal content means equal keys, so the id is a property of the key."""
-    first = identity_key("Anna", "Braun", birth_year="1896", birth_place="Sterbweideenstal")
+    first = identity_key("Anna", "Braun", birth_year="1896", birth_place="Friedenstal")
     second = identity_key(
-        "Anna", "Braun", birth_year="12 Mar 1896", birth_place="Sterbweideensthal"
+        "Anna", "Braun", birth_year="12 Mar 1896", birth_place="friedensthal"
     )
     assert first == second
     assert isinstance(first, PersonIdentityKey)
@@ -327,8 +327,8 @@ def test_identity_key_is_a_frozen_value_comparable_key():
         "1896",
         "12 Mar 1896",
         "abt 1896",
-        "Sterbweideenstal",
-        "Sterbweideensthal",
+        "Friedenstal",
+        "friedensthal",
         "Neu Arcis",
         "gnadenthal",
     ],

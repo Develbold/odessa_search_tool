@@ -56,7 +56,7 @@ def normalize_name(raw: str) -> str:
 def normalize_display_casing(raw: str) -> str:
     """Fix a name written in ALL CAPS (a common ODESSA source-text
     convention for emphasis, e.g. a surname given as "GROSSMANN") into
-    ordinary title case ("Woltstiftmann") for display/export.
+    ordinary title case ("Grossmann") for display/export.
 
     Deliberately narrow: only a word that is *entirely* uppercase (and
     more than one letter, so a bare initial like "J" is left alone) gets

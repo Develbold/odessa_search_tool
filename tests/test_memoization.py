@@ -39,9 +39,9 @@ _REGISTER_URL = "https://example.invalid/register-memo.txt"
 _REGISTER_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
@@ -116,7 +116,7 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
     graph = _run_register_crawl(monkeypatch, state)
 
     names = {p.display_name() for p in graph.people()}
-    assert "Sterbweiderich Steinmark" in names, "the father must still be found from the register row"
+    assert "Friedrich Steinmark" in names, "the father must still be found from the register row"
     assert "Christiana Quellenfeld" in names, "the mother must still be found from the register row"
 
     info = registers._parse_rows.cache_info()
@@ -154,8 +154,8 @@ def test_a_register_document_read_by_n_subjects_is_parsed_once(monkeypatch):
 _ROW_ORDER_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Steinmark, Lydia              14 Jun 1916 Neu Arcis     Peter           Ehrenfels, Justine       2766534/1 14
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
@@ -425,15 +425,15 @@ def test_every_test_starts_with_an_empty_refusal_reason_memo():
 _SHEET_URL = "https://example.invalid/leipzig-memo.txt"
 _SHEET_DOC = (
     "husband:   Ahrensfeld          Johann            24 Feb 1898 Leipzig\n"
-    "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+    "wife:      Steinmark        Magdalena         25 Dec 1894 Friedenstal\n"
     "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
+    "mother:    Bergholz       Maria              8 Jun 1875 Kulm\n"
     "\n"
     "husband:   Ahrensfeld          Daniel            14 Dec 1909 Leipzig    m. 12 Nov 1933 in Leipzig\n"
     "wife:      Quirlbach            Maria             23 May 1909 Leipzig\n"
     "children:                  Arnold            23 Apr 1935 Leipzig\n"
     "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
+    "mother:    Bergholz       Maria              8 Jun 1875 Kulm\n"
 )
 _SHEET_SNIPPET = "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
 

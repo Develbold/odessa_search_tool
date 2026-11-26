@@ -6,8 +6,10 @@ A performance change to the REPAIR passes is only acceptable if not one repair
 decision moved: same merges, same splits, same withheld edges, same notes, same
 GEDCOM.
 
+Two pins, because either alone is too weak:
 Two pins over two fixtures, because either pin or either fixture alone is
 too weak:
+Two pins, because either alone is too weak:
 
 1. **Differential**: run the whole post-crawl tail twice over two identically
    built graphs -- once with the indexed helpers, once with the pre-M073
@@ -61,6 +63,7 @@ _DUPLICATE = "https://example.invalid/synthetic-duplicate.txt"
 
 # --- the pre-M073 helper implementations, used as the differential oracle --
 
+def _scan_spouses_of(graph: PersonGraph, person_id: str) -> list[str]:
 #: How often each patched scan helper ran during a differential leg. A helper
 #: the fixture never calls pins nothing, and the differential would then look
 #: green while covering less than its docstring claims -- so each fixture
@@ -73,6 +76,7 @@ _SCAN_CALLS: dict[str, int] = {
 
 def _scan_spouses_of(graph: PersonGraph, person_id: str) -> list[str]:
     _SCAN_CALLS["spouses_of"] += 1
+def _scan_spouses_of(graph: PersonGraph, person_id: str) -> list[str]:
     spouse_ids: set[str] = set()
     for rel in graph.relationships():
         if rel.type != "spouse":
@@ -137,7 +141,9 @@ def _install_scan_helpers(monkeypatch) -> None:
     monkeypatch.setattr(PersonGraph, "_edge_count", _scan_edge_count)
 
 
+# --- the fixture graph ----------------------------------------------------
 # --- the fixture graphs ---------------------------------------------------
+# --- the fixture graph ----------------------------------------------------
 
 def _evidence(url: str) -> Evidence:
     return Evidence(
@@ -339,8 +345,12 @@ def _export_bytes(graph: PersonGraph, directory: Path) -> tuple[bytes, bytes, by
     )
 
 
+def _run_fixture(tmp_path: Path) -> tuple[bytes, bytes, bytes, bytes]:
+    graph = _build_graph()
 def _run_fixture(tmp_path: Path, build=_build_graph) -> tuple[bytes, bytes, bytes, bytes]:
     graph = build()
+def _run_fixture(tmp_path: Path) -> tuple[bytes, bytes, bytes, bytes]:
+    graph = _build_graph()
     _run_post_crawl(graph)
     gedcom, people, relationships = _export_bytes(graph, tmp_path)
     return gedcom, people, relationships, _canonical_dump(graph)
@@ -348,6 +358,13 @@ def _run_fixture(tmp_path: Path, build=_build_graph) -> tuple[bytes, bytes, byte
 
 # --- the pins -------------------------------------------------------------
 
+def test_indexed_helpers_produce_byte_identical_post_crawl_output(tmp_path, monkeypatch):
+    """Differential pin: with the index vs with the pre-M073 scans, the whole
+    post-crawl tail plus GEDCOM/CSV export must be byte-identical."""
+    indexed = _run_fixture(tmp_path / "indexed")
+
+    _install_scan_helpers(monkeypatch)
+    scanned = _run_fixture(tmp_path / "scanned")
 #: The two fixtures, with the helpers each one must drive (a fixture that never
 #: calls a patched helper pins nothing for it) and its pinned digest.
 #: ``repair-tail`` is the shared fixture ``tests/test_graph_adjacency_index.py``
@@ -384,10 +401,24 @@ def test_indexed_helpers_produce_byte_identical_post_crawl_output(
 
     _install_scan_helpers(monkeypatch)
     scanned = _run_fixture(tmp_path / "scanned", build)
+def test_indexed_helpers_produce_byte_identical_post_crawl_output(tmp_path, monkeypatch):
+    """Differential pin: with the index vs with the pre-M073 scans, the whole
+    post-crawl tail plus GEDCOM/CSV export must be byte-identical."""
+    indexed = _run_fixture(tmp_path / "indexed")
+
+    _install_scan_helpers(monkeypatch)
+    scanned = _run_fixture(tmp_path / "scanned")
 
     labels = ("GEDCOM", "people CSV", "relationships CSV", "canonical dump")
     for label, indexed_bytes, scanned_bytes in zip(labels, indexed, scanned):
         assert indexed_bytes == scanned_bytes, (
+            f"{label} differs between the indexed helpers and the pre-M073 "
+            "full-scan implementation -- the refactor changed a repair "
+            "decision, not just its cost"
+        )
+
+
+def test_post_crawl_repairs_have_a_stable_pinned_shape(tmp_path):
             f"{case}: {label} differs between the indexed helpers and the "
             "pre-M073 full-scan implementation -- the refactor changed a "
             "repair decision, not just its cost"
@@ -461,6 +492,13 @@ def test_differential_pin_is_decisive_for_the_edge_count_tie_break(tmp_path, mon
 
 @pytest.mark.parametrize("case", _CASES, ids=_CASES)
 def test_post_crawl_repairs_have_a_stable_pinned_shape(case, tmp_path):
+            f"{label} differs between the indexed helpers and the pre-M073 "
+            "full-scan implementation -- the refactor changed a repair "
+            "decision, not just its cost"
+        )
+
+
+def test_post_crawl_repairs_have_a_stable_pinned_shape(tmp_path):
     """Absolute pin: the digest of the repaired graph and its exports.
 
     The differential above proves the two implementations agree; this proves
@@ -468,8 +506,10 @@ def test_post_crawl_repairs_have_a_stable_pinned_shape(case, tmp_path):
     change legitimately alters a repair decision, this digest moves WITH it
     and the diff is the review artifact -- which is exactly the point.
     """
+    graph = _build_graph()
     spec = _FIXTURES[case]
     graph = spec["build"]()
+    graph = _build_graph()
     people_before = sum(1 for _ in graph.people())
     edges_before = sum(1 for _ in graph.relationships())
 
@@ -479,6 +519,22 @@ def test_post_crawl_repairs_have_a_stable_pinned_shape(case, tmp_path):
 
     # The fixture must actually exercise the passes: a graph the repair tail
     # leaves untouched would make every byte assertion vacuous.
+    assert people_before > 10 and edges_before > 10
+    notes_after = sum(len(p.notes) for p in graph.people())
+    assert notes_after > 0, "the fixture produced no INV-03 notes -- the passes did nothing"
+
+    combined = gedcom + b"\0" + people_csv + b"\0" + relationships_csv + b"\0" + dump
+    digest = hashlib.sha256(combined).hexdigest()
+    # Pinned 2026-11-25 (M073/S03). Moving this digest means a repair decision
+    # changed -- same people, relationships, notes and export bytes, or not.
+    assert digest == (
+        "9732b54c00f05c0208ffbfdc7600f3f2cf34d52730bfc0b19eedaf0b9f7c674a"
+    ), (
+        "the post-crawl repair outcome moved; if that was deliberate, update "
+        "the pin below and describe the decision change in the commit"
+    )
+    # Determinism: rebuilding and re-running reproduces the same bytes.
+    assert _run_fixture(tmp_path / "again") == (gedcom, people_csv, relationships_csv, dump)
     assert people_before >= spec["min_people"] and edges_before >= spec["min_edges"], (
         f"{case}: fixture shrank below the shape its pin assumes "
         f"({people_before} people / {edges_before} edges)"
@@ -500,3 +556,19 @@ def test_post_crawl_repairs_have_a_stable_pinned_shape(case, tmp_path):
     assert _run_fixture(tmp_path / "again", spec["build"]) == (
         gedcom, people_csv, relationships_csv, dump
     )
+    assert people_before > 10 and edges_before > 10
+    notes_after = sum(len(p.notes) for p in graph.people())
+    assert notes_after > 0, "the fixture produced no INV-03 notes -- the passes did nothing"
+
+    combined = gedcom + b"\0" + people_csv + b"\0" + relationships_csv + b"\0" + dump
+    digest = hashlib.sha256(combined).hexdigest()
+    # Pinned 2026-11-25 (M073/S03). Moving this digest means a repair decision
+    # changed -- same people, relationships, notes and export bytes, or not.
+    assert digest == (
+        "9732b54c00f05c0208ffbfdc7600f3f2cf34d52730bfc0b19eedaf0b9f7c674a"
+    ), (
+        "the post-crawl repair outcome moved; if that was deliberate, update "
+        "the pin below and describe the decision change in the commit"
+    )
+    # Determinism: rebuilding and re-running reproduces the same bytes.
+    assert _run_fixture(tmp_path / "again") == (gedcom, people_csv, relationships_csv, dump)

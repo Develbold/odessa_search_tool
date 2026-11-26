@@ -50,7 +50,7 @@ _EMPTY_SHELL = (
 )
 _DOCUMENT_TEXT = (
     "husband:   Moosbeck         Jakob            1 Jan 1845 Arzis\n"
-    "wife:      Kessler          Rosine           2 Jun 1848 Sterbweideenstal\n"
+    "wife:      Kessler          Rosine           2 Jun 1848 Friedenstal\n"
 )
 
 #: Synthetic search-result pages in each of the real ODESSA formats,

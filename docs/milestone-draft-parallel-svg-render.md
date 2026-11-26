@@ -25,7 +25,7 @@ entirely the **graphs step** — the per-person matplotlib SVG render — at
 - `immediate_family` + `_family_content_hash`: 0.04 ms/person.
 - Index + documents store: 0.14–0.42 s even with 74 MB of documents.
 
-The real corpus (`MusterWoltdamm_Lydia_review.json`) is **821 people / 2360
+The real corpus (`Musterberg_Lydia_review.json`) is **821 people / 2360
 relationships / 815 SVGs**, and is 2.4× denser than the synthetic profile, so
 the graphs step lands in the ~5-minute range observed.
 

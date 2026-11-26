@@ -137,7 +137,7 @@ def test_impossible_parent_child_still_creates_its_warning_note(monkeypatch, cap
     subject = _subject(graph)  # Gottlieb b. 1 Jan 1870
 
     candidate = RelationCandidate(
-        raw_name="Sterbweiderich Weber",
+        raw_name="Friedrich Weber",
         relation_type="parent-child",
         role="subject-is-parent-list",
         confidence=0.9,
@@ -150,7 +150,7 @@ def test_impossible_parent_child_still_creates_its_warning_note(monkeypatch, cap
         _run_seam(monkeypatch, graph, subject, [candidate])
 
     child = next(
-        person for person in graph.people() if person.primary_given == "Sterbweiderich"
+        person for person in graph.people() if person.primary_given == "Friedrich"
     )
     assert not _has_edge(graph, subject.id, child.id, "parent-child")
 

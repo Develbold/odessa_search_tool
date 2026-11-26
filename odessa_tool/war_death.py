@@ -19,6 +19,10 @@ leaves the war unresolved and the remark unparsed rather than guessed.
 
 Year text is normalized to an ASCII hyphen for ranges (``1914-1918``)
 so downstream export does not have to cope with en/em dashes.
+
+``parse_plain_death`` covers the war-less, date-less death remark (``died``,
+``died as child``, ``vermisst``): it is a death context with the honest
+``UNSTATED_WAR`` sentinel, never a birth place.
 """
 
 from __future__ import annotations
@@ -29,6 +33,13 @@ from .models import DeathContext
 
 WORLD_WAR_I = "World War I"
 WORLD_WAR_II = "World War II"
+
+# A death remark that states a death/disappearance but names no war (and no
+# date).  ``DeathContext`` models a death reading without inventing a war;
+# this honest sentinel keeps the existing three-part display shape
+# ("unstated|died|") while making clear the record named no war.  Exporters
+# must not print it as a CAUS war (see gedcom_export).
+UNSTATED_WAR = "unstated"
 
 # War references.  World War II is tested first: the ``WW`` alternative
 # would otherwise be a tempting prefix, and ``World War II`` must never
@@ -76,6 +87,19 @@ _WWI_YEARS = (1914, 1918)
 _WWII_YEARS = (1939, 1945)
 
 
+# A remark that states ONLY a death/disappearance, with no date and no war:
+# "died", "died as child", "gestorben", "vermisst", "missing", "†".  Anchored
+# at the start on a word boundary so a place such as "Diedenhofen" can never
+# match, and the caller passes one comma-separated remark part at a time.
+# A dated tail ("died 1890") is handled by the caller as a dated death, not
+# here.
+_BARE_DEATH_RE = re.compile(
+    r"^(?:(?:died|gest\.?|gestorben|verstorben|vermisst|missing|killed|"
+    r"gefallen)\b|\u2020)",
+    re.IGNORECASE,
+)
+
+
 def _kind(remark: str) -> str | None:
     """Return the death kind stated by ``remark``, or None."""
     if _CAPTIVITY_RE.search(remark):
@@ -87,6 +111,28 @@ def _kind(remark: str) -> str | None:
     if _DIED_RE.search(remark):
         return "died"
     return None
+
+
+def parse_plain_death(remark: str) -> DeathContext | None:
+    """Read a war-less, date-less death remark as an unstated-war context.
+
+    ``"died"``, ``"died as child"``, ``"gestorben"``, ``"vermisst"`` and
+    ``"missing"`` state that the person died or disappeared but name neither
+    a war nor a date.  Such a remark is a death context, never a birth
+    place; the dated ``d.`` form and war remarks are handled elsewhere.  A
+    remark naming a war returns ``None`` here (``parse_war_death`` owns it).
+    """
+    if not remark or not remark.strip() or _war(remark) is not None:
+        return None
+    if not _BARE_DEATH_RE.match(remark.strip()):
+        return None
+    if re.match(r"(?i)^(?:vermisst|missing)\b", remark.strip()):
+        kind = "missing"
+    elif re.match(r"(?i)^(?:killed|gefallen)\b", remark.strip()):
+        kind = "killed"
+    else:
+        kind = "died"
+    return DeathContext(war=UNSTATED_WAR, kind=kind)
 
 
 def _war(remark: str) -> str | None:

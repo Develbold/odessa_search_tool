@@ -89,20 +89,20 @@ def _reg_row(last_first: str, date: str, place: str, father: str, mother: str,
 
 
 # A columnar vital register with the required minimum of 5 data rows.
-# Subject-relevant row: Lydia Steinmark (father Sterbweiderich, mother
+# Subject-relevant row: Lydia Steinmark (father Friedrich, mother
 # Quellenfeld Christiana); the rest are in-pool filler rows.
 _REG_TEXT = (
     "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
     "\n"
     "Last, First                   Date         Year Place      Father          "
     "Mother                   Film/It\n"
-    + _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
     + _reg_row("Quellenfeld, Christiana", "23 Jun 1881", "Neu Arcis", "Peter", "") + "\n"
 )
@@ -118,7 +118,7 @@ _WILHELM2_TEXT = (
     "children:                  Magdalene         1899 Waldheim\n"
 )
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 _COMMENT_P1 = "birth year looks off by a decade"
 _COMMENT_MARRIAGE = "married 1923, not 1922"
 _COMMENT_REG_EDGE = "wrong father for Lydia"
@@ -256,7 +256,7 @@ def _file_base_verdicts(exported: types.SimpleNamespace) -> dict[str, str]:
     p2 = _person(index, given="Anna", surname="Brauer")
     p3 = _person(index, given="Heinrich", surname="Gruneberg")
     p6 = _person(index, given="Lydia", surname="Steinmark")
-    p7 = _person(index, given="Sterbweiderich", surname="Steinmark")
+    p7 = _person(index, given="Friedrich", surname="Steinmark")
     incorrect = [
         (_fact_id(index, p1, "birth_year"), p1["id"], _COMMENT_P1),
         (_marriage_fact_id(index, "marriage_year"), "P1", _COMMENT_MARRIAGE),
@@ -440,7 +440,7 @@ def test_register_seam_monkeypatch_flips_register_verdicts(exported, monkeypatch
     picks engine refinements up with zero harness changes."""
     incorrect_ids = _file_base_verdicts(exported)
     p6 = _person(exported.index, given="Lydia", surname="Steinmark")
-    p7 = _person(exported.index, given="Sterbweiderich", surname="Steinmark")
+    p7 = _person(exported.index, given="Friedrich", surname="Steinmark")
     register_person = _fact_id(exported.index, p6, "birth_year")
     register_edge = _rel_id(exported.index, "parent-child", p7["id"], p6["id"],
                             "family_sheet_parent_child_fact")
@@ -547,7 +547,7 @@ def _hand_built_index(tmp_path: Path) -> types.SimpleNamespace:
                  {"field": "birth_year", "fact_id": "P3/birth_year",
                   "value": "1901", "document_url": _FGS_URL},
              ]},
-            {"id": "P4", "primary_given": "Sterbweiderich", "primary_surname": "Steinmark",
+            {"id": "P4", "primary_given": "Friedrich", "primary_surname": "Steinmark",
              "facts": [
                  {"field": "death_year", "fact_id": "P4/death_year",
                   "value": "1999", "document_url": _FGS_URL},
@@ -818,7 +818,7 @@ def test_truncated_stored_text_is_honestly_unreplayable(monkeypatch, tmp_path: P
     p4 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="1870")
     p5 = _person(index, given="Magdalene", surname="Gruneberg")
     p6 = _person(index, given="Lydia", surname="Steinmark")
-    p7 = _person(index, given="Sterbweiderich", surname="Steinmark")
+    p7 = _person(index, given="Friedrich", surname="Steinmark")
 
     store = VerdictStore.for_index(index_path)
     filed = [
@@ -1140,7 +1140,7 @@ _WARN_SHEET_TEXT = (
     "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim   d. 1942\n"
     "wife:      Brauer          Anna             3 Mar 1901 Tarutino     m. 1922\n"
     "children:                  Heinrich         12 Jul 1923 Waldheim\n"
-    "father:    Gruneberg       Gustav           1 Jan 1810 Sterbweideenstal\n"
+    "father:    Gruneberg       Gustav           1 Jan 1810 Friedenstal\n"
 )
 _WARN_LIFE_TEXT = (
     "husband:   Gruneberg       Heinrich         12 Jul 1923 Waldheim   d. 1900\n"
@@ -1537,7 +1537,7 @@ def test_identity_split_truncation_gate_blocks_rejection_lifted(judged, monkeypa
 # at the wrong-engine baseline, then moves to fixed / rejection_lifted after
 # the fix, with zero regressions on correct verdicts throughout.
 #
-# Class 2 (place-pair curated, Sterbweideenstal/Sterbweideenstahl) is covered by
+# Class 2 (place-pair curated, Friedenstal/Friedenstahl) is covered by
 # test_identity_split_rejection_lifted_when_split_dissolves above.
 
 
@@ -2599,7 +2599,7 @@ def test_person_recall_misfiled_reports_answer_already_present(exported):
     p1 = _person(index, given="Wilhelm", surname="Gruneberg", birth_year="15 Dec 1895")
     p2 = _person(index, given="Anna", surname="Brauer")
     p6 = _person(index, given="Lydia", surname="Steinmark")
-    p7 = _person(index, given="Sterbweiderich", surname="Steinmark")
+    p7 = _person(index, given="Friedrich", surname="Steinmark")
     store = VerdictStore.for_index(exported.index_path)
     unanchored = store.record_recall_person(
         given="Anna", surname="Brauer", comment="misfiled: she is already in the results",
@@ -2609,7 +2609,7 @@ def test_person_recall_misfiled_reports_answer_already_present(exported):
         anchor_person_id=p1["id"], comment="misfiled: the sheet's wife",
     )
     parent = store.record_recall_person(
-        given="Sterbweiderich", surname="Steinmark", relation="parent",
+        given="Friedrich", surname="Steinmark", relation="parent",
         anchor_person_id=p6["id"], comment="misfiled: the register's father",
     )
     # The export really does carry both asserted edges (discovered, never

@@ -18,7 +18,7 @@ from .models import SearchHit
 
 _YEAR_RE = re.compile(r"\b(1[5-9]\d{2}|20[0-2]\d)\b")
 _PLACE_RE = re.compile(
-    r"\b(Sterbweideenstal|Arzis|Bessarab[a-z]*|Krim|Odessa|Akkerman"
+    r"\b(Friedenstal|Arzis|Bessarab[a-z]*|Krim|Odessa|Akkerman"
     r"|Tarutino|Leipzig|Kischinew|Bolhrad|Bessarabian)\b",
     re.IGNORECASE,
 )

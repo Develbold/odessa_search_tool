@@ -28,9 +28,9 @@ _URL = "https://example.invalid/arc190ba.txt"
 _DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
@@ -42,8 +42,8 @@ def _facts(doc, given, surname, url=_URL):
 
 
 def test_columns_survive_a_place_that_fills_its_column():
-    # The bug this format defeats: "Neu Arcis" abutting "Sterbweiderich" must
-    # not become a person called "Neu Arcis Sterbweiderich".
+    # The bug this format defeats: "Neu Arcis" abutting "Friedrich" must
+    # not become a person called "Neu Arcis Friedrich".
     r = _facts(_DOC, "Magdalene", "Steinmark")
     magdalene = next(f for f in r.person_facts if f.raw_name == "Magdalene Steinmark")
     assert magdalene.birth_year == "18 Jan 1908"
@@ -54,11 +54,11 @@ def test_father_surname_is_inferred_from_the_family_surname():
     r = _facts(_DOC, "Magdalene", "Steinmark")
     pcfs = [p for p in r.parent_child_facts if p.child_name == "Magdalene Steinmark"]
     parents = {p.parent_name for p in pcfs}
-    assert "Sterbweiderich Steinmark" in parents
+    assert "Friedrich Steinmark" in parents
     # R-snip: the inferred father's edge records the bare row as the
     # snippet (a plain substring of the document text) and the inference
     # marker separately, display-only.
-    father_edge = next(p for p in pcfs if p.parent_name == "Sterbweiderich Steinmark")
+    father_edge = next(p for p in pcfs if p.parent_name == "Friedrich Steinmark")
     assert "\n" not in father_edge.evidence_snippet
     assert "(father's surname inferred" not in father_edge.evidence_snippet
     assert father_edge.evidence_note == "(father's surname inferred from the family surname)"
@@ -99,8 +99,8 @@ Last, First                   Date   Year Place         Father          Mother  
 Lichtenfeld, Lydia            3 Feb  1880 Paris         Johann          Dornaue, Euphrosina      2884125/2 171
 Lichtenfeld, Lydia           14 Sep  1880 Paris         Wilhelm         Heidebrunn, Karolina     2884125/2 172
 Lichtenfeld, August           2 Mar  1878 Paris         Johann          Dornaue, Euphrosina      2884125/2 173
-Heidegrund, Sterbweiderich        11 Jun  1878 Arzis         Martin          Sonnenberg, Wilhelmine   2884125/2 174
-Achternkamp, Daniel           9 Dec  1880 Kloestitz     Sterbweiderich       Quendelbach, Elisabetha  2884125/2 175
+Heidegrund, Friedrich        11 Jun  1878 Arzis         Martin          Sonnenberg, Wilhelmine   2884125/2 174
+Achternkamp, Daniel           9 Dec  1880 Kloestitz     Friedrich       Quendelbach, Elisabetha  2884125/2 175
 Kienweide, Catharina         17 Apr  1872 Teplitz       Georg           Dornweide, Dorothea      2884125/2 176
 """
 
@@ -156,7 +156,7 @@ def test_a_register_row_cannot_be_mutated():
     # reading into another's.
     row = _Row(
         surname="Steinmark", given="Lydia", birth_year="20 Oct 1904",
-        birth_place="Neu Arcis", father="Sterbweiderich", mother="Quellenfeld, Christiana",
+        birth_place="Neu Arcis", father="Friedrich", mother="Quellenfeld, Christiana",
         raw="x",
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -170,7 +170,7 @@ def test_a_register_row_cannot_be_mutated():
 
 def test_a_register_father_column_exports_sex_M_and_the_mother_column_sex_F():
     r = _facts(_DOC, "Magdalene", "Steinmark")
-    father = next(f for f in r.person_facts if f.raw_name == "Sterbweiderich Steinmark")
+    father = next(f for f in r.person_facts if f.raw_name == "Friedrich Steinmark")
     mother = next(f for f in r.person_facts if f.raw_name == "Christiana Quellenfeld")
     assert father.sex == "M"
     assert mother.sex == "F"
@@ -182,7 +182,7 @@ def test_a_conventionally_female_name_in_the_father_column_still_exports_sex_M_s
     # column's "Christiana" still names a mother. If the two columns ever
     # disagree about two conventionally female names, this test says which
     # one is wrong.
-    doc = _DOC.replace("Sterbweiderich ", "Katharina ")
+    doc = _DOC.replace("Friedrich ", "Katharina ")
     r = _facts(doc, "Magdalene", "Steinmark")
     father = next(f for f in r.person_facts if f.raw_name == "Katharina Steinmark")
     mother = next(f for f in r.person_facts if f.raw_name == "Christiana Quellenfeld")
@@ -198,7 +198,7 @@ def test_no_sex_can_be_written_onto_a_shared_row_the_frozen_row_guard():
     # write would silently succeed and the test would fail.
     row = _Row(
         surname="Steinmark", given="Lydia", birth_year="20 Oct 1904",
-        birth_place="Neu Arcis", father="Sterbweiderich", mother="Quellenfeld, Christiana",
+        birth_place="Neu Arcis", father="Friedrich", mother="Quellenfeld, Christiana",
         raw="x",
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -210,7 +210,7 @@ def test_parent_person_facts_are_never_marked_as_the_crawl_subject():
     # with is_subject=True; a parent fact marked as the subject would
     # feed the child's event date into that check.
     r = _facts(_DOC, "Magdalene", "Steinmark")
-    father = next(f for f in r.person_facts if f.raw_name == "Sterbweiderich Steinmark")
+    father = next(f for f in r.person_facts if f.raw_name == "Friedrich Steinmark")
     mother = next(f for f in r.person_facts if f.raw_name == "Christiana Quellenfeld")
     assert not father.is_subject and not mother.is_subject
     subject_facts = [f for f in r.person_facts if f.is_subject]
@@ -351,7 +351,7 @@ def test_two_subjects_sharing_a_memoized_document_each_receive_their_own_facts_w
     snapshot = [dataclasses.replace(f) for f in first.person_facts]
     second = _facts(_DOC, "Pauline", "Steinmark")
     assert {f.raw_name for f in second.person_facts} == {
-        "Pauline Steinmark", "Sterbweiderich Steinmark", "Christiana Quellenfeld",
+        "Pauline Steinmark", "Friedrich Steinmark", "Christiana Quellenfeld",
     }
     assert {f.raw_name for f in second.person_facts if f.is_subject} == {"Pauline Steinmark"}
     assert {f.sex for f in second.person_facts if not f.is_subject} == {"M", "F"}
@@ -382,7 +382,7 @@ def _sibling_candidates(r):
 
 def test_register_sibling_candidate_carries_the_siblings_own_birth_data():
     # The subject Magdalene Steinmark has two full siblings in _DOC -- Lydia
-    # and Pauline, all sharing the Sterbweiderich / Christiana Quellenfeld parent
+    # and Pauline, all sharing the Friedrich / Christiana Quellenfeld parent
     # pair. Each register_sibling candidate must carry the sibling row's OWN
     # birth data (read from that row, not the subject's), so identity
     # resolution can split a same-named sibling onto a distinct Person.
@@ -402,10 +402,10 @@ def test_register_sibling_candidate_carries_the_siblings_own_birth_data():
 _TWIN_NAME_DOC = """Neu Arcis Birth Records, 1900-1920
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Anna               20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Anna               18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 15
-Steinmark, Magdalene          25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 16
-Steinmark, Pauline             8 May 1910 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 17
+Steinmark, Anna               20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Anna               18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 15
+Steinmark, Magdalene          25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 16
+Steinmark, Pauline             8 May 1910 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 17
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 """
 
@@ -507,7 +507,7 @@ def test_register_spouse_candidate_carries_the_childs_birth_year():
     """The parent-couple spouse candidate keeps the row's child birth data,
     so crawl.py can apply the same parent-vs-child gap check that the
     register_child edge already gets (M046/S01)."""
-    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    r = _facts(_DOC, "Friedrich", "Steinmark")
     spouses = [c for c in r.candidates if c.pattern_name == "register_spouse"]
     assert len(spouses) == 1, "one parent-couple candidate for this mother"
     assert spouses[0].register_child_birth_year in {
@@ -606,7 +606,7 @@ def test_single_same_named_identity_keeps_its_spouse_derivation():
     assert [
         (c.raw_name, c.pattern_name) for c in r.candidates
         if c.relation_type == "spouse"
-    ] == [("Sterbweiderich Steinmark", "register_spouse")]
+    ] == [("Friedrich Steinmark", "register_spouse")]
 
 
 # ---------------------------------------------------------------------------
@@ -615,17 +615,17 @@ def test_single_same_named_identity_keeps_its_spouse_derivation():
 # names the subject as a parent, must not derive a self-parent-child edge.
 # ---------------------------------------------------------------------------
 
-# A register where the subject (Sterbweiderich Steinmark) is a father cell in every
-# row, including one row whose NAME cell is also "Steinmark, Sterbweiderich" -- a
+# A register where the subject (Friedrich Steinmark) is a father cell in every
+# row, including one row whose NAME cell is also "Steinmark, Friedrich" -- a
 # son named for his father. Row order is scrambled on purpose: the emission
 # must still be byte-deterministic (sorted by child name then row text).
 _JUNIOR_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Sterbweiderich          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 15
-Steinmark, Magdalene          25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 16
-Steinmark, Pauline             8 May 1910 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 17
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Friedrich          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 15
+Steinmark, Magdalene          25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 16
+Steinmark, Pauline             8 May 1910 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 17
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 """
 
@@ -635,13 +635,13 @@ def _child_candidates(r):
 
 
 def test_a_junior_named_for_the_subject_is_not_emitted_as_its_own_child():
-    # The junior's row names Sterbweiderich as father, so the spouse map pairs him
+    # The junior's row names Friedrich as father, so the spouse map pairs him
     # with the subject -- but the child's identity resolves to the subject's
     # own key, so no self-parent-child edge may be derived. Mirrors the
     # sibling loop's ``key == want`` skip.
-    r = _facts(_JUNIOR_DOC, "Sterbweiderich", "Steinmark")
+    r = _facts(_JUNIOR_DOC, "Friedrich", "Steinmark")
     children = {c.raw_name for c in _child_candidates(r)}
-    assert "Sterbweiderich Steinmark" not in children
+    assert "Friedrich Steinmark" not in children
     assert children == {"Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"}
 
 
@@ -649,8 +649,8 @@ def test_register_child_candidates_are_byte_deterministic():
     # The source is a set of (other_parent, child_row) tuples -- hash-randomized
     # iteration order across processes unless sorted. Both calls in one process
     # must agree, and the order must follow (normalized child name, row text).
-    first = [c.raw_name for c in _child_candidates(_facts(_JUNIOR_DOC, "Sterbweiderich", "Steinmark"))]
-    second = [c.raw_name for c in _child_candidates(_facts(_JUNIOR_DOC, "Sterbweiderich", "Steinmark"))]
+    first = [c.raw_name for c in _child_candidates(_facts(_JUNIOR_DOC, "Friedrich", "Steinmark"))]
+    second = [c.raw_name for c in _child_candidates(_facts(_JUNIOR_DOC, "Friedrich", "Steinmark"))]
     assert first == second == ["Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"]
 
 
@@ -658,11 +658,11 @@ def test_register_child_candidates_are_byte_deterministic():
 
 
 def test_a_parent_cell_subject_emits_all_three_children_as_register_child():
-    # Sterbweiderich Steinmark appears ONLY as a Father cell in _DOC -- he has no
+    # Friedrich Steinmark appears ONLY as a Father cell in _DOC -- he has no
     # name row of his own. Every row naming him as father is his child, so the
     # register must emit all three children as parent-child candidates, with
     # the role/relation the graph maps to subject=parent / relative=child.
-    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    r = _facts(_DOC, "Friedrich", "Steinmark")
     children = {c.raw_name: c for c in _child_candidates(r)}
     assert set(children) == {"Lydia Steinmark", "Magdalene Steinmark", "Pauline Steinmark"}
     for name, c in children.items():
@@ -699,7 +699,7 @@ def test_register_child_carries_the_childs_own_birth_data_not_the_subjects():
     # Birth-data propagation: identity resolution splits same-named children
     # by their own row's birth data, so each register_child candidate must
     # carry the child row's birth_year/birth_place -- not the subject's.
-    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    r = _facts(_DOC, "Friedrich", "Steinmark")
     got = {
         c.raw_name: (c.birth_year, c.birth_place)
         for c in _child_candidates(r)
@@ -715,7 +715,7 @@ def test_register_child_evidence_is_the_child_row_and_the_document_url():
     # Provenance: the candidate's evidence snippet is the child row's own text
     # (so the review explorer/GEDCOM provenance label the derivation source)
     # and the document URL is carried through unchanged.
-    r = _facts(_DOC, "Sterbweiderich", "Steinmark")
+    r = _facts(_DOC, "Friedrich", "Steinmark")
     lydia = next(c for c in _child_candidates(r) if c.raw_name == "Lydia Steinmark")
     assert lydia.document_url == _URL
     assert "Steinmark, Lydia" in lydia.evidence_snippet
@@ -767,7 +767,7 @@ def test_a_marriage_register_header_classifies():
         "",
         "Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg",
         "Rehberg, Konrad       31 May 1940 Alt Arcis Quellenfeld, Maria  1198694 74 18",
-        "Dornfeld, Sterbweiderich   7 Oct 1937 Alt Arcis Woltdammmann, Emma      1198694 17 60",
+        "Dornfeld, Friedrich   7 Oct 1937 Alt Arcis Bergmann, Emma      1198694 17 60",
         "Ehrenfels, Jakob      9 Sep 1937 Alt Arcis Dornbrunn, Ida      1198694 14 49",
     ])
     assert is_columnar_register(doc) is True
@@ -783,7 +783,7 @@ def test_a_koblenz_family_sheet_does_not_classify_as_columnar():
         "husband:   Weber           Otto             1 Jan 1900 Arzis",
         "wife:      Mueller         Anna             1 Jan 1902 Arzis",
         "children:                  Karl             1 Jan 1925 Arzis",
-        "father:    Weber           Gustav           1 Jan 1875 Sterbweideenstal",
+        "father:    Weber           Gustav           1 Jan 1875 Friedenstal",
         "mother:    Dornbrunn       Emma             1 Jan 1880 Tarutino",
     ])
     assert is_columnar_register(sheet) is False
@@ -827,7 +827,7 @@ _MARR_DOC = """Alt Arcis Marriage Records, 1930-1942
 Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
 
 Weber, Otto           31 May 1940 Alt Arcis  Mueller, Anna   1198694 74 18  Anna from Sarata
-Kessler, Sterbweiderich    7 Oct  1937 Alt Arcis  Braun, Emma     1198694 17 60  Emma from Sterbweideenstal
+Kessler, Friedrich    7 Oct  1937 Alt Arcis  Braun, Emma     1198694 17 60  Emma from Friedenstal
 Schmidt, Jakob        9 Sep  1937 Alt Arcis  Vogt, Ida       1198694 14 49  widow of someone
 Dornfeld, Konrad      15 Jun 1938 Neu Arcis  Weber, Lydia    1198694 20 55
 Fischer, Georg        21 Apr 1941 Alt Arcis  Klein, Anna     1198694 33 70
@@ -878,7 +878,7 @@ Weber, Wilhelm        1 Mar  1850 Alt Arcis  Klein, Anna       1198694 71 18
 Weber, Wilehelm      16 Aug 1875 Alt Arcis  Klein, Anna       1198694 71 22
 Weber, Jakob          7 Oct  1937 Alt Arcis  Klein, Rosine     1198694 17 60
 Weber, Georg         21 Apr 1941 Neu Arcis  Braun, Emma       1198694 33 70
-Kessler, Sterbweiderich    9 Sep  1937 Alt Arcis  Vogt, Ida         1198694 14 49
+Kessler, Friedrich    9 Sep  1937 Alt Arcis  Vogt, Ida         1198694 14 49
 """
 
 
@@ -982,7 +982,7 @@ def test_marr_subject_matching_goes_through_the_variant_table():
         "",
         "Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg",
         "Weber, Otto           31 May 1940 Alt Arcis  Steinmark, Magdalene 1198694 74 18",
-        "Kessler, Sterbweiderich    7 Oct  1937 Alt Arcis  Braun, Emma         1198694 17 60",
+        "Kessler, Friedrich    7 Oct  1937 Alt Arcis  Braun, Emma         1198694 17 60",
         "Schmidt, Jakob        9 Sep  1937 Alt Arcis  Vogt, Ida           1198694 14 49",
         "Dornfeld, Konrad      15 Jun 1938 Neu Arcis  Weber, Lydia        1198694 20 55",
         "Fischer, Georg        21 Apr 1941 Alt Arcis  Klein, Anna         1198694 33 70",
@@ -1005,9 +1005,9 @@ _REG_P_DOC = """Neudorf Birth Records, 1880-1890
 
 Last, First                   Date   Year Place         Parents                   Film/It   Pge
 Weber, Christina              18 Oct 1883 Neudorf       Johann Georg              2766533/1 14
-Kessler, Karolina             30 Nov 1881 Neudorf       Sterbweiderich/Karolina Klein  2766533/1 14
+Kessler, Karolina             30 Nov 1881 Neudorf       Friedrich/Karolina Klein  2766533/1 14
 Fischer, Johann               16 Apr 1885 Klein Neudorf Otto/Eva Sauer            2766533/1 14
-Dornfeld, Heinrich            8 May  1878 Woltdammdorf      Sterbweiderich A./Rosina Sauer 2766533/1 14
+Dornfeld, Heinrich            8 May  1878 Bergdorf      Friedrich A./Rosina Sauer 2766533/1 14
 Braun, Lydia                  20 Oct 1883 Neudorf       Klein, Otto, Sauer, Anna  2766533/1 14
 Vogt, Georg                   15 Jun 1881 Neudorf                                 2766533/1 14
 """
@@ -1045,8 +1045,8 @@ def test_reg_p_slash_form_splits_father_from_mother():
 def test_reg_p_slash_form_mother_keeps_given_surname_order():
     rows = _reg_p_rows(_REG_P_DOC)
     row = {r.surname: r for r in rows}["Kessler"]
-    # "Sterbweiderich/Karolina Klein": the mother side is given/surname order.
-    assert row.father == "Sterbweiderich"
+    # "Friedrich/Karolina Klein": the mother side is given/surname order.
+    assert row.father == "Friedrich"
     assert row.mother == "Karolina Klein"
 
 
@@ -1083,9 +1083,9 @@ def test_reg_p_parents_cell_negative_shapes_yield_nothing():
     from odessa_tool.registers import _parse_reg_p_parents
 
     for cell in (
-        "Sterbweiderich/Georg/Eva",  # multi-slash
+        "Friedrich/Georg/Eva",  # multi-slash
         "/Eva Sauer",            # empty father side
-        "Sterbweiderich/",            # empty mother side
+        "Friedrich/",            # empty mother side
         "h: Georg",              # spouse prefix, not a parent
         "Klein, Otto, Sauer",     # three comma fields, not four
         "Klein, Otto, Sauer, Anna, more",  # five comma fields
@@ -1111,7 +1111,7 @@ def test_a_reg_p_row_cannot_be_mutated():
 
     row = _RegPRow(
         surname="Fischer", given="Johann", birth_year="16 Apr 1885",
-        birth_place="Klein Neudorf", father="Sterbweiderich", mother="Eva Sauer",
+        birth_place="Klein Neudorf", father="Friedrich", mother="Eva Sauer",
         raw="x",
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -1140,12 +1140,12 @@ def test_reg_p_single_word_father_emits_an_implied_surname_edge():
 
 
 def test_reg_p_two_word_father_emits_nothing():
-    # "Sterbweiderich A./Rosina Sauer": the father cell is two words (a given
+    # "Friedrich A./Rosina Sauer": the father cell is two words (a given
     # name plus an initial) -- ambiguous, so no father edge (INV-02); the
     # mother is still emitted.
     r = _reg_p_facts("Heinrich", "Dornfeld")
     fathers = [p.parent_name for p in r.parent_child_facts if p.child_name == "Heinrich Dornfeld"]
-    assert not any(n.startswith("Sterbweiderich") for n in fathers)
+    assert not any(n.startswith("Friedrich") for n in fathers)
     assert "Rosina Sauer" in fathers
 
 
@@ -1295,7 +1295,7 @@ _MARR_MONTH_ONLY_DOC = """Alt Arcis Marriage Records, 1930-1942
 Groom Last, First     Date   Year Place     Bride Last, First Film/It Pg Reg Remakrs
 
 Weber, Otto           Nov    1940 Alt Arcis  Mueller, Anna   1198694 74 18  Anna from Sarata
-Kessler, Sterbweiderich    7 Oct  1937 Alt Arcis  Braun, Emma     1198694 17 60  Emma from Sterbweideenstal
+Kessler, Friedrich    7 Oct  1937 Alt Arcis  Braun, Emma     1198694 17 60  Emma from Friedenstal
 Schmidt, Jakob        9 Sep  1937 Alt Arcis  Vogt, Ida       1198694 14 49  widow of someone
 Dornfeld, Konrad      15 Jun 1938 Neu Arcis  Weber, Lydia    1198694 20 55
 Fischer, Georg        21 Apr 1941 Alt Arcis  Klein, Anna     1198694 33 70
@@ -1305,9 +1305,9 @@ _REG_P_MONTH_ONLY_DOC = """Neudorf Birth Records, 1880-1890
 
 Last, First                   Date   Year Place         Parents                   Film/It   Pge
 Weber, Christina              Nov    1883 Sarata        Johann Georg              2766533/1 14
-Kessler, Karolina             30 Nov 1881 Neudorf       Sterbweiderich/Karolina Klein  2766533/1 14
+Kessler, Karolina             30 Nov 1881 Neudorf       Friedrich/Karolina Klein  2766533/1 14
 Fischer, Johann               16 Apr 1885 Klein Neudorf Otto/Eva Sauer            2766533/1 14
-Dornfeld, Heinrich            8 May  1878 Woltdammdorf      Sterbweiderich A./Rosina Sauer 2766533/1 14
+Dornfeld, Heinrich            8 May  1878 Bergdorf      Friedrich A./Rosina Sauer 2766533/1 14
 Braun, Lydia                  20 Oct 1883 Neudorf       Klein, Otto, Sauer, Anna  2766533/1 14
 Vogt, Georg                   15 Jun 1881 Neudorf                                 2766533/1 14
 """
@@ -1408,8 +1408,8 @@ FUSED_YEAR_PLACE_BRIDE_DOC = (
     '\n'
     'Groom Last, First      Date   Year Marr Place Bride Last, First               Film/It   Pg  Reg Remarks\n'
     '\n'
-    'Weber, Sterbweiderich       4 May  1840 Alt Arcis  Vogt, Christine                 1198694/1 54  4\n'
-    'Weber, Sterbweiderich       19 Oct 1850 Vogt, Henrietta                            1198694/1 40  55\n'
+    'Weber, Friedrich       4 May  1840 Alt Arcis  Vogt, Christine                 1198694/1 54  4\n'
+    'Weber, Friedrich       19 Oct 1850 Vogt, Henrietta                            1198694/1 40  55\n'
     'Kessler, Jakob         7 Oct  1937 Neu Arcis  Mueller, Christiana             1198695/2 17  60\n'
     'Kessler, Jakob         9 Sep  1937 Alt Arcis  Braun, Emma                     1198695/2 14  49\n'
     'Schmidt, Konrad        15 Jun 1938 Neu Arcis  Weber, Lydia                    1198695/2 20  55'

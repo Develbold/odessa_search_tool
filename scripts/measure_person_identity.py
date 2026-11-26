@@ -39,7 +39,7 @@ derivation; no network, no cache).
 
 Usage::
 
-    python scripts/measure_person_identity.py odessa_results/MusterWoltdamm_Lydia_people.csv
+    python scripts/measure_person_identity.py odessa_results/Musterberg_Lydia_people.csv
 
 Exit codes: 0 = report written; 2 = unusable input (missing file, or a
 CSV without the required columns).  Diagnostics go to stderr only, so

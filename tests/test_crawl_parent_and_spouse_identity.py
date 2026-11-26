@@ -61,20 +61,20 @@ _URL_SONNENWALD_MARRIAGE = "https://example.invalid/sonnenwald-marriage-sheet.tx
 _BIRTH_REGISTER = """Neu Arcis Birth Records, 1880-1910 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia             18 Oct 1883 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 14
-Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 16
-Steinmark, Heinrich           5 Apr 1902 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 17
-Kessler, Magdalene           15 Jul 1860 Arzis         Sterbweiderich       Weber, Christina        2766533/1 18
+Steinmark, Lydia             18 Oct 1883 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 14
+Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 16
+Steinmark, Heinrich           5 Apr 1902 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 17
+Kessler, Magdalene           15 Jul 1860 Arzis         Friedrich       Weber, Christina        2766533/1 18
 Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann          Quellmoor, Eva          2766532/1 109
 Tannberg, Alexander           9 Dec 1904 Arzis         Georg           Kienholz, Katharina     2766533/1 19
 """
 
 # The same couple recorded by the mother's EXACT spelling, so the graph
-# knows Christiana + Sterbweiderich are married before the register is read.
+# knows Christiana + Friedrich are married before the register is read.
 _COUPLE_SHEET = (
     "Family Sheet\n"
     "\n"
-    "husband:  Steinmark  Sterbweiderich   1 Jan 1855 Arzis\n"
+    "husband:  Steinmark  Friedrich   1 Jan 1855 Arzis\n"
     "wife:     Dornfeld   Christiana  1 Jan 1858 Arzis\n"
 )
 
@@ -252,11 +252,11 @@ def test_variant_parent_cell_is_admitted_when_the_couple_is_recorded(monkeypatch
     )
 
     subject = _default_identity(graph, *_COUPLE_SUBJECT)
-    Sterbweiderich = next(
+    friedrich = next(
         p for p in graph.people()
-        if p.primary_given == "Sterbweiderich" and p.primary_surname == "Steinmark"
+        if p.primary_given == "Friedrich" and p.primary_surname == "Steinmark"
     )
-    assert _has_edge(graph, subject.id, Sterbweiderich.id, "spouse"), (
+    assert _has_edge(graph, subject.id, friedrich.id, "spouse"), (
         "the exact-spelling family sheet must record the couple first"
     )
 

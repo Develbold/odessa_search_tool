@@ -379,21 +379,21 @@ def test_a2_conflict_routed_identity_gets_only_its_own_family_candidate():
 # ===========================================================================
 # B1 -- same-name woman across marriages
 # ===========================================================================
-# One woman name, two marriages.  The earlier marriage (1878, to Sterbweiderich)
+# One woman name, two marriages.  The earlier marriage (1878, to Friedrich)
 # is recorded first; the LATER marriage (1900, to Karl) follows.  The child
 # sheet then names a child born 1885 -- 15 years BEFORE the later marriage --
 # with the later-marriage husband as its other recorded parent.  The child
 # belongs to the earlier marriage, never to the later-marriage identity.
 _B1_EARLIER_MARRIAGE = (
-    "husband:  Fischer      Sterbweiderich  1 Jan 1860 Arzis   m. 5 May 1878 in Arzis\n"
+    "husband:  Fischer      Friedrich  1 Jan 1860 Arzis   m. 5 May 1878 in Arzis\n"
     "wife:     Weber        Anna       1 Jan 1865 Arzis\n"
 )
 _B1_LATER_MARRIAGE = (
-    "husband:  Mueller      Karl   1 Jan 1870 Sterbweideenstal   m. 5 May 1900 in Arzis\n"
+    "husband:  Mueller      Karl   1 Jan 1870 Friedenstal   m. 5 May 1900 in Arzis\n"
     "wife:     Weber        Anna   1 Jan 1865 Arzis\n"
 )
 _B1_CHILD_SHEET = (
-    "husband:  Mueller      Karl   1 Jan 1870 Sterbweideenstal\n"
+    "husband:  Mueller      Karl   1 Jan 1870 Friedenstal\n"
     "wife:     Weber        Anna\n"
     "children:                  Otto   1 Jan 1885 Arzis\n"
 )
@@ -446,7 +446,7 @@ def test_b1_child_born_before_the_only_recorded_marriage_keeps_the_edge():
     graph = PersonGraph()
     _replay(
         graph, "Anna", "Weber",
-        "husband:  Mueller      Karl   1 Jan 1870 Sterbweideenstal   m. 5 May 1900 in Arzis\n"
+        "husband:  Mueller      Karl   1 Jan 1870 Friedenstal   m. 5 May 1900 in Arzis\n"
         "wife:     Weber        Anna   1 Jan 1865 Arzis\n",
         birth_year="1 Jan 1865", birth_place="Arzis", url="https://example.invalid/b1_d_a.txt",
     )
@@ -488,13 +488,13 @@ def test_b1_control_a_marriage_before_the_birth_keeps_the_edge():
     graph = PersonGraph()
     _replay(
         graph, "Anna", "Weber",
-        "husband:  Mueller      Karl   1 Jan 1860 Sterbweideenstal   m. 5 May 1870 in Arzis\n"
+        "husband:  Mueller      Karl   1 Jan 1860 Friedenstal   m. 5 May 1870 in Arzis\n"
         "wife:     Weber        Anna   1 Jan 1865 Arzis\n",
         birth_year="1 Jan 1865", birth_place="Arzis", url="https://example.invalid/b1_c_a.txt",
     )
     _replay(
         graph, "Anna", "Weber",
-        "husband:  Mueller      Karl   1 Jan 1860 Sterbweideenstal\n"
+        "husband:  Mueller      Karl   1 Jan 1860 Friedenstal\n"
         "wife:     Weber        Anna\n"
         "children:                  Otto   1 Jan 1885 Arzis\n",
         url="https://example.invalid/b1_c_b.txt",
@@ -517,7 +517,7 @@ _C1_A = (
     "wife:     Weber        Anna   1 Jan 1865 Arzis\n"
 )
 _C1_B = (
-    "husband:  Fischer      Sterbweiderich  1 Jan 1862 Sarata\n"
+    "husband:  Fischer      Friedrich  1 Jan 1862 Sarata\n"
     "wife:     Weber        Anna   1 Jan 1865 Sarata\n"
 )
 
@@ -599,20 +599,20 @@ def test_c1_control_unsplit_conflict_keeps_the_first_place_with_a_note():
 # ===========================================================================
 # D1 -- wrong parent + rejected right parent
 # ===========================================================================
-# Two same-named fathers.  The graph's DEFAULT Sterbweiderich is the wrong one: a
+# Two same-named fathers.  The graph's DEFAULT Friedrich is the wrong one: a
 # young man who died in 1878.  A second document establishes the RIGHT
-# Sterbweiderich (b. 1820) married to Anna.  The child sheet then names a
-# BARE "Sterbweiderich" father + Anna, with Otto born 1885.  Today the bare father
-# resolves to the default wrong Sterbweiderich, whose 1878 death contradicts the
+# Friedrich (b. 1820) married to Anna.  The child sheet then names a
+# BARE "Friedrich" father + Anna, with Otto born 1885.  Today the bare father
+# resolves to the default wrong Friedrich, whose 1878 death contradicts the
 # 1885 birth, so the right parent is rejected.  Post-fix the fact's own
-# parent pair (Sterbweiderich + Anna) picks the right identity.
+# parent pair (Friedrich + Anna) picks the right identity.
 _D1_RIGHT_SHEET = (
-    "husband:  Mueller      Sterbweiderich  1 Jan 1820 Arzis\n"
+    "husband:  Mueller      Friedrich  1 Jan 1820 Arzis\n"
     "wife:     Weber        Anna       1 Jan 1850 Arzis   m. 5 May 1875 in Arzis\n"
     "children:                  Wilhelm    1 Jan 1880 Arzis\n"
 )
 _D1_CHILD_SHEET = (
-    "husband:  Mueller      Sterbweiderich\n"
+    "husband:  Mueller      Friedrich\n"
     "wife:     Weber        Anna       1 Jan 1850 Arzis\n"
     "children:                  Otto       1 Jan 1885 Arzis\n"
 )
@@ -620,32 +620,32 @@ _D1_CHILD_SHEET = (
 
 def test_d1_parent_pair_picks_the_right_same_named_father():
     graph = PersonGraph()
-    # The wrong, default Sterbweiderich: born 1860, died 1878 (the recorded death
+    # The wrong, default Friedrich: born 1860, died 1878 (the recorded death
     # that makes him impossible as Otto's father).
-    wrong = graph.get_or_create_person("Sterbweiderich", "Mueller", _VARIANTS, 0)
+    wrong = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
     graph.merge_person_attrs(wrong.id, birth_year="1 Jan 1860", death_year="1 Jan 1878")
 
-    _replay(graph, "Sterbweiderich", "Mueller", _D1_RIGHT_SHEET, url="https://example.invalid/d1_a.txt")
+    _replay(graph, "Friedrich", "Mueller", _D1_RIGHT_SHEET, url="https://example.invalid/d1_a.txt")
     _replay(
         graph, "Anna", "Weber", _D1_CHILD_SHEET,
         birth_year="1 Jan 1850", birth_place="Arzis", url="https://example.invalid/d1_b.txt",
     )
 
-    right = _by_birth_year(graph, "Sterbweiderich", "Mueller", "1 Jan 1820")
+    right = _by_birth_year(graph, "Friedrich", "Mueller", "1 Jan 1820")
     otto = _by_birth_year(graph, "Otto", "Mueller", "1 Jan 1885")
     anna = _by_birth_year(graph, "Anna", "Weber", "1 Jan 1850")
 
     # Non-vacuity / pre-fix shape: the right identity exists and is the one
     # married to Anna; the wrong identity really carries the contradicting
     # death date; and Anna's own edge to Otto is built.
-    assert right is not None, "the right Sterbweiderich identity must exist in the fixture"
+    assert right is not None, "the right Friedrich identity must exist in the fixture"
     assert otto is not None and anna is not None
     assert right.id in {p.id for p in _partners(graph, anna, "spouse")}
     assert wrong.death_year == "1 Jan 1878"
     assert otto.id in {p.id for p in _partners(graph, anna, "parent-child")}
 
     assert right.id in _parent_ids(graph, otto), (
-        "the fact's own parent pair (Sterbweiderich + Anna) must pick the right "
+        "the fact's own parent pair (Friedrich + Anna) must pick the right "
         "same-named father, not reject him for the wrong node's death date"
     )
     assert wrong.id not in _parent_ids(graph, otto)
@@ -654,17 +654,17 @@ def test_d1_parent_pair_picks_the_right_same_named_father():
 # ===========================================================================
 # D2 -- sibling merged into parent
 # ===========================================================================
-# Two same-named men: Sterbweiderich the father (b. 1840) and Sterbweiderich the
+# Two same-named men: Friedrich the father (b. 1840) and Friedrich the
 # subject's brother (a bare name cell, no birth data).  The sibling fact's
 # bare name resolves to the DEFAULT identity -- the father -- so the sibling
 # edge is proposed across the already-recorded parent-child edge and loses.
 # Post-fix the sibling edge must land on the distinct brother, never be
 # turned into (or swallowed by) the parent-child relation.
 _D2_SHEET = (
-    "husband:  Mueller      Sterbweiderich  1 Jan 1840 Arzis\n"
+    "husband:  Mueller      Friedrich  1 Jan 1840 Arzis\n"
     "wife:     Weber        Anna       1 Jan 1845 Arzis\n"
     "children:                  Otto       1 Jan 1870 Arzis\n"
-    "                           Sterbweiderich\n"
+    "                           Friedrich\n"
 )
 
 
@@ -675,14 +675,14 @@ def test_d2_sibling_edge_is_not_swallowed_by_the_same_named_parent():
         birth_year="1 Jan 1870", birth_place="Arzis",
     )
 
-    father = _by_birth_year(graph, "Sterbweiderich", "Mueller", "1 Jan 1840")
+    father = _by_birth_year(graph, "Friedrich", "Mueller", "1 Jan 1840")
     assert father is not None, "the father identity must exist"
     assert father.id in _parent_ids(graph, subject)
 
-    # Non-vacuity / pre-fix shape: a SECOND Sterbweiderich node exists (the
+    # Non-vacuity / pre-fix shape: a SECOND Friedrich node exists (the
     # brother, minted by the same-name child split), distinct from the
     # father -- so the fixture really holds two same-named men.
-    brothers = [p for p in _named(graph, "Sterbweiderich", "Mueller") if p.id != father.id]
+    brothers = [p for p in _named(graph, "Friedrich", "Mueller") if p.id != father.id]
     assert brothers, "the fixture must contain the distinct same-named brother"
 
     siblings = _partners(graph, subject, "sibling")
@@ -704,7 +704,7 @@ def test_d2_sibling_edge_is_not_swallowed_by_the_same_named_parent():
 # the parent PAIR is the only signal -- nothing about the child's own data
 # distinguishes them.
 _D1_PAIR_SHEET_A = (
-    "husband:  Mueller      Sterbweiderich  1 Jan 1850 Arzis\n"
+    "husband:  Mueller      Friedrich  1 Jan 1850 Arzis\n"
     "wife:     Weber        Anna       1 Jan 1853 Arzis\n"
     "children:                  Otto       1 Jan 1880 Arzis\n"
 )
@@ -742,7 +742,7 @@ def test_d1_a_child_under_two_parent_pairs_splits_by_the_pair(caplog):
 
     otti = _named(graph, "Otto", "Mueller")
     pair_sets = {frozenset(_parent_names(graph, child)) for child in otti}
-    assert frozenset({("Sterbweiderich", "Mueller"), ("Anna", "Weber")}) in pair_sets
+    assert frozenset({("Friedrich", "Mueller"), ("Anna", "Weber")}) in pair_sets
     assert frozenset({("Karl", "Mueller"), ("Berta", "Schmidt")}) in pair_sets, (
         "the second family's parent pair must land on its own Otto identity"
     )
@@ -797,14 +797,14 @@ def test_d2_parent_child_across_a_sibling_pair_is_withheld_with_a_note():
     withheld, and the child carries an explicit note -- never a silent drop."""
     graph = PersonGraph()
     otto = graph.get_or_create_person("Otto", "Mueller", _VARIANTS, 0)
-    Sterbweiderich = graph.get_or_create_person("Sterbweiderich", "Mueller", _VARIANTS, 0)
+    friedrich = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
     karl = graph.get_or_create_person("Karl", "Mueller", _VARIANTS, 0)
-    for child in (otto, Sterbweiderich):
+    for child in (otto, friedrich):
         graph.add_relationship(Relationship(
             type="parent-child", person_a=karl.id, person_b=child.id,
             confidence=0.9, evidence=_evidence(),
         ))
-    a_id, b_id = sorted((otto.id, Sterbweiderich.id), key=lambda pid: int(pid[1:]))
+    a_id, b_id = sorted((otto.id, friedrich.id), key=lambda pid: int(pid[1:]))
     graph.add_relationship(Relationship(
         type="sibling", person_a=a_id, person_b=b_id, confidence=0.9, evidence=_evidence(),
     ))
@@ -813,19 +813,19 @@ def test_d2_parent_child_across_a_sibling_pair_is_withheld_with_a_note():
         graph, "Otto", "Mueller",
         "husband:  Mueller      Otto       1 Jan 1850 Arzis\n"
         "wife:     Weber        Anna       1 Jan 1853 Arzis\n"
-        "children:                  Sterbweiderich  1 Jan 1880 Arzis\n",
+        "children:                  Friedrich  1 Jan 1880 Arzis\n",
         url="https://example.invalid/s04_f.txt",
     )
 
-    assert otto.id not in _parent_ids(graph, Sterbweiderich), (
+    assert otto.id not in _parent_ids(graph, friedrich), (
         "the parent-cell claim is withheld: a shared parent set supports the sibling reading"
     )
-    assert Sterbweiderich in _partners(graph, otto, "sibling"), (
+    assert friedrich in _partners(graph, otto, "sibling"), (
         "the stated sibling edge stands"
     )
     assert any(
         "share a recorded parent" in note and "withheld" in note
-        for note in Sterbweiderich.notes
+        for note in friedrich.notes
     ), "the losing parent-child claim must carry an explicit note"
 
 
@@ -836,8 +836,8 @@ def test_d2_a_stated_parent_cell_beats_a_name_derived_sibling_edge_with_a_note()
     people carry an explicit note -- still never a silent drop."""
     graph = PersonGraph()
     otto = graph.get_or_create_person("Otto", "Mueller", _VARIANTS, 0)
-    Sterbweiderich = graph.get_or_create_person("Sterbweiderich", "Mueller", _VARIANTS, 0)
-    a_id, b_id = sorted((otto.id, Sterbweiderich.id), key=lambda pid: int(pid[1:]))
+    friedrich = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
+    a_id, b_id = sorted((otto.id, friedrich.id), key=lambda pid: int(pid[1:]))
     graph.add_relationship(Relationship(
         type="sibling", person_a=a_id, person_b=b_id, confidence=0.6, evidence=_evidence(),
     ))
@@ -846,17 +846,17 @@ def test_d2_a_stated_parent_cell_beats_a_name_derived_sibling_edge_with_a_note()
         graph, "Otto", "Mueller",
         "husband:  Mueller      Otto       1 Jan 1850 Arzis\n"
         "wife:     Weber        Anna       1 Jan 1853 Arzis\n"
-        "children:                  Sterbweiderich  1 Jan 1880 Arzis\n",
+        "children:                  Friedrich  1 Jan 1880 Arzis\n",
         url="https://example.invalid/s04_g.txt",
     )
 
-    assert otto.id in _parent_ids(graph, Sterbweiderich), (
+    assert otto.id in _parent_ids(graph, friedrich), (
         "the stated parent-child record wins when no shared parent supports the sibling edge"
     )
-    assert Sterbweiderich not in _partners(graph, otto, "sibling"), (
+    assert friedrich not in _partners(graph, otto, "sibling"), (
         "the contradicted sibling edge is withheld"
     )
-    for person in (otto, Sterbweiderich):
+    for person in (otto, friedrich):
         assert any("withheld as contradictory" in note for note in person.notes), (
             "the losing sibling edge must carry an explicit note on both endpoints"
         )
@@ -869,8 +869,8 @@ def test_d2_a_stated_parent_cell_beats_a_name_derived_sibling_edge_with_a_note()
 # family-sheet row names the husband with 1850 data; the spouse edge must
 # land on the 1850 identity, not the default 1870 one.
 _E1_KARL_DEFAULT = (
-    "husband:  Mueller      Karl   1 Jan 1870 Sterbweideenstal\n"
-    "wife:     Braun        Emma   1 Jan 1872 Sterbweideenstal\n"
+    "husband:  Mueller      Karl   1 Jan 1870 Friedenstal\n"
+    "wife:     Braun        Emma   1 Jan 1872 Friedenstal\n"
 )
 _E1_KARL_SPLIT = (
     "husband:  Mueller      Karl   1 Jan 1850 Arzis\n"
@@ -886,7 +886,7 @@ def test_e1_family_sheet_spouse_lands_on_the_matching_same_named_person():
     graph = PersonGraph()
     _replay(
         graph, "Karl", "Mueller", _E1_KARL_DEFAULT,
-        birth_year="1 Jan 1870", birth_place="Sterbweideenstal", url="https://example.invalid/e1_a.txt",
+        birth_year="1 Jan 1870", birth_place="Friedenstal", url="https://example.invalid/e1_a.txt",
     )
     _replay(graph, "Karl", "Mueller", _E1_KARL_SPLIT, url="https://example.invalid/e1_b.txt")
     anna = _replay(
@@ -914,7 +914,7 @@ def test_e1_control_data_less_spouse_row_still_attaches():
     graph = PersonGraph()
     _replay(
         graph, "Karl", "Mueller", _E1_KARL_DEFAULT,
-        birth_year="1 Jan 1870", birth_place="Sterbweideenstal", url="https://example.invalid/e1_d.txt",
+        birth_year="1 Jan 1870", birth_place="Friedenstal", url="https://example.invalid/e1_d.txt",
     )
     _replay(graph, "Karl", "Mueller", _E1_KARL_SPLIT, url="https://example.invalid/e1_e.txt")
     anna = _replay(

@@ -159,7 +159,7 @@ def test_sibling_pairs_without_shared_parent_counts_only_disjoint_parented_pairs
         _person("c2", "Emma", "Brenner"),
         _person("c3", "Karl", "Keller"),
         _person("c4", "Marta", "Vogt"),
-        _person("p1", "Sterbweiderich", "Brenner"),
+        _person("p1", "Friedrich", "Brenner"),
         _person("p2", "Wilhelm", "Keller"),
     ]
     relationships = [
@@ -203,7 +203,7 @@ def test_name_birth_collisions_counts_groups_and_identical_parent_sets():
     people = [
         _person("d1", "Otto", "Brenner", "1890"),
         _person("d2", "Otto", "Brenner", "1890"),
-        _person("p1", "Sterbweiderich", "Brenner"),
+        _person("p1", "Friedrich", "Brenner"),
         _person("p2", "Marta", "Keller"),
     ]
     relationships = [
@@ -241,7 +241,7 @@ def test_name_birth_collisions_without_shared_parents_is_not_a_pure_duplicate():
     people = [
         _person("s1", "Otto", "Brenner", "1890"),
         _person("s2", "Otto", "Brenner", "1890"),
-        _person("p1", "Sterbweiderich", "Brenner"),
+        _person("p1", "Friedrich", "Brenner"),
         _person("p2", "Marta", "Keller"),
         _person("p3", "Wilhelm", "Adler"),
     ]
@@ -410,7 +410,7 @@ def _standard_export(tmp_path: Path) -> tuple[Path, Path, Path]:
     people = [
         _person("d1", "Otto", "Brenner", "1890"),
         _person("d2", "Otto", "Brenner", "1890"),
-        _person("p1", "Sterbweiderich", "Brenner"),
+        _person("p1", "Friedrich", "Brenner"),
     ]
     relationships = [
         _edge("p1", "parent-child", "d1"),
@@ -727,7 +727,7 @@ def test_same_name_split_fragments_counts_a_data_backed_duplicate():
     people = [
         _person("P1", "Otto", "Brenner", "1882"),
         _person("P2", "Otto", "Brenner", "1882"),
-        _person("P3", "Sterbweiderich", "Brenner"),
+        _person("P3", "Friedrich", "Brenner"),
         _person("P4", "Marta", "Brenner"),
     ]
     relationships = [
@@ -755,7 +755,7 @@ def test_same_name_split_fragment_refusals_isolate_each_failing_condition():
     people = [
         _person("P1", "Otto", "Brenner", "1882"),
         _person("P2", "Otto", "Brenner", "1882"),
-        _person("P3", "Sterbweiderich", "Brenner"),
+        _person("P3", "Friedrich", "Brenner"),
         _person("P4", "Marta", "Keller"),
     ]
     relationships = [
@@ -791,7 +791,7 @@ def test_borrowed_facts_reads_the_review_index_name_cell():
         # The row names somebody else: the fact is borrowed.
         ("P1", "death_year"): "Mueller, Christiana   18 Jan 1906 Neu Arcis",
         # The row names this person: not borrowed.
-        ("P1", "birth_year"): "Brenner, Otto   1882 Sterbweideenstal",
+        ("P1", "birth_year"): "Brenner, Otto   1882 Friedenstal",
     }
     result = mod.census(people, [], fact_evidence=fact_evidence)
     assert result.borrowed_facts == 1
@@ -870,7 +870,7 @@ def test_spouse_endpoint_conflict_refusals_cover_every_unknown_case():
         # A place-stated pair: the census only contradicts what two sides
         # both state (absence of evidence is never a conflict).
         return [
-            _person("P1", "Otto", "Brenner", "1882", birth_place="Sterbweideenstal"),
+            _person("P1", "Otto", "Brenner", "1882", birth_place="Friedenstal"),
             _person("P3", "Emma", "Keller", "1890"),
         ]
     # no_candidate_data: an export written before S03 carried the data.
@@ -913,7 +913,7 @@ def test_isolated_parent_cell_children_counts_a_withheld_parent_edge():
                 "source http://example.invalid/x)"
             ),
         ),
-        _person("P2", "Sterbweiderich", "Brenner"),
+        _person("P2", "Friedrich", "Brenner"),
         _person("P3", "Emma", "Brenner", "1890"),
     ]
     relationships = [_edge("P2", "parent-child", "P3")]
@@ -940,7 +940,7 @@ def test_isolated_parent_cell_refuses_a_cell_with_no_identity_to_hold_it():
 
 def test_isolated_parent_cell_ignores_people_with_a_recorded_parent():
     mod = _load_script()
-    people = [_person("P1", "Otto", "Brenner", "1882"), _person("P2", "Sterbweiderich", "Brenner")]
+    people = [_person("P1", "Otto", "Brenner", "1882"), _person("P2", "Friedrich", "Brenner")]
     result = mod.census(people, [_edge("P2", "parent-child", "P1")])
     assert result.isolated_parent_cell_children == 0
     assert result.isolated_parent_cell_refusals == {}
@@ -1026,7 +1026,7 @@ def test_contamination_counters_are_byte_identical_across_two_runs(tmp_path, cap
     people = [
         _person("P1", "Otto", "Brenner", "1882"),
         _person("P2", "Otto", "Brenner", "1882"),
-        _person("P3", "Sterbweiderich", "Brenner"),
+        _person("P3", "Friedrich", "Brenner"),
         _person("P4", "Marta", "Brenner"),
     ]
     relationships = [
@@ -1070,7 +1070,7 @@ def test_default_report_stays_name_free_while_the_listing_shows_ids_only(tmp_pat
     listing = capsys.readouterr().out.split("contamination candidates", 1)[1]
     assert "P1" in listing and "P2" in listing
     assert "stable-P" in listing, "the listing must carry a stable-id prefix per id"
-    for leaked in ("Otto", "Brenner", "Sterbweideenstal"):
+    for leaked in ("Otto", "Brenner", "Friedenstal"):
         assert leaked not in listing, f"INV-05: the listing leaked document text {leaked!r}"
 
 
@@ -1135,7 +1135,7 @@ def _contaminated_export(directory: Path) -> Path:
     people = [
         _person("P1", "Otto", "Brenner", "1882"),
         _person("P2", "Otto", "Brenner", "1882"),
-        _person("P3", "Sterbweiderich", "Brenner"),
+        _person("P3", "Friedrich", "Brenner"),
         _person("P4", "Marta", "Brenner"),
         _person("P5", "Otto", "Brenner", "1888"),
         _person(
@@ -1165,7 +1165,7 @@ def _contaminated_export(directory: Path) -> Path:
                     },
                     {
                         "field": "birth_year",
-                        "evidence_text": "Brenner, Otto   1882 Sterbweideenstal",
+                        "evidence_text": "Brenner, Otto   1882 Friedenstal",
                     },
                 ],
                 "warnings": [],
@@ -1207,7 +1207,7 @@ def test_contamination_counters_pin_the_exact_candidate_population(tmp_path, cap
         mod.read_relationships(tmp_path / "fixture_relationships.csv")[0],
         fact_evidence={
             ("P1", "death_year"): "Mueller, Christiana   18 Jan 1906 Neu Arcis",
-            ("P1", "birth_year"): "Brenner, Otto   1882 Sterbweideenstal",
+            ("P1", "birth_year"): "Brenner, Otto   1882 Friedenstal",
         },
         review_warnings={},
     )
@@ -1277,7 +1277,7 @@ def test_same_name_split_missing_birth_names_the_reason_not_the_catch_all():
     # reasons are not fused.
     result = mod.census(
         [
-            _person("P1", "Otto", "Brenner", birth_place="Sterbweideenstal"),
+            _person("P1", "Otto", "Brenner", birth_place="Friedenstal"),
             _person("P2", "Otto", "Brenner", birth_place="Neu Arcis"),
         ],
         [],
@@ -1295,7 +1295,7 @@ def test_same_name_split_pins_one_pair_per_two_ids_not_one_per_run():
         _person("P1", "Otto", "Brenner", "1882"),
         _person("P2", "Otto", "Brenner", "1882"),
         _person("P3", "Otto", "Brenner", "1882"),
-        _person("P4", "Sterbweiderich", "Brenner"),
+        _person("P4", "Friedrich", "Brenner"),
     ]
     parents = [_edge("P4", "parent-child", person_id) for person_id in ("P1", "P2", "P3")]
     result = mod.census(people, parents)
@@ -1389,8 +1389,8 @@ def test_contamination_listing_is_ids_only_and_never_prints_document_text(tmp_pa
     assert mod.main(argv) == 0
     output = capsys.readouterr().out
     for leaked in (
-        "Otto", "Brenner", "Karl", "Keller", "Sterbweiderich", "Marta",
-        "Mueller", "Christiana", "Sterbweideenstal", "Neu Arcis",
+        "Otto", "Brenner", "Karl", "Keller", "Friedrich", "Marta",
+        "Mueller", "Christiana", "Friedenstal", "Neu Arcis",
         str(tmp_path),
     ):
         assert leaked not in output, f"INV-05: the census leaked {leaked!r}"
@@ -1743,7 +1743,7 @@ def _concurrent_union_mixed_export() -> tuple[list[dict[str, str]], list[dict[st
     ))
     # missing_dates: neither union holds a dated child.
     add(_union_family_rows(
-        ("FB", "Sterbweiderich"), ("MB1", "Barbara", "Adler"), ("MB2", "Sophie", "Vogt"),
+        ("FB", "Friedrich"), ("MB1", "Barbara", "Adler"), ("MB2", "Sophie", "Vogt"),
         (("B1", "Ida", ""), ("B2", "Konrad", "")),
         (("B3", "Ludwig", ""), ("B4", "Gustav", "")),
     ))
@@ -2046,7 +2046,7 @@ def test_concurrent_union_mixed_export_report_is_name_free_listing_ids_only(
     assert mod.main(argv) == 0
     default_output = capsys.readouterr().out
     for leaked in (
-        "Karl", "Gustav", "Sterbweiderich", "Johann", "Gerhard", "Heinrich",
+        "Karl", "Gustav", "Friedrich", "Johann", "Gerhard", "Heinrich",
         "Michael", "Peter", "Ludwig", "Arnold", "Erwin", "Otto", "Emma",
         "Marta", "Wilhelm", "Ida", "Konrad", "Sophie", "Barbara", "Dorothea",
         "Rosina", "Anna", "Berta", "Lina", "Brenner", "Vogt", "Keller",
@@ -2215,7 +2215,7 @@ def test_cross_document_refuses_a_stated_place_mismatch():
     two villages."""
     mod = _load_script()
     people, relationships = _cross_document_export(
-        left_place="Sterbweideenstal", right_place="Alt Arcis"
+        left_place="Friedenstal", right_place="Alt Arcis"
     )
     result = mod.census(people, relationships)
     assert result.cross_document_row_candidates == 0
@@ -2223,7 +2223,7 @@ def test_cross_document_refuses_a_stated_place_mismatch():
     assert result.cross_document_row_refusals == {mod.REFUSE_CD_PLACE_MISMATCH: 1}
 
     # One stated place alone settles nothing: a missing datum is not evidence.
-    agreeing, agreeing_relationships = _cross_document_export(left_place="Sterbweideenstal")
+    agreeing, agreeing_relationships = _cross_document_export(left_place="Friedenstal")
     result = mod.census(agreeing, agreeing_relationships)
     assert result.cross_document_row_candidates == 1
 
@@ -2439,13 +2439,13 @@ def _cross_document_mixed_export():
         _cross_document_family("S", "Kessler", left_doc="S-doc", right_doc="S-doc"),
         _cross_document_family("D", "Rehberg", right_birth="14 Nov 1883"),
         _cross_document_family("Y", "Adler", right_birth="1883"),
-        _cross_document_family("C", "Woltdammmann", co_children=1),
+        _cross_document_family("C", "Bergmann", co_children=1),
         _cross_document_family(
             "E", "Steinmark", extra_relationships=[_edge("E-C2", "sibling", "E-C1")]
         ),
         _cross_document_family(
             "P", "Ehrenhold",
-            left_place="Sterbweideenstal", right_place="Alt Arcis",
+            left_place="Friedenstal", right_place="Alt Arcis",
         ),
     ]
     people: list[dict[str, str]] = []
@@ -2603,7 +2603,7 @@ def test_cross_document_mixed_corpus_report_names_nothing_and_the_listing_names_
 
     output = mod.format_report(result)
     for leaked in (
-        "Brenner", "Kessler", "Rehberg", "Adler", "Woltdammmann", "Steinmark",
+        "Brenner", "Kessler", "Rehberg", "Adler", "Bergmann", "Steinmark",
         "Ehrenhold", "Otto", "Wilhelm", "Karl", "Dorothea", "Emma", "Marta",
         "C1", "C2", "S1",
     ):
@@ -2748,7 +2748,7 @@ def test_childlist_row_fact_on_spouse_identity_refuses_when_the_row_names_a_pers
     not a bare child list and belongs to the borrowed-facts counter."""
     mod = _load_script()
     people, relationships, marriages, evidence = _childlist_row_fixture(
-        evidence_text="Kessler, Marta   1886    Sterbweideenstal",
+        evidence_text="Kessler, Marta   1886    Friedenstal",
     )
     result = mod.census(
         people, relationships, fact_evidence=evidence, marriage_records=marriages,
@@ -2766,7 +2766,7 @@ def test_childlist_row_fact_on_spouse_identity_refuses_a_single_name_or_block():
     for text in (
         ", Johann",
         ", 1886",
-        "husband:   Brenner   Otto   1860   Sterbweideenstal",
+        "husband:   Brenner   Otto   1860   Friedenstal",
     ):
         people, relationships, marriages, evidence = _childlist_row_fixture(
             evidence_text=text,
@@ -2882,7 +2882,7 @@ def test_childlist_row_fact_on_spouse_identity_default_report_stays_name_free(
     mod = _load_script()
     people, relationships, marriages, evidence = _childlist_row_fixture(
         extra_fact_evidence=[
-            ("H1", "birth_year", "Brenner, Otto   1860   Sterbweideenstal"),
+            ("H1", "birth_year", "Brenner, Otto   1860   Friedenstal"),
         ],
     )
     people_path, relationships_path, _ = _write_export(tmp_path, people, relationships)
@@ -2908,7 +2908,7 @@ def test_childlist_row_fact_on_spouse_identity_refusal_line_is_fixed_sorted():
     mod = _load_script()
     people, relationships, marriages, evidence = _childlist_row_fixture(
         extra_fact_evidence=[
-            ("H1", "birth_year", "Brenner, Otto   1860   Sterbweideenstal"),
+            ("H1", "birth_year", "Brenner, Otto   1860   Friedenstal"),
             ("N1", "birth_year", ", Johann 1888"),
             ("N2", "birth_year", ", Anna, Maria"),
         ],
@@ -3425,7 +3425,9 @@ def _father_son_fixture(**overrides):
         "father_surname": "Brenner",
         "father_year": "1902",
         "son_id": "G2",
+        "son_given": "Friedrich",
         "son_given": "Sterbweiderich",
+        "son_given": "Friedrich",
         "son_surname": "Brenner",
         "son_year": "1902",
         "related": True,
@@ -3587,7 +3589,9 @@ def test_father_son_spouse_collision_partitions_the_population_and_reconciles():
     people = [
         _person("B1", "Marta", "Kessler", "1879", sex="F"),
         _person("G1", "Karl", "Brenner", "1856"),
+        _person("G2", "Friedrich", "Brenner", "1878"),
         _person("G2", "Sterbweiderich", "Brenner", "1878"),
+        _person("G2", "Friedrich", "Brenner", "1878"),
         _person("B2", "Anna", "Kessler", "1870", sex="F"),
         _person("H1", "Wilhelm", "Vogt", "1840"),
         _person("H2", "Otto", "Vogt", "1872"),
@@ -3673,7 +3677,9 @@ def test_father_son_spouse_collision_report_is_name_free(tmp_path, capsys):
     ) == 0
     output = capsys.readouterr().out
     for leaked in (
+        "Marta", "Karl", "Friedrich", "Kessler", "Brenner", "stable-",
         "Marta", "Karl", "Sterbweiderich", "Kessler", "Brenner", "stable-",
+        "Marta", "Karl", "Friedrich", "Kessler", "Brenner", "stable-",
         "G1", "G2", "B1", "1902", str(tmp_path),
     ):
         assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
@@ -3694,7 +3700,9 @@ def _father_son_bucket_export(directory: Path) -> Path:
         # would_withhold: same-surname grooms, father and son, one event.
         _person("S1", "Marta", "Kessler", "1879", sex="F"),
         _person("F1", "Karl", "Brenner", "1856"),
+        _person("F2", "Friedrich", "Brenner", "1878"),
         _person("F2", "Sterbweiderich", "Brenner", "1878"),
+        _person("F2", "Friedrich", "Brenner", "1878"),
         # serial_remarriage: same family, years apart.
         _person("S2", "Anna", "Kessler", "1870", sex="F"),
         _person("V1", "Wilhelm", "Vogt", "1840"),
@@ -3813,6 +3821,116 @@ def test_father_son_spouse_collision_export_fixture_reconciles(tmp_path, capsys)
     )
 
 
+def test_father_son_spouse_collision_after_the_withheld_union_reports_zero(
+    tmp_path, capsys
+):
+    """The post-guard export shape: zero, with the population moved by exactly
+    the withheld subject.
+
+    The S02 guard withholds the union whose two same-surname grooms are
+    ancestor and descendant, so the bride keeps only the standing son's
+    marriage. Reproduce that on the canonical five-bucket export by dropping
+    the father/bride row from the review index: the would-withhold bucket
+    empties, the other four refusals are untouched, and the twice-married
+    population drops from 5 to 4 because the withheld subject now has one
+    recorded partner. This is the fixture battery's after-count -- the
+    corpus-bound after-number stays the operator's cache-only replay."""
+    import json
+
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    index_path = tmp_path / "fixture_review.json"
+    payload = json.loads(index_path.read_text(encoding="utf-8"))
+    before = [
+        marriage
+        for marriage in payload["marriages"]
+        if marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
+    ]
+    assert len(before) == 1, "the fixture must start with the colliding union"
+    payload["marriages"] = [
+        marriage
+        for marriage in payload["marriages"]
+        if not (
+            marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
+        )
+    ]
+    assert len(payload["marriages"]) == 9, (
+        "exactly the one colliding union must be removed"
+    )
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]) == 0
+    output = capsys.readouterr().out
+
+    assert _father_son_band(output) == (0, 4), output
+    assert _father_son_refusals(output) == {
+        "missing_year": 1,
+        "serial_remarriage": 1,
+        "not_ancestor_related": 1,
+        "different_surname": 1,
+    }, output
+    withheld, population = _father_son_band(output)
+    assert withheld + sum(_father_son_refusals(output).values()) == population
+
+
+def test_father_son_spouse_collision_after_the_withheld_union_reports_zero(
+    tmp_path, capsys
+):
+    """The post-guard export shape: zero, with the population moved by exactly
+    the withheld subject.
+
+    The S02 guard withholds the union whose two same-surname grooms are
+    ancestor and descendant, so the bride keeps only the standing son's
+    marriage. Reproduce that on the canonical five-bucket export by dropping
+    the father/bride row from the review index: the would-withhold bucket
+    empties, the other four refusals are untouched, and the twice-married
+    population drops from 5 to 4 because the withheld subject now has one
+    recorded partner. This is the fixture battery's after-count -- the
+    corpus-bound after-number stays the operator's cache-only replay."""
+    import json
+
+    mod = _load_script()
+    people_path = _father_son_bucket_export(tmp_path)
+    index_path = tmp_path / "fixture_review.json"
+    payload = json.loads(index_path.read_text(encoding="utf-8"))
+    before = [
+        marriage
+        for marriage in payload["marriages"]
+        if marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
+    ]
+    assert len(before) == 1, "the fixture must start with the colliding union"
+    payload["marriages"] = [
+        marriage
+        for marriage in payload["marriages"]
+        if not (
+            marriage["person_a"] == "S1" and marriage["person_b"] == "F1"
+        )
+    ]
+    assert len(payload["marriages"]) == 9, (
+        "exactly the one colliding union must be removed"
+    )
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(tmp_path / "fixture_relationships.csv"),
+    ]) == 0
+    output = capsys.readouterr().out
+
+    assert _father_son_band(output) == (0, 4), output
+    assert _father_son_refusals(output) == {
+        "missing_year": 1,
+        "serial_remarriage": 1,
+        "not_ancestor_related": 1,
+        "different_surname": 1,
+    }, output
+    withheld, population = _father_son_band(output)
+    assert withheld + sum(_father_son_refusals(output).values()) == population
+
+
 # ---------------------------------------------------------------------------
 # Death-fact attribution counter (M069/S01). A death fact whose own evidence
 # row states a birth date contradicting the carrying node's birth is the
@@ -3872,7 +3990,9 @@ def test_death_fact_birth_mismatch_refuses_an_agreeing_birth():
     mismatch: the fact is properly attributed."""
     mod = _load_script()
     people, evidence = _death_fact_fixture(
+        death_text="father:    Kessler        Marta             7 Jan 1892 Friedenstal",
         death_text="father:    Kessler        Marta             7 Jan 1892 Sterbweideenstal",
+        death_text="father:    Kessler        Marta             7 Jan 1892 Friedenstal",
     )
     result = mod.census(people, [], fact_evidence=evidence)
     assert result.death_fact_birth_mismatch == 0
@@ -3956,7 +4076,9 @@ def test_death_fact_birth_mismatch_partitions_the_population_and_reconciles():
     evidence = {
         ("D1", "death_year"): _DEATH_ROW_WITH_BIRTH,
         ("D2", "death_year"): (
+            "father:    Vogt        Anna             7 Jan 1892 Friedenstal"
             "father:    Vogt        Anna             7 Jan 1892 Sterbweideenstal"
+            "father:    Vogt        Anna             7 Jan 1892 Friedenstal"
         ),
         ("D3", "death_year"): _DEATH_ROW_WITH_BIRTH,
         ("D4", "death_year"): (

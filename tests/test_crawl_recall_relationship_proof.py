@@ -9,7 +9,7 @@ The proof is honest on both ends:
   (``crawl.process_search_hit``, queue-less) with the T02 sibling/spouse
   derivation disabled, reproducing exactly what the pre-T02 register
   parser produced: Karl and Gustav (and their three register-mates) are
-  all nodes carrying parent-child edges to the shared parents Sterbweiderich
+  all nodes carrying parent-child edges to the shared parents Friedrich
   and Christiana Quellenfeld, but no sibling edge between the children.
   This is written through the REAL ``export_review`` API into
   ``tmp_path`` -- no test reads a gitignored output directory.
@@ -46,7 +46,7 @@ _LOG = logging.getLogger("test_crawl_recall_relationship_proof")
 _URL = "https://example.invalid/reg_siblings.txt"
 
 # The register replay subjects, in the order the previous run walked them.
-# Every subject becomes a node; the shared parents Sterbweiderich and Christiana
+# Every subject becomes a node; the shared parents Friedrich and Christiana
 # Quellenfeld become nodes via the parent-child facts the register always
 # emitted (pre- and post-T02 alike).
 _SUBJECTS = [
@@ -75,17 +75,17 @@ def _reg_doc(rows: list[str]) -> str:
     )
 
 
-# Four Steinmark children share the same parents (Sterbweiderich + Christiana
+# Four Steinmark children share the same parents (Friedrich + Christiana
 # Quellenfeld): Karl, Gustav, Heinrich and Wilhelm are therefore siblings.
 # Christiana's own row names her father (Peter), so she is a node too.
 REG_SIBLINGS_TEXT = _reg_doc([
-    _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Karl", "20 Oct 1904", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Gustav", "18 Jan 1908", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
     _reg_row("Quellenfeld, Christiana", "23 Jun 1881", "Neu Arcis", "Peter", ""),
 ])

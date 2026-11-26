@@ -88,7 +88,7 @@ def test_date_less_register_sibling_has_no_birth_data_and_a_different_parent_pai
     dated, dateless = sorted(lydias, key=lambda r: r.birth_year is None)
     assert dated.birth_year == "18 Oct 1883"
     assert (dated.father_name(), dated.mother_name()) == (
-        "Sterbweiderich Steinmark",
+        "Friedrich Steinmark",
         "Christiana Quellenfeld",
     )
     # The date-less sibling: no date, but its own parent pair -- exactly the

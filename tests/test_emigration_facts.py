@@ -3,7 +3,7 @@
 A Koblenz family-sheet child row can put a migration remark where a
 birthplace belongs::
 
-    children:                  ElSterbweidee                       to Canada
+    children:                  Elfriede                       to Canada
 
 Read positionally that cell becomes ``birth_place = "to Canada"`` -- wrong
 twice over: nobody was born "to Canada", and the real claim (where the child
@@ -37,7 +37,7 @@ from odessa_tool.normalization import load_variant_table
 
 _SHEET_URL = "https://example.invalid/koblenz_emigration_sheet.txt"
 
-_ELFRIEDE_ROW = "                           ElSterbweidee                       to Canada"
+_ELFRIEDE_ROW = "                           Elfriede                       to Canada"
 _WILHELM_ROW = "                           Wilhelm                        nach Caucasus"
 _ROSINE_ROW = "children:                  Rosine       1 Apr 1886 Wittenberg"
 
@@ -110,17 +110,17 @@ def _facts_by_name(result) -> dict:
 def test_children_row_migration_remark_carries_its_destination():
     facts = _facts_by_name(_extract(_SHEET_TEXT))
 
-    el_Sterbweidee = facts["ElSterbweidee Tannenfeld"]
-    assert el_Sterbweidee.emigration_destination == "Canada"
+    el_friede = facts["Elfriede Tannenfeld"]
+    assert el_friede.emigration_destination == "Canada"
     # The remark is not a birthplace, and it is not a birth year either.
-    assert el_Sterbweidee.birth_place is None
-    assert el_Sterbweidee.birth_year is None
+    assert el_friede.birth_place is None
+    assert el_friede.birth_year is None
 
 
 def test_children_row_migration_remark_cites_the_verbatim_row():
     facts = _facts_by_name(_extract(_SHEET_TEXT))
 
-    evidence = facts["ElSterbweidee Tannenfeld"].evidence["emigration_destination"]
+    evidence = facts["Elfriede Tannenfeld"].evidence["emigration_destination"]
     # The evidence is the row's own source line, copied verbatim -- not a
     # reconstructed paraphrase and not the date/place cell alone.
     assert evidence == _ELFRIEDE_ROW
@@ -149,24 +149,24 @@ def test_the_whole_destination_is_kept_as_one_value():
     sheet = (
         "husband:   Tannenfeld     Gottlieb     2 Feb 1862 Wittenberg\n"
         "wife:      Dornbrunn      Anna Maria   5 Apr 1870 Wittenberg\n"
-        "children:                  ElSterbweidee                       to South America\n"
+        "children:                  Elfriede                       to South America\n"
     )
     facts = _facts_by_name(_extract(sheet))
-    assert facts["ElSterbweidee Tannenfeld"].emigration_destination == "South America"
+    assert facts["Elfriede Tannenfeld"].emigration_destination == "South America"
 
 
 def test_migration_remark_after_a_real_birth_cell_keeps_both():
     sheet = (
         "husband:   Tannenfeld     Gottlieb     2 Feb 1862 Wittenberg\n"
         "wife:      Dornbrunn      Anna Maria   5 Apr 1870 Wittenberg\n"
-        "children:                  ElSterbweidee     1 Apr 1886 Wittenberg      to Canada\n"
+        "children:                  Elfriede     1 Apr 1886 Wittenberg      to Canada\n"
     )
     facts = _facts_by_name(_extract(sheet))
 
-    el_Sterbweidee = facts["ElSterbweidee Tannenfeld"]
-    assert el_Sterbweidee.birth_year == "1 Apr 1886"
-    assert el_Sterbweidee.birth_place == "Wittenberg"
-    assert el_Sterbweidee.emigration_destination == "Canada"
+    el_friede = facts["Elfriede Tannenfeld"]
+    assert el_friede.birth_year == "1 Apr 1886"
+    assert el_friede.birth_place == "Wittenberg"
+    assert el_friede.emigration_destination == "Canada"
 
 
 def test_extraction_logs_one_count_line_per_document(caplog):
@@ -331,7 +331,7 @@ def _named(graph, given: str, surname: str):
 def test_crawl_records_the_emigration_statement_with_the_verbatim_row(monkeypatch):
     graph = _run(monkeypatch, _SHEET_TEXT, "test_emigration_facts_e2e")
 
-    people = _named(graph, "ElSterbweidee", "Tannenfeld")
+    people = _named(graph, "Elfriede", "Tannenfeld")
     assert people, [p.display_name() for p in graph.people()]
     person = people[0]
 
@@ -394,7 +394,7 @@ def test_crawl_records_siberia_only_as_a_death_place(monkeypatch):
 # ----------------------------------------------------------------------
 
 def test_the_field_is_a_statement_backed_derived_property():
-    person = Person("P1", "ElSterbweidee", "Tannenfeld")
+    person = Person("P1", "Elfriede", "Tannenfeld")
     source = FactSource(_SHEET_URL, _ELFRIEDE_ROW)
 
     statement = person._append_statement(
@@ -411,7 +411,7 @@ def test_the_field_is_a_statement_backed_derived_property():
 def test_the_csv_carries_the_emigration_statement(tmp_path):
     graph = PersonGraph()
     person = graph.get_or_create_person(
-        "ElSterbweidee", "Tannenfeld", load_variant_table(), 0,
+        "Elfriede", "Tannenfeld", load_variant_table(), 0,
     )
     graph.merge_person_attrs(
         person.id,

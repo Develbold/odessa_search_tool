@@ -26,7 +26,7 @@ _DOC_B_URL = "https://example.invalid/family_b.txt"
 # record's own parent PAIR is the signal that splits them (one identity per
 # pair), instead of rejecting the second family's parents.
 _FAMILY_A_TEXT = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1870 Arzis\n"
     "wife:      Mueller         Anna             1 Jan 1873 Arzis\n"
     "children:                  Otto             1 Jan 1900 Arzis\n"
 )
@@ -79,7 +79,7 @@ def test_run_crawl_splits_a_third_parent_onto_the_pair_identity(monkeypatch):
     # Endpoint SETS, never node counts: each Otto identity carries exactly
     # one family's parent pair, and both relationships survive the split.
     pair_sets = {_parent_names(otto) for otto in otti}
-    assert frozenset({("Sterbweiderich", "Weber"), ("Anna", "Mueller")}) in pair_sets
+    assert frozenset({("Friedrich", "Weber"), ("Anna", "Mueller")}) in pair_sets
     assert frozenset({("Karl", "Weber"), ("Berta", "Schmidt")}) in pair_sets, (
         "the second family's parent pair must keep its parent-child edges on "
         "a distinct Otto identity instead of being rejected"
@@ -143,7 +143,7 @@ def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monk
     assert rel_types == {"spouse"}
 
 
-# Real-world bug: a son named after his father ("Sterbweiderich Weber", both
+# Real-world bug: a son named after his father ("Friedrich Weber", both
 # the husband and one of the children) collapses into one Person node.
 # That node then looks like both a parent (of every child, via the
 # family-sheet parent-child fact) and a sibling (of the other children,
@@ -151,10 +151,10 @@ def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monk
 # gets processed first used to win by accident of extraction order,
 # sometimes orphaning a child from their real parents' FAM.
 _NAME_COLLISION_SHEET_TEXT = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1870 Arzis\n"
     "wife:      Mueller         Christina        1 Jan 1873 Arzis\n"
     "children:                  Otto             1 Jan 1900 Arzis\n"
-    "                           Sterbweiderich        1 Jan 1902 Arzis\n"
+    "                           Friedrich        1 Jan 1902 Arzis\n"
 )
 
 
@@ -188,14 +188,14 @@ def test_run_crawl_prefers_parent_child_over_conflicting_sibling(monkeypatch):
 
     people = list(graph.people())
     otto = next(p for p in people if p.primary_given == "Otto")
-    Sterbweiderichs = [p for p in people if p.primary_given == "Sterbweiderich" and p.primary_surname == "Weber"]
+    friedrichs = [p for p in people if p.primary_given == "Friedrich" and p.primary_surname == "Weber"]
     # The father and his same-named son are now correctly kept as two
     # distinct people (identity_suffix, disambiguated by birth year),
     # rather than one node that looks like both Otto's parent and his
     # sibling -- so there's no contradiction left to tie-break at all.
-    assert len(Sterbweiderichs) == 2, "father and son named Sterbweiderich must be kept as distinct people"
-    father = next(p for p in Sterbweiderichs if p.birth_year == "1 Jan 1870")
-    brother = next(p for p in Sterbweiderichs if p.birth_year == "1 Jan 1902")
+    assert len(friedrichs) == 2, "father and son named Friedrich must be kept as distinct people"
+    father = next(p for p in friedrichs if p.birth_year == "1 Jan 1870")
+    brother = next(p for p in friedrichs if p.birth_year == "1 Jan 1902")
     assert any("kept distinct" in note for note in brother.notes)
 
     families = graph.families()

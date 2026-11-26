@@ -69,7 +69,7 @@ def _kinship_graph() -> tuple[PersonGraph, dict[str, object]]:
     """
     graph = PersonGraph()
     karl = _p(graph, _ROOT_GIVEN, _ROOT_SURNAME)
-    Sterbweiderich = _p(graph, "Sterbweiderich", "Mustermann")
+    friedrich = _p(graph, "Friedrich", "Mustermann")
     christine = _p(graph, "Christine", "Mueller")
     anna = _p(graph, "Anna", "Weber")
     wilhelm = _p(graph, "Wilhelm", "Weber")
@@ -81,8 +81,8 @@ def _kinship_graph() -> tuple[PersonGraph, dict[str, object]]:
     adele = _p(graph, "Adele", "Vogt")
     lydia = _p(graph, "Lydia", "Vogt")
 
-    _spouse(graph, Sterbweiderich, christine)
-    _pc(graph, Sterbweiderich, karl)
+    _spouse(graph, friedrich, christine)
+    _pc(graph, friedrich, karl)
     _pc(graph, christine, karl)
 
     _spouse(graph, karl, anna)
@@ -103,7 +103,7 @@ def _kinship_graph() -> tuple[PersonGraph, dict[str, object]]:
 
     return graph, {
         "root": karl,
-        "father": Sterbweiderich,
+        "father": friedrich,
         "mother": christine,
         "spouse": anna,
         "spouse_father": wilhelm,

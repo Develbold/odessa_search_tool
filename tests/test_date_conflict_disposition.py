@@ -59,7 +59,7 @@ _HUSBAND_GIVEN = "Otto"
 _HUSBAND_SURNAME = "Ahrensfeld"
 _WIFE_GIVEN = "Marta"
 _WIFE_SURNAME = "Winteraue"
-_CHILD_A_GIVEN = "Sterbweiderich"  # the child named on the first sheet
+_CHILD_A_GIVEN = "Friedrich"  # the child named on the first sheet
 _CHILD_B_GIVEN = "Anna"  # the child named on the second sheet
 _PLACE = "Kassel"
 

@@ -1102,7 +1102,7 @@ def test_compare_output_never_echoes_the_baseline_path(tmp_path, capsys):
     must not print where it was read from -- in text or JSON mode."""
     index_path, cache_dir = _main_fixture(tmp_path)
     current = _COVERAGE.build_report(index_path, cache_dir=cache_dir)
-    baseline_path = _write_baseline(tmp_path, _copy_record(current), name="AchterWoltdamm_baseline.json")
+    baseline_path = _write_baseline(tmp_path, _copy_record(current), name="Achterberg_baseline.json")
 
     for extra in ([], ["--json"]):
         assert _COVERAGE.main([

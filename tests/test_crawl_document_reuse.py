@@ -21,15 +21,15 @@ _URL = "https://example.invalid/leipzig.txt"
 # matches the first sheet; only Adam Ahrensfeld matches the second.
 _DOC = (
     "husband:   Ahrensfeld          Johann            24 Feb 1898 Leipzig\n"
-    "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+    "wife:      Steinmark        Magdalena         25 Dec 1894 Friedenstal\n"
     "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
+    "mother:    Bergholz       Maria              8 Jun 1875 Kulm\n"
     "\n"
     "husband:   Ahrensfeld          Daniel            14 Dec 1909 Leipzig    m. 12 Nov 1933 in Leipzig\n"
     "wife:      Quirlbach            Maria             23 May 1909 Leipzig\n"
     "children:                  Arnold            23 Apr 1935 Leipzig\n"
     "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-    "mother:    Woltdammholz       Maria              8 Jun 1875 Kulm\n"
+    "mother:    Bergholz       Maria              8 Jun 1875 Kulm\n"
 )
 # What the search result alone shows -- the matched line, not the sheet.
 _SNIPPET = "father:    Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"

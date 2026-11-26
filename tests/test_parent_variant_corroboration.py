@@ -44,23 +44,23 @@ _URL_SHEET = "https://example.invalid/parent-variant-sheet.txt"
 
 # The mother cell is always the "Christine" spelling and the subject is
 # "Christiana": no exact cell exists, so the variant fallback is the only
-# path to a couple.  The father cell (Sterbweiderich Steinmark) is the co-parent.
+# path to a couple.  The father cell (Friedrich Steinmark) is the co-parent.
 _VARIANT_ONLY_REGISTER = """Neu Arcis Birth Records, 1880-1910 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia             18 Oct 1883 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 14
-Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 16
-Steinmark, Heinrich           5 Apr 1902 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 17
-Kessler, Magdalene           15 Jul 1860 Arzis         Sterbweiderich       Weber, Christina        2766533/1 18
+Steinmark, Lydia             18 Oct 1883 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 14
+Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 16
+Steinmark, Heinrich           5 Apr 1902 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 17
+Kessler, Magdalene           15 Jul 1860 Arzis         Friedrich       Weber, Christina        2766533/1 18
 Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann          Quellmoor, Eva          2766532/1 109
 Tannberg, Alexander           9 Dec 1904 Arzis         Georg           Kienholz, Katharina     2766533/1 19
 """
 
 # A family sheet that records the SAME couple by the mother's exact
-# spelling, so the graph already knows Christiana and Sterbweiderich are married
+# spelling, so the graph already knows Christiana and Friedrich are married
 # before the variant-only register is read.
 _COUPLE_SHEET = (
-    "husband:  Steinmark   Sterbweiderich   1 Jan 1855 Arzis\n"
+    "husband:  Steinmark   Friedrich   1 Jan 1855 Arzis\n"
     "wife:     Dornfeld    Christiana  1 Jan 1858 Arzis\n"
 )
 
@@ -197,10 +197,10 @@ def test_variant_parent_cell_is_admitted_when_the_spouse_pair_is_recorded(caplog
     # The couple is already recorded from an exact-spelling family sheet, so
     # the variant mother cell is corroborated rather than guessed.
     _hit(graph, christiana, _COUPLE_SHEET, _URL_SHEET)
-    Sterbweiderich = next(
+    friedrich = next(
         p for p in graph.people() if p.primary_surname == "Steinmark"
     )
-    assert _has_edge(graph, christiana.id, Sterbweiderich.id, "spouse"), (
+    assert _has_edge(graph, christiana.id, friedrich.id, "spouse"), (
         "precondition: the exact-spelling sheet records the couple"
     )
 
@@ -254,7 +254,7 @@ def test_variant_parent_cell_is_admitted_when_the_child_edge_is_recorded(monkeyp
         birth_year="18 Oct 1883",
         birth_place="Neu Arcis",
         parent_match_mode="variant",
-        co_parent_name="Sterbweiderich Steinmark",
+        co_parent_name="Friedrich Steinmark",
     )
     _run_candidates(monkeypatch, graph, christiana, [candidate], _URL_REGISTER)
 
@@ -356,7 +356,7 @@ def test_variant_candidate_with_malformed_co_parent_name_is_withheld(monkeypatch
     graph = PersonGraph()
     subject = _subject(graph, "Christiana", "Dornfeld")
     candidate = RelationCandidate(
-        raw_name="Sterbweiderich Steinmark",
+        raw_name="Friedrich Steinmark",
         relation_type="spouse",
         role="subject-is-spouse",
         confidence=0.85,
@@ -364,7 +364,7 @@ def test_variant_candidate_with_malformed_co_parent_name_is_withheld(monkeypatch
         evidence_snippet="register row",
         document_url=_URL_REGISTER,
         parent_match_mode="variant",
-        co_parent_name="Sterbweiderich",  # bare given name, not a person
+        co_parent_name="Friedrich",  # bare given name, not a person
     )
 
     _run_candidates(monkeypatch, graph, subject, [candidate], _URL_REGISTER)
@@ -384,7 +384,7 @@ def test_variant_candidate_with_unparseable_birth_data_is_not_corroborated(monke
     graph = PersonGraph()
     subject = _subject(graph, "Christiana", "Dornfeld")
     candidate = RelationCandidate(
-        raw_name="Sterbweiderich Steinmark",
+        raw_name="Friedrich Steinmark",
         relation_type="spouse",
         role="subject-is-spouse",
         confidence=0.85,
@@ -394,7 +394,7 @@ def test_variant_candidate_with_unparseable_birth_data_is_not_corroborated(monke
         birth_year="year unknown",
         birth_place="Arzis",
         parent_match_mode="variant",
-        co_parent_name="Sterbweiderich Steinmark",
+        co_parent_name="Friedrich Steinmark",
     )
 
     _run_candidates(monkeypatch, graph, subject, [candidate], _URL_REGISTER)

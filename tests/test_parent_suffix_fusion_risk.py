@@ -20,7 +20,7 @@ INV-05: every person here is synthetic.  The names come from
 ``scripts/scan_personal_data.py``'s committed ``SYNTHETIC_POOL`` (Anna,
 Johann, Maria, Eva, Otto, Ida, Georg, Peter, Konrad, Gustav, Karl, Braun,
 Steinmark, Fischer) and the places are committed place spellings
-(Sterbweideenstal, Alt Arcis).  The CSVs are written to ``tmp_path`` only.
+(Friedenstal, Alt Arcis).  The CSVs are written to ``tmp_path`` only.
 
 The main fixture is deliberately census-shaped, and its numbers are pinned
 below (they are a design, not a recorded run):
@@ -84,10 +84,10 @@ MAIN_PEOPLE = (
     ("C1", "Maria", "Steinmark", "1892", "Alt Arcis", "", ""),
     ("C2", "Maria", "Steinmark", "1894", "Alt Arcis", "", ""),
     # D: same name and birth year, different birth places.
-    ("D1", "Eva", "Fischer", "1880", "Sterbweideenstal", "", ""),
+    ("D1", "Eva", "Fischer", "1880", "Friedenstal", "", ""),
     ("D2", "Eva", "Fischer", "1880", "Alt Arcis", "", ""),
     # E: same name/birth data, different death places.
-    ("E1", "Otto", "Fischer", "1875", "Alt Arcis", "1950", "Sterbweideenstal"),
+    ("E1", "Otto", "Fischer", "1875", "Alt Arcis", "1950", "Friedenstal"),
     ("E2", "Otto", "Fischer", "1875", "Alt Arcis", "1950", "Alt Arcis"),
     # F: exact duplicate with no parent data -> unclassified (no cause
     # separates them; the census reports it rather than guessing).
@@ -476,7 +476,7 @@ def test_report_is_name_free_and_carries_every_bucket(tmp_path, capsys):
     for leaked in (
         "Anna", "Johann", "Maria", "Eva", "Otto", "Ida", "Georg", "Peter",
         "Konrad", "Gustav", "Braun", "Steinmark", "Fischer",
-        "Sterbweideenstal", "Alt Arcis",
+        "Friedenstal", "Alt Arcis",
         "A1", "B2", "F1", "PA", "U1",
         str(tmp_path), "corpus_people.csv", "corpus_relationships.csv",
     ):
@@ -759,7 +759,7 @@ def _fact_set_indexes(tmp_path):
                 "primary_surname": "Braun",
                 "facts": [
                     {"field": "birth_year", "value": "1880"},
-                    {"field": "birth_place", "value": "Sterbweideenstal"},
+                    {"field": "birth_place", "value": "Friedenstal"},
                     {"field": "sex", "value": "F"},
                 ],
             },
@@ -779,7 +779,7 @@ def _fact_set_indexes(tmp_path):
                 "facts": [
                     # same key+field, revised value -> one lost, one gained
                     {"field": "birth_year", "value": "1881"},
-                    {"field": "birth_place", "value": "Sterbweideenstal"},
+                    {"field": "birth_place", "value": "Friedenstal"},
                     {"field": "sex", "value": "F"},
                     # a genuinely new triple -> gained
                     {"field": "death_year", "value": "1950"},

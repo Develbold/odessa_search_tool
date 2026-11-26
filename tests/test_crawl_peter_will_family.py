@@ -88,8 +88,8 @@ _DEATH_REGISTER = _register(
         _reg_row("Kienholz, Peter", "28 Dec", "1864 Sarata", "", "", pge="14"),
         _reg_row("Kienholz, Christina", "20 Oct", "1867 Neu Arcis", "Peter", "Quellmoor, Rosine", pge="15"),
         _reg_row("Dornfeld, Jakob", "28 Dec", "1861 Neu Arcis", "Johann", "Quellmoor, Eva", pge="109"),
-        _reg_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Sterbweiderich", "Weber, Christina", pge="18"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="19"),
+        _reg_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Friedrich", "Weber, Christina", pge="18"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="19"),
     ],
 )
 
@@ -100,7 +100,7 @@ _BIRTH_REGISTER = _register(
         _reg_row("Kienholz, Gottlieb", "12 Mar", "1868 Neu Arcis", "Peter", "Quellmoor, Rosine", pge="15"),
         _reg_row("Kienholz, Magdalene", "3 Jul", "1872 Neu Arcis", "Peter", "Quellmoor, Rosine", pge="16"),
         _reg_row("Dornfeld, Jakob", "28 Dec", "1861 Neu Arcis", "Johann", "Quellmoor, Eva", pge="109"),
-        _reg_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Sterbweiderich", "Weber, Christina", pge="18"),
+        _reg_row("Kessler, Magdalene", "15 Jul", "1860 Arzis", "Friedrich", "Weber, Christina", pge="18"),
     ],
 )
 

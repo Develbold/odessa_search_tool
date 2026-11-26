@@ -358,7 +358,7 @@ def _michael_coupled_parent(graph: PersonGraph, *, death_on_parent: bool):
     mother = _person(graph, "Euphrosina", "Kienholz", sex="F")
     children = [
         _person(graph, "Wilhelm", "Kienholz", birth_year="1881"),
-        _person(graph, "Sterbweiderich", "Kienholz", birth_year="1886"),
+        _person(graph, "Friedrich", "Kienholz", birth_year="1886"),
         _person(graph, "Gustav", "Kienholz", birth_year="1892"),
     ]
     for child in children:
@@ -467,7 +467,7 @@ def test_child_within_the_parents_own_family_window_keeps_its_edge():
     mother = _person(graph, "Euphrosina", "Kienholz", sex="F")
     first = _person(graph, "Wilhelm", "Kienholz", birth_year="1881")
     second = _person(graph, "Gustav", "Kienholz", birth_year="1886")
-    late = _person(graph, "Sterbweiderich", "Kienholz", birth_year="1884")
+    late = _person(graph, "Friedrich", "Kienholz", birth_year="1884")
     for child in (first, second, late):
         _edge(graph, mother.id, child.id, "parent-child")
 
@@ -518,6 +518,6 @@ def test_ledger_lines_for_both_cleanups_carry_ids_and_years_but_no_names(caplog)
     for line in lines:
         assert "person=P" in line
         for name in ("Ludwig", "Kienholz", "Michael", "Euphrosina", "Christine",
-                     "Wilhelm", "Sterbweiderich", "Gustav", "Christiana", "Sophie"):
+                     "Wilhelm", "Friedrich", "Gustav", "Christiana", "Sophie"):
             assert name not in line
         assert "synthetic-coupled" not in line and "example.invalid" not in line

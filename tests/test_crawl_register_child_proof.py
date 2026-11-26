@@ -14,7 +14,7 @@ The proof is honest on both ends:
 - The *previous export* is built through the REAL engine seam
   (``crawl.process_search_hit``, queue-less) with S01's parent->child
   derivation disabled, reproducing exactly what the pre-S01 register
-  parser produced: the two parents are nodes (Sterbweiderich is the replayed
+  parser produced: the two parents are nodes (Friedrich is the replayed
   subject, Christiana is minted by the register's spouse derivation), but
   their children -- including Lydia, the recall target -- are not.  It is
   written through the REAL ``export_review`` API into ``tmp_path``; no
@@ -55,7 +55,7 @@ _URL = "https://example.invalid/reg_children_proof.txt"
 # The register replay subjects: the two parents, each of whom occurs only
 # in the Father/Mother cells and never in a name row of its own.
 _SUBJECTS = [
-    ("Sterbweiderich", "Steinmark"),
+    ("Friedrich", "Steinmark"),
     ("Christiana", "Quellenfeld"),
 ]
 
@@ -79,19 +79,19 @@ def _reg_doc(rows: list[str]) -> str:
     )
 
 
-# Five children of Sterbweiderich Steinmark + Christiana Quellenfeld.  NEITHER
+# Five children of Friedrich Steinmark + Christiana Quellenfeld.  NEITHER
 # parent has a name row: both occur only in the Father/Mother cells, which
 # is exactly the shape the parent->child derivation exists for.
 REG_CHILDREN_TEXT = _reg_doc([
-    _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Pauline", "25 Oct 1909", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Pauline", "25 Oct 1909", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Emma", "3 Jul 1910", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
-    _reg_row("Steinmark, Otto", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    _reg_row("Steinmark, Otto", "9 Sep 1906", "Neu Arcis", "Friedrich",
              "Quellenfeld, Christiana"),
 ])
 
@@ -125,7 +125,7 @@ def _export_person(index: dict, given: str, surname: str):
 
 def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypatch):
     """The slice demo end to end: a missing-person recall filed as
-    "Lydia Steinmark, child of Sterbweiderich Steinmark" is ``still_missing``
+    "Lydia Steinmark, child of Friedrich Steinmark" is ``still_missing``
     under the pre-S01 register parser (parent->child derivation disabled)
     and flips to ``now_found`` under the current engine -- with the
     replayed graph carrying parent-child edges from BOTH parents, so the
@@ -150,15 +150,15 @@ def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypat
 
     # -- Build the PRE-S01 export through the real engine seam + writer. ---
     prev_graph = _build_register_graph()
-    index_path = tmp_path / "Steinmark_Sterbweiderich_review.json"
-    documents_dir = tmp_path / "Steinmark_Sterbweiderich_review_documents"
+    index_path = tmp_path / "Steinmark_Friedrich_review.json"
+    documents_dir = tmp_path / "Steinmark_Friedrich_review_documents"
     export_review(
         prev_graph,
         {_URL: REG_CHILDREN_TEXT},
         {},
         index_path,
         documents_dir,
-        subject_given="Sterbweiderich",
+        subject_given="Friedrich",
         subject_surname="Steinmark",
         linked_ids=None,
         review_graphs_dir=None,
@@ -166,9 +166,9 @@ def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypat
 
     # -- Honesty precondition: both parents are present, the child is not. -
     index = json.loads(index_path.read_text(encoding="utf-8"))
-    Sterbweiderich = _export_person(index, "Sterbweiderich", "Steinmark")
+    friedrich = _export_person(index, "Friedrich", "Steinmark")
     christiana = _export_person(index, "Christiana", "Quellenfeld")
-    assert Sterbweiderich is not None, "the replayed subject must be a node"
+    assert friedrich is not None, "the replayed subject must be a node"
     assert christiana is not None, "the register's spouse derivation must mint the other parent"
     assert _export_person(index, *_RECALL_TARGET) is None, (
         "the pre-S01 export must NOT carry the child -- the gap is the "
@@ -179,8 +179,8 @@ def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypat
     store = VerdictStore.for_index(index_path)
     rec = store.record_recall_person(
         given="Lydia", surname="Steinmark", relation="child",
-        anchor_person_id=Sterbweiderich["id"],
-        comment="Lydia is Sterbweiderich's child per the register's Father cell",
+        anchor_person_id=friedrich["id"],
+        comment="Lydia is Friedrich's child per the register's Father cell",
     )
 
     # -- Before (pre-S01 parser, still disabled): still_missing. -----------
@@ -205,10 +205,10 @@ def test_recall_closes_against_a_derived_register_child_edge(tmp_path, monkeypat
     export = review_harness.load_review_export(index_path)
     replay = review_replay.replay_graph(export)
     lydia_key = person_identity_key("Lydia", "Steinmark", export.variant_table)
-    Sterbweiderich_key = export.person_keys[Sterbweiderich["id"]]
+    friedrich_key = export.person_keys[friedrich["id"]]
     christiana_key = export.person_keys[christiana["id"]]
 
-    assert (Sterbweiderich_key, lydia_key) in replay.parent_child_pairs, (
+    assert (friedrich_key, lydia_key) in replay.parent_child_pairs, (
         "the Father cell must derive the parent-child edge"
     )
     assert (christiana_key, lydia_key) in replay.parent_child_pairs, (

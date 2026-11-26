@@ -401,7 +401,7 @@ explorer is how you read it. Point the tool at an existing export's
 review index:
 
 ```
-odessa-tool review-serve odessa_results/GruneWoltdamm_Wilhelm_review.json
+odessa-tool review-serve odessa_results/Gruneberg_Wilhelm_review.json
 ```
 
 and open the URL it prints -- http://127.0.0.1:8765 by default (`--port`
@@ -948,7 +948,7 @@ corpus offline and answers one question per record, of three kinds:
   still-missing or now-found.
 
 ```
-odessa-tool review-harness odessa_results/GruneWoltdamm_Wilhelm_review.json
+odessa-tool review-harness odessa_results/Gruneberg_Wilhelm_review.json
 ```
 
 The report starts with one counts line -- how many incorrect verdicts

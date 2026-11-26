@@ -34,7 +34,7 @@ _OLD_ID = "p1/birth_year"
 _NEW_ID = "p7/birth_year"
 _RECORDED_AT = "2026-01-02T03:04:05+00:00"
 _KEY = "wilhelm gruneberg|birth_year|1895"
-_STABLE_ID = "sfid-gruneWoltdamm-birth-1895"
+_STABLE_ID = "sfid-gruneberg-birth-1895"
 
 
 def _record(
@@ -742,7 +742,7 @@ def test_export_hook_reanchors_a_stranded_sidecar(
     stranded record is appended under the fresh export's fact id -- and a
     second run appends nothing."""
     assert _export_run(monkeypatch, tmp_path) == 0
-    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index_path = tmp_path / "Gruneberg_Wilhelm_review.json"
     birth = _birth_fact(index_path)
     sidecar = store_path_for_index(index_path)
     _write_stranded(sidecar, birth["stable_fact_id"])
@@ -774,7 +774,7 @@ def test_no_verdict_migration_restores_the_pre_m066_behavior(
     """The rollback flag: the export is still written, the sidecar is not
     touched at all, and no migration line is logged."""
     assert _export_run(monkeypatch, tmp_path) == 0
-    index_path = tmp_path / "GruneWoltdamm_Wilhelm_review.json"
+    index_path = tmp_path / "Gruneberg_Wilhelm_review.json"
     birth = _birth_fact(index_path)
     sidecar = store_path_for_index(index_path)
     _write_stranded(sidecar, birth["stable_fact_id"])

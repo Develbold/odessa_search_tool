@@ -89,11 +89,11 @@ _BVD_DEATH_ROWS = [
              "Ludwig", "Mueller, Christina", "1766533/1", "15"),
     _bvd_row("Dornfeld, Jakob", "7 Oct", "1878", "Arzis", "Arzis",
              "Adam", "Quellmoor, Eva", "1766532/1", "109"),
-    _bvd_row("Quellenfeld, Eva", "15 Jan", "1880", "Sterbweideenstal", "Sterbweideenstal",
+    _bvd_row("Quellenfeld, Eva", "15 Jan", "1880", "Friedenstal", "Friedenstal",
              "Peter", "Dornbrunn, Maria", "2766533/1", "14"),
     _bvd_row("Ahornbeck, Otto", "28 Dec", "1881", "Neu Arcis", "Neu Arcis",
-             "Sterbweiderich", "Quellenfeld, Christiana", "2766533/1", "16"),
-    _bvd_row("Woltdammmann, Ida", "23 Sept", "1882", "Arzis", "Arzis",
+             "Friedrich", "Quellenfeld, Christiana", "2766533/1", "16"),
+    _bvd_row("Bergmann, Ida", "23 Sept", "1882", "Arzis", "Arzis",
              "Wilhelm", "Silberaue, Katharina", "2766532/1", "9"),
 ]
 
@@ -207,8 +207,8 @@ def test_a_birth_date_column_on_a_death_register_still_disagrees():
         "Neu Arcis Death Records (synthetic)",
         "",
         "Last, First     D/M   Year   Birth Date       Father          Mother",
-        "Steinmark, Otto        1853   Arzis             Sterbweiderich       Mueller, Christina",
-        "Steinmark, Ida         1854   Arzis             Sterbweiderich       Mueller, Christina",
+        "Steinmark, Otto        1853   Arzis             Friedrich       Mueller, Christina",
+        "Steinmark, Ida         1854   Arzis             Friedrich       Mueller, Christina",
     ]) + "\n"
     index, header = _find_header(doc)
     assert _derive_record_kind(doc, index, header) == (None, REFUSAL_KIND_DISAGREES)
@@ -221,8 +221,8 @@ def test_a_birth_place_column_on_a_birth_register_is_unchanged():
         "Neu Arcis Birth Records, 1870-1885 (synthetic)",
         "",
         "Last, First                    D/M   Year Birth Place       Father          Mother",
-        "Steinmark, Otto                3 Sep 1876 Neu Arcis         Sterbweiderich       Mueller, Christina",
-        "Steinmark, Ida                12 Aug 1874 Neu Arcis         Sterbweiderich       Mueller, Christina",
+        "Steinmark, Otto                3 Sep 1876 Neu Arcis         Friedrich       Mueller, Christina",
+        "Steinmark, Ida                12 Aug 1874 Neu Arcis         Friedrich       Mueller, Christina",
     ]) + "\n"
     index, header = _find_header(doc)
     assert _derive_record_kind(doc, index, header) == ("birth", None)
@@ -235,8 +235,8 @@ def test_a_birth_place_column_on_a_birth_register_is_unchanged():
 _REG_FM_DOC = """Neu Arcis Birth Records, 1900-1920 (synthetic)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
@@ -248,7 +248,7 @@ def test_the_plain_reg_fm_shape_keeps_its_birth_roles():
     magdalene = next(r for r in rows if r.given == "Magdalene")
     assert (magdalene.birth_year, magdalene.birth_place) == ("18 Jan 1908", "Neu Arcis")
     assert (magdalene.death_year, magdalene.death_place) == (None, None)
-    assert magdalene.father_name() == "Sterbweiderich Steinmark"
+    assert magdalene.father_name() == "Friedrich Steinmark"
     assert magdalene.mother_name() == "Christiana Quellenfeld"
 
 

@@ -76,7 +76,7 @@ _BIRTH = _register(
         _reg_row("Farnwald, Christiana", "3 Jul", "1872 Neu Arcis", "Ludwig", "Farnwald, Anna"),
         _reg_row("Farnwald, Gustav", "1 Jan", "1882 Neu Arcis", "Ludwig", "Farnwald, Anna"),
         _reg_row("Kessler, Jakob", "28 Dec", "1861 Neu Arcis", "Johann", "Moosbeck, Eva"),
-        _reg_row("Dornfeld, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Quellmoor, Christina"),
     ],
 )
 # The infant's own death row (14 Aug 1848) plus rows for unrelated people.
@@ -85,10 +85,10 @@ _DEATH = _register(
     [
         _reg_row("Farnwald, Anna", "14 Aug", "1848 Neu Arcis", "", ""),
         _reg_row("Kessler, Jakob", "28 Dec", "1871 Neu Arcis", "Johann", "Moosbeck, Eva"),
-        _reg_row("Dornfeld, Magdalene", "15 Jul", "1870 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Magdalene", "15 Jul", "1870 Arzis", "Friedrich", "Quellmoor, Christina"),
         _reg_row("Kessler, Eva", "3 Sep", "1878 Arzis", "Johann", "Moosbeck, Eva"),
-        _reg_row("Dornfeld, Otto", "2 Mar", "1874 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
-        _reg_row("Dornfeld, Ida", "2 Mar", "1876 Arzis", "Sterbweiderich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Otto", "2 Mar", "1874 Arzis", "Friedrich", "Quellmoor, Christina"),
+        _reg_row("Dornfeld, Ida", "2 Mar", "1876 Arzis", "Friedrich", "Quellmoor, Christina"),
     ],
 )
 # The family sheet: the wife row states no dates of its own, so the couple
@@ -97,7 +97,7 @@ _SHEET = (
     "husband:  Farnwald     Ludwig     1 Jan 1815 Sarata\n"
     "wife:     Farnwald     Anna                      m. 1875 in Neu Arcis\n"
     "children:              Christiana 1 Jan 1876 Neu Arcis\n"
-    "                       Sterbweiderich  1 Jan 1879 Neu Arcis\n"
+    "                       Friedrich  1 Jan 1879 Neu Arcis\n"
 )
 # The same-named adult fragment: the source states her own birth here. The
 # crawl merges that stated 1835 birth into the 1848 identity as a source

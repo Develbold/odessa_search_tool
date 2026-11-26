@@ -59,7 +59,7 @@ _WIFE_2 = ("Amalie", "Tannenberg")
 _SHEET_1 = (
     "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
     "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
-    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "children:               Friedrich  1 Jan 1878 Arzis\n"
     "                        Jakob      1 Feb 1882 Arzis\n"
     "                        Maria      1 Mar 1883 Arzis\n"
     "                        Otto       1 Apr 1885 Arzis\n"
@@ -77,7 +77,7 @@ _SHEET_2 = (
     "                        Konrad     1 Jan 1884 Arzis\n"
 )
 
-_FAMILY_1_CHILDREN = {"Sterbweiderich", "Jakob", "Maria", "Otto", "Emil", "Gottlieb"}
+_FAMILY_1_CHILDREN = {"Friedrich", "Jakob", "Maria", "Otto", "Emil", "Gottlieb"}
 _FAMILY_2_CHILDREN = {"Wilhelm", "Bernhard", "Erwin", "Konrad"}
 
 
@@ -200,7 +200,7 @@ def test_interleaved_childbearing_splits_into_two_same_named_husbands():
 _SHEET_1_EARLY = (
     "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
     "wife:     Moosbeck      Marta      1 Jan 1850 Arzis\n"
-    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "children:               Friedrich  1 Jan 1878 Arzis\n"
     "                        Jakob      1 Feb 1880 Arzis\n"
 )
 # W2's first child is years after W1's window ends: a real remarriage.
@@ -230,7 +230,7 @@ def test_genuine_remarriage_with_non_overlapping_windows_stays_one_node():
     assert len(husbands) == 1, "non-overlapping childbearing windows are a real remarriage"
     husband = husbands[0]
     assert len(graph.spouses_of(husband.id)) == 2
-    assert _child_givens(graph, husband) == {"Sterbweiderich", "Jakob", "Wilhelm", "Bernhard"}
+    assert _child_givens(graph, husband) == {"Friedrich", "Jakob", "Wilhelm", "Bernhard"}
 
 
 _SHEET_2_NO_CHILDREN = (
@@ -266,7 +266,7 @@ def _variant_sheets(first_spelling: str, second_spelling: str, *, second_birth: 
     return (
         "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
         f"wife:     Tannenberg    {first_spelling}  1 Jan 1858 Arzis\n"
-        "children:               Sterbweiderich  1 Jan 1878 Arzis\n",
+        "children:               Friedrich  1 Jan 1878 Arzis\n",
         "husband:  Quellenfeld   August\n" + wife_2 + "\n",
     )
 
@@ -332,7 +332,7 @@ def test_variant_spelled_wife_is_one_identity_and_one_spouse_edge(
 _SHEET_THREE_WIVES_1 = (
     "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
     "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
-    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "children:               Friedrich  1 Jan 1878 Arzis\n"
 )
 _SHEET_THREE_WIVES_2 = (
     "husband:  Quellenfeld   August\n"
@@ -433,11 +433,11 @@ def test_repeat_spouse_evidence_at_the_cap_is_not_withheld():
 _DOC_AMBIGUOUS_M = (
     "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
     "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
-    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "children:               Friedrich  1 Jan 1878 Arzis\n"
     "                        Jakob      1 Jan 1885 Arzis\n"
 )
 _DOC_AMBIGUOUS_OTHER_COUPLE = (
-    "husband:  Woltdammmann      Konrad     1 Jan 1850 Arzis\n"
+    "husband:  Bergmann      Konrad     1 Jan 1850 Arzis\n"
     "wife:     Tannenberg    Amalie     1 Jan 1860 Arzis\n"
     "children:               Wilhelm    1 Jan 1879 Arzis\n"
     "                        Bernhard   1 Jan 1886 Arzis\n"
@@ -471,7 +471,7 @@ def test_ambiguous_overlap_on_both_sides_withholds_the_spouse_edge_with_a_note()
         "Marta Moosbeck"
     }
     assert {graph.get_person(s).display_name() for s in graph.spouses_of(amalie.id)} == {
-        "Konrad Woltdammmann"
+        "Konrad Bergmann"
     }
 
     # Neither side is split arbitrarily: the proposed union is withheld and
@@ -497,7 +497,7 @@ def test_ambiguous_overlap_on_both_sides_withholds_the_spouse_edge_with_a_note()
 # family_sheet_grandparent_spouse pattern and must go through the same split.
 _SHEET_GRANDPARENT = (
     "husband:  Quellenfeld   Otto       1 Jan 1879 Arzis\n"
-    "wife:     Woltdammmann      Lina       1 Jan 1881 Arzis\n"
+    "wife:     Bergmann      Lina       1 Jan 1881 Arzis\n"
     "children:               Emil       1 Jan 1905 Arzis\n"
     "father:   Quellenfeld   August\n"
     "mother:   Tannenberg    Amalie     1 Jan 1860 Arzis\n"
@@ -505,7 +505,7 @@ _SHEET_GRANDPARENT = (
 _SHEET_1_TWO = (
     "husband:  Quellenfeld   August     1 Jan 1856 Arzis\n"
     "wife:     Moosbeck      Marta      1 Jan 1858 Arzis\n"
-    "children:               Sterbweiderich  1 Jan 1878 Arzis\n"
+    "children:               Friedrich  1 Jan 1878 Arzis\n"
     "                        Jakob      1 Feb 1880 Arzis\n"
 )
 
@@ -527,7 +527,7 @@ def test_grandparent_spouse_path_uses_the_same_concurrent_window_rule():
     second_family = _by_spouse(graph, husbands, _WIFE_2)
     assert first_family is not None and second_family is not None
     assert first_family.id != second_family.id
-    assert _child_givens(graph, first_family) == {"Sterbweiderich", "Jakob"}
+    assert _child_givens(graph, first_family) == {"Friedrich", "Jakob"}
 
     otto = _child_by_given(graph, "Otto")
     assert otto is not None
@@ -663,14 +663,14 @@ def test_data_less_subject_row_keeps_the_visited_default_anchor():
 # different same-named identities. Which identity the document's relatives
 # belong to is the document's own ambiguity, so the anchor signal is dropped
 # and the visited default keeps them (INV-02: never guess between two real
-# people). This is the shape the Sterbweiderich two-sheet fixture has (an adult and
+# people). This is the shape the Friedrich two-sheet fixture has (an adult and
 # his same-named nephew/grandson in one compilation).
 _T02_AMBIGUOUS_SHEET = (
     "husband:  Dornbrunn   Johann      1 Jan 1888 Arzis\n"
     "wife:     Tannenberg  Elisabetha  1 Jan 1890 Arzis\n"
     "\n"
     "husband:  Dornbrunn   Karl        1 Jan 1860 Arzis\n"
-    "wife:     Woltdammmann    Berta       1 Jan 1862 Arzis\n"
+    "wife:     Bergmann    Berta       1 Jan 1862 Arzis\n"
     "children:             Johann      1 Jan 1914 Arzis\n"
 )
 

@@ -31,7 +31,7 @@ def test_matches_the_e2e_review_export_names() -> None:
     # export test runs under, so the stem the CLI now reads from the config
     # must produce exactly the filenames those tests assert on.
     stem = _config("Wilhelm", "Gruneberg").export_base_name
-    assert f"{stem}_review.json" == _INDEX_NAME == "GruneWoltdamm_Wilhelm_review.json"
+    assert f"{stem}_review.json" == _INDEX_NAME == "Gruneberg_Wilhelm_review.json"
     assert f"{stem}_review_documents" == _DOCS_NAME
     assert f"{stem}_review_graphs" == _GRAPHS_NAME
 

@@ -44,8 +44,8 @@ _URL_BIRTH = "https://example.invalid/steinmark-christina-birth-register.txt"
 _URL_DEATH = "https://example.invalid/steinmark-christina-death-register.txt"
 _URL_CORROBORATION = "https://example.invalid/steinmark-corroborated-mother-register.txt"
 _URL_SHEET_FIRST = "https://example.invalid/steinmark-first-family-sheet.txt"
-_URL_SHEET_SECOND = "https://example.invalid/tannWoltdamm-second-family-sheet.txt"
-_URL_SECOND_WIFE_BIRTH = "https://example.invalid/tannWoltdamm-emil-birth-register.txt"
+_URL_SHEET_SECOND = "https://example.invalid/tannberg-second-family-sheet.txt"
+_URL_SECOND_WIFE_BIRTH = "https://example.invalid/tannberg-emil-birth-register.txt"
 
 # The reviewed REG-FM geometry (tests/test_registers.py's layout). The rows
 # below are written against the header's own column starts so the parser's
@@ -93,7 +93,7 @@ _BIRTH_REGISTER = _register(
         _reg_row("Steinmark, Christina", "31 Aug", "1866 Neu Arcis", "Peter", "Steynmark, Rosina", pge="14"),
         _reg_row("Steinmark, Christina", "31 Aug", "1866 Neu Arcis", "Peter", "Quellmoor, Rosina", pge="15"),
         _reg_row("Steinmark, Jakob", "18 Jan", "1870 Neu Arcis", "Peter", "Quellmoor, Rosina", pge="16"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="17"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="17"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="18"),
     ],
 )
@@ -105,10 +105,10 @@ _DEATH_REGISTER = _register(
     "Neu Arcis Death Records, 1860-1870 (R. Vennhaus)",
     [
         _reg_row("Steinmark, Christina", "20 Oct", "1867 Neu Arcis", "Peter", "Quellenfeld, Rosina", pge="14"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="14"),
-        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Sterbweiderich", "Mueller, Christina", pge="15"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="14"),
+        _reg_row("Weber, Amalie", "14 Nov", "1865 Arzis", "Friedrich", "Mueller, Christina", pge="15"),
         _reg_row("Dornbrunn, Jakob", "28 Dec", "1866 Arzis", "Adam", "Quellmoor, Eva", pge="109"),
-        _reg_row("Steinmark, Magdalene", "18 Jan", "1868 Arzis", "Sterbweiderich", "Quellenfeld, Christiana", pge="16"),
+        _reg_row("Steinmark, Magdalene", "18 Jan", "1868 Arzis", "Friedrich", "Quellenfeld, Christiana", pge="16"),
     ],
 )
 
@@ -121,7 +121,7 @@ _CORROBORATED_MOTHER_REGISTER = _register(
         _reg_row("Steinmark, Christina", "31 Aug", "1866 Neu Arcis", "Peter", "Quellmoor, Rosina", pge="14"),
         _reg_row("Steinmark, Christina", "31 Aug", "1866 Neu Arcis", "Peter", "Quellmoor, Rosina", pge="15"),
         _reg_row("Steinmark, Jakob", "18 Jan", "1870 Neu Arcis", "Peter", "Quellmoor, Rosina", pge="16"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="17"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="17"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="18"),
     ],
 )
@@ -154,9 +154,9 @@ _SECOND_WIFE_BIRTH_REGISTER = _register(
     [
         _reg_row("Steinmark, Jakob", "2 Mar", "1876 Neu Arcis", "Peter", "Tanenberg, Barbara", pge="14"),
         _reg_row("Steinmark, Ida", "18 Jan", "1872 Neu Arcis", "Peter", "Tanenberg, Barbara", pge="15"),
-        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Sterbweiderich", "Dornfeld, Christine", pge="17"),
+        _reg_row("Dornfeld, Lydia", "18 Oct", "1863 Neu Arcis", "Friedrich", "Dornfeld, Christine", pge="17"),
         _reg_row("Tannberg, Alexander", "9 Dec", "1864 Arzis", "Georg", "Kienholz, Katharina", pge="18"),
-        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Sterbweiderich", "Mueller, Christina", pge="19"),
+        _reg_row("Weber, Otto", "2 Mar", "1864 Arzis", "Friedrich", "Mueller, Christina", pge="19"),
     ],
 )
 

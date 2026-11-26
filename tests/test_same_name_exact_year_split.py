@@ -202,7 +202,7 @@ def test_stated_family_mints_a_second_identity_for_a_different_stated_year():
         _GIVEN, _SURNAME, _VARIANTS, 1, identity_suffix=suffix,
     )
     assert minted.id != keeper.id
-    graph.merge_person_attrs(minted.id, birth_year="1888", birth_place="Sterbweideenstal")
+    graph.merge_person_attrs(minted.id, birth_year="1888", birth_place="Friedenstal")
     assert len([
         person for person in graph.people()
         if person.primary_given == _GIVEN and person.primary_surname == _SURNAME
@@ -268,7 +268,7 @@ def test_stated_family_route_rejoins_an_existing_exact_year_identity():
     graph, _keeper = _family_default()
     existing = _person(graph, birth_year="1888", suffix="register-parents")
     graph.merge_person_attrs(
-        existing.id, birth_place="Sterbweideenstal",
+        existing.id, birth_place="Friedenstal",
     )
 
     suffix = graph.resolve_stated_family_identity_suffix(
@@ -338,13 +338,13 @@ def test_row_family_ignores_another_block_that_names_the_same_person():
     from odessa_tool import crawl
 
     own_block = (
-        "husband:  Heidegrund  Gerhard  1888 Sterbweideenstal\n"
+        "husband:  Heidegrund  Gerhard  1888 Friedenstal\n"
         "wife:     Dornfeld    Elisabetha\n"
     )
     # The compilation's other sheet names the same person and year, with its
     # own remark -- the row's own line is only inside its OWN block.
     other_block = (
-        "husband:  Heidegrund  Gerhard  1888 Sterbweideensthal\n"
+        "husband:  Heidegrund  Gerhard  1888 Friedensthal\n"
         "wife:     Braun       Marta\n"
     )
     blocks = crawl._row_stated_family_blocks([
@@ -355,7 +355,7 @@ def test_row_family_ignores_another_block_that_names_the_same_person():
         _block("Gerhard Heidegrund", "Otto Heidegrund", "Marta Braun", snippet=other_block),
         _block("Marta Braun", "Otto Heidegrund", "Gerhard Heidegrund", snippet=other_block),
     ])
-    row = _row_fact(["husband:  Heidegrund  Gerhard  1888 Sterbweideenstal"])
+    row = _row_fact(["husband:  Heidegrund  Gerhard  1888 Friedenstal"])
 
     couple = crawl._row_stated_family_members(
         blocks, row, _GIVEN, _SURNAME, _VARIANTS,
@@ -377,14 +377,14 @@ def test_row_family_derives_nothing_for_a_child_row():
     from odessa_tool import crawl
 
     block = (
-        "husband:  Heidegrund  Gerhard  1888 Sterbweideenstal\n"
-        "                       Emma       1 Jan 1914 Sterbweideenstal\n"
+        "husband:  Heidegrund  Gerhard  1888 Friedenstal\n"
+        "                       Emma       1 Jan 1914 Friedenstal\n"
     )
     blocks = crawl._row_stated_family_blocks([
         _block("Gerhard Heidegrund", "Emma Heidegrund", "Elisabetha Dornfeld", snippet=block),
         _block("Elisabetha Dornfeld", "Emma Heidegrund", "Gerhard Heidegrund", snippet=block),
     ])
-    row = _row_fact(["                       Emma       1 Jan 1914 Sterbweideenstal"])
+    row = _row_fact(["                       Emma       1 Jan 1914 Friedenstal"])
 
     assert crawl._row_stated_family_members(
         blocks, row, "Emma", _SURNAME, _VARIANTS,
@@ -396,11 +396,11 @@ def test_row_family_withholds_a_fact_that_states_no_co_parent():
     family is derived from it."""
     from odessa_tool import crawl
 
-    block = "father:   Heidegrund  Gerhard  1888 Sterbweideenstal\n"
+    block = "father:   Heidegrund  Gerhard  1888 Friedenstal\n"
     blocks = crawl._row_stated_family_blocks([
         _block("Gerhard Heidegrund", "Emma Heidegrund", None, snippet=block),
     ])
-    row = _row_fact(["father:   Heidegrund  Gerhard  1888 Sterbweideenstal"])
+    row = _row_fact(["father:   Heidegrund  Gerhard  1888 Friedenstal"])
 
     assert crawl._row_stated_family_members(
         blocks, row, _GIVEN, _SURNAME, _VARIANTS,
@@ -421,7 +421,7 @@ def test_row_family_withholds_a_fact_that_states_no_co_parent():
 
 _PAIR_SUFFIX = "register-parents jakob heidegrund rosina krieger"
 _PAIR_SUFFIX_CANONICAL = "registerparents jakob heidegrund rosina krieger"
-_PLACE = "Sterbweideenstal"
+_PLACE = "Friedenstal"
 
 
 def _parent_pair_group():

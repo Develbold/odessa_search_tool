@@ -258,14 +258,14 @@ def test_a_candidates_only_format_is_measured_through_candidate_counters(tmp_pat
 
 
 def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path):
-    """A Sterbhagen couple is symmetric: the block names two people and either may
+    """A RENZ couple is symmetric: the block names two people and either may
     be the crawl subject.  The census must therefore see the person the parser
     filed as ``spouse`` too -- grouping on the row's subject cell alone would
     undercount the real Village Compilations yield by half (M055/S03).
 
     The projection still decides: the partner gets a candidate, the fact
     totals stay zero, and a person the document never names is not a pair."""
-    from tests.test_non_bessarabian_Sterbhagen import Sterbhagen_TEXT
+    from tests.test_non_bessarabian_renz import RENZ_TEXT
 
     url = "https://example.invalid/villages/link/renz1.txt"
     people = [
@@ -274,7 +274,7 @@ def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path
         _person("P2", "Johann", "Brenner"),
         _person("P3", "Georg", "Ehrenhold"),
     ]
-    index_path = _write_export(tmp_path, people, {url: {"text": Sterbhagen_TEXT}})
+    index_path = _write_export(tmp_path, people, {url: {"text": RENZ_TEXT}})
     _write_kinship(index_path, [
         ("P1", "Anna", "Ahlberg", "1", "blood"),
         ("P2", "Johann", "Brenner", "2", "blood"),
@@ -285,7 +285,7 @@ def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path
 
     report = _CENSUS.build_census(index_path, cache_dir=cache_dir)
 
-    rens = report["per_format"]["Sterbhagen"]
+    rens = report["per_format"]["RENZ"]
     assert rens["documents"] == 1
     assert rens["parsed_documents"] == 1
     assert rens["rows"] == 6
@@ -305,7 +305,7 @@ def test_a_couple_format_attributes_the_partner_the_parser_filed_second(tmp_path
     assert rens["blood_facts"] == 0
 
     text = _CENSUS.render_text(report)
-    assert "Sterbhagen: documents=1" in text
+    assert "RENZ: documents=1" in text
     for token in _NAME_TOKENS:
         assert token not in text
 
@@ -404,9 +404,11 @@ def test_formats_without_a_parser_are_reported_separately(tmp_path):
         "GEDLIST",
         "LAND",
         "OTHERH",
+        "RENZ",
         "PROSE",
         "Sterbhagen",
         "SHIP",
+        "RENZ",
         "SPOUSE",
         "WAR",
     ]
@@ -607,9 +609,11 @@ def test_missing_candidate_store_is_an_empty_sample_not_an_error(tmp_path):
         "GEDLIST",
         "LAND",
         "OTHERH",
+        "RENZ",
         "PROSE",
         "Sterbhagen",
         "SHIP",
+        "RENZ",
         "SPOUSE",
         "WAR",
     ]
@@ -620,14 +624,14 @@ def test_missing_candidate_store_is_an_empty_sample_not_an_error(tmp_path):
 def test_precision_gate_decides_per_format_and_names_no_person(tmp_path):
     """The reviewed sample's decisions decide auto-enable per format.
 
-    SPOUSE clears the bar (30 accepted); Sterbhagen is measured but below the
+    SPOUSE clears the bar (30 accepted); RENZ is measured but below the
     threshold (29/30); OTHERH has too few decisions to decide; CEM emits no
     candidates at all.  Nothing in the report carries a name or a path.
     """
     index_path, _, cache_dir = _build(tmp_path)
     store_path = tmp_path / "reviewed_candidates.jsonl"
     _seed_candidate_store(store_path, "SPOUSE", accepted=30, kind="spouse", role="person")
-    _seed_candidate_store(store_path, "Sterbhagen", accepted=29, rejected=1)
+    _seed_candidate_store(store_path, "RENZ", accepted=29, rejected=1)
     _seed_candidate_store(
         store_path, "OTHERH", accepted=10, kind="parent-child", role="father"
     )
@@ -642,7 +646,7 @@ def test_precision_gate_decides_per_format_and_names_no_person(tmp_path):
     assert spouse["precision"] == 1.0
     assert (spouse["verdict"], spouse["reason"]) == ("yes", "meets-threshold")
 
-    rens = precision["per_format"]["Sterbhagen"]
+    rens = precision["per_format"]["RENZ"]
     assert (rens["decided"], rens["precision"]) == (30, 29 / 30)
     assert (rens["verdict"], rens["reason"]) == ("no", "below-threshold")
 
@@ -652,7 +656,7 @@ def test_precision_gate_decides_per_format_and_names_no_person(tmp_path):
 
     assert precision["per_format"]["CEM"]["verdict"] == "not-applicable"
     assert precision["auto_enabled_formats"] == ["SPOUSE"]
-    assert precision["blocked_formats"] == ["Sterbhagen"]
+    assert precision["blocked_formats"] == ["RENZ"]
     assert precision["owed_formats"] == ["OTHERH"]
     assert "CEM" in precision["inapplicable_formats"]
 
@@ -667,7 +671,7 @@ def test_precision_gate_decides_per_format_and_names_no_person(tmp_path):
     text = _CENSUS.render_text(report)
     assert "SPOUSE: candidates=30 accepted=30 rejected=0" in text
     assert "auto-enabled: SPOUSE" in text
-    assert "blocked by measured precision: Sterbhagen" in text
+    assert "blocked by measured precision: RENZ" in text
     assert "owed a reviewed sample: OTHERH" in text
     for payload in (text, json.dumps(report, indent=2, sort_keys=True)):
         for token in _NAME_TOKENS:

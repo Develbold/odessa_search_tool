@@ -14,7 +14,7 @@ from .conftest import load_fixture
     "raw,expected",
     [
         ("Karl Stumpp", ("Karl", "Stumpp")),
-        ("Sterbweiderich Stumpp", ("Sterbweiderich", "Stumpp")),
+        ("Friedrich Stumpp", ("Friedrich", "Stumpp")),
         ("Stumpp, Karl", ("Karl", "Stumpp")),
         ("Stumpp", ("", "Stumpp")),
     ],
@@ -28,7 +28,7 @@ def test_extract_relatives_family_group_sheet_labels():
     result = extract_relatives(text, "Karl", "Stumpp", "https://odessa3.org/collections/families/stumpp.txt")
 
     by_pattern = {c.pattern_name: c for c in result.relatives}
-    assert by_pattern["label_father"].raw_name == "Sterbweiderich Stumpp"
+    assert by_pattern["label_father"].raw_name == "Friedrich Stumpp"
     assert by_pattern["label_father"].relation_type == "parent-child"
     assert by_pattern["label_mother"].raw_name == "Christine Krieger"
     assert by_pattern["label_spouse"].raw_name == "Maria Mueller"
@@ -45,7 +45,7 @@ def test_extract_relatives_family_group_sheet_labels():
 
 def test_extract_relatives_german_narrative():
     text = load_fixture("document_german_narrative.txt")
-    result = extract_relatives(text, "Katharina", "Mustermann", "https://odessa3.org/collections/church/Sterbweideenstal.txt")
+    result = extract_relatives(text, "Katharina", "Mustermann", "https://odessa3.org/collections/church/friedenstal.txt")
 
     by_pattern = {c.pattern_name: c for c in result.relatives}
     assert by_pattern["de_tochter_der"].raw_name == "Johann Mustermann"
@@ -54,11 +54,11 @@ def test_extract_relatives_german_narrative():
 
 
 def test_extract_relatives_narrative_wife_and_son_of():
-    text = "Karl Stumpp, son of Sterbweiderich Stumpp, was married to Maria Mueller in 1920."
+    text = "Karl Stumpp, son of Friedrich Stumpp, was married to Maria Mueller in 1920."
     result = extract_relatives(text, "Karl", "Stumpp", "https://example.invalid/doc.txt")
 
     by_pattern = {c.pattern_name: c for c in result.relatives}
-    assert by_pattern["en_son_of"].raw_name == "Sterbweiderich Stumpp"
+    assert by_pattern["en_son_of"].raw_name == "Friedrich Stumpp"
     assert by_pattern["en_married"].raw_name == "Maria Mueller"
 
 
@@ -70,7 +70,7 @@ def test_extract_relatives_narrative_name_stops_at_the_end_of_the_line():
     # off the end of the row and takes his surname, inventing "Jakob
     # Farnmoor" and hanging a real parent-child edge off him.
     text = (
-        "TANNBERG, Karl        1861   97  249 2767876-2  Sterbweideenstal  (Neusatz) son of Jakob\n"
+        "TANNBERG, Karl        1861   97  249 2767876-2  Friedenstal  (Neusatz) son of Jakob\n"
         "FARNMOOR, Boris              92   35  2768086-1  Hoffnungstal\n"
     )
     result = extract_relatives(text, "Karl", "Tannberg", "https://example.invalid/bipart3.txt")
@@ -193,13 +193,13 @@ def test_extract_relatives_empty_text_returns_empty_result():
 
 
 _Siedstift_SHEET = (
-    "husband:   Tannberg       Gottlieb          15 Dec 1904 Sterbweideenstal   m. 1 May 1925 in Sterbweideenstal\n"
+    "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal   m. 1 May 1925 in Friedenstal\n"
     "wife:      Steinmark        Lydia             20 Oct 1904 Neu Arzis\n"
-    "children:                  Otto              16 Aug 1926 Sterbweideenstal\n"
-    "                           Emma              15 May 1929 Sterbweideenstal           d. 1929\n"
-    "father:    Tannberg       Karl               1 Mar 1860 Sterbweideenstal           d. 1923 in Sterbweideenstal\n"
-    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Sterbweideenstal\n"
-    "father:    Steinmark        Sterbweiderich         28 Jun 1880                       d. Jul 1931 in Sterbweideenstal\n"
+    "children:                  Otto              16 Aug 1926 Friedenstal\n"
+    "                           Emma              15 May 1929 Friedenstal           d. 1929\n"
+    "father:    Tannberg       Karl               1 Mar 1860 Friedenstal           d. 1923 in Friedenstal\n"
+    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Friedenstal\n"
+    "father:    Steinmark        Friedrich         28 Jun 1880                       d. Jul 1931 in Friedenstal\n"
     "mother:    Quellenfeld            Christiana        23 Jun 1881 Neu Arzis\n"
 )
 
@@ -237,7 +237,7 @@ def test_extract_relatives_links_both_spouses_own_parents_regardless_of_subject(
         pairs = {(pcf.parent_name, pcf.child_name) for pcf in result.parent_child_facts}
         assert ("Karl Tannberg", "Gottlieb Tannberg") in pairs
         assert ("Katharina Kienholz", "Gottlieb Tannberg") in pairs
-        assert ("Sterbweiderich Steinmark", "Lydia Steinmark") in pairs
+        assert ("Friedrich Steinmark", "Lydia Steinmark") in pairs
         assert ("Christiana Quellenfeld", "Lydia Steinmark") in pairs
 
 
@@ -265,7 +265,7 @@ def test_extract_relatives_recognizes_subject_named_only_as_grandparent():
     assert ("Katharina Kienholz", "Gottlieb Tannberg") in pairs
     assert ("Gottlieb Tannberg", "Otto Tannberg") in pairs
     assert ("Lydia Steinmark", "Otto Tannberg") in pairs
-    assert ("Sterbweiderich Steinmark", "Lydia Steinmark") in pairs
+    assert ("Friedrich Steinmark", "Lydia Steinmark") in pairs
     assert ("Christiana Quellenfeld", "Lydia Steinmark") in pairs
 
 
@@ -280,13 +280,13 @@ def test_extract_relatives_merges_person_facts_instead_of_keeping_only_the_first
     # lost even though both occurrences describe the same real person.
     text = (
         # Lydia appears first as a bare child, no sex derivable here.
-        "husband:   Mustermann      Peter             1870 Sterbweideenstal\n"
-        "wife:      Beispiel        Anna              1875 Sterbweideenstal\n"
+        "husband:   Mustermann      Peter             1870 Friedenstal\n"
+        "wife:      Beispiel        Anna              1875 Friedenstal\n"
         "children:                  Lydia             20 Oct 1904 Neu Arzis\n"
         "\n"
         # ...and again, later in the document, as "wife:" -- sex="F" is
         # only derivable here.
-        "husband:   Tannberg       Gottlieb          15 Dec 1904 Sterbweideenstal\n"
+        "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal\n"
         "wife:      Mustermann      Lydia             20 Oct 1904 Neu Arzis\n"
     )
     result = extract_relatives(text, "Lydia", "Mustermann", "https://example.invalid/doc.txt")
@@ -323,8 +323,8 @@ def test_extract_relatives_splits_same_named_sons_on_death_before_birth():
 
 
 def test_extract_relatives_splits_same_named_people_on_birth_conflict():
-    # M032 Sterbweiderich-no-children root cause: one document holds the adult
-    # Sterbweiderich (b. 8 Jan 1894, husband) and a same-named infant Sterbweiderich
+    # M032 Friedrich-no-children root cause: one document holds the adult
+    # Friedrich (b. 8 Jan 1894, husband) and a same-named infant Friedrich
     # (b. 1 May 1914, d. 4 May 1914) as a child in a sibling's sheet. The
     # 20y birth gap exceeds CONFLICTING_YEAR_GAP_THRESHOLD=18, so the
     # cross-row merge must split them rather than fuse first-wins into
@@ -334,20 +334,20 @@ def test_extract_relatives_splits_same_named_people_on_birth_conflict():
     # (1914) is AFTER the adult's birth (1894) -- so the birth-conflict
     # split is the only fix.
     text = (
-        "husband:   Weber           Sterbweiderich        8 Jan 1894 Sterbweideenstal\n"
-        "wife:      Mueller         Maria            3 Jun 1894 Sterbweideenstal\n"
+        "husband:   Weber           Friedrich        8 Jan 1894 Friedenstal\n"
+        "wife:      Mueller         Maria            3 Jun 1894 Friedenstal\n"
         "children:                  Hulda            29 Oct 1919\n"
         "\n"
-        "husband:   Weber           Jakob            27 Jul 1889 Sterbweideenstal\n"
-        "wife:      Woltdammmann        Wilhelmine       22 Jul 1891 Woltkuhley\n"
-        "children:                  Sterbweiderich        1 May 1914             d. 4 May 1914\n"
+        "husband:   Weber           Jakob            27 Jul 1889 Friedenstal\n"
+        "wife:      Bergmann        Wilhelmine       22 Jul 1891 Bendery\n"
+        "children:                  Friedrich        1 May 1914             d. 4 May 1914\n"
     )
-    result = extract_relatives(text, "Sterbweiderich", "Weber", "https://example.invalid/doc.txt")
-    Sterbweiderich_facts = [pf for pf in result.person_facts if pf.raw_name == "Sterbweiderich Weber"]
-    assert len(Sterbweiderich_facts) == 2, [
-        (pf.birth_year, pf.death_year, pf.identity_suffix) for pf in Sterbweiderich_facts
+    result = extract_relatives(text, "Friedrich", "Weber", "https://example.invalid/doc.txt")
+    friedrich_facts = [pf for pf in result.person_facts if pf.raw_name == "Friedrich Weber"]
+    assert len(friedrich_facts) == 2, [
+        (pf.birth_year, pf.death_year, pf.identity_suffix) for pf in friedrich_facts
     ]
-    by_birth = {pf.birth_year: pf for pf in Sterbweiderich_facts}
+    by_birth = {pf.birth_year: pf for pf in friedrich_facts}
     adult = by_birth["8 Jan 1894"]
     infant = by_birth["1 May 1914"]
     assert adult.identity_suffix is None
@@ -418,7 +418,7 @@ def test_extract_relatives_blank_birth_column_does_not_swallow_a_death_remark():
     # the slot the birth cell would have occupied.
     doc = (
         "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-        "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+        "wife:      Steinmark        Magdalena         25 Dec 1894 Friedenstal\n"
         "father:    Ahrensfeld          Georg             10 Mar 1842 Leipzig\n"
         "mother:    Dornbrunn           Maria                                                d. 1899 in Leipzig\n"
     )
@@ -447,7 +447,7 @@ def test_extract_relatives_place_only_birth_cell_is_still_a_birth_place():
     # only a place, with no date, is still a birth place.
     doc = (
         "husband:   Ahrensfeld          Adam               7 Dec 1870 Leipzig\n"
-        "wife:      Steinmark        Magdalena         25 Dec 1894 Sterbweideenstal\n"
+        "wife:      Steinmark        Magdalena         25 Dec 1894 Friedenstal\n"
         "father:    Ahrensfeld          Georg             Leipzig\n"
         "mother:    Dornbrunn           Maria             Freudenfeld\n"
     )
@@ -511,9 +511,9 @@ def test_extract_relatives_reads_a_columnar_register_document():
         "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
         "\n"
         "Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge\n"
-        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
-        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14\n"
+        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
+        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14\n"
         "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109\n"
         "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8\n"
         "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14\n"
@@ -523,7 +523,7 @@ def test_extract_relatives_reads_a_columnar_register_document():
     assert magdalene.birth_year == "18 Jan 1908"
     assert magdalene.birth_place == "Neu Arcis"
     parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Steinmark"}
-    assert parents == {"Sterbweiderich Steinmark", "Christiana Quellenfeld"}
+    assert parents == {"Friedrich Steinmark", "Christiana Quellenfeld"}
 
 
 # ----------------------------------------------------------------------
@@ -543,9 +543,9 @@ def _register_doc_with_wife_of_remark() -> str:
         "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)",
         "",
         _REG_HEADER,
-        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14  Wife/Sterbweiderich Weber",
-        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Woltdammmann",
-        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14  Wife/Friedrich Weber",
+        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Bergmann",
+        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
         "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
         "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
         "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",
@@ -566,7 +566,7 @@ def test_a_columnar_register_row_wife_of_prose_mints_no_spouse_candidate():
     magdalene = next(pf for pf in result.person_facts if pf.raw_name == "Magdalene Steinmark")
     assert magdalene.birth_year == "18 Jan 1908"
     parents = {p.parent_name for p in result.parent_child_facts if p.child_name == "Magdalene Steinmark"}
-    assert parents == {"Sterbweiderich Steinmark", "Christiana Quellenfeld"}
+    assert parents == {"Friedrich Steinmark", "Christiana Quellenfeld"}
 
 
 def test_prose_spouse_patterns_still_bind_outside_columnar_registers():
@@ -574,11 +574,11 @@ def test_prose_spouse_patterns_still_bind_outside_columnar_registers():
     prose on a narrative document still yields the spouse candidate."""
     text = (
         "Anna Mueller, wife of Otto Weber, was born 1 Jan 1902 in Arzis.\n"
-        "Her sister Berta, wife of Jakob Woltdammmann, lived nearby."
+        "Her sister Berta, wife of Jakob Bergmann, lived nearby."
     )
     result = extract_relatives(text, "Anna", "Mueller", "https://example.invalid/prose.txt")
     wife_of = [c for c in result.relatives if c.pattern_name == "en_wife_of"]
-    assert {c.raw_name for c in wife_of} == {"Otto Weber", "Jakob Woltdammmann"}
+    assert {c.raw_name for c in wife_of} == {"Otto Weber", "Jakob Bergmann"}
 
 
 def test_the_family_sheet_and_register_paths_are_unaffected_on_a_register_class_document():
@@ -591,20 +591,20 @@ def test_the_family_sheet_and_register_paths_are_unaffected_on_a_register_class_
         "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)",
         "",
         _REG_HEADER,
-        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Woltdammmann",
-        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Bergmann",
+        "Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
         "Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
         "Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
         "Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",
         "",
-        "husband:   Woltdammmann        Jakob            1 Jan 1898 Tarutino",
+        "husband:   Bergmann        Jakob            1 Jan 1898 Tarutino",
         "wife:      Steinmark       Magdalene        18 Jan 1908 Neu Arcis",
         "children:                  Berta            1 Jan 1930 Neu Arcis",
     ])
     result = extract_relatives(doc, "Magdalene", "Steinmark", _URL)
     # The sheet's spouse candidate (structured path) is emitted.
-    assert any(c.pattern_name == "family_sheet_spouse" and c.raw_name == "Jakob Woltdammmann"
+    assert any(c.pattern_name == "family_sheet_spouse" and c.raw_name == "Jakob Bergmann"
                for c in result.relatives)
     # The prose wife-of candidate (remarks column) is withheld.
     assert not any(c.relation_type == "spouse" and c.pattern_name.startswith("en_")
@@ -615,7 +615,7 @@ def test_the_family_sheet_and_register_paths_are_unaffected_on_a_register_class_
     assert magdalene.birth_year == "18 Jan 1908"
     register_parents = {p.parent_name for p in result.parent_child_facts
                         if p.child_name == "Magdalene Steinmark"}
-    assert {"Sterbweiderich Steinmark", "Christiana Quellenfeld"} <= register_parents
+    assert {"Friedrich Steinmark", "Christiana Quellenfeld"} <= register_parents
 
 
 def test_non_spouse_prose_patterns_still_bind_on_columnar_registers():
@@ -629,8 +629,8 @@ def test_non_spouse_prose_patterns_still_bind_on_columnar_registers():
         "",
         _REG_HEADER,
         "Steinmark, Otto              1 Jan 1900 Arzis    Gustav          Weber, Anna              2766533/1 14  son of Gustav Weber; brother of Karl Weber",
-        "Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
-        "Steinmark, Pauline           25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
+        "Steinmark, Pauline           25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14",
         "Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109",
         "Achterberg, Jakob             7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8",
         "Quellenfeld, Christiana      23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14",

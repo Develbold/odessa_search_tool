@@ -5,9 +5,13 @@ scan every relationship per call, which the post-crawl passes turned into
 O(people x edges). They now read ``PersonGraph._family_index()`` -- one O(E)
 walk per topology version. These tests pin the part that matters: the indexed
 answer is EXACTLY the answer the old scan produced, on a graph built to contain
+the shapes the real corpus produces (parallel evidence rows for one pair, a
+self-edge, sibling-only edges, parents recorded but never linked as spouses).
 the shapes the real corpus produces (parallel evidence rows for one pair, the
 same union stated by two documents, sibling-only edges, parents recorded but
 never linked as spouses).
+the shapes the real corpus produces (parallel evidence rows for one pair, a
+self-edge, sibling-only edges, parents recorded but never linked as spouses).
 
 The reference implementations below are deliberate verbatim copies of the
 pre-M073 bodies. They are the specification: if the index and the scan ever
@@ -96,12 +100,24 @@ def _mixed_graph() -> PersonGraph:
     loner                                  (no edges at all)
     """
     graph = PersonGraph()
+    father = graph.get_or_create_person("Friedrich", "Steinmark", VARIANTS, 0)
+    mother = graph.get_or_create_person("Christiana", "Quellenfeld", VARIANTS, 0)
+    child_a = graph.get_or_create_person("Karl", "Steinmark", VARIANTS, 1)
+    child_b = graph.get_or_create_person("Gottlieb", "Steinmark", VARIANTS, 1)
+    grandchild = graph.get_or_create_person("Michael", "Steinmark", VARIANTS, 2)
+    in_law = graph.get_or_create_person("Dorothea", "Kienholz", VARIANTS, 2)
     father = graph.get_or_create_person("Sterbweiderich", "Fademark", VARIANTS, 0)
     mother = graph.get_or_create_person("Christiana", "Wollenberg", VARIANTS, 0)
     child_a = graph.get_or_create_person("Karl", "Fademark", VARIANTS, 1)
     child_b = graph.get_or_create_person("Gottlieb", "Fademark", VARIANTS, 1)
     grandchild = graph.get_or_create_person("Michael", "Fademark", VARIANTS, 2)
     in_law = graph.get_or_create_person("Dorothea", "Kienbusch", VARIANTS, 2)
+    father = graph.get_or_create_person("Friedrich", "Steinmark", VARIANTS, 0)
+    mother = graph.get_or_create_person("Christiana", "Quellenfeld", VARIANTS, 0)
+    child_a = graph.get_or_create_person("Karl", "Steinmark", VARIANTS, 1)
+    child_b = graph.get_or_create_person("Gottlieb", "Steinmark", VARIANTS, 1)
+    grandchild = graph.get_or_create_person("Michael", "Steinmark", VARIANTS, 2)
+    in_law = graph.get_or_create_person("Dorothea", "Kienholz", VARIANTS, 2)
     graph.get_or_create_person("Anonymous", "Loner", VARIANTS, 3)
 
     _edge(graph, "spouse", father, mother, "https://example.invalid/sheet.txt")
@@ -140,7 +156,9 @@ def test_parallel_evidence_rows_do_not_duplicate_a_relative():
     have always collapsed to distinct ids. Two documents naming the same
     father/spouse must not turn one person into two entries."""
     graph = _mixed_graph()
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark")
     father = next(p for p in graph.people() if p.primary_surname == "Fademark")
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark")
     assert graph.spouses_of(father.id) == [pid for pid in graph.spouses_of(father.id)]
     # the father states one spouse (two rows) and one child (two rows)
     assert len(graph.spouses_of(father.id)) == 1
@@ -201,9 +219,15 @@ def test_a_topology_mutation_invalidates_the_answer(monkeypatch):
     """A new edge must be visible immediately: the index is keyed on
     ``_topology_version``, and every edge mutation bumps it (D085)."""
     graph = _mixed_graph()
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark"
+                  and p.primary_given == "Friedrich")
+    newcomer = graph.get_or_create_person("Euphrosina", "Kienholz", VARIANTS, 2)
     father = next(p for p in graph.people() if p.primary_surname == "Fademark"
                   and p.primary_given == "Sterbweiderich")
     newcomer = graph.get_or_create_person("Euphrosina", "Kienbusch", VARIANTS, 2)
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark"
+                  and p.primary_given == "Friedrich")
+    newcomer = graph.get_or_create_person("Euphrosina", "Kienholz", VARIANTS, 2)
 
     assert newcomer.id not in graph.children_of(father.id)
     walks = {"count": 0}
@@ -265,8 +289,12 @@ def test_edge_count_counts_rows_like_the_scan_it_replaced():
     relatives: the two spouse rows and two parent-child rows on the father
     must still count as four, exactly as the per-call scan counted them."""
     graph = _mixed_graph()
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark"
+                  and p.primary_given == "Friedrich")
     father = next(p for p in graph.people() if p.primary_surname == "Fademark"
                   and p.primary_given == "Sterbweiderich")
+    father = next(p for p in graph.people() if p.primary_surname == "Steinmark"
+                  and p.primary_given == "Friedrich")
     expected = sum(
         1 for rel in graph.relationships()
         if rel.person_a == father.id or rel.person_b == father.id

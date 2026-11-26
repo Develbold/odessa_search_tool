@@ -1,7 +1,7 @@
 FAMILY GROUP RECORD
 
 NAME: Karl Stumpp
-FATHER: Sterbweiderich Stumpp
+FATHER: Friedrich Stumpp
 MOTHER: Christine Krieger
 SPOUSE: Maria Mueller
 CHILDREN: Hans Stumpp, Elisabeth Stumpp, Otto Stumpp

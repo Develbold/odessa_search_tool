@@ -41,15 +41,15 @@ from odessa_tool.extraction import (
 
 EXTR01_SHEET = (
     # husband row: single-space between surname and given-name column
-    # _split_fields sees ["Quellenfeld Jakob", "1870 Sterbweideenstal"]
-    # -> surname="Quellenfeld Jakob", given="1870 Sterbweideenstal"
-    # -> full_name()="1870 Sterbweideenstal Quellenfeld Jakob" -> rejected by _looks_like_name
-    "husband: Quellenfeld Jakob  1870 Sterbweideenstal\n"
+    # _split_fields sees ["Quellenfeld Jakob", "1870 Friedenstal"]
+    # -> surname="Quellenfeld Jakob", given="1870 Friedenstal"
+    # -> full_name()="1870 Friedenstal Quellenfeld Jakob" -> rejected by _looks_like_name
+    "husband: Quellenfeld Jakob  1870 Friedenstal\n"
     # wife row: proper double-space separation -> parsed correctly
     "wife:      Dornbrunn        Maria             1872 Arzis\n"
     # grandparent rows (subject is here, properly separated)
-    "father:    Quellenfeld      Georg             1845 Sterbweideenstal\n"
-    "mother:    Woltdammholz         Anna              1848 Arzis\n"
+    "father:    Quellenfeld      Georg             1845 Friedenstal\n"
+    "mother:    Bergholz         Anna              1848 Arzis\n"
 )
 
 
@@ -114,20 +114,20 @@ def test_extract_relatives_whitespace_only_document_returns_empty_result():
 # parent_pairs[0]→husband side and parent_pairs[1]→wife side positionally.
 # With three families in one block:
 #   parent_pairs[0] = (Peter Mueller, Maria Weber)    → husband_father/mother
-#   parent_pairs[1] = (Wilhelm Mueller, Sophie Woltdammholz) → wife_father/mother  ← WRONG
+#   parent_pairs[1] = (Wilhelm Mueller, Sophie Bergholz) → wife_father/mother  ← WRONG
 #   parent_pairs[2] = (Andreas Mueller, Ahornbeck Katharina) → dropped entirely
 # _family_sheet_candidates then emits ALL sheet.wives as spouse candidates for
 # any is_husband match, regardless of which couple the subject belongs to.
 THREE_FAMILY_SHEET = (
-    "husband:  Mueller      Johann    1880 Sterbweideenstal\n"
+    "husband:  Mueller      Johann    1880 Friedenstal\n"
     "wife:     Braun        Anna      1884 Arzis\n"
     "children: Karl                   1905\n"
-    "father:   Mueller      Peter     1850 Sterbweideenstal\n"
+    "father:   Mueller      Peter     1850 Friedenstal\n"
     "mother:   Weber        Maria     1855 Arzis\n"
-    "husband:  Mueller      Sterbweiderich  1878 Tarutino\n"
+    "husband:  Mueller      Friedrich  1878 Tarutino\n"
     "wife:     Dornbrunn    Emma       1882 Tarutino\n"
-    "father:   Mueller      Wilhelm   1845 Sterbweideenstal\n"
-    "mother:   Woltdammholz     Sophie    1848 Sterbweideenstal\n"
+    "father:   Mueller      Wilhelm   1845 Friedenstal\n"
+    "mother:   Bergholz     Sophie    1848 Friedenstal\n"
     "husband:  Mueller      Jakob     1875 Arzis\n"
     "wife:     Quellenfeld  Rosina    1879 Arzis\n"
     "father:   Mueller      Andreas   1840 Tarutino\n"
@@ -141,8 +141,8 @@ THREE_FAMILY_SHEET = (
 # discarding the second row's birth year. After T02 per-couple grouping, each
 # Johann in his own couple should receive an identity_suffix preventing the merge.
 CROWDED_NAMES_SHEET = (
-    "husband:  Mueller      Johann    1870 Sterbweideenstal\n"
-    "wife:     Woltdammholz     Anna      1872 Sterbweideenstal\n"
+    "husband:  Mueller      Johann    1870 Friedenstal\n"
+    "wife:     Bergholz     Anna      1872 Friedenstal\n"
     "husband:  Mueller      Johann    1880 Tarutino\n"
     "wife:     Winteraue    Sophie    1882 Tarutino\n"
 )
@@ -150,10 +150,10 @@ CROWDED_NAMES_SHEET = (
 # (c) Plain single-family sheet — regression guard.
 # Behaviour must be identical before and after T02.
 PLAIN_ATTRIBUTION_SHEET = (
-    "husband:  Mueller      Johann    1880 Sterbweideenstal\n"
+    "husband:  Mueller      Johann    1880 Friedenstal\n"
     "wife:     Braun        Anna      1884 Arzis\n"
     "children: Karl                   1905\n"
-    "father:   Mueller      Peter     1850 Sterbweideenstal\n"
+    "father:   Mueller      Peter     1850 Friedenstal\n"
     "mother:   Weber        Maria     1855 Arzis\n"
 )
 
@@ -163,7 +163,7 @@ PLAIN_ATTRIBUTION_SHEET = (
 # surname (Mueller) nor the wife's maiden surname (Braun). After T02, no
 # parent_child_fact must be emitted; the persons must still appear (INV-03).
 UNRECONCILABLE_SHEET = (
-    "husband:  Mueller      Johann    1880 Sterbweideenstal\n"
+    "husband:  Mueller      Johann    1880 Friedenstal\n"
     "wife:     Braun        Anna      1884 Arzis\n"
     "father:   Quellenfeld  Peter     1850 Tarutino\n"
     "mother:   Ahornbeck    Maria     1855 Tarutino\n"
@@ -194,7 +194,7 @@ def test_three_family_sheet_johann_only_anna_as_spouse():
     """Johann Mueller's only spouse candidate must be Anna Braun.
 
     T02 fix needed: the is_husband branch iterates all sheet.wives without
-    filtering to the matched couple, emitting Emma Dornbrunn (Sterbweiderich's wife)
+    filtering to the matched couple, emitting Emma Dornbrunn (Friedrich's wife)
     and Rosina Quellenfeld (Jakob's wife) as additional candidates.
     """
     result = extract_relatives(THREE_FAMILY_SHEET, "Johann", "Mueller", _URL)
@@ -206,7 +206,7 @@ def test_three_family_sheet_johann_only_anna_as_spouse():
     )
     # Wrong edges absent
     assert not any("Emma" in n or "Dornbrunn" in n for n in names), (
-        "T02 fix needed: Emma Dornbrunn (Sterbweiderich's wife) wrongly emitted as "
+        "T02 fix needed: Emma Dornbrunn (Friedrich's wife) wrongly emitted as "
         f"Johann's spouse candidate. Spouse candidates: {names}"
     )
     assert not any("Rosina" in n or "Quellenfeld" in n for n in names), (
@@ -216,9 +216,9 @@ def test_three_family_sheet_johann_only_anna_as_spouse():
 
 
 def test_three_family_sheet_no_cross_family_parent_edge_to_anna():
-    """Wilhelm Mueller and Sophie Woltdammholz must NOT be linked to Anna Braun.
+    """Wilhelm Mueller and Sophie Bergholz must NOT be linked to Anna Braun.
 
-    T02 fix needed: parent_pairs[1] (Wilhelm/Sophie, Sterbweiderich's parents) is
+    T02 fix needed: parent_pairs[1] (Wilhelm/Sophie, Friedrich's parents) is
     positionally assigned as wife_father/wife_mother, producing wrong
     parent_child_facts pointing to Anna Braun (wives[0]).
     """
@@ -228,11 +228,11 @@ def test_three_family_sheet_no_cross_family_parent_edge_to_anna():
         if pcf.child_name and ("Anna" in pcf.child_name or "Braun" in pcf.child_name)
     ]
     assert not any("Wilhelm" in n for n in anna_parents), (
-        "T02 fix needed: Wilhelm Mueller (Sterbweiderich's father) wrongly linked to "
+        "T02 fix needed: Wilhelm Mueller (Friedrich's father) wrongly linked to "
         f"Anna Braun. parent_child_facts to Anna: {anna_parents}"
     )
-    assert not any("Sophie" in n or "Woltdammholz" in n for n in anna_parents), (
-        "T02 fix needed: Sophie Woltdammholz (Sterbweiderich's mother) wrongly linked to "
+    assert not any("Sophie" in n or "Bergholz" in n for n in anna_parents), (
+        "T02 fix needed: Sophie Bergholz (Friedrich's mother) wrongly linked to "
         f"Anna Braun. parent_child_facts to Anna: {anna_parents}"
     )
 
@@ -262,50 +262,50 @@ def test_three_family_sheet_jakob_parents_are_linked():
 # INV-01 subject-relativity: the same THREE_FAMILY_SHEET must yield different
 # relatives per subject — only the couple containing the matched husband.
 
-def test_three_family_sheet_Sterbweiderich_only_emma_as_spouse():
-    """For subject Sterbweiderich Mueller, only Emma Dornbrunn must be a spouse candidate.
+def test_three_family_sheet_friedrich_only_emma_as_spouse():
+    """For subject Friedrich Mueller, only Emma Dornbrunn must be a spouse candidate.
 
     T02 fix needed (INV-01): the current engine emits ALL sheet.wives for any
     is_husband match, so Johann's wife (Anna Braun) and Jakob's wife (Rosina
-    Quellenfeld) are wrongly emitted alongside Sterbweiderich's own wife (Emma Dornbrunn).
+    Quellenfeld) are wrongly emitted alongside Friedrich's own wife (Emma Dornbrunn).
     """
-    result = extract_relatives(THREE_FAMILY_SHEET, "Sterbweiderich", "Mueller", _URL)
+    result = extract_relatives(THREE_FAMILY_SHEET, "Friedrich", "Mueller", _URL)
     spouses = [rc for rc in result.relatives if rc.relation_type == "spouse"]
     names = [rc.raw_name for rc in spouses]
     assert any("Emma" in n or "Dornbrunn" in n for n in names), (
-        f"Emma Dornbrunn must be Sterbweiderich's spouse candidate. Got: {names}"
+        f"Emma Dornbrunn must be Friedrich's spouse candidate. Got: {names}"
     )
     assert not any("Anna" in n or "Braun" in n for n in names), (
         "T02 fix needed (INV-01): Anna Braun (Johann's wife) wrongly emitted as "
-        f"Sterbweiderich's spouse candidate. Got: {names}"
+        f"Friedrich's spouse candidate. Got: {names}"
     )
     assert not any("Rosina" in n or "Quellenfeld" in n for n in names), (
         "T02 fix needed (INV-01): Rosina Quellenfeld (Jakob's wife) wrongly emitted "
-        f"as Sterbweiderich's spouse candidate. Got: {names}"
+        f"as Friedrich's spouse candidate. Got: {names}"
     )
 
 
-def test_three_family_sheet_Sterbweiderich_parents_are_wilhelm_and_sophie():
-    """For subject Sterbweiderich Mueller, Wilhelm Mueller and Sophie Woltdammholz must
+def test_three_family_sheet_friedrich_parents_are_wilhelm_and_sophie():
+    """For subject Friedrich Mueller, Wilhelm Mueller and Sophie Bergholz must
     be linked to him as parents (not to Anna Braun or to Johann Mueller).
 
     T02 fix needed: parent_child_facts always use sheet.husband (=husbands[0]
     = Johann Mueller) and sheet.wife (=wives[0] = Anna Braun) for grandparent
     linking, regardless of which husband is the subject. Wilhelm and Sophie
-    therefore point to Anna Braun, never to Sterbweiderich.
+    therefore point to Anna Braun, never to Friedrich.
     """
-    result = extract_relatives(THREE_FAMILY_SHEET, "Sterbweiderich", "Mueller", _URL)
-    Sterbweiderich_parents = [
+    result = extract_relatives(THREE_FAMILY_SHEET, "Friedrich", "Mueller", _URL)
+    friedrich_parents = [
         pcf.parent_name for pcf in result.parent_child_facts
-        if pcf.child_name and "Sterbweiderich" in pcf.child_name
+        if pcf.child_name and "Friedrich" in pcf.child_name
     ]
-    assert any("Wilhelm" in n for n in Sterbweiderich_parents), (
-        "T02 fix needed: Wilhelm Mueller must be linked to Sterbweiderich Mueller as parent. "
-        f"parent_child_facts to Sterbweiderich: {Sterbweiderich_parents}"
+    assert any("Wilhelm" in n for n in friedrich_parents), (
+        "T02 fix needed: Wilhelm Mueller must be linked to Friedrich Mueller as parent. "
+        f"parent_child_facts to Friedrich: {friedrich_parents}"
     )
-    assert any("Sophie" in n or "Woltdammholz" in n for n in Sterbweiderich_parents), (
-        "T02 fix needed: Sophie Woltdammholz must be linked to Sterbweiderich Mueller as parent. "
-        f"parent_child_facts to Sterbweiderich: {Sterbweiderich_parents}"
+    assert any("Sophie" in n or "Bergholz" in n for n in friedrich_parents), (
+        "T02 fix needed: Sophie Bergholz must be linked to Friedrich Mueller as parent. "
+        f"parent_child_facts to Friedrich: {friedrich_parents}"
     )
 
 
@@ -336,7 +336,7 @@ def test_crowded_names_person_facts_have_distinct_birth_years():
     ]
     birth_years = {pf.birth_year for pf in johann_facts if pf.birth_year}
     assert "1870" in birth_years, (
-        f"Johann Mueller 1870 (Sterbweideenstal) birth year missing. Found: {birth_years}"
+        f"Johann Mueller 1870 (Friedenstal) birth year missing. Found: {birth_years}"
     )
     assert "1880" in birth_years, (
         "T02 fix needed: Johann Mueller 1880 (Tarutino) birth year discarded by "
@@ -510,20 +510,20 @@ def test_child_named_after_father_keeps_its_birth_year_suffix():
     named after the father still gets its own birth year as the suffix and
     the father stays unsuffixed."""
     father_and_son_sheet = (
-        "husband:   Weber           Sterbweiderich        1 Jan 1870 Arzis\n"
+        "husband:   Weber           Friedrich        1 Jan 1870 Arzis\n"
         "wife:      Mueller         Christina        1 Jan 1873 Arzis\n"
-        "children:                  Sterbweiderich        1 Jan 1902 Arzis\n"
+        "children:                  Friedrich        1 Jan 1902 Arzis\n"
     )
-    result = extract_relatives(father_and_son_sheet, "Sterbweiderich", "Weber", _URL)
-    Sterbweiderichs = {
+    result = extract_relatives(father_and_son_sheet, "Friedrich", "Weber", _URL)
+    friedrichs = {
         pf.birth_year: pf for pf in result.person_facts
-        if pf.raw_name == "Sterbweiderich Weber"
+        if pf.raw_name == "Friedrich Weber"
     }
-    assert set(Sterbweiderichs) == {"1 Jan 1870", "1 Jan 1902"}
-    assert Sterbweiderichs["1 Jan 1870"].identity_suffix is None, (
+    assert set(friedrichs) == {"1 Jan 1870", "1 Jan 1902"}
+    assert friedrichs["1 Jan 1870"].identity_suffix is None, (
         "the father row is not a collision row and must stay unsuffixed"
     )
-    assert Sterbweiderichs["1 Jan 1902"].identity_suffix == "1 Jan 1902", (
+    assert friedrichs["1 Jan 1902"].identity_suffix == "1 Jan 1902", (
         "a child named after the father keeps the existing birth-year suffix"
     )
 

@@ -15,10 +15,10 @@ from odessa_tool.models import SearchHit
 _DOC_URL = "https://example.invalid/family_sheet.txt"
 
 _FAMILY_SHEET_TEXT = (
-    "husband:   Tannberg       Gottlieb          15 Dec 1904 Sterbweideenstal   m. 1 May 1925 in Sterbweideenstal\n"
+    "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal   m. 1 May 1925 in Friedenstal\n"
     "wife:      Steinmark        Lydia             20 Oct 1904 Neu Arzis\n"
-    "children:                  Otto              16 Aug 1926 Sterbweideenstal\n"
-    "                           Emma              15 May 1929 Sterbweideenstal           d. 1927\n"
+    "children:                  Otto              16 Aug 1926 Friedenstal\n"
+    "                           Emma              15 May 1929 Friedenstal           d. 1927\n"
 )
 
 
@@ -64,8 +64,8 @@ def test_run_crawl_links_both_parents_with_correct_sex(monkeypatch):
 
 
 _FAMILY_SHEET_WITH_GRANDPARENTS_TEXT = _FAMILY_SHEET_TEXT + (
-    "father:    Tannberg       Karl               1 Mar 1860 Sterbweideenstal           d. 1923 in Sterbweideenstal\n"
-    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Sterbweideenstal\n"
+    "father:    Tannberg       Karl               1 Mar 1860 Friedenstal           d. 1923 in Friedenstal\n"
+    "mother:    Kienholz          Katharina         22 Sep 1880 Neusatz               d. in Neu Friedenstal\n"
 )
 
 

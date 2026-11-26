@@ -19,7 +19,9 @@ M060/S03 exact-suffix rejoin so an already-minted split variant cannot shadow
 an agreeing default.
 
 INV-05: every name and place is drawn from ``scripts/scan_personal_data.py``'s
+synthetic pool (Steinmark / Tannberg / Quellenfeld / Friedenstal / Neu Arzis).
 synthetic pool (Steinmark / Tannberg / Quellenfeld / Sterbweideenstal / Neu Arzis).
+synthetic pool (Steinmark / Tannberg / Quellenfeld / Friedenstal / Neu Arzis).
 """
 
 from __future__ import annotations
@@ -43,6 +45,20 @@ _DOC = "\n".join(
     [
         "Film 7     R57neu/1351",
         "           Last            First              d/mo  Year Place                 Remarks",
+        "husband:   Steinmark     Andreas           18 Dec 1910 Friedenstal           m. 27 Nov 1936 in Friedenstal",
+        "wife:      Tannberg      Marta              7 Mar 1914 Friedenstal",
+        "children:                 Adele            25 Oct 1937 Friedenstal",
+        "                          Alide             18 Aug 1929 Friedenstal           d. 18 Aug 1929",
+        "                          Andreas           12 Jul 1939 Friedenstal",
+        "",
+        "Film 6     R57neu/1350b",
+        "           Last            First              d/mo  Year Place                 Remarks",
+        "husband:   Steinmark     Jakob             13 May 1907 Friedenstal           m. 16 May 1928 in Arzis",
+        "wife:      Quellenfeld   Magdalena         18 Jan 1908 Neu Arzis",
+        "children:                 Maria             31 Aug 1928 Friedenstal",
+        "                          Arnold            26 Jun 1930 Friedenstal",
+        "                          Erwin             17 Jan 1933 Friedenstal",
+        "                          Alide             17 Feb 1937 Friedenstal",
         "husband:   Steinmark     Andreas           18 Dec 1910 Sterbweideenstal           m. 27 Nov 1936 in Sterbweideenstal",
         "wife:      Tannberg      Marta              7 Mar 1914 Sterbweideenstal",
         "children:                 Adele            25 Oct 1937 Sterbweideenstal",
@@ -57,6 +73,20 @@ _DOC = "\n".join(
         "                          Arnold            26 Jun 1930 Sterbweideenstal",
         "                          Erwin             17 Jan 1933 Sterbweideenstal",
         "                          Alide             17 Feb 1937 Sterbweideenstal",
+        "husband:   Steinmark     Andreas           18 Dec 1910 Friedenstal           m. 27 Nov 1936 in Friedenstal",
+        "wife:      Tannberg      Marta              7 Mar 1914 Friedenstal",
+        "children:                 Adele            25 Oct 1937 Friedenstal",
+        "                          Alide             18 Aug 1929 Friedenstal           d. 18 Aug 1929",
+        "                          Andreas           12 Jul 1939 Friedenstal",
+        "",
+        "Film 6     R57neu/1350b",
+        "           Last            First              d/mo  Year Place                 Remarks",
+        "husband:   Steinmark     Jakob             13 May 1907 Friedenstal           m. 16 May 1928 in Arzis",
+        "wife:      Quellenfeld   Magdalena         18 Jan 1908 Neu Arzis",
+        "children:                 Maria             31 Aug 1928 Friedenstal",
+        "                          Arnold            26 Jun 1930 Friedenstal",
+        "                          Erwin             17 Jan 1933 Friedenstal",
+        "                          Alide             17 Feb 1937 Friedenstal",
         "",
     ]
 )
@@ -101,25 +131,39 @@ def test_rollback_restores_the_duplicate():
 def test_agreeing_default_drops_a_birth_year_suffix():
     graph = PersonGraph()
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
     graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Sterbweideenstal")
     assert graph.resolve_extraction_suffix(
         "Alide", "Steinmark", _VARIANTS, "1937", "Sterbweideenstal", "1937",
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
     ) is None
 
 
 def test_a_different_year_keeps_the_suffix():
     graph = PersonGraph()
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "13 May 1933", "Friedenstal", "1933",
     graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Sterbweideenstal")
     assert graph.resolve_extraction_suffix(
         "Alide", "Steinmark", _VARIANTS, "13 May 1933", "Sterbweideenstal", "1933",
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "13 May 1933", "Friedenstal", "1933",
     ) == "1933"
 
 
 def test_a_different_place_keeps_the_suffix():
     graph = PersonGraph()
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
     graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Sterbweideenstal")
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
     assert graph.resolve_extraction_suffix(
         "Alide", "Steinmark", _VARIANTS, "1937", "Neu Arzis", "1937",
     ) == "1937"
@@ -128,12 +172,16 @@ def test_a_different_place_keeps_the_suffix():
 def test_no_default_or_no_stated_data_keeps_the_suffix():
     empty = PersonGraph()
     assert empty.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
         "Alide", "Steinmark", _VARIANTS, "1937", "Sterbweideenstal", "1937",
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
     ) == "1937"
 
     graph = PersonGraph()
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_place="Friedenstal")
     graph.merge_person_attrs(default.id, birth_place="Sterbweideenstal")
+    graph.merge_person_attrs(default.id, birth_place="Friedenstal")
     # Year silence on the default is not agreement.
     assert graph.resolve_extraction_suffix(
         "Alide", "Steinmark", _VARIANTS, "1937", None, "1937",
@@ -141,19 +189,33 @@ def test_no_default_or_no_stated_data_keeps_the_suffix():
 
     # No suffix at all, and a non-matchable name, pass through.
     assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", None,
+    ) is None
+    assert graph.resolve_extraction_suffix(
+        "", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
         "Alide", "Steinmark", _VARIANTS, "1937", "Sterbweideenstal", None,
     ) is None
     assert graph.resolve_extraction_suffix(
         "", "Steinmark", _VARIANTS, "1937", "Sterbweideenstal", "1937",
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", None,
+    ) is None
+    assert graph.resolve_extraction_suffix(
+        "", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
     ) == "1937"
 
 
 def test_rollback_keeps_an_agreeing_suffix():
     graph = PersonGraph(agreeing_suffix_rejoin=False)
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
     graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Sterbweideenstal")
     assert graph.resolve_extraction_suffix(
         "Alide", "Steinmark", _VARIANTS, "1937", "Sterbweideenstal", "1937",
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    assert graph.resolve_extraction_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1937", "Friedenstal", "1937",
     ) == "1937"
 
 
@@ -161,18 +223,30 @@ def _mint_variant(graph: PersonGraph, suffix: str, birth_year: str) -> str:
     variant = graph.get_or_create_person(
         "Alide", "Steinmark", _VARIANTS, 1, identity_suffix=suffix,
     )
+    graph.merge_person_attrs(variant.id, birth_year=birth_year, birth_place="Friedenstal")
     graph.merge_person_attrs(variant.id, birth_year=birth_year, birth_place="Sterbweideenstal")
+    graph.merge_person_attrs(variant.id, birth_year=birth_year, birth_place="Friedenstal")
     return variant.id
 
 
 def test_exact_suffix_rejoin_does_not_shadow_an_agreeing_default(caplog):
     graph = PersonGraph()
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    _mint_variant(graph, "1937", "17 Feb 1937")
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.graph"):
+        assert graph.resolve_identity_suffix(
+            "Alide", "Steinmark", _VARIANTS, "17 Feb 1937", "Friedenstal",
     graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Sterbweideenstal")
     _mint_variant(graph, "1937", "17 Feb 1937")
     with caplog.at_level(logging.DEBUG, logger="odessa_tool.graph"):
         assert graph.resolve_identity_suffix(
             "Alide", "Steinmark", _VARIANTS, "17 Feb 1937", "Sterbweideenstal",
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    _mint_variant(graph, "1937", "17 Feb 1937")
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.graph"):
+        assert graph.resolve_identity_suffix(
+            "Alide", "Steinmark", _VARIANTS, "17 Feb 1937", "Friedenstal",
         ) is None
     assert any("[agreeing-suffix] action=prefer-default" in record.message
                for record in caplog.records)
@@ -182,10 +256,18 @@ def test_exact_suffix_rejoin_still_reaches_a_variant_the_default_does_not_state(
     """The M060/S03 contract is untouched when the default really differs."""
     graph = PersonGraph()
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="1888", birth_place="Friedenstal")
+    variant_id = _mint_variant(graph, "1883", "1883")
+    suffix = graph.resolve_identity_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1883", "Friedenstal",
     graph.merge_person_attrs(default.id, birth_year="1888", birth_place="Sterbweideenstal")
     variant_id = _mint_variant(graph, "1883", "1883")
     suffix = graph.resolve_identity_suffix(
         "Alide", "Steinmark", _VARIANTS, "1883", "Sterbweideenstal",
+    graph.merge_person_attrs(default.id, birth_year="1888", birth_place="Friedenstal")
+    variant_id = _mint_variant(graph, "1883", "1883")
+    suffix = graph.resolve_identity_suffix(
+        "Alide", "Steinmark", _VARIANTS, "1883", "Friedenstal",
     )
     assert suffix is not None
     rejoined = graph.get_or_create_person(
@@ -197,10 +279,18 @@ def test_exact_suffix_rejoin_still_reaches_a_variant_the_default_does_not_state(
 def test_rollback_restores_the_exact_suffix_shadowing():
     graph = PersonGraph(agreeing_suffix_rejoin=False)
     default = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 0)
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    variant_id = _mint_variant(graph, "1937", "17 Feb 1937")
+    suffix = graph.resolve_identity_suffix(
+        "Alide", "Steinmark", _VARIANTS, "17 Feb 1937", "Friedenstal",
     graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Sterbweideenstal")
     variant_id = _mint_variant(graph, "1937", "17 Feb 1937")
     suffix = graph.resolve_identity_suffix(
         "Alide", "Steinmark", _VARIANTS, "17 Feb 1937", "Sterbweideenstal",
+    graph.merge_person_attrs(default.id, birth_year="17 Feb 1937", birth_place="Friedenstal")
+    variant_id = _mint_variant(graph, "1937", "17 Feb 1937")
+    suffix = graph.resolve_identity_suffix(
+        "Alide", "Steinmark", _VARIANTS, "17 Feb 1937", "Friedenstal",
     )
     assert suffix is not None
     rejoined = graph.get_or_create_person(

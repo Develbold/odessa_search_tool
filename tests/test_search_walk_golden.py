@@ -101,14 +101,14 @@ class _CountingResolver:
 
 
 def _graph_with_resolvable_names():
-    """root Otto Brenner anchored; father Sterbweiderich Brenner; son Karl
+    """root Otto Brenner anchored; father Friedrich Brenner; son Karl
     Brenner (parent-child chain) -- three names whose (given, surname)
     pairs resolve to real persons."""
     graph = PersonGraph()
     table = load_variant_table()
     root = graph.get_or_create_person("Otto", "Brenner", table, 0)
     graph.set_generation_root(root.id)
-    father = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 1)
+    father = graph.get_or_create_person("Friedrich", "Brenner", table, 1)
     son = graph.get_or_create_person("Karl", "Brenner", table, 1)
     graph.add_relationship(_rel("parent-child", father.id, root.id))
     graph.add_relationship(_rel("parent-child", root.id, son.id))
@@ -145,7 +145,7 @@ def test_resolve_called_exactly_once_per_distinct_name_per_identity_version():
     resolver = _CountingResolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolver)
 
-    distinct = [("Otto", "Brenner", 0), ("Sterbweiderich", "Brenner", 1), ("Karl", "Brenner", 1)]
+    distinct = [("Otto", "Brenner", 0), ("Friedrich", "Brenner", 1), ("Karl", "Brenner", 1)]
     for _ in range(5):
         for entry in distinct:
             q.append(entry)
@@ -185,7 +185,7 @@ def test_new_person_creation_invalidates_memo_and_reresolves_each_name_once():
     graph, table, root, father, son = _graph_with_resolvable_names()
     resolver = _CountingResolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolver)
-    distinct = [("Otto", "Brenner", 0), ("Sterbweiderich", "Brenner", 1), ("Karl", "Brenner", 1)]
+    distinct = [("Otto", "Brenner", 0), ("Friedrich", "Brenner", 1), ("Karl", "Brenner", 1)]
     for entry in distinct:
         q.append(entry)
     assert resolver.calls == 3
@@ -212,13 +212,13 @@ def test_existing_person_return_does_not_invalidate_memo():
     graph, table, root, father, son = _graph_with_resolvable_names()
     resolver = _CountingResolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolver)
-    distinct = [("Otto", "Brenner", 0), ("Sterbweiderich", "Brenner", 1), ("Karl", "Brenner", 1)]
+    distinct = [("Otto", "Brenner", 0), ("Friedrich", "Brenner", 1), ("Karl", "Brenner", 1)]
     for entry in distinct:
         q.append(entry)
     baseline_calls = resolver.calls
 
     version_before = graph.identity_version
-    again = graph.get_or_create_person("Sterbweiderich", "Brenner", table, 3)
+    again = graph.get_or_create_person("Friedrich", "Brenner", table, 3)
     assert again.id == father.id, "the re-creation must return the existing person"
     assert graph.identity_version == version_before, (
         "an existing-person return must not bump the identity version"
@@ -243,7 +243,7 @@ def test_relationship_edge_invalidates_nothing_in_the_memo():
 
     resolver = _CountingResolver(graph, table)
     q = SearchQueue(graph, strategy="direct-first", resolve=resolver)
-    distinct = [("Otto", "Brenner", 0), ("Sterbweiderich", "Brenner", 1), ("Karl", "Brenner", 1)]
+    distinct = [("Otto", "Brenner", 0), ("Friedrich", "Brenner", 1), ("Karl", "Brenner", 1)]
     for entry in distinct:
         q.append(entry)
     baseline_calls = resolver.calls
@@ -294,7 +294,7 @@ def test_two_queues_over_one_graph_keep_independent_memos():
     q2 = SearchQueue(graph, strategy="direct-first", resolve=r2)
     assert q1._resolve_memo is not q2._resolve_memo
 
-    entry = ("Sterbweiderich", "Brenner", 1)
+    entry = ("Friedrich", "Brenner", 1)
     q1.append(entry)
     assert r1.calls == 1 and r2.calls == 0, "q1's classify must not touch q2's memo"
     q2.append(entry)
@@ -370,7 +370,7 @@ def test_bfs_mode_popleft_classifies_nothing_while_append_tier_memoizes():
     resolver = _CountingResolver(graph, table)
     q = SearchQueue(graph, strategy="bfs", resolve=resolver)
 
-    distinct = [("Otto", "Brenner", 0), ("Sterbweiderich", "Brenner", 1), ("Karl", "Brenner", 1)]
+    distinct = [("Otto", "Brenner", 0), ("Friedrich", "Brenner", 1), ("Karl", "Brenner", 1)]
     for _ in range(4):
         for entry in distinct:
             q.append(entry)
@@ -572,7 +572,7 @@ def test_queue_churn_late_promotions_reanchor_and_isolates_match_old_formula():
 
     # Names whose persons do not exist yet: all unconnected, but their
     # arrival order is preserved.
-    do_append(oracle, q, ("Christina", "Woltdammmann", 1))   # later promoted
+    do_append(oracle, q, ("Christina", "Bergmann", 1))   # later promoted
     do_append(oracle, q, ("Ida", "Ahrensfeld", 2))       # island, later welded
     do_append(oracle, q, ("Gerhard", "Ahrensfeld", 2))   # island, later welded
     do_append(oracle, q, ("Konrad", "Farnwald", 1))      # resolvable ancestor
@@ -592,13 +592,13 @@ def test_queue_churn_late_promotions_reanchor_and_isolates_match_old_formula():
     # Late parent-child promotion lands while the pending Christina entry
     # reclassifies unconnected -> ancestor (no re-append needed: the entry
     # is already queued).
-    christina = graph.get_or_create_person("Christina", "Woltdammmann", table, 1)
+    christina = graph.get_or_create_person("Christina", "Bergmann", table, 1)
     graph.add_relationship(_rel("parent-child", christina.id, root.id))
     do_append(oracle, q, ("Daniel", "Farnwald", 1))     # collateral sibling
     do_append(oracle, q, ("Elisabeth", "Farnwald", 0))  # the root: 'self'
     check_snapshot(oracle, q, "after christina promotion")
     assert do_pop(oracle, q) == ("Elisabeth", "Farnwald", 0)
-    assert do_pop(oracle, q) == ("Christina", "Woltdammmann", 1)
+    assert do_pop(oracle, q) == ("Christina", "Bergmann", 1)
     assert do_pop(oracle, q) == ("Daniel", "Farnwald", 1)
 
     # Mid-flight re-anchoring: the root identity moves to the father, the
@@ -634,7 +634,7 @@ _GOLDEN_CONFIG_KWARGS: dict = dict(
 
 GOLDEN_DIRECT_FIRST: list[tuple[str, str]] = [
     ("Otto Brenner", "self"),
-    ("Sterbweiderich Brenner", "ancestor"),
+    ("Friedrich Brenner", "ancestor"),
     ("Marta Keller", "ancestor"),
     ("Wilhelm Brenner", "ancestor"),
     ("Martha Fischer", "ancestor"),
@@ -651,7 +651,7 @@ GOLDEN_BFS: list[tuple[str, str]] = [
     ("Karl Brenner", "descendant"),
     ("Anna Weber", "collateral"),
     ("Emma Brenner", "descendant"),
-    ("Sterbweiderich Brenner", "ancestor"),
+    ("Friedrich Brenner", "ancestor"),
     ("Marta Keller", "ancestor"),
     ("August Brenner", "collateral"),
     ("Georg Brenner", "collateral"),
@@ -668,7 +668,7 @@ GOLDEN_BFS: list[tuple[str, str]] = [
 # is a semantic change, never a literal to update.
 GOLDEN_ANCESTORS_FIRST: list[tuple[str, str]] = [
     ("Otto Brenner", "self"),
-    ("Sterbweiderich Brenner", "ancestor"),
+    ("Friedrich Brenner", "ancestor"),
     ("Wilhelm Brenner", "ancestor"),
     ("Martha Fischer", "ancestor"),
     ("Marta Keller", "ancestor"),

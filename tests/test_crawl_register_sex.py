@@ -27,9 +27,9 @@ _DOC_URL = "https://example.invalid/register-sex.txt"
 _REGISTER_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann Georg    Quellmoor, Eva           2766532/1 109
 Achterberg, Jakob              7 May 1835 Neu Arcis     Jakob           Ehrenfels, Justine       2766532/1 8
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
@@ -37,7 +37,7 @@ Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                   
 
 # D-16 end to end: a conventionally female given name in the Father
 # column. Same column geometry, one name swapped.
-_FEMALE_FATHER_DOC = _REGISTER_DOC.replace("Sterbweiderich ", "Katharina ")
+_FEMALE_FATHER_DOC = _REGISTER_DOC.replace("Friedrich ", "Katharina ")
 
 
 def _run_crawl(monkeypatch, given: str, surname: str, doc: str):
@@ -93,9 +93,9 @@ def _sex_by_name(path):
 def test_register_father_column_parent_exports_sex_M_end_to_end(monkeypatch, tmp_path):
     graph = _run_crawl(monkeypatch, "Magdalene", "Steinmark", _REGISTER_DOC)
     by_name = {p.display_name(): p for p in graph.people()}
-    assert by_name["Sterbweiderich Steinmark"].sex == "M"
+    assert by_name["Friedrich Steinmark"].sex == "M"
     out = _write_gedcom(graph, tmp_path)
-    assert _sex_by_name(out)["Sterbweiderich Steinmark"] == "M"
+    assert _sex_by_name(out)["Friedrich Steinmark"] == "M"
 
 
 def test_register_mother_column_parent_exports_sex_F_end_to_end(monkeypatch, tmp_path):

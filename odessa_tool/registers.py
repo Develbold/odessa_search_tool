@@ -7,7 +7,7 @@ use, but they are only about a fifth of the documents it fetches; the
 rest are fixed-width register tables like this one::
 
     Last, First                   Date   Year Place         Father          Mother
-    Kessler, Magdalene            18 Jan 1906 Neu Arcis     Sterbweiderich       Mueller, Christiana
+    Kessler, Magdalene            18 Jan 1906 Neu Arcis     Friedrich       Mueller, Christiana
 
 Three things make these harder than they look, and each is handled
 below rather than hoped away:
@@ -15,7 +15,7 @@ below rather than hoped away:
 * They are **fixed-width**, so a cell whose content fills its column is
   separated from the next by a single space. ``_split_fields``' runs of
   2+ spaces gives a different field count for rows of identical layout
-  and happily produces a person called "Neu Arcis Sterbweiderich".
+  and happily produces a person called "Neu Arcis Friedrich".
 * The father cell names a **given name only** -- the surname is implied
   by the family -- so using it at all means inferring a surname, which
   nothing else in this project does.
@@ -111,7 +111,8 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
-from .models import RelationCandidate
+from .models import DeathContext, RelationCandidate
+from .war_death import parse_plain_death
 
 # A register header names its columns. Both a Father and a Mother column
 # are required: the single-"Parents" and combined "Father/Mother" layouts
@@ -753,6 +754,11 @@ class _Row:
     # fields None (byte-identical to the pre-T03 rows).
     death_year: str | None = None
     death_place: str | None = None
+    # A when-blob that states only a death/disappearance ("died",
+    # "vermisst") is a death context, not a place; the parser keeps it off
+    # both birth_place and death_place and carries the verbatim remark here.
+    death_context: DeathContext | None = None
+    death_context_remark: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -908,6 +914,12 @@ def _parse_rows(text: str) -> list[_Row]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
+        death_context = death_context_remark = None
+        if place is not None:
+            plain = parse_plain_death(place)
+            if plain is not None:
+                death_context, death_context_remark = plain, place
+                place = None
         mother = fields[int(roles["mother"])]
         composed_mother = _compose_mother_cell(fields, mother_cols)
         rows.append(_Row(
@@ -922,6 +934,8 @@ def _parse_rows(text: str) -> list[_Row]:
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
+            death_context=death_context,
+            death_context_remark=death_context_remark,
         ))
     # The kind decision is a per-DOCUMENT fact; logging it here (inside the
     # text-memoized body) gives exactly-one line per document at zero
@@ -1395,7 +1409,7 @@ def _log_residue_policy_counts(text: str, counts: dict[str, int]) -> None:
 # separate Father and Mother columns it packs both parents into ONE
 # free-text "Parents" cell -- in at least eight incompatible encodings
 # (docs/vital_record_formats.md section 2): "Johann Ablass" (two bare
-# words), "Sterbweiderich A./Rosina Sauer" (father / mother-maidenname),
+# words), "Friedrich A./Rosina Sauer" (father / mother-maidenname),
 # "Abel, Christian, Klein, Chris" (comma form), blank, one bare word,
 # three/four-plus bare words, and a rare "h:/w:" prefix that names a
 # spouse, not a parent.
@@ -1460,7 +1474,7 @@ def _parse_reg_p_parents(cell: str) -> tuple[str, str]:
     unambiguous are parsed; every other shape yields ("", "") so no
     fabricated parent is emitted (failing closed, 5d):
 
-    * Slash form "Sterbweiderich/Eva Meyer": father = the left side (a given
+    * Slash form "Friedrich/Eva Meyer": father = the left side (a given
       name whose surname is implied by the patrilineal family), mother =
       the right side (given name + stated maiden surname, given/surname
       ordering). Split on the single "/"; a multi-slash or empty side is
@@ -1521,6 +1535,11 @@ class _RegPRow:
     raw: str
     death_year: str | None = None
     death_place: str | None = None
+    # A when-blob that states only a death/disappearance ("died",
+    # "vermisst") is a death context, not a place; the parser keeps it off
+    # both birth_place and death_place and carries the verbatim remark here.
+    death_context: DeathContext | None = None
+    death_context_remark: str | None = None
 
     def father_name(self) -> str | None:
         """The father's full name, or None when the row cannot say it.
@@ -1528,7 +1547,7 @@ class _RegPRow:
         The father cell is a given name only -- the surname is implied by
         the patrilineal family, exactly as REG-FM's father column. A
         single word names a father under the child's own surname
-        (inferred); two words ("Sterbweiderich A." -- two given names, or a
+        (inferred); two words ("Friedrich A." -- two given names, or a
         given name plus an initial) are genuinely ambiguous and emit
         nothing (INV-02). Unlike REG-FM's ``_Row.father_name`` there is no
         "second word states the family surname" case here: in the REG-P
@@ -1604,6 +1623,12 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
             continue
         blob = " ".join(fields[i] for i in roles["when"] if i < len(fields))  # type: ignore[union-attr]
         date, place = _date_and_place(blob)
+        death_context = death_context_remark = None
+        if place is not None:
+            plain = parse_plain_death(place)
+            if plain is not None:
+                death_context, death_context_remark = plain, place
+                place = None
         father, mother = _parse_reg_p_parents(fields[int(roles["parents"])])
         rows.append(_RegPRow(
             surname=name.group(1).strip(), given=name.group(2).strip(),
@@ -1613,6 +1638,8 @@ def _parse_reg_p_rows(text: str) -> list[_RegPRow]:
             raw=raw.rstrip(),
             death_year=date if death_rows else None,
             death_place=place if death_rows else None,
+            death_context=death_context,
+            death_context_remark=death_context_remark,
         ))
     return rows
 
@@ -1889,7 +1916,7 @@ def _parent_pair_key(row: _Row) -> tuple[str, str] | None:
     father's surname inferred from the family surname) rather than the raw
     cells, so two siblings whose cells differ only in transcription still
     collapse onto one key via ``normalize_name``, while two different
-    fathers both named "Sterbweiderich" under different family surnames stay
+    fathers both named "Friedrich" under different family surnames stay
     apart (the child's surname IS the father's in a patrilineal register).
     """
     father = row.father_name()
@@ -1906,7 +1933,7 @@ def _pair_key_scope(
     record states for that child (M053/S03 T02).
 
     A parent pair alone names a COUPLE, not the people who descend from it:
-    a village register's "Sterbweiderich Steinmark + Christine Dornfeld" is one
+    a village register's "Friedrich Steinmark + Christine Dornfeld" is one
     pair shared by every one of their children, so the bare pair also
     merged the siblings the register distinguishes by birth.
 
@@ -2383,10 +2410,13 @@ def register_candidates(
                 for field_name in ("birth_year", "birth_place", "death_year", "death_place")
                 if getattr(row, field_name)
             }
+            if row.death_context is not None:
+                subject_evidence["death_context"] = row.death_context_remark or row.raw
             result.person_facts.append(PersonFact(
                 full_name, row.birth_year, row.birth_place, row.death_year, row.death_place,
                 None, None, True,
                 document_url=document_url, evidence=subject_evidence,
+                death_context=row.death_context,
             ))
             for parent_name, inferred in (
                 (row.father_name(), True), (row.mother_name(), False),
@@ -2520,6 +2550,8 @@ def register_candidates(
             for field_name in ("birth_year", "birth_place", "death_year", "death_place")
             if getattr(row, field_name)
         }
+        if row.death_context is not None:
+            subject_evidence["death_context"] = row.death_context_remark or row.raw
         # T03 item 2/3: a death-kind row states no birth data of its own
         # (its when-blob is death data), so its mention is data-less for
         # identity routing and takes the record context the same record
@@ -2534,6 +2566,8 @@ def register_candidates(
             document_url=document_url, evidence=subject_evidence,
             context_birth_year=ctx_year, context_birth_place=ctx_place,
             identity_source="parent-pair" if suffix else None,
+            death_context=row.death_context,
+            death_context=row.death_context,
         ))
         if split_by_parents:
             if suffix is None:

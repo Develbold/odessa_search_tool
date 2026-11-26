@@ -41,18 +41,18 @@ _SHEETS = {
     ),
     # Downwards from Lydia, one generation per sheet.
     "desc1": (
-        "husband:   Tannberg       Gottlieb         15 Dec 1904 Sterbweideenstal  m. 1925 in Sterbweideenstal\n"
+        "husband:   Tannberg       Gottlieb         15 Dec 1904 Friedenstal  m. 1925 in Friedenstal\n"
         "wife:      Steinmark        Lydia            20 Oct 1904 Neu Arzis\n"
-        "children:                  Otto             16 Aug 1926 Sterbweideenstal\n"
+        "children:                  Otto             16 Aug 1926 Friedenstal\n"
     ),
     "desc2": (
-        "husband:   Tannberg       Otto             16 Aug 1926 Sterbweideenstal  m. 1950 in Sterbweideenstal\n"
-        "wife:      Heidekamp            Alide             3 Jul 1928 Sterbweideenstal\n"
-        "children:                  Erwin             9 Feb 1952 Sterbweideenstal\n"
+        "husband:   Tannberg       Otto             16 Aug 1926 Friedenstal  m. 1950 in Friedenstal\n"
+        "wife:      Heidekamp            Alide             3 Jul 1928 Friedenstal\n"
+        "children:                  Erwin             9 Feb 1952 Friedenstal\n"
     ),
     "desc3": (
-        "husband:   Tannberg       Erwin             9 Feb 1952 Sterbweideenstal  m. 1974 in Stuttgart\n"
-        "wife:      Sternhagen           ElSterbweidee          4 Nov 1953 Stuttgart\n"
+        "husband:   Tannberg       Erwin             9 Feb 1952 Friedenstal  m. 1974 in Stuttgart\n"
+        "wife:      Sternhagen           Elfriede          4 Nov 1953 Stuttgart\n"
         "children:                  Sabine           21 Jun 1976 Stuttgart\n"
     ),
 }

@@ -497,7 +497,7 @@ _MISSING_URL = "https://odessa3.org/collections/bess/synthetic_missing_doc.txt"
 # committed fixture vocabulary.
 _SHARED_SHEET = (
     "husband:   Moosbeck         Jakob            1 Jan 1845 Arzis\n"
-    "wife:      Kessler          Rosine           2 Jun 1848 Sterbweideenstal\n"
+    "wife:      Kessler          Rosine           2 Jun 1848 Friedenstal\n"
     "children:  Jakob                             3 Mar 1870 Arzis\n"
     "father:    Moosbeck         Peter            4 Feb 1815 Tarutino\n"
     "\n"

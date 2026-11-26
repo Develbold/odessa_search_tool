@@ -65,20 +65,20 @@ def _reg_row(last_first: str, date: str, place: str, father: str, mother: str,
 
 
 # A columnar vital register with the parser's required minimum of 5 data
-# rows.  Subject-relevant row: Lydia Steinmark (father Sterbweiderich, mother
+# rows.  Subject-relevant row: Lydia Steinmark (father Friedrich, mother
 # Quellenfeld Christiana); the rest are in-pool filler rows.
 _REG_TEXT = (
     "Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)\n"
     "\n"
     "Last, First                   Date         Year Place      Father          "
     "Mother                   Film/It\n"
-    + _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Lydia", "20 Oct 1904", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Magdalene", "18 Jan 1908", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Heinrich", "5 Apr 1902", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
-    + _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Sterbweiderich",
+    + _reg_row("Steinmark, Wilhelm", "9 Sep 1906", "Neu Arcis", "Friedrich",
                "Quellenfeld, Christiana") + "\n"
     + _reg_row("Quellenfeld, Christiana", "23 Jun 1881", "Neu Arcis", "Peter", "") + "\n"
 )
@@ -89,7 +89,7 @@ _REG_TEXT = (
 # register document.
 _PROSE_TEXT = "Heinrich Gruneberg married Lydia Steinmark in 1926.\n"
 
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 _COMMENT_P1 = "flip demo: birth year off by a decade"
 _COMMENT_MARRIAGE = "flip demo: married 1923, not 1922"
@@ -235,7 +235,7 @@ def _file_reviewed_corpus(index: dict, index_path: Path) -> tuple[dict[str, str]
     p2 = _person(index, given="Anna", surname="Brauer")
     p3 = _person(index, given="Heinrich", surname="Gruneberg")
     p6 = _person(index, given="Lydia", surname="Steinmark")
-    p7 = _person(index, given="Sterbweiderich", surname="Steinmark")
+    p7 = _person(index, given="Friedrich", surname="Steinmark")
     incorrect = [
         (_fact_id(index, p1, "birth_year"), p1["id"], _COMMENT_P1),
         (_marriage_fact_id(index, "marriage_year"), "P1", _COMMENT_MARRIAGE),
@@ -520,7 +520,7 @@ _WARN_SHEET_TEXT = (
     "husband:   Gruneberg       Wilhelm          15 Dec 1895 Waldheim   d. 1942\n"
     "wife:      Brauer          Anna             3 Mar 1901 Tarutino     m. 1922\n"
     "children:                  Heinrich         12 Jul 1923 Waldheim\n"
-    "father:    Gruneberg       Gustav           1 Jan 1810 Sterbweideenstal\n"
+    "father:    Gruneberg       Gustav           1 Jan 1810 Friedenstal\n"
 )
 _WARN_LIFE_TEXT = (
     "husband:   Gruneberg       Heinrich         12 Jul 1923 Waldheim   d. 1900\n"

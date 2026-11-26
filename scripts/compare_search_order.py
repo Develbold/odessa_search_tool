@@ -37,7 +37,7 @@ from odessa_tool.models import SearchHit
 # ---------------------------------------------------------------------------
 # Synthetic fixture family (all names from SYNTHETIC_POOL — INV-05)
 # Root: Otto Brenner
-# Ancestors depth 1: Sterbweiderich Brenner (father), Marta Keller (mother)
+# Ancestors depth 1: Friedrich Brenner (father), Marta Keller (mother)
 # Ancestors depth 2: Wilhelm Brenner (grandfather), Martha Fischer (grandmother)
 # Descendants: Karl Brenner (son), Emma Brenner (daughter)
 # Collateral: August Brenner + Georg Brenner + Paul Brenner (siblings), Anna Weber (spouse)
@@ -45,7 +45,7 @@ from odessa_tool.models import SearchHit
 
 _URL_NUCLEAR = "https://example.invalid/otto_nuclear.txt"
 _URL_PARENTS = "https://example.invalid/otto_parents.txt"
-_URL_GRANDPARENTS = "https://example.invalid/Sterbweiderich_grandparents.txt"
+_URL_GRANDPARENTS = "https://example.invalid/friedrich_grandparents.txt"
 
 # Otto as husband; reveals spouse and children.
 _TEXT_NUCLEAR = (
@@ -55,11 +55,11 @@ _TEXT_NUCLEAR = (
     "children:                 Emma             1 Jan 1922 Arzis\n"
 )
 
-# Otto as child of Sterbweiderich/Marta; reveals parents and siblings (collateral).
+# Otto as child of Friedrich/Marta; reveals parents and siblings (collateral).
 # Three extra siblings (Georg, Paul) ensure BFS exhausts the budget on
 # collateral before reaching depth-2 ancestors under a budget of 8.
 _TEXT_PARENTS = (
-    "husband:   Brenner        Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Brenner        Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Keller         Marta            1 Jan 1862 Arzis\n"
     "children:                 Otto             1 Jan 1890 Arzis\n"
     "children:                 August           1 Jan 1893 Arzis\n"
@@ -67,14 +67,14 @@ _TEXT_PARENTS = (
     "children:                 Paul             1 Jan 1897 Arzis\n"
 )
 
-# Sterbweiderich as child of Wilhelm/Martha; reveals depth-2 ancestors.
+# Friedrich as child of Wilhelm/Martha; reveals depth-2 ancestors.
 _TEXT_GRANDPARENTS = (
     "husband:   Brenner        Wilhelm          1 Jan 1835 Arzis\n"
     "wife:      Fischer        Martha           1 Jan 1837 Arzis\n"
-    "children:                 Sterbweiderich        1 Jan 1860 Arzis\n"
+    "children:                 Friedrich        1 Jan 1860 Arzis\n"
 )
 
-_KNOWN_ANCESTORS = frozenset({"Sterbweiderich", "Marta", "Wilhelm", "Martha"})
+_KNOWN_ANCESTORS = frozenset({"Friedrich", "Marta", "Wilhelm", "Martha"})
 
 # ---------------------------------------------------------------------------
 # Budget-aware search stub
@@ -130,7 +130,7 @@ def _make_synthetic_stubs(config: CrawlConfig) -> tuple[Any, _BudgetedSearchStub
                 SearchHit(document_url=_URL_NUCLEAR, snippet=_TEXT_NUCLEAR),
                 SearchHit(document_url=_URL_PARENTS, snippet=_TEXT_PARENTS),
             ]
-        if key == ("Sterbweiderich", "Brenner"):
+        if key == ("Friedrich", "Brenner"):
             return [SearchHit(document_url=_URL_GRANDPARENTS, snippet=_TEXT_GRANDPARENTS)]
         return []
 

@@ -38,10 +38,10 @@ _MIXED_DOC = load_fixture("relationship_identity/parent_cell_variant.txt")
 _VARIANT_ONLY_DOC = """Neu Arcis Birth Records, 1880-1910 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia             18 Oct 1883 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 14
-Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 16
-Steinmark, Heinrich           5 Apr 1902 Neu Arcis     Sterbweiderich       Dornfeld, Christine     2766533/1 17
-Kessler, Magdalene           15 Jul 1860 Arzis         Sterbweiderich       Weber, Christina        2766533/1 18
+Steinmark, Lydia             18 Oct 1883 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 14
+Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 16
+Steinmark, Heinrich           5 Apr 1902 Neu Arcis     Friedrich       Dornfeld, Christine     2766533/1 17
+Kessler, Magdalene           15 Jul 1860 Arzis         Friedrich       Weber, Christina        2766533/1 18
 Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann          Quellmoor, Eva          2766532/1 109
 Tannberg, Alexander           9 Dec 1904 Arzis         Georg           Kienholz, Katharina     2766533/1 19
 """
@@ -51,9 +51,9 @@ Tannberg, Alexander           9 Dec 1904 Arzis         Georg           Kienholz,
 _EXACT_ONLY_DOC = """Neu Arcis Birth Records, 1900-1920 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia              20 Oct 1904 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
-Steinmark, Pauline            25 Oct 1909 Neu Arcis     Sterbweiderich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Lydia              20 Oct 1904 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
+Steinmark, Pauline            25 Oct 1909 Neu Arcis     Friedrich       Quellenfeld, Christiana  2766533/1 14
 Quellenfeld, Christiana       23 Jun 1881 Neu Arcis     Peter                                    2766533/1 14
 Dornfeld, Jakob               28 Dec 1861 Neu Arcis     Johann          Quellmoor, Eva           2766532/1 109
 """
@@ -95,9 +95,9 @@ def test_variant_only_parent_cell_is_tagged_with_its_co_parent():
 
     spouses = _by_pattern(candidates, "register_spouse")
     assert [(c.raw_name, c.parent_match_mode) for c in spouses] == [
-        ("Sterbweiderich Steinmark", "variant"),
+        ("Friedrich Steinmark", "variant"),
     ]
-    assert spouses[0].co_parent_name == "Sterbweiderich Steinmark", (
+    assert spouses[0].co_parent_name == "Friedrich Steinmark", (
         "the opposite parent name must ride along so the edge can be corroborated"
     )
 
@@ -107,7 +107,7 @@ def test_variant_only_parent_cell_is_tagged_with_its_co_parent():
         ("Lydia Steinmark", "variant"),
         ("Magdalene Steinmark", "variant"),
     ]
-    assert {c.co_parent_name for c in children} == {"Sterbweiderich Steinmark"}
+    assert {c.co_parent_name for c in children} == {"Friedrich Steinmark"}
 
 
 def test_exact_match_path_yields_the_same_spouse_and_child_candidates():
@@ -118,7 +118,7 @@ def test_exact_match_path_yields_the_same_spouse_and_child_candidates():
 
     spouses = _by_pattern(candidates, "register_spouse")
     assert [(c.raw_name, c.parent_match_mode) for c in spouses] == [
-        ("Sterbweiderich Steinmark", "exact"),
+        ("Friedrich Steinmark", "exact"),
     ]
     assert spouses[0].register_child_birth_year in {
         "20 Oct 1904", "18 Jan 1908", "25 Oct 1909",
@@ -174,9 +174,9 @@ def test_absent_subject_derives_no_parent_cell_candidates():
 _MALFORMED_PARENT_CELL_DOC = """Neu Arcis Birth Records, 1880-1910 (R. Vennhaus)
 
 Last, First                   Date   Year Place         Father          Mother                   Film/It   Pge
-Steinmark, Lydia             18 Oct 1883 Neu Arcis     Sterbweiderich       Christiana              2766533/1 14
-Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Sterbweiderich       Christiana              2766533/1 16
-Kessler, Magdalene           15 Jul 1860 Arzis         Sterbweiderich       Christina               2766533/1 17
+Steinmark, Lydia             18 Oct 1883 Neu Arcis     Friedrich       Christiana              2766533/1 14
+Steinmark, Magdalene         18 Jan 1908 Neu Arcis     Friedrich       Christiana              2766533/1 16
+Kessler, Magdalene           15 Jul 1860 Arzis         Friedrich       Christina               2766533/1 17
 Dornfeld, Jakob              28 Dec 1861 Neu Arcis     Johann          Eva                     2766532/1 109
 Tannberg, Alexander           9 Dec 1904 Arzis         Georg           Katharina               2766533/1 18
 Moorfeld, Otto                2 Mar 1880 Neu Arcis     Wilhelm         Barbara                 2766533/1 19
@@ -271,11 +271,11 @@ _COMMA_PARENT_DOC = "\n".join([
     "",
     _INDEX_HEADER,
     _index_row("Quellenfeld, Peter", "Dornbrunn, Maria", "Quellenfeld, Georg",
-               "20 Oct 1875", "Sterbweideenstal"),
+               "20 Oct 1875", "Friedenstal"),
     _index_row("Quellenfeld, Peter", "Dornbrunn, Maria", "Quellenfeld, Wilhelm",
-               "7 Mar 1877", "Sterbweideenstal"),
+               "7 Mar 1877", "Friedenstal"),
     _index_row("Quellenfeld, Peter", "Dornbrunn, Maria", "Quellenfeld, Ida",
-               "3 Jun 1882", "Sterbweideenstal"),
+               "3 Jun 1882", "Friedenstal"),
     _index_row("Quellenfeld, Adam", "Quellmoor, Eva", "Dornfeld, Jakob",
                "28 Dec 1880", "Arzis"),
     _index_row("Ahornbeck, Georg", "Silberaue, Katharina", "Ahornbeck, Karl",
@@ -308,11 +308,11 @@ def test_a_comma_form_father_surname_that_disagrees_is_withheld():
         "",
         _INDEX_HEADER,
         _index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Georg",
-                   "20 Oct 1875", "Sterbweideenstal"),
+                   "20 Oct 1875", "Friedenstal"),
         _index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Wilhelm",
-                   "7 Mar 1877", "Sterbweideenstal"),
+                   "7 Mar 1877", "Friedenstal"),
         _index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Ida",
-                   "3 Jun 1882", "Sterbweideenstal"),
+                   "3 Jun 1882", "Friedenstal"),
         _index_row("Quellenfeld, Adam", "Quellmoor, Eva", "Dornfeld, Jakob",
                    "28 Dec 1880", "Arzis"),
         _index_row("Ahornbeck, Georg", "Silberaue, Katharina", "Ahornbeck, Karl",
@@ -337,11 +337,11 @@ def test_a_malformed_comma_form_father_cell_states_nobody():
         "",
         _INDEX_HEADER,
         _index_row("Quellenfeld, Peter, Jr", "Dornbrunn, Maria", "Quellenfeld, Georg",
-                   "20 Oct 1875", "Sterbweideenstal"),
+                   "20 Oct 1875", "Friedenstal"),
         _index_row("Quellenfeld, Peter, Jr", "Dornbrunn, Maria", "Quellenfeld, Wilhelm",
-                   "7 Mar 1877", "Sterbweideenstal"),
+                   "7 Mar 1877", "Friedenstal"),
         _index_row("Quellenfeld, Peter, Jr", "Dornbrunn, Maria", "Quellenfeld, Ida",
-                   "3 Jun 1882", "Sterbweideenstal"),
+                   "3 Jun 1882", "Friedenstal"),
         _index_row("Quellenfeld, Adam", "Quellmoor, Eva", "Dornfeld, Jakob",
                    "28 Dec 1880", "Arzis"),
         _index_row("Ahornbeck, Georg", "Silberaue, Katharina", "Ahornbeck, Karl",
@@ -388,11 +388,11 @@ def test_an_unresolvable_parent_pair_derives_no_siblings():
         "",
         _INDEX_HEADER,
         _index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Georg",
-                   "20 Oct 1875", "Sterbweideenstal"),
+                   "20 Oct 1875", "Friedenstal"),
         _index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Wilhelm",
-                   "7 Mar 1877", "Sterbweideenstal"),
+                   "7 Mar 1877", "Friedenstal"),
         _index_row("Sennholt, Peter", "Dornbrunn, Maria", "Quellenfeld, Ida",
-                   "3 Jun 1882", "Sterbweideenstal"),
+                   "3 Jun 1882", "Friedenstal"),
         _index_row("Quellenfeld, Adam", "Quellmoor, Eva", "Dornfeld, Jakob",
                    "28 Dec 1880", "Arzis"),
         _index_row("Ahornbeck, Georg", "Silberaue, Katharina", "Ahornbeck, Karl",
@@ -420,11 +420,11 @@ _TWO_MOTHER_DOC = "\n".join([
     "Arzis Birth Register (synthetic)",
     "",
     _TWO_MOTHER_HEADER,
-    _two_mother_row("Quellenfeld, Georg", "1875", "Sterbweideenstal", "Sterbweiderich",
+    _two_mother_row("Quellenfeld, Georg", "1875", "Friedenstal", "Friedrich",
                     "Dornbrunn", "Maria"),
-    _two_mother_row("Quellenfeld, Wilhelm", "1877", "Sterbweideenstal", "Sterbweiderich",
+    _two_mother_row("Quellenfeld, Wilhelm", "1877", "Friedenstal", "Friedrich",
                     "Dornbrunn", "Maria"),
-    _two_mother_row("Quellenfeld, Ida", "1882", "Sterbweideenstal", "Sterbweiderich",
+    _two_mother_row("Quellenfeld, Ida", "1882", "Friedenstal", "Friedrich",
                     "Dornbrunn", "Maria"),
     _two_mother_row("Dornfeld, Jakob", "1880", "Arzis", "Adam", "Quellmoor", "Eva"),
     _two_mother_row("Winteraue, Maria", "1885", "Arzis", "Paul", "Ehrenfels", "Justine"),
@@ -449,7 +449,7 @@ def test_a_subject_named_only_as_a_two_column_mother_anchors_spouse_and_children
     candidates = _candidates(_TWO_MOTHER_DOC, "Maria", "Dornbrunn")
 
     assert [(c.raw_name, c.parent_match_mode) for c in _by_pattern(
-        candidates, "register_spouse")] == [("Sterbweiderich Quellenfeld", "exact")]
+        candidates, "register_spouse")] == [("Friedrich Quellenfeld", "exact")]
     assert sorted(c.raw_name for c in _by_pattern(candidates, "register_child")) == [
         "Georg Quellenfeld", "Ida Quellenfeld", "Wilhelm Quellenfeld",
     ]
@@ -461,7 +461,7 @@ def test_two_mother_columns_with_a_comma_form_first_cell_keep_that_cell():
     A header with two full-name mother columns therefore changes nothing."""
     from odessa_tool.registers import _compose_mother_cell
 
-    fields = ["Quellenfeld, Georg", "1875", "Sterbweideenstal", "Sterbweiderich",
+    fields = ["Quellenfeld, Georg", "1875", "Friedenstal", "Friedrich",
               "Dornbrunn, Maria", "Dornbrunn, Anna"]
     cols = [(4, "maiden name of mother"), (5, "first name mother")]
     assert _compose_mother_cell(fields, cols) is None
@@ -472,7 +472,7 @@ def test_two_mother_columns_with_an_empty_given_cell_keep_the_first_cell():
     leaves the maiden cell exactly as today (no edge, no invention)."""
     from odessa_tool.registers import _compose_mother_cell
 
-    fields = ["Quellenfeld, Georg", "1875", "Sterbweideenstal", "Sterbweiderich", "Dornbrunn", ""]
+    fields = ["Quellenfeld, Georg", "1875", "Friedenstal", "Friedrich", "Dornbrunn", ""]
     cols = [(4, "maiden name of mother"), (5, "first name mother")]
     assert _compose_mother_cell(fields, cols) is None
 
@@ -482,7 +482,7 @@ def test_a_multi_token_maiden_cell_is_not_one_surname():
     rather than splicing a two-token surname onto a given name."""
     from odessa_tool.registers import _compose_mother_cell
 
-    fields = ["Quellenfeld, Georg", "1875", "Sterbweideenstal", "Sterbweiderich",
+    fields = ["Quellenfeld, Georg", "1875", "Friedenstal", "Friedrich",
               "Dornbrunn Winteraue", "Maria"]
     cols = [(4, "maiden name of mother"), (5, "first name mother")]
     assert _compose_mother_cell(fields, cols) is None
@@ -513,18 +513,18 @@ def _scoped_row(subject, date, year_place, father, mother):
     ])
 
 
-# One couple (Sterbweiderich Steinmark + Christiana Quellenfeld) with two children
+# One couple (Friedrich Steinmark + Christiana Quellenfeld) with two children
 # named Anna -- one per place -- plus distinct siblings and two other families
 # to clear the five-row minimum.
 _SCOPED_TWIN_DOC = "\n".join([
     "Neu Arcis Birth Records, 1900-1920 (synthetic)",
     "",
     _SCOPED_HEADER,
-    _scoped_row("Steinmark, Anna", "20 Oct", "1904 Neu Arcis", "Sterbweiderich",
+    _scoped_row("Steinmark, Anna", "20 Oct", "1904 Neu Arcis", "Friedrich",
                 "Quellenfeld, Christiana"),
-    _scoped_row("Steinmark, Anna", "18 Jan", "1908 Neu Arcis", "Sterbweiderich",
+    _scoped_row("Steinmark, Anna", "18 Jan", "1908 Neu Arcis", "Friedrich",
                 "Quellenfeld, Christiana"),
-    _scoped_row("Steinmark, Magdalene", "25 Oct", "1909 Neu Arcis", "Sterbweiderich",
+    _scoped_row("Steinmark, Magdalene", "25 Oct", "1909 Neu Arcis", "Friedrich",
                 "Quellenfeld, Christiana"),
     _scoped_row("Dornfeld, Jakob", "28 Dec", "1861 Arzis", "Jakob",
                 "Quellmoor, Eva"),
@@ -569,11 +569,11 @@ def test_a_couple_of_same_named_children_in_two_places_stays_out_of_the_derivati
         "Neu Arcis Birth Records, 1900-1920 (synthetic)",
         "",
         _SCOPED_HEADER,
-        _scoped_row("Steinmark, Anna", "20 Oct", "1904 Neu Arcis", "Sterbweiderich",
+        _scoped_row("Steinmark, Anna", "20 Oct", "1904 Neu Arcis", "Friedrich",
                     "Quellenfeld, Christiana"),
-        _scoped_row("Steinmark, Anna", "18 Jan", "1908 Arzis", "Sterbweiderich",
+        _scoped_row("Steinmark, Anna", "18 Jan", "1908 Arzis", "Friedrich",
                     "Quellenfeld, Christiana"),
-        _scoped_row("Steinmark, Magdalene", "25 Oct", "1909 Neu Arcis", "Sterbweiderich",
+        _scoped_row("Steinmark, Magdalene", "25 Oct", "1909 Neu Arcis", "Friedrich",
                     "Quellenfeld, Christiana"),
         _scoped_row("Dornfeld, Jakob", "28 Dec", "1861 Arzis", "Jakob",
                     "Quellmoor, Eva"),
@@ -583,7 +583,7 @@ def test_a_couple_of_same_named_children_in_two_places_stays_out_of_the_derivati
     from odessa_tool.registers import _pair_scope_places
 
     # The pair's rows disagree, so no place may scope it.
-    assert ("Sterbweiderich steinmark", "christiana quellenfeld") not in _pair_scope_places(doc)
+    assert ("friedrich steinmark", "christiana quellenfeld") not in _pair_scope_places(doc)
     candidates = _candidates(doc, "Anna", "Steinmark")
     # The unambiguous sibling is still derived; what is withheld is the
     # union of the two Annas' places -- no Anna is ever emitted as the

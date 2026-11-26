@@ -96,7 +96,7 @@ def _build_graph() -> tuple[PersonGraph, dict[str, object]]:
     """
     graph = PersonGraph()
     root = _p(graph, "Karl", "Mustermann")
-    father = _p(graph, "Sterbweiderich", "Mustermann")
+    father = _p(graph, "Friedrich", "Mustermann")
     mother = _p(graph, "Christine", "Mueller")
     split = _p(graph, "Karl", "Mustermann", depth=1, identity_suffix="1899")
     spouse = _p(graph, "Anna", "Weber")

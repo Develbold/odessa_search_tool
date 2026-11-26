@@ -42,9 +42,9 @@ _DOC_B_TEXT = (
     "mother:    Weber           Anna             1 Jan 1878 Neusatz\n"
 )
 # A completely unrelated "Anna Weber" -- born 1866 in Sarata, wife of
-# Sterbweiderich Fischer, with her own child Otto.
+# Friedrich Fischer, with her own child Otto.
 _DOC_A_TEXT = (
-    "husband:   Fischer         Sterbweiderich        1 Jan 1860 Arzis\n"
+    "husband:   Fischer         Friedrich        1 Jan 1860 Arzis\n"
     "wife:      Weber           Anna             1 Jan 1866 Sarata\n"
     "children:                  Otto             1 Jan 1890 Arzis\n"
 )
@@ -140,7 +140,7 @@ _DOC_1871_TEXT = (
 # skipped for it).
 _DOC_1899_A_TEXT = (
     "husband:   Quellenfeld     August           22 Sep 1899 Tarutino\n"
-    "wife:      Woltdammholz        Pauline          2 May 1901 Tarutino    m. 8 Jun 1922\n"
+    "wife:      Bergholz        Pauline          2 May 1901 Tarutino    m. 8 Jun 1922\n"
     "children:                  Wilhelm          3 Mar 1924 Tarutino\n"
     "children:                  Adele            17 Aug 1926 Tarutino\n"
 )
@@ -157,7 +157,7 @@ _DOC_1899_B_TEXT = (
 # differs from every recorded one).
 _DOC_1930_TEXT = (
     "husband:   Quellenfeld     August           1 Jan 1930 Sarata\n"
-    "wife:      Tannenberg      ElSterbweidee         9 Apr 1933 Sarata      m. 3 May 1955\n"
+    "wife:      Tannenberg      Elfriede         9 Apr 1933 Sarata      m. 3 May 1955\n"
     "children:                  Konrad           6 Jan 1957 Sarata\n"
 )
 
@@ -255,7 +255,7 @@ def test_run_crawl_rejoins_repeat_mention_of_split_same_named_identity(caplog, m
 
     # Both documents' marriages and children attach to the rejoined node;
     # there is no third same-named node left to dangle an edge on.
-    pauline = _person(graph, "Pauline", "Woltdammholz")
+    pauline = _person(graph, "Pauline", "Bergholz")
     amalie = _person(graph, "Amalie", "Tannenberg")
     wilhelm = _person(graph, "Wilhelm", "Quellenfeld")
     adele = _person(graph, "Adele", "Quellenfeld")
@@ -332,12 +332,12 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
     assert any("Identity kept distinct" in note for note in born_1930.notes)
 
     # The 1930 person keeps his own family, attached to his own node.
-    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
+    elfriede = _person(graph, "Elfriede", "Tannenberg")
     konrad = _person(graph, "Konrad", "Quellenfeld")
     doc4_marriage = _marriage_with_year(graph, "3 May 1955")
-    assert {doc4_marriage[0], doc4_marriage[1]} == {born_1930.id, elSterbweidee.id}
+    assert {doc4_marriage[0], doc4_marriage[1]} == {born_1930.id, elfriede.id}
     assert doc4_marriage[4]["marriage_year"].document_url == _DOC_1930_URL
-    assert _parents_of(graph, konrad) == {born_1930.id, elSterbweidee.id}
+    assert _parents_of(graph, konrad) == {born_1930.id, elfriede.id}
 
     # The extra document changes nothing about the validated split or the
     # rejoin: the 1871 person's birth data is untouched, and the two 1899
@@ -349,7 +349,7 @@ def test_run_crawl_mints_separate_identity_when_repeat_agrees_with_no_variant(mo
         "'22 Sep 1899'" in n and "'1 Jan 1899'" in n
         for n in born_1899.notes
     )
-    pauline = _person(graph, "Pauline", "Woltdammholz")
+    pauline = _person(graph, "Pauline", "Bergholz")
     amalie = _person(graph, "Amalie", "Tannenberg")
     doc2_marriage = _marriage_with_year(graph, "8 Jun 1922")
     doc3_marriage = _marriage_with_year(graph, "15 Oct 1925")
@@ -418,7 +418,7 @@ _GATE_1871_TEXT = (
 # year AND different place), a wife and four children behind it.
 _GATE_1896_TEXT = (
     "husband:   Quellenfeld     August           23 May 1896 Koblenz\n"
-    "wife:      Tannenberg      ElSterbweidee         9 Apr 1899 Koblenz    m. 3 Jun 1921\n"
+    "wife:      Tannenberg      Elfriede         9 Apr 1899 Koblenz    m. 3 Jun 1921\n"
     "children:                  Erwin            7 Jul 1922 Koblenz\n"
     "children:                  Konrad           6 Jan 1924 Koblenz\n"
     "children:                  Berta            11 Sep 1926 Koblenz\n"
@@ -428,7 +428,7 @@ _GATE_1896_TEXT = (
 # conflict alone must split exactly like a far-apart year does.
 _GATE_SARATA_TEXT = (
     "husband:   Quellenfeld     August           1 Jan 1871 Sarata\n"
-    "wife:      Woltdammmann        Ida              2 Feb 1874 Sarata     m. 5 Jun 1895\n"
+    "wife:      Bergmann        Ida              2 Feb 1874 Sarata     m. 5 Jun 1895\n"
     "children:                  Johann           3 Mar 1896 Sarata\n"
 )
 # The no-over-blocking pin for D050b: two spellings the curated place
@@ -547,18 +547,18 @@ def test_emission_gate_routes_the_whole_conflicting_sheet_to_the_split_identity(
     # The ENTIRE wrong family attaches to the split-off identity --
     # including the spouse edge the pre-gate engine dropped entirely while
     # the same sheet's children still routed there.
-    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
+    elfriede = _person(graph, "Elfriede", "Tannenberg")
     wrong_children = [_person(graph, given, "Quellenfeld") for given in _WRONG_CHILDREN_GIVEN]
-    assert elSterbweidee.id in _spouse_ids(graph, born_1896)
+    assert elfriede.id in _spouse_ids(graph, born_1896)
     for child in wrong_children:
-        assert _parents_of(graph, child) == {born_1896.id, elSterbweidee.id}
+        assert _parents_of(graph, child) == {born_1896.id, elfriede.id}
     marriage = _marriage_with_year(graph, "3 Jun 1921")
-    assert {marriage[0], marriage[1]} == {born_1896.id, elSterbweidee.id}
+    assert {marriage[0], marriage[1]} == {born_1896.id, elfriede.id}
 
     # Nothing of the wrong family touches the root identity, and the
     # INV-03 note stays on it verbatim (the harness's visit-conflict kind
     # parses exactly this shape).
-    assert elSterbweidee.id not in _spouse_ids(graph, born_1871)
+    assert elfriede.id not in _spouse_ids(graph, born_1871)
     assert all(child.id not in _spouse_ids(graph, born_1871) for child in wrong_children)
     assert all(born_1871.id not in _parents_of(graph, child) for child in wrong_children)
     note = _visit_conflict_note(graph, born_1871, _GATE_1896_URL)
@@ -586,13 +586,13 @@ def test_emission_gate_routes_the_later_contradicting_sheet_off_the_captured_def
 
     # The wrong sheet captured the default identity when nothing was
     # recorded; its family stays there, whole.
-    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
+    elfriede = _person(graph, "Elfriede", "Tannenberg")
     wrong_children = [_person(graph, given, "Quellenfeld") for given in _WRONG_CHILDREN_GIVEN]
-    assert elSterbweidee.id in _spouse_ids(graph, default_1896)
+    assert elfriede.id in _spouse_ids(graph, default_1896)
     for child in wrong_children:
-        assert _parents_of(graph, child) == {default_1896.id, elSterbweidee.id}
+        assert _parents_of(graph, child) == {default_1896.id, elfriede.id}
     marriage = _marriage_with_year(graph, "3 Jun 1921")
-    assert {marriage[0], marriage[1]} == {default_1896.id, elSterbweidee.id}
+    assert {marriage[0], marriage[1]} == {default_1896.id, elfriede.id}
 
     # The later contradicting sheet routes to the split-off identity,
     # complete: spouse edge included (pre-gate it was suppressed with the
@@ -610,7 +610,7 @@ def test_emission_gate_routes_the_later_contradicting_sheet_off_the_captured_def
 
     # No cross-family edges anywhere.
     assert marta.id not in _spouse_ids(graph, default_1896)
-    assert elSterbweidee.id not in _spouse_ids(graph, split_1871)
+    assert elfriede.id not in _spouse_ids(graph, split_1871)
     assert default_1896.id not in _parents_of(graph, otto)
     assert split_1871.id not in _parents_of(graph, wrong_children[0])
 
@@ -631,12 +631,12 @@ def test_emission_gate_attaches_a_conflicting_sheet_with_nothing_to_conflict_aga
     assert not any("Identity kept distinct" in note for note in single.notes)
     assert not any("not linked to this person" in note for note in single.notes)
 
-    elSterbweidee = _person(graph, "ElSterbweidee", "Tannenberg")
-    assert elSterbweidee.id in _spouse_ids(graph, single)
+    elfriede = _person(graph, "Elfriede", "Tannenberg")
+    assert elfriede.id in _spouse_ids(graph, single)
     for given in _WRONG_CHILDREN_GIVEN:
-        assert _parents_of(graph, _person(graph, given, "Quellenfeld")) == {single.id, elSterbweidee.id}
+        assert _parents_of(graph, _person(graph, given, "Quellenfeld")) == {single.id, elfriede.id}
     marriage = _marriage_with_year(graph, "3 Jun 1921")
-    assert {marriage[0], marriage[1]} == {single.id, elSterbweidee.id}
+    assert {marriage[0], marriage[1]} == {single.id, elfriede.id}
 
 
 def test_emission_gate_splits_on_a_birth_place_conflict_alone(monkeypatch):
@@ -661,7 +661,7 @@ def test_emission_gate_splits_on_a_birth_place_conflict_alone(monkeypatch):
     assert born_sarata.birth_year == "1 Jan 1871"
     assert any("Identity kept distinct" in note for note in born_sarata.notes)
 
-    ida = _person(graph, "Ida", "Woltdammmann")
+    ida = _person(graph, "Ida", "Bergmann")
     johann = _person(graph, "Johann", "Quellenfeld")
     assert ida.id in _spouse_ids(graph, born_sarata)
     assert _parents_of(graph, johann) == {born_sarata.id, ida.id}

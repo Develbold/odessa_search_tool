@@ -31,14 +31,14 @@ from odessa_tool.war_death import WORLD_WAR_I, WORLD_WAR_II
 VARIANTS = load_variant_table()
 
 _SHEET_URL = "https://example.invalid/war_death_sheet.txt"
-_WAR_ROW = "husband:   Brenner        Sterbweiderich         1 Mar 1850 Sterbweideenstal            d. in WW"
-_MISSING_ROW = "husband:   Brenner        Sterbweiderich         1 Mar 1850 Sterbweideenstal            vermisst 1914-1918"
-_PLAIN_ROW = "husband:   Brenner        Sterbweiderich         1 Mar 1850 Sterbweideenstal            d. 1927"
+_WAR_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. in WW"
+_MISSING_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            vermisst 1914-1918"
+_PLAIN_ROW = "husband:   Brenner        Friedrich         1 Mar 1850 Friedenstal            d. 1927"
 
 
 def _fact(text: str, row: str):
-    result = extract_relatives(text, "Sterbweiderich", "Brenner", _SHEET_URL)
-    matches = [pf for pf in result.person_facts if pf.raw_name == "Sterbweiderich Brenner"]
+    result = extract_relatives(text, "Friedrich", "Brenner", _SHEET_URL)
+    matches = [pf for pf in result.person_facts if pf.raw_name == "Friedrich Brenner"]
     assert len(matches) == 1, [pf.raw_name for pf in result.person_facts]
     assert matches[0].evidence.get("birth_year") == row  # the row is the matched-row evidence
     return matches[0]
@@ -73,7 +73,7 @@ def test_extraction_plain_dated_death_leaves_death_context_none() -> None:
 
 def test_merge_person_attrs_carries_context_and_first_wins() -> None:
     graph = PersonGraph()
-    person = graph.get_or_create_person("Sterbweiderich", "Brenner", VARIANTS, 0)
+    person = graph.get_or_create_person("Friedrich", "Brenner", VARIANTS, 0)
     first = DeathContext(war=WORLD_WAR_I, kind="died")
     first_source = FactSource(_SHEET_URL, "d. in WW")
     graph.merge_person_attrs(
@@ -105,7 +105,7 @@ def test_merge_person_attrs_carries_context_and_first_wins() -> None:
 
 def test_plain_death_merge_leaves_death_context_none() -> None:
     graph = PersonGraph()
-    person = graph.get_or_create_person("Sterbweiderich", "Brenner", VARIANTS, 0)
+    person = graph.get_or_create_person("Friedrich", "Brenner", VARIANTS, 0)
     graph.merge_person_attrs(
         person.id,
         death_year="1927",
@@ -130,7 +130,7 @@ def test_run_crawl_carries_death_context_and_provenance(monkeypatch, caplog) -> 
     def fake_search_all_categories(
         session, form_config, given, surname, logger, village_filter, max_hits, state=None
     ):
-        return list(hits) if (given, surname) == ("Sterbweiderich", "Brenner") else []
+        return list(hits) if (given, surname) == ("Friedrich", "Brenner") else []
 
     def fake_fetch_document(session, url, logger):
         return sheet if url == _SHEET_URL else ""
@@ -142,7 +142,7 @@ def test_run_crawl_carries_death_context_and_provenance(monkeypatch, caplog) -> 
     caplog.set_level(logging.INFO, logger="test_war_death_wiring")
     graph = crawl.run_crawl(
         CrawlConfig(
-            given_name="Sterbweiderich",
+            given_name="Friedrich",
             surname="Brenner",
             max_tree_search_depth=1,
             max_requests=50,
@@ -150,7 +150,7 @@ def test_run_crawl_carries_death_context_and_provenance(monkeypatch, caplog) -> 
         ),
         logging.getLogger("test_war_death_wiring"),
     )
-    person = [p for p in graph.people() if p.primary_given == "Sterbweiderich"][0]
+    person = [p for p in graph.people() if p.primary_given == "Friedrich"][0]
     assert person.death_context == DeathContext(war=WORLD_WAR_I, kind="died", year=None)
     assert person.death_kind == "died"
     assert person.fact_provenance["death_context"] == FactSource(_SHEET_URL, "d. in WW")

@@ -23,7 +23,7 @@ _LOG = logging.getLogger("test_presence_avoidant_seeding")
 
 _ROOT = ("Otto", "Weber")
 _PRESENT_SEED = ("Anna", "Ahrensfeld")
-_ABSENT_SEED = ("Sterbweiderich", "Kessler")
+_ABSENT_SEED = ("Friedrich", "Kessler")
 
 
 def _config(tmp_path, given: str = _ROOT[0], surname: str = _ROOT[1]) -> CrawlConfig:
@@ -190,7 +190,7 @@ def test_present_person_recall_is_not_reseeded(tmp_path, monkeypatch, caplog):
 def test_absent_person_recall_still_seeds(tmp_path, monkeypatch, caplog):
     config = _config(tmp_path)
     # The previous export has a *different* present person, but not the
-    # recalled one: Sterbweiderich is absent -> still seeded.
+    # recalled one: Friedrich is absent -> still seeded.
     _write_previous_export(
         tmp_path, config.export_base_name,
         [("p1", "Karl", "Kessler", [_fact("birth_year", "1901")])],

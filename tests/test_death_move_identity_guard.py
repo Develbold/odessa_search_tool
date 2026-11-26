@@ -1,13 +1,13 @@
 """The death-move parent harvest requires positive birth-data agreement.
 
 Reproduction (M060/S02): an adult ``Gottlieb`` death-event node with an 1861
-Sterbweideenstal death and children born 1883/1888 is impossible for one person, so
+Friedenstal death and children born 1883/1888 is impossible for one person, so
 the post-crawl pass looks for the parent whose recorded origin matches the
 death remark. A *different*, same-named ``Gottlieb`` (b.1914) carries a father
-``Johann`` b.1882 Sterbweideenstal. Before the guard, the harvest borrowed that
+``Johann`` b.1882 Friedenstal. Before the guard, the harvest borrowed that
 unrelated child's parent just because the two Gottliebs were same-named and
 both stated no birth year -- a missing datum counted as agreement -- and the
-1861 death then matched Johann's Sterbweideenstal birth place and moved onto him.
+1861 death then matched Johann's Friedenstal birth place and moved onto him.
 
 ``PersonGraph._same_name_parent_candidates`` now requires the two same-named
 identities to POSITIVELY agree on at least one stated birth datum (same
@@ -73,11 +73,11 @@ def _changes(changes, action):
 
 def test_death_of_an_adult_never_moves_onto_a_same_named_childs_father():
     graph = PersonGraph()
-    # The death-event identity: adult Gottlieb, death 1861 Sterbweideenstal, with
+    # The death-event identity: adult Gottlieb, death 1861 Friedenstal, with
     # children born long after the death.
     adult = _person(
         graph, "Gottlieb", "Kienholz", suffix="adult",
-        death_year="28 Dec 1861", death_place="Sterbweideenstal", sex="M",
+        death_year="28 Dec 1861", death_place="Friedenstal", sex="M",
     )
     children = [
         _person(graph, "Christina", "Kienholz", suffix="1883", birth_year="1883", sex="F"),
@@ -85,11 +85,11 @@ def test_death_of_an_adult_never_moves_onto_a_same_named_childs_father():
     ]
     for child in children:
         _edge(graph, adult.id, child.id, "parent-child")
-    # A stated Sterbweideenstal birth place so the same-name group has more than
+    # A stated Friedenstal birth place so the same-name group has more than
     # one data-bearing identity: the duplicate merge must not be the thing
     # under test here, and this is the state that also keeps the harvest
     # from silently succeeding.
-    adult.birth_place = "Sterbweideenstal"
+    adult.birth_place = "Friedenstal"
 
     # The unrelated same-named Gottlieb: born 1914, no birth year on the
     # child's own identity, whose father Johann b.1882 was born exactly where
@@ -100,7 +100,7 @@ def test_death_of_an_adult_never_moves_onto_a_same_named_childs_father():
     )
     johann = _person(
         graph, "Johann", "Kienholz", suffix="1882",
-        birth_year="1882", birth_place="Sterbweideenstal", sex="M",
+        birth_year="1882", birth_place="Friedenstal", sex="M",
     )
     _edge(graph, johann.id, child_1914.id, "parent-child")
 
@@ -113,7 +113,7 @@ def test_death_of_an_adult_never_moves_onto_a_same_named_childs_father():
     assert child_1914.death_year is None
     # It stays on its own death-event identity (or is withheld), never moved.
     assert adult.death_year is not None and "1861" in adult.death_year
-    assert adult.death_place == "Sterbweideenstal"
+    assert adult.death_place == "Friedenstal"
 
 
 def test_same_named_identity_without_shared_birth_data_yields_no_parents():
@@ -158,15 +158,15 @@ def test_withheld_parent_borrow_writes_a_name_free_ledger_line(caplog):
     graph = PersonGraph()
     adult = _person(
         graph, "Gottlieb", "Kienholz", suffix="adult",
-        death_year="28 Dec 1861", death_place="Sterbweideenstal",
-        birth_place="Sterbweideenstal", sex="M",
+        death_year="28 Dec 1861", death_place="Friedenstal",
+        birth_place="Friedenstal", sex="M",
     )
     child = _person(graph, "Christina", "Kienholz", suffix="1883", birth_year="1883")
     _edge(graph, adult.id, child.id, "parent-child")
     other = _person(graph, "Gottlieb", "Kienholz", suffix="other", sex="M")
     johann = _person(
         graph, "Johann", "Kienholz", suffix="1882",
-        birth_year="1882", birth_place="Sterbweideenstal", sex="M",
+        birth_year="1882", birth_place="Friedenstal", sex="M",
     )
     _edge(graph, johann.id, other.id, "parent-child")
 
@@ -185,7 +185,7 @@ def test_withheld_parent_borrow_writes_a_name_free_ledger_line(caplog):
     assert any("reason=no-shared-birth-datum" in line for line in withheld)
     for line in withheld:
         assert "person=P" in line and "related=P" in line
-        for name in ("Gottlieb", "Kienholz", "Johann", "Sterbweideenstal"):
+        for name in ("Gottlieb", "Kienholz", "Johann", "Friedenstal"):
             assert name not in line
         assert "http" not in line.lower()
 

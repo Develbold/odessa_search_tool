@@ -236,9 +236,9 @@ def test_death_year_equal_to_birth_year_does_not_split():
 
 
 # ----------------------------------------------------------------------
-# Crawl-level: the Sterbweiderich-no-children defect (extraction-merge split).
-# A single document holds two family sheets: the adult Sterbweiderich as the
-# husband of one sheet, and a same-named infant Sterbweiderich (b. 1914, d.
+# Crawl-level: the Friedrich-no-children defect (extraction-merge split).
+# A single document holds two family sheets: the adult Friedrich as the
+# husband of one sheet, and a same-named infant Friedrich (b. 1914, d.
 # 1914) as a child in the adult's brother's sheet. The extraction merge
 # used to fuse them first-wins (the adult's birth + the infant's death),
 # poisoning the adult so check_marriage/check_parent_child rejected his
@@ -247,23 +247,23 @@ def test_death_year_equal_to_birth_year_does_not_split():
 # ----------------------------------------------------------------------
 
 FRIEDSterbweideRICH_DOC = (
-    # Sheet A: the adult Sterbweiderich is the husband, married 1918 (a year
+    # Sheet A: the adult Friedrich is the husband, married 1918 (a year
     # AFTER the infant's 1914 death, so a leaked death would refuse it),
     # with five children all born after 1918.
-    "husband:   Weber           Sterbweiderich        8 Jan 1894 Sterbweideenstal\n"
-    "wife:      Mueller         Maria            3 Jun 1894 Sterbweideenstal  m. 12 Apr 1918 in Sterbweideenstal\n"
+    "husband:   Weber           Friedrich        8 Jan 1894 Friedenstal\n"
+    "wife:      Mueller         Maria            3 Jun 1894 Friedenstal  m. 12 Apr 1918 in Friedenstal\n"
     "children:                  Hulda            29 Oct 1919\n"
     "                           Alma              3 Jun 1921\n"
     "                           Otto              1 Jan 1923\n"
     "                           Emma              1 Jan 1925\n"
     "                           Karl              1 Jan 1927\n"
     "\n"
-    # Sheet B: the infant Sterbweiderich is a child in his uncle Jakob's sheet.
-    "husband:   Weber           Jakob            27 Jul 1889 Sterbweideenstal\n"
-    "wife:      Woltdammmann        Wilhelmine       22 Jul 1891 Woltkuhley\n"
-    "children:                  Sterbweiderich        1 May 1914             d. 4 May 1914\n"
+    # Sheet B: the infant Friedrich is a child in his uncle Jakob's sheet.
+    "husband:   Weber           Jakob            27 Jul 1889 Friedenstal\n"
+    "wife:      Bergmann        Wilhelmine       22 Jul 1891 Bendery\n"
+    "children:                  Friedrich        1 May 1914             d. 4 May 1914\n"
 )
-FRIEDSterbweideRICH_URL = "https://example.invalid/weber-Sterbweiderich.txt"
+FRIEDSterbweideRICH_URL = "https://example.invalid/weber-friedrich.txt"
 
 # The death-before-birth case (T01's resolve_identity_suffix signal): two
 # same-named sons in TWO documents. The adult (b. 1907, married 1928) and
@@ -278,13 +278,13 @@ FRIEDSterbweideRICH_URL = "https://example.invalid/weber-Sterbweiderich.txt"
 # death-before-birth signal off as a same-person lifespan error instead of
 # a split (the design's own predicate, not a test convenience).
 _DEATH_BEFORE_BIRTH_ADULT_DOC = (
-    "husband:   Weber           Sterbweiderich        1 Jan 1907 Arzis\n"
+    "husband:   Weber           Friedrich        1 Jan 1907 Arzis\n"
     "wife:      Mueller         Maria            1 Jan 1910 Arzis  m. 3 Jun 1928 in Arzis\n"
 )
 _DEATH_BEFORE_BIRTH_INFANT_DOC = (
     "husband:   Weber           Jakob            1 Jan 1860 Arzis\n"
-    "wife:      Woltdammmann        Wilhelmine       1 Jan 1862 Arzis\n"
-    "children:                  Sterbweiderich        1 Jan 1889             d. 1890 in Arzis\n"
+    "wife:      Bergmann        Wilhelmine       1 Jan 1862 Arzis\n"
+    "children:                  Friedrich        1 Jan 1889             d. 1890 in Arzis\n"
 )
 _DEATH_BEFORE_BIRTH_ADULT_URL = "https://example.invalid/weber-adult.txt"
 _DEATH_BEFORE_BIRTH_INFANT_URL = "https://example.invalid/weber-infant.txt"
@@ -359,15 +359,15 @@ def _parent_child_edges(graph):
     }
 
 
-def test_Sterbweiderich_children_attach_and_infant_stays_distinct(monkeypatch):
+def test_friedrich_children_attach_and_infant_stays_distinct(monkeypatch):
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Weber"): [SearchHit(document_url=FRIEDSterbweideRICH_URL, snippet="")],
+        ("Friedrich", "Weber"): [SearchHit(document_url=FRIEDSterbweideRICH_URL, snippet="")],
     })
     graph = crawl.run_crawl(
-        _config("Sterbweiderich", "Weber"),
+        _config("Friedrich", "Weber"),
         logging.getLogger("test_death_data_identity_signal"),
     )
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    ids = _identities(graph, "friedrich", "weber")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     _suffix, infant_id = _split_identity(graph, ids)
@@ -381,7 +381,7 @@ def test_Sterbweiderich_children_attach_and_infant_stays_distinct(monkeypatch):
 
     # The adult's 1918 marriage is recorded and passes check_marriage.
     # Pre-fix the leaked death (4 May 1914) refused the marriage year 1918
-    # ("marriage year 1918 is after Sterbweiderich Weber's death year 1914").
+    # ("marriage year 1918 is after Friedrich Weber's death year 1914").
     wife = next(p for p in graph.people() if p.primary_surname == "Mueller")
     assert wife.id in _spouse_ids(graph, adult.id), "the adult's marriage was not recorded"
     assert sanity.check_marriage(adult, wife, "12 Apr 1918") is None
@@ -401,16 +401,16 @@ def test_Sterbweiderich_children_attach_and_infant_stays_distinct(monkeypatch):
 
 def test_death_before_birth_marriage_survives(monkeypatch):
     _patch(monkeypatch, {
-        ("Sterbweiderich", "Weber"): [
+        ("Friedrich", "Weber"): [
             SearchHit(document_url=_DEATH_BEFORE_BIRTH_ADULT_URL, snippet=""),
             SearchHit(document_url=_DEATH_BEFORE_BIRTH_INFANT_URL, snippet=""),
         ],
     })
     graph = crawl.run_crawl(
-        _config("Sterbweiderich", "Weber"),
+        _config("Friedrich", "Weber"),
         logging.getLogger("test_death_data_identity_signal"),
     )
-    ids = _identities(graph, "Sterbweiderich", "weber")
+    ids = _identities(graph, "friedrich", "weber")
     assert None in ids and len(ids) == 2, ids
     adult = graph._people[ids[None]]
     _suffix, infant_id = _split_identity(graph, ids)

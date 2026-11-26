@@ -15,7 +15,7 @@ from odessa_tool.normalization import (
 
 
 def test_normalize_name_strips_diacritics_and_case():
-    assert normalize_name("Müller") == "Woltsiek"
+    assert normalize_name("Müller") == "muller"
     # punctuation (including hyphens) is stripped, not preserved -- this
     # is intentional so "Anna-Maria" and "Anna Maria" normalize the same
     assert normalize_name("  Käthe-Marie  ") == "kathemarie"
@@ -29,14 +29,14 @@ def test_normalize_name_is_memoized():
     # D-12: a repeated call is served from the memo, and every test starts
     # with the memo empty (D-07's autouse fixture) so these counts are
     # exact rather than accumulated across the suite.
-    normalize_name("Woltsiek")
-    normalize_name("Woltsiek")
+    normalize_name("muller")
+    normalize_name("muller")
     info = normalize_name.cache_info()
     assert info.hits == 1
     assert info.misses == 1
     assert info.maxsize == 2_000_000
 
-    assert normalize_name("Müller") == "Woltsiek"
+    assert normalize_name("Müller") == "muller"
     assert normalize_name("") == ""
     assert normalize_name("  Käthe-Marie  ") == "kathemarie"
 
@@ -189,18 +189,18 @@ def test_normalize_place_merges_known_place_spellings():
     assert normalize_place("Kloestitz") == normalize_place("Klostitz")
 
 
-def test_normalize_place_merges_Sterbweideenstal_Sterbweideensthahl():
-    # "Sterbweideensthahl" (double-h) caused identity splits because it was not in
-    # the curated group alongside "Sterbweideenstal" / "Sterbweideensthal".
-    assert normalize_place("Sterbweideenstal") == normalize_place("Sterbweideensthahl")
-    assert normalize_place("Sterbweideensthal") == normalize_place("Sterbweideensthahl")
+def test_normalize_place_merges_friedenstal_friedensthahl():
+    # "friedensthahl" (double-h) caused identity splits because it was not in
+    # the curated group alongside "friedenstal" / "friedensthal".
+    assert normalize_place("Friedenstal") == normalize_place("Friedensthahl")
+    assert normalize_place("Friedensthal") == normalize_place("Friedensthahl")
 
 
 def test_normalize_place_keeps_different_villages_apart():
     # A differing Alt/Neu qualifier is a different village however close
     # the spelling -- these groups are curated for exactly this reason.
     assert normalize_place("Neu Arcis") != normalize_place("Alt Arcis")
-    assert normalize_place("Freudental") != normalize_place("Sterbweideenstal")
+    assert normalize_place("Freudental") != normalize_place("Friedenstal")
 
 
 def test_normalize_place_falls_back_to_plain_normalization():
@@ -215,7 +215,7 @@ def test_canonical_place_returns_the_first_listed_spelling():
     assert canonical_place("Neu Arzis") == "Neu Arcis"
     assert canonical_place("Neu Arcis") == "Neu Arcis"
     assert canonical_place("Arcis") == "Arzis"
-    assert canonical_place("Sterbweideenstal") == "Sterbweideenstal"
+    assert canonical_place("Friedenstal") == "Friedenstal"
     assert canonical_place("Sarata") == "Sarata"
     assert canonical_place("Glueckstal") == "Glueckstal"
 
@@ -228,7 +228,7 @@ def test_canonical_place_preserves_an_ungrouped_place():
 
 
 def test_normalize_display_casing_fixes_all_caps_word():
-    assert normalize_display_casing("GROSSMANN") == "Woltstiftmann"
+    assert normalize_display_casing("GROSSMANN") == "Grossmann"
     assert normalize_display_casing("Vennweide") == "Vennweide"
 
 
@@ -241,7 +241,7 @@ def test_normalize_display_casing_fixes_all_caps_hyphenated():
 
 
 def test_normalize_display_casing_leaves_mixed_case_alone():
-    assert normalize_display_casing("Woltstiftmann") == "Woltstiftmann"
+    assert normalize_display_casing("Grossmann") == "Grossmann"
     assert normalize_display_casing("McDonald") == "McDonald"
     assert normalize_display_casing("von Trapp") == "von Trapp"
 
@@ -319,7 +319,7 @@ def test_tahl_spelling_canonicalizes_to_same_place_as_tal():
     assert normalize_place("Freudentahl") == normalize_place("Freudental")
     assert normalize_place("Korntahl") == normalize_place("Korntal")
     assert normalize_place("Korntahl I") == normalize_place("Korntal I")
-    assert normalize_place("Sterbweideenstahl") == normalize_place("Sterbweideenstal")
+    assert normalize_place("Friedenstahl") == normalize_place("Friedenstal")
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +412,7 @@ def test_surviving_part_all_caps_is_normalized():
     g = PersonGraph()
     person = g.get_or_create_person("GROSSMANN", "", _VARIANTS, depth=1)
     # normalize_display_casing converts ALL-CAPS to title case
-    assert person.primary_given == "Woltstiftmann"
+    assert person.primary_given == "Grossmann"
 
 
 # ---------------------------------------------------------------------------
@@ -479,10 +479,10 @@ def test_satellite_surname_identity_key_is_equal_in_both_orders():
     # The same given name under either spelling is one identity, whichever
     # order the two spellings arrive in.
     table = load_variant_table()
-    key_a_then_b = person_identity_key("Sterbweiderich", _SURNAME_A, table)
-    key_b = person_identity_key("Sterbweiderich", _SURNAME_B, table)
+    key_a_then_b = person_identity_key("Friedrich", _SURNAME_A, table)
+    key_b = person_identity_key("Friedrich", _SURNAME_B, table)
     assert key_a_then_b == key_b
-    assert key_b == person_identity_key("Sterbweiderich", _SURNAME_A, table)
+    assert key_b == person_identity_key("Friedrich", _SURNAME_A, table)
     # The shared side of the key is the canonical spelling's normalized form.
     assert key_b.surname == normalize_name(_SURNAME_A)
 
@@ -491,9 +491,9 @@ def test_satellite_surname_group_does_not_merge_different_given_names():
     # Mirrors test_variant_table_does_not_merge_unrelated_people: a different
     # given name under the same surname pair yields two distinct keys.
     table = load_variant_table()
-    key_Sterbweiderich = person_identity_key("Sterbweiderich", _SURNAME_A, table)
+    key_friedrich = person_identity_key("Friedrich", _SURNAME_A, table)
     key_wilhelm = person_identity_key("Wilhelm", _SURNAME_B, table)
-    assert key_Sterbweiderich != key_wilhelm
+    assert key_friedrich != key_wilhelm
 
 
 # ---------------------------------------------------------------------------
@@ -516,6 +516,6 @@ def test_umlaut_transliteration_surname_pair_is_one_identity():
     # The group's canonical (first) entry is spelling A.
     assert table.resolve_surname(norm_a) == norm_a
     assert table.resolve_surname(norm_b) == norm_a
-    assert person_identity_key("Sterbweiderich", _UMLAUT_SURNAME_B, table) == (
-        person_identity_key("Sterbweiderich", _UMLAUT_SURNAME_A, table)
+    assert person_identity_key("Friedrich", _UMLAUT_SURNAME_B, table) == (
+        person_identity_key("Friedrich", _UMLAUT_SURNAME_A, table)
     )

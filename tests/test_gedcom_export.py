@@ -16,7 +16,7 @@ def _ev(url="u1", pattern="p"):
 
 def _sample_graph() -> PersonGraph:
     g = PersonGraph()
-    father = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    father = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
     mother = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
     child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
     spouse = g.get_or_create_person("Maria", "Mueller", VARIANTS, 2)
@@ -47,12 +47,12 @@ def test_write_gedcom_produces_valid_structure(tmp_path: Path):
 def _sample_graph_with_provenance() -> PersonGraph:
     g = _sample_graph()
     # Add fact provenance to the first person so @S@ records are emitted
-    father = next(p for p in g.people() if p.primary_given == "Sterbweiderich")
+    father = next(p for p in g.people() if p.primary_given == "Friedrich")
     g.merge_person_attrs(
         father.id,
         fact_sources={
-            "birth_year": FactSource(document_url="https://example.invalid/doc-prov.txt", evidence_text="Sterbweiderich born 1870"),
-            "birth_place": FactSource(document_url="https://example.invalid/doc-prov.txt", evidence_text="Sterbweiderich born 1870"),
+            "birth_year": FactSource(document_url="https://example.invalid/doc-prov.txt", evidence_text="Friedrich born 1870"),
+            "birth_place": FactSource(document_url="https://example.invalid/doc-prov.txt", evidence_text="Friedrich born 1870"),
         },
         birth_year="1870",
         birth_place="Alexanderhilf",
@@ -122,7 +122,7 @@ def test_write_gedcom_empty_graph(tmp_path: Path):
 
 def test_write_gedcom_only_person_ids_drops_unconnected_people_and_their_family(tmp_path: Path):
     graph = _sample_graph()
-    father = next(p for p in graph.people() if p.primary_given == "Sterbweiderich")
+    father = next(p for p in graph.people() if p.primary_given == "Friedrich")
     # a same-named person's unrelated document, and a couple only married
     # to each other -- neither reachable from `father`'s own component
     stray = graph.get_or_create_person("Elwire", "Ahlbrook", VARIANTS, 3)
@@ -156,7 +156,7 @@ def _both_unknown_sex_parent_graph() -> PersonGraph:
     g = PersonGraph()
     # created in this order so a.id < b.id: the note claims "lower person id
     # first", so the written file must agree with that claim
-    a = g.get_or_create_person("Sterbweiderich", "Stumpp", VARIANTS, 0)
+    a = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
     b = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
     child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
     g.add_relationship(Relationship("parent-child", a.id, child.id, 0.9, _ev("u1")))

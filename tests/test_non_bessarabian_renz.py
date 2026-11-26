@@ -1,11 +1,11 @@
-"""Tests for the Sterbhagen village-family-list parser (M055/S03/T01).
+"""Tests for the RENZ village-family-list parser (M055/S03/T01).
 
 ``docs/vital_record_formats.md`` section 1 measures the family as "village
 family list (``oo`` sigil), 6 docs, 20,249 rows, one couple per row".  The
-real documents are the Sterbhagen Compilations under the ``Village Compilations``
+real documents are the Renz Compilations under the ``Village Compilations``
 category, and they are **block-structured**, not a table::
 
-    -AHLWoltdamm-                     <- surname section marker
+    -AHLBERG-                     <- surname section marker
 
     Anna Ahlberg                  <- subject, column 0, "Given Surname"
     1880                          <- the subject's own stated year (optional)
@@ -42,12 +42,12 @@ invented ``Testdorf`` used throughout the suite.  The block shape, the
 ``-1-oo`` ordinal, the section marker and the ascii rule mirror the published
 compilations; no real family row is copied.
 
-T01 deliberately does **not** register the parser.  A Sterbhagen record carries a
+T01 deliberately does **not** register the parser.  A RENZ record carries a
 ``spouse`` cell, and the generic projection would turn that into a
 ``MarriageFact`` -- a relationship edge taken before review.  The format gate
 and the candidate projection are T02's work; until they exist the parser is a
 unit under test only, which is why the last section pins that the production
-registry still has no Sterbhagen entry.
+registry still has no RENZ entry.
 """
 
 from __future__ import annotations
@@ -62,23 +62,23 @@ from odessa_tool.extraction import extract_relatives
 from odessa_tool.non_bessarabian import (
     DocumentFormat,
     ParsedRecord,
-    REFUSAL_Sterbhagen_LAYOUT,
-    REFUSAL_Sterbhagen_TOO_FEW_ROWS,
+    REFUSAL_RENZ_LAYOUT,
+    REFUSAL_RENZ_TOO_FEW_ROWS,
 )
 
 #: The crawled document's URL is provenance only; it never selects the
 #: format.  A ``villages`` URL is used because that is where these live.
-Sterbhagen_URL = "https://example.invalid/villages/link/renz1.txt"
+RENZ_URL = "https://example.invalid/villages/link/renz1.txt"
 
 # ---------------------------------------------------------------------------
 # The synthetic fixture, typeset to the real compilation's block shape
 # ---------------------------------------------------------------------------
 
 #: The block rule between families, exactly as the compilation draws it.
-Sterbhagen_RULE = ". . . . . . . . . . . . . . . . . . . . . . . . ."
+RENZ_RULE = ". . . . . . . . . . . . . . . . . . . . . . . . ."
 
 
-def _Sterbhagen_block(subject, subject_year, marker, spouse, spouse_year):
+def _renz_block(subject, subject_year, marker, spouse, spouse_year):
     """One family block, indented exactly like the published files."""
     lines = [subject]
     if subject_year:
@@ -95,23 +95,23 @@ def _Sterbhagen_block(subject, subject_year, marker, spouse, spouse_year):
 #: ``-1-oo`` / ``-2-oo`` ordinal for a twice-married person, and a couple whose
 #: sigil line states the marriage year and place.  Every name is in the
 #: synthetic pool; the only place is the invented Testdorf.
-Sterbhagen_BLOCKS = [
-    _Sterbhagen_block("Anna Ahlberg", "1880", "oo", "Johann Brenner", "1878"),
-    _Sterbhagen_block("Christina Ahlberg", "", "oo", "Karl Dornfeld", "1875"),
-    _Sterbhagen_block("Sterbweiderich Ahlberg", "1872", "-1-oo", "Maria Ehrenhold", "1874"),
-    _Sterbhagen_block("", "", "-2-oo", "Ida Falk", "1880"),
-    _Sterbhagen_block("Jakob Ahlberg", "1870", "oo 1873 Testdorf", "Elisabetha Vogt", "1869"),
-    _Sterbhagen_block("Wilhelm Ahlberg", "1855", "oo", "Magdalena Kessler", ""),
+RENZ_BLOCKS = [
+    _renz_block("Anna Ahlberg", "1880", "oo", "Johann Brenner", "1878"),
+    _renz_block("Christina Ahlberg", "", "oo", "Karl Dornfeld", "1875"),
+    _renz_block("Friedrich Ahlberg", "1872", "-1-oo", "Maria Ehrenhold", "1874"),
+    _renz_block("", "", "-2-oo", "Ida Falk", "1880"),
+    _renz_block("Jakob Ahlberg", "1870", "oo 1873 Testdorf", "Elisabetha Vogt", "1869"),
+    _renz_block("Wilhelm Ahlberg", "1855", "oo", "Magdalena Kessler", ""),
 ]
 
-Sterbhagen_BODY: list[str] = []
-for index, block in enumerate(Sterbhagen_BLOCKS):
+RENZ_BODY: list[str] = []
+for index, block in enumerate(RENZ_BLOCKS):
     if index:
-        Sterbhagen_BODY.append(Sterbhagen_RULE)
-        Sterbhagen_BODY.append("")
-    Sterbhagen_BODY.extend(block)
+        RENZ_BODY.append(RENZ_RULE)
+        RENZ_BODY.append("")
+    RENZ_BODY.extend(block)
 
-Sterbhagen_TEXT = "\n".join(
+RENZ_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
@@ -120,11 +120,11 @@ Sterbhagen_TEXT = "\n".join(
         "NOTE: Capitalized given names are the names by which these individuals",
         "      were known.",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "",
-        *Sterbhagen_BODY,
+        *RENZ_BODY,
         "",
-        Sterbhagen_RULE,
+        RENZ_RULE,
         "",
     ]
 ) + "\n"
@@ -132,7 +132,7 @@ Sterbhagen_TEXT = "\n".join(
 #: The registry's own detection fixture shape, one couple per line.  The
 #: comma spelling is the survey's sniffing rule, so it must still parse as the
 #: same kind of record.
-Sterbhagen_INLINE_TEXT = "\n".join(
+RENZ_INLINE_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
@@ -149,19 +149,19 @@ Sterbhagen_INLINE_TEXT = "\n".join(
 #: name marked ``?``, a middle initial, a bracketed alternative spelling and a
 #: given-name-only entry.  A validator tightened back to "two plain words"
 #: would refuse a whole real document over one of these, so they are pinned.
-Sterbhagen_NAME_SHAPE_TEXT = "\n".join(
+RENZ_NAME_SHAPE_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "Anna (Christiana) Ahlberg",
         "        oo",
         "                ? Brenner",
-        Sterbhagen_RULE,
+        RENZ_RULE,
         "Karl J. Dornfeld",
         "        oo",
         "                Maria [Magdalena] Kessler",
-        Sterbhagen_RULE,
+        RENZ_RULE,
         "Elisabetha",
         "        oo",
         "                Johann Vogt",
@@ -169,17 +169,17 @@ Sterbhagen_NAME_SHAPE_TEXT = "\n".join(
     ]
 ) + "\n"
 
-#: A two-couple document: below ``_Sterbhagen_MIN_ROWS``, so detection does not
-#: call it Sterbhagen at all -- the parser's own floor is the second guard.
-Sterbhagen_TWO_COUPLES_TEXT = "\n".join(
+#: A two-couple document: below ``_RENZ_MIN_ROWS``, so detection does not
+#: call it RENZ at all -- the parser's own floor is the second guard.
+RENZ_TWO_COUPLES_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "Anna Ahlberg",
         "        oo",
         "                Johann Brenner",
-        Sterbhagen_RULE,
+        RENZ_RULE,
         "Christina Ahlberg",
         "        oo",
         "                Karl Dornfeld",
@@ -188,20 +188,20 @@ Sterbhagen_TWO_COUPLES_TEXT = "\n".join(
 ) + "\n"
 
 #: Three markers, no subject line: a new surname section opens straight onto a
-#: couple sigil.  Detection still calls the document Sterbhagen (the markers are
+#: couple sigil.  Detection still calls the document RENZ (the markers are
 #: there); the parser must refuse rather than attribute the couples to the
 #: document's title line.
-Sterbhagen_NO_SUBJECT_TEXT = "\n".join(
+RENZ_NO_SUBJECT_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "        oo",
         "                Johann Brenner",
-        Sterbhagen_RULE,
+        RENZ_RULE,
         "        oo",
         "                Karl Dornfeld",
-        Sterbhagen_RULE,
+        RENZ_RULE,
         "        oo",
         "                Maria Ehrenhold",
         "",
@@ -210,11 +210,11 @@ Sterbhagen_NO_SUBJECT_TEXT = "\n".join(
 
 #: Three markers, every one with no indented spouse line after it: the couple
 #: statement is half-read, so no row of the document is trusted.
-Sterbhagen_NO_SPOUSE_TEXT = "\n".join(
+RENZ_NO_SPOUSE_TEXT = "\n".join(
     [
         "Testdorf Village Families",
         "",
-        "-AHLWoltdamm-",
+        "-AHLBERG-",
         "",
         "Anna Ahlberg",
         "        oo",
@@ -222,7 +222,7 @@ Sterbhagen_NO_SPOUSE_TEXT = "\n".join(
         "Christina Ahlberg",
         "        oo",
         "",
-        "Sterbweiderich Ahlberg",
+        "Friedrich Ahlberg",
         "        oo",
         "",
         "Wilhelm Ahlberg",
@@ -232,15 +232,15 @@ Sterbhagen_NO_SPOUSE_TEXT = "\n".join(
 
 
 @pytest.fixture
-def Sterbhagen_parser(monkeypatch):
+def renz_parser(monkeypatch):
     """Pin the parser under test explicitly.
 
-    T02 registered Sterbhagen in the production registry, so this fixture is a
+    T02 registered RENZ in the production registry, so this fixture is a
     dependency pin rather than a switch: it names the parser each parse-level
     test is exercising instead of relying on import-time state.
     """
-    monkeypatch.setitem(nb._PARSERS, DocumentFormat.Sterbhagen, nb._parse_Sterbhagen_records)
-    return nb._parse_Sterbhagen_records
+    monkeypatch.setitem(nb._PARSERS, DocumentFormat.RENZ, nb._parse_renz_records)
+    return nb._parse_renz_records
 
 
 # ---------------------------------------------------------------------------
@@ -255,13 +255,13 @@ def test_fixture_is_a_block_list_with_six_couple_markers():
     section marker) would still parse and could pass the tests below while no
     longer exercising the real layout -- the M044/MEM582 non-vacuity trap.
     """
-    lines = Sterbhagen_TEXT.splitlines()
+    lines = RENZ_TEXT.splitlines()
     marker_indexes = [
-        i for i, line in enumerate(lines) if nb._Sterbhagen_MARKER_RE.match(line)
+        i for i, line in enumerate(lines) if nb._RENZ_MARKER_RE.match(line)
     ]
     assert len(marker_indexes) == 6
-    assert lines.count(Sterbhagen_RULE) == 6
-    assert lines[7] == "-AHLWoltdamm-"
+    assert lines.count(RENZ_RULE) == 6
+    assert lines[7] == "-AHLBERG-"
     assert any(line.strip() == "-1-oo" for line in lines)
     assert any(line.strip() == "-2-oo" for line in lines)
     # Exactly one block states marriage data after the sigil.
@@ -274,34 +274,34 @@ def test_fixture_is_a_block_list_with_six_couple_markers():
 
 
 def test_the_block_shape_is_detected_from_content_alone():
-    detection = nb.detect_document_format_details(Sterbhagen_TEXT)
-    assert detection.format is DocumentFormat.Sterbhagen
+    detection = nb.detect_document_format_details(RENZ_TEXT)
+    assert detection.format is DocumentFormat.RENZ
     assert detection.reason is None
     # The marker line of the first couple block is the section's anchor.
-    assert Sterbhagen_TEXT.splitlines()[detection.header_line_index] == "        oo"
-    assert nb.detect_document_format(Sterbhagen_TEXT) is DocumentFormat.Sterbhagen
+    assert RENZ_TEXT.splitlines()[detection.header_line_index] == "        oo"
+    assert nb.detect_document_format(RENZ_TEXT) is DocumentFormat.RENZ
 
 
 def test_the_inline_shape_is_still_detected():
     """The survey's own ``Surname, Given oo Surname, Given`` rule keeps
     working: both shapes are the same family."""
-    assert nb.detect_document_format(Sterbhagen_INLINE_TEXT) is DocumentFormat.Sterbhagen
+    assert nb.detect_document_format(RENZ_INLINE_TEXT) is DocumentFormat.RENZ
 
 
-def test_the_url_never_selects_the_format(Sterbhagen_parser):
-    under_villages = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL)
+def test_the_url_never_selects_the_format(renz_parser):
+    under_villages = nb.parse_document(RENZ_TEXT, RENZ_URL)
     under_war = nb.parse_document(
-        Sterbhagen_TEXT, "https://example.invalid/war/ewz/link/other.txt"
+        RENZ_TEXT, "https://example.invalid/war/ewz/link/other.txt"
     )
-    assert under_villages.format is under_war.format is DocumentFormat.Sterbhagen
+    assert under_villages.format is under_war.format is DocumentFormat.RENZ
     assert under_villages.records == under_war.records
 
 
-def test_a_document_below_the_couple_minimum_is_not_Sterbhagen():
+def test_a_document_below_the_couple_minimum_is_not_renz():
     """Detection's floor is part of the contract: fewer than three couple
     rows is not a village family list, so no parser is dispatched at all.
     (The parser keeps its own floor too -- see the refusal battery.)"""
-    assert nb.detect_document_format(Sterbhagen_TWO_COUPLES_TEXT) is DocumentFormat.PROSE
+    assert nb.detect_document_format(RENZ_TWO_COUPLES_TEXT) is DocumentFormat.PROSE
 
 
 # ---------------------------------------------------------------------------
@@ -309,33 +309,33 @@ def test_a_document_below_the_couple_minimum_is_not_Sterbhagen():
 # ---------------------------------------------------------------------------
 
 
-def test_one_record_per_couple_with_both_names(Sterbhagen_parser):
-    parsed = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL)
+def test_one_record_per_couple_with_both_names(renz_parser):
+    parsed = nb.parse_document(RENZ_TEXT, RENZ_URL)
 
-    assert parsed.format is DocumentFormat.Sterbhagen
+    assert parsed.format is DocumentFormat.RENZ
     assert parsed.refusal_reason is None
     assert len(parsed.records) == 6
     assert [(record.name, record.spouse) for record in parsed.records] == [
         ("Anna Ahlberg", "Johann Brenner"),
         ("Christina Ahlberg", "Karl Dornfeld"),
-        ("Sterbweiderich Ahlberg", "Maria Ehrenhold"),
-        ("Sterbweiderich Ahlberg", "Ida Falk"),
+        ("Friedrich Ahlberg", "Maria Ehrenhold"),
+        ("Friedrich Ahlberg", "Ida Falk"),
         ("Jakob Ahlberg", "Elisabetha Vogt"),
         ("Wilhelm Ahlberg", "Magdalena Kessler"),
     ]
     assert all(record.kind == "marriage" for record in parsed.records)
-    # A Sterbhagen couple has no groom/bride side: the role is direction-free, which
+    # A RENZ couple has no groom/bride side: the role is direction-free, which
     # is what lets one couple yield one candidate id regardless of row order.
     assert all(record.role == "spouse" for record in parsed.records)
 
 
-def test_every_record_keeps_its_couple_index_and_verbatim_block(Sterbhagen_parser):
-    parsed = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL)
+def test_every_record_keeps_its_couple_index_and_verbatim_block(renz_parser):
+    parsed = nb.parse_document(RENZ_TEXT, RENZ_URL)
     assert [record.row_index for record in parsed.records] == list(range(6))
 
     for record in parsed.records:
         assert record.spouse in record.raw_line
-        assert record.raw_line in Sterbhagen_TEXT
+        assert record.raw_line in RENZ_TEXT
         assert "\n" not in record.raw_line.split("\n")[-1]
 
     # The first marriage of a person carries that person's own name line; a
@@ -356,25 +356,25 @@ def test_every_record_keeps_its_couple_index_and_verbatim_block(Sterbhagen_parse
     ]
 
 
-def test_a_second_marriage_is_its_own_record_with_its_own_evidence(Sterbhagen_parser):
+def test_a_second_marriage_is_its_own_record_with_its_own_evidence(renz_parser):
     """``-2-oo`` states a second, separate couple for the same person.  The
     two records must not be merged (they name different spouses) and the
     second block's evidence starts at its own sigil, not at the first."""
-    records = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL).records
-    Sterbweiderich = [record for record in records if record.name == "Sterbweiderich Ahlberg"]
-    assert [record.spouse for record in Sterbweiderich] == [
+    records = nb.parse_document(RENZ_TEXT, RENZ_URL).records
+    friedrich = [record for record in records if record.name == "Friedrich Ahlberg"]
+    assert [record.spouse for record in friedrich] == [
         "Maria Ehrenhold",
         "Ida Falk",
     ]
-    assert Sterbweiderich[1].raw_line.splitlines()[0] == "        -2-oo"
-    assert "Maria Ehrenhold" not in Sterbweiderich[1].raw_line
+    assert friedrich[1].raw_line.splitlines()[0] == "        -2-oo"
+    assert "Maria Ehrenhold" not in friedrich[1].raw_line
 
 
-def test_the_stated_marriage_data_is_read(Sterbhagen_parser):
+def test_the_stated_marriage_data_is_read(renz_parser):
     """A year and place stated after the couple sigil are marriage data -- the
     only position the compilation puts them in."""
     records = {
-        record.name: record for record in nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL).records
+        record.name: record for record in nb.parse_document(RENZ_TEXT, RENZ_URL).records
     }
     jakob = records["Jakob Ahlberg"]
     assert (jakob.event_date, jakob.event_place) == ("1873", "Testdorf")
@@ -383,36 +383,36 @@ def test_the_stated_marriage_data_is_read(Sterbhagen_parser):
     assert (anna.event_date, anna.event_place) == (None, None)
 
 
-def test_the_per_person_year_lines_are_deliberately_unread(Sterbhagen_parser):
+def test_the_per_person_year_lines_are_deliberately_unread(renz_parser):
     """The compilation states a year beside each person but never says which
     event it belongs to, so it is not read as a birth (or marriage) date --
     it stays in the verbatim evidence where the reviewer can weigh it."""
-    for record in nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL).records:
+    for record in nb.parse_document(RENZ_TEXT, RENZ_URL).records:
         assert record.birth_date is None
         assert record.birth_place is None
         assert record.death_date is None
         assert record.death_place is None
     # The evidence still carries those years verbatim.
-    assert "1880" in nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL).records[0].raw_line
+    assert "1880" in nb.parse_document(RENZ_TEXT, RENZ_URL).records[0].raw_line
 
 
-def test_Sterbhagen_records_never_state_a_parent_or_a_child(Sterbhagen_parser):
+def test_renz_records_never_state_a_parent_or_a_child(renz_parser):
     """A village family list states couples, not parent-child links; the
     parser sets no family cell, so no parent-child edge can be derived."""
-    for record in nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL).records:
+    for record in nb.parse_document(RENZ_TEXT, RENZ_URL).records:
         assert record.father is None
         assert record.mother is None
         assert record.child is None
         assert record.sex is None
 
 
-def test_the_name_shapes_the_published_files_carry_are_accepted(Sterbhagen_parser):
+def test_the_name_shapes_the_published_files_carry_are_accepted(renz_parser):
     """Parenthesised known-as names, ``?`` unknown given names, middle
     initials, bracketed alternatives and given-name-only entries all occur in
     the real compilations.  They are kept verbatim -- no repair, no invented
     surname -- because refusing the document over one odd name would discard
     every other couple in it."""
-    parsed = nb.parse_document(Sterbhagen_NAME_SHAPE_TEXT, Sterbhagen_URL)
+    parsed = nb.parse_document(RENZ_NAME_SHAPE_TEXT, RENZ_URL)
     assert parsed.refusal_reason is None
     assert [(record.name, record.spouse) for record in parsed.records] == [
         ("Anna (Christiana) Ahlberg", "? Brenner"),
@@ -421,8 +421,8 @@ def test_the_name_shapes_the_published_files_carry_are_accepted(Sterbhagen_parse
     ]
 
 
-def test_an_inline_couple_row_parses_into_the_same_record(Sterbhagen_parser):
-    parsed = nb.parse_document(Sterbhagen_INLINE_TEXT, Sterbhagen_URL)
+def test_an_inline_couple_row_parses_into_the_same_record(renz_parser):
+    parsed = nb.parse_document(RENZ_INLINE_TEXT, RENZ_URL)
     assert parsed.refusal_reason is None
     assert [(record.name, record.spouse) for record in parsed.records] == [
         ("Mustermann, Anna", "Mueller, Johann"),
@@ -434,29 +434,29 @@ def test_an_inline_couple_row_parses_into_the_same_record(Sterbhagen_parser):
     assert parsed.records[0].raw_line == "Mustermann, Anna oo Mueller, Johann"
 
 
-def test_a_variant_spelling_stays_a_distinct_person(Sterbhagen_parser):
+def test_a_variant_spelling_stays_a_distinct_person(renz_parser):
     """INV-02: no fuzzy repair, ever.  Two blocks that differ by one letter
     are two people for a human to merge, not one auto-merged couple."""
     text = "\n".join(
         [
             "Testdorf Village Families",
             "",
-            "-AHLWoltdamm-",
+            "-AHLBERG-",
             "Anna Ahlberg",
             "        oo",
             "                Johann Brenner",
-            Sterbhagen_RULE,
+            RENZ_RULE,
             "Anna Ahlberg",
             "        oo",
             "                Johann Brennar",
-            Sterbhagen_RULE,
+            RENZ_RULE,
             "Christina Ahlberg",
             "        oo",
             "                Karl Dornfeld",
             "",
         ]
     ) + "\n"
-    records = nb.parse_document(text, Sterbhagen_URL).records
+    records = nb.parse_document(text, RENZ_URL).records
     assert [record.spouse for record in records] == [
         "Johann Brenner",
         "Johann Brennar",
@@ -469,49 +469,49 @@ def test_a_variant_spelling_stays_a_distinct_person(Sterbhagen_parser):
 # ---------------------------------------------------------------------------
 
 
-def test_a_marker_with_no_subject_line_refuses(Sterbhagen_parser):
+def test_a_marker_with_no_subject_line_refuses(renz_parser):
     """The section marker resets the subject; a sigil that follows it with no
     name line has nobody to attribute the couple to."""
-    parsed = nb.parse_document(Sterbhagen_NO_SUBJECT_TEXT, Sterbhagen_URL)
-    assert parsed.format is DocumentFormat.Sterbhagen
+    parsed = nb.parse_document(RENZ_NO_SUBJECT_TEXT, RENZ_URL)
+    assert parsed.format is DocumentFormat.RENZ
     assert parsed.records == ()
-    assert parsed.refusal_reason == REFUSAL_Sterbhagen_LAYOUT
+    assert parsed.refusal_reason == REFUSAL_RENZ_LAYOUT
 
 
-def test_a_marker_with_no_spouse_line_refuses(Sterbhagen_parser):
-    parsed = nb.parse_document(Sterbhagen_NO_SPOUSE_TEXT, Sterbhagen_URL)
-    assert parsed.format is DocumentFormat.Sterbhagen
+def test_a_marker_with_no_spouse_line_refuses(renz_parser):
+    parsed = nb.parse_document(RENZ_NO_SPOUSE_TEXT, RENZ_URL)
+    assert parsed.format is DocumentFormat.RENZ
     assert parsed.records == ()
-    assert parsed.refusal_reason == REFUSAL_Sterbhagen_LAYOUT
+    assert parsed.refusal_reason == REFUSAL_RENZ_LAYOUT
 
 
-def test_a_document_below_the_parser_minimum_refuses(Sterbhagen_parser, monkeypatch):
+def test_a_document_below_the_parser_minimum_refuses(renz_parser, monkeypatch):
     """Detection's floor and the parser's floor are separate guards: a
-    two-couple document is not Sterbhagen today, but if a future detection change
+    two-couple document is not RENZ today, but if a future detection change
     ever admitted one, the parser must refuse by name rather than emit a
     partial list."""
     monkeypatch.setattr(
         nb,
         "detect_document_format_details",
-        lambda text: nb.FormatDetection(DocumentFormat.Sterbhagen, 0),
+        lambda text: nb.FormatDetection(DocumentFormat.RENZ, 0),
     )
-    parsed = nb.parse_document(Sterbhagen_TWO_COUPLES_TEXT, Sterbhagen_URL)
-    assert parsed.format is DocumentFormat.Sterbhagen
+    parsed = nb.parse_document(RENZ_TWO_COUPLES_TEXT, RENZ_URL)
+    assert parsed.format is DocumentFormat.RENZ
     assert parsed.records == ()
-    assert parsed.refusal_reason == REFUSAL_Sterbhagen_TOO_FEW_ROWS
+    assert parsed.refusal_reason == REFUSAL_RENZ_TOO_FEW_ROWS
 
 
-def test_the_refusals_are_document_deterministic_and_cacheable(Sterbhagen_parser):
-    assert REFUSAL_Sterbhagen_LAYOUT not in nb._UNCACHEABLE_REFUSALS
-    assert REFUSAL_Sterbhagen_TOO_FEW_ROWS not in nb._UNCACHEABLE_REFUSALS
+def test_the_refusals_are_document_deterministic_and_cacheable(renz_parser):
+    assert REFUSAL_RENZ_LAYOUT not in nb._UNCACHEABLE_REFUSALS
+    assert REFUSAL_RENZ_TOO_FEW_ROWS not in nb._UNCACHEABLE_REFUSALS
 
 
 def test_the_parser_never_re_dispatches_on_its_own():
     """A parser is dispatched *after* detection; handed a document that is not
-    Sterbhagen it refuses by name rather than parsing it as one."""
+    RENZ it refuses by name rather than parsing it as one."""
     with pytest.raises(nb.ParsingRefusal) as excinfo:
-        tuple(nb._parse_Sterbhagen_records("A prose history with no couples.\n"))
-    assert excinfo.value.reason == REFUSAL_Sterbhagen_LAYOUT
+        tuple(nb._parse_renz_records("A prose history with no couples.\n"))
+    assert excinfo.value.reason == REFUSAL_RENZ_LAYOUT
 
 
 # ---------------------------------------------------------------------------
@@ -519,13 +519,13 @@ def test_the_parser_never_re_dispatches_on_its_own():
 # ---------------------------------------------------------------------------
 
 
-def test_Sterbhagen_records_round_trip_through_the_parsed_cache(Sterbhagen_parser, tmp_path):
-    first, first_hit = nb.parse_document_cached(Sterbhagen_TEXT, Sterbhagen_URL, cache_dir=tmp_path)
+def test_renz_records_round_trip_through_the_parsed_cache(renz_parser, tmp_path):
+    first, first_hit = nb.parse_document_cached(RENZ_TEXT, RENZ_URL, cache_dir=tmp_path)
     assert first_hit is False
-    assert first.format is DocumentFormat.Sterbhagen
+    assert first.format is DocumentFormat.RENZ
     assert len(first.records) == 6
 
-    second, second_hit = nb.parse_document_cached(Sterbhagen_TEXT, Sterbhagen_URL, cache_dir=tmp_path)
+    second, second_hit = nb.parse_document_cached(RENZ_TEXT, RENZ_URL, cache_dir=tmp_path)
     assert second_hit is True
     assert second.format is first.format
     assert second.records == first.records
@@ -540,16 +540,16 @@ def test_Sterbhagen_records_round_trip_through_the_parsed_cache(Sterbhagen_parse
 # ---------------------------------------------------------------------------
 
 
-def test_the_seam_logs_format_rows_and_the_named_refusal(Sterbhagen_parser, caplog):
+def test_the_seam_logs_format_rows_and_the_named_refusal(renz_parser, caplog):
     with caplog.at_level(logging.DEBUG, logger="odessa"):
         nb.non_bessarabian_candidates(
-            Sterbhagen_NO_SPOUSE_TEXT, "Anna", "Ahlberg", Sterbhagen_URL
+            RENZ_NO_SPOUSE_TEXT, "Anna", "Ahlberg", RENZ_URL
         )
     text = caplog.text
-    assert "format=Sterbhagen" in text
+    assert "format=RENZ" in text
     assert "rows=0" in text
     assert "candidates=0" in text
-    assert f"refusal={REFUSAL_Sterbhagen_LAYOUT}" in text
+    assert f"refusal={REFUSAL_RENZ_LAYOUT}" in text
     assert "Ahlberg" not in text
     assert "Anna" not in text
 
@@ -561,10 +561,10 @@ def test_the_seam_logs_format_rows_and_the_named_refusal(Sterbhagen_parser, capl
 
 def test_the_parser_is_registered_in_the_production_registry():
     """T02's dispatch-table entry: no in-test monkeypatch is needed any more."""
-    assert DocumentFormat.Sterbhagen in nb.registered_formats()
+    assert DocumentFormat.RENZ in nb.registered_formats()
 
-    parsed = nb.parse_document(Sterbhagen_TEXT, Sterbhagen_URL)
-    assert parsed.format is DocumentFormat.Sterbhagen
+    parsed = nb.parse_document(RENZ_TEXT, RENZ_URL)
+    assert parsed.format is DocumentFormat.RENZ
     assert parsed.refusal_reason is None
     assert len(parsed.records) == 6
 
@@ -573,20 +573,20 @@ def test_the_seam_emits_one_marriage_candidate_per_couple_naming_the_subject():
     """A couple block that names the subject becomes exactly one candidate:
     both names, the stated marriage data, the URL, the couple index and the
     verbatim block as evidence."""
-    result = nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
+    result = nb.non_bessarabian_candidates(RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL)
 
-    assert result.format is DocumentFormat.Sterbhagen
+    assert result.format is DocumentFormat.RENZ
     assert result.refusal_reason is None
     assert len(result.candidates) == 1
     candidate = result.candidates[0]
     assert (candidate.format, candidate.kind, candidate.role) == (
-        "Sterbhagen",
+        "RENZ",
         "marriage",
         "spouse",
     )
     assert candidate.subject_name == "Anna Ahlberg"
     assert candidate.relative_name == "Johann Brenner"
-    assert candidate.document_url == Sterbhagen_URL
+    assert candidate.document_url == RENZ_URL
     assert candidate.row_index == 0
     assert candidate.evidence_snippet.splitlines() == [
         "Anna Ahlberg",
@@ -607,7 +607,7 @@ def test_the_stated_marriage_data_reaches_the_candidate():
     """A year/place stated after the couple sigil is the one position the
     document puts marriage data in, so it is read into ``marriage_*``."""
     candidate = nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Jakob", "Ahlberg", Sterbhagen_URL
+        RENZ_TEXT, "Jakob", "Ahlberg", RENZ_URL
     ).candidates[0]
 
     assert (candidate.marriage_year, candidate.marriage_place) == (1873, "Testdorf")
@@ -623,8 +623,8 @@ def test_either_spouse_yields_the_same_candidate_id():
     """A village family list states a couple, not a subject-relative row: the
     person filed second is attributed too, and both projections of one couple
     produce one id (D201)."""
-    anna = nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
-    johann = nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Johann", "Brenner", Sterbhagen_URL)
+    anna = nb.non_bessarabian_candidates(RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL)
+    johann = nb.non_bessarabian_candidates(RENZ_TEXT, "Johann", "Brenner", RENZ_URL)
 
     assert len(anna.candidates) == len(johann.candidates) == 1
     assert candidate_stable_id(anna.candidates[0]) == candidate_stable_id(
@@ -648,7 +648,7 @@ def test_one_couple_read_in_both_row_orders_yields_one_candidate():
         ]
     ) + "\n"
 
-    result = nb.non_bessarabian_candidates(text, "Anna", "Mustermann", Sterbhagen_URL)
+    result = nb.non_bessarabian_candidates(text, "Anna", "Mustermann", RENZ_URL)
     assert len(result.candidates) == 1
     candidate = result.candidates[0]
     assert sorted((candidate.subject_name, candidate.relative_name)) == [
@@ -663,7 +663,7 @@ def test_the_candidate_stable_id_survives_a_row_renumber():
     from dataclasses import replace
 
     first = nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL
+        RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL
     ).candidates[0]
     rebuilt = replace(first, row_index=99, evidence_snippet="a re-read block")
     assert candidate_stable_id(rebuilt) == candidate_stable_id(first)
@@ -674,10 +674,10 @@ def test_a_stranger_is_never_attributed_a_couple():
     appears nowhere in the document gets no candidate, and neither does a
     same-surname person the blocks never name."""
     assert nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Georg", "Ehrenhold", Sterbhagen_URL
+        RENZ_TEXT, "Georg", "Ehrenhold", RENZ_URL
     ).candidates == []
     assert nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Anna", "Brenner", Sterbhagen_URL
+        RENZ_TEXT, "Anna", "Brenner", RENZ_URL
     ).candidates == []
 
 
@@ -687,17 +687,17 @@ def test_candidates_round_trip_through_the_candidate_store(tmp_path):
     store = CandidateStore(tmp_path / "candidates.jsonl")
 
     nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL, candidate_store=store
+        RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL, candidate_store=store
     )
     rows = store.projection()
     assert len(rows) == 1
     record = rows[0]
-    assert record["format"] == "Sterbhagen"
+    assert record["format"] == "RENZ"
     assert record["kind"] == "marriage"
     assert record["role"] == "spouse"
     assert record["subject_name"] == "Anna Ahlberg"
     assert record["relative_name"] == "Johann Brenner"
-    assert record["document_url"] == Sterbhagen_URL
+    assert record["document_url"] == RENZ_URL
     assert record["row_index"] == 0
     assert record["marriage_year"] is None
     assert record["marriage_place"] is None
@@ -707,7 +707,7 @@ def test_candidates_round_trip_through_the_candidate_store(tmp_path):
     store.set_status(candidate_id, "accepted")
 
     nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL, candidate_store=store
+        RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL, candidate_store=store
     )
     assert store.status_of(candidate_id) == "accepted"
     assert len(store.projection()) == 1
@@ -716,9 +716,9 @@ def test_candidates_round_trip_through_the_candidate_store(tmp_path):
 def test_no_store_means_no_write(tmp_path):
     """The default seam call is read-only: with no store configured only the
     parsed-document cache it was explicitly given may appear."""
-    url = Sterbhagen_URL + "/no-store"
+    url = RENZ_URL + "/no-store"
     nb.non_bessarabian_candidates(
-        Sterbhagen_TEXT, "Anna", "Ahlberg", url, cache_dir=tmp_path
+        RENZ_TEXT, "Anna", "Ahlberg", url, cache_dir=tmp_path
     )
     created = [path for path in tmp_path.rglob("*") if path.is_file()]
     assert created, "the parsed-document cache should have written its entry"
@@ -726,10 +726,10 @@ def test_no_store_means_no_write(tmp_path):
     assert not any(path.suffix == ".jsonl" for path in created)
 
 
-def test_the_extraction_seam_adds_no_marriage_fact_for_a_Sterbhagen_document():
+def test_the_extraction_seam_adds_no_marriage_fact_for_a_renz_document():
     """The load-bearing gate at the caller's own level: the three fact lists
-    the crawl folds stay empty, so registering Sterbhagen changes no graph state."""
-    result = extract_relatives(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
+    the crawl folds stay empty, so registering RENZ changes no graph state."""
+    result = extract_relatives(RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL)
 
     assert result.person_facts == []
     assert result.parent_child_facts == []
@@ -738,15 +738,15 @@ def test_the_extraction_seam_adds_no_marriage_fact_for_a_Sterbhagen_document():
     assert result.sibling_facts == []
 
 
-def test_the_engine_creates_no_edge_from_a_Sterbhagen_document():
+def test_the_engine_creates_no_edge_from_a_renz_document():
     """End to end through ``crawl.process_search_hit``: the subject is the only
-    node and no relationship is recorded -- a Sterbhagen couple is a review
+    node and no relationship is recorded -- a RENZ couple is a review
     candidate, never a pre-review marriage edge."""
     from odessa_tool import crawl
     from odessa_tool.graph import PersonGraph
     from odessa_tool.normalization import load_variant_table
 
-    logger = logging.getLogger("test_non_bessarabian_Sterbhagen")
+    logger = logging.getLogger("test_non_bessarabian_renz")
     logger.addHandler(logging.NullHandler())
     table = load_variant_table()
 
@@ -757,8 +757,8 @@ def test_the_engine_creates_no_edge_from_a_Sterbhagen_document():
         person,
         "Anna",
         "Ahlberg",
-        Sterbhagen_TEXT,
-        Sterbhagen_URL,
+        RENZ_TEXT,
+        RENZ_URL,
         0,
         None,
         table,
@@ -771,13 +771,13 @@ def test_the_engine_creates_no_edge_from_a_Sterbhagen_document():
     assert list(graph.relationships()) == []
 
 
-def test_the_seam_logs_the_candidate_count(Sterbhagen_parser, caplog):
+def test_the_seam_logs_the_candidate_count(renz_parser, caplog):
     with caplog.at_level(logging.DEBUG, logger="odessa"):
-        nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Anna", "Ahlberg", Sterbhagen_URL)
-    assert "format=Sterbhagen" in caplog.text
+        nb.non_bessarabian_candidates(RENZ_TEXT, "Anna", "Ahlberg", RENZ_URL)
+    assert "format=RENZ" in caplog.text
     assert "rows=6" in caplog.text
     assert "candidates=1" in caplog.text
 
     with caplog.at_level(logging.DEBUG, logger="odessa"):
-        nb.non_bessarabian_candidates(Sterbhagen_TEXT, "Georg", "Ehrenhold", Sterbhagen_URL)
+        nb.non_bessarabian_candidates(RENZ_TEXT, "Georg", "Ehrenhold", RENZ_URL)
     assert "candidates=0" in caplog.text

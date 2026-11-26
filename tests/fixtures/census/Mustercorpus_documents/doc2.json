@@ -1,0 +1,9 @@
+{
+  "kind": "document",
+  "url": "http://example.invalid/corpus/doc2.txt",
+  "full_chars": 100,
+  "stored_chars": 100,
+  "truncated": false,
+  "replayed_not_fetched": true,
+  "text": "Family group sheet\n      husband: Kessler Adam  1845\n      wife: Vogt Anna  1848\n      children: Wilhelm"
+}

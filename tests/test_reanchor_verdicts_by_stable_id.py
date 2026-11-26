@@ -199,7 +199,7 @@ def _record(
 def _write_sidecar(
     tmp_path: Path, records: list[dict], name: str | None = None
 ) -> Path:
-    path = tmp_path / (name or "GruneWoltdamm_Wilhelm_review_verdicts.jsonl")
+    path = tmp_path / (name or "Gruneberg_Wilhelm_review_verdicts.jsonl")
     path.write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
         encoding="utf-8",
@@ -557,7 +557,7 @@ def test_malformed_and_fact_id_less_lines_counted_never_echoed(
 
 def test_missing_sidecar_is_an_empty_plan(tmp_path: Path) -> None:
     plan = plan_reanchor(
-        tmp_path / "GruneWoltdamm_Wilhelm_review_verdicts.jsonl", _index(tmp_path)
+        tmp_path / "Gruneberg_Wilhelm_review_verdicts.jsonl", _index(tmp_path)
     )
     assert plan.entries == []
     assert plan.counts["reanchored"] == 0

@@ -3,10 +3,16 @@
 
 Why this exists: after a crawl finishes, the export tail is dominated by
 graph repair, not by the crawl itself. ``reconcile_family_consistency`` runs
+thirteen ordered sub-passes over the whole graph; before M073 each of them
+asked ``spouses_of`` / ``children_of`` / ``parents_of`` per person, and each
+of those helpers full-scanned every relationship -- O(people x edges). M073
 eleven distinct sub-pass methods over the whole graph (twelve calls -- the
 duplicate merge runs twice); before M073 each of them asked ``spouses_of`` /
 ``children_of`` / ``parents_of`` per person, and each of those helpers
 full-scanned every relationship -- O(people x edges). M073
+thirteen ordered sub-passes over the whole graph; before M073 each of them
+asked ``spouses_of`` / ``children_of`` / ``parents_of`` per person, and each
+of those helpers full-scanned every relationship -- O(people x edges). M073
 made the helpers read one shared adjacency index (one O(E) walk per topology
 version) and gave ``_edge_count`` the same treatment, so the passes should be
 O(people + edges). This script is the measurement that says whether that
@@ -17,6 +23,11 @@ Given####/Surname#### couples over several generations with children, plus
 same-named duplicate nodes so the duplicate-merge sub-passes do real work),
 then run the REAL ``PersonGraph.reconcile_family_consistency`` under
 ``cProfile``. Per-sub-pass cumulative time is read back from the profile's
+own function statistics -- the sub-passes are the ``_reconcile_* /
+_reassign_* / _relocate_* / _merge_* / _split_* / _reattach_* / _link_* /
+_withhold_* / _note_*`` methods -- rather than by re-implementing the
+orchestration order here, so this script can never drift from the code it
+measures.
 own function statistics, keyed to the method names ``inspect.getsource``
 finds in ``reconcile_family_consistency`` itself (a ``self._x(`` regex over
 the orchestrator's source) -- never a hardcoded list, and never by
@@ -24,6 +35,11 @@ re-implementing the orchestration order here, so this script cannot drift
 from the code it measures. Only DIRECT ``self._x(...)`` calls from the
 orchestrator are sub-passes; a private helper a sub-pass calls internally is
 excluded rather than counted as a sub-pass of its own.
+own function statistics -- the sub-passes are the ``_reconcile_* /
+_reassign_* / _relocate_* / _merge_* / _split_* / _reattach_* / _link_* /
+_withhold_* / _note_*`` methods -- rather than by re-implementing the
+orchestration order here, so this script can never drift from the code it
+measures.
 
 OFFLINE by construction: no HTTP, no cache reads, no network import. No real
 personal data: every name is generated (Synthetic / Given#### / Surname####).
@@ -199,12 +215,24 @@ def main(argv: list[str] | None = None) -> int:
         description="Profile the post-crawl graph-repair sub-passes (M073/S03).",
     )
     parser.add_argument(
+        "--families", type=int, default=25,
+        help="synthetic families to build (default: 25; ~300 people, ~1500 edges)",
+    )
+    parser.add_argument(
+        "--top", type=int, default=10,
+        help="sub-pass rows to print (default: 10)",
         "--families", type=_bounded_int(1, "--families"), default=25,
         help="synthetic families to build (default: 25; ~300 people, ~1500 edges)",
     )
     parser.add_argument(
         "--top", type=_bounded_int(0, "--top"), default=0,
         help="sub-pass rows to print (default: all; 0 means all)",
+        "--families", type=int, default=25,
+        help="synthetic families to build (default: 25; ~300 people, ~1500 edges)",
+    )
+    parser.add_argument(
+        "--top", type=int, default=10,
+        help="sub-pass rows to print (default: 10)",
     )
     parser.add_argument(
         "--csv", type=Path, default=None,
@@ -227,6 +255,22 @@ def main(argv: list[str] | None = None) -> int:
         f"{args.families} synthetic families"
     )
     print(f"reconcile_family_consistency wall: {wall * 1000:.1f} ms")
+    print(f"sub-passes measured: {len(sub_passes)} of {len(orchestrated_sub_passes())}")
+    print()
+    print(f"{'sub-pass':44s} {'cum ms':>10s} {'share':>7s}")
+    print("-" * 64)
+    for name, cumtime in sorted(sub_passes.items(), key=lambda kv: -kv[1])[: args.top]:
+        print(f"{name:44s} {cumtime * 1000:10.1f} {cumtime / total * 100:6.1f}%")
+    if not sub_passes:
+        print("(no sub-pass frames in the profile -- did the pass run?)")
+    else:
+        dominant = max(sub_passes.items(), key=lambda kv: kv[1])
+        print()
+        print(
+            f"dominant sub-pass: {dominant[0]} "
+            f"({dominant[1] * 1000:.1f} ms, "
+            f"{dominant[1] / wall * 100:.1f}% of wall)"
+        )
     print(f"sub-passes measured: {len(sub_passes)} of {len(expected)}")
     if missing:
         print(f"missing profile frames: {', '.join(missing)}")
@@ -261,6 +305,22 @@ def main(argv: list[str] | None = None) -> int:
         f"({dominant[1] * 1000:.1f} ms, "
         f"{dominant[1] / wall * 100:.1f}% of wall)"
     )
+    print(f"sub-passes measured: {len(sub_passes)} of {len(orchestrated_sub_passes())}")
+    print()
+    print(f"{'sub-pass':44s} {'cum ms':>10s} {'share':>7s}")
+    print("-" * 64)
+    for name, cumtime in sorted(sub_passes.items(), key=lambda kv: -kv[1])[: args.top]:
+        print(f"{name:44s} {cumtime * 1000:10.1f} {cumtime / total * 100:6.1f}%")
+    if not sub_passes:
+        print("(no sub-pass frames in the profile -- did the pass run?)")
+    else:
+        dominant = max(sub_passes.items(), key=lambda kv: kv[1])
+        print()
+        print(
+            f"dominant sub-pass: {dominant[0]} "
+            f"({dominant[1] * 1000:.1f} ms, "
+            f"{dominant[1] / wall * 100:.1f}% of wall)"
+        )
 
     if args.csv is not None:
         with args.csv.open("w", newline="", encoding="utf-8") as handle:

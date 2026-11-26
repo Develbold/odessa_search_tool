@@ -19,7 +19,7 @@ output:
 * :func:`parse_document` dispatches through :data:`_PARSERS`.  The EWZ
   resettlement index, the GEDLIST sigil list and the CEM cemetery listing are
   the families that yield subject-relative birth/death (and burial) person
-  facts; the SPOUSE household index, the Sterbhagen village family list and the
+  facts; the SPOUSE household index, the RENZ village family list and the
   glueckbm parent-and-couple index are registered too but are
   **candidates-only** (see below); every other recognised format refuses with
   a named code and emits nothing.  The one ``OTHERH`` layout with a grammar
@@ -35,7 +35,7 @@ output:
   reviewed them.  :func:`_project_records` therefore gates on the format and
   projects :class:`~odessa_tool.candidate_facts.CandidateFact` rows instead:
   one per SPOUSE row that names the crawl subject (role label, both endpoint
-  names, the stated birth data), one per Sterbhagen couple that names the subject
+  names, the stated birth data), one per RENZ couple that names the subject
   on either side (both names sorted, the stated marriage year/place), and one
   per stated glueckbm pair -- ``kind="parent-child"`` parent-anchored with
   the father/mother label and the child's stated birth data
@@ -110,11 +110,11 @@ logger = logging.getLogger("odessa")
 #: document is classified as** -- the parsed-document cache keys on it, so a
 #: bump invalidates every entry without touching the response cache.
 #:
-#: 2 -- M055/S03 broadened Sterbhagen detection to the real Sterbhagen-compilation shape
+#: 2 -- M055/S03 broadened RENZ detection to the real Renz-compilation shape
 #: (a standalone ``oo`` / ``-1-oo`` couple marker on its own line, as well as
 #: the inline ``A, B oo C, D`` row).  Those documents were cached as ``PROSE``
 #: under version 1, and a cache hit returns the cached classification without
-#: re-sniffing, so the bump is what lets the new detection (and the Sterbhagen
+#: re-sniffing, so the bump is what lets the new detection (and the RENZ
 #: parser behind it) ever see them.
 #: 3 -- M055/S04 recognises the glueckbm index's FATHER / MOTHER / CHILD
 #: header as ``OTHERH`` instead of refusing it as ``missing-roles``.  Those
@@ -150,8 +150,8 @@ _MIN_COLUMN_GAPS = 3
 #: happens to be wide.
 _MIN_TABLE_ROWS = 2
 
-#: How many ``oo`` couple rows make a document a Sterbhagen village family list.
-_Sterbhagen_MIN_ROWS = 3
+#: How many ``oo`` couple rows make a document a RENZ village family list.
+_RENZ_MIN_ROWS = 3
 
 #: Column-label tokens that name the record's person.  A known role family
 #: without one of these cannot be parsed (which column is the person?), so it
@@ -167,28 +167,28 @@ _CEM_TOKEN_RE = re.compile(
 )
 #: The inline couple row the survey's sniffing rule names: two
 #: ``Surname, Given`` names around the ``oo`` marriage sigil on one line.
-_Sterbhagen_ROW_RE = re.compile(r"\S,\s.*\boo\b\s.*?,\s")
+_RENZ_ROW_RE = re.compile(r"\S,\s.*\boo\b\s.*?,\s")
 
-#: The real Sterbhagen-compilation shape's couple marker: ``oo`` alone on its own
+#: The real Renz-compilation shape's couple marker: ``oo`` alone on its own
 #: (indented) line, with an optional marriage ordinal for a second or third
 #: marriage (``-1-oo``, ``-2-oo``) and an optional stated marriage date/place
 #: tail.  The two names live on the lines around it, not on it.
-_Sterbhagen_MARKER_RE = re.compile(r"^\s*(?:-\d+-)?oo\b(?P<tail>.*)$")
+_RENZ_MARKER_RE = re.compile(r"^\s*(?:-\d+-)?oo\b(?P<tail>.*)$")
 
 #: A couple row written inline, names on both sides of the sigil.  Detection
-#: keeps the narrower ``_Sterbhagen_ROW_RE`` (the survey's own rule); the parser
+#: keeps the narrower ``_RENZ_ROW_RE`` (the survey's own rule); the parser
 #: accepts any two name-shaped sides of an inline ``oo`` so a document that
-#: detection already called Sterbhagen is never refused over comma style.
-_Sterbhagen_INLINE_RE = re.compile(r"^(?P<left>\S.*?)\s+\boo\b\s+(?P<right>\S.*?)\s*$")
+#: detection already called RENZ is never refused over comma style.
+_RENZ_INLINE_RE = re.compile(r"^(?P<left>\S.*?)\s+\boo\b\s+(?P<right>\S.*?)\s*$")
 
 #: The ascii rule/filler line between family blocks (``. . . . . .``): a run
 #: of dots/dashes/stars only.  Ignored, never parsed; a lone ``.`` is filler
 #: too, so a block is never broken by the drawing's own tail.
-_Sterbhagen_FILLER_RE = re.compile(r"^[\s.\-\u2013\u2014_*]+$")
+_RENZ_FILLER_RE = re.compile(r"^[\s.\-\u2013\u2014_*]+$")
 
-#: A surname-section marker (``-AHLWoltdamm-``): starts a new section, so the
+#: A surname-section marker (``-AHLBERG-``): starts a new section, so the
 #: previous section's last subject is not carried across into it.
-_Sterbhagen_SECTION_RE = re.compile(r"^\s*-\S+-\s*$")
+_RENZ_SECTION_RE = re.compile(r"^\s*-\S+-\s*$")
 
 #: Characters that never occur in a person-name line but do occur in a
 #: compilation's prose front matter (dates, publisher notes, addresses).  A
@@ -198,12 +198,12 @@ _Sterbhagen_SECTION_RE = re.compile(r"^\s*-\S+-\s*$")
 #: initials (``Karl J. Dornfeld``), hyphenated surnames, the ``?``
 #: unknown-given marker, parenthesised known-as names and the one bracketed
 #: alternative spelling (``Dina [Contradinka] Karendranko``).
-_Sterbhagen_NAME_REJECT_CHARS = frozenset("0123456789:;,@{}'\"\\|&+=<>!*#$%^~`")
+_RENZ_NAME_REJECT_CHARS = frozenset("0123456789:;,@{}'\"\\|&+=<>!*#$%^~`")
 
 _YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
 
 #: A line that is exactly one year (a compilation's per-person year line).
-_Sterbhagen_YEAR_LINE_RE = re.compile(r"^(?:1[5-9]\d\d|20\d\d)\??$")
+_RENZ_YEAR_LINE_RE = re.compile(r"^(?:1[5-9]\d\d|20\d\d)\??$")
 
 #: The glueckbm index's three role bands.  Its header reads
 #: ``FATHER (GROOM)   MOTHER (BRIDE)   CHILD (MARRIAGE)``: the parenthesised
@@ -246,7 +246,7 @@ class DocumentFormat(str, Enum):
     GEDLIST = "GEDLIST"
     CEM = "CEM"
     SPOUSE = "SPOUSE"
-    Sterbhagen = "Sterbhagen"
+    RENZ = "RENZ"
     OTHERH = "OTHERH"
     PROSE = "PROSE"
     LAND = "LAND"
@@ -275,14 +275,14 @@ REFUSAL_CEM_COLUMNS = "cem-columns-unreliable"
 #: The SPOUSE household index's fixed-width columns could not be established
 #: with confidence -- a parser refusal, not a registry state.
 REFUSAL_SPOUSE_COLUMNS = "spouse-columns-unreliable"
-#: The Sterbhagen village family list's couple blocks could not be established with
+#: The RENZ village family list's couple blocks could not be established with
 #: confidence -- a marker with no name line before it, a marker with no spouse
 #: line after it, a line that is not a name -- a parser refusal, not a
 #: registry state.
-REFUSAL_Sterbhagen_LAYOUT = "Sterbhagen-layout-unreliable"
-#: The document states fewer couple rows than ``_Sterbhagen_MIN_ROWS``, so it is not
+REFUSAL_RENZ_LAYOUT = "renz-layout-unreliable"
+#: The document states fewer couple rows than ``_RENZ_MIN_ROWS``, so it is not
 #: a village family list this parser may read.
-REFUSAL_Sterbhagen_TOO_FEW_ROWS = "Sterbhagen-too-few-rows"
+REFUSAL_RENZ_TOO_FEW_ROWS = "renz-too-few-rows"
 #: The OTHERH bucket's document is not the one layout this parser reads: the
 #: bucket is ~25 one-off tables, and only the glueckbm index has a grammar here.
 #: A bucket-level refusal, so an OTHERH document this parser cannot read is
@@ -555,7 +555,7 @@ def _detect_registry_core_details(text: str | None) -> FormatDetection:
     rens_rows = [
         i
         for i, line in enumerate(lines[:_HEADER_SCAN_LINES])
-        if _Sterbhagen_ROW_RE.search(line) or _Sterbhagen_MARKER_RE.match(line)
+        if _RENZ_ROW_RE.search(line) or _RENZ_MARKER_RE.match(line)
     ]
 
     columnar = _columnar_header_lines(lines)
@@ -582,8 +582,8 @@ def _detect_registry_core_details(text: str | None) -> FormatDetection:
 
     if legend_index is not None:
         matches.setdefault(DocumentFormat.GEDLIST, []).append(legend_index)
-    if len(rens_rows) >= _Sterbhagen_MIN_ROWS:
-        matches.setdefault(DocumentFormat.Sterbhagen, []).append(rens_rows[0])
+    if len(rens_rows) >= _RENZ_MIN_ROWS:
+        matches.setdefault(DocumentFormat.RENZ, []).append(rens_rows[0])
 
     if ambiguous_index is not None:
         return FormatDetection(
@@ -627,7 +627,7 @@ def _detect_registry_core_details(text: str | None) -> FormatDetection:
         # the same family is a multi-section compilation whose sections share
         # geometry but not semantics -- refuse rather than parse the second
         # section as the first.
-        if fmt not in (DocumentFormat.GEDLIST, DocumentFormat.Sterbhagen) and len(indexes) > 1:
+        if fmt not in (DocumentFormat.GEDLIST, DocumentFormat.RENZ) and len(indexes) > 1:
             return FormatDetection(
                 DocumentFormat.UNKNOWN, first, REFUSAL_CONFLICTING_HEADERS
             )
@@ -798,8 +798,8 @@ def parse_document(
     * a parser that raises :class:`ParsingRefusal` refuses with that named,
       document-deterministic reason (``ewz-columns-unreliable``,
       ``gedlist-sigils-unreliable``, ``cem-columns-unreliable``,
-      ``spouse-columns-unreliable``, ``Sterbhagen-layout-unreliable``,
-      ``Sterbhagen-too-few-rows``, ``otherh-layout-unreadable``,
+      ``spouse-columns-unreliable``, ``renz-layout-unreliable``,
+      ``renz-too-few-rows``, ``otherh-layout-unreadable``,
       ``glueckbm-columns-unreliable``, ``glueckbm-sections-unreliable``) and
       contributes no records;
     * a parser that raises anything else, or returns something other than
@@ -1721,15 +1721,15 @@ def _parse_spouse_records(text: str) -> Iterable[ParsedRecord]:
     return records
 
 
-# --- Sterbhagen: the village family list ----------------------------------
+# --- RENZ: the village family list ----------------------------------
 #
-# The Sterbhagen Compilations (the ``Village Compilations`` category) are a
+# The Renz Compilations (the ``Village Compilations`` category) are a
 # block-structured list, not a table: one family block per couple, separated
 # by an ascii rule, grouped into surname sections.  The shape, measured on
 # the public ``villages/link/danz-*.txt`` / ``gueld-*.txt`` / ``hoff-*.txt``
 # files (docs/vital_record_formats.md section 1), is::
 #
-#     -AHLWoltdamm-                     <- surname section marker
+#     -AHLBERG-                     <- surname section marker
 #
 #     Anna Ahlberg                  <- subject, at column 0, "Given Surname"
 #     1880                          <- the subject's own stated year (optional)
@@ -1752,26 +1752,26 @@ def _parse_spouse_records(text: str) -> Iterable[ParsedRecord]:
 # the one position the document puts it in.
 #
 # The format states no parents and no children, so no parent-child edge can be
-# inferred from a Sterbhagen record.  Two names and a couple sigil are a
-# *relationship statement*: the seam turns Sterbhagen records into review-gate
+# inferred from a RENZ record.  Two names and a couple sigil are a
+# *relationship statement*: the seam turns RENZ records into review-gate
 # candidates only (M055/S03/T02), never a ``MarriageFact``.
 
 
-def _Sterbhagen_is_filler(raw: str) -> bool:
+def _renz_is_filler(raw: str) -> bool:
     """An ascii rule/filler line (``. . . .``, ``----``): never parsed."""
-    return bool(_Sterbhagen_FILLER_RE.match(raw))
+    return bool(_RENZ_FILLER_RE.match(raw))
 
 
-def _Sterbhagen_is_year_line(stripped: str) -> bool:
+def _renz_is_year_line(stripped: str) -> bool:
     """A line that is exactly one year -- a per-person stated year."""
-    return bool(_Sterbhagen_YEAR_LINE_RE.match(stripped))
+    return bool(_RENZ_YEAR_LINE_RE.match(stripped))
 
 
-def _Sterbhagen_is_name_line(stripped: str, *, allow_comma: bool = False) -> bool:
+def _renz_is_name_line(stripped: str, *, allow_comma: bool = False) -> bool:
     """Does this (stripped) line have the shape of a person-name line?
 
     A person line carries at least one letter and none of
-    :data:`_Sterbhagen_NAME_REJECT_CHARS` -- the digits and sentence punctuation the
+    :data:`_RENZ_NAME_REJECT_CHARS` -- the digits and sentence punctuation the
     compilation's copyright/publisher front matter carries -- while the name
     punctuation the real files do use (hyphen, middle initial, ``?`` unknown
     given name, parentheses, brackets) stays allowed.  A line that fails this
@@ -1783,7 +1783,7 @@ def _Sterbhagen_is_name_line(stripped: str, *, allow_comma: bool = False) -> boo
     """
     if not stripped:
         return False
-    reject = _Sterbhagen_NAME_REJECT_CHARS - {","} if allow_comma else _Sterbhagen_NAME_REJECT_CHARS
+    reject = _RENZ_NAME_REJECT_CHARS - {","} if allow_comma else _RENZ_NAME_REJECT_CHARS
     if any(ch in reject for ch in stripped):
         return False
     # A name line carries at least one letter.  A single token is accepted
@@ -1793,7 +1793,7 @@ def _Sterbhagen_is_name_line(stripped: str, *, allow_comma: bool = False) -> boo
     return any(ch.isalpha() for ch in stripped)
 
 
-def _Sterbhagen_marriage_data(tail: str) -> tuple[str | None, str | None]:
+def _renz_marriage_data(tail: str) -> tuple[str | None, str | None]:
     """The (year, place) a statement after the couple sigil carries.
 
     ``oo 1873 Testdorf`` -> ``("1873", "Testdorf")``; ``oo Testdorf`` -> the
@@ -1813,7 +1813,7 @@ def _Sterbhagen_marriage_data(tail: str) -> tuple[str | None, str | None]:
     return None, tail
 
 
-def _Sterbhagen_block_spouse(
+def _renz_block_spouse(
     lines: Sequence[str], marker_index: int
 ) -> tuple[str, int] | None:
     """The spouse line a couple marker introduces, and the block's end index.
@@ -1832,9 +1832,9 @@ def _Sterbhagen_block_spouse(
     raw = lines[j]
     if raw == raw.lstrip():
         return None
-    if _Sterbhagen_MARKER_RE.match(raw) or _Sterbhagen_is_filler(raw):
+    if _RENZ_MARKER_RE.match(raw) or _renz_is_filler(raw):
         return None
-    if not _Sterbhagen_is_name_line(raw.strip()):
+    if not _renz_is_name_line(raw.strip()):
         return None
     end = j + 1
     k = end
@@ -1843,13 +1843,13 @@ def _Sterbhagen_block_spouse(
     if (
         k < len(lines)
         and lines[k] != lines[k].lstrip()
-        and _Sterbhagen_is_year_line(lines[k].strip())
+        and _renz_is_year_line(lines[k].strip())
     ):
         end = k + 1
     return raw, end
 
 
-def _Sterbhagen_evidence(lines: Sequence[str], start: int, end: int) -> str:
+def _renz_evidence(lines: Sequence[str], start: int, end: int) -> str:
     """The block's source lines, verbatim, blank edges trimmed.
 
     A couple is stated across several physical lines, so the reviewer's
@@ -1864,8 +1864,8 @@ def _Sterbhagen_evidence(lines: Sequence[str], start: int, end: int) -> str:
     return "\n".join(block).rstrip()
 
 
-def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
-    """Read one Sterbhagen village family list into per-couple records.
+def _parse_renz_records(text: str) -> Iterable[ParsedRecord]:
+    """Read one RENZ village family list into per-couple records.
 
     Each record carries the two names verbatim (``name`` is the person the
     block is filed under, ``spouse`` the partner), ``kind="marriage"`` and a
@@ -1877,16 +1877,16 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
     name line before it, a marker with no spouse line after it, or a couple row
     whose names cannot be read refuses by a named, document-deterministic
     reason and contributes no records.  A document that yields fewer than
-    ``_Sterbhagen_MIN_ROWS`` couples refuses as well.  A truncated or variant
+    ``_RENZ_MIN_ROWS`` couples refuses as well.  A truncated or variant
     spelling is emitted verbatim -- INV-02 makes it a distinct person for a
     human to merge, never a fuzzy match.
     """
     detection = detect_document_format_details(text)
     if (
-        detection.format is not DocumentFormat.Sterbhagen
+        detection.format is not DocumentFormat.RENZ
         or detection.header_line_index is None
     ):
-        raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+        raise ParsingRefusal(REFUSAL_RENZ_LAYOUT)
 
     lines = text.splitlines()
     records: list[ParsedRecord] = []
@@ -1901,11 +1901,11 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
         raw = lines[i]
         stripped = raw.strip()
 
-        if not stripped or _Sterbhagen_is_filler(raw):
+        if not stripped or _renz_is_filler(raw):
             i += 1
             continue
 
-        if _Sterbhagen_SECTION_RE.match(raw):
+        if _RENZ_SECTION_RE.match(raw):
             # A new surname section: the previous section's subject must not
             # be carried into it.
             subject = None
@@ -1913,19 +1913,19 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
             i += 1
             continue
 
-        marker = _Sterbhagen_MARKER_RE.match(raw)
+        marker = _RENZ_MARKER_RE.match(raw)
         if marker:
             if subject is None:
-                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
-            spouse_block = _Sterbhagen_block_spouse(lines, i)
+                raise ParsingRefusal(REFUSAL_RENZ_LAYOUT)
+            spouse_block = _renz_block_spouse(lines, i)
             if spouse_block is None:
-                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+                raise ParsingRefusal(REFUSAL_RENZ_LAYOUT)
             spouse_raw, end = spouse_block
-            event_date, event_place = _Sterbhagen_marriage_data(marker.group("tail"))
+            event_date, event_place = _renz_marriage_data(marker.group("tail"))
             records.append(
                 ParsedRecord(
                     row_index=len(records),
-                    raw_line=_Sterbhagen_evidence(
+                    raw_line=_renz_evidence(
                         lines,
                         subject_start if subject_start is not None else i,
                         end,
@@ -1944,14 +1944,14 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
             i = end
             continue
 
-        inline = _Sterbhagen_INLINE_RE.match(raw)
+        inline = _RENZ_INLINE_RE.match(raw)
         if inline:
             left = inline.group("left").strip()
             right = inline.group("right").strip()
-            if not _Sterbhagen_is_name_line(left, allow_comma=True) or not _Sterbhagen_is_name_line(
+            if not _renz_is_name_line(left, allow_comma=True) or not _renz_is_name_line(
                 right, allow_comma=True
             ):
-                raise ParsingRefusal(REFUSAL_Sterbhagen_LAYOUT)
+                raise ParsingRefusal(REFUSAL_RENZ_LAYOUT)
             records.append(
                 ParsedRecord(
                     row_index=len(records),
@@ -1965,12 +1965,12 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
             i += 1
             continue
 
-        if _Sterbhagen_is_year_line(stripped):
+        if _renz_is_year_line(stripped):
             # A per-person year line: deliberately unread (see section note).
             i += 1
             continue
 
-        if raw == raw.lstrip() and _Sterbhagen_is_name_line(stripped):
+        if raw == raw.lstrip() and _renz_is_name_line(stripped):
             subject = stripped
             subject_start = i
             i += 1
@@ -1980,10 +1980,10 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
         # not part of a couple block; the next name line replaces the subject.
         i += 1
 
-    if len(records) < _Sterbhagen_MIN_ROWS:
+    if len(records) < _RENZ_MIN_ROWS:
         # Detection agreed this is a village family list, yet the blocks do not
         # yield the minimum number of couples: the layout was not established.
-        raise ParsingRefusal(REFUSAL_Sterbhagen_TOO_FEW_ROWS)
+        raise ParsingRefusal(REFUSAL_RENZ_TOO_FEW_ROWS)
     return records
 
 
@@ -2016,7 +2016,7 @@ def _parse_Sterbhagen_records(text: str) -> Iterable[ParsedRecord]:
 # section 3a finding).  A row that states no readable child, or a parent cell
 # that is not a ``surname, given`` name, is counted and skipped rather than
 # refusing the whole document: the real file carries a handful of such rows
-# out of 21,062, and discarding every other row over one defect is the Sterbhagen
+# out of 21,062, and discarding every other row over one defect is the RENZ
 # over-strictness lesson.  The document-level failures -- no column bands, no
 # usable rows, a section rule or a repeated header -- are the named refusals.
 
@@ -2107,7 +2107,7 @@ def _parse_glueckbm_records(text: str) -> Iterable[ParsedRecord]:
     A **birth row** yields ``role="child"``, ``kind="birth"``, ``name`` =
     the child, ``father``/``mother`` as stated, and ``birth_date``/
     ``birth_place`` from the date/place cells.  A **marriage row** yields
-    ``role="spouse"`` (a couple has no privileged side, exactly as in Sterbhagen),
+    ``role="spouse"`` (a couple has no privileged side, exactly as in RENZ),
     ``kind="marriage"``, ``name`` = the groom cell, ``spouse`` = the bride
     cell, and ``event_date``/``event_place``.  Every record keeps the row's
     zero-based data-row index and its verbatim line, so a reviewer sees the
@@ -2593,7 +2593,7 @@ class NonBessarabianResult:
     path produces them, so the caller folds them with no type-specific
     handling.  ``candidates`` holds review-gate candidates instead: a
     relationship-bearing row the source states but no human has accepted yet
-    (SPOUSE and Sterbhagen today).  Candidates are never facts -- the caller that
+    (SPOUSE and RENZ today).  Candidates are never facts -- the caller that
     folds the three lists ignores them, which is what keeps a registered
     candidates-only parser from adding a graph edge.
 
@@ -2719,15 +2719,15 @@ def _project_spouse_candidates(
         result.candidates.append(candidate)
 
 
-def _project_Sterbhagen_candidates(
+def _project_renz_candidates(
     parsed: ParsedDocument,
     subject_given: str,
     subject_surname: str,
     result: NonBessarabianResult,
 ) -> None:
-    """Project Sterbhagen couple rows into review-gate marriage candidates.
+    """Project RENZ couple rows into review-gate marriage candidates.
 
-    A Sterbhagen record states a couple, not a subject-relative person claim, so
+    A RENZ record states a couple, not a subject-relative person claim, so
     either endpoint may be the crawl subject -- a graph person who appears
     only as the block's spouse still has a couple stated about them.  That is
     the one place this projection differs from the SPOUSE one (which can only
@@ -2764,7 +2764,7 @@ def _project_Sterbhagen_candidates(
             key=lambda name: (name.casefold(), name),
         )
         candidate = CandidateFact(
-            format=DocumentFormat.Sterbhagen.value,
+            format=DocumentFormat.RENZ.value,
             kind="marriage",
             role=record.role or "spouse",
             subject_name=subject_name,
@@ -2860,7 +2860,7 @@ def _project_glueckbm_candidates(
     parent-child claims; a marriage row states a couple, so it carries one
     marriage claim.  This is the one non-Bessarabian format whose rows state a
     parent-child relationship at all, and neither claim may become a graph
-    edge before a human reviews it -- the same gate SPOUSE and Sterbhagen sit
+    edge before a human reviews it -- the same gate SPOUSE and RENZ sit
     behind.
 
     Parent-child candidates are anchored on the **parent**, never on the
@@ -2897,7 +2897,7 @@ def _project_glueckbm_candidates(
     rather than queued for a review that could only reject it.
 
     A marriage row's two cells are the groom and the bride with no
-    privileged side, so -- exactly as for Sterbhagen -- the endpoints are stored
+    privileged side, so -- exactly as for RENZ -- the endpoints are stored
     sorted and ``role`` is the direction-free ``"spouse"``, and the stated
     marriage year/place come from the row's DATE/PLACE.  The parser reads
     both cells into ``name``/``spouse``; this projection reads both sides for
@@ -3300,13 +3300,13 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
-    SPOUSE, Sterbhagen, OTHERH, WAR and PROSE are gated out before any fact is
+    SPOUSE, RENZ, OTHERH, WAR and PROSE are gated out before any fact is
     built.  Their records carry a ``spouse`` cell and (for glueckbm and the
     War birth index) parent cells, so the generic branches below would emit a
     ``MarriageFact`` and ``ParentChildFact`` rows -- relationship edges the
     crawl would store before any human reviewed them.  Those formats are
     therefore projected into review candidates only (see
-    :func:`_project_spouse_candidates`, :func:`_project_Sterbhagen_candidates`,
+    :func:`_project_spouse_candidates`, :func:`_project_renz_candidates`,
     :func:`_project_glueckbm_candidates` plus
     :func:`_project_kobbess_person_facts`, :func:`_project_war_records` and
     :func:`_project_prose_records`); the format's contract is that nothing
@@ -3327,8 +3327,8 @@ def _project_records(
         )
         return
 
-    if parsed.format is DocumentFormat.Sterbhagen:
-        _project_Sterbhagen_candidates(
+    if parsed.format is DocumentFormat.RENZ:
+        _project_renz_candidates(
             parsed, subject_given, subject_surname, result
         )
         return
@@ -3500,7 +3500,7 @@ def project_parsed_document(
     equivalent to passing all of them for a subject whose identity those
     records carry.
 
-    A SPOUSE, Sterbhagen or OTHERH document yields ``result.candidates`` and no
+    A SPOUSE, RENZ or OTHERH document yields ``result.candidates`` and no
     fact lists: those formats are behind the review gate, and the projection
     never turns them into an edge.
     """
@@ -3529,11 +3529,11 @@ def non_bessarabian_candidates(
     """Facts (and review candidates) about the subject from a document.
 
     The EWZ resettlement index, the GEDLIST sigil list, the CEM cemetery
-    listing, the SPOUSE household index, the Sterbhagen village family list and the
+    listing, the SPOUSE household index, the RENZ village family list and the
     glueckbm parent-and-couple index are the formats with a registered
     parser; every other recognised format refuses with
     ``no-parser-registered`` and contributes nothing.  EWZ, GEDLIST and CEM
-    emit subject-relative person facts; SPOUSE, Sterbhagen and OTHERH emit **review
+    emit subject-relative person facts; SPOUSE, RENZ and OTHERH emit **review
     candidates only** -- no person fact and no relationship edge -- so
     registering them changes the parsed-document cache and the per-document
     DEBUG line but not the graph.
@@ -3550,7 +3550,7 @@ def non_bessarabian_candidates(
 
     ``subject_birth_year``/``subject_birth_place`` are accepted for parity
     with ``registers.register_candidates``; a format whose rows can resolve a
-    same-named subject by birth data Siedkamp read them, and no format in this
+    same-named subject by birth data will read them, and no format in this
     slice does.  ``cache_dir`` is the response-cache root: parsed documents are
     memoised in-process and, when it is not ``None``, persisted under
     ``<cache_dir>/parsed_documents/``; ``None`` disables the cache entirely.
@@ -3634,14 +3634,14 @@ register_parser(DocumentFormat.CEM, _parse_cem_records)
 #: handed a ``CandidateStore``; the graph is untouched either way.
 register_parser(DocumentFormat.SPOUSE, _parse_spouse_records)
 
-#: Sterbhagen is the second format behind the review gate (M055/S03): a village
+#: RENZ is the second format behind the review gate (M055/S03): a village
 #: family list states a *couple*, so its records are projected into
 #: ``CandidateFact(kind="marriage")`` rows -- both endpoints, the stated
 #: marriage data and the verbatim block -- and never into a ``MarriageFact``.
 #: The projection gates on the format itself (see ``_project_records``), so
-#: registration alone cannot create a marriage edge.  A Sterbhagen record also
+#: registration alone cannot create a marriage edge.  A RENZ record also
 #: states no parent or child cell, so no parent-child edge is derivable.
-register_parser(DocumentFormat.Sterbhagen, _parse_Sterbhagen_records)
+register_parser(DocumentFormat.RENZ, _parse_renz_records)
 
 #: OTHERH/glueckbm is the third format behind the review gate (M055/S04): its
 #: rows state parent-child pairs (a child with a father and a mother) and,

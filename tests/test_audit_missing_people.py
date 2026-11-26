@@ -47,7 +47,7 @@ from scripts import audit_missing_people as audit
 # ---------------------------------------------------------------------------
 
 _ROOT = ("Wilhelm", "Gruneberg")
-_INDEX_NAME = "GruneWoltdamm_Wilhelm_review.json"
+_INDEX_NAME = "Gruneberg_Wilhelm_review.json"
 
 _SHEET_URL = "https://example.invalid/battery_family_sheet.txt"
 # The root family's own sheet: the only block the root's subject-relative
@@ -141,14 +141,14 @@ _REG_D017_URL = "https://example.invalid/battery_reg_d017.txt"
 # (row 4: "Kbl." -- nothing name-shaped at all). The single-word rows
 # parse normally.
 _REG_D017_DOC = (
-    "Woltdammholz Birth Records (synthetic)\n"
+    "Bergholz Birth Records (synthetic)\n"
     "\n"
     "Last, First                   Date   Year Place         Father          Mother\n"
-    + _reg_row("Woltdammholz, Otto", "20 Oct", "1895", "Waldheim", "Jakob", "Weber, Maria") + "\n"
-    + _reg_row("Woltdammholz, Wilhelm", "7 Mar", "1897", "Waldheim", "Jakob", "Weber, Maria") + "\n"
-    + _reg_row("Woltdammholz, Berta", "28 Dec", "1899", "Waldheim", "Jakob 1855", "Weber, Maria") + "\n"
-    + _reg_row("Woltdammholz, Anna", "3 Jun", "1901", "Waldheim", "Kbl.", "Weber, Maria") + "\n"
-    + _reg_row("Woltdammholz, Justine", "15 Oct", "1903", "Waldheim", "Jakob", "Weber, Maria") + "\n"
+    + _reg_row("Bergholz, Otto", "20 Oct", "1895", "Waldheim", "Jakob", "Weber, Maria") + "\n"
+    + _reg_row("Bergholz, Wilhelm", "7 Mar", "1897", "Waldheim", "Jakob", "Weber, Maria") + "\n"
+    + _reg_row("Bergholz, Berta", "28 Dec", "1899", "Waldheim", "Jakob 1855", "Weber, Maria") + "\n"
+    + _reg_row("Bergholz, Anna", "3 Jun", "1901", "Waldheim", "Kbl.", "Weber, Maria") + "\n"
+    + _reg_row("Bergholz, Justine", "15 Oct", "1903", "Waldheim", "Jakob", "Weber, Maria") + "\n"
 )
 
 # The engine's own seed-note format (crawl.py, D076):
@@ -465,13 +465,13 @@ def test_withheld_row_classifies_non_name_father_cell_d017(battery_env):
                          documents={_REG_D017_URL: _REG_D017_DOC})
     index = _index_path(scene)
     sidecar = store_path_for_index(index)
-    _file_recall(index, "Jakob", "Woltdammholz")
+    _file_recall(index, "Jakob", "Bergholz")
     _post_run_log(scene, index, sidecar, "search_log_20261013_093000.txt",
-                  searched=["Jakob Woltdammholz"], mtime_offset=600.0)
+                  searched=["Jakob Bergholz"], mtime_offset=600.0)
     _forward_stamp(index, 1200.0)
     report = audit.run_audit(index, additions_path=battery_env / "absent.txt",
                              cache_dir=None, write_report=False)
-    person = _person_for(report, "Woltdammholz")
+    person = _person_for(report, "Bergholz")
     assert person["verdict"] == audit.VERDICT_WITHHELD_ROW
     rows = person["stages"]["registers"]["evidence"]
     non_name = [r for r in rows if r.get("kind") == audit.WITHHOLDING_NON_NAME_FATHER]
@@ -866,9 +866,9 @@ def test_audit_leaves_sidecar_index_documents_and_cache_byte_identical(battery_e
     assert after_sidecar == before_sidecar, "the verdicts sidecar changed"
     assert after_cache == before_cache, "the cache dir changed across the audit"
     assert tuple(sorted(os.listdir(out_dir))) == (
-        "GruneWoltdamm_Wilhelm_missing_audit.json",
+        "Gruneberg_Wilhelm_missing_audit.json",
     ), f"the audit wrote more than its own report: {after_out}"
-    assert Path(report["report_path"]) == out_dir / "GruneWoltdamm_Wilhelm_missing_audit.json"
+    assert Path(report["report_path"]) == out_dir / "Gruneberg_Wilhelm_missing_audit.json"
     # and the audit really read the cache (the pin would be hollow otherwise)
     assert report["runtime"]["cache_entries_seen"] == 2
     assert report["runtime"]["cache_search_entries"] == 1
@@ -1023,7 +1023,7 @@ def test_verify_present_recovers_present_persons_and_keeps_misses_open(battery_e
     report file."""
     scene = _build_scene(
         battery_env, "scene", subject=_ROOT, documents={_SHEET_URL: _ROOT_SHEET},
-        review_graphs_dir=battery_env / "scene" / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=battery_env / "scene" / "Gruneberg_Wilhelm_review_graphs",
         linked_ids="component",
     )
     index = _index_path(scene)
@@ -1042,7 +1042,7 @@ def test_verify_present_recovers_present_persons_and_keeps_misses_open(battery_e
     after = _tree_snapshot(scene)
     assert before == after, "the export dir changed across the checklist run"
     assert tuple(sorted(os.listdir(out_dir))) == (
-        "GruneWoltdamm_Wilhelm_presence_missing_audit.json",
+        "Gruneberg_Wilhelm_presence_missing_audit.json",
     ), f"the checklist wrote more than its own report: {sorted(os.listdir(out_dir))}"
     assert report["report_path"].endswith("_presence_missing_audit.json")
     assert report["mode"] == "verify-present"
@@ -1057,7 +1057,7 @@ def test_verify_present_recovers_present_persons_and_keeps_misses_open(battery_e
     assert checks["linked-gedcom"]["status"] == "pass"
     assert checks["linked-gedcom"]["evidence"]["stamp"] is True
     assert checks["family-graph"]["status"] == "pass"
-    assert (scene / "GruneWoltdamm_Wilhelm_review_graphs"
+    assert (scene / "Gruneberg_Wilhelm_review_graphs"
             / checks["family-graph"]["evidence"]["file"]).is_file()
     assert heinrich["loop_reading"] == "not-needed (person present in the fresh export)"
     karl = _verify_row(report, "Karl")
@@ -1081,7 +1081,7 @@ def test_verify_present_r036_bites_on_falsified_evidence_text(battery_env):
     row), and presence alone does not recover the person."""
     scene = _build_scene(
         battery_env, "scene", subject=_ROOT, documents={_SHEET_URL: _ROOT_SHEET},
-        review_graphs_dir=battery_env / "scene" / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=battery_env / "scene" / "Gruneberg_Wilhelm_review_graphs",
         linked_ids="component",
     )
     index = _index_path(scene)
@@ -1108,7 +1108,7 @@ def test_verify_present_stamp_and_graph_honesty_bite(battery_env):
     stamp still lands."""
     scene = _build_scene(
         battery_env, "scene", subject=_ROOT, documents={_SHEET_URL: _ROOT_SHEET},
-        review_graphs_dir=battery_env / "scene" / "GruneWoltdamm_Wilhelm_review_graphs",
+        review_graphs_dir=battery_env / "scene" / "Gruneberg_Wilhelm_review_graphs",
         linked_ids="component",
     )
     index = _index_path(scene)
