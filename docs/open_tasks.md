@@ -1219,7 +1219,11 @@ The GraphReplay surface now exposes the graph's canonical identity index
 harness answers the split/rejoin/merge state questions against it: "Identity
 kept distinct" (`still_split`/`rejoined`/`not_derived`), "Possible distinct
 person merged" (`merged`/`split`/`not_derived`), and "Place spellings merged"
-(`merged`/`not_merged`/`not_derived`), with the answer word in `derived_now`.
+(`merged`/`not_merged`), with the answer word in `derived_now` -- the place
+kind answers `merged` whenever the note is reproduced OR the curated place
+groups still fold the two stated spellings (a different document order that
+stops the note being emitted is not a policy change), and only a fold that no
+longer holds lifts.
 "Sources disagree on" deliberately keeps its value-level sources-disagree
 refusal. This closes finding 19a's identity-note residual; the real-corpus
 count remains the owed operator step. Pinned by `tests/test_review_harness.py`

@@ -77,9 +77,9 @@ Honest scope (D039 as amended by M004/S03):
   "Possible distinct person merged" answers ``rejection_lifted`` when the
   replay now splits the pair (two or more keys, gated), ``still_rejected``
   when the merge note is reproduced, else ``not-derived``; "Place
-  spellings merged" answers ``still_rejected`` while the note or the
+  spellings merged" answers ``still_rejected`` while the note OR the
   curated place fold persists, ``rejection_lifted`` when the fold no
-  longer holds (gated), else ``not-derived``.  The answer word is carried
+  longer holds (gated).  The answer word is carried
   in ``derived_now``.  "Sources disagree on" keeps its explicit
   ``unreplayable`` sources-disagree reason: a value-level plurality note
   is not a split/rejoin/merge state.  An unrecognized note format is
@@ -1002,8 +1002,9 @@ def _classify_identity_note(
       (``not-derived``).
     - ``Place spellings merged`` -- does the replay still state the merge
       note, or do the curated place groups still fold the two spellings?
-      Either: still merged.  The fold no longer holds: lifted (gated).
-      Otherwise the note no longer arises (``not-derived``).
+      Either: still merged (``still_rejected``).  The fold no longer holds:
+      lifted (gated).  A note whose shape does not parse returns ``None``
+      so the caller keeps the generic refusal -- never guessed.
 
     ``Sources disagree on`` keeps its explicit sources-disagree refusal: it
     is a value-level plurality note, not a split/rejoin/merge state, and a
@@ -1078,19 +1079,27 @@ def _classify_identity_note(
         match = _IDENTITY_PLACE_SPELLINGS_RE.match(note_text)
         if match is None:
             return None
-        if canonical_place(match.group("first")) != canonical_place(match.group("second")):
-            if replay.corpus_readability:
-                return _identity_note_case(
-                    fact_id, verdict, fact_kind, STATUS_UNREPLAYABLE,
-                    "not_merged", document_url, comment, REASON_TRUNCATED,
-                )
+        if canonical_place(match.group("first")) == canonical_place(match.group("second")):
+            # The curated groups still fold the two stated spellings: the
+            # merge decision is still in force even though this corpus no
+            # longer emits the note (a different document order, not a
+            # policy change), so the reviewer's complaint is NOT resolved
+            # -- never a lift claim.
             return _identity_note_case(
-                fact_id, verdict, fact_kind, STATUS_REJECTION_LIFTED,
-                "not_merged", document_url, comment,
+                fact_id, verdict, fact_kind, STATUS_STILL_REJECTED,
+                "merged", document_url, comment,
+            )
+        # The curated fold no longer holds: the engine would no longer
+        # merge these spellings, so the complaint is answered -- lift it,
+        # gated on the whole-store readability (MEM110).
+        if replay.corpus_readability:
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_UNREPLAYABLE,
+                "not_merged", document_url, comment, REASON_TRUNCATED,
             )
         return _identity_note_case(
-            fact_id, verdict, fact_kind, STATUS_NOT_DERIVED,
-            "not_derived", document_url, comment,
+            fact_id, verdict, fact_kind, STATUS_REJECTION_LIFTED,
+            "not_merged", document_url, comment,
         )
 
     return None

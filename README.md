@@ -1056,8 +1056,10 @@ index -- the exact `(given, surname, canonical suffix) -> person` index
   the merge note answers `still_rejected`; otherwise `not-derived`.
 - **"Place spellings merged"** (`merged` / `not_merged`): a reproduced merge
   note, or two spellings the curated place groups still fold, answers
-  `still_rejected`; a fold that no longer holds answers `rejection_lifted`
-  (gated); otherwise `not-derived`.
+  `still_rejected` -- a different document order that stops the note being
+  emitted is not a policy change; a fold that no longer holds answers
+  `rejection_lifted` (gated).  A note whose shape does not parse keeps the
+  generic identity-note refusal.
 - **"Sources disagree on"** keeps its explicit sources-disagree refusal: it
   is a value-level plurality note, not a split/rejoin/merge state, and the
   fix is measured by the person-fact verdicts' `fixed` movement.

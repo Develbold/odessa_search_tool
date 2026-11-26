@@ -441,8 +441,10 @@ def _sorted_marriage_pair(key_a, key_b):
 
 def test_identity_notes_are_recognized_but_not_replayed(exported):
     """The identity-layer notes are carried as their own kind with the
-    owner key, deliberately without endpoints/url/pattern (no replay
-    question is defined for split/rejoin/merge judgments yet)."""
+    owner key, deliberately without endpoints/url/pattern: the replay
+    module exposes the canonical identity index and the harness asks the
+    split/rejoin/merge question against it (M006/S01 for the split kind,
+    M070/S01 for the rest), so nothing about the note is parsed here."""
     export = _load(exported)
     replay = rr.replay_graph(export)
     wilhelm = _key(export, "Wilhelm", "Gruneberg")

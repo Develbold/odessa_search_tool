@@ -1262,7 +1262,8 @@ def test_warning_kinds_classify_at_baseline(judged):
     """Baseline (engine unchanged since the export): every INV-03
     judgment verdict is still_rejected -- the whole-graph replay
     reproduces the judgment, conservatively, with no readability gate --
-    and the identity-layer note is honestly unreplayable.  A fact
+    and the identity-layer note answers its split question (still
+    split at baseline).  A fact
     verdict in the same corpus classifies exactly as before, proving
     both replay indexes are built and threaded through one classify
     pass."""
@@ -1917,6 +1918,92 @@ def test_identity_note_kinds_classify_with_defined_questions(tmp_path):
     assert report.counts["still_wrong"] == 1  # P2: merge note no longer arises
     assert report.counts["fixed"] == 1  # P3: the curated place fold dissolved
     assert report.counts["unreplayable"] == 1  # P1: plurality note by design
+
+
+@pytest.mark.parametrize(
+    "note, expected_status, expected_answer, expected_reason",
+    [
+        # The curated groups still fold the pair: the merge decision stands,
+        # so the reviewer's complaint is not resolved even though this
+        # corpus no longer emits the note -- never a lift claim.
+        (
+            "Place spellings merged: birth place 'Neu Arzis' and 'Neu Arcis' "
+            "are one place per the curated place groups -- keeping the first.",
+            rh.STATUS_STILL_REJECTED,
+            "merged",
+            None,
+        ),
+        # A recognized prefix with a shape no defined question covers keeps
+        # the generic identity-note refusal -- never guessed (M070/S01).
+        (
+            "Place spellings merged: two spellings were merged per the "
+            "curated groups.",
+            rh.STATUS_UNREPLAYABLE,
+            None,
+            rh.REASON_IDENTITY_NOTE,
+        ),
+    ],
+    ids=["fold-holds", "unparseable-shape"],
+)
+def test_place_spellings_question_never_guesses(
+    tmp_path, note, expected_status, expected_answer, expected_reason,
+):
+    """M070/S01: the "Place spellings merged" question is about the curated
+    fold, not only about the note's reappearance.  A note naming two
+    spellings the curated place groups still fold answers ``still_rejected``
+    ("merged") even when this corpus no longer emits the note -- a different
+    document order is not a policy change, so the reviewer's complaint is
+    not resolved and no lift is claimed.  Only a fold that no longer holds
+    lifts (the sibling case in
+    ``test_identity_note_kinds_classify_with_defined_questions``).  A note
+    whose shape does not parse is refused, never guessed."""
+    fact_id = "warn/P1/" + hashlib.sha1(
+        f"P1\x00{note}".encode("utf-8")
+    ).hexdigest()[:12]
+    index_path = tmp_path / "place_fold_review.json"
+    index_path.write_text(json.dumps({
+        "schema_version": 1,
+        "subject": {"given": "Wilhelm", "surname": "Gruneberg"},
+        "documents_dir": "docs",
+        "people": [
+            {
+                "id": "P1",
+                "primary_given": "Wilhelm", "primary_surname": "Gruneberg",
+                "facts": [],
+                "warnings": [{"fact_id": fact_id, "text": note,
+                               "document_url": None, "document": None}],
+            },
+        ],
+        "relationships": [], "marriages": [],
+        "documents": [
+            {"url": _FGS_URL, "kind": "document", "document": _sha1_name(_FGS_URL),
+             "truncated": False, "stored_chars": len(_FGS_TEXT),
+             "full_chars": len(_FGS_TEXT)},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / _sha1_name(_FGS_URL)).write_text(
+        json.dumps({
+            "url": _FGS_URL, "kind": "document", "text": _FGS_TEXT,
+            "truncated": False, "stored_chars": len(_FGS_TEXT),
+            "full_chars": len(_FGS_TEXT),
+        }, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    store = VerdictStore.for_index(index_path)
+    store.record(fact_id=fact_id, verdict="incorrect", comment="",
+                 person_id="P1", fact_kind="warning")
+
+    report = rh.run_harness(index_path)
+    case = _case_by_fact_id(report, fact_id)
+    assert case.status == expected_status
+    assert case.derived_now == expected_answer
+    assert case.reason == expected_reason
+    assert report.counts["incorrect"] == 1
+    assert report.counts["still_wrong"] == (1 if expected_status == rh.STATUS_STILL_REJECTED else 0)
+    assert report.counts["fixed"] == 0
+    assert report.counts["unreplayable"] == (1 if expected_status == rh.STATUS_UNREPLAYABLE else 0)
 
 
 def test_unrecognized_and_partial_name_warnings_are_honest_unreplayable(tmp_path):
