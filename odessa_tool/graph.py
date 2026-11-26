@@ -1090,6 +1090,41 @@ class PersonGraph:
         self._identity_version += 1
         return person
 
+    def identity_index_snapshot(
+        self,
+    ) -> dict[tuple[str, str, str | None], str]:
+        """A read-only copy of the canonical identity index.
+
+        The index is the one ``get_or_create_person`` writes and reads:
+        ``(canonical given, canonical surname, canonical identity suffix)
+        -> person id`` (M070/S01). The review replay mirrors it so a
+        split/rejoin question can be answered against exactly the
+        population the live crawl built -- never a replay-side
+        reconstruction of the same rule.
+
+        A copy is returned on purpose: callers may read and compare it but
+        cannot mutate the graph's identity routing. Non-matchable names
+        (D-08) are absent because ``get_or_create_person`` never indexes
+        them."""
+        return dict(self._identity_index)
+
+    def identity_index_key_for_person(
+        self, person_id: str,
+    ) -> tuple[str, str, str | None] | None:
+        """The canonical identity-index key a person is registered under.
+
+        The inverse of ``identity_index_snapshot`` for one person id, used
+        by the crawl's same-content spouse reconciliation (M070/S04): when
+        a mention names an already-recorded spouse, passing that spouse's
+        own index suffix to ``get_or_create_person`` returns the SAME node
+        instead of minting a second one under a freshly resolved suffix.
+        ``None`` when the person has no matchable index key (a D-08 partial
+        name, or a node minted outside the index)."""
+        for index_key, indexed_id in self._identity_index.items():
+            if indexed_id == person_id:
+                return index_key
+        return None
+
     def resolve_extraction_suffix(
         self, given: str, surname: str, variant_table: VariantTable,
         birth_year: str | None, birth_place: str | None,
@@ -1224,6 +1259,15 @@ class PersonGraph:
         agree, so a death datapoint disagreement is a reviewable note,
         never a split.
 
+        M070/S02 narrows that birth-anchored policy at one boundary:
+        death-before-birth OVERRIDES a birth-PLACE-only agreement when
+        both sides state a birth year and those years differ. The shared
+        village no longer suppresses a physical impossibility for two
+        provably distinct people (the extraction same-sheet merge already
+        splits on it without a place guard). Equal stated years, or a
+        missing year on either side, keep the M047/S03 data-error reading
+        exactly -- the override is not a general death conflict.
+
         ``source_less`` (M064/S03) marks a fact that carries NO source
         document of its own for the vital data it states -- the caller's
         ``FactSource``/``document_url`` is absent, so the datapoint is a
@@ -1338,6 +1382,32 @@ class PersonGraph:
         birth_agrees_with_default = _fact_positively_agrees_with_variant(
             existing, birth_year, birth_place,
         )
+        death_before_birth = (
+            _death_precedes_birth(death_year, existing.birth_year)
+            or _death_precedes_birth(existing.death_year, birth_year)
+        )
+        # M070/S02: death-before-birth overrides a PLACE-ONLY agreement.
+        # Two same-named people from one village (equal birth place) whose
+        # birth years differ and whose death precedes the other's birth are
+        # provably distinct -- the extraction same-sheet merge already
+        # splits on that impossibility without a place guard. The override
+        # is deliberately narrow: BOTH sides must state a birth year and
+        # the years must differ. When the years are equal (or either side
+        # states none) a death before birth is a lifespan data error on one
+        # person, and the M047/S03 note-only policy stays exactly as it was
+        # (tests/test_identity_death_only_split.py pins that half).
+        stated_birth_year = _extract_year(birth_year)
+        existing_birth_year = _extract_year(existing.birth_year)
+        distinct_stated_birth_years = (
+            stated_birth_year is not None
+            and existing_birth_year is not None
+            and stated_birth_year != existing_birth_year
+        )
+        death_before_birth_overrides_agreement = (
+            birth_agrees_with_default
+            and death_before_birth
+            and distinct_stated_birth_years
+        )
         death_event_split = (
             birth_year is None
             and existing.birth_year is None
@@ -1345,10 +1415,10 @@ class PersonGraph:
         )
         conflicts_with_default = (
             (
-                not birth_agrees_with_default
+                death_before_birth
                 and (
-                    _death_precedes_birth(death_year, existing.birth_year)
-                    or _death_precedes_birth(existing.death_year, birth_year)
+                    not birth_agrees_with_default
+                    or death_before_birth_overrides_agreement
                 )
             )
             or death_event_split
@@ -1448,7 +1518,11 @@ class PersonGraph:
         # pulls the other way. Checked before the provenance signal because
         # the data agreement would withhold the split for a sourced fact too;
         # the source-less case only ever adds provenance to the same refusal.
-        if self.source_less_mint_guard and birth_agrees_with_default:
+        if (
+            self.source_less_mint_guard
+            and birth_agrees_with_default
+            and not death_before_birth_overrides_agreement
+        ):
             return self._withhold_agreeing_mint(
                 key, existing, minted_suffix, birth_year, death_year,
             )

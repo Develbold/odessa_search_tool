@@ -1822,6 +1822,18 @@ def _consistent_with_subject_birth(
     is not a contradiction, and dropping such rows would delete the
     sibling derivation for every death register. This is the INV-02
     shape -- exclude only what the data itself keeps apart, never guess.
+
+    M070/S03 records the boundary this predicate cannot cross: when TWO
+    same-named rows state IDENTICAL birth data (the same year AND the same
+    normalized place), both pass this check and both parent pairs stay in
+    play -- no birth signal exists to split them, and inventing one would
+    relax INV-02's no-fuzzy rule. The M042/S03 multi-pair withhold then
+    declines to attribute EITHER pair, so no cross-family sibling edge is
+    emitted (the honest disposition is a human merge in Gramps). The spouse
+    derivation is unaffected because its withhold is driven by the
+    parent-cell partition (``_provably_different``), not by this
+    birth-data comparator. Pinned by
+    ``tests/test_register_same_name_derivation.py::test_identical_birth_data_keeps_the_sibling_cross_link_as_a_bound``.
     """
     subject_year = _YEAR_RE.search(subject_birth_year or "")
     row_year = _YEAR_RE.search(row.birth_year or "")

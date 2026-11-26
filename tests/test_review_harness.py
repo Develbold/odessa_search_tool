@@ -1837,11 +1837,19 @@ def test_class4_d053_demo_prose_pattern_blocked_on_columnar_register(
     assert demo.counts["regressions"] == 0  # correct family-sheet edge unaffected
 
 
-def test_other_identity_note_kinds_stay_unreplayable(tmp_path):
-    """The three other identity-note kinds: 'Sources disagree on' gets
-    the sources-disagree reason (by design after T04); 'Possible distinct
-    person merged' and 'Place spellings merged' get the generic
-    identity-note reason.  None are guessed into a judgment."""
+def test_identity_note_kinds_classify_with_defined_questions(tmp_path):
+    """M070/S01: the three state identity-note kinds now answer a defined
+    question against the replay's canonical identity index.
+
+    - 'Sources disagree on' keeps its explicit sources-disagree refusal:
+      it is a value-level plurality note, never a split/rejoin/merge state.
+    - 'Possible distinct person merged' on a name the replay no longer
+      splits into identities answers not-derived (the merge note no longer
+      arises; no lift is claimed without a split).
+    - 'Place spellings merged' answers rejection_lifted when the curated
+      place groups no longer fold the two stated spellings -- an incorrect
+      verdict counts as fixed, with the answer word in ``derived_now``.
+    None are guessed into a judgment."""
     def _wid(person_id: str, note: str) -> str:
         return "warn/" + person_id + "/" + hashlib.sha1(
             f"{person_id}\x00{note}".encode("utf-8")
@@ -1891,13 +1899,24 @@ def test_other_identity_note_kinds_stay_unreplayable(tmp_path):
 
     report = rh.run_harness(index_path)
     cases = {case.fact_id: case for case in report.cases}
-    assert cases[_wid("P1", notes["P1"])].status == rh.STATUS_UNREPLAYABLE
-    assert cases[_wid("P1", notes["P1"])].reason == rh.REASON_SOURCES_DISAGREE
-    assert cases[_wid("P2", notes["P2"])].status == rh.STATUS_UNREPLAYABLE
-    assert cases[_wid("P2", notes["P2"])].reason == rh.REASON_IDENTITY_NOTE
-    assert cases[_wid("P3", notes["P3"])].status == rh.STATUS_UNREPLAYABLE
-    assert cases[_wid("P3", notes["P3"])].reason == rh.REASON_IDENTITY_NOTE
-    assert report.counts["unreplayable"] == 3
+    p1 = cases[_wid("P1", notes["P1"])]
+    assert p1.status == rh.STATUS_UNREPLAYABLE
+    assert p1.reason == rh.REASON_SOURCES_DISAGREE
+
+    p2 = cases[_wid("P2", notes["P2"])]
+    assert p2.status == rh.STATUS_NOT_DERIVED
+    assert p2.reason is None
+    assert p2.derived_now == "not_derived"
+
+    p3 = cases[_wid("P3", notes["P3"])]
+    assert p3.status == rh.STATUS_REJECTION_LIFTED
+    assert p3.reason is None
+    assert p3.derived_now == "not_merged"
+
+    assert report.counts["incorrect"] == 3
+    assert report.counts["still_wrong"] == 1  # P2: merge note no longer arises
+    assert report.counts["fixed"] == 1  # P3: the curated place fold dissolved
+    assert report.counts["unreplayable"] == 1  # P1: plurality note by design
 
 
 def test_unrecognized_and_partial_name_warnings_are_honest_unreplayable(tmp_path):

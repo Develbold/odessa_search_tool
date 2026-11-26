@@ -1016,6 +1016,17 @@ than guessed onto a side -- correct for multi-family sheets, but a genuine
 three-grandparent-couple sheet (e.g. a widowed grandparent remarried)
 would lose its third pair's edge.
 
+### M070/S05 record -- the three grandparent ambiguity classes measured and attributed (2026-11-26, name-free)
+
+`scripts/measure_identity_ambiguity_census.py --section grandparent` reports
+one cluster per class and attributes every one to its deciding mechanism:
+the same-surname couple reconciles by the arrival-order tiebreak, the
+married-not-maiden wife's pair is withheld, and the third pair inside one
+couple is withheld. The census is offline and synthetic (no corpus, no
+cache, no network); the real-corpus count on the next reviewed session is
+still the owed operator step this section names above. Pinned by
+`tests/test_measure_identity_ambiguity_census.py`.
+
 ## 18. Same-name split rejoin: ambiguity classes the engine deliberately leaves undecided, and the corpus measurement still owed (M004/S02 T04, INV-02)
 
 **Found while documenting the M004/S02 rejoin fix.** A same-named identity
@@ -1104,6 +1115,17 @@ shipped engine). Take the `identity-rejoined` count on the next reviewed
 session against the real corpus, and record the corpus-level
 before/after node counts there.
 
+### M070/S05 record -- the split-rejoin classes measured before/after the exact-suffix route (2026-11-26, name-free)
+
+`scripts/measure_identity_ambiguity_census.py --section split-rejoin` reports
+the four conservative classes and the exact-suffix golden floor before and
+after the M060/S03 route: multiple agreeing variants / no agreeing variant /
+a data-less variant stay a new identity, the no-conflict-no-key residual
+stays on the default, and the golden floor moves `default -> correct_rejoin`
+with `correct_lost before=1 after=0`. The census is synthetic and offline;
+the reviewer's real-corpus before/after node counts remain the owed operator
+step named above.
+
 ## 19. Warning-verdict replay: the identity-note residual, the url-less-kind truncation coupling, and the corpus measurement still owed (M004/S03 T04)
 
 **What shipped (M004/S03):** the review harness's warning verdicts -- the
@@ -1190,6 +1212,19 @@ regressions counts over the reviewer's sidecar: warning verdicts now
 join the same three buckets, so one harness run measures both the fact
 and the judgment layers.
 
+### M070/S01 record -- the identity-note state questions landed (2026-11-26)
+
+The GraphReplay surface now exposes the graph's canonical identity index
+(`identity_index`, its per-person inverse, and `identity_keys_for`), and the
+harness answers the split/rejoin/merge state questions against it: "Identity
+kept distinct" (`still_split`/`rejoined`/`not_derived`), "Possible distinct
+person merged" (`merged`/`split`/`not_derived`), and "Place spellings merged"
+(`merged`/`not_merged`/`not_derived`), with the answer word in `derived_now`.
+"Sources disagree on" deliberately keeps its value-level sources-disagree
+refusal. This closes finding 19a's identity-note residual; the real-corpus
+count remains the owed operator step. Pinned by `tests/test_review_harness.py`
+and `tests/test_review_replay.py`.
+
 ## 20. Recall reports: same-export answering, same-key INV-02 semantics, and the measured state still owed (M004/S04 T04)
 
 **What shipped (M004/S04):** the reviewer records a recall gap as a
@@ -1272,6 +1307,15 @@ questions landed, the identity index does not exist, and the four
 identity-note kinds still classify unreplayable with the identity-note
 reason.  The natural landing surface remains the GraphReplay/replay
 module this slice built on.
+
+### M070/S01 record -- the identity-note residual stays closed for recall too (2026-11-26)
+
+The identity index landing above is the same surface finding 20(d) names: the
+four identity-note kinds are no longer `REASON_IDENTITY_NOTE`; the three state
+kinds classify through the canonical index, and the sources-disagree kind keeps
+its explicit refusal. No recall re-keying was added: a recall report still
+matches identity keys exactly (INV-02), and the identity index does not widen
+that match.
 
 ## 21. First full review session against the M004 engine: four defect classes, 25 incorrect verdicts (2026-09-22, operator review; fixes queued as the next milestone)
 
@@ -3922,6 +3966,18 @@ open deliberately: decide whether death-before-birth should override
 place-agreement (aligning `resolve_identity_suffix` with the extraction
 merge), or keep the asymmetry and record it as intended.
 
+### M070/S02 record -- death-before-birth overrides a birth-PLACE-only agreement (2026-11-26)
+
+`resolve_identity_suffix` now lets the physical impossibility outrank a shared
+birth place when both sides state a birth year AND those years differ. Two
+same-named people from one village whose facts arrive in different documents
+therefore split instead of fusing their death years, aligning the
+cross-document resolver with the extraction merge. The boundary stays narrow:
+equal stated years, or a missing year on either side, keep the M047/S03
+data-error reading (one node plus the reviewable death note). Pinned by
+`tests/test_identity_death_place_override.py`; the existing death-only,
+death-event, mint-guard and Gottlieb-shape batteries stay green.
+
 ### M047/S03 record — a death-only discrepancy no longer splits an otherwise-identical identity
 
 A person's identity is now **death-only-provenance-aware**: when two
@@ -4160,6 +4216,17 @@ record "Follow-ups: None"): acceptance is the offline synthetic proof
 above, matching the M036/S01+S02 closure note in section 39.  A future
 live run against the reviewed root may confirm the shape in real data,
 but nothing in this milestone depends on it.
+
+### M070/S03 record -- the identical-birth sibling residual is a pinned boundary (2026-11-26)
+
+Two same-named register rows stating identical birth data (same year AND same
+normalized place) cannot be split by any birth signal. The M042/S03 multi-pair
+withhold declines to attribute either parent pair, so no cross-family sibling
+edge is emitted; the spouse derivation's parent-cell withhold is unchanged.
+This is the deliberate INV-02 boundary (a human merge in Gramps), recorded in
+`registers._consistent_with_subject_birth` and pinned by
+`tests/test_register_same_name_derivation.py::test_identical_birth_data_keeps_the_sibling_cross_link_as_a_bound`.
+No comparison was relaxed.
 
 ## 41. M042 measured outcome: the review-verdict identity fixes, the identity-defect census before/after, and the bounded grandparent-only discovery policy (M042/S01-S06, 2026-11-09)
 
@@ -9922,6 +9989,31 @@ agreeing-birth pair that differs only in given-name spelling. Neither the
 duplicate-node count nor the doubled edge is asserted by any current test; the
 fix needs a battery that pins "one spouse mention + one remark mention with
 the same surname hint => one node, one marriage edge".
+
+### M070/S04 record -- the doubled marriage edge is reconciled before minting (2026-11-26)
+
+A spouse mention now reopens the subject's already-recorded spouse when
+exactly one recorded spouse carries the same canonical name key and the
+mention's own birth data is EXACTLY equal to that spouse's (same year, same
+normalized place). The reconciliation runs on the person-fact, spouse-
+candidate, parent-cell, child-cell and marriage paths, before
+`get_or_create_person`, so one wife named under two source spellings keeps one
+node and one marriage edge. Two same-named recorded spouses (a real serial-
+marriage shape), a data-less mention and a within-tolerance-but-different year
+all keep the ordinary route; the ledger line is
+`[spouse-reconcile] action=reuse-recorded-spouse`. Pinned by
+`tests/test_spouse_emission_correctness.py` (including a non-vacuity run with
+the guard disabled that reproduces the two-node defect).
+
+**Operator note (owed).** The real-corpus verdict-ground-truth gate was
+already red on the main line before this milestone (7 correct facts lost on
+the reviewed corpus). The death-place split (M070/S02) adds one intended
+re-binding: a marriage fact recorded on a now-split fused identity resolves
+to the new identity, so the golden's old fact id reads `fact-missing`. The
+golden baseline is an operator-maintained file and was deliberately NOT
+regenerated here; the next reviewed session should review the 8 losses and
+update `tests/golden/ground_truth_baseline.json` only if the split is
+approved as an improvement.
 
 ## 81. Backlog (bug): same-name day/month birth disagreement keeps distinct stable ids (2026-11-24)
 

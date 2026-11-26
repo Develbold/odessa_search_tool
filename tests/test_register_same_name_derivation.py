@@ -265,3 +265,59 @@ def test_no_birth_data_keeps_the_legacy_spouse_shape_for_non_provable_rows():
     )
     assert _spouse_candidates(r_scoped) == []
     assert [c.raw_name for c in _sibling_candidates(r_scoped)] == ["Pauline Weber"]
+
+
+def test_identical_birth_data_keeps_the_sibling_cross_link_as_a_bound(caplog):
+    """M070/S03: the deliberate INV-02 boundary, pinned rather than relaxed.
+
+    Two same-named rows stating IDENTICAL birth data (same year AND same
+    normalized place) cannot be split by any birth signal. Rather than
+    unioning both couples' co-children (the old cross-link) the M042/S03
+    multi-pair withhold declines to attribute either pair: the data keeps
+    both identities together, so no sibling edge is guessed. The spouse
+    derivation's own withhold is driven by the parent-cell partition, so it
+    still fires for the same shape. Pinned so a future comparison change
+    must move this boundary deliberately, not silently.
+    """
+    identical_birth_doc = _doc(
+        _row("Weber, Anna", "20 Oct", "1892", "Neu Arcis", "Johann", "Mueller, Maria", "2766533/1 14"),
+        _row("Weber, Anna", "20 Oct", "1892", "Neu Arcis", "Peter", "Kessler, Eva", "2766533/1 15"),
+        _row("Weber, Pauline", "5 Apr", "1895", "Neu Arcis", "Johann", "Mueller, Maria", "2766533/1 16"),
+        _row("Weber, Emma", "9 Sep", "1909", "Neu Arcis", "Peter", "Kessler, Eva", "2766533/1 17"),
+        _row("Weber, Otto", "12 Mar", "1920", "Neu Arcis", "Georg", "Weber, Anna", "2766533/2 20"),
+        _row("Weber, Ida", "3 Jun", "1922", "Neu Arcis", "Wilhelm", "Weber, Anna", "2766533/2 21"),
+        _FILLER,
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="odessa"):
+        result = register_candidates(
+            identical_birth_doc, "Anna", "Weber", _URL,
+            subject_birth_year="1892", subject_birth_place="Neu Arcis",
+        )
+
+    # The boundary: identical birth data leaves both parent pairs in play;
+    # neither is attributed, so no cross-family sibling edge is emitted.
+    assert _sibling_candidates(result) == []
+    sibling_withheld = [
+        record for record in caplog.records
+        if "ambiguous-same-name-sibling" in record.getMessage()
+    ]
+    assert sibling_withheld, "the identical-birth sibling ambiguity must be logged"
+
+    # The spouse withhold is unaffected: two distinct same-named parent-cell
+    # couples still make the mother cell ambiguous.
+    assert _spouse_candidates(result) == []
+    spouse_withheld = [
+        record for record in caplog.records
+        if "ambiguous-same-name-spouse" in record.getMessage()
+    ]
+    assert spouse_withheld, "the spouse withhold must still fire on the identical-birth shape"
+
+    # Non-vacuity: give the subject a birth year that positively contradicts
+    # one row and the derivation works for the remaining pair -- the
+    # withhold is about identical data, not an empty document.
+    r_1892_only = register_candidates(
+        _TWO_PEOPLE_DOC, "Anna", "Weber", _URL,
+        subject_birth_year="1892", subject_birth_place="Neu Arcis",
+    )
+    assert sorted(c.raw_name for c in _sibling_candidates(r_1892_only)) == ["Pauline Weber"]

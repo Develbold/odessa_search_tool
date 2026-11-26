@@ -242,6 +242,113 @@ def _recorded_spouse_matching_name(
     return None
 
 
+def _stated_birth_data_exactly_equal(
+    person: Person, birth_year: str | None, birth_place: str | None,
+) -> bool:
+    """Do this person's recorded birth data and the mention's own stated
+    data state the SAME values, field by field (M070/S04)?
+
+    Stricter than ``_positive_birth_agreement``: that predicate tolerates a
+    within-threshold year difference beside an equal place, which is right
+    for a rejoin route but too loose for collapsing a spouse edge -- two
+    real serial spouses can sit a few years apart. Every pair both sides
+    state must be EQUAL here (same extracted year, ``normalize_place``-equal
+    place), and at least one pair must be stated; missing data is silence,
+    never agreement. No new comparison vocabulary (INV-02)."""
+    stated = False
+    for field_name, new_value, existing_value in (
+        ("birth_year", birth_year, person.birth_year),
+        ("birth_place", birth_place, person.birth_place),
+    ):
+        if not new_value or not existing_value:
+            continue
+        stated = True
+        if field_name == "birth_year":
+            new_date = sanity.parse_date(new_value)
+            existing_date = sanity.parse_date(existing_value)
+            if (
+                new_date is None
+                or existing_date is None
+                or new_date.year != existing_date.year
+            ):
+                return False
+        else:
+            if normalize_place(new_value) != normalize_place(existing_value):
+                return False
+    return stated
+
+
+def _recorded_agreeing_spouse(
+    graph: PersonGraph,
+    subject_id: str,
+    given: str,
+    surname: str,
+    birth_year: str | None,
+    birth_place: str | None,
+    variant_table: VariantTable,
+) -> Person | None:
+    """The subject's already-recorded spouse this mention names, or None
+    (M070/S04).
+
+    A family sheet states the same wife twice when her own ``wife:`` row
+    and a marriage remark name her under two source spellings. The two
+    mentions can resolve to different same-name identity suffixes because
+    identity resolution is order-dependent (the conflicting default
+    present at one mention may be gone or rejoined at the next), which
+    mints a second wife node with the SAME content identity and records a
+    second marriage edge for one marriage fact.
+
+    Reconciliation is positive-evidence only (INV-02):
+
+    - exactly ONE recorded spouse of ``subject_id`` carries the same
+      canonical name key (two same-named spouses are a real serial-marriage
+      shape -- never pick between them);
+    - the mention states its OWN birth data, and every stated pair is EXACTLY
+      equal to the spouse's recorded value (``_stated_birth_data_exactly_equal``
+      -- same extracted year, ``normalize_place``-equal place). A data-less
+      mention, a disagreeing one, and a within-tolerance-but-different year
+      keep the normal routing exactly.
+
+    Returning the recorded spouse lets the caller use its own identity-index
+    suffix, so ``get_or_create_person`` hands back the SAME node instead of
+    minting a fresh duplicate."""
+    key = person_identity_key(given, surname, variant_table)
+    if not key.is_matchable:
+        return None
+    wanted = (key.given, key.surname)
+    matches: list[Person] = []
+    for spouse_id in graph.spouses_of(subject_id):
+        spouse = graph.get_person(spouse_id)
+        spouse_key = person_identity_key(
+            spouse.primary_given, spouse.primary_surname, variant_table,
+        )
+        if (spouse_key.given, spouse_key.surname) == wanted:
+            matches.append(spouse)
+    if len(matches) != 1:
+        return None
+    if not (birth_year or birth_place):
+        return None
+    spouse = matches[0]
+    if not _stated_birth_data_exactly_equal(spouse, birth_year, birth_place):
+        return None
+    return spouse
+
+
+def _identity_suffix_for_recorded_spouse(
+    graph: PersonGraph, spouse: Person,
+) -> str | None:
+    """The index suffix that reopens ``spouse`` through
+    ``get_or_create_person``, or None for the unsuffixed default.
+
+    A person without a matchable index key cannot be reopened by suffix;
+    the caller must fall back to the ordinary resolution in that case (the
+    ``None`` return is ambiguous only in that harmless way: default and
+    unindexed both reopen nothing)."""
+    index_key = graph.identity_index_key_for_person(spouse.id)
+    return index_key[2] if index_key is not None else None
+
+
+
 def _variant_parent_uncorroborated_reason(
     graph: PersonGraph,
     subject: Person,
@@ -571,6 +678,8 @@ def _resolve_named_person(
     birth_place: str | None,
     variant_table: VariantTable,
     depth: int,
+    *,
+    subject_id: str | None = None,
 ) -> Person | None:
     """Resolve a stated full name + its own birth data to a Person through
     the same resolve_identity_suffix/get_or_create seam every other fact
@@ -578,12 +687,24 @@ def _resolve_named_person(
 
     Used for the record's OWN co-parent (M042/S04 parent pair): resolving
     it with its stated data is what keeps the pair from collapsing onto a
-    same-named default different from the one the record means."""
+    same-named default different from the one the record means.
+
+    M070/S04: when the caller names the document's subject (``subject_id``),
+    a mention that names the subject's already-recorded spouse is reconciled
+    to that spouse before any resolution, so a second source spelling cannot
+    mint a duplicate wife node."""
     if not full_name:
         return None
     given, surname = split_full_name(full_name)
     if not given or not surname:
         return None
+    if subject_id is not None:
+        recorded_spouse = _recorded_agreeing_spouse(
+            graph, subject_id, given, surname, birth_year, birth_place,
+            variant_table,
+        )
+        if recorded_spouse is not None:
+            return recorded_spouse
     return graph.get_or_create_person(
         given, surname, variant_table, depth + 1,
         identity_suffix=graph.resolve_identity_suffix(
@@ -2840,14 +2961,27 @@ def process_search_hit(
             ) in children_parents.get(
                 (fact_given, fact_surname), []
             ):
-                parent_suffix = graph.resolve_identity_suffix(
-                    parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
-                    source_less=_fact_carries_no_source_document(pf.document_url),
+                # M070/S04: the child's parent-cell mention can name the
+                # subject's already-recorded spouse; reconcile it before
+                # minting, exactly as the other spouse paths do.
+                recorded_spouse = _recorded_agreeing_spouse(
+                    graph, person.id, parent_given, parent_surname,
+                    parent_birth_year, parent_birth_place, variant_table,
                 )
-                parent_person = graph.get_or_create_person(
-                    parent_given, parent_surname, variant_table, depth + 1,
-                    identity_suffix=parent_suffix,
-                )
+                if recorded_spouse is not None:
+                    parent_person = recorded_spouse
+                    parent_suffix = _identity_suffix_for_recorded_spouse(
+                        graph, recorded_spouse,
+                    )
+                else:
+                    parent_suffix = graph.resolve_identity_suffix(
+                        parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                        source_less=_fact_carries_no_source_document(pf.document_url),
+                    )
+                    parent_person = graph.get_or_create_person(
+                        parent_given, parent_surname, variant_table, depth + 1,
+                        identity_suffix=parent_suffix,
+                    )
                 identity_suffix = graph.resolve_child_identity_suffix_for_parent_conflict(
                     fact_given, fact_surname, variant_table, parent_person.id, pf_birth_year, pf_birth_place,
                 )
@@ -2907,6 +3041,32 @@ def process_search_hit(
                             depth, document_url, fact_given, parent_person.display_name(),
                         )
                         break
+        # M070/S04: reconcile a spouse mention with the subject's ALREADY
+        # recorded spouse before minting. A wife named under two source
+        # spellings can resolve to a fresh suffix because identity
+        # resolution is order-dependent; when one agreeing recorded spouse
+        # exists, reopen that node instead (positive data agreement only --
+        # see _recorded_agreeing_spouse). An explicit extraction or
+        # parent-pair suffix is evidence in its own right and is never
+        # overridden here.
+        if (
+            not pf.identity_suffix
+            and pf.identity_source != "parent-pair"
+            and pf.document_url
+        ):
+            recorded_spouse = _recorded_agreeing_spouse(
+                graph, person.id, fact_given, fact_surname,
+                pf_birth_year, pf_birth_place, variant_table,
+            )
+            if recorded_spouse is not None:
+                identity_suffix = _identity_suffix_for_recorded_spouse(
+                    graph, recorded_spouse,
+                )
+                logger.debug(
+                    "[spouse-reconcile] action=reuse-recorded-spouse "
+                    "subject=%s spouse=%s field=fact",
+                    person.id, recorded_spouse.id,
+                )
         fact_person = graph.get_or_create_person(
             fact_given, fact_surname, variant_table, depth + 1, identity_suffix=identity_suffix,
             identity_anchor=pf.identity_anchor,
@@ -3356,7 +3516,7 @@ def process_search_hit(
                     pcf.co_parent_name if mother_cell_side == "parent" else pcf.parent_name,
                     co_parent_birth_year if mother_cell_side == "parent" else parent_birth_year,
                     co_parent_birth_place if mother_cell_side == "parent" else parent_birth_place,
-                    variant_table, depth,
+                    variant_table, depth, subject_id=person.id,
                 )
             if mother_cell_side == "parent":
                 # The father is the co-parent cell of this fact; the mother
@@ -3368,21 +3528,38 @@ def process_search_hit(
                 parent_person = father_person
                 co_parent_person = None
         else:
-            parent_person = graph.get_or_create_person(
-                parent_given, parent_surname, variant_table, depth + 1,
-                identity_suffix=(
-                    graph.resolve_identity_suffix(
-                        parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
-                        # M064/S03: a parent-child fact without provenance
-                        # cannot mint from its unevidenced datapoint.
-                        source_less=_fact_carries_no_source_document(pcf.document_url),
-                    )
-                    or graph.resolve_exact_birth_year_variant(
-                        parent_given, parent_surname, variant_table, parent_birth_year,
-                    )
-                ),
-                identity_anchor=pcf.parent_identity_anchor,
+            # M070/S04: a child's parent cell that names the subject's
+            # already-recorded spouse is that spouse -- reconcile before
+            # minting, exactly as the person-fact/candidate/marriage paths
+            # do. Without this the mother cell of the subject's own child
+            # mints the second wife node the family sheet already recorded.
+            recorded_spouse = _recorded_agreeing_spouse(
+                graph, person.id, parent_given, parent_surname,
+                parent_birth_year, parent_birth_place, variant_table,
             )
+            if recorded_spouse is not None:
+                parent_person = recorded_spouse
+                logger.debug(
+                    "[spouse-reconcile] action=reuse-recorded-spouse "
+                    "subject=%s spouse=%s field=parent-cell",
+                    person.id, recorded_spouse.id,
+                )
+            else:
+                parent_person = graph.get_or_create_person(
+                    parent_given, parent_surname, variant_table, depth + 1,
+                    identity_suffix=(
+                        graph.resolve_identity_suffix(
+                            parent_given, parent_surname, variant_table, parent_birth_year, parent_birth_place,
+                            # M064/S03: a parent-child fact without provenance
+                            # cannot mint from its unevidenced datapoint.
+                            source_less=_fact_carries_no_source_document(pcf.document_url),
+                        )
+                        or graph.resolve_exact_birth_year_variant(
+                            parent_given, parent_surname, variant_table, parent_birth_year,
+                        )
+                    ),
+                    identity_anchor=pcf.parent_identity_anchor,
+                )
             # M042/S04 parent pair: the record's OWN other parent for this
             # child (extraction attaches it to every fact). Resolved with its
             # own stated data -- never by bare name -- so the pair is a real,
@@ -3394,6 +3571,7 @@ def process_search_hit(
                 co_parent_birth_place,
                 variant_table,
                 depth,
+                subject_id=person.id,
             )
 
         if mother_cell_side is not None:
@@ -3504,11 +3682,25 @@ def process_search_hit(
                 else None
             )
         )
-        child_person = graph.get_or_create_person(
-            child_given, child_surname, variant_table, depth + 1,
-            identity_suffix=child_identity_suffix,
-            identity_anchor=pcf.child_identity_anchor,
+        # M070/S04: the "child" side can itself be the subject's recorded
+        # spouse (the wife's own parents listed on the husband's sheet);
+        # reconcile before minting so a second spelling does not duplicate
+        # her.
+        recorded_child_spouse = _recorded_agreeing_spouse(
+            graph, person.id, child_given, child_surname,
+            child_birth_year, child_birth_place, variant_table,
         )
+        if recorded_child_spouse is not None:
+            child_person = recorded_child_spouse
+            child_identity_suffix = _identity_suffix_for_recorded_spouse(
+                graph, recorded_child_spouse,
+            )
+        else:
+            child_person = graph.get_or_create_person(
+                child_given, child_surname, variant_table, depth + 1,
+                identity_suffix=child_identity_suffix,
+                identity_anchor=pcf.child_identity_anchor,
+            )
         # M061/S03: the positive counterpart of the withhold ledger below --
         # a mother cell written under the father's surname that the wife's
         # given name and childbearing window reconciled. Name-free (ids and
@@ -3952,18 +4144,30 @@ def process_search_hit(
                 )
             ),
         )
-        person_b = graph.get_or_create_person(
-            b_given, b_surname, variant_table, depth + 1,
-            identity_suffix=(
-                graph.resolve_identity_suffix(
-                    b_given, b_surname, variant_table, b_birth_year, b_birth_place,
-                    source_less=_fact_carries_no_source_document(mf.document_url),
-                )
-                or graph.resolve_exact_birth_year_variant(
-                    b_given, b_surname, variant_table, b_birth_year,
-                )
-            ),
+        # M070/S04: the same reconciliation on the marriage path. A wife
+        # named under two source spellings can resolve to a second suffix
+        # after her own row was already recorded as this husband's spouse;
+        # reopening the recorded spouse keeps one node and one marriage
+        # edge per marriage fact. Positive data agreement only.
+        recorded_b = _recorded_agreeing_spouse(
+            graph, person_a.id, b_given, b_surname,
+            b_birth_year, b_birth_place, variant_table,
         )
+        if recorded_b is not None:
+            person_b = recorded_b
+        else:
+            person_b = graph.get_or_create_person(
+                b_given, b_surname, variant_table, depth + 1,
+                identity_suffix=(
+                    graph.resolve_identity_suffix(
+                        b_given, b_surname, variant_table, b_birth_year, b_birth_place,
+                        source_less=_fact_carries_no_source_document(mf.document_url),
+                    )
+                    or graph.resolve_exact_birth_year_variant(
+                        b_given, b_surname, variant_table, b_birth_year,
+                    )
+                ),
+            )
         # D050c: the same-sex spouse-edge guard. Sex is only ever recorded
         # from an explicit structured label (never guessed from a name), so
         # two endpoints both carrying a recorded sex, and the same one, is
@@ -4130,17 +4334,41 @@ def process_search_hit(
                 candidate.birth_year, candidate.birth_place,
                 candidate.identity_suffix,
             )
-        candidate_suffix = candidate_extraction_suffix or graph.resolve_identity_suffix(
-            rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
-            # M064/S03: a candidate fact with no provenance URL cannot mint a
-            # competing identity from its unevidenced datapoint.
-            source_less=_fact_carries_no_source_document(candidate.document_url),
+        # M070/S04: reconcile a spouse mention with the subject's already
+        # recorded spouse BEFORE minting. The sheet's own ``wife:`` row may
+        # already be this person; a second spelling then resolves to a fresh
+        # suffix only because identity resolution is order-dependent, and
+        # minting would leave two wife nodes and two marriage edges for one
+        # marriage fact. Positive data agreement only; a data-less or
+        # disagreeing mention keeps the ordinary route.
+        recorded_spouse = (
+            _recorded_agreeing_spouse(
+                graph, edge_subject.id, rel_given, rel_surname,
+                rel_birth_year, rel_birth_place, variant_table,
+            )
+            if candidate.relation_type == "spouse"
+            else None
         )
-        routed_by_identity = candidate_extraction_suffix is not None
-        relative = graph.get_or_create_person(
-            rel_given, rel_surname, variant_table, depth + 1,
-            identity_suffix=candidate_suffix,
-        )
+        if recorded_spouse is not None:
+            relative = recorded_spouse
+            routed_by_identity = True
+            logger.debug(
+                "[spouse-reconcile] action=reuse-recorded-spouse "
+                "subject=%s spouse=%s field=candidate",
+                edge_subject.id, recorded_spouse.id,
+            )
+        else:
+            candidate_suffix = candidate_extraction_suffix or graph.resolve_identity_suffix(
+                rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,
+                # M064/S03: a candidate fact with no provenance URL cannot mint a
+                # competing identity from its unevidenced datapoint.
+                source_less=_fact_carries_no_source_document(candidate.document_url),
+            )
+            routed_by_identity = candidate_extraction_suffix is not None
+            relative = graph.get_or_create_person(
+                rel_given, rel_surname, variant_table, depth + 1,
+                identity_suffix=candidate_suffix,
+            )
         # M042/S04 (D2): the mirror of the family-sheet sibling-clique fix
         # -- a stated sibling candidate whose bare name resolved onto the
         # subject's own same-named PARENT is re-resolved onto the distinct

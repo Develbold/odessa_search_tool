@@ -1041,22 +1041,32 @@ old capped exports keep their honest handling (see the truncation
 finding in `docs/open_tasks.md`).
 
 Some judgment shapes are answered conservatively rather than on a guess.
-The "Identity kept distinct" split note now answers a replay question:
-`still_rejected` when the replayed graph still carries more than one
-person under the owner's key (split persists -- conservative, no
-readability gate); `rejection_lifted` when exactly one person exists
-under the key (split dissolved), gated on the whole-store readability
-gate (MEM110).  "Sources disagree on" notes classify unreplayable with
-the sources-disagree reason -- the note persists by design after the
-plurality policy fix (the fix is measured by the person-fact verdicts'
-`fixed` movement, not by the note's presence).  "Possible distinct
-person merged" and "Place spellings merged" notes have no replay
-question defined and classify unreplayable with the identity-note
-reason.  A note format the engine does not produce classifies
-unreplayable as unrecognized; a partially-named person can never win a
-replay match, so its verdicts are unreplayable rather than claimed
-lifted.  Matching is exact throughout -- no edit distance, ever (the
-same INV-02 rule the crawl obeys).
+Every identity-note state question reads the replay's canonical identity
+index -- the exact `(given, surname, canonical suffix) -> person` index
+`get_or_create_person` built, never a harness-side approximation:
+
+- **"Identity kept distinct"** (`still_split` / `rejoined`): more than one
+  canonical key under the owner's name answers `still_rejected` (the split
+  persists, conservative and gate-free); exactly one answers
+  `rejection_lifted` (the split dissolved), gated on the whole-store
+  readability gate (MEM110); none answers `not-derived`.
+- **"Possible distinct person merged"** (`merged` / `split`): two or more
+  canonical keys answer `rejection_lifted` -- the replay keeps the pair
+  apart, so the merge no longer happens (gated); one identity still carrying
+  the merge note answers `still_rejected`; otherwise `not-derived`.
+- **"Place spellings merged"** (`merged` / `not_merged`): a reproduced merge
+  note, or two spellings the curated place groups still fold, answers
+  `still_rejected`; a fold that no longer holds answers `rejection_lifted`
+  (gated); otherwise `not-derived`.
+- **"Sources disagree on"** keeps its explicit sources-disagree refusal: it
+  is a value-level plurality note, not a split/rejoin/merge state, and the
+  fix is measured by the person-fact verdicts' `fixed` movement.
+
+The answer word is reported in `derived_now`.  A note format the engine
+does not produce classifies unreplayable as unrecognized; a partially-named
+person can never win a replay match, so its verdicts are unreplayable
+rather than claimed lifted.  Matching is exact throughout -- no edit
+distance, ever (the same INV-02 rule the crawl obeys).
 
 **Recall reports: is the gap still a gap?**  A recall report records
 something the export is missing -- a person (optionally anchored to a
@@ -1623,6 +1633,17 @@ restores the pre-M060 default path exactly, so every non-conflicting fact
 lands on the default identity as it did before, with no new identity and
 no change to the matching tolerance.
 
+A **death-before-birth** datapoint overrides a birth-PLACE-only agreement
+in the cross-document resolver (M070/S02). Two same-named people from one
+village whose stated birth years differ, one of whom died before the other
+was born, are provably distinct: the physical impossibility outranks the
+shared village, matching the extraction merge's own no-place-guard split.
+The override is deliberately narrow -- both sides must state a birth year
+and those years must differ. Equal stated years (or a missing year on
+either side) keep the M047/S03 reading: a death before birth on an
+otherwise-identical identity is a lifespan data error, one node with a
+reviewable note.
+
 Which person a document's relatives are attached to follows the same rule.
 The search queue knows only a name, so a visited subject resolves back to
 the *default* identity under that name; when the document's own subject row
@@ -1633,6 +1654,19 @@ resolving to different identities -- an ambiguous document decides
 nothing). A subject row stating no birth data of its own keeps the historic
 anchoring, and the routing is one `routing this document's relatives
 there` INFO line in the run log.
+
+A spouse mention is reconciled with the subject's already-recorded spouse
+**before** a second node is minted (M070/S04). A wife named under two
+source spellings can resolve to a fresh identity suffix purely because
+identity resolution is order-dependent (the conflicting default present at
+one mention is gone or rejoined at the next); when exactly one recorded
+spouse carries the same canonical name key and the mention's own birth data
+is EXACTLY equal to that spouse's (same year, same normalized place), the
+mention reopens the recorded spouse instead. The decision is one name-free
+`[spouse-reconcile] action=reuse-recorded-spouse` DEBUG line. Two
+same-named recorded spouses (a real serial-marriage shape), a data-less
+mention, and a within-tolerance-but-different year all keep the ordinary
+route -- never pick between people on a guess.
 
 A spouse edge built from a sheet row also records that row's own stated
 birth data. The post-crawl family-consistency pass re-checks it after every

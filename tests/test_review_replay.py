@@ -467,6 +467,57 @@ def test_identity_notes_are_recognized_but_not_replayed(exported):
     assert all(prefixes_seen.values()), prefixes_seen
 
 
+def test_replay_identity_index_mirrors_the_live_canonical_index(exported):
+    """M070/S01: the replay's identity index is the graph's own index,
+    keyed exactly as ``get_or_create_person`` keys it -- canonical name
+    plus canonical suffix -- so the identity-note questions answer against
+    the live population instead of a harness-side approximation."""
+    export = _load(exported)
+    replay = rr.replay_graph(export)
+
+    # The replay publishes a copy, not a live view: mutating it cannot
+    # change the graph's identity routing.
+    snapshot = replay.graph.identity_index_snapshot()
+    assert replay.identity_index == snapshot
+
+    # Inverse views agree in both directions.
+    assert set(replay.identity_keys_by_person) == set(snapshot.values())
+    for index_key, person_id in snapshot.items():
+        assert replay.identity_keys_by_person[person_id] == index_key
+
+    # The fixture's same-named split survives as two canonical keys under
+    # one name; ``identity_keys_for`` is the question the harness asks.
+    wilhelm = _key(export, "Wilhelm", "Gruneberg")
+    wilhelm_keys = replay.identity_keys_for(wilhelm)
+    assert len(wilhelm_keys) == 2
+    assert {key[2] for key in wilhelm_keys} == {None, "1870"}
+    # A name the replay never saw has no identity at all.
+    assert replay.identity_keys_for(
+        rh.person_identity_key("Nobody", "Nowhere", export.variant_table)
+    ) == ()
+
+    # The published index is a COPY: a caller's write cannot reach the
+    # graph's routing table.
+    replay.identity_index[("nobody", "nowhere", None)] = "P999"
+    assert replay.graph.identity_index_snapshot() == snapshot
+
+    # Canonical-suffix folding is the live helper's own rule: the full
+    # date and the bare year are one identity, not two.
+    graph = PersonGraph()
+    table = load_variant_table()
+    dated = graph.get_or_create_person("Magdalene", "Gruneberg", table, 0, identity_suffix="22 Sep 1899")
+    year_only = graph.get_or_create_person("Magdalene", "Gruneberg", table, 0, identity_suffix="1899")
+    assert dated is year_only
+    magdalene_keys = [
+        key for key in graph.identity_index_snapshot()
+        if key[:2] == (
+            person_identity_key("Magdalene", "Gruneberg", table).given,
+            person_identity_key("Magdalene", "Gruneberg", table).surname,
+        )
+    ]
+    assert magdalene_keys == [(*magdalene_keys[0][:2], "1899")]
+
+
 # ----------------------------------------------------------------------
 # Determinism, honesty, silence
 # ----------------------------------------------------------------------

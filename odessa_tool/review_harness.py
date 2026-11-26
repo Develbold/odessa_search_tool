@@ -41,8 +41,8 @@ from the review export's stored documents only:
   (already-present): a misfiled report must never read as progress.
 
 Counts semantics (REPORT_SCHEMA_VERSION 4; warning verdicts joined in
-M004/S03, recall reports in M004/S04, identity-note split question in
-M006/S01): ``still_wrong`` counts incorrect
+M004/S03, recall reports in M004/S04, the identity-note state questions in
+M006/S01 and M070/S01): ``still_wrong`` counts incorrect
 verdicts whose judgment or value persists (still_derived, still_
 rejected, not-derived -- the reviewer's complaint is not resolved, by
 whichever cause); ``fixed`` counts incorrect verdicts the engine moved
@@ -70,19 +70,20 @@ Honest scope (D039 as amended by M004/S03):
   whole-graph replay: those judgments are re-made by the real engine
   (extraction -> identity resolution -> sanity -> structural integrity
   -> graph mutations) through ``crawl.process_search_hit``.  The
-  "Identity kept distinct" split notes now answer a replay question
-  (finding 19a closed): ``still_rejected`` when the replayed graph
-  still carries > 1 person under the owner's key (split persists);
-  ``rejection_lifted`` when exactly 1 person exists under the key
-  (split dissolved), gated on ``corpus_readability`` being empty.
-  "Sources disagree on" notes classify ``unreplayable`` with the
-  sources-disagree reason: the note persists by design after the T04
-  plurality policy (the fix is measured by person-fact verdicts'
-  fixed movement, not by the note's presence).  "Possible distinct
-  person merged" and "Place spellings merged" have no replay question
-  defined and remain ``unreplayable`` with the identity-note reason.
-  An unrecognized note format is never guessed (the unrecognized-note
-  reason).
+  Every identity-note state question (finding 19a) reads the replay's
+  canonical identity index (M070/S01): "Identity kept distinct" answers
+  ``still_rejected`` / ``rejection_lifted`` / ``not-derived`` by whether
+  the owner's name has more than one / exactly one / zero canonical keys;
+  "Possible distinct person merged" answers ``rejection_lifted`` when the
+  replay now splits the pair (two or more keys, gated), ``still_rejected``
+  when the merge note is reproduced, else ``not-derived``; "Place
+  spellings merged" answers ``still_rejected`` while the note or the
+  curated place fold persists, ``rejection_lifted`` when the fold no
+  longer holds (gated), else ``not-derived``.  The answer word is carried
+  in ``derived_now``.  "Sources disagree on" keeps its explicit
+  ``unreplayable`` sources-disagree reason: a value-level plurality note
+  is not a split/rejoin/merge state.  An unrecognized note format is
+  never guessed (the unrecognized-note reason).
 - Lift claims are gated honestly: the judgment's cited document must be
   stored, whole and readable (the ``_replay_blocker`` vocabulary, for
   the url-citing kinds), AND the whole store must be readable and
@@ -146,6 +147,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -191,6 +193,16 @@ REASON_UNRECOGNIZED_NOTE = "unrecognized warning note format"
 REASON_UNKNOWN_PERSON = "recall names a person this export does not list"
 REASON_ALREADY_PRESENT = "already in this export"
 REASON_MALFORMED_RECALL = "malformed recall record"
+
+# The place-spellings merge note's two spellings, captured so the replay
+# question can ask whether the curated place groups still fold them (M070/S01).
+# A note whose shape does not parse keeps the generic identity-note
+# refusal: never guessed.
+_IDENTITY_PLACE_SPELLINGS_RE = re.compile(
+    r"^Place spellings merged: (?:birth|death)[ _]place "
+    r"'(?P<first>[^']+)' and '(?P<second>[^']+)' are one place "
+    r"per the curated place groups -- keeping the first\.$"
+)
 
 # The verdict values classify() accepts; anything else is store drift
 # (the real VerdictStore API cannot produce it) and is skipped with a
@@ -922,6 +934,165 @@ def _classify_recall(export: ReviewExport, replay, rec: dict,
     )
 
 
+def _identity_note_reproduced(replay, owner, prefix: str) -> bool:
+    """Does the replayed graph still carry this identity-note kind on the
+    owner's identity key?
+
+    Matching is by kind + owner + note prefix only: the note's reason text
+    is an opaque statement of the disagreement (M070/S01), never part of
+    the question."""
+    return any(
+        judgment.kind == review_replay.KIND_IDENTITY_NOTE
+        and judgment.owner == owner
+        and judgment.note.startswith(prefix)
+        for judgment in replay.rejections
+    )
+
+
+def _identity_note_case(
+    fact_id: str,
+    verdict: str,
+    fact_kind: str,
+    status: str,
+    answer: str,
+    document_url: str | None,
+    comment: str,
+    reason: str | None = None,
+) -> HarnessCase:
+    """One classified identity-note verdict.
+
+    ``answer`` is the replay's own answer word in ``derived_now``
+    (``still_split`` / ``rejoined`` / ``split`` / ``merged`` /
+    ``not_merged`` / ``not_derived``); the report status remains the shared
+    warning vocabulary, so existing consumers keep working."""
+    return HarnessCase(
+        fact_id, verdict, status, fact_kind, None, None,
+        reason, document_url, answer, comment,
+    )
+
+
+def _classify_identity_note(
+    export: ReviewExport,
+    replay,
+    fact: FactEntry,
+    rec: dict,
+    owner,
+    note_text: str,
+    document_url: str | None,
+) -> HarnessCase:
+    """Answer one identity-layer note with the M070/S01 replay questions.
+
+    The three state notes get a defined question against the replay's
+    canonical identity index (the exact index ``get_or_create_person``
+    built):
+
+    - ``Identity kept distinct`` -- are two or more canonical identities
+      still indexed under the owner's name?  Yes: still split
+      (``still_rejected``, conservative).  Exactly one: the split has
+      dissolved (``rejection_lifted``, gated on the whole-store
+      readability).  None: the identity is absent (``not-derived``).
+    - ``Possible distinct person merged`` -- did the replay keep the two
+      conflicting mentions apart?  Two or more canonical identities: the
+      merge no longer happens, so the complaint is lifted (gated).  One
+      identity with the merge note reproduced: still merged
+      (``still_rejected``).  Otherwise the note no longer arises
+      (``not-derived``).
+    - ``Place spellings merged`` -- does the replay still state the merge
+      note, or do the curated place groups still fold the two spellings?
+      Either: still merged.  The fold no longer holds: lifted (gated).
+      Otherwise the note no longer arises (``not-derived``).
+
+    ``Sources disagree on`` keeps its explicit sources-disagree refusal: it
+    is a value-level plurality note, not a split/rejoin/merge state, and a
+    lift claim the note cannot carry is never made.  A note shape the
+    regexes do not recognize returns ``None`` so the caller keeps the
+    generic identity-note refusal -- never guessed.
+    """
+    fact_id = fact.fact_id
+    verdict = rec["verdict"]
+    fact_kind = fact.kind
+    comment = rec.get("comment") or ""
+
+    if note_text.startswith("Identity kept distinct"):
+        keys = replay.identity_keys_for(owner)
+        if len(keys) > 1:
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_STILL_REJECTED,
+                "still_split", document_url, comment,
+            )
+        if len(keys) == 1:
+            if replay.corpus_readability:
+                return _identity_note_case(
+                    fact_id, verdict, fact_kind, STATUS_UNREPLAYABLE,
+                    "rejoined", document_url, comment, REASON_TRUNCATED,
+                )
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_REJECTION_LIFTED,
+                "rejoined", document_url, comment,
+            )
+        return _identity_note_case(
+            fact_id, verdict, fact_kind, STATUS_NOT_DERIVED,
+            "not_derived", document_url, comment,
+        )
+
+    if note_text.startswith("Possible distinct person merged:"):
+        keys = replay.identity_keys_for(owner)
+        if len(keys) > 1:
+            answer = "split"
+            if replay.corpus_readability:
+                return _identity_note_case(
+                    fact_id, verdict, fact_kind, STATUS_UNREPLAYABLE,
+                    answer, document_url, comment, REASON_TRUNCATED,
+                )
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_REJECTION_LIFTED,
+                answer, document_url, comment,
+            )
+        if _identity_note_reproduced(
+            replay, owner, "Possible distinct person merged:",
+        ):
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_STILL_REJECTED,
+                "merged", document_url, comment,
+            )
+        return _identity_note_case(
+            fact_id, verdict, fact_kind, STATUS_NOT_DERIVED,
+            "not_derived", document_url, comment,
+        )
+
+    if note_text.startswith("Sources disagree on"):
+        return _identity_note_case(
+            fact_id, verdict, fact_kind, STATUS_UNREPLAYABLE,
+            "not_derived", document_url, comment, REASON_SOURCES_DISAGREE,
+        )
+
+    if note_text.startswith("Place spellings merged:"):
+        if _identity_note_reproduced(replay, owner, "Place spellings merged:"):
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_STILL_REJECTED,
+                "merged", document_url, comment,
+            )
+        match = _IDENTITY_PLACE_SPELLINGS_RE.match(note_text)
+        if match is None:
+            return None
+        if canonical_place(match.group("first")) != canonical_place(match.group("second")):
+            if replay.corpus_readability:
+                return _identity_note_case(
+                    fact_id, verdict, fact_kind, STATUS_UNREPLAYABLE,
+                    "not_merged", document_url, comment, REASON_TRUNCATED,
+                )
+            return _identity_note_case(
+                fact_id, verdict, fact_kind, STATUS_REJECTION_LIFTED,
+                "not_merged", document_url, comment,
+            )
+        return _identity_note_case(
+            fact_id, verdict, fact_kind, STATUS_NOT_DERIVED,
+            "not_derived", document_url, comment,
+        )
+
+    return None
+
+
 def _classify_warning(export: ReviewExport, replay, fact: FactEntry,
                       rec: dict, edges_by_url: dict) -> HarnessCase:
     """Classify one resolved verdict on an INV-03 warning against the
@@ -978,47 +1149,13 @@ def _classify_warning(export: ReviewExport, replay, fact: FactEntry,
             REASON_UNRECOGNIZED_NOTE, document_url, None, comment,
         )
     if parsed.kind == review_replay.KIND_IDENTITY_NOTE:
-        note_text = parsed.reason or ""
-        if note_text.startswith("Identity kept distinct"):
-            # Replay question: how many persons does the replayed graph
-            # carry under the owner's identity key?  > 1 means the
-            # split persists (still_rejected, conservative); == 1 means
-            # the split dissolved (rejection_lifted, gated on
-            # corpus_readability); == 0 means absent (not-derived).
-            # No per-judgment url gate: this note cites no document.
-            count = replay.identity_key_counts.get(owner, 0)
-            if count > 1:
-                return HarnessCase(
-                    fact.fact_id, verdict, STATUS_STILL_REJECTED, fact.kind, None, None,
-                    None, document_url, None, comment,
-                )
-            if count == 1:
-                if replay.corpus_readability:
-                    return HarnessCase(
-                        fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
-                        REASON_TRUNCATED, document_url, None, comment,
-                    )
-                return HarnessCase(
-                    fact.fact_id, verdict, STATUS_REJECTION_LIFTED, fact.kind, None, None,
-                    None, document_url, None, comment,
-                )
-            # count == 0: the person is absent from the replayed graph
-            return HarnessCase(
-                fact.fact_id, verdict, STATUS_NOT_DERIVED, fact.kind, None, None,
-                None, document_url, None, comment,
-            )
-        if note_text.startswith("Sources disagree on"):
-            # The plurality policy (T04) keeps this note by design: the
-            # note is updated to name the winning value but not removed.
-            # The fix is measured by person-fact verdicts' fixed movement
-            # (derived_now = the plurality value), not by the note's
-            # presence -- a lift claim the note cannot carry is never made.
-            return HarnessCase(
-                fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
-                REASON_SOURCES_DISAGREE, document_url, None, comment,
-            )
-        # "Possible distinct person merged:" and "Place spellings merged:"
-        # have no replay question defined: honestly unreplayable.
+        case = _classify_identity_note(
+            export, replay, fact, rec, owner, parsed.reason or "", document_url,
+        )
+        if case is not None:
+            return case
+        # A recognized identity-note prefix whose shape has no defined
+        # question is honestly unreplayable -- never guessed.
         return HarnessCase(
             fact.fact_id, verdict, STATUS_UNREPLAYABLE, fact.kind, None, None,
             REASON_IDENTITY_NOTE, document_url, None, comment,

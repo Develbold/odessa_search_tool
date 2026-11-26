@@ -58,9 +58,11 @@ Honesty:
   improvement).
 - Identity-layer notes (Identity kept distinct / Possible distinct
   person merged / Sources disagree / Place spellings merged) are
-  recognized and carried as their own kind but deliberately not
-  replayed into a question -- no replay question is defined for
-  split/rejoin/merge judgments yet (recorded as open work). Unrecognized
+  recognized and carried as their own kind. The replay exposes the
+  graph's canonical identity index (``GraphReplay.identity_index``,
+  ``identity_keys_for``) so the harness can answer the split/rejoin/merge
+  state questions against the live population; the value-level
+  ``Sources disagree`` note keeps its documented refusal. Unrecognized
   note formats parse to None and are never guessed.
 
 Import discipline (avoids the import cycle): ``review_harness`` imports
@@ -412,6 +414,15 @@ class GraphReplay:
       readable and whole; non-empty is the honesty gate's signal that
       the replayed graph state cannot be trusted to rule a judgment
       lifted (graph state is corpus-global).
+    - ``identity_key_counts``: name identity key -> number of replayed
+      persons carrying that key (the pre-M070 question shape).
+    - ``identity_index``: a copy of the graph's canonical identity index
+      ``(canonical given, canonical surname, canonical suffix) -> person
+      id`` -- exactly ``get_or_create_person``'s index, so the replay can
+      answer which side of a split/rejoin/merge a mention belongs to.
+      ``identity_keys_by_person`` is its inverse for the replayed people,
+      and ``identity_keys_for(name_key)`` returns every canonical key
+      under one name (one key: one identity; two or more: a split).
     """
 
     graph: PersonGraph
@@ -429,6 +440,29 @@ class GraphReplay:
     visit_conflicts: frozenset
     corpus_readability: frozenset
     identity_key_counts: dict  # PersonKey -> number of replayed persons with that key
+    identity_index: dict[tuple[str, str, str | None], str]
+    identity_keys_by_person: dict[str, tuple[str, str, str | None]]
+
+    def identity_keys_for(
+        self, key: PersonKey,
+    ) -> tuple[tuple[str, str, str | None], ...]:
+        """Every canonical identity-index key recorded under one name
+        identity key, sorted (deterministic).
+
+        Zero means the replayed graph holds no matchable identity under
+        the name; one means a single identity (a split has been rejoined
+        or never existed); two or more means same-named identities are
+        still kept apart. This is the one question the identity-note
+        classification asks, and it reads the graph's own index rather
+        than a harness-side approximation."""
+        return tuple(sorted(
+            (
+                index_key
+                for index_key in self.identity_index
+                if index_key[0] == key.given and index_key[1] == key.surname
+            ),
+            key=lambda index_key: (index_key[0], index_key[1], index_key[2] or ""),
+        ))
 
 
 def replay_graph(export) -> GraphReplay:
@@ -532,6 +566,12 @@ def replay_graph(export) -> GraphReplay:
     for pk in person_keys.values():
         identity_key_counts[pk] = identity_key_counts.get(pk, 0) + 1
 
+    identity_index = graph.identity_index_snapshot()
+    identity_keys_by_person = {
+        person_id: index_key
+        for index_key, person_id in identity_index.items()
+    }
+
     return GraphReplay(
         graph=graph,
         person_keys=person_keys,
@@ -553,4 +593,6 @@ def replay_graph(export) -> GraphReplay:
         visit_conflicts=visit_conflicts,
         corpus_readability=corpus_readability,
         identity_key_counts=identity_key_counts,
+        identity_index=identity_index,
+        identity_keys_by_person=identity_keys_by_person,
     )
