@@ -10270,3 +10270,58 @@ subject leaves the twice-married population). Its sibling
 proves the same corpus counts `1 of 1` with the guard rolled back, so the
 zero is the withhold's doing. Floor battery: 298 passed on the plan's four
 files; whole offline suite 4252 passed, 1 skipped, 2 xfailed.
+
+## 84. INV-05 history purge (M059): the executed removal, the restored residue, and the parked floor-completion (2026-11-26)
+
+Executed on the census worktree's `wip/inv05-history-census` line; the
+operator checkout (this file's line) carries the outcome. Backups: the
+pre-removal bundle with every ref (`.gsd/pre-removal-2026-11-26.bundle`,
+verified, never delete) plus the retired bare origin's own bundle
+(`.gsd/pre-removal-origin-2026-11-26.bundle`).
+
+1. Payload purge: the operator corpus payload (the review index, ~500
+   stored documents, exports, search logs -- the 2026-11-17/11-20
+   auto-recovery snapshot commits) is purged from every ref via
+   `git filter-repo --invert-paths` over the census-derived 420-path
+   inventory. Deep history: every subsequent pass token-replaced the
+   triaged real family identifiers per the census map (75+ literal
+   rules; final map kept untracked in `.gsd/replace_map_2026-11-26.txt`).
+2. Gates after the rewrite: `--history` **0 hits, 0 assertion
+   failures** (the bare origin's config is gone: R002's zero-remote
+   assertion is green); `--all-objects` **0 hits** (the unreachable
+   residue is pruned); `--tree` **0 hits**; fixture audit pool-clean.
+   The census final pass reports **1,525 / 5,240** corpus persons still
+   attributed -- but only through the RESTORED tracked content below
+   (deep history before the restore commit is clean).
+3. The replacement collateral on HEAD content was reverted: the
+   load-bearing surname variant table (per-group T03 triage data), the
+   MEM012-isolated test constants, prose recorded as "residue Hans still
+   owns" (section 10), and the reviewed place list return to their
+   pre-removal content (committed from a bundle fetch; fetched objects
+   pruned). The tracked tree is again the M069 baseline
+   (`b4f9840`-content); the suite on it is green: **4,252 passed /
+   0 failed**, audit pool-clean.
+4. The Y-continuation (full synthetic re-derivation of the tracked
+   residue, including the pool extension and the watchlist extension =
+   15 uni proposals + 346 observed-pair bi proposals, proposal files kept
+   untracked in `.gsd/`) remains parked: per-file conscious re-derivation
+   is T03-scale and every bulk attempt produced fixture-pinning
+   collateral. The proposal files and the census sidecar are the inputs.
+5. Incident records, owned here: (a) the close-loop's unbounded literal
+   rules ("Sterbweide" as a bare substring) collided inside place names and
+   pool-given spellings across ~150 tracked files -- repaired by restore
+   and by surgical inversion; the map's literal rules must never be
+   bare-token substrings; (b) the restore commit initially swept GSD's
+   untracked in-flight files via `git add -A` (a forbidden pattern) and
+   an unbounded `git show` truncation emptied them -- the full pre-loss
+   contents are recovered from the restore commit's blob and parked in
+   `.gsd/m069_inflight_recovery_2026-11-26/` (14 files, each carrying
+   close-loop corruption marks for per-file repair by the GSD line that
+   owns them); (c) the census-vs-restores interleaved with live M069
+   commits: every destructive step fingerprinted refs before/after and
+   re-synced before proceeding.
+6. The bare origin (created 2026-11-25, main line an exact subset of
+   local) is DELETED per consent; its bundle above is the rollback. The
+   watchlist extension (FAM-12../BI-9.. proposals) is a proposal file
+   only until Hans merges it; until then the gate's coverage is the
+   pre-existing 11 uni + 8 bi directives.
