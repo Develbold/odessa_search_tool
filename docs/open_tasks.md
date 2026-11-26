@@ -8432,7 +8432,7 @@ endpoint may be the crawl subject and both get a candidate. The two names
 are stored sorted (case-insensitively, spellings verbatim) and `role` is
 direction-free, so the stored record -- and the stable id, which canonicalizes
 the endpoints for `kind="marriage"` -- is identical whichever endpoint the
-parser filed first. Pinned by `tests/test_non_bessarabian_Sterbhagen.py` (33 tests:
+parser filed first. Pinned by `tests/test_non_bessarabian_Renz.py` (33 tests:
 both row orders -> one candidate, either spouse -> one id, renumbered row ->
 same id, store round trip with an accepted status carried forward,
 `extract_relatives` fact lists empty, `crawl.process_search_hit` leaves one
