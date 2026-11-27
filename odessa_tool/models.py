@@ -743,6 +743,20 @@ class RelationCandidate:
     # against the row's positively matched child). None for exact matches
     # and for every other pattern.
     co_parent_name: str | None = None
+    # Every full-name spelling the SOURCE itself states for this named
+    # relative, when it states more than one (M070/S04). A family-sheet
+    # children row's ``m. <Given> (<AltGiven>)<Surname>`` remark states two
+    # spellings of one person, so identity reconciliation may key on either
+    # -- the record's own words, never a similarity comparison (INV-02).
+    # Empty for every candidate whose source states a single spelling.
+    alternate_names: tuple[str, ...] = ()
+    # True when this candidate is a mention that may only RECONCILE -- it can
+    # never mint a person or an edge on its own (M070/S04). A children row's
+    # remark-only ``m. <name>`` mention is such a one: the sheet's own spouse
+    # row is the authority for that person, so the remark either reopens a
+    # node already recorded for the subject or is dropped. This is what
+    # makes a bare spelling structurally unable to mint a false wife.
+    reconciliation_only: bool = False
 
 
 @dataclass

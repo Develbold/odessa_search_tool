@@ -103,4 +103,15 @@ def snapshot_extraction(
         ):
             if candidate.get(field_name) is None:
                 candidate.pop(field_name, None)
+        # M070/S04: ``alternate_names`` and ``reconciliation_only`` are
+        # additive optional fields on the established contract -- a
+        # children-row marriage remark states its extra spellings and its
+        # reconcile-only routing, every other candidate carries the empty
+        # defaults. They are omitted while empty/False, so every pre-S04
+        # golden entry keeps its exact bytes and the keys appear only on the
+        # remark candidate that actually carries them.
+        if not candidate.get("alternate_names"):
+            candidate.pop("alternate_names", None)
+        if not candidate.get("reconciliation_only"):
+            candidate.pop("reconciliation_only", None)
     return json.dumps(payload, sort_keys=True, ensure_ascii=False)

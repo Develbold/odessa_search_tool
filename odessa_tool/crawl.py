@@ -286,6 +286,9 @@ def _recorded_agreeing_spouse(
     birth_year: str | None,
     birth_place: str | None,
     variant_table: VariantTable,
+    *,
+    alternate_names: tuple[str, ...] = (),
+    allow_data_less: bool = False,
 ) -> Person | None:
     """The subject's already-recorded spouse this mention names, or None
     (M070/S04).
@@ -300,34 +303,53 @@ def _recorded_agreeing_spouse(
 
     Reconciliation is positive-evidence only (INV-02):
 
-    - exactly ONE recorded spouse of ``subject_id`` carries the same
-      canonical name key (two same-named spouses are a real serial-marriage
-      shape -- never pick between them);
-    - the mention states its OWN birth data, and every stated pair is EXACTLY
-      equal to the spouse's recorded value (``_stated_birth_data_exactly_equal``
-      -- same extracted year, ``normalize_place``-equal place). A data-less
-      mention, a disagreeing one, and a within-tolerance-but-different year
-      keep the normal routing exactly.
+    - exactly ONE recorded spouse of ``subject_id`` carries a canonical name
+      key the mention states (two same-named spouses are a real
+      serial-marriage shape -- never pick between them). ``alternate_names``
+      are the further full-name spellings the SOURCE states for this
+      mention (a children row's ``m. <Given> (<AltGiven>)<Surname>`` remark
+      states both), so the record's own words can bind while no similarity
+      comparison is made;
+    - either the mention states its OWN birth data and every stated pair is
+      EXACTLY equal to the spouse's recorded value
+      (``_stated_birth_data_exactly_equal`` -- same extracted year,
+      ``normalize_place``-equal place), or the caller passes
+      ``allow_data_less`` for a row-scoped mention that states no birth data
+      at all (a remark), in which case the exactly-one-name match is the
+      whole evidence. A disagreeing or within-tolerance-but-different year
+      keeps the normal routing exactly, and the default (``allow_data_less
+      = False``) keeps the data-stating contract for every other call site.
 
     Returning the recorded spouse lets the caller use its own identity-index
     suffix, so ``get_or_create_person`` hands back the SAME node instead of
     minting a fresh duplicate."""
-    key = person_identity_key(given, surname, variant_table)
-    if not key.is_matchable:
+    stated_names: list[tuple[str, str]] = [(given, surname)]
+    stated_names.extend(split_full_name(alternate) for alternate in alternate_names)
+    wanted: set[tuple[str, str]] = set()
+    for name_given, name_surname in stated_names:
+        if not name_given or not name_surname:
+            continue
+        name_key = person_identity_key(name_given, name_surname, variant_table)
+        if name_key.is_matchable:
+            wanted.add((name_key.given, name_key.surname))
+    if not wanted:
         return None
-    wanted = (key.given, key.surname)
     matches: list[Person] = []
     for spouse_id in graph.spouses_of(subject_id):
         spouse = graph.get_person(spouse_id)
         spouse_key = person_identity_key(
             spouse.primary_given, spouse.primary_surname, variant_table,
         )
-        if (spouse_key.given, spouse_key.surname) == wanted:
+        if (spouse_key.given, spouse_key.surname) in wanted:
             matches.append(spouse)
     if len(matches) != 1:
         return None
     if not (birth_year or birth_place):
-        return None
+        # A mention with no birth data of its own: the exactly-one-name match
+        # is all the evidence there is, so it is only usable for a mention
+        # whose own source row states the marriage without stating data (a
+        # name-only remark). Every other call site keeps declining.
+        return matches[0] if allow_data_less else None
     spouse = matches[0]
     if not _stated_birth_data_exactly_equal(spouse, birth_year, birth_place):
         return None
@@ -4340,11 +4362,18 @@ def process_search_hit(
         # suffix only because identity resolution is order-dependent, and
         # minting would leave two wife nodes and two marriage edges for one
         # marriage fact. Positive data agreement only; a data-less or
-        # disagreeing mention keeps the ordinary route.
+        # disagreeing mention keeps the ordinary route -- except a
+        # row-scoped REMARK mention (``reconciliation_only``), which may
+        # name either of the two spellings its own source states and whose
+        # source row states no birth data at all. Such a mention can only
+        # REOPEN a recorded spouse: it never mints a person and never adds a
+        # second edge for a marriage already recorded (section 80).
         recorded_spouse = (
             _recorded_agreeing_spouse(
                 graph, edge_subject.id, rel_given, rel_surname,
                 rel_birth_year, rel_birth_place, variant_table,
+                alternate_names=candidate.alternate_names,
+                allow_data_less=candidate.reconciliation_only,
             )
             if candidate.relation_type == "spouse"
             else None
@@ -4357,6 +4386,27 @@ def process_search_hit(
                 "subject=%s spouse=%s field=candidate",
                 edge_subject.id, recorded_spouse.id,
             )
+            if candidate.reconciliation_only:
+                # The remark's whole job was to prove this mention is the
+                # spouse already on record, so the edge and the marriage fact
+                # are already established -- adding them again from a second
+                # pattern name would double the edge (section 80).
+                logger.debug(
+                    "[spouse-reconcile] action=keep-single-edge "
+                    "subject=%s spouse=%s field=candidate",
+                    edge_subject.id, recorded_spouse.id,
+                )
+                continue
+        elif candidate.reconciliation_only:
+            # A name-only remark with no recorded spouse to reopen names
+            # nobody this crawl can place: the remark is a spelling hint, not
+            # a person source. Drop it -- never mint (INV-02).
+            logger.debug(
+                "[spouse-reconcile] action=drop-unreconciled-remark "
+                "subject=%s subject_mention=%s",
+                edge_subject.id, "spouse-remark",
+            )
+            continue
         else:
             candidate_suffix = candidate_extraction_suffix or graph.resolve_identity_suffix(
                 rel_given, rel_surname, variant_table, rel_birth_year, rel_birth_place,

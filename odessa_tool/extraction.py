@@ -47,6 +47,7 @@ if TYPE_CHECKING:  # the runtime import is lazy, inside extract_relatives
 
 from .models import DeathContext, RelationCandidate, RelationType
 from .normalization import (
+    VariantTable,
     _default_variant_table,
     normalize_name,
     normalize_place,
@@ -459,6 +460,102 @@ def _split_couple_summary_death(
     return None
 
 
+# A marriage remark's name tail: ``m. <Given> <Surname>``, ``m. <Given>
+# (<AltGiven>)<Surname>`` or ``m. <Given> (<MaidenSurname>)``. The
+# parenthetical is an explicit ALTERNATE-NAME statement the record makes --
+# an alternate given name when a surname follows it, the surname itself when
+# nothing does -- so reading it is reading the source, never a similarity
+# guess (INV-02). ``_SPOUSE_REMARK_PAREN_RE`` splits it; the plain form is
+# left to ``split_full_name``.
+_SPOUSE_REMARK_PAREN_RE = re.compile(
+    r"^(?P<given>[^()]+?)\s*\((?P<hint>[^()]+)\)\s*(?P<tail>.+)?$"
+)
+_SPOUSE_REMARK_TRAILING_NOISE = " .,;:?"
+
+
+def _marriage_remark_name(remarks: str) -> str | None:
+    """The person a children row's ``m. <name>`` remark names, or None.
+
+    A children row in a family-group sheet states the child's own marriage
+    as a free-text remark. Two shapes share the prefix and must not be
+    confused with a date: ``m. 27 Jan 1902`` is a marriage date (handled by
+    ``_parse_remarks``) while ``m. Lena (Helene)Unrath`` names the spouse.
+    Only the latter is returned here.
+
+    The couple-summary shape (``m. <name>, d. <date>``) keeps its own
+    reader (``_split_couple_summary_death``) because it also carries the
+    spouse's death; this helper is the name-only route, so a child row's
+    spouse mention survives even when it states no date and no death --
+    the mention section 80's doubled marriage edge is minted from."""
+    looks_like_date = re.compile(rf"^(?:\d|{_MONTH_RE}\b)", re.IGNORECASE)
+    for part in re.split(r",\s*", remarks):
+        marriage = re.match(r"(?i)^m\.\s*(.+)$", part.strip())
+        if not marriage:
+            continue
+        name = marriage.group(1).strip()
+        if not name or looks_like_date.match(name):
+            continue
+        return name
+    return None
+
+
+def _spouse_remark_spellings(
+    raw: str,
+) -> tuple[tuple[str, str], tuple[tuple[str, str], ...]] | None:
+    """The name spellings one ``m. <name>`` remark states.
+
+    Returns ``((primary_given, primary_surname), all_spellings)`` or None
+    when the text names nobody. The record itself writes the alternates:
+
+    * ``Lena (Helene)Unrath`` -> ``Lena Unrath`` and ``Helene Unrath``
+      (an alternate GIVEN name -- the parenthetical sits before the
+      surname, with or without a space);
+    * ``Elfriede (Quellenfeld)`` -> ``Elfriede Quellenfeld`` (the
+      parenthetical is the surname: the maiden-name form);
+    * ``Johann Morgenbach`` -> ``Johann Morgenbach``.
+
+    Every spelling is one the source states, so the caller may reconcile
+    any of them against an already-recorded identity. Nothing here compares
+    spellings to each other (INV-02): each is keyed on its own through the
+    curated variant table."""
+    text = raw.strip().strip(_SPOUSE_REMARK_TRAILING_NOISE)
+    if not text:
+        return None
+    match = _SPOUSE_REMARK_PAREN_RE.match(text)
+    if match:
+        given = match.group("given").strip()
+        hint = match.group("hint").strip()
+        tail = (match.group("tail") or "").strip()
+        if tail:
+            # ``<Given> (<AltGiven>)<Surname>``: the parenthetical is an
+            # alternate given name the record states for the same person.
+            spellings = [(given, tail), (hint, tail)]
+        else:
+            # ``<Given> (<Surname>)``: the parenthetical IS the surname.
+            spellings = [(given, hint)]
+    else:
+        given, surname = split_full_name(text)
+        if not given or not surname:
+            return None
+        spellings = [(given, surname)]
+
+    deduped: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for spelling_given, spelling_surname in spellings:
+        spelling_given = spelling_given.strip(_SPOUSE_REMARK_TRAILING_NOISE).strip()
+        spelling_surname = spelling_surname.strip(_SPOUSE_REMARK_TRAILING_NOISE).strip()
+        if not spelling_given or not spelling_surname:
+            continue
+        key = (normalize_name(spelling_given), normalize_name(spelling_surname))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append((spelling_given, spelling_surname))
+    if not deduped:
+        return None
+    return deduped[0], tuple(deduped)
+
+
 @dataclass(frozen=True)
 class _PersonRow:
     """One parsed row of a family-group sheet.
@@ -506,12 +603,17 @@ class _PersonRow:
     spouse_remark_name: str | None = None
     spouse_death_year: str | None = None
     spouse_death_place: str | None = None
+    # A CHILD row's NAME-ONLY marriage remark (M070/S04): the row says
+    # "m. <name>" and the tail names a person rather than a date -- the
+    # child married this person. Unlike ``spouse_remark_name`` this carries
+    # no death; it exists so a remark-only mention is reconciled against an
+    # already-recorded spouse before any node is minted (section 80).
+    marriage_remark_name: str | None = None
     # A children-row emigration remark (M062/S01): the cell said "to
     # Canada" / "nach Caucasus", so this row states where the person went
     # instead of a birthplace. ``birth_place`` stays None for such a row and
     # the verbatim source line (``raw``) is the claim's evidence.
     emigration_destination: str | None = None
-
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
         surname = self.surname or fallback_surname
@@ -650,6 +752,7 @@ def _row_from_fields(
     spouse_remark_name: str | None = None
     spouse_death_year: str | None = None
     spouse_death_place: str | None = None
+    marriage_remark_name: str | None = None
     if remarks:
         joined_remarks = ", ".join(remarks)
         facts = _parse_remarks(joined_remarks)
@@ -671,6 +774,12 @@ def _row_from_fields(
                 spouse_remark_name, spouse_death_year, spouse_death_place = couple_death
                 death_year = None
                 death_place = None
+            # The same children row can state the marriage WITHOUT stating
+            # the spouse's death ("m. Lena (Helene)Unrath"): the mention-only
+            # shape section 80's doubled marriage edge was minted from. The
+            # name is kept on the row so emission can reconcile it against
+            # the sheet's own spouse row instead of dropping it (M070/S04).
+            marriage_remark_name = _marriage_remark_name(joined_remarks)
     return _PersonRow(
         given=given, surname=surname,
         birth_year=birth_year, birth_place=birth_place,
@@ -682,6 +791,7 @@ def _row_from_fields(
         spouse_remark_name=spouse_remark_name,
         spouse_death_year=spouse_death_year,
         spouse_death_place=spouse_death_place,
+        marriage_remark_name=marriage_remark_name,
         emigration_destination=emigration_destination,
     )
 
@@ -1593,7 +1703,56 @@ def _family_sheet_candidates(
     # the shared structure's order, so the exclude-own-block rule in the
     # record-context lookups cannot drift from the context builder's
     # indices (they enumerate the same tuple).
-    for block_index, (block_lines, sheet) in enumerate(_parsed_family_sheets(document_text)):
+    parsed_sheets = _parsed_family_sheets(document_text)
+    # The document's own stated couples, indexed once (M070/S04): a children
+    # row's ``m. <name>`` remark names the child's spouse, and when THIS
+    # document also carries that person's own ``husband:``/``wife:`` row the
+    # remark is reconciled onto it -- the remark is then emitted with the
+    # row's spelling and birth data instead of as a dataless second spelling
+    # (section 80's doubled marriage edge). Same document-wide row pool the
+    # M047/S02 death-override resolver reads; no new comparison vocabulary.
+    document_spouse_rows: list[_PersonRow] = []
+    _indexed_row_ids: set[int] = set()
+    for _parsed_block_lines, _parsed_sheet in parsed_sheets:
+        if _parsed_sheet is None:
+            continue
+        for _candidate_row in (
+            *_parsed_sheet.husbands,
+            *(_extra for _couple in _parsed_sheet.couples for _extra in _couple.extra_husbands),
+            *_parsed_sheet.wives,
+        ):
+            if id(_candidate_row) in _indexed_row_ids:
+                continue
+            _indexed_row_ids.add(id(_candidate_row))
+            if _candidate_row.full_name() is None:
+                continue
+            document_spouse_rows.append(_candidate_row)
+
+    def _document_spouse_row_for(
+        spellings: tuple[tuple[str, str], ...], variant_table: VariantTable,
+    ) -> _PersonRow | None:
+        """The ONE row of this document a remark's spellings name, or None.
+
+        Every stated spelling is keyed on its own (``person_identity_key``,
+        curated variant table -- never similarity, INV-02). Exactly one row
+        must match: zero means the document never names this person (the
+        remark stays a bare spelling) and two-plus means the document itself
+        cannot place her, so neither is bound."""
+        wanted = {
+            person_identity_key(given, surname, variant_table)
+            for given, surname in spellings
+        }
+        matches = [
+            row for row in document_spouse_rows
+            if person_identity_key(
+                row.given or "", row.surname or "", variant_table,
+            ) in wanted
+        ]
+        if len(matches) != 1:
+            return None
+        return matches[0]
+
+    for block_index, (block_lines, sheet) in enumerate(parsed_sheets):
         if sheet is None:
             continue
         snippet = "\n".join(block_lines)[:400]
@@ -1839,6 +1998,8 @@ def _family_sheet_candidates(
         def add(
             raw_name: str | None, role: str, relation_type: RelationType, pattern_name: str,
             birth_year: str | None = None, birth_place: str | None = None,
+            alternate_names: tuple[str, ...] = (),
+            reconciliation_only: bool = False,
         ) -> None:
             if not raw_name or not _looks_like_name(raw_name):
                 return
@@ -1865,6 +2026,8 @@ def _family_sheet_candidates(
                     birth_place=birth_place,
                     context_birth_year=context_birth_year,
                     context_birth_place=context_birth_place,
+                    alternate_names=alternate_names,
+                    reconciliation_only=reconciliation_only,
                 )
             )
 
@@ -2314,6 +2477,50 @@ def _family_sheet_candidates(
                     if normalize_name(sibling.given or "") == normalize_name(subject_given):
                         continue
                     fact(sibling, family_surname, _collision_suffix_for(sibling))
+                # M070/S04 (section 80): the subject's own row can state the
+                # marriage as a name-only remark ("m. Lena (Helene)Unrath")
+                # whose spelling differs from the spouse's own ``wife:``/
+                # ``husband:`` row in another document. Emit it as a
+                # RECONCILIATION-ONLY spouse candidate: when this document
+                # also carries that spouse's own row, the remark takes that
+                # row's spelling and stated birth data (the sheet's own
+                # spouse row is the authority), and crawl reopens the
+                # already-recorded spouse instead of minting a second node.
+                # Without a recorded spouse the mention is dropped -- a bare
+                # spelling never mints a person (INV-02: two real people are
+                # never fused by a name that carries no data).
+                if subject_row.marriage_remark_name:
+                    _remark = _spouse_remark_spellings(subject_row.marriage_remark_name)
+                    if _remark is not None:
+                        (_primary_given, _primary_surname), _all_spellings = _remark
+                        _sheet_spouse_row = _document_spouse_row_for(
+                            _all_spellings, _default_variant_table(),
+                        )
+                        add(
+                            f"{_primary_given} {_primary_surname}",
+                            "subject-is-spouse", "spouse",
+                            "family_sheet_spouse_remark",
+                            birth_year=(
+                                _sheet_spouse_row.birth_year
+                                if _sheet_spouse_row is not None else None
+                            ),
+                            birth_place=(
+                                _sheet_spouse_row.birth_place
+                                if _sheet_spouse_row is not None else None
+                            ),
+                            alternate_names=tuple(
+                                f"{given} {surname}"
+                                for given, surname in _all_spellings[1:]
+                            ),
+                            reconciliation_only=True,
+                        )
+                        _log.debug(
+                            "[spouse-remark] action=emit source=%s "
+                            "spellings=%d sheet_row=%s",
+                            document_url,
+                            len(_all_spellings),
+                            "yes" if _sheet_spouse_row is not None else "no",
+                        )
                 for gp in sheet.extra_grandparents:
                     fact(gp)
 
