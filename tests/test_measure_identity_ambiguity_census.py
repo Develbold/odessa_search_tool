@@ -101,17 +101,126 @@ def test_split_rejoin_classes_hold_the_golden_floor():
     script = _load_script()
     result = script.measure_split_rejoin_classes()
 
+    assert result["clusters"] == 5
+    assert result["attributed"] == 5
+    assert result["perturbed"] == []
     classes = result["classes"]
-    assert classes["multiple_agreeing_variants"]["after"] == "new_identity"
-    assert classes["no_agreeing_variant"]["after"] == "new_identity"
-    assert classes["no_key_residual"]["after"] == "default"
-    assert classes["data_less_variant"]["after"] == "new_identity"
-    # The M060/S03 exact-suffix route is the one measured before/after:
-    # off it stays on the default (a correct rejoin lost), on it rejoins.
-    assert classes["exact_suffix_golden"]["before"] == "default"
-    assert classes["exact_suffix_golden"]["after"] == "correct_rejoin"
-    assert result["correct_lost_before"] == 1
+
+    # The four conservative classes: every designed case resolves the same
+    # way with the M060/S03 route off and on. The counts are observed, so a
+    # class of two cases reports 2 -- not a literal 1.
+    for name, word in (
+        ("multiple_agreeing_variants", "new_identity"),
+        ("no_agreeing_variant", "new_identity"),
+        ("no_key_residual", "default"),
+        ("data_less_variant", "new_identity"),
+    ):
+        row = classes[name]
+        assert row["count"] == 2, name
+        assert row["before"] == word, name
+        assert row["after"] == word, name
+        assert row["before_count"] == {word: 2}, name
+        assert row["after_count"] == {word: 2}, name
+        assert row["correct_lost_before"] == 0, name
+        assert row["correct_lost_after"] == 0, name
+
+    # The class PRE-CONDITION, computed with the engine's own predicate: the
+    # multiple-agreement class really had two candidates for the same fact,
+    # and the data-less class really had none that could agree.
+    assert classes["multiple_agreeing_variants"]["agreeing_variants"] == 4
+    assert classes["data_less_variant"]["agreeing_variants"] == 0
+
+    # The exact-suffix route is the one measured before/after: off, both
+    # designed exact rejoins (a year-keyed and a place-keyed split identity)
+    # fall back to the default -- correct rejoins lost; on, they land on the
+    # variant that states the fact's own data.
+    golden = classes["exact_suffix_golden"]
+    assert golden["count"] == 2
+    assert golden["before"] == "default"
+    assert golden["after"] == "correct_rejoin"
+    assert golden["before_count"] == {"default": 2}
+    assert golden["after_count"] == {"correct_rejoin": 2}
+    assert golden["correct_lost_before"] == 2
+    assert golden["correct_lost_after"] == 0
+
+    assert result["correct_lost_before"] == 2
     assert result["correct_lost_after"] == 0
+
+
+def test_a_lost_correct_rejoin_is_a_loud_failure(monkeypatch, capsys):
+    """The golden floor must be measured, not asserted: with the exact-suffix
+    route inert the two correct rejoins are lost, the census says so, and the
+    CLI exits non-zero instead of printing a plausible-looking zero."""
+    script = _load_script()
+    monkeypatch.setattr(
+        script.PersonGraph, "resolve_identity_suffix", lambda *a, **k: None,
+    )
+
+    result = script.measure_split_rejoin_classes()
+    # Every case whose ground truth is not the default identity is lost: the
+    # four conservative classes (2 cases each, all "a new node") plus the two
+    # golden-floor rejoins, while the two no-key cases legitimately keep the
+    # default.
+    assert result["correct_lost_after"] == 8
+    assert result["correct_lost_before"] == 8
+    assert result["classes"]["exact_suffix_golden"]["correct_lost_after"] == 2
+    assert result["attributed"] < result["clusters"]
+
+    assert script.main(["--section", "split-rejoin"]) == 1
+    capsys.readouterr()
+
+
+def test_a_class_split_across_two_answers_is_a_loud_failure(monkeypatch, capsys):
+    """Two cases in one class that resolve differently are not an
+    attribution: the class reports ``mixed`` and the census fails."""
+    script = _load_script()
+    monkeypatch.setattr(
+        script, "_SPLIT_REJOIN_CLASSES",
+        {
+            "contradictory": (
+                script._SplitRejoinCase(
+                    script._case_no_key_residual_without_variant, "1912", None,
+                ),
+                script._SplitRejoinCase(
+                    script._case_data_less_variant, "1914", None,
+                ),
+            )
+        },
+    )
+
+    result = script.measure_split_rejoin_classes()
+    row = result["classes"]["contradictory"]
+    assert row["before"] == "mixed"
+    assert row["after"] == "mixed"
+    assert row["before_count"] == {"default": 1, "new_identity": 1}
+    assert row["correct_lost_after"] == 0
+    assert result["attributed"] == 0
+
+    assert script.main(["--section", "split-rejoin"]) == 1
+    assert "default=1+new_identity=1" in capsys.readouterr().out
+
+
+def test_a_perturbed_conservative_class_is_a_loud_failure(monkeypatch, capsys):
+    """If the route ever starts changing a conservative class' answer, that
+    class is reported perturbed and the census fails: the classes are
+    measured, not assumed to be route-proof."""
+    script = _load_script()
+    original = script._observe_split_rejoin_case
+
+    def _perturbing(case, *, exact_route):
+        observation = original(case, exact_route=exact_route)
+        if exact_route and observation["disposition"] == "new_identity":
+            observation = dict(observation, disposition="default")
+        return observation
+
+    monkeypatch.setattr(script, "_observe_split_rejoin_case", _perturbing)
+
+    result = script.measure_split_rejoin_classes()
+    assert "multiple_agreeing_variants" in result["perturbed"]
+    assert result["attributed"] < result["clusters"]
+
+    assert script.main(["--section", "split-rejoin"]) == 1
+    capsys.readouterr()
 
 
 def test_text_output_is_name_free_and_deterministic(capsys):
@@ -124,9 +233,14 @@ def test_text_output_is_name_free_and_deterministic(capsys):
 
     assert "grandparent_reconciliation:" in first
     assert "split_rejoin:" in first
-    assert "correct_lost before=1 after=0" in first
-    # No synthetic name, place or id may appear in the census output.
-    for forbidden in ("Quellenfeld", "Mueller", "Weber", "Arzis", "Friedenstal", "P1"):
+    assert "correct_lost before=2 after=0" in first
+    # No synthetic name, place or id may appear in the census output --
+    # including the lower-case normalized place the place-keyed golden case
+    # is indexed under.
+    for forbidden in (
+        "Quellenfeld", "Mueller", "Weber", "Anna", "Jakob",
+        "Arzis", "arzis", "Tarutino", "tarutino", "Friedenstal", "P1",
+    ):
         assert forbidden not in first
 
 
@@ -135,7 +249,15 @@ def test_json_output_carries_the_same_counts(capsys):
     assert script.main(["--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["grandparent"]["attributed"] == 3
-    assert payload["split_rejoin"]["correct_lost_after"] == 0
+    split = payload["split_rejoin"]
+    assert split["clusters"] == 5
+    assert split["attributed"] == 5
+    assert split["perturbed"] == []
+    assert split["correct_lost_before"] == 2
+    assert split["correct_lost_after"] == 0
+    assert split["classes"]["exact_suffix_golden"]["after_count"] == {
+        "correct_rejoin": 2,
+    }
 
 
 def test_section_filter_measures_only_the_requested_group(capsys):

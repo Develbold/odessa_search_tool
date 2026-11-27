@@ -1118,13 +1118,18 @@ before/after node counts there.
 ### M070/S05 record -- the split-rejoin classes measured before/after the exact-suffix route (2026-11-26, name-free)
 
 `scripts/measure_identity_ambiguity_census.py --section split-rejoin` reports
-the four conservative classes and the exact-suffix golden floor before and
-after the M060/S03 route: multiple agreeing variants / no agreeing variant /
-a data-less variant stay a new identity, the no-conflict-no-key residual
-stays on the default, and the golden floor moves `default -> correct_rejoin`
-with `correct_lost before=1 after=0`. The census is synthetic and offline;
-the reviewer's real-corpus before/after node counts remain the owed operator
-step named above.
+the four conservative classes and the exact-suffix golden floor as COUNTS of
+designed cases, before and after the M060/S03 route: multiple agreeing
+variants / no agreeing variant / a data-less variant stay a new identity, the
+no-conflict-no-key residual stays on the default, and the golden floor moves
+`default -> correct_rejoin` with `correct_lost before=2 after=0` (two designed
+exact rejoins, one keyed on the stated year and one on the stated place).
+Each class' count is the number of cases that actually resolved that way
+against a declared ground truth, and the CLI fails when a class' cases split
+across two answers (`mixed`), when the route perturbs a conservative class,
+or when any correct rejoin is lost after the route. The census is synthetic
+and offline; the reviewer's real-corpus before/after node counts remain the
+owed operator step named above.
 
 ## 19. Warning-verdict replay: the identity-note residual, the url-less-kind truncation coupling, and the corpus measurement still owed (M004/S03 T04)
 
