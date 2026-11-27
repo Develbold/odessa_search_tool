@@ -13,6 +13,13 @@ The seam test drives the real ``crawl.process_search_hit`` path with a
 deliberately diverging resolver (monkeypatched ``resolve_identity_suffix``)
 so the pre-fix duplicate is reproducible without depending on crawl order.
 Synthetic pool names only (INV-05).
+
+The second half pins the section-80 ROUTE: a children row's name-only
+``m. <name>`` remark names the same wife under a different source spelling
+than her own ``wife:`` row, states no birth data of its own, and is
+emitted as a reconciliation-only candidate. It may reopen the recorded
+spouse (one node, one edge) and is otherwise dropped -- a bare spelling
+never mints a person.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from __future__ import annotations
 import logging
 
 from odessa_tool import crawl
+from odessa_tool.extraction import extract_relatives
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
@@ -173,3 +181,165 @@ def test_reconciliation_declines_between_two_same_named_spouses():
         graph, husband.id, "Elfriede", "Quellenfeld",
         "22 Aug 1914", "Gnadental", table,
     ) is None
+
+
+# ---------------------------------------------------------------------------
+# Section 80: the children row's name-only ``m. <name>`` remark
+#
+# The couple's own sheet names the wife in her ``wife:`` row; the husband's
+# parents' sheet names the same wife in his children-row remark under a
+# DIFFERENT given-name spelling, and states no birth data for her. Nothing
+# here compares the two spellings (INV-02): the remark carries the record's
+# own parenthetical as an alternate spelling, and reconciliation reopens the
+# already-recorded wife through that stated spelling.
+# ---------------------------------------------------------------------------
+
+_COUPLE_SHEET_URL = "https://example.invalid/tannberg-couple-sheet.txt"
+_PARENTS_SHEET_URL = "https://example.invalid/tannberg-parents-sheet.txt"
+
+_COUPLE_SHEET = (
+    "husband:   Tannberg       Emil            13 Feb 1892 Neu Arzis   m. 31 May 1938 in Alt Arzis\n"
+    "wife:      Tannberg       Rosine            22 Aug 1914 Gnadental\n"
+    "children:                 Otto              4 Nov 1939 Kaschpalat\n"
+)
+
+_PARENTS_SHEET = (
+    "husband:   Tannberg       Gustav            1 Jan 1860 Neu Arzis\n"
+    "wife:      Dornbrunn      Wilhelmine        1 Jan 1862 Neu Arzis\n"
+    "children:                 Emil            13 Feb 1892 Neu Arzis   m. Lina (Rosine)Tannberg\n"
+)
+
+_BOTH_SHEETS = _COUPLE_SHEET + "\n" + _PARENTS_SHEET
+
+_DATE_REMARK_SHEET = _PARENTS_SHEET.replace(
+    "m. Lina (Rosine)Tannberg", "m. 31 May 1938 in Alt Arzis",
+)
+
+
+def _new_case() -> tuple[PersonGraph, object]:
+    graph = PersonGraph()
+    husband = graph.get_or_create_person("Emil", "Tannberg", load_variant_table(), 0)
+    return graph, husband
+
+
+def _apply(graph, person, text, url):
+    crawl.process_search_hit(
+        graph, person, "Emil", "Tannberg", text, url, 0,
+        config=None, variant_table=load_variant_table(), logger=_LOG, queue=None,
+    )
+
+
+def _remark_wife_candidates(text: str):
+    return [
+        candidate for candidate in extract_relatives(
+            text, "Emil", "Tannberg", _PARENTS_SHEET_URL,
+        ).relatives
+        if candidate.reconciliation_only
+    ]
+
+
+def _tannberg_wives(graph: PersonGraph):
+    """The wife under either of the two source spellings. ``Lina`` and
+    ``Rosine`` are not variant-table groups, so the pre-fix route cannot
+    merge them by name alone -- only the remark's stated alternate can."""
+    return [
+        person for person in graph.people()
+        if person.primary_surname.lower() == "tannberg"
+        and person.primary_given.lower() in ("rosine", "lina")
+    ]
+
+
+def _strip_remark_guard(monkeypatch):
+    """Re-emit a name-only remark in its PRE-fix shape: an ordinary,
+    data-less spouse candidate with no source-stated alternates. That is
+    the route that minted the second wife node, so the pin below proves the
+    regression is non-vacuous."""
+    original = crawl.extract_relatives
+
+    def stripped(*args, **kwargs):
+        result = original(*args, **kwargs)
+        for candidate in result.relatives:
+            if candidate.reconciliation_only:
+                candidate.reconciliation_only = False
+                candidate.alternate_names = ()
+        return result
+
+    monkeypatch.setattr(crawl, "extract_relatives", stripped)
+
+
+def test_remark_under_a_second_spelling_exports_one_wife_and_one_marriage(caplog):
+    caplog.set_level(logging.DEBUG)
+    graph, husband = _new_case()
+    _apply(graph, husband, _COUPLE_SHEET, _COUPLE_SHEET_URL)
+
+    recorded = _tannberg_wives(graph)
+    assert len(recorded) == 1, "the couple sheet records exactly one wife"
+    wife_id = recorded[0].id
+
+    subject = graph.get_person(husband.id)
+    _apply(graph, subject, _PARENTS_SHEET, _PARENTS_SHEET_URL)
+
+    wives = _tannberg_wives(graph)
+    assert [wife.id for wife in wives] == [wife_id], (
+        "the remark's spelling must reopen the recorded wife, not mint a "
+        "second node for one marriage"
+    )
+    assert graph.spouses_of(subject.id) == [wife_id]
+    assert len(graph.recorded_marriages()) == 1
+    # The ledger shows the whole path: the remark reopened a recorded spouse
+    # and the existing edge was kept, so no second edge was added.
+    assert "action=reuse-recorded-spouse" in caplog.text
+    assert "action=keep-single-edge" in caplog.text
+    assert "action=drop-unreconciled-remark" not in caplog.text
+
+
+def test_without_the_remark_guard_the_second_spelling_mints_a_false_wife(monkeypatch):
+    """Non-vacuity: with the pre-fix emission shape the SAME two documents
+    leave two wife nodes and two spouse edges for one marriage fact."""
+    graph, husband = _new_case()
+    _apply(graph, husband, _COUPLE_SHEET, _COUPLE_SHEET_URL)
+    _strip_remark_guard(monkeypatch)
+
+    subject = graph.get_person(husband.id)
+    _apply(graph, subject, _PARENTS_SHEET, _PARENTS_SHEET_URL)
+
+    wives = _tannberg_wives(graph)
+    assert {wife.primary_given for wife in wives} == {"Rosine", "Lina"}
+    assert len(graph.spouses_of(subject.id)) == 2
+
+
+def test_bare_remark_spelling_mints_no_false_wife(caplog):
+    """A remark whose spelling no recorded spouse carries names nobody this
+    crawl can place: zero new people, zero edges, zero marriages."""
+    caplog.set_level(logging.DEBUG)
+    graph, husband = _new_case()
+
+    _apply(graph, husband, _PARENTS_SHEET, _PARENTS_SHEET_URL)
+
+    assert [p for p in graph.people() if p.primary_given.lower() == "lina"] == []
+    assert _tannberg_wives(graph) == []
+    assert graph.spouses_of(husband.id) == []
+    assert graph.recorded_marriages() == []
+    assert "action=drop-unreconciled-remark" in caplog.text
+
+
+def test_remark_states_both_spellings_and_takes_the_sheets_own_spouse_row():
+    """One document carrying both the remark and the wife's own row: the
+    remark is emission-mode reconciliation-only, carries the record's own
+    alternate spelling, and takes the sheet row's birth data (the row is the
+    authority for that person)."""
+    candidates = _remark_wife_candidates(_BOTH_SHEETS)
+
+    assert len(candidates) == 1
+    remark = candidates[0]
+    assert remark.pattern_name == "family_sheet_spouse_remark"
+    assert remark.relation_type == "spouse"
+    assert remark.raw_name == "Lina Tannberg"
+    assert remark.alternate_names == ("Rosine Tannberg",)
+    assert (remark.birth_year, remark.birth_place) == ("22 Aug 1914", "Gnadental")
+
+
+def test_marriage_date_remark_is_never_a_spouse_name():
+    """``m. 31 May 1938`` states the child's marriage DATE, not a spouse
+    name: no reconciliation-only candidate is emitted for it."""
+    assert _remark_wife_candidates(_DATE_REMARK_SHEET) == []
