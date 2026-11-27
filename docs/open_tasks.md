@@ -1481,14 +1481,31 @@ both network-free by construction:
   .odessa_cache --given <G> --surname <S>` (exits 2 if the search form
   is not yet in that cache).
 
-- *(S02's recorded monitoring gap, still open after this slice)*  Tier
-  ordering is observable only in the log stream and the TUI Queue row:
-  nothing persists a per-run metric, and no post-run tier summary is
-  printed or written.  Until something does, the only way to produce
-  the numbers this section's operator step asks for is to read logs by
-  hand or run `compare_search_order.py --mode cache` as a one-off.
-  A future slice could persist a tier histogram next to the sanity
-  summary (the graph already carries every person's tier).
+- *(S02's recorded monitoring gap -- closed in M072/S02)*  Tier ordering
+  used to be observable only in the log stream and the TUI Queue row:
+  nothing persisted a per-run metric.  `crawl.run_crawl` now writes
+  `<output_dir>/<export_base_name>_tier_histogram.json` next to the other
+  post-run artefacts (the kinship files, the review index) on every run.
+  It carries two views: `search_tiers` with `search_order` -- the (name,
+  tier) pair of every person this run actually searched, in pop order,
+  i.e. exactly the numbers and names the per-pop `[depth N] Searching for
+  <name> (tier: ...)` lines carried -- and `graph_tiers` with
+  `graph_people`, the finished graph's per-person tier histogram from
+  `PersonGraph.lineage()`.  The count blocks are name-free; the
+  `search_order` detail repeats the run log's names, so the file is a
+  personal-data artefact of the same class as `_kinship.csv` (it lives in
+  --output-dir, never in a tracked file).  The two views answer different questions and
+  can legitimately differ: the whole-graph histogram is identical for
+  every strategy that ends with the same people in the graph, so the
+  acceptance comparison reads `search_tiers` (the people actually
+  reached), not the graph totals.  `compare_search_order.py` now reads the
+  persisted artefact per run instead of hand-parsing log lines, and a
+  missing/malformed artefact raises rather than reporting zeros; the
+  script's scratch output dir is a temp dir, so it never litters the
+  operator's `odessa_results/`.  A write failure is one WARNING and never
+  fails the crawl, like the kinship writers.  The live warm-cache operator
+  step above is unchanged (still the one owed operator action), and the
+  run log remains the place names appear.
 
 ## 23. M006/S01 fix state for section 21: the four fixes are landed and
 pinned offline; the 113-verdict replay measurement is staged and waiting on

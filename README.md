@@ -18,6 +18,11 @@ Output:
   a Graphviz DOT of the blood-and-affinal core) written at crawl end; see
   [The kinship graph files](#the-kinship-graph-files). They carry real
   names and can be suppressed with `--no-kinship-graph`.
+- A **tier histogram** (`<base>_tier_histogram.json`) written at crawl
+  end: the people this run searched in search order with their tier, the
+  per-tier counts, and the finished graph's per-person tier counts; see
+  [The tier histogram](#the-tier-histogram). Like the kinship files it
+  names people, so it lives in `--output-dir` and is never a tracked file.
 
 ## Important: read this before running it against the live site
 
@@ -207,6 +212,39 @@ written into `--output-dir` like the other exports, so treat them with the
 same care. `--no-kinship-graph` suppresses both for a run whose output
 leaves the machine; the crawl and the census log are unchanged either
 way. A write failure is one `WARNING` and never fails the run.
+
+### The tier histogram
+
+Every run also writes `<base>_tier_histogram.json` into `--output-dir`
+next to the kinship files. It is the durable record of **tier ordering** --
+the search-order tiers used to be observable only in the log stream (the
+per-pop `[depth N] Searching for <name> (tier: ...)` lines), which nothing
+could diff or compare. It is a **personal-data artefact** in the same class
+as the kinship files (the `search_order` detail repeats the display names
+the run log already printed), so it lives in `--output-dir` and is never a
+tracked file; the count blocks themselves carry no names.
+
+Two views, because they answer different questions:
+
+- `search_order` / `search_tiers` -- every person this run actually
+  searched, in pop order, with the tier they were served at, plus that
+  sequence's histogram. This is the run's ordering metric: under the
+  default ancestors-first strategy the tier is the queue's classification
+  at pop time, so a late-discovered ancestor that re-promotes a pending
+  entry shows up exactly as it was served.
+- `graph_tiers` / `graph_people` -- the finished graph's per-person tier
+  counts (`self`, `ancestor`, `descendant`, `collateral`, `unconnected`),
+  from `PersonGraph.lineage()`. Every tier key is always present, so a
+  zero is a measurement, not a missing key. These are whole-graph totals,
+  so two strategies that end with the same people in the graph report the
+  same numbers here; the acceptance comparison reads `search_tiers`.
+
+The keys are also written in that fixed order with two-space JSON
+indentation, so a re-run of an unchanged crawl produces byte-identical
+content. `scripts/compare_search_order.py` reads this artefact for both
+of its runs instead of hand-parsing the log lines, which is why the
+numbers it prints match what a later reader sees on disk. A write failure
+is one `WARNING` and never fails the run, like the kinship writers.
 
 ### GEDCOM export scopes
 

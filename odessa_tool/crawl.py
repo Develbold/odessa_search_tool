@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import presence
 from . import sanity
@@ -46,7 +49,7 @@ from .normalization import (
     person_identity_key,
 )
 from .review_verdicts import VerdictStore, store_path_for_index
-from .search_order import SearchQueue
+from .search_order import TIER_ORDER, SearchQueue
 from .site import discover_form, fetch_document, search_all_categories
 from .tui import CrawlState, Phase
 
@@ -5365,6 +5368,97 @@ def _log_kinship_census(
         return None
 
 
+# The per-run tier histogram's filename suffix: the CLI's export stem plus
+# this suffix, written next to the other post-run artefacts in --output-dir
+# (the kinship census/graph files, the review index).
+TIER_HISTOGRAM_SUFFIX = "_tier_histogram.json"
+
+
+def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
+    """Zero-filled tier histogram over ``TIER_ORDER``.
+
+    Every one of the five labels is always present (a zero is a measurement:
+    no entry of that tier was classified), so two histograms can be compared
+    key-by-key without treating a missing key as anything but zero.  An
+    unknown label is counted under its own key rather than dropped -- that
+    can only happen if a future classifier grows a label this module does not
+    know, and silently losing those people would make the metric lie.
+    """
+    counts = {tier: 0 for tier in TIER_ORDER}
+    for tier in tiers:
+        counts[tier] = counts.get(tier, 0) + 1
+    return counts
+
+
+def tier_histogram(graph: PersonGraph) -> dict[str, int]:
+    """Count every Person in the finished graph by its root-relative tier.
+
+    The tier is ``PersonGraph.lineage()`` -- the same classification the
+    search queue reads at pop time (via ``SearchQueue._classify``) -- so the
+    histogram is the graph's own per-person answer, not a re-derivation from
+    the log stream.  Called after every post-crawl pass, so the counts
+    describe the graph that is about to be exported; the per-version lineage
+    memo makes one call per person cheap regardless of graph size.
+
+    The root counts as ``self``; a person with no known parent-child path
+    counts as ``unconnected`` -- the same honest "not yet known" state the
+    queue serves last (INV-03: an unclassifiable entry is never dropped).
+    """
+    return _tier_counts(graph.lineage(person.id) for person in graph.people())
+
+
+def write_tier_histogram(
+    graph: PersonGraph,
+    path: Path,
+    *,
+    strategy: str,
+    search_order: list[tuple[str, str]],
+) -> dict:
+    """Persist this run's tier histogram as JSON at ``path``.
+
+    Two views, because they answer different questions:
+
+    * ``search_order`` / ``search_tiers`` -- every person this run actually
+      searched, in pop order, with the tier it was served at; ``search_tiers``
+      is the same sequence's histogram, so it carries exactly the numbers the
+      per-pop ``Searching for ... (tier: ...)`` log lines used to be read by
+      hand for.  The names are the log line's names (this file is the
+      persisted form of that diagnostic stream, like ``_kinship.csv`` it is a
+      run artefact in --output-dir, never a tracked file).  Under the default
+      ancestors-first strategy the pop tier is the queue's classify answer at
+      that moment (a late-discovered ancestor re-promotes pending entries,
+      which is exactly what the recorded sequence shows).
+    * ``graph_tiers`` -- the finished graph's per-person classification, one
+      count per tier across every Person (``tier_histogram``).
+
+    The ``search_tiers``/``graph_tiers`` blocks are counts only; the
+    ``search_order`` detail repeats the display names the run log already
+    printed at INFO, so the file is a personal-data artefact exactly like the
+    kinship files and is written into --output-dir under the same care (never
+    a tracked fixture).  Keys are written in a fixed order and the JSON is
+    deterministic, so re-running an unchanged crawl produces byte-identical
+    content.
+
+    The parent directory is created when absent, matching the kinship writers
+    (a fresh --output-dir works exactly like an existing one).  Returns the
+    payload written, so the caller can log the counts without re-reading.
+    """
+    tiers = [tier for _name, tier in search_order]
+    payload = {
+        "strategy": strategy,
+        "searched": len(search_order),
+        "search_order": [
+            {"name": name, "tier": tier} for name, tier in search_order
+        ],
+        "search_tiers": _tier_counts(tiers),
+        "graph_people": sum(1 for _ in graph.people()),
+        "graph_tiers": tier_histogram(graph),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
 def run_crawl(
     config: CrawlConfig,
     logger: logging.Logger,
@@ -5591,6 +5685,11 @@ def run_crawl(
     # drains and the downward sweep is seeded.  Tracked locally (not read
     # off the graph) so the transition runs exactly once.
     phase2_started = False
+    # M072/S02: (display name, pop tier) for every person actually searched,
+    # in pop order.  Appended at the one place a search happens (after the
+    # visited gate, next to the per-pop log line that used to be the only
+    # record), so the persisted artefact and the log can never disagree.
+    search_order: list[tuple[str, str]] = []
 
     while True:
         # M027/S02 phase transition: once the ancestors-first climb has
@@ -5685,6 +5784,7 @@ def run_crawl(
                 depth, person.display_name(), old_tier, pop_tier,
             )
         logger.info("[depth %d] Searching for %s (tier: %s)", depth, person.display_name(), pop_tier)
+        search_order.append((person.display_name(), pop_tier))
 
         search_args = (session, form_config, given, surname, logger, config.village_filter,
                        config.max_hits_per_category, state)
@@ -5918,6 +6018,43 @@ def run_crawl(
                 "Kinship graph files failed (%s: %s); continuing without them.",
                 type(exc).__name__, exc,
             )
+
+    # M072/S02: persist this run's tier histogram next to the other post-run
+    # artefacts.  Before M072 the only record of tier ordering was the
+    # per-pop "[depth N] Searching for ... (tier: ...)" log stream, which the
+    # search-order comparison had to hand-parse; this file is the durable
+    # metric it reads instead (and a per-run number no log rotation can
+    # lose).  Counts only -- no person, no name, no value -- so it is
+    # INV-05-safe to leave on for every run.  Same failure contract as the
+    # kinship graph: a write error is one WARNING and never fails the crawl.
+    try:
+        histogram_path = (
+            config.output_dir / f"{config.export_base_name}{TIER_HISTOGRAM_SUFFIX}"
+        )
+        histogram = write_tier_histogram(
+            graph, histogram_path,
+            strategy=config.search_strategy,
+            search_order=search_order,
+        )
+        logger.info(
+            "Wrote tier histogram: %s (searched %d: %s; graph %d people: %s)",
+            histogram_path,
+            histogram["searched"],
+            ", ".join(
+                f"{tier}={count}"
+                for tier, count in histogram["search_tiers"].items() if count
+            ) or "none",
+            histogram["graph_people"],
+            ", ".join(
+                f"{tier}={count}"
+                for tier, count in histogram["graph_tiers"].items() if count
+            ) or "none",
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Tier histogram failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
     # M065/S01/T04: one DEBUG line per run (per process) closing the funnel's
     # tally -- how many claims this run added versus how many write attempts
     # deduped onto a claim already recorded.  Counts only: no person, no

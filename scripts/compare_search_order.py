@@ -5,6 +5,14 @@ This script never issues a network request in either mode:
   --mode cache      replays against a real on-disk response cache with a
                     cache-only session; exits 2 if the search form is not cached.
 
+The per-strategy tier numbers come from the run's own persisted metric --
+``<output_dir>/<export_base_name>_tier_histogram.json``, written by
+``crawl.run_crawl`` (M072/S02) from the graph's per-person tier
+classification.  The script used to re-derive them by hand-parsing the
+per-pop ``[depth N] Searching for <name> (tier: ...)`` log lines; it now
+reads the artefact instead, so the numbers it prints are the same ones a
+later operator reads off disk, not a second reading of the log stream.
+
 Usage:
   python scripts/compare_search_order.py
   python scripts/compare_search_order.py --mode synthetic --max-requests 8
@@ -17,8 +25,10 @@ INV-05: all synthetic names come from SYNTHETIC_POOL in scripts/scan_personal_da
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -192,40 +202,85 @@ class _NoNetworkSentinel:
 
 
 # ---------------------------------------------------------------------------
-# Log capture
+# Persisted tier histogram (the run's durable metric)
 # ---------------------------------------------------------------------------
 
-class _SearchLogHandler(logging.Handler):
-    """Captures 'Searching for' log lines emitted by crawl.run_crawl."""
-
-    def __init__(self) -> None:
-        super().__init__(level=logging.INFO)
-        self.search_lines: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        msg = record.getMessage()
-        if "Searching for" in msg and "(tier:" in msg:
-            self.search_lines.append(msg)
+#: The five tier labels ``PersonGraph.lineage()`` returns, most-direct first.
+#: Printed in this order so a zero tier shows up where a reader expects it.
+_TIER_ORDER = ("self", "ancestor", "descendant", "collateral", "unconnected")
 
 
-def _parse_search_lines(
-    lines: list[str],
-) -> list[tuple[str, str]]:
-    """Parse '[depth N] Searching for <name> (tier: <tier>)' lines.
+class _HistogramUnavailable(RuntimeError):
+    """A crawl finished but its persisted tier histogram cannot be read.
 
-    Returns list of (display_name, tier) in search order.
+    Raised instead of falling back to the log stream: the whole point of the
+    artefact is that the numbers are read once, from disk, rather than
+    re-derived from console text that log config can drop.
     """
-    result = []
-    for line in lines:
-        # Format: "[depth N] Searching for <Name> (tier: <tier>)"
-        try:
-            after_for = line.split("Searching for ", 1)[1]
-            name_part, tier_part = after_for.rsplit(" (tier: ", 1)
-            tier = tier_part.rstrip(")")
-            result.append((name_part.strip(), tier))
-        except (IndexError, ValueError):
-            continue
-    return result
+
+
+def _histogram_path(config: CrawlConfig) -> Path:
+    return config.output_dir / f"{config.export_base_name}{crawl.TIER_HISTOGRAM_SUFFIX}"
+
+
+def _read_and_consume_histogram(config: CrawlConfig) -> dict:
+    """Read (and delete) one run's persisted tier histogram.
+
+    Consumed rather than left in place because both strategies share one
+    output dir: the second run overwrites the same path, so a leftover file
+    read after a failed write would silently report the previous run's
+    numbers.  Deleting here means a missing file is always "this run did not
+    persist one", never "a stale one survived".
+    """
+    path = _histogram_path(config)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise _HistogramUnavailable(
+            f"no tier histogram was persisted at {path}; "
+            "this run has no tier numbers to report"
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise _HistogramUnavailable(
+            f"cannot read the tier histogram at {path}: {exc}"
+        ) from exc
+    finally:
+        path.unlink(missing_ok=True)
+
+    # Fail closed on a malformed artefact rather than printing zeros: a
+    # histogram that cannot be trusted is not a measurement of zero people.
+    for key in ("search_order", "search_tiers", "graph_tiers"):
+        if key not in payload:
+            raise _HistogramUnavailable(
+                f"tier histogram at {path} is missing the {key!r} block"
+            )
+    if not isinstance(payload["search_order"], list):
+        raise _HistogramUnavailable(
+            f"tier histogram at {path} has a non-list search_order"
+        )
+    for key in ("search_tiers", "graph_tiers"):
+        if not isinstance(payload[key], dict):
+            raise _HistogramUnavailable(
+                f"tier histogram at {path} has a non-object {key!r}"
+            )
+    return payload
+
+
+def _search_order_from(payload: dict) -> list[tuple[str, str]]:
+    """The persisted (display name, tier) pairs, in the order they were served.
+
+    This is the same sequence the per-pop ``Searching for ... (tier: ...)``
+    log lines carried; the difference is that it is read from the run's own
+    artefact instead of re-parsed out of console text.
+    """
+    order: list[tuple[str, str]] = []
+    for entry in payload["search_order"]:
+        if not isinstance(entry, dict) or "name" not in entry or "tier" not in entry:
+            raise _HistogramUnavailable(
+                "tier histogram has a search_order entry without name/tier"
+            )
+        order.append((str(entry["name"]), str(entry["tier"])))
+    return order
 
 
 # ---------------------------------------------------------------------------
@@ -238,11 +293,16 @@ def _run_strategy(
     *,
     mode: str,
     cache_dir: Path | None = None,
-) -> tuple[list[tuple[str, str]], int]:
-    """Run crawl.run_crawl with the given strategy, capturing search order.
+) -> tuple[dict, int]:
+    """Run crawl.run_crawl with the given strategy and read its tier histogram.
 
-    Returns (search_order, requests_used) where search_order is a list of
-    (display_name, tier) pairs in the order they were searched.
+    Returns (search_order, requests_used) where search_order is the
+    (display name, tier) sequence read from the artefact
+    ``crawl.write_tier_histogram`` persisted for this run -- the same pairs
+    the log lines carried, minus the log parsing.  A run that persisted
+    nothing (or persisted an unreadable artefact) raises
+    ``_HistogramUnavailable``; the numbers are never re-derived from the log
+    stream and never silently defaulted to zeros.
     """
     config = CrawlConfig(
         search_strategy=strategy,
@@ -253,11 +313,9 @@ def _run_strategy(
         **config_kwargs,
     )
 
-    handler = _SearchLogHandler()
     logger = logging.getLogger(f"compare_search_order.{strategy}")
     logger.setLevel(logging.INFO)
     logger.propagate = False
-    logger.addHandler(handler)
 
     if mode == "synthetic":
         disc, search_stub, fetch_stub = _make_synthetic_stubs(config)
@@ -279,8 +337,6 @@ def _run_strategy(
         saved_session_cls = crawl.PoliteSession
         session_holder: list[_CacheOnlySession] = []
 
-        original_polite_session = PoliteSession
-
         class _CapturingCacheSession(_CacheOnlySession):
             def __init__(self, cfg: CrawlConfig, lgr: logging.Logger) -> None:
                 super().__init__(cfg, lgr)
@@ -294,9 +350,8 @@ def _run_strategy(
 
         requests_used = session_holder[0].cache_hits if session_holder else 0
 
-    logger.removeHandler(handler)
-    search_order = _parse_search_lines(handler.search_lines)
-    return search_order, requests_used
+    payload = _read_and_consume_histogram(config)
+    return _search_order_from(payload), requests_used
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +380,7 @@ def _print_strategy_report(strategy: str, order: list[tuple[str, str]], requests
     counts = _tier_counts(order)
     print()
     print("  Tier counts:")
-    for tier in ("ancestor", "descendant", "collateral", "unconnected", "self"):
+    for tier in _TIER_ORDER:
         if tier in counts:
             print(f"    {tier:<14}: {counts[tier]}")
     print(f"  Ancestors reached: {sorted(_ancestors_reached(order))}")
@@ -412,16 +467,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  cache-dir: {cache_dir}")
         print(f"  subject: {args.given} {args.surname}")
 
+    # Both strategies must run under one identical config (the comparison is
+    # order-only); a scratch output dir lives in config_kwargs so it is shared
+    # by both runs and never litters the operator's odessa_results/.  The
+    # per-run tier histogram is written there and consumed after each run.
     results: dict[str, tuple[list[tuple[str, str]], int]] = {}
-    for strategy in ("direct-first", "bfs"):
-        order, requests = _run_strategy(
-            strategy, config_kwargs, mode=args.mode, cache_dir=cache_dir,
-        )
-        results[strategy] = (order, requests)
-        _print_strategy_report(strategy, order, requests)
+    with tempfile.TemporaryDirectory(prefix="compare-search-order-") as scratch:
+        config_kwargs["output_dir"] = Path(scratch)
+        for strategy in ("direct-first", "bfs"):
+            try:
+                order, requests = _run_strategy(
+                    strategy, config_kwargs, mode=args.mode, cache_dir=cache_dir,
+                )
+            except _HistogramUnavailable as exc:
+                print(f"ERROR: {strategy}: {exc}", file=sys.stderr)
+                return 1
+            results[strategy] = (order, requests)
+            _print_strategy_report(strategy, order, requests)
 
-    df_order, df_req = results["direct-first"]
-    bfs_order, bfs_req = results["bfs"]
+    df_order, _df_req = results["direct-first"]
+    bfs_order, _bfs_req = results["bfs"]
 
     df_ancestors = _ancestors_reached(df_order)
     bfs_ancestors = _ancestors_reached(bfs_order)
@@ -438,6 +503,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  shared:                  {sorted(shared)}")
     print(f"  direct-first only:       {sorted(df_only)}")
     print(f"  bfs only:                {sorted(bfs_only)}")
+    print(
+        "  metric:                  read from the per-run tier histogram "
+        f"(*{crawl.TIER_HISTOGRAM_SUFFIX})"
+    )
 
     if args.mode == "synthetic":
         if len(df_ancestors) > len(bfs_ancestors):
