@@ -10677,3 +10677,42 @@ parent parse case), nor section 81 (same-year day/month) or section 82
 milestone. No names; reproduce via the duplicate-`stable_id` census output and
 each cluster's stated parent cells.
 
+## 88. INV-05 purge inventory (M059/S04): the measured name-free baseline, the message-surface expansion, and the confirmed full-name blob (2026-11-27)
+
+`docs/m059-purge-inventory.md` records the committed, name-free baseline the
+M059 rewrite compares before and after. Measured on `main` at `69257c5` with
+the 11 `uni:` + 8 `bi:` operator watchlist: `--tree` **0** hits;
+`--history` **125** hits across **40** reachable blobs (`FAM-1` 98,
+`FAM-5` 15, `BI-1` 12); `--messages` **123** hits across **48** commits and
+nine directives; `--all-objects` **125** hits across the same 40 blobs, i.e.
+**0** unreachable residue; `history_assertions()` **0** failures (no remote,
+`.planning` absent everywhere). All 40 blob-hit objects are reachable only
+from `milestone/M074`; `main`'s blob surface is clean, while 23 of the 48
+message-hit commits sit in every ref's shared base, so the commit-message gate
+is repository-wide rather than M074-only.
+
+The exact-full-name audit (3,452 folded full names from 5,240 export people,
+generated into a temp path and never committed) widens the surface:
+**52** tree lines across **24** files / **12** distinct names (all
+synthetic-pool or common-name collisions, **0** watchlist-confirmed);
+**762** history lines across **326** blobs / **26** names (5 confirmed,
+10 pool, 11 unclassified); **106** message lines across **42** commits /
+**23** names (15 confirmed, 8 unclassified). Commit messages carry full
+names, contradicting the earlier chat-only "no full names in messages" note,
+so the exact-name audit belongs in the post-rewrite checks alongside the
+gate.
+
+The one confirmed full-name blob is `32145bd3cedd` (13 watchlist hits,
+1 exact-name line), added by `c1684aa` and replaced by `2fb2eda`, reachable
+only from `milestone/M074`. `pre-history-rewrite-backup` (`ba45dfe`) carries
+0 blob hits and 2 message-hit commits. The slice-plan chat figures
+(67/24/101/34/41) are superseded by these measured values; T01 recorded the
+same HEAD drift for messages, and no scanner behavior changed (`--history`
+stays blobs-only, pinned by T01's additivity test).
+
+Caveat recorded with the inventory: exact-string matches are not identity
+proof. Of 43 distinct export full names in reachable surface, 17 are
+watchlist-confirmed (they join the automatic purge set through the gate
+tokens they carry), 10 are synthetic-pool, and 16 are unclassified collisions
+that stay report-only unless separately confirmed. The purge set itself is
+fixed in `docs/m059-purge-scope.md` (T04).
