@@ -43,12 +43,58 @@ def test_grandparent_classes_are_each_attributed_to_their_mechanism():
     assert result["clusters"] == 3
     assert result["attributed"] == 3
     classes = result["classes"]
-    assert classes["same_surname_couple"]["disposition"] == "tiebreak"
-    assert classes["same_surname_couple"]["parent_child_facts"] > 0
-    assert classes["married_not_maiden_wife"]["disposition"] == "withheld_married_surname"
-    assert classes["married_not_maiden_wife"]["withheld_log_lines"] == 1
-    assert classes["third_pair"]["disposition"] == "withheld_third_pair"
-    assert classes["third_pair"]["withheld_log_lines"] == 1
+
+    # The tiebreak is attributed by WHERE the pair landed, not by "some fact
+    # exists": both grandparent facts sit on the husband's side and none on
+    # the wife's, and the count is derived from the observed facts.
+    tiebreak = classes["same_surname_couple"]
+    assert tiebreak["disposition"] == "tiebreak_husband_side"
+    assert tiebreak["count"] == 1
+    assert tiebreak["grandparent_facts"] == 2
+    assert tiebreak["husband_side_facts"] == 2
+    assert tiebreak["wife_side_facts"] == 0
+
+    # Withheld, not guessed: zero grandparent facts and one withheld-pair line.
+    married = classes["married_not_maiden_wife"]
+    assert married["disposition"] == "withheld_married_surname"
+    assert married["count"] == 1
+    assert married["grandparent_facts"] == 0
+    assert married["withheld_log_lines"] == 1
+
+    # The first two pairs reconcile (2 facts to each spouse); the third pair
+    # contributes nothing and is logged exactly once.
+    third = classes["third_pair"]
+    assert third["disposition"] == "withheld_third_pair"
+    assert third["count"] == 1
+    assert third["grandparent_facts"] == 4
+    assert third["husband_side_facts"] == 2
+    assert third["wife_side_facts"] == 2
+    assert third["withheld_log_lines"] == 1
+
+
+def test_a_contradicting_observation_is_a_loud_failure(monkeypatch, capsys):
+    """The attributions must be derived, not asserted: if extraction stops
+    producing grandparent facts, the census reports ``unexpected_*`` and the
+    CLI exits non-zero instead of printing a plausible count."""
+    script = _load_script()
+
+    class _NoFacts:
+        parent_child_facts: list = []
+
+    monkeypatch.setattr(script, "extract_relatives", lambda *a, **k: _NoFacts())
+
+    result = script.measure_grandparent_classes()
+    assert result["attributed"] == 0
+    assert result["classes"]["same_surname_couple"]["disposition"] == (
+        "unexpected_tiebreak"
+    )
+    assert result["classes"]["same_surname_couple"]["count"] == 0
+    assert result["classes"]["married_not_maiden_wife"]["disposition"] == (
+        "unexpected_edge"
+    )
+
+    assert script.main(["--section", "grandparent"]) == 1
+    capsys.readouterr()
 
 
 def test_split_rejoin_classes_hold_the_golden_floor():

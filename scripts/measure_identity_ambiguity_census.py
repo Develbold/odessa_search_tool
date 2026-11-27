@@ -102,9 +102,22 @@ class _LogCapture(logging.Handler):
         self.messages.append(record.getMessage())
 
 
-def _grandparent_observation(subject: tuple[str, str], text: str) -> dict[str, Any]:
+def _grandparent_observation(
+    subject: tuple[str, str],
+    text: str,
+    husband_full_name: str,
+    wife_full_name: str,
+) -> dict[str, Any]:
     """Run the real extraction over one designed sheet and observe how its
-    grandparent pair was disposed of."""
+    grandparent pair(s) were disposed of.
+
+    The decisive signal is not merely "a fact exists": the census records
+    which side of the subject's couple the grandparent pair attached to, so
+    the arrival-order tiebreak can be told apart from a surname match. A
+    pair is two facts (the father row and the mother row); a ``family_sheet``
+    origin fact is the subject couple as parents, not a grandparent, so those
+    are excluded from the grandparent counts.
+    """
     logger = logging.getLogger("odessa_tool.extraction")
     previous_level = logger.level
     capture = _LogCapture()
@@ -115,8 +128,22 @@ def _grandparent_observation(subject: tuple[str, str], text: str) -> dict[str, A
     finally:
         logger.removeHandler(capture)
         logger.setLevel(previous_level)
+
+    grandparent_facts = [
+        fact for fact in result.parent_child_facts
+        if getattr(fact, "parent_cell_origin", None) == "grandparent"
+    ]
     return {
         "parent_child_facts": len(result.parent_child_facts),
+        "grandparent_facts": len(grandparent_facts),
+        "husband_side_facts": sum(
+            1 for fact in grandparent_facts
+            if fact.child_name == husband_full_name
+        ),
+        "wife_side_facts": sum(
+            1 for fact in grandparent_facts
+            if fact.child_name == wife_full_name
+        ),
         "unreconcilable_logged": sum(
             1 for message in capture.messages
             if "unreconcilable-grandparent-pair" in message
@@ -127,42 +154,79 @@ def _grandparent_observation(subject: tuple[str, str], text: str) -> dict[str, A
 def measure_grandparent_classes() -> dict[str, Any]:
     """Measure the three designed grandparent-reconciliation classes.
 
-    The disposition words are the named mechanisms: ``tiebreak`` (the pair
-    was reconciled by arrival order because the surname matched both
-    spouses), ``withheld_married_surname`` (the pair matched neither spouse
-    and the edge was withheld), and ``withheld_third_pair`` (the couple's
-    sides were already filled). Every cluster is attributed exactly once.
+    The disposition words are the named mechanisms: ``tiebreak_husband_side``
+    (the pair was reconciled by arrival order because the surname matched
+    both spouses, so it lands on the husband), ``withheld_married_surname``
+    (the pair matched neither spouse and the edge was withheld), and
+    ``withheld_third_pair`` (the couple's sides were already filled). Every
+    cluster is attributed exactly once, and a count is derived from the
+    observed facts/log lines rather than assumed.
     """
     cases = (
-        ("same_surname_couple", _SAME_SURNAME_SHEET, ("Jakob", "Quellenfeld")),
-        ("married_not_maiden_wife", _MARRIED_SURNAME_SHEET, ("Johann", "Mueller")),
-        ("third_pair", _THIRD_PAIR_SHEET, ("Johann", "Mueller")),
+        (
+            "same_surname_couple", _SAME_SURNAME_SHEET,
+            ("Jakob", "Quellenfeld"),
+            "Jakob Quellenfeld", "Anna Quellenfeld",
+        ),
+        (
+            "married_not_maiden_wife", _MARRIED_SURNAME_SHEET,
+            ("Johann", "Mueller"),
+            "Johann Mueller", "Anna Braun",
+        ),
+        (
+            "third_pair", _THIRD_PAIR_SHEET,
+            ("Johann", "Mueller"),
+            "Johann Mueller", "Anna Braun",
+        ),
     )
     rows: dict[str, Any] = {}
-    for class_name, text, subject in cases:
-        observation = _grandparent_observation(subject, text)
+    for class_name, text, subject, husband, wife in cases:
+        observation = _grandparent_observation(subject, text, husband, wife)
         if class_name == "same_surname_couple":
-            disposition = (
-                "tiebreak"
-                if observation["parent_child_facts"] > 0
-                else "unexpected_withhold"
+            # The tiebreak is proved by WHERE the pair landed: two facts
+            # (father+mother) on the husband's side and none on the wife's.
+            # A wife-side fact would mean the surname decided it, not arrival
+            # order. ``count`` is the number of reconciled pairs observed.
+            tiebreak_held = (
+                observation["grandparent_facts"] == 2
+                and observation["husband_side_facts"] == 2
+                and observation["wife_side_facts"] == 0
             )
+            disposition = (
+                "tiebreak_husband_side" if tiebreak_held else "unexpected_tiebreak"
+            )
+            count = observation["grandparent_facts"] // 2
         elif class_name == "married_not_maiden_wife":
-            disposition = (
-                "withheld_married_surname"
-                if observation["unreconcilable_logged"] > 0
-                else "unexpected_edge"
+            # The pair matched neither stated surname: no grandparent fact at
+            # all, and exactly one withheld-pair INFO line.
+            withheld = (
+                observation["grandparent_facts"] == 0
+                and observation["unreconcilable_logged"] == 1
             )
+            disposition = (
+                "withheld_married_surname" if withheld else "unexpected_edge"
+            )
+            count = observation["unreconcilable_logged"]
         else:
-            disposition = (
-                "withheld_third_pair"
-                if observation["unreconcilable_logged"] > 0
-                else "unexpected_edge"
+            # The first two pairs (2 facts each) reconcile to the husband and
+            # the wife; the third contributes nothing and is logged once.
+            third_withheld = (
+                observation["grandparent_facts"] == 4
+                and observation["husband_side_facts"] == 2
+                and observation["wife_side_facts"] == 2
+                and observation["unreconcilable_logged"] == 1
             )
+            disposition = (
+                "withheld_third_pair" if third_withheld else "unexpected_edge"
+            )
+            count = observation["unreconcilable_logged"]
         rows[class_name] = {
-            "count": 1,
+            "count": count,
             "disposition": disposition,
             "parent_child_facts": observation["parent_child_facts"],
+            "grandparent_facts": observation["grandparent_facts"],
+            "husband_side_facts": observation["husband_side_facts"],
+            "wife_side_facts": observation["wife_side_facts"],
             "withheld_log_lines": observation["unreconcilable_logged"],
         }
     return {
@@ -293,6 +357,10 @@ def _render_text(result: dict[str, Any]) -> str:
         for name, row in grandparent["classes"].items():
             lines.append(
                 f"  {name} count={row['count']} disposition={row['disposition']}"
+                f" grandparent_facts={row['grandparent_facts']}"
+                f" husband_side={row['husband_side_facts']}"
+                f" wife_side={row['wife_side_facts']}"
+                f" withheld_log_lines={row['withheld_log_lines']}"
             )
         lines.append(
             f"  clusters={grandparent['clusters']} attributed={grandparent['attributed']}"
