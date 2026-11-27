@@ -1,14 +1,16 @@
-"""Git-surface tests for the INV-05 scanner's ``--messages`` mode.
+"""Git-surface tests for the INV-05 scanner's ``--messages`` and ``--full-names`` modes.
 
-``--history`` sweeps blobs; commit messages are a separate reachable surface.
-These tests build throwaway git repositories (never the project's own history)
-and drive the real CLI as a subprocess, so they exercise argument parsing, the
-structural assertions, the summary line and the exit code together -- the same
-way the tracked pre-commit hook invokes the scanner.
+``--history`` sweeps blobs; commit messages are a separate reachable surface,
+and the operator's exact-full-name audit is a third surface the surname
+watchlist cannot see. These tests build throwaway git repositories (never the
+project's own history) and drive the real CLI as a subprocess, so they exercise
+argument parsing, the structural assertions, the summary lines and the exit
+codes together -- the same way the tracked pre-commit hook invokes the scanner.
 
-Every seed is the scanner's own synthetic canary (``SELF_TEST_CANARY``), an
-invented surname with no real-world referent, so this file commits no personal
-data and stays inside the committed synthetic lexicon.
+Every seed is the scanner's own synthetic canary (``SELF_TEST_CANARY`` and
+``SELF_TEST_CANARY_PARTNER``), invented words with no real-world referent, so
+this file commits no personal data and stays inside the committed synthetic
+lexicon.
 
 What is pinned here:
   * a watchlisted token in a commit message is detected and named;
@@ -16,7 +18,11 @@ What is pinned here:
   * ``history_assertions()`` still bites in messages mode (a configured remote
     and a tracked ``.planning`` tree each fail the gate);
   * the summary line is emitted in both the clean and dirty case;
-  * ``--history`` does NOT silently start scanning messages (additivity).
+  * ``--history`` does NOT silently start scanning messages (additivity);
+  * ``--full-names`` counts hits per surface (tree/history/messages), prints
+    no matched name, is report-only by default, fails ``--strict`` on a hit,
+    and rejects a missing/empty/watchlist-shaped names file with exit 2;
+  * whole-name matching never fires inside a longer name or a reversed pair.
 """
 
 from __future__ import annotations
@@ -101,6 +107,33 @@ def _run_scanner(repo: Path, watchlist: Path, *modes: str) -> subprocess.Complet
             *modes,
             "--watchlist",
             str(watchlist),
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _write_names(path: Path, *names: str) -> Path:
+    """Write an operator names file (one full name per line, never committed)."""
+    path.write_text("\n".join(names) + "\n", encoding="utf-8")
+    return path
+
+
+def _run_full_names(
+    repo: Path,
+    names_file: Path | str,
+    *flags: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run the exact-name audit from ``repo``; ``names_file`` stays outside it."""
+    return subprocess.run(
+        [
+            sys.executable,
+            str(SCANNER_PATH),
+            "--full-names",
+            "--names-file",
+            str(names_file),
+            *flags,
         ],
         cwd=repo,
         capture_output=True,
@@ -206,6 +239,264 @@ def test_messages_mode_fails_when_planning_is_tracked(tmp_path, canary_watchlist
     assert "1 assertion failure(s)" in result.stdout
 
 
+# ----------------------------------------------------------- full-name audit
+
+CANARY_FULL_NAME = f"{scanner.SELF_TEST_CANARY} {scanner.SELF_TEST_CANARY_PARTNER}"
+
+
+@pytest.fixture
+def names_file(tmp_path: Path) -> Path:
+    """An operator names file holding one invented full name, outside the repo."""
+    return _write_names(tmp_path / "names.txt", CANARY_FULL_NAME)
+
+
+def _canary_repo(tmp_path: Path) -> Path:
+    """A repo whose tree, history and message each carry the canary full name."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "chore: clean commit message", "clean.txt", "no names here\n")
+    _commit(
+        repo,
+        f"docs: note the {CANARY_FULL_NAME.title()} family",
+        "family.txt",
+        f"{CANARY_FULL_NAME.title()}, Jakob  3 Jan 1901\n",
+    )
+    return repo
+
+
+def test_full_names_counts_every_surface_and_prints_no_name(tmp_path, names_file):
+    """tree/history/messages each report their hit; stdout carries no name."""
+    repo = _canary_repo(tmp_path)
+
+    result = _run_full_names(repo, names_file)
+
+    assert result.returncode == 0, (
+        "the audit is report-only by default; hits must not fail the run -- "
+        f"got {result.returncode}, stdout={result.stdout!r} stderr={result.stderr!r}"
+    )
+    assert "full-names tree scan: 1 hit(s)" in result.stdout, result.stdout
+    assert "full-names history scan: 1 hit(s)" in result.stdout, result.stdout
+    assert "full-names messages scan: 1 hit(s)" in result.stdout, result.stdout
+    assert "full-names audit (report-only): 3 hit(s) across 3 surface(s), 1 name(s) checked" in result.stdout, (
+        f"the aggregate line must total every surface; stdout={result.stdout!r}"
+    )
+    # The whole point: an inventory made from this output is committable.
+    for part in CANARY_FULL_NAME.split():
+        assert part not in result.stdout, (
+            "the audit must print source ids only, never the matched name; "
+            f"stdout={result.stdout!r}"
+        )
+        assert part not in result.stderr, f"stderr={result.stderr!r}"
+
+
+def test_full_names_strict_exits_one_on_a_hit(tmp_path, names_file):
+    """--strict turns the report into a gate, without leaking the name."""
+    repo = _canary_repo(tmp_path)
+
+    result = _run_full_names(repo, names_file, "--strict")
+
+    assert result.returncode == 1, (
+        f"--strict must exit 1 on any hit; stdout={result.stdout!r}"
+    )
+    for part in CANARY_FULL_NAME.split():
+        assert part not in result.stdout
+
+
+def test_full_names_scope_narrows_to_one_surface(tmp_path, names_file):
+    """--scope tree reports only the tree line for that surface."""
+    repo = _canary_repo(tmp_path)
+
+    result = _run_full_names(repo, names_file, "--scope", "tree")
+
+    assert result.returncode == 0, result.stdout
+    assert "full-names tree scan: 1 hit(s)" in result.stdout
+    assert "full-names history scan" not in result.stdout
+    assert "full-names messages scan" not in result.stdout
+    assert "across 1 surface(s)" in result.stdout
+
+
+def test_full_names_clean_repository_reports_zero(tmp_path, names_file):
+    """A clean repo reports zero hits per surface and says -- clean."""
+    repo = _init_repo(tmp_path / "clean")
+    _commit(repo, "chore: harmless", "a.txt", "nothing to see\n")
+
+    result = _run_full_names(repo, names_file, "--strict")
+
+    assert result.returncode == 0, (
+        f"no hit means --strict stays clean; stdout={result.stdout!r}"
+    )
+    assert "0 hit(s) across 3 surface(s)" in result.stdout
+    assert "-- clean" in result.stdout
+
+
+def test_full_names_does_not_match_inside_a_longer_name(tmp_path, names_file):
+    """Whole-name boundaries: prefix-extension, hyphenation and reversal miss."""
+    repo = _init_repo(tmp_path / "boundary")
+    surname, given = CANARY_FULL_NAME.split()
+    _commit(
+        repo,
+        "chore: boundary rows",
+        "rows.txt",
+        # Suffixed longer surname (never a substring match).
+        f"{surname.title()} {given.title()}heimer, Jakob  1 Jan 1900\n"
+        # Hyphenated compound extension of the given name.
+        f"{surname.title()} {given.title()}-Huber, Anna  2 Jan 1901\n"
+        # Reversed pair is a different phrase, not this full name.
+        f"{given.title()} {surname.title()}, Karl  3 Jan 1902\n",
+    )
+
+    result = _run_full_names(repo, names_file, "--scope", "tree", "--strict")
+
+    assert result.returncode == 0, (
+        "none of the boundary rows is the exact full name, so the audit must "
+        f"stay clean; stdout={result.stdout!r}"
+    )
+    assert "full-names tree scan: 0 hit(s)" in result.stdout
+
+
+def test_full_names_missing_names_file_exits_two(tmp_path, names_file):
+    """A missing names file is a usage error (exit 2), not a silent clean pass."""
+    repo = _canary_repo(tmp_path)
+
+    result = _run_full_names(repo, tmp_path / "absent.txt")
+
+    assert result.returncode == 2, (
+        "a missing names file must be a usage error -- reporting clean would "
+        f"fake an audit; got {result.returncode}: {result.stderr!r}"
+    )
+    assert "names file not found" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_full_names_empty_names_file_exits_two(tmp_path):
+    """An empty names file (only comments/blank lines) is a usage error."""
+    repo = _canary_repo(tmp_path)
+    empty = (tmp_path / "empty.txt")
+    empty.write_text("# nothing here\n\n", encoding="utf-8")
+
+    result = _run_full_names(repo, empty)
+
+    assert result.returncode == 2, (
+        f"an empty names file must be a usage error; stderr={result.stderr!r}"
+    )
+    assert "names file is empty" in result.stderr
+
+
+def test_full_names_rejects_watchlist_directives_exits_two(tmp_path):
+    """A uni:/bi: names file is refused so it cannot stand in for the watchlist."""
+    repo = _canary_repo(tmp_path)
+    confused = _write_names(tmp_path / "confused.txt", f"uni:{scanner.SELF_TEST_CANARY}")
+
+    result = _run_full_names(repo, confused)
+
+    assert result.returncode == 2, (
+        f"a watchlist-shaped names file must be refused; stderr={result.stderr!r}"
+    )
+    assert "watchlist directive prefix" in result.stderr
+
+
+def test_full_names_undecodable_names_file_exits_two(tmp_path):
+    """A non-UTF-8 names file is a usage error, not a traceback."""
+    repo = _canary_repo(tmp_path)
+    bad = tmp_path / "latin1.txt"
+    bad.write_bytes(b"caf\xe9 nebelkranz\n")
+
+    result = _run_full_names(repo, bad)
+
+    assert result.returncode == 2, (
+        f"an undecodable names file must be a usage error; stderr={result.stderr!r}"
+    )
+    assert "not valid UTF-8" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_full_names_outside_a_git_repository_exits_two(tmp_path, names_file):
+    """An unusable git surface is reported as a usage error, not a traceback."""
+    not_a_repo = tmp_path / "plain-dir"
+    not_a_repo.mkdir()
+
+    result = _run_full_names(not_a_repo, names_file, "--scope", "tree")
+
+    assert result.returncode == 2, (
+        "a directory with no git repository cannot be audited; the CLI must "
+        f"say so instead of crashing; stderr={result.stderr!r}"
+    )
+    assert "git surface unavailable" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_full_names_requires_names_file(tmp_path):
+    """--full-names without --names-file is an argparse usage error (exit 2)."""
+    result = subprocess.run(
+        [sys.executable, str(SCANNER_PATH), "--full-names"],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert "--names-file" in result.stderr
+
+
+def test_full_names_flags_require_full_names_mode(tmp_path, names_file):
+    """--names-file/--scope/--strict are meaningless outside the audit mode."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "chore: harmless", "a.txt", "clean\n")
+
+    for flags in (
+        ("--names-file", str(names_file)),
+        ("--scope", "tree"),
+        ("--strict",),
+    ):
+        result = subprocess.run(
+            [sys.executable, str(SCANNER_PATH), "--tree", *flags],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2, (
+            f"{flags} must be rejected without --full-names; "
+            f"got {result.returncode}: {result.stderr!r}"
+        )
+
+
+def test_full_names_is_mutually_exclusive_with_other_modes():
+    """--full-names cannot be combined with another mode flag."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCANNER_PATH),
+            "--full-names",
+            "--history",
+            "--names-file",
+            "names.txt",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2, (
+        f"argparse must reject --full-names with --history; stderr={result.stderr!r}"
+    )
+
+
+def test_full_names_library_entry_point_is_name_free(tmp_path, names_file, monkeypatch):
+    """``scan_names(..., 'all')`` returns source ids only, never a name field."""
+    repo = _canary_repo(tmp_path)
+    monkeypatch.chdir(repo)
+
+    hits = scanner.scan_names(names_file, "all")
+
+    assert len(hits) == 3, (
+        "one hit per surface (tree line, reachable blob line, message line); "
+        f"got {[str(hit) for hit in hits]!r}"
+    )
+    assert {hit.source.split(":")[0] for hit in hits} >= {"blob", "commit"}
+    assert not hasattr(hits[0], "name"), (
+        "a NameHit must not carry the matched name -- the audit's output has "
+        "to stay committable"
+    )
+    for hit in hits:
+        assert CANARY_FULL_NAME not in str(hit)
+
+
 # -------------------------------------------------------------- additivity
 
 
@@ -240,14 +531,25 @@ def test_history_mode_does_not_scan_commit_messages(tmp_path, canary_watchlist):
 
 
 def test_help_lists_every_mode():
-    """--help documents the messages mode alongside the other surfaces."""
+    """--help documents every surface, including the operator full-name audit."""
     result = subprocess.run(
         [sys.executable, str(SCANNER_PATH), "--help"],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0
-    for mode in ("--tree", "--history", "--messages", "--all-objects", "--audit", "--self-test"):
+    for mode in (
+        "--tree",
+        "--history",
+        "--messages",
+        "--full-names",
+        "--names-file",
+        "--scope",
+        "--strict",
+        "--all-objects",
+        "--audit",
+        "--self-test",
+    ):
         assert mode in result.stdout, (
             f"{mode} must be documented in --help; got {result.stdout!r}"
         )

@@ -42,6 +42,23 @@ Modes:
                     a structural assertion fails. Exits 1 on any hit or failed
                     assertion. Additive to ``--history``: same watchlist, same
                     assertions, a surface that mode never looked at.
+    --full-names    OPERATOR AUDIT, not part of the always-on gate: measures
+                    the exact-full-name surface the surname watchlist cannot
+                    see. Requires ``--names-file PATH`` (one folded full name
+                    per line, ``#`` comments allowed, never committed) and
+                    takes ``--scope {tree,history,messages,all}``. A name
+                    matches only as a whole-name phrase after ``fold`` -- the
+                    pattern is the folded name's tokens joined by whitespace,
+                    anchored by non-name boundaries, so a name inside a longer
+                    name never matches. Default is report-only: prints hit
+                    counts and source ids (file path, ``blob:<sha12>``,
+                    ``commit:<sha12>``) and NEVER the matched name; ``--strict``
+                    exits 1 on any hit. A missing/empty names file, a names
+                    file carrying watchlist directives (``uni:``/``bi:``), or
+                    an unusable git surface exits 2 as a usage error. This
+                    mode deliberately does not read the watchlist: the names
+                    file is operator state whose whole point is to cover people
+                    the two-surname watchlist does not.
     --all-objects   REPORT-ONLY sweep of ``git cat-file --batch-all-objects``
                     blobs (includes unreachable objects). Used after the history
                     rewrite to document residual objects; always exits 0.
@@ -59,9 +76,20 @@ Modes:
                     the bigram rule (bare ``Mueller``/``Falk`` unigrams never
                     match). Exits 0 on success, 1 on any failed assertion.
 
-Exit codes: 0 = clean or skipped (watchlist absent); 1 = hits or failed
-assertions. Scan output (file:line + token class) goes to stdout only; stdout
-is never committed, so it is safe to print real hits.
+Exit codes: 0 = clean or skipped (watchlist absent) or report-only audit;
+1 = hits or failed assertions (and ``--full-names --strict`` on any hit);
+2 = usage error (bad/missing ``--names-file``, watchlist-shaped names file,
+unsupported flag combination, git surface unavailable). Scan output
+(file:line + token class) goes to stdout only; stdout is never committed, so
+it is safe to print real hits. The ``--full-names`` audit prints no matched
+name at all -- only the source ids -- so its output can be pasted into a
+committed inventory.
+
+``--full-names`` exists because the watchlist is a two-surname list, not a
+person list: a broad exact-name audit is the only repeatable way to measure
+how much of the export's full-name surface is in history without committing
+real names. It is an operator audit precisely because the names it needs
+cannot live in a tracked file; the always-on gate stays the watchlist scan.
 
 Sanctioned names (public figures per docs/test_subjects.md plus obviously
 synthetic ones) live in SANCTIONED_ALLOWLIST and are never reported as unigram
@@ -378,15 +406,22 @@ def scan_text(text: str, watchlist: Watchlist, source: str = "<text>") -> list[H
     return hits
 
 
-def scan_file(path: Path | str, watchlist: Watchlist) -> list[Hit]:
-    """Scan one file, skipping undecodable (binary) content with a note."""
+def _read_text_or_none(path: Path | str) -> str | None:
+    """Read one UTF-8 text file; skip undecodable/unreadable content loudly."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         print(f"scan: skipping non-UTF-8 file {path}", file=sys.stderr)
-        return []
+        return None
     except OSError as exc:
         print(f"scan: unreadable file {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def scan_file(path: Path | str, watchlist: Watchlist) -> list[Hit]:
+    """Scan one file, skipping undecodable (binary) content with a note."""
+    text = _read_text_or_none(path)
+    if text is None:
         return []
     return scan_text(text, watchlist, source=str(path))
 
@@ -580,16 +615,23 @@ def _iter_blobs_from_batch(output: bytes) -> "list[tuple[str, str]]":
     return pairs
 
 
-def _blob_hits(watchlist: Watchlist, batch_args: tuple[str, ...], shas: list[str] | None) -> list[Hit]:
-    """Scan blobs via `git cat-file --batch`, reporting sha-anchored hits."""
+def _blob_pairs(
+    batch_args: tuple[str, ...], shas: list[str] | None
+) -> list[tuple[str, str]]:
+    """Fetch blobs via ``git cat-file`` and return their (sha, text) pairs."""
     if shas is None:
         output = _git_bytes(*batch_args)
     else:
         if not shas:
             return []
         output = _git_bytes(*batch_args, stdin=("\n".join(shas) + "\n").encode())
+    return _iter_blobs_from_batch(output)
+
+
+def _blob_hits(watchlist: Watchlist, batch_args: tuple[str, ...], shas: list[str] | None) -> list[Hit]:
+    """Scan blobs via `git cat-file --batch`, reporting sha-anchored hits."""
     hits: list[Hit] = []
-    for sha, text in _iter_blobs_from_batch(output):
+    for sha, text in _blob_pairs(batch_args, shas):
         for line_no, line in enumerate(text.splitlines(), start=1):
             for token_class, display in _line_hits(line, watchlist, PLACE_TOKENS):
                 if token_class == "uni" and fold(display) in SANCTIONED_ALLOWLIST:
@@ -635,9 +677,7 @@ def history_assertions() -> list[str]:
 
 def scan_history(watchlist: Watchlist) -> list[Hit]:
     """Scan every blob reachable from --all (--history mode)."""
-    listing = _git("rev-list", "--objects", "--all")
-    shas = [line.split(" ", 1)[0] for line in listing.splitlines() if line.strip()]
-    return _blob_hits(watchlist, ("cat-file", "--batch"), shas)
+    return _blob_hits(watchlist, ("cat-file", "--batch"), _reachable_object_shas())
 
 
 def scan_all_objects(watchlist: Watchlist) -> list[Hit]:
@@ -680,6 +720,156 @@ def scan_messages(watchlist: Watchlist) -> list[Hit]:
     hits: list[Hit] = []
     for sha, message in _iter_commit_messages(raw.decode("utf-8", "replace")):
         hits.extend(scan_text(message, watchlist, source=f"commit:{sha[:12]}"))
+    return hits
+
+
+# ------------------------------------------------------ external full-name audit
+
+
+class NamesFileError(ValueError):
+    """Operator names-file problem: missing, unreadable, empty, or watchlist-shaped."""
+
+
+@dataclass(frozen=True)
+class NameHit:
+    """One exact-full-name match: source id and line only -- never the name.
+
+    The matched name is deliberately absent: this audit's whole reason to exist
+    is that real names cannot be committed, so its output must be committable.
+    """
+
+    source: str
+    line: int
+
+    def __str__(self) -> str:
+        return f"{self.source}:{self.line}"
+
+
+def load_names(names_file: Path | str) -> list[str]:
+    """Load an operator names file: one full name per line, folded and deduped.
+
+    Blank lines and ``#`` comments are skipped. A missing or unreadable file,
+    an empty file, and a file carrying watchlist directives (``uni:``/``bi:``)
+    are usage errors: the names file is a different artifact from the watchlist
+    and confusing the two would silently empty the audit or re-key it to
+    surnames.
+    """
+    path = Path(names_file)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise NamesFileError(f"names file not found: {path}") from None
+    except UnicodeDecodeError:
+        raise NamesFileError(
+            f"names file is not valid UTF-8: {path} -- write one folded full "
+            "name per line as UTF-8"
+        ) from None
+    except OSError as exc:
+        raise NamesFileError(f"names file unreadable: {path}: {exc}") from None
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith(("uni:", "bi:")):
+            raise NamesFileError(
+                f"{path}:{lineno}: watchlist directive prefix in a names file -- "
+                "uni:/bi: belong to the watchlist; write one full name per line"
+            )
+        folded = fold(line)
+        if folded and folded not in seen:
+            seen.add(folded)
+            names.append(folded)
+    if not names:
+        raise NamesFileError(f"names file is empty: {path}")
+    return names
+
+
+def _compile_name_pattern(names: list[str]) -> re.Pattern[str]:
+    r"""Compile one alternation over all names, each anchored as a whole phrase.
+
+    A name's folded tokens are joined by ``\s+`` so a multiply-spaced phrase
+    still matches, and the whole alternation is fenced by ``[a-z0-9_-]``
+    negative lookarounds so a name can never match inside a longer word or
+    hyphenated compound. Matching is per line (that is what gives the hit its
+    line number), so a name split across a line break is out of scope. Names
+    are folded (casefold + diacritic fold) at load time, so callers must fold
+    the text line before searching.
+    """
+    bodies = [r"\s+".join(re.escape(part) for part in name.split()) for name in names]
+    bodies = [body for body in bodies if body]
+    if not bodies:
+        raise NamesFileError("names file yielded no usable name after folding")
+    # Longest-first so a name that is a prefix of another cannot shadow it; the
+    # audit only reports presence per line, but stable matching keeps counts
+    # reproducible if a future report ever names the match.
+    bodies.sort(key=len, reverse=True)
+    return re.compile(r"(?<![a-z0-9_-])(?:" + "|".join(bodies) + r")(?![a-z0-9_-])")
+
+
+def _scan_names_lines(text: str, pattern: re.Pattern[str], source: str) -> list[NameHit]:
+    """Report one ``NameHit`` per line containing any name; never the name."""
+    hits: list[NameHit] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if pattern.search(fold(line)):
+            hits.append(NameHit(source=source, line=lineno))
+    return hits
+
+
+def _reachable_object_shas() -> list[str]:
+    """Every object sha reachable from any ref (``--history``'s surface)."""
+    listing = _git("rev-list", "--objects", "--all")
+    return [line.split(" ", 1)[0] for line in listing.splitlines() if line.strip()]
+
+
+def _scan_names_scope(pattern: re.Pattern[str], scope: str) -> list[NameHit]:
+    """Run the exact-name pattern against one committed surface.
+
+    Sources are the same ids the watchlist modes report -- tree paths,
+    ``blob:<sha12>`` and ``commit:<sha12>`` -- so an inventory can quote them.
+    No structural assertions run here: this is an operator audit, report-only,
+    and must keep working even while a rewrite is in progress.
+    """
+    if scope == "tree":
+        hits: list[NameHit] = []
+        for path in tree_files():
+            text = _read_text_or_none(path)
+            if text is not None:
+                hits.extend(_scan_names_lines(text, pattern, str(path)))
+        return hits
+
+    if scope == "history":
+        hits = []
+        for sha, text in _blob_pairs(("cat-file", "--batch"), _reachable_object_shas()):
+            hits.extend(_scan_names_lines(text, pattern, f"blob:{sha[:12]}"))
+        return hits
+
+    if scope == "messages":
+        raw = _git_bytes("log", "--all", "--format=%H%x00%B%x00")
+        hits = []
+        for sha, message in _iter_commit_messages(raw.decode("utf-8", "replace")):
+            hits.extend(_scan_names_lines(message, pattern, f"commit:{sha[:12]}"))
+        return hits
+
+    raise ValueError(f"unknown full-name scope {scope!r}")
+
+
+def scan_names(names_file: Path | str, scope: str = "all") -> list[NameHit]:
+    """Exact-full-name audit over ``tree``, ``history``, ``messages``, or ``all``.
+
+    Report-only by design; the CLI decides the exit code (``--strict``). Raises
+    ``NamesFileError`` for every operator-input problem so the CLI can turn it
+    into exit 2 instead of a traceback.
+    """
+    scopes = ("tree", "history", "messages") if scope == "all" else (scope,)
+    if any(one not in {"tree", "history", "messages"} for one in scopes):
+        raise ValueError(f"unknown full-name scope {scope!r}")
+    pattern = _compile_name_pattern(load_names(names_file))
+    hits: list[NameHit] = []
+    for one in scopes:
+        hits.extend(_scan_names_scope(pattern, one))
     return hits
 
 
@@ -764,10 +954,34 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--tree", action="store_true", help="scan tracked working-tree files")
     modes.add_argument("--history", action="store_true", help="scan all reachable blobs + structural assertions (blobs only; commit messages are --messages)")
     modes.add_argument("--messages", action="store_true", help="scan all reachable commit messages + structural assertions")
+    modes.add_argument(
+        "--full-names",
+        action="store_true",
+        help=("operator audit: exact full-name matches across tree/history/messages "
+              "(report-only unless --strict; requires --names-file)"),
+    )
     modes.add_argument("--all-objects", action="store_true", help="report-only sweep of every object")
     modes.add_argument("--audit", action="store_true", help="fixture-shape audit: row-shaped names outside the committed lexicon")
     modes.add_argument("--self-test", action="store_true", help="run the seeded-detection self-test")
     parser.add_argument("--watchlist", type=Path, default=None, help="watchlist path (default .gsd/personal_data_watchlist.txt)")
+    parser.add_argument(
+        "--names-file",
+        type=Path,
+        default=None,
+        help=("--full-names: operator names file, one folded full name per line "
+              "(uncommitted; never printed by the audit)"),
+    )
+    parser.add_argument(
+        "--scope",
+        choices=("tree", "history", "messages", "all"),
+        default=None,
+        help="--full-names surface (default: all)",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="--full-names: exit 1 when any name matches (default is report-only)",
+    )
     args = parser.parse_args(argv)
 
     mode = (
@@ -777,6 +991,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.history
         else "messages"
         if args.messages
+        else "full-names"
+        if args.full_names
         else "all-objects"
         if args.all_objects
         else "audit"
@@ -784,8 +1000,48 @@ def main(argv: list[str] | None = None) -> int:
         else "tree"  # default: the everyday scan
     )
 
+    if mode != "full-names":
+        if args.names_file is not None:
+            parser.error("--names-file is only valid with --full-names")
+        if args.scope is not None:
+            parser.error("--scope is only valid with --full-names")
+        if args.strict:
+            parser.error("--strict is only valid with --full-names")
+
     if mode == "self-test":
         return 0 if self_test() else 1
+
+    if mode == "full-names":
+        if args.names_file is None:
+            parser.error("--full-names requires --names-file PATH")
+        scope = args.scope or "all"
+        scopes = ("tree", "history", "messages") if scope == "all" else (scope,)
+        try:
+            names = load_names(args.names_file)
+            pattern = _compile_name_pattern(names)
+            hits: list[NameHit] = []
+            for one in scopes:
+                scope_hits = _scan_names_scope(pattern, one)
+                hits.extend(scope_hits)
+                for hit in scope_hits:
+                    print(hit)
+                print(f"full-names {one} scan: {len(scope_hits)} hit(s)")
+        except NamesFileError as exc:
+            print(f"usage error: {exc}", file=sys.stderr)
+            return 2
+        except subprocess.CalledProcessError as exc:
+            print(
+                "full-names audit: git surface unavailable: "
+                f"{' '.join(exc.cmd)} exited {exc.returncode}",
+                file=sys.stderr,
+            )
+            return 2
+        print(
+            f"full-names audit (report-only): {len(hits)} hit(s) across "
+            f"{len(scopes)} surface(s), {len(names)} name(s) checked"
+            + (" -- clean" if not hits else "")
+        )
+        return 1 if args.strict and hits else 0
 
     watchlist = load_watchlist(args.watchlist)
     if watchlist is None:
