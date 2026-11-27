@@ -30,6 +30,18 @@ Modes:
                     ``git rev-list --all``, asserts ``.planning`` is absent from
                     every commit tree, and asserts zero configured remotes (the
                     R002 no-push guard). Exits 1 on any hit or failed assertion.
+                    Blobs only: commit messages are ``--messages``'s surface, so
+                    a rewrite that cleans blobs but leaves messages behind still
+                    fails the gate.
+    --messages      commit-message surface of the same rewrite gate: reads
+                    ``git log --all`` and scans every message line with the
+                    same whole-word rules the blob scans use, reporting
+                    ``commit:<sha12>:<line>``. Runs the same structural
+                    ``history_assertions()`` (``.planning`` absent from every
+                    tree, zero remotes), so the message gate cannot pass while
+                    a structural assertion fails. Exits 1 on any hit or failed
+                    assertion. Additive to ``--history``: same watchlist, same
+                    assertions, a surface that mode never looked at.
     --all-objects   REPORT-ONLY sweep of ``git cat-file --batch-all-objects``
                     blobs (includes unreachable objects). Used after the history
                     rewrite to document residual objects; always exits 0.
@@ -633,6 +645,44 @@ def scan_all_objects(watchlist: Watchlist) -> list[Hit]:
     return _blob_hits(watchlist, ("cat-file", "--batch-all-objects", "--batch"), None)
 
 
+def _iter_commit_messages(output: str) -> list[tuple[str, str]]:
+    """Parse ``git log --format=%H%x00%B%x00`` output into (sha, message) pairs.
+
+    Git separates ``%H`` and ``%B`` with NUL and appends a newline between
+    commit entries; commit objects may not contain NUL bytes, so splitting on
+    the separator is exact. The newline separator is stripped from the sha by
+    ``strip()`` (a sha is all hex, so stripping is harmless).
+    """
+    parts = output.split("\x00")
+    pairs: list[tuple[str, str]] = []
+    for index in range(0, len(parts) - 1, 2):
+        sha = parts[index].strip()
+        if sha:
+            pairs.append((sha, parts[index + 1]))
+    return pairs
+
+
+def scan_messages(watchlist: Watchlist) -> list[Hit]:
+    """Scan every reachable commit message (--messages mode).
+
+    Commit messages are a reachable surface the blob scans never read: a
+    rewrite that scrubs blobs but leaves ``-m`` text intact keeps carrying the
+    family data. Each message is scanned with the same ``scan_text`` path the
+    ``--tree``/``--history`` modes use, so the whole-word rules, place-token
+    suppression and ``SANCTIONED_ALLOWLIST`` suppression cannot drift between
+    surfaces; only the source label differs (``commit:<sha12>``, and ``line``
+    is the line number within that message).
+
+    Decoded with ``errors="replace"`` so a legacy commit with non-UTF-8 bytes
+    is scanned (and reported) rather than crashing the gate.
+    """
+    raw = _git_bytes("log", "--all", "--format=%H%x00%B%x00")
+    hits: list[Hit] = []
+    for sha, message in _iter_commit_messages(raw.decode("utf-8", "replace")):
+        hits.extend(scan_text(message, watchlist, source=f"commit:{sha[:12]}"))
+    return hits
+
+
 # ------------------------------------------------------------------ self test
 
 
@@ -712,7 +762,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--tree", action="store_true", help="scan tracked working-tree files")
-    modes.add_argument("--history", action="store_true", help="scan all reachable blobs + structural assertions")
+    modes.add_argument("--history", action="store_true", help="scan all reachable blobs + structural assertions (blobs only; commit messages are --messages)")
+    modes.add_argument("--messages", action="store_true", help="scan all reachable commit messages + structural assertions")
     modes.add_argument("--all-objects", action="store_true", help="report-only sweep of every object")
     modes.add_argument("--audit", action="store_true", help="fixture-shape audit: row-shaped names outside the committed lexicon")
     modes.add_argument("--self-test", action="store_true", help="run the seeded-detection self-test")
@@ -724,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.self_test
         else "history"
         if args.history
+        else "messages"
+        if args.messages
         else "all-objects"
         if args.all_objects
         else "audit"
@@ -765,6 +818,19 @@ def main(argv: list[str] | None = None) -> int:
             print(hit)
         print(
             f"history scan: {len(hits)} hit(s), {len(failures)} assertion "
+            f"failure(s)" + ("" if hits or failures else " -- clean")
+        )
+        return 1 if hits or failures else 0
+
+    if mode == "messages":
+        failures = history_assertions()
+        for failure in failures:
+            print(f"ASSERTION FAILURE: {failure}")
+        hits = scan_messages(watchlist)
+        for hit in hits:
+            print(hit)
+        print(
+            f"messages scan: {len(hits)} hit(s), {len(failures)} assertion "
             f"failure(s)" + ("" if hits or failures else " -- clean")
         )
         return 1 if hits or failures else 0
