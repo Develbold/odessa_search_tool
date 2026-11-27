@@ -452,7 +452,10 @@ repository's history (pickaxe `-S` events: 35), so a token-replacement
 pass over blobs is the only way history comes out clean. The seven
 `03-*` plans S02 needs were archived to
 `.gsd/phases/01-m001/planning-archive/` before the purge (byte-identical
-against bd250c0^, verified).
+against bd250c0^, verified). That revision was pruned after the M001 rewrite
+and no longer resolves (`git cat-file -t` reports "Not a valid object name" for
+both `bd250c0` and `bd250c0^`); section 89 carries the repaired rebuild recipe
+and its machine-readable citations.
 
 ### Triage calls recorded here (owned, not silently re-decided)
 
@@ -10730,3 +10733,96 @@ full-name probe, all at 0 after the rewrite; **operator gates** -- fresh
 bundle and park, dry-run map, explicit go-ahead, no push. The scope changes
 no Git history; the decision is recorded as D226 (supersedes D176, whose
 counts predate this HEAD).
+
+## 89. INV-05 resync/reference repair (M059/S03): the repaired archive-rebuild citation, the name-free residue baseline, and the operator-gated resync (2026-11-27)
+
+M059/S03 owns the two safe, non-destructive now-changes that may land before
+the rewrite runs -- repairing the planning-archive rebuild recipe's dead
+citation and recording the `--all-objects` residue baseline name-free. The
+resync itself stays operator-gated behind the parked `--apply` pass
+(D226/D229), because it re-seats live worktrees.
+
+### Reference repair
+
+The former archive-rebuild recipe cited the pre-M001-rewrite revision
+`bd250c0^` as the source for every archived `.planning/` path. That citation is
+dead: `git cat-file -t bd250c0^` (and the bare abbreviation `bd250c0`) reports
+"Not a valid object name" -- the object was pruned by the gc that followed the
+M001 history rewrite, so the recipe was already broken and would have stayed
+broken after the M059 rewrite. The repaired recipe cites two sources that do
+resolve, primary first:
+
+- `M059-RECIPE-CITATION: .gsd/phases/01-m001/planning-archive/` -- primary: the
+  materialized archive directory, 52 files, the surviving recovery source.
+  Resolved as a path (`Path.exists`), so no git object is needed.
+- `M059-RECIPE-CITATION: .gsd/m059-pre-rewrite.bundle` -- fallback: the S01
+  rollback bundle, re-created at pass time per scope gate 1, from which the
+  archive can be rebuilt with `git show` if the materialized copy is lost.
+
+The raw `bd250c0^` citation is gone from the recipe; section 11 keeps its
+original measurement prose as history and now carries a pointer here. Each
+marker line above is machine-readable on purpose: `scripts/m059_resync.py`
+reads this document, resolves the token following each citation marker as a git
+object (`git cat-file -t`) or a path (`Path.exists`), and prints one
+`recipe citation <token> (<kind>) resolves|DOES NOT resolve` line per source
+plus the aggregate `recipe resolves|DOES NOT resolve`. Absent markers print
+`recipe citation absent`; a citation that dies later prints as unresolved
+without being silently skipped. Markers are prose-neutral: the same token
+shape covers tracked paths and hex/rev object names, so a future repair only
+replaces a row.
+
+### Residue baseline (pre-rewrite)
+
+Measured on `main` at `9a94d7b` with the 11 `uni:` + 8 `bi:` operator
+watchlist through the default (read-only) mode of `scripts/m059_resync.py`:
+
+| surface | hits at record time |
+| --- | --- |
+| `--tree` | 0 |
+| `--history` | 125 hits across 40 reachable blobs |
+| `--messages` | 123 hits across 48 commits |
+| `--all-objects` | 125 hits across the same 40 blobs |
+| residue (`--all-objects` minus `--history`) | **0 unreachable blobs** |
+| `history_assertions()` | 0 failures |
+
+The `--all-objects` hit set equals the `--history` reachable hit set exactly,
+so the pre-rewrite residue is **0 unreachable**: no unreachable blob carries
+the confirmed full-name blob `32145bd3cedd` or any other watchlist hit. The
+confirmed-blob probe prints `confirmed-blob 32145bd3cedd present` before the
+rewrite (it is reachable from `milestone/M074`); the post-rewrite target is
+`absent`. The purge set and the validation surfaces are fixed in section 88 and
+[`docs/m059-purge-scope.md`](m059-purge-scope.md) -- this section records the
+residue arithmetic, not a second scope.
+
+Same read-only run, name-free: 6 worktrees and 20 refs (15 heads, 4 tags,
+1 other). The worktrees are the main checkout, `milestone/M074` and the
+detached `M060-repair` tree under `.gsd-worktrees/`, two `gsd-path-verify/*`
+trees and one opencode `wip/*` tree; those are exactly the checkouts the
+resync has to re-seat. The read-only bundle re-verify line prints
+`verify ok (self-contained yes, refs-match-current no, ...)` with three
+recorded failures: one checkpoint ref created after the bundle, the `main` ref
+advanced past the bundle's creation point, and the resulting HEAD mismatch.
+That is the expected state of a rollback artifact -- it describes the moment of
+the backup, not the current checkout -- and it is why scope gate 1 re-creates
+the bundle at pass time.
+
+### Resync status
+
+The live resync is operator-gated: it runs downstream of the parked `--apply`
+pass (D226/D229), once the rewrite has moved every ref. `scripts/m059_resync.py`
+is the tool. Its default mode is the read-only, name-free report recorded above
+(worktree paths with HEAD shas and branch refs, ref counts, the four gate
+surfaces, the residue blob ids, recipe resolution, the confirmed-blob probe and
+the read-only bundle re-verify); it mutates nothing. `--apply` re-seats the main
+checkout and every worktree onto its rewritten target -- branch worktrees via
+`git checkout <ref>`, detached HEADs via the apply tool's deterministic
+per-commit rewrite -- then re-runs `--tree`/`--history`/`--messages`, asserts
+`history_assertions()` is 0 failures, re-measures the `--all-objects` residue
+and runs the suite. Exit contract: **0** = report green / resync applied and
+guards green, **1** = stop condition or git failure, **2** = usage error. A
+detached HEAD whose rewritten successor cannot be derived or verified fails
+closed with the worktree named, before any checkout runs; rollback is restoring
+from the S01 bundle, never an automatic mutation. After a resync the residual
+unreachable blobs are bounded relics removed by the next `git gc --prune=now`
+(the MEM038 precedent). The R002 no-push guard stays intact: the tool never
+adds a remote, and `history_assertions()` enforces 0 remotes on every gate run.
