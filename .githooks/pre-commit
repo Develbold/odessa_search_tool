@@ -1,6 +1,6 @@
 #!/bin/sh
 # INV-05 pre-commit gate: refuse a commit that reintroduces watchlisted
-# personal data into the tracked tree.
+# personal data -- or an operator-artifact path -- into the tracked tree.
 #
 # The post-commit guard in tests/test_invariants.py still runs, but it only
 # fires after the commit exists and only where the uncommitted watchlist
@@ -8,15 +8,75 @@
 #
 # Enable once per clone:  git config core.hooksPath .githooks
 #
-# The watchlist (.gsd/personal_data_watchlist.txt) is deliberately
-# uncommitted operator state, so a fresh clone necessarily has no
-# watchlist. In that state the hook skips loudly instead of blocking every
-# commit: a clone without operator data cannot run the scan, and pretending
-# otherwise would train people to bypass the hook.
+# Two independent rules, in order:
+#
+#   1. Operator-artifact paths. An unattended working-tree snapshot once
+#      swept an executor temp dump into history (docs/open_tasks.md
+#      section 59: .gsd-exec-tmp-*/, .gsd-uat-tmp/, .artifacts/ and a
+#      tracked odessa_results symlink). Those paths are working artifacts,
+#      never source: if any is in the index this hook fails CLOSED. The
+#      check is watchlist-independent by design -- it must fire in exactly
+#      the worktree state where the personal-data scan can only skip.
+#
+#   2. The personal-data scan. The watchlist
+#      (.gsd/personal_data_watchlist.txt) is deliberately uncommitted
+#      operator state, so a fresh clone necessarily has no watchlist. In
+#      that state the hook skips LOUDLY instead of blocking every commit
+#      (decision K002): a clone without operator data cannot run the scan,
+#      and pretending otherwise would train people to bypass the hook.
+#      Inside a `.gsd-worktrees/<id>` checkout the watchlist lives in the
+#      parent clone, so it is resolved there rather than skipped (MEM015:
+#      the watchlist is uncommitted single-copy operator state).
 set -u
 
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || repo_root=$(pwd)
+
+# Run from the repository root: `git ls-files` is cwd-scoped, so scanning
+# from a subdirectory would silently skip the rest of the tree.
+cd "$repo_root" || exit 1
+
+# -- Rule 1: operator-artifact paths fail closed, watchlist or not ----------
+#
+# `git ls-files` is the index surface -- exactly what this commit would
+# contain -- and is the same surface section 59's manual pre-closeout sweep
+# reads (`git ls-files | grep -E '^\.(gsd-exec-tmp|gsd-uat-tmp|artifacts)'`).
+operator_artifacts=$(
+    git ls-files 2>/dev/null |
+        grep -E '(^|/)(\.gsd-exec-tmp-[^/]*|\.gsd-uat-tmp|\.artifacts|odessa_results)(/|$)'
+) || operator_artifacts=""
+
+if [ -n "$operator_artifacts" ]; then
+    printf '%s\n' \
+        "pre-commit: BLOCKED INV-05 -- operator-artifact path(s) are staged for commit:" >&2
+    printf '%s\n' "$operator_artifacts" | sed 's/^/  - /' >&2
+    printf '%s\n' \
+        "These are executor temp dumps, browser artifacts or the real-output" \
+        "symlink (docs/open_tasks.md section 59); they are never source." \
+        "Unstage them. history is NOT cleaned by this guard -- replace the" \
+        "rows, do not weaken the guard." >&2
+    exit 1
+fi
+
+# -- Rule 2: personal-data scan, with worktree-aware watchlist ---------------
+#
+# Watchlist precedence: the checkout's own copy, then -- only for the
+# documented `.gsd-worktrees/<id>` layout -- the parent clone's copy at
+# `<worktree>/../../.gsd/personal_data_watchlist.txt`. A plain checkout never
+# looks outside itself, so the resolution cannot surprise an ordinary clone.
 watchlist="$repo_root/.gsd/personal_data_watchlist.txt"
+watchlist_origin="this checkout"
+
+if [ ! -f "$watchlist" ]; then
+    case "$repo_root" in
+        */.gsd-worktrees/*)
+            parent_root=$(CDPATH= cd -- "$repo_root/../.." 2>/dev/null && pwd) || parent_root=""
+            if [ -n "$parent_root" ] && [ -f "$parent_root/.gsd/personal_data_watchlist.txt" ]; then
+                watchlist="$parent_root/.gsd/personal_data_watchlist.txt"
+                watchlist_origin="parent clone"
+            fi
+            ;;
+    esac
+fi
 
 if [ ! -f "$watchlist" ]; then
     printf '%s\n' \
@@ -35,12 +95,8 @@ if [ ! -f "$scanner" ]; then
     exit 1
 fi
 
-# Run from the repository root: `git ls-files` is cwd-scoped, so scanning
-# from a subdirectory would silently skip the rest of the tree.
-cd "$repo_root" || exit 1
-
-if scan_output=$(python3 "$scanner" --tree 2>&1); then
-    printf '%s\n' "pre-commit: INV-05 personal-data scan clean." >&2
+if scan_output=$(python3 "$scanner" --tree --watchlist "$watchlist" 2>&1); then
+    printf '%s\n' "pre-commit: INV-05 personal-data scan clean (watchlist: $watchlist_origin)." >&2
     exit 0
 fi
 
