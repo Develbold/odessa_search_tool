@@ -6660,36 +6660,162 @@ auto-commit must land the staged removal; verify with
 covering all five patterns. None of these paths is referenced by any test,
 source module or script (checked at closeout).
 
-Still open. The data remains in local history in the sweep-era commits
-(the temp dumps first entered via feature-era and snapshot commits -- e32...
-for the UAT probe, dba... for the browser artifacts, 745... for the t04
-replay dump -- plus a tracked odessa_results symlink), and the INV-05
-policy is "tracked files and git history carry no real personal data".
-Nothing has been pushed. Operator remediation: rewrite the local history
-to drop or scrub those commits (the usual repo tooling: filter-repo over
-the affected paths, run in a clone holding the real watchlist), then run
-`scripts/scan_personal_data.py --tree` against the rewritten history and
-confirm both the branch and any push remotes are clean. Do not weaken the
-guard to make this go away; replace the rows, here by removing them.
+Still open, narrowed to the `milestone/M074` line (2026-11-27). The
+data remains in local history in the sweep-era commits (the temp dumps
+first entered via feature-era and snapshot commits -- e32... for the UAT
+probe, dba... for the browser artifacts, 745... for the t04 replay dump --
+plus a tracked odessa_results symlink), and the INV-05 policy is "tracked
+files and git history carry no real personal data". Nothing has been
+pushed.
 
-Guard gap worth a follow-up (test-infra, small). Two hardening options,
-either of which prevents a repeat:
+The M059 purge (sections 83/84/88/89) executed the same removal on the
+census line: the corpus payload was purged from every ref of that line and
+its gates now read 0. It cannot reach the `milestone/M074` line, whose
+inherited history re-imported the payload-era parents with that line's
+restoration (84.1). That line is where this section's debt now lives:
+`--history` measures **125 hits across 40 reachable blobs, 0 structural
+assertion failures** in the operator checkout today, and section 88 shows
+all 40 blobs are reachable only from `milestone/M074` while `main`'s blob
+surface is 0. The scrub is therefore a per-ref problem, not a whole-repo
+one. Section 84.2's parked "M074-line M060 pass" is this section's
+remaining work.
 
-1. Make the pre-commit hook resolve the operator watchlist from the parent
-   clone when running inside a `.gsd-worktrees/M*` checkout (the parent
-   path is `worktree -> ../../`), and fail closed when the sweep would
-   stage untracked operator-artifact paths, instead of only loud-skipping
-   on the worktree-local watchlist's absence.
-2. Constrain snapshot/auto commits to sweep `.gsd/`, `docs/`, source and
-   test paths only -- explicitly excluding `.*-tmp*` working directories --
-   so an unattended commit can never pick up operator corpus artifacts.
+### 59.1 The guard gap is closed (M072/S01 T01, 2026-11-27)
 
-Until one of the two lands, any future auto-mode milestone that keeps an
-executor temp dump inside the milestone worktree can recommit it the same
-way; run `git ls-files | grep -E '^\..*-tmp'` as a manual pre-closeout
-INV-05 sweep, extended to `.artifacts/` and the odessa_results symlink
-(this closeout now does exactly that, see M060 verification
-evidence).
+Hardening option 1 landed in full in `.githooks/pre-commit`, pinned by the
+new `tests/test_precommit_guard.py` (19 tests) and the pre-existing
+`tests/test_invariants.py` INV-05 guard:
+
+- **Rule 1, operator-artifact fail-closed.** `git ls-files` -- the index,
+  i.e. exactly what the commit would contain, and the same surface the
+  manual pre-closeout sweep reads -- is matched against the five artifact
+  classes inventoried above. Any hit prints the offending paths and the
+  do-not-weaken remedy and exits 1. The rule is watchlist-independent by
+  design, so it fires in precisely the worktree state where the
+  personal-data scan can only skip: the mechanism behind this incident.
+- **Rule 2, worktree-aware watchlist.** Inside a `*/.gsd-worktrees/*`
+  checkout the hook resolves the parent clone's watchlist
+  (`<worktree>/../../.gsd/personal_data_watchlist.txt`) and invokes the
+  scanner with an explicit `--watchlist` from the worktree root. A plain
+  checkout never looks outside itself. With no watchlist anywhere the hook
+  keeps the K002 loud skip and exits 0.
+
+Option 2 (constraining snapshot commits to source/docs paths) was **not**
+taken: GSD owns those commits, and the fix belongs on this side of the
+boundary. The manual sweep stays useful as a cheap pre-closeout check
+(`git ls-files | grep -E '^\.(gsd-exec-tmp|gsd-uat-tmp|artifacts)'`,
+extended to `odessa_results`), but it is now enforced rather than merely
+documented.
+
+### 59.2 The operator-owned history scrub (name-free procedure)
+
+This is an operator step, not an agent-executable fix: it needs the real
+watchlist (uncommitted operator state, absent from every milestone
+worktree), a verified rollback bundle, and an explicit go-ahead before a
+one-way rewrite. The repo already owns the tooling -- the four M059 gates
+(`scripts/m059_backup_bundle.py`, `m059_rewrite_dry_run.py`,
+`m059_rewrite_apply.py`, `m059_resync.py`) -- so do not improvise a fresh
+history operation; those tools encode the scope, the fail-closed checks and
+the name-free output. Run every step **in the operator checkout that holds
+`.gsd/personal_data_watchlist.txt`**, never in a milestone worktree.
+
+1. **Back up and park.** A fresh all-refs bundle, verified, kept (the
+existing `.gsd/pre-removal-*.bundle` backups are never deleted):
+
+       .venv/bin/python scripts/m059_backup_bundle.py --repo . \
+         --bundle .gsd/m072-pre-rewrite.bundle \
+         --require-ref refs/heads/milestone/M074
+
+   The tool runs `git bundle verify`; a failed verification is a stop
+   condition. Rollback is restoring from this bundle, never an automatic
+   mutation.
+
+2. **Dry-run the map and compare it to the committed baseline.** The
+in-scope id sets live in `docs/m059-purge-inventory.md`; the boundary
+(what must not be purged) lives in `docs/m059-purge-scope.md`:
+
+       .venv/bin/python scripts/m059_rewrite_dry_run.py --repo . \
+         --watchlist .gsd/personal_data_watchlist.txt \
+         --inventory docs/m059-purge-inventory.md \
+         --scope docs/m059-purge-scope.md
+
+   Any drift from the documented counts, or a section-1 ref the map does
+   not move, is a stop condition -- re-measure the inventory at the current
+   HEAD before applying rather than editing the baseline to fit.
+
+3. **Apply the scrub over the affected paths.** With `--apply` the tool
+clones a mirror (the rewrite never runs in the live work tree), scrubs
+every matched token to the fixed `REDACTED` placeholder, appends the
+one-way trailer to every reachable commit so pre-rewrite ids cannot be
+fast-forwarded back, and moves every ref atomically:
+
+       .venv/bin/python scripts/m059_rewrite_apply.py --repo . \
+         --watchlist .gsd/personal_data_watchlist.txt \
+         --inventory docs/m059-purge-inventory.md \
+         --scope docs/m059-purge-scope.md \
+         --bundle .gsd/m072-pre-rewrite.bundle \
+         --require-ref refs/heads/milestone/M074 --apply
+
+   Without `--apply` it is a read-only pre-flight and mutates nothing.
+   Where the purge is path-shaped rather than token-shaped -- the five
+   artifact path classes inventoried above -- the equivalent generic
+   operation is
+
+       git filter-repo --invert-paths \
+         --path .gsd-exec-tmp-t04/ --path .gsd-exec-tmp-s02/ \
+         --path .gsd-exec-tmp-s03/ --path .gsd-uat-tmp/ \
+         --path .artifacts/ --path odessa_results \
+         --refs milestone/M074 --force
+
+   Prefer the repo tool: it also proves the token surfaces, while a bare
+   `filter-repo` run proves only the path surface. `git filter-repo` is not
+   installed in this venv at record time; it is a PyPI wheel
+   (`pip install git-filter-repo`) and is only the fallback for the
+   path-shaped half.
+
+4. **Re-seat the checkouts.** The apply tool deliberately leaves worktrees
+untouched. Read the read-only report first and confirm each worktree's
+`changed N path(s)` is stale-index drift rather than work in progress, then
+apply:
+
+       .venv/bin/python scripts/m059_resync.py --repo . \
+         --watchlist .gsd/personal_data_watchlist.txt \
+         --bundle .gsd/m072-pre-rewrite.bundle
+       .venv/bin/python scripts/m059_resync.py --repo . \
+         --watchlist .gsd/personal_data_watchlist.txt \
+         --bundle .gsd/m072-pre-rewrite.bundle --apply
+
+5. **Post-rewrite acceptance -- the five name-free surfaces.** A rewrite is
+done only when the same measurements the gate uses read zero:
+
+   | surface | command | target |
+   | --- | --- | --- |
+   | tracked tree | `scripts/scan_personal_data.py --tree` | 0 hits, 0 assertion failures |
+   | reachable blobs | `... --history` | 0 hits, 0 assertion failures |
+   | commit messages | `... --messages` | 0 hits, 0 assertion failures |
+   | every object | `... --all-objects` | 0 hits, and equal to `--history` (0 unreachable residue) |
+   | confirmed-blob probe | `git rev-list --all --objects` filtered for `32145bd3cedd` | absent |
+
+   Then the suite green (`.venv/bin/pytest`) and `scripts/m059_resync.py`
+   exiting 0. `--all-objects` is report-only and always exits 0; acceptance
+   reads its printed counts. The other three exit 1 on a hit.
+
+6. **Confirm the remotes are clean.** `git remote -v` must print nothing;
+`history_assertions()` inside the scanner already enforces zero configured
+remotes on every gate run (R002). If a remote exists, do not push the
+rewritten history: delete the remote, or re-create its line from the same
+rewrite and force-push **only with explicit operator consent**. A remote
+that still holds the pre-rewrite line is not clean even when the local tree
+is.
+
+Do not weaken the guard to make this go away; replace the rows, here by
+removing them.
+
+**Owed operator step (the single open action).** Run steps 1-6 against
+`milestone/M074` in the operator checkout. Until that runs, the sweep-era
+commits stay reachable from that ref and 84.2's accepted residue stands.
+Everything an agent can own is landed in 59.1; the remainder is
+human-gated by design.
 
 
 \n
