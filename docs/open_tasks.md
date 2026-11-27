@@ -10714,5 +10714,19 @@ Caveat recorded with the inventory: exact-string matches are not identity
 proof. Of 43 distinct export full names in reachable surface, 17 are
 watchlist-confirmed (they join the automatic purge set through the gate
 tokens they carry), 10 are synthetic-pool, and 16 are unclassified collisions
-that stay report-only unless separately confirmed. The purge set itself is
-fixed in `docs/m059-purge-scope.md` (T04).
+that stay report-only unless separately confirmed.
+
+The purge set itself is fixed in
+[`docs/m059-purge-scope.md`](m059-purge-scope.md) (S04/T04), pinned by
+`tests/test_m059_purge_scope.py`. It states, in order: **in scope** -- every
+watchlist hit in tracked files, the 40 reachable blobs and the 48 commit
+messages, the confirmed full-name blob `32145bd3cedd`, and every ref that
+carries an in-scope object (`milestone/M074` for the blob surface;
+`pre-history-rewrite-backup` = `ba45dfea7641` through its 2 message hits only);
+**out of scope** -- the 16 unclassified and 10 synthetic-pool exact-name
+strings, report-only and not automatically purged; **validation surfaces** --
+`--tree`, `--history`, `--messages`, `--all-objects` and the confirmed
+full-name probe, all at 0 after the rewrite; **operator gates** -- fresh
+bundle and park, dry-run map, explicit go-ahead, no push. The scope changes
+no Git history; the decision is recorded as D226 (supersedes D176, whose
+counts predate this HEAD).

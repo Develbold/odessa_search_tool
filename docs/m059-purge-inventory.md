@@ -24,7 +24,7 @@ Measured 2026-11-27 on `main` at `69257c5`, from the operator checkout:
 | --- | --- | --- | --- | --- |
 | `--tree` | 0 | 0 files | — | n/a |
 | `--history` (reachable blobs) | 125 | 40 blobs | `FAM-1` 98, `FAM-5` 15, `BI-1` 12 | 0 failed |
-| `--messages` (reachable commit messages) | 123 | 48 commits | `FAM-1` 51, `FAM-5` 48, `FAM-11` 4, `BI-1` 2, `BI-3` 6, `BI-4` 2, `BI-6` 2, `BI-8` 6 | 0 failed |
+| `--messages` (reachable commit messages) | 123 | 48 commits | `FAM-1` 51, `FAM-5` 48, `FAM-11` 4, `FAM-8` 2, `BI-1` 2, `BI-3` 6, `BI-4` 2, `BI-6` 2, `BI-8` 6 | 0 failed |
 | `--all-objects` (every object, report-only) | 125 | 40 blobs | same as `--history` | n/a |
 | `--audit` (fixture shape) | 0 findings | 0 files | — | n/a |
 
