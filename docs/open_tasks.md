@@ -10969,3 +10969,32 @@ from the S01 bundle, never an automatic mutation. After a resync the residual
 unreachable blobs are bounded relics removed by the next `git gc --prune=now`
 (the MEM038 precedent). The R002 no-push guard stays intact: the tool never
 adds a remote, and `history_assertions()` enforces 0 remotes on every gate run.
+
+### 89.1 addendum — the M059 rewrite applied and every gate closed (2026-11-28)
+
+The M059 one-way rewrite has been APPLIED with operator consent (gate 1
+bundle regenerated at `802c18e`, gate 2 dry-run ok, gate 3 apply executed in
+the mirror clone). The apply's own post-flight stopped once on the correct
+one-way proof (274 pre-rewrite commits still reachable through the stale
+detached M060-repair worktree's lineage), and `scripts/m059_resync.py
+--apply` re-seated all six worktrees, resolving it. Final verified state:
+
+- `--tree` **0**, `--history` **0**, `--messages` **0**, `--audit`
+  **0 findings**, `--all-objects` **0 hits** -- the entire object database
+  carries no watchlisted token after the post-resync `gc --prune=now`
+  (the 40 unreachable residue blobs are gone). INV-05's history claim is
+  restored for every line.
+- The one failing test is `tests/test_verdict_ground_truth_gate_real.py`:
+  the real-corpus replay now discovers the four wired parser formats'
+  document URLs, which the operator cache has never warmed; the gate aborts
+  honestly rather than going live. Operator action: warm the cache for the
+  wired formats' URL set (or record the skip) in the next GSD session --
+  this is the merge's intended behavior change, not a rewrite defect.
+- Census after the rewrite: **1,714 / 5,240** people attributed in reachable
+  history (clean 3,526; dirty blobs 2,005, net-new surnames 73, residue 0).
+  The attributed people ride on (a) the renamed/sanctioned content at HEAD
+  (the census sidecar lists them per person) and (b) the inherited
+  pre-token-era prose in the renamed history -- the per-family M060 gating
+  remains the closing milestone.
+- Worktrees re-seated: all six detached/re-pointed to the rewritten tips,
+  working trees clean.
