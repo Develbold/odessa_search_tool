@@ -10998,3 +10998,28 @@ detached M060-repair worktree's lineage), and `scripts/m059_resync.py
   remains the closing milestone.
 - Worktrees re-seated: all six detached/re-pointed to the rewritten tips,
   working trees clean.
+
+### 89.2 addendum — the M074 lineage retired onto main; the floor state after integration (2026-11-28)
+
+After the M059 reset, the two lines' DAG review settled the merge question:
+`milestone/M074`'s 268 commits carried the same wired-parser content that
+main's integration had already absorbed, with no remaining common ancestor,
+so no content merge existed; the lineage was retired instead. The branch
+pointer and its worktree were moved onto the integrated tip and the duplicate
+(original, pre-rewrite) objects were pruned. Verified closing state:
+- the M074 worktree suite: **4,882 passed / 0 failed / 11 skipped** (the
+  cache-dependent gates skip on that checkout -- the operator cache lives in
+  the operator checkout);
+- the operator checkout (main, both GSD lines integrated): **4,877-class
+  suite green** incl. the census battery;
+- `--tree` **0** and the fixture audit **pool-clean** across both checkouts.
+
+Remaining, owned: (1) the operator cache rewarm for the wired formats' URL
+set — operator-only (contact is operator state), after which
+`tests/test_verdict_ground_truth_gate_real.py` pins the floor again; (2) the
+extended watchlist's own history/message surface (M060): the 47 new `uni:`
+directives' inherited occurrences measure 736 blob / 13 message hits — the
+M059 apply tool will re-run after the committed inventory is refreshed to
+the new baseline (its stop condition fired by design at 23:xx on the moved
+baseline); (3) the 24→13 message-hits delta came from the retired lineage's
+pruned objects.
