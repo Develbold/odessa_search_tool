@@ -58,7 +58,6 @@ REQUIRED_SECTIONS = ("in scope", "out of scope", "validation surfaces", "operato
 REQUIRED_SURFACES = ("--tree", "--history", "--messages", "--all-objects")
 CONFIRMED_PROBE_PHRASE = "confirmed full-name probe"
 
-CONFIRMED_BLOB = "32145bd3cedd"
 BACKUP_REF = "pre-history-rewrite-backup"
 M074_REF = "milestone/M074"
 
@@ -233,23 +232,28 @@ def test_validation_section_names_every_surface():
     )
 
 
-def test_in_scope_names_the_confirmed_blob_and_every_containing_ref():
+def test_in_scope_names_the_message_only_contract_and_every_containing_ref():
     in_scope = _section_body(_scope_text(), "in scope")
-    assert CONFIRMED_BLOB in in_scope, (
-        f"the confirmed full-name blob {CONFIRMED_BLOB} must be named in scope"
+    # The M060 contract: the anchor is retired and the pass is message-only.
+    assert "The anchor at this baseline: none." in in_scope, (
+        "the scope must declare that the confirmed-blob anchor is retired"
+    )
+    assert "message-only" in in_scope, (
+        "the scope must declare the message-only contract"
     )
     assert M074_REF in in_scope, (
-        "the ref that actually carries the in-scope blobs must be named in scope"
+        "the integrated line's ref must be named in scope (it is a required "
+        "ref the pass must re-point)"
     )
     assert BACKUP_REF in in_scope, (
-        "the operator backup ref must be named in scope (it carries two "
-        "message-hit commits even though it carries no blob hits)"
+        "the operator backup ref must be named in scope (it carries a "
+        "message-hit commit the other refs do not reach)"
     )
     folded = in_scope.casefold()
     for surface in ("tracked files", "reachable blobs", "commit messages"):
         assert surface in folded, (
-            f"the in-scope set must cover {surface}; a blob-only purge leaves a "
-            "reachable surface behind"
+            f"the in-scope set must cover {surface}; a message-only purge that "
+            "forgets a surface cannot prove it clean"
         )
 
 

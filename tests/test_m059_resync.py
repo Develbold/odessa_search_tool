@@ -698,24 +698,19 @@ def test_git_timeout_is_a_stop_condition_not_a_traceback(
 # ------------------------------------------------------------------ drift guards
 
 
-def test_tracked_inventory_still_declares_the_40_by_48_baseline():
+def test_tracked_inventory_declares_the_m060_message_only_baseline():
+    """Drift guard: the tracked inventory carries the M060 baseline (0/10)."""
     assert INVENTORY_DOC.is_file(), f"missing tracked inventory at {INVENTORY_DOC}"
-    dry = mod.load_apply_module().load_dry_run_module()
+    text = INVENTORY_DOC.read_text(encoding="utf-8")
 
-    ids = dry.parse_inventory_ids(INVENTORY_DOC.read_text(encoding="utf-8"))
-
-    assert ids.declared_blobs == 40
-    assert len(ids.blobs) == 40
-    assert ids.declared_commits == 48
-    assert len(ids.commits) == 48
+    assert "The 0 in-scope blob ids:\n\n```\n```" in text
+    assert "The 10 in-scope commit ids:" in text
 
 
-def test_tracked_scope_still_names_the_confirmed_blob_and_its_commits():
+def test_tracked_scope_declares_the_m060_message_only_contract():
+    """Drift guard: the tracked scope retires the anchor (M060 contract)."""
     assert SCOPE_DOC.is_file(), f"missing tracked scope at {SCOPE_DOC}"
-    dry = mod.load_apply_module().load_dry_run_module()
+    text = SCOPE_DOC.read_text(encoding="utf-8")
 
-    anchor = dry.parse_scope_anchor(SCOPE_DOC.read_text(encoding="utf-8"))
-
-    assert anchor.blob == "32145bd3cedd"
-    assert anchor.added == "c1684aa80724916d99fc4b9e5f215a1781612194"
-    assert anchor.replaced == "2fb2eda6582e0878f46a3e019bf85107dfdf06f9"
+    assert "The anchor at this baseline: none." in text
+    assert "message-only" in text

@@ -20,12 +20,26 @@ Measured 2026-11-27 on `main` at `69257c5`, from the operator checkout:
 
 ## 1. Watchlist gate surfaces (the always-on scan)
 
+**Supersession note (M060 baseline, 2026-11-29).** The section-1 table, both
+id lists and the reachability split are re-measured values, not the 2026-11-27
+M059 measurements preserved below: the reachable-blob surface and the
+all-objects sweep measure **0** at this baseline, the M074 lineage retirement
+having removed the blob-bearing objects entirely, and the commit-message
+surface is the sole remaining purge population. The M060 pass consumes this
+baseline through the same scanner and the same bundle/no-remote gates
+(`m059-purge-scope.md`, section 6 and 4).
+
+**Measured** 2026-11-29 on `main` from the operator checkout: 58 `uni:` + 8
+`bi:` directives; the 10 message-hit commits are listed in section 1; the
+message sweep sweeps all refs (`rev-list --all`), one of the 10 being reachable
+only via the backup ref.
+
 | surface | hits | distinct sources | matched directives | assertions |
 | --- | --- | --- | --- | --- |
 | `--tree` | 0 | 0 files | — | n/a |
-| `--history` (reachable blobs) | 125 | 40 blobs | `FAM-1` 98, `FAM-5` 15, `BI-1` 12 | 0 failed |
-| `--messages` (reachable commit messages) | 123 | 48 commits | `FAM-1` 51, `FAM-5` 48, `FAM-11` 4, `FAM-8` 2, `BI-1` 2, `BI-3` 6, `BI-4` 2, `BI-6` 2, `BI-8` 6 | 0 failed |
-| `--all-objects` (every object, report-only) | 125 | 40 blobs | same as `--history` | n/a |
+| `--history` (reachable blobs) | 0 | 0 blobs | — | 0 failed |
+| `--messages` (reachable commit messages) | 13 | 10 commits | 7 directives | 0 failed |
+| `--all-objects` (every object, report-only) | 0 | 0 blobs | — | n/a |
 | `--audit` (fixture shape) | 0 findings | 0 files | — | n/a |
 
 Two watchlisted **surnames** (`FAM-1`, `FAM-5`) plus one bigram (`BI-1`) account
@@ -45,32 +59,16 @@ across 48 commits, so a blob-only rewrite would leave 123 message hits behind.
   `--history` hit set exactly (125 hits / 40 blobs), so no unreachable object
   carries a watchlisted token at this baseline.
 
-The 40 in-scope blob ids:
+The 0 in-scope blob ids:
 
 ```
-21273eb5ef3d 28174b04f26d 28d8616f00f8 2c772b8f0c20 2f50c94c92f6
-32145bd3cedd 424b4be6ee3a 4a3f2ce1dfa9 4dac0ea6296c 53acfc6621be
-58b8cf43c2ea 639ccc8c3ead 69b73fa1ba04 6c8205da9425 6e8ae5ae43f6
-6f8f539728b0 75d27c032558 7766569363ac 7a681f4519ee 7b6e935edf3d
-7dea14e6df11 7e5f9439f1f1 7f8a6a06dea8 825571ca1dd6 8b86be54ebd9
-97d22b08a82b 9a4c9505b831 ac380186b79c ac4717a5e14f b4620d8e50f7
-b80bfb05c89f bcdda0d2f6db cfcda5185e6e d1f274912cf2 d2ad87d8dd9c
-d708e2b647e1 dacb65030b1b e46ffd314ae3 f9c855573711 fff7ac4aaf0c
 ```
 
-The 48 in-scope commit ids:
+The 10 in-scope commit ids:
 
 ```
-04eff7c664b1 177753083251 1bcccbe5d99f 1bea343a9d11 1ecf893657f6
-263cb0d4934c 3087c2bf6d93 3394ced90dc2 34bdcf0fcb20 3a9286eafee4
-4359583eda2f 55c386b7da18 5c952340d634 5d4dd7dc5b68 63738fe9a778
-63b7ff1e6a15 6899b225d003 6b0bf1a497ef 6cfbf61a550c 71e3012eaa32
-787c1a6844bd 7d770963989c 806c5b04df46 8d1cede70afb 9733ebb25fc3
-9d0b1253b675 a0606892805c a0d1ccd20b78 a24f0d8e3ebd a30f9033cc99
-a6147f85c408 a71171b55b8b a8b5e082e47d abe496b1a57f ba45dfea7641
-c103c82a1aa4 c1684aa80724 c1f2a6de2b3a c2a3791a9218 ca5f78ad8937
-d0871cd2add3 d7333e1e86b2 d83d783f5b55 dff10124a336 e40f343264b5
-e5e75281caac f09532222f44 f9a703bf384b
+0e1b6c7249d1 141e880b7165 15c2ffc87bf3 1aab92fefa82 596ce480f314
+87dac08f8606 93efc65fd349 a65ce43a43ec f0491cb03107 fe9a6ef35e5f
 ```
 
 ## 2. Exact-full-name audit surfaces (operator audit, not the gate)
@@ -169,8 +167,10 @@ against, not merely a surname count.
 
 ## 4. Backups, refs and the parked surface
 
-- `refs/heads/pre-history-rewrite-backup` = `ba45dfea7641` (14 commits,
-  tip dated 2026-09-09): **0** blob hits, **2** message-hit commits. It
+- `refs/heads/pre-history-rewrite-backup` (tip re-pointed by the M059
+  pass; the 2026-11-27 quote of `ba45dfea7641` describes the pre-rewrite
+  state): at the M060 baseline **0** blob hits and **1** message-hit commit,
+  shared with the ten-commit list above. It
   predates the fused-spouse split, so it does **not** contain
   `32145bd3cedd`; the only ref that does is `milestone/M074`.
 - No remote is configured; no push is possible from this checkout.

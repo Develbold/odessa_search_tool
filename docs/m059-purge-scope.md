@@ -25,38 +25,37 @@ full-name blob**. Nothing else. Concretely:
    baseline, so there is no working-tree purge target today. This surface is
    in scope as a *post-rewrite invariant*: it must stay 0, because a rewrite
    that reintroduces a hit into the tree has failed regardless of history.
-2. **Every watchlist hit in reachable blobs.** **125** hits across **40**
-   reachable blob objects (three directives: two distinctive surnames and one
-   bigram). All 40 object ids are listed in the inventory, section 1. At this
-   baseline every one of the 40 is reachable **only** from
-   `refs/heads/milestone/M074`; `main`'s blob surface is 0.
-3. **Every watchlist hit in reachable commit messages.** **123** hits across
-   **48** commits and nine directives. This is a first-class purge surface,
-   not a footnote: a rewrite that scrubs blobs and leaves message bodies
-   behind still fails `--messages`, and 23 of the 48 commits sit in the shared
-   base of every ref, so the message surface is repository-wide rather than
-   M074-only. All 48 commit ids are listed in the inventory, section 1.
-4. **The confirmed full-name blob `32145bd3cedd`.** Path
-   `tests/test_fused_spouse_split.py`, 9,388 bytes: 13 watchlist hits on 13
-   lines plus **1** exact-name line, added by
-   `c1684aa80724916d99fc4b9e5f215a1781612194`, replaced by
-   `2fb2eda6582e0878f46a3e019bf85107dfdf06f9`. It is the anchor the rewrite
-   verifies the exact-name surface against, so it is named in the scope even
-   though it is already a member of the 40 watchlist-hit blobs.
-5. **Every ref that contains an in-scope object.** For the confirmed blob that
-   is `refs/heads/milestone/M074` **only** at this baseline. A rewrite that
-   rewrites `main` alone touches none of the 40 blob hits, so the M074 ref is
-   explicitly part of the rewrite target rather than a bystander.
-6. **`refs/heads/pre-history-rewrite-backup`** (`ba45dfea7641`, 14 commits,
-   tip dated 2026-09-09): **0** blob hits and **2** message-hit commits. It
-   does not contain `32145bd3cedd` (it predates the fused-spouse split), so it
-   is in scope through the message surface only. It is also the operator's
-   named backup ref, which is why the gates in section 4 treat it as an
-   artifact to preserve and re-point, never as a disposable branch.
-7. **Any unreachable object carrying a watchlist hit or the confirmed blob.**
-   At this baseline the difference is empty: `--all-objects` reproduces the
-   `--history` hit set exactly (125 hits / 40 blobs / **0** unreachable
-   residue). The rewrite must preserve that equality rather than assume it.
+2. **Every watchlist hit in reachable blobs.** **0** hits across **0** blobs
+   at the M060 baseline: the M059 pass scrubbed its 40, and the M074-lineage
+   retirement removed the objects entirely. The surface is contractually
+   empty; a re-entry into it is a stop condition, not a new purge set.
+3. **Every watchlist hit in reachable commit messages.** **13** hits across
+   **10** commits and seven directives of the extended watchlist (58 `uni:` +
+   8 `bi:` at this baseline; the M059 pass scrubbed its own 48). This stays a
+   first-class purge surface, not a footnote: the message sweep sweeps all
+   refs, and one of the ten commits is reachable only via
+   `refs/heads/pre-history-rewrite-backup`. All 10 commit ids are listed in
+   the inventory, section 1.
+4. **The anchor at this baseline: none.** The blob surface measures 0, so
+   no confirmed full-name blob exists to anchor the exact-name probe; the
+   pass that consumes this scope is **message-only**, and the message-side
+   anchor is the ten-commit inventory map itself.
+5. **Every ref that contains an in-scope object.** Nine of the ten
+   message-hit commits sit in the shared base reached from
+   `refs/heads/milestone/M074` and `refs/heads/main` alike, and one is
+   reachable only via `refs/heads/pre-history-rewrite-backup` (item 6), so
+   the message surface is repository-wide: a rewrite of `main` alone would
+   leave hits behind. The M060 pass re-points every ref that reaches an
+   in-scope commit, not `main` alone.
+6. **`refs/heads/pre-history-rewrite-backup`**: in scope through the
+   message surface only (`a65ce43a43ec` is reachable from it alone, and it is
+   recorded in the inventory). It remains the operator's named backup ref,
+   which is why the gates in section 4 treat it as an artifact to preserve
+   and re-point, never as a disposable branch.
+7. **Any unreachable object carrying a watchlist hit.** At the M060
+   baseline the difference is empty: `--all-objects` measures **0** hits with
+   **0** unreachable residue, and the rewrite must preserve that equality
+   rather than assume it.
 
 The 15 blobs that carry both a watchlist hit and an export full name are in
 scope through the watchlist hits every one of them already carries; they are
@@ -102,18 +101,19 @@ criteria. `scripts/scan_personal_data.py` is the only measurement procedure.
 | # | surface | command | baseline | after the rewrite |
 | --- | --- | --- | --- | --- |
 | 1 | tracked files | `--tree` | 0 hits, 0 assertions | **0 hits**, 0 assertions |
-| 2 | reachable blobs | `--history` | 125 hits / 40 blobs, 0 assertion failures | **0 hits**, 0 assertion failures |
-| 3 | reachable commit messages | `--messages` | 123 hits / 48 commits, 0 assertion failures | **0 hits**, 0 assertion failures |
-| 4 | every object, reachable or not | `--all-objects` | 125 hits / 40 blobs / 0 unreachable | **0 hits**, and equality with surface 2 (still 0 unreachable residue) |
-| 5 | confirmed full-name probe | `git rev-list --all --objects` filtered for `32145bd3cedd`, plus `--full-names --names-file <operator names> --scope all` | confirmed blob present, 1 exact-name line in it | **blob id absent from every reachable object listing**; the confirmed name no longer matches in any blob, message or tracked file |
+| 2 | reachable blobs | `--history` | 0 hits / 0 blobs at the M060 baseline, 0 assertion failures | **0 hits**, 0 assertion failures |
+| 3 | reachable commit messages | `--messages` | 13 hits / 10 commits, 0 assertion failures | **0 hits**, 0 assertion failures |
+| 4 | every object, reachable or not | `--all-objects` | 0 hits / 0 blobs / 0 unreachable | **0 hits**, and equality with surface 2 (still 0 unreachable residue) |
+| 5 | confirmed full-name probe | `git rev-list --all --objects` filtered for the confirmed blob (retired at the M060 baseline: no live hit exists), plus `--full-names --names-file <operator names> --scope all` | not applicable -- the blob id is already absent from every reachable object listing | the confirmed name no longer matches in any blob, message or tracked file |
 
 Notes that keep the surfaces honest:
 
 - `--all-objects` is report-only and always exits 0; acceptance reads its
   printed counts, not its exit code. The other four exit 1 on a hit or a
   failed assertion.
-- The confirmed full-name probe is a **probe**, not the broad audit: it asks
-  whether the one identity-confirmed blob is gone. The `--full-names` audit is
+- The confirmed full-name probe is a **probe**, not the broad audit: at
+  the M060 baseline it is retired -- the confirmed blob has no live hit, and
+  the message surface replaces it as the anchored population. The `--full-names` audit is
   the wider operator measurement and stays report-only (its `--strict` switch
   is for operator use, never for the always-on gate).
 - `--history` stays blobs-only and `--messages` stays messages-only; T01 pins
@@ -137,6 +137,9 @@ no gate may be reordered.
    print the planned before/after mapping: the 40 blob ids, the 48 commit ids,
    every ref that moves, and the confirmed blob's two commits. The map is
    compared against `docs/m059-purge-inventory.md` before anything mutates.
+   For the M060 message-only pass the executor is
+   `scripts/m060_message_rewrite.py`, which reuses this same gate ceremony
+   with the empty-blob contract.
    Any ref in section 1 that the map does not move is a stop condition.
 3. **Explicit go-ahead.** The operator reviews the bundle and the dry-run map
    and gives an explicit go-ahead. Absent that sentence, the rewrite stays
@@ -161,3 +164,22 @@ re-classify the 26 report-only export names, and does not touch the parked
 remediation in `docs/open_tasks.md` 84 / 84.2. Its only claim is the boundary:
 watchlist-confirmed hits and one confirmed full-name blob go; everything else
 stays.
+
+## 6. The M060 message-only pass
+
+The M059 pass completed its blob and message scope; the M060 baseline
+(inventory section 1, supersession note) reduces the remaining surface to
+commit messages: 10 commits, 13 hit lines, seven directives, zero blobs. The
+pass that removes them is `scripts/m060_message_rewrite.py`:
+
+- the same four operator gates (fresh verified bundle, dry-run map compared
+  name-free against the inventory, an explicit go-ahead, the no-push rule);
+- the same mirror ceremony and content-driven object engine, imported from
+  the M059 engine, with a pass-specific trailer so every reachable commit id
+  moves;
+- the message-only contract enforced at pre-flight: the live blob surface
+  must measure 0 and the live message-hit commit set must equal the
+  inventory's ten-item list exactly;
+- acceptance: all five surfaces of section 3 clean, the one-way proof green,
+  every required ref re-pointed (main, the milestone tip, the operator's
+  named backup ref), and the worktrees re-seated afterwards.

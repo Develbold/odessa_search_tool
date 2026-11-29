@@ -962,38 +962,38 @@ def test_git_timeout_is_a_stop_condition_not_a_traceback(fixture, monkeypatch):
 # ------------------------------------------------------------- drift guards
 
 
-def test_real_inventory_declares_the_40_by_48_baseline():
+def test_real_inventory_declares_the_m060_message_only_baseline():
     assert INVENTORY_DOC.is_file(), f"missing tracked inventory at {INVENTORY_DOC}"
+    text = INVENTORY_DOC.read_text(encoding="utf-8")
 
-    ids = mod.parse_inventory_ids(INVENTORY_DOC.read_text(encoding="utf-8"))
-
-    assert ids.declared_blobs == 40
-    assert len(ids.blobs) == 40
-    assert ids.declared_commits == 48
-    assert len(ids.commits) == 48
-    for object_id in ids.blobs + ids.commits:
+    # The M059 parser cannot read a zero-blob baseline by construction; the
+    # M060 shape is pinned with the same grammar as the driver's parser.
+    assert "The 0 in-scope blob ids:\n\n```\n```" in text
+    start = text.find("The 10 in-scope commit ids:\n\n```\n")
+    assert start >= 0
+    block_start = start + len("The 10 in-scope commit ids:\n\n```\n")
+    block_end = text.find("\n```", block_start)
+    tokens = text[block_start:block_end].split()
+    assert len(tokens) == 10, f"expected 10 commit ids, found {len(tokens)}"
+    for object_id in tokens:
         assert mod.SHA12_RE.match(object_id), object_id
 
 
 def test_real_inventory_records_the_measured_surface_counts():
     counts = mod.parse_inventory_counts(INVENTORY_DOC.read_text(encoding="utf-8"))
 
-    assert (counts.history_hits, counts.history_sources) == (125, 40)
-    assert (counts.message_hits, counts.message_sources) == (123, 48)
-    assert (counts.all_object_hits, counts.all_object_sources) == (125, 40)
+    assert (counts.history_hits, counts.history_sources) == (0, 0)
+    assert (counts.message_hits, counts.message_sources) == (13, 10)
+    assert (counts.all_object_hits, counts.all_object_sources) == (0, 0)
 
 
-def test_real_scope_names_the_confirmed_anchor_and_its_two_commits():
-    """Drift guard: the confirmed blob and both commits must stay in the scope."""
+def test_real_scope_names_the_m060_message_only_contract():
+    """Drift guard: the message-only contract must stay in the scope."""
     scope_text = SCOPE_DOC.read_text(encoding="utf-8")
 
-    anchor = mod.parse_scope_anchor(scope_text)
-
-    assert anchor.blob == "32145bd3cedd"
-    assert anchor.added == "c1684aa80724916d99fc4b9e5f215a1781612194"
-    assert anchor.replaced == "2fb2eda6582e0878f46a3e019bf85107dfdf06f9"
-    # The two commits are named in the scope's in-scope section, not just in the
-    # inventory, so the contract is self-contained.
-    assert anchor.added in scope_text
-    assert anchor.replaced in scope_text
-    assert anchor.blob in scope_text
+    assert "The anchor at this baseline: none." in scope_text
+    assert "message-only" in scope_text
+    # The M059 anchor text must be gone: a scope that still names a confirmed
+    # blob describes a different pass and would drive the wrong one.
+    assert "The confirmed full-name blob `32145bd3cedd`" not in scope_text
+    assert "message-only" in scope_text.split("## 1. In scope")[1].split("## 2.")[0]

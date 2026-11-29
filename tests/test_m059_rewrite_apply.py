@@ -30,8 +30,9 @@ own history, never its ``.gsd`` state:
     wedged git; usage errors (exit 2) on a non-repository and a missing
     document; an absent or empty watchlist is the scanner's loud skip (exit 0);
     the default run is read-only over refs and never creates the mirror;
-  * the tracked inventory still declares its 40/48 baseline and the tracked
-    scope still names the confirmed blob and its two commits.
+  * the tracked inventory still declares the re-measured M060 baseline (0
+    blobs over 10 commit ids) and the tracked scope still declares the
+    message-only contract with the anchor retired.
 
 The repositories here carry only the invented word "fixture" plus the scanner's
 own synthetic canary; no real personal data appears in this file or in anything
@@ -915,24 +916,35 @@ def test_git_timeout_is_a_stop_condition_not_a_traceback(fixture: Fixture, monke
 # ------------------------------------------------------------------ drift guards
 
 
-def test_tracked_inventory_still_declares_the_40_by_48_baseline():
+def test_tracked_inventory_declares_the_m060_message_only_baseline():
+    """The tracked inventory carries the re-measured M060 baseline: 0/10."""
     assert INVENTORY_DOC.is_file(), f"missing tracked inventory at {INVENTORY_DOC}"
-    dry = mod.load_dry_run_module()
+    text = INVENTORY_DOC.read_text(encoding="utf-8")
 
-    ids = dry.parse_inventory_ids(INVENTORY_DOC.read_text(encoding="utf-8"))
+    assert "The 0 in-scope blob ids:\n\n```\n```" in text, (
+        "the inventory must declare the 0-blob headline over an empty block"
+    )
+    start = text.find("The 10 in-scope commit ids:\n\n```\n")
+    assert start >= 0, "the inventory must declare the 10-commit list"
+    block_start = start + len("The 10 in-scope commit ids:\n\n```\n")
+    block_end = text.find("\n```", block_start)
+    tokens = text[block_start:block_end].split()
+    assert len(tokens) == 10, f"expected 10 commit ids, found {len(tokens)}"
+    assert all(len(t) == 12 and all(c in "0123456789abcdef" for c in t) for t in tokens)
+    assert len(set(tokens)) == 10
 
-    assert ids.declared_blobs == 40
-    assert len(ids.blobs) == 40
-    assert ids.declared_commits == 48
-    assert len(ids.commits) == 48
 
-
-def test_tracked_scope_still_names_the_confirmed_blob_and_its_commits():
+def test_tracked_scope_declares_the_m060_message_only_contract():
+    """The tracked scope retires the anchor and declares the message-only pass."""
     assert SCOPE_DOC.is_file(), f"missing tracked scope at {SCOPE_DOC}"
-    dry = mod.load_dry_run_module()
+    text = SCOPE_DOC.read_text(encoding="utf-8")
 
-    anchor = dry.parse_scope_anchor(SCOPE_DOC.read_text(encoding="utf-8"))
-
-    assert anchor.blob == "32145bd3cedd"
-    assert anchor.added == "c1684aa80724916d99fc4b9e5f215a1781612194"
-    assert anchor.replaced == "2fb2eda6582e0878f46a3e019bf85107dfdf06f9"
+    assert "The anchor at this baseline: none." in text, (
+        "the scope must declare that the confirmed-blob anchor is retired"
+    )
+    assert "message-only" in text, (
+        "the scope must declare the message-only contract"
+    )
+    # The M059 anchor text must be gone: a scope that still names a confirmed
+    # blob describes a different pass and would drive the wrong one.
+    assert "The confirmed full-name blob `32145bd3cedd`" not in text
