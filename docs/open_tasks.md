@@ -11023,3 +11023,36 @@ M059 apply tool will re-run after the committed inventory is refreshed to
 the new baseline (its stop condition fired by design at 23:xx on the moved
 baseline); (3) the 24→13 message-hits delta came from the retired lineage's
 pruned objects.
+
+### 89.3 addendum — the cache-rewarm ledger item closed as not-required (2026-11-29)
+
+The remaining rewarm item from the 89.2 addendum resolved without any live
+request. Re-verification on the integrated tree, from the operator state
+as it stands today:
+
+- the zero-request replay exits clean: the operator cache covers the full
+  recorded operator posture (depth 1, generations 5, the 5000-request
+  cap) end to end -- no abort, no miss;
+- the floor holds programmatically: `correct-found=2515`,
+  `correct-lost=0`, `incorrect-reported=5`, `recalls-found=15`,
+  `recalls-open-work=0`;
+- `tests/test_verdict_ground_truth_gate_real.py` runs green as part of the
+  suite: **4,892 passed / 1 skipped / 2 xfailed / 0 failed** (the skip is
+  the env-gated live test);
+- zero new cache entries exist for the date -- the coverage predates the
+  close, nothing was fetched to achieve it.
+
+Cause note, stated only as far as verified: the recorded miss state did
+not reproduce on the current integrated tree; the earlier degradation
+replay's artifacts are therefore obsolete as a warm justification. No
+mechanism is asserted here.
+
+Operator-state side note (untracked, verified healthy): a full
+cache-only re-export landed this morning and is now the standing corpus
+state. Its derived verdicts sidecar supersedes the last recorded
+pre-backfill backup with **zero dropped fact ids** and every class
+growing; the reviewed fact set is intact.
+
+Remaining ledger item unchanged: the M060 pass over the extended
+watchlist's own history/message surface (736 blob / 13 message hits),
+after the committed inventory is refreshed to that baseline.
