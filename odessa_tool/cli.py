@@ -213,6 +213,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "today's node-id refusal exactly",
     )
     parser.add_argument(
+        "--no-parent-cell-reattribution", action="store_false",
+        dest="reattribute_shifted_parent_cells", default=True,
+        help="Do not re-attribute a shifted parent cell (default: "
+             "re-attribute). A parent cell's role is the sex its labelled "
+             "column states, and sex is a statement-backed field, so a name "
+             "recorded in the wrong cell (the mother in the father cell, or "
+             "the father in the mother cell) leaves its node holding both "
+             "sexes while only the merge winner decides the exported "
+             "HUSB/WIFE slot. When exactly one stated value is corroborated "
+             "by a document that also places the child's other parent in "
+             "the complementary cell, the winner moves to it; the pass never "
+             "adds, removes or re-points an edge and leaves an ambiguous or "
+             "differently stated parent untouched. Turning this off keeps "
+             "whichever cell the crawl recorded first",
+    )
+    parser.add_argument(
         "--no-spouse-generation-conflict", action="store_false",
         dest="spouse_generation_conflict_guard", default=True,
         help="Do not withhold a marriage whose two same-surname grooms are "
@@ -644,6 +660,7 @@ def main(argv: list[str] | None = None) -> int:
         split_concurrent_union_fathers=args.split_concurrent_union_fathers,
         merge_cross_document_rows=args.merge_cross_document_rows,
         rederive_missing_parent_edges=args.rederive_missing_parent_edges,
+        reattribute_shifted_parent_cells=args.reattribute_shifted_parent_cells,
         childlist_row_provenance=args.childlist_row_provenance,
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,

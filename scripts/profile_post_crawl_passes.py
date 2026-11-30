@@ -3,8 +3,8 @@
 
 Why this exists: after a crawl finishes, the export tail is dominated by
 graph repair, not by the crawl itself. ``reconcile_family_consistency`` runs
-eleven distinct sub-pass methods over the whole graph (twelve calls -- the
-duplicate merge runs twice); before M073 each of them asked ``spouses_of`` /
+thirteen distinct sub-pass methods over the whole graph (fourteen calls --
+the duplicate merge runs twice); before M073 each of them asked ``spouses_of`` /
 ``children_of`` / ``parents_of`` per person, and each of those helpers
 full-scanned every relationship -- O(people x edges). M073
 made the helpers read one shared adjacency index (one O(E) walk per topology
@@ -62,8 +62,8 @@ def orchestrated_sub_passes() -> tuple[str, ...]:
     renaming or removing a sub-pass can never leave this profiler reporting a
     stale list. Only direct ``self._x(...)`` calls count: that excludes the
     private helpers a sub-pass calls internally (``_merge_identity`` is
-    reached from two different sub-passes and would otherwise be counted as a
-    fourteenth sub-pass and double-counted time)."""
+    reached from two different sub-passes and would otherwise be counted as an
+    extra sub-pass and double-counted time)."""
     source = inspect.getsource(PersonGraph.reconcile_family_consistency)
     names = set(re.findall(r"self\.(_[a-z][a-z0-9_]*)\(", source))
     return tuple(sorted(names))

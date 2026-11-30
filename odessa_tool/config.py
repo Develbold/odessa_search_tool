@@ -234,6 +234,24 @@ class CrawlConfig:
     # the crawl resolved it. See README.md.
     rederive_missing_parent_edges: bool = True
 
+    # M076/S02: the shifted-parent-cell re-attribution's field rollback. The
+    # other half of the duplicate-`stable_id` census's parent-cell residual:
+    # one person's records put a parent name in the wrong cell (the mother's
+    # name in the father cell, or the father's in the mother cell). A cell's
+    # role is the sex its labelled column states (D-14) and sex is a
+    # statement-backed field, so the shifted name's node holds BOTH values
+    # while only the merge winner -- whichever document arrived first --
+    # decides the exported HUSB/WIFE slot. Sub-pass 5c moves the winner to
+    # the value corroborated by a document that also places a co-parent of the
+    # same child in the complementary cell (a complete, self-consistent
+    # couple); both-sides-corroborated, neither-corroborated, a one-cell
+    # parent, a child without both recorded parents and a value that already
+    # wins are left untouched, so a genuinely different parent name never
+    # moves. No edge is added, removed or re-pointed and no person is dropped.
+    # ``False`` skips the re-attribution entirely, restoring the pre-S02
+    # export slotting exactly. See README.md.
+    reattribute_shifted_parent_cells: bool = True
+
     # M063/S02 (finding 1): the childlist-row fact-provenance guard's field
     # rollback. A bare children-list row (empty surname cell, two or more
     # name-like tokens after it -- a sibling list, not a ``Surname, Given``

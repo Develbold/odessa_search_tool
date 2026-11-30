@@ -4357,6 +4357,7 @@ class PersonGraph:
         split_concurrent_union_fathers: bool = True,
         merge_cross_document_rows: bool = True,
         rederive_missing_parent_edges: bool = True,
+        reattribute_shifted_parent_cells: bool = True,
         residual_same_statement_merge: bool = True,
         day_level_birth_tolerance: bool = True,
     ) -> list[FamilyConsistencyChange]:
@@ -4375,7 +4376,7 @@ class PersonGraph:
         ``person_identity_key``) -- no edit distance, no new similarity
         heuristic.
 
-        The ordered sub-passes below (5b was added by M076/S01):
+        The ordered sub-passes below (5b and 5c were added by M076):
 
         1. reassign a child's duplicate/wrong-generation father to the
            father whose recorded spouse is the child's resolved mother;
@@ -4415,6 +4416,24 @@ class PersonGraph:
            re-run cannot re-add an edge: after the copy the sets are equal.
            CONDITIONAL (``rederive_missing_parent_edges``): skipped entirely
            when the field rollback is off;
+        5c. re-attribute a SHIFTED parent cell to its correct cell (M076/S02):
+           a cell's role is the sex its labelled column states (D-14), and
+           sex is a statement-backed field, so a name recorded in the wrong
+           cell leaves its node holding both sexes while only the merge
+           winner -- whichever document arrived first -- decides the exported
+           HUSB/WIFE slot. When exactly one stated value is corroborated by a
+           document that also places a co-parent of the SAME child in the
+           complementary cell (a complete, self-consistent couple) and the
+           other has no such companion, the winner moves to the corroborated
+           value: the name is re-attributed to the correct cell without
+           adding, removing or re-pointing an edge. Symmetric for
+           mother-in-father-cell and father-in-mother-cell; both sides
+           corroborated, neither corroborated, a parent with one stated cell,
+           a child with fewer than two recorded parents and a value that
+           already wins are all left untouched, so a genuinely different
+           parent name (the different-parent bucket, INV-02) never moves.
+           CONDITIONAL (``reattribute_shifted_parent_cells``): skipped
+           entirely when the field rollback is off;
         6. re-run the duplicate merge when sub-pass 5 removed an edge or
            sub-pass 5b added a parent edge (M060/S04, M076/S01): a duplicate
            whose only family structure was the borrowed union is hollow only
@@ -4491,6 +4510,13 @@ class PersonGraph:
         partial node keeps its empty cell and the pair stays split exactly as
         the crawl resolved it. Every other sub-pass still runs.
 
+        ``reattribute_shifted_parent_cells`` is sub-pass 5c's field rollback
+        (``config.CrawlConfig`` / ``--no-parent-cell-reattribution``): with it
+        False the shifted-cell re-attribution is skipped entirely, so each
+        parent keeps whichever cell role the crawl recorded first -- the
+        pre-M076/S02 export slotting exactly. Every other sub-pass still
+        runs.
+
         ``residual_same_statement_merge`` is the M068/S03 relaxation of
         sub-pass 4's duplicate predicate (``config.CrawlConfig`` /
         ``--no-residual-same-statement-merge``): with it False two same-named
@@ -4541,6 +4567,13 @@ class PersonGraph:
                 residual_same_statement_merge=residual_same_statement_merge,
                 day_level_birth_tolerance=day_level_birth_tolerance,
             )
+        if reattribute_shifted_parent_cells:
+            # Sub-pass 5c runs after 5b and the merge re-run so every parent
+            # cell it compares is final: 5b may have completed the pair the
+            # corroboration gate needs, and the merge may have collapsed the
+            # two nodes of the shifted child into the one that now holds the
+            # full pair.
+            self._reattribute_shifted_parent_cells(changes, log)
         if merge_cross_document_rows:
             self._merge_cross_document_same_rows(
                 variant_table, changes, log,
@@ -7004,6 +7037,173 @@ class PersonGraph:
                 birth_year=partial.birth_year,
                 death_year=partial.death_year,
             )
+
+    def _stated_cell_sexes(self, parent_id: str) -> dict[str, set[str]]:
+        """The parent CELL roles one parent node was recorded in, by sex.
+
+        A parent cell's role IS the sex its labelled column states
+        (``parent_sex``: ``M`` from a Father column / ``husband:`` /
+        ``father:`` row, ``F`` from a Mother column / ``wife:`` /
+        ``mother:`` row, never guessed from the name -- D-14), and sex is a
+        statement-backed field, so every cell the sources placed this name
+        in survives as a statement even when the merge kept only one as the
+        winner. Keyed by the stated value, holding the distinct document
+        URLs that state it; a source-less statement (empty URL) states no
+        document and is dropped, because it cannot corroborate a cell.
+
+        Only the two labelled values participate: anything else is not a
+        cell role this machinery ever records."""
+        person = self._people.get(parent_id)
+        if person is None:
+            return {}
+        stated: dict[str, set[str]] = {}
+        for statement in person.statements_for("sex"):
+            value = statement.value
+            if value not in ("M", "F") or not statement.document_url:
+                continue
+            stated.setdefault(value, set()).add(statement.document_url)
+        return stated
+
+    def _cell_sex_corroboration(
+        self, parent_id: str, co_parent_ids: tuple[str, ...], sex: str,
+    ) -> int:
+        """How many documents state this parent's cell role as ``sex`` *and*
+        place a co-parent of the same child in the COMPLEMENTARY cell.
+
+        That is the sibling node's testimony as the graph can read it: the
+        record that names this parent in one cell and the other parent in
+        the opposite cell states a complete, internally consistent couple,
+        so its reading of this name's cell is the one the source supports. A
+        document that names only the one cell -- the shifted row -- states no
+        companion and therefore corroborates nothing. The count is of
+        DISTINCT documents, so one document repeated is one claim, and a
+        document that ALSO states the complementary value for this same
+        parent is excluded: it names this name in both cells (for some
+        child), so it cannot say which cell is the right one."""
+        complementary = "F" if sex == "M" else "M"
+        stated = self._stated_cell_sexes(parent_id)
+        documents = stated.get(sex, set()) - stated.get(complementary, set())
+        if not documents:
+            return 0
+        corroborating: set[str] = set()
+        for co_parent_id in co_parent_ids:
+            partner_docs = self._stated_cell_sexes(co_parent_id).get(
+                complementary, set()
+            )
+            corroborating |= documents & partner_docs
+        return len(corroborating)
+
+    def _reattribute_shifted_parent_cells(
+        self,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Move a shifted parent name to its correct cell (M076/S02,
+        docs/open_tasks.md section 87 "cell-shift").
+
+        The measured shape: one person's records put a parent name in the
+        wrong cell -- the mother's name in the father cell (so the export's
+        father column names her and the mother column is empty or holds the
+        father's name), or the father's name in the mother cell. A cell's
+        role is the sex its labelled column states and sex is stored as a
+        statement, so a shifted cell leaves the parent node holding BOTH
+        sex values: the shifted document's ``M`` (or ``F``) and the correct
+        document's complement. Only the merge winner decides the exported
+        slot (``families()`` assigns HUSB/WIFE from the winning sex), and
+        the winner is whichever document arrived first -- an accident of
+        crawl order, not evidence.
+
+        The tie-break is the source's own testimony, never the name text:
+        a document that states this parent's cell role as ``M`` *and* places
+        a co-parent of the same child in the complementary ``F`` cell names
+        a complete couple, so its reading is self-consistent. A document
+        that names only the one cell (the shifted row) has no companion and
+        corroborates nothing. Only when exactly one of the two stated values
+        has such corroboration and the other has none is the winner moved to
+        the corroborated value -- that re-attributes the name to its correct
+        cell (``families()`` then puts a mother in the WIFE slot, a father in
+        the HUSB slot) without adding, removing or re-pointing any edge.
+
+        Both directions are the same shape, so one pass covers
+        mother-in-father-cell and father-in-mother-cell. Nothing is guessed:
+        the pass never compares names for similarity (INV-02), never changes
+        which person a child is linked to, never adds a parent edge, and
+        never drops a person or an edge. Ambiguity is silence, not a guess:
+        contradictory testimony on both sides (each cell corroborated, or
+        neither), a parent with only one stated cell role, a child without
+        both recorded parents (no couple to be consistent with), and a
+        value that already wins all leave the node exactly as the crawl
+        resolved it -- so the different-parent bucket is untouched, because
+        a genuinely different parent name has no complementary co-parent
+        statement behind its cell. Idempotent: after the move the
+        corroborated value already wins, so a second call records nothing.
+
+        CONDITIONAL (``reattribute_shifted_parent_cells``): skipped entirely
+        when the field rollback is off, so the winner stays whichever cell
+        the crawl happened to record first."""
+        for child_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if child_id not in self._people:
+                continue
+            parents = self.parents_of(child_id)
+            # A cell can only be compared against the opposite cell when the
+            # child records both parents: one recorded cell is the ordinary
+            # missing-data shape (sub-pass 5b's job), never a shift.
+            if len(parents) != 2:
+                continue
+            for parent_id in parents:
+                parent = self._people[parent_id]
+                stated = self._stated_cell_sexes(parent_id)
+                if set(stated) != {"M", "F"}:
+                    continue
+                co_parent_ids = tuple(
+                    pid for pid in parents if pid != parent_id
+                )
+                support = {
+                    sex: self._cell_sex_corroboration(
+                        parent_id, co_parent_ids, sex,
+                    )
+                    for sex in ("M", "F")
+                }
+                if bool(support["M"]) == bool(support["F"]):
+                    # Both cells corroborated (two records disagree about
+                    # the same couple) or neither (no complete pair anywhere)
+                    # -- there is no source testimony to re-attribute from.
+                    continue
+                correct = "F" if support["F"] else "M"
+                if parent.sex == correct:
+                    # Already re-attributed (or the winner was never wrong):
+                    # nothing to change, so a re-run records nothing.
+                    continue
+                statement = next(
+                    (
+                        candidate
+                        for candidate in parent.statements_for("sex")
+                        if candidate.value == correct
+                        and candidate.document_url
+                    ),
+                    None,
+                )
+                if statement is None:
+                    continue
+                parent._set_winner("sex", statement.statement_id)
+                note = (
+                    "Parent cell re-attributed from another document for "
+                    "this same child: this name was recorded in the "
+                    f"{'mother' if correct == 'M' else 'father'} cell while "
+                    "the record stating the complete parent pair places it "
+                    f"in the {'father' if correct == 'M' else 'mother'} cell "
+                    "-- verify against the source documents."
+                )
+                if note not in parent.notes:
+                    parent.notes.append(note)
+                self._record_consistency_change(
+                    changes, logger,
+                    action="reattribute-parent",
+                    reason="shifted-parent-cell",
+                    person_id=parent_id,
+                    related_ids=(child_id, *co_parent_ids),
+                    birth_year=parent.birth_year,
+                    death_year=parent.death_year,
+                )
 
     def _move_stranded_marriage(
         self, old_id: str, partner_id: str, new_id: str,

@@ -118,6 +118,7 @@ Key options:
 | `--no-residual-same-statement-merge` | Do not merge duplicate identities whose parent statements agree while their parent nodes differ (default: merge). The duplicate-merge predicate compares parent sets by resolved node ids, so two same-named children whose parents are the same people stating the same birth data stay split forever once those parents duplicated into two nodes. The relaxation lets such a pair fall through to the vital-data, anchor and redundancy checks instead of refusing on the node difference, and the concurrent-union and fused-spouse markers still refuse it; turning it off restores today's node-id refusal exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-day-level-birth-tolerance` | Do not tolerate a same-year day/month birth difference when merging duplicate identities (default: tolerate). Two sheets transcribing one person can disagree by a day or a month; the predicate otherwise compares the stated dates on year, month and day, so the pair reads as incompatible and stays split. The tolerance compares the dates on year alone, so a same-year pair merges; a different year or a conflicting place still refuses, and the fused-spouse/concurrent-union markers outrank it. Turning it off restores today's year+month+day comparison exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-parent-edge-rederivation` | Do not re-derive a dropped parent edge from a same-`stable_id` sibling node (default: re-derive). The duplicate-`stable_id` census surfaces one person as two nodes with the same content stable id (same name, birth and death) and the same recorded spouse where one node carries a father and a mother cell and the other's father-or-mother cell is empty: that empty cell is a parent edge dropped on the split-off node, not a parent disagreement, because the different-parent split requires **both** nodes to state a parent and for the two to differ. The pass copies the fuller node's edge (its evidence and row statement) onto the partial node before the duplicate merge re-runs, so the pair becomes parent-set equal and collapses; it needs a strict name-key subset with at least one stated parent, and never acts on a parentless node, a differently stated parent, a pair with no shared spouse, or a pair the concurrent-union/fused-spouse/death-before-family guards keep apart. Turning it off leaves the empty cell exactly as the crawl resolved it (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-parent-cell-reattribution` | Do not re-attribute a shifted parent cell (default: re-attribute). A parent cell's role is the sex its labelled column states (never guessed from the name), and sex is a statement-backed fact, so a name recorded in the wrong cell -- the mother's name in the father cell, or the father's in the mother cell -- leaves its node holding **both** sexes while only the merge winner (whichever document arrived first) decides the exported HUSB/WIFE slot. When exactly one stated value is corroborated by a document that also places the child's other parent in the **complementary** cell (a complete, self-consistent couple) and the other value has no such companion, the winner moves to the corroborated one, so the name is re-attributed to its correct cell. It never adds, removes or re-points an edge and never drops a person, and it never compares names for similarity: both-sides corroborated, neither corroborated, a parent with only one stated cell, a child with fewer than two recorded parents and a value that already wins are left exactly as the crawl resolved them, so a genuinely different parent name stays put. Turning it off keeps whichever cell the crawl recorded first (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-spouse-generation-conflict` | Do not withhold a marriage whose two same-surname grooms are ancestor and descendant of each other and whose two marriages are dated within one year (default: withhold). Name-only matching can resolve a marriage register's groom to his own father when father and son share the surname, so one register event reads as a bride married to **both** a father and his son in the same year. That shape is structural and comes from the sources themselves: the two grooms share a canonical surname, stand ancestor/descendant of each other in the recorded parent-child graph, and both marriages state a year within one. The guard withholds the later union -- no marriage, no spouse edge, all three `Person` nodes kept with a reviewable note naming the collision (`INV-03`) and one name-free `INFO` line -- while serial remarriage years apart, a missing year on either side, an unrelated same-surname pair and a different-surname pair all take the ordinary path untouched. Turning it off restores the pre-M069 recording exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
@@ -1944,6 +1945,20 @@ are never touched, so a genuinely distinct same-named person never gains a
 fabricated parent. `--no-parent-edge-rederivation` leaves the empty cell
 exactly as the crawl resolved it.
 
+The other half of the same residual is a parent name in the wrong **cell**.
+A cell's role is the sex its labelled column states -- D-14 never guesses sex
+from a name -- and sex is a statement-backed fact, so a shifted cell leaves
+the parent node holding both values while only the merge winner decides the
+exported HUSB/WIFE slot. With `reattribute_shifted_parent_cells` on (sub-pass
+5c), the winner moves to the value a document corroborates by placing the
+same child's other parent in the complementary cell: a record stating a
+complete, self-consistent couple is evidence, a record naming only the one
+cell is not. Nothing is added, removed or re-pointed, and two records stating
+opposite complete pairs leave the node alone (an ambiguity for a human), so a
+genuinely different parent name stays where the source put it.
+`--no-parent-cell-reattribution` keeps whichever cell the crawl recorded
+first.
+
 One more duplicate comes from extraction rather than the graph. Extraction's
 within-document same-name split is graph-free: it suffixes one same-named row
 of a document from that row's own birth data so two rows of one document
@@ -2169,12 +2184,13 @@ ground-truth family tree.
 ### The post-crawl repair tail
 
 After the crawl stops, `PersonGraph.reconcile_family_consistency` runs
-thirteen ordered sub-passes over the whole graph (reassign a wrong-generation
+fifteen ordered sub-passes over the whole graph (reassign a wrong-generation
 father, move misattributed deaths, merge duplicate identities, re-derive a
-dropped parent edge from a same-`stable_id` sibling, split a
-concurrent-union father, withhold impossible parent-child edges, and so on),
-then `split_fused_spouses` and `flag_multiple_spouses` add their splits and
-review notes. These passes are the export tail's dominant cost.
+dropped parent edge from a same-`stable_id` sibling, re-attribute a shifted
+parent cell, split a concurrent-union father, withhold impossible
+parent-child edges, and so on), then `split_fused_spouses` and
+`flag_multiple_spouses` add their splits and review notes. These passes are
+the export tail's dominant cost.
 
 Since M073 the per-person family questions (`spouses_of`, `children_of`,
 `parents_of`) and the keeper tie-break's edge count are answered from ONE

@@ -5934,6 +5934,9 @@ def run_crawl(
     # M076/S01: the missing-parent re-derivation travels the same way
     # (``--no-parent-edge-rederivation`` -> False leaves the empty parent cell
     # exactly as the crawl resolved it).
+    # M076/S02: the shifted-parent-cell re-attribution travels the same way
+    # (``--no-parent-cell-reattribution`` -> False keeps whichever cell role
+    # the crawl recorded first).
     consistency_changes = graph.reconcile_family_consistency(
         variant_table,
         logger,
@@ -5941,6 +5944,7 @@ def run_crawl(
         split_concurrent_union_fathers=config.split_concurrent_union_fathers,
         merge_cross_document_rows=config.merge_cross_document_rows,
         rederive_missing_parent_edges=config.rederive_missing_parent_edges,
+        reattribute_shifted_parent_cells=config.reattribute_shifted_parent_cells,
         residual_same_statement_merge=config.residual_same_statement_merge,
         day_level_birth_tolerance=config.day_level_birth_tolerance,
     )

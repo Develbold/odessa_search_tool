@@ -10832,14 +10832,31 @@ spouse and whose partial parent set is a strict name-key subset of the
 sibling's; the merge predicate's own guards for two real people (direct edge,
 concurrent-union, fused-spouse, family-postdating-death, sex conflict) are
 reused, so the **8 different-parent + 6 none (14 clusters) stay for human
-review**. The **8 cell-shift** clusters remain open (a name in the wrong cell
-is a different shape from a dropped cell and is not touched here). The
-before/after census on the real corpus is operator-owned; this worktree
-carries synthetic fixtures only. The dropped-edge contract and its
-no-fabrication guards are pinned by `tests/test_parent_edge_rederivation.py`
-(missing mother, missing father, duplicate parent node, different birth year,
-differently stated parent, sex conflict, no shared spouse, parentless,
-idempotency, and the `--no-parent-edge-rederivation` rollback).
+review**. The **8 cell-shift** clusters are handled by S02 (sub-pass 5c,
+`PersonGraph._reattribute_shifted_parent_cells`, field rollback
+`--no-parent-cell-reattribution`). A cell's role is the sex its labelled
+column states (D-14: never guessed from the name), and sex is
+statement-backed, so a name recorded in the wrong cell leaves its node
+holding **both** sexes while only the merge winner -- whichever document
+arrived first -- decides the exported HUSB/WIFE slot. The pass moves that
+winner to the value corroborated by a document that also places the child's
+other parent in the **complementary** cell (a complete, self-consistent
+couple), which is how the sibling node's stated pair reaches the graph. It
+never adds, removes or re-points an edge and never drops a person; both-sides
+corroborated (two records stating opposite complete pairs), neither
+corroborated, a one-cell parent, a child with fewer than two recorded parents
+and a value that already wins are all left untouched -- so a genuinely
+different parent name (the different-parent bucket, INV-02) never moves. The
+before/after census on the real corpus is operator-owned.
+
+The dropped-edge contract and its no-fabrication guards are pinned by
+`tests/test_parent_edge_rederivation.py` (missing mother, missing father,
+duplicate parent node, different birth year, differently stated parent, sex
+conflict, no shared spouse, parentless, idempotency, and the
+`--no-parent-edge-rederivation` rollback). The shifted-cell contract is pinned
+by `tests/test_parent_cell_shift.py` (mother-in-father-cell,
+father-in-mother-cell, genuinely different parent name, ambiguity,
+idempotency, and the `--no-parent-cell-reattribution` rollback).
 
 ## 88. INV-05 purge inventory (M059/S04): the measured name-free baseline, the message-surface expansion, and the confirmed full-name blob (2026-11-27)
 
