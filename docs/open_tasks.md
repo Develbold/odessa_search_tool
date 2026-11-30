@@ -11177,3 +11177,37 @@ surveyed refusal class, measured by
 `scripts/non_bessarabian_coverage.py --statement-mode --json --compare`
 at zero uncovered records, with the M055 precision gate as the per-format
 bar. The goals compound: new parsers widen goal 1's corpus.
+
+### 89.9 addendum — the README example pseudonym cluster purged from history (2026-11-30)
+
+The README's running examples were a pseudonymized form of the author's
+reviewed corpus with the given names left intact. The cluster (one family of
+seven, a second family pair, one given-name example and one export base —
+ten names, thirteen word tokens) was replaced forward with a plainly
+synthetic cluster verified against the operator watchlist (commit
+`1fb0cc6`, the rename; the driver commits follow), and purged from all
+tracked history.
+
+- The measured width collapsed the planned repo-wide scrub: the tokens are
+  common German names living in 244 unrelated synthetic fixture files
+  (3,968 tree hits), so a repo-wide scrub would have redacted ~4,000
+  unrelated pool lines. The purge scoped to the README lineage: every
+  reachable blob under the scoped path across history, plus every reachable
+  commit message (55 lines, 22 commits) — 1,008 token hits removed,
+  verified by the exact subtraction (25,472 → 24,464 remaining, all pool).
+- The new driver `scripts/m061_pseudonym_purge.py` (fixture battery
+  `tests/test_m061_pseudonym_purge.py`, 8 tests) re-runs the M059/M060
+  engine ceremony behind that contract: bundle → measured name-free map
+  (69 scoped blobs, 66 token-bearing; 22 message-hit commits) → apply
+  (66 blobs + 337 commits rewritten, 17 refs re-pointed) → the scoped
+  post-flight (scoped-path blobs token-free, messages token-free, in-scope
+  ids unreachable, count preserved, operator watchlist still zero).
+- Post-run: `m059_resync --apply` re-seated main and the M074 worktree, all
+  five INV-05 surfaces **0**, and the full suite — the collateral gate —
+  **4,911 passed / 1 skipped / 0 failed** after one drift-guard correction
+  (the drill-down sentence's documented wording, which the pre-corruption
+  README's own guard test pins).
+- The pre-purge state is preserved in `.gsd/m061-pre-purge.bundle`
+  (verified, restore-proofed) by the same rollback doctrine as every earlier
+  pass; the token list itself was operator-side temp state and was never
+  committed, and was removed after the run.
