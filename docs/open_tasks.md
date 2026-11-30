@@ -11235,3 +11235,51 @@ the License section — including the reminder that the license governs the
 code and the robots disclosure governs the behaviour. The v0.2.0 tag and
 release were re-published so the first public release itself carries the
 license text.
+
+### 90.2 addendum — the corpus-derived example names purged from history; the author identity normalized; v0.2.0 re-published (2026-11-30)
+
+A full-name audit against the reviewed corpus export flagged the remaining
+corpus-derived names in tracked content and history. Verified per item:
+
+- the two commit messages carrying real corpus full names (given names
+  surviving a surname-only scrub plus two non-watchlisted surnames),
+- the register-format survey's rows: real site register rows quoted
+  verbatim from two real document paths (the surveyed people are NOT
+  attributed into the corpus graph, but they are real rows),
+- the milestone draft's example: a real observed-collision case carrying a
+  real corpus name,
+- `docs/test_subjects.md`'s historical figures stay (documented
+  public-figure convention; one of them also appears inside the corpus).
+
+Forward fixes: the survey's sample rows rewritten as plainly synthetic
+names (same format teaching, synthetic people; the D-17-sanctioned
+corrupted-marker rows left verbatim by design), the milestone example
+renamed, all synthetic names verified against the operator watchlist.
+
+History purge: the m061 driver's second pass, scoped to the two documents
+`--path`-wise plus every reachable commit message. The measured map: 7
+scoped blobs (3 token-bearing), 12 message-hit commits, 21/231 hits. The
+pass exposed two mechanical lessons, recorded for the next pass:
+
+- `fetch_and_apply_refs` leaves the worktrees *detached* on their old tips;
+  the resync's seat step did not re-attach them, so the stale lineage
+  (reachable through the worktree HEADs, which `rev-list --all` counts)
+  survived one resync-and-gc round until the worktrees were re-attached
+  manually;
+- the m061 driver never deletes the fetched `refs/rewrite/*` namespace the
+  m059 apply deletes (`_delete_rewrite_namespace`) — the namespace is
+  delivered-but-residual and must be cleaned in the driver's post-flight.
+
+Post-run: the scoped-path documents and all reachable commit messages
+measure zero for the token list; the suite gate held at **4,911 passed /
+1 skipped / 0 failed**.
+
+Identity: every commit's author and committer email normalized from the
+personal mailbox to the
+`63656912+Develbold@users.noreply.github.com` address via a
+`git-filter-repo` email-callback pass in a mirror clone, applied back
+through the same fetch-and-apply route (18 refs moved, count preserved at
+357). The checkout's local identity is configured to the noreply address so
+future commits cannot reintroduce the mailbox. The v0.2.0 tag and release
+were re-issued a third time on the final pointer; the transient-remote
+discipline and the no-remote invariant both verified after the publish.
