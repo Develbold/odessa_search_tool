@@ -11056,3 +11056,40 @@ growing; the reviewed fact set is intact.
 Remaining ledger item unchanged: the M060 pass over the extended
 watchlist's own history/message surface (736 blob / 13 message hits),
 after the committed inventory is refreshed to that baseline.
+
+### 89.4 addendum — the M060 message-only pass applied; the INV-05 ledger is empty (2026-11-30)
+
+The remaining surface after the M074-lineage retirement measured message-only:
+13 hit lines across 10 commits and seven of the extended watchlist's 58 `uni:`
+directives; the blob surface measured 0 (`--history` and `--all-objects` both
+zero, the object database carrying no unreachable residue). The new driver
+`scripts/m060_message_rewrite.py` re-runs the M059 gate ceremony behind that
+contract — the same bundle / dry-run-map / go-ahead / no-push gates, the same
+content-driven engine imported from `scripts/m059_rewrite_apply.py`, with a
+pass-specific one-way trailer and an empty-blob inventory contract. Applied
+2026-11-30 with the operator's explicit go-ahead (bundle`.gsd/m060-pre-rewrite.bundle`,
+verified and restore-proofed before the pass):
+
+- the map: 19 refs, 359 reachable commits, 10 message-hit commits, 0 blobs;
+- the destructive half hit the one known stop condition: the ref application
+  completed (all 19 refs re-pointed, worktrees seated) while the post-flight
+  one-way proof still saw the pre-rewrite reachability through stale detached
+  worktree HEADs — the same drift class the 89-second-era M059 pass recorded
+  (623→897 through a stale worktree). The recovery is gate 4, not another
+  rewrite: `scripts/m059_resync.py --apply` re-seated every worktree onto its
+  deterministic rewritten successor and re-ran every guard;
+- post-resync surfaces: `--tree` / `--history` / `--messages` / `--audit` /
+  `--all-objects` all **0**; the one-way proof green; **0 unreachable residue**;
+- the full suite reads 4,903 passed / 1 skipped (the env-gated live test) /
+  0 failed, unchanged from the pre-rewrite count of the same checkout;
+- after `gc --prune=now` the object database is closed over the rewritten
+  refs only; the scratch mirror was removed and the verified bundle kept as
+  the rollback artifact.
+
+The INV-05 ledger from 89.2/89.3 is now empty: cache verified complete
+without a live fill, the watchlist extended with 47 verified `uni:`
+directives, the operator state consolidated, and the full history/message
+surface zero for the extended watchlist. The guard tests pinning the former
+40/48 baseline were migrated to pin the M060 baseline (0 blobs over 10
+commit ids, anchor retired, message-only contract), and
+`tests/test_m060_message_rewrite.py` adds the driver's fixture battery.
