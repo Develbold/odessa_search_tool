@@ -975,6 +975,32 @@ def _parsed_family_sheets(
             "Emigration remarks: recognised=%d suppressed_birth_place=%d",
             recognised, recognised,
         )
+    # M075/S03 observability: one DEBUG count per document of the
+    # ``father:``/``mother:`` parent-cell rows that state a usable given name
+    # beside a blanked (placeholder) surname -- the shape whose readable name
+    # is the row's own given plus its name-free anchor. Count only: no name,
+    # no place (INV-05 review discipline). The zero stays quiet.
+    blanked_parent_cells = sum(
+        1
+        for _block_lines, sheet in parsed
+        if sheet is not None
+        for row in (
+            sheet.husband_father, sheet.husband_mother,
+            sheet.wife_father, sheet.wife_mother,
+            *sheet.extra_grandparents,
+        )
+        if (
+            row is not None
+            and row.given
+            and row.surname
+            and not _is_placeholder(row.given)
+            and _is_placeholder(row.surname)
+        )
+    )
+    if blanked_parent_cells:
+        _log.debug(
+            "[parent-cell] placeholder_surname=%d", blanked_parent_cells,
+        )
     return parsed
 
 
@@ -988,10 +1014,26 @@ def _parse_family_group_sheet_block(lines: list[str]) -> _FamilySheet | None:
         """Reconcile a father:/mother: pair to the husband's or wife's side of
         current_couple by the father row's surname (INV-02: exact match only,
         no edit distance). Falls back to arrival-order tiebreak when surname
-        evidence is absent or ambiguous."""
+        evidence is absent or ambiguous.
+
+        A placeholder cell states no name (D-14, ``_is_placeholder``): a
+        blanked father surname (``father:    ___    Johann``) is the same
+        absent evidence as an empty cell and never a spelling to compare,
+        and a blanked mother surname keeps the row's usable given name --
+        the mother the source states -- while emission resolves her through
+        the row's own name-free anchor instead of a fabricated ``Surname``.
+        That is what keeps a placeholder-bearing mother row from taking the
+        parent slot the father row's stated name belongs in."""
         if current_couple is None or (father_row is None and mother_row is None):
             return
-        f_surname = normalize_name(father_row.surname) if father_row and father_row.surname else None
+        f_has_surname = bool(
+            father_row
+            and father_row.surname
+            and not _is_placeholder(father_row.surname)
+        )
+        f_surname = (
+            normalize_name(father_row.surname) if f_has_surname else None
+        )
         h_surname = normalize_name(current_couple.husband.surname) if current_couple.husband and current_couple.husband.surname else None
         w_surname = normalize_name(current_couple.wives[0].surname) if current_couple.wives and current_couple.wives[0].surname else None
         matches_h = bool(f_surname and h_surname and f_surname == h_surname)
@@ -2596,12 +2638,30 @@ _PROSE_SPOUSE_PATTERNS = frozenset({
 _MAX_NAME_WORDS = 5
 _MAX_NAME_LEN = 60
 _NOT_A_NAME = {"no entry", "unknown", "n/a", "none", "?"}
+# A BLANK name cell: the transcriber left a run of fill characters where a
+# name belonged. A Koblenz family sheet writes the unknown part of a name
+# exactly this way -- ``mother:    ___             Elisabeth`` -- with the
+# usable given name in the next column and the surname slot blanked out.
+# The run is a blank, never a name: read as a surname it normalizes to the
+# empty string (so the name is non-matchable) while still counting as a
+# *stated* surname everywhere a whole cell is compared, which is how the
+# placeholder became an exported ``Elisabeth /___/`` and how several rows
+# that state no name at all each minted their own node (docs/open_tasks.md
+# section 86 item 2 -- the patriarch's father exported as the mother's
+# placeholder because the placeholder's own node took the parent slot).
+# Two or more fill characters, so a lone hyphen inside text is unaffected:
+# a cell is compared whole, so this never inspects part of a name.
+_BLANK_NAME_CELL_RE = re.compile(r"^(?:_{2,}|[-\u2013\u2014]{2,})$")
 
 
 def _is_placeholder(cell: str) -> bool:
-    """True when a name cell holds a _NOT_A_NAME placeholder, checked
-    case-insensitively after stripping."""
-    return cell.strip().lower() in _NOT_A_NAME
+    """True when a name cell holds no name: a ``_NOT_A_NAME`` placeholder
+    (checked case-insensitively after stripping) or a blank fill run such as
+    ``___`` / ``____`` (D-14: a cell shape, never a guess about the name)."""
+    cell = cell.strip()
+    if cell.lower() in _NOT_A_NAME:
+        return True
+    return bool(_BLANK_NAME_CELL_RE.match(cell))
 
 
 def _looks_like_name(raw: str) -> bool:
@@ -2630,7 +2690,7 @@ def _looks_like_name(raw: str) -> bool:
     raw = raw.strip()
     if not raw or len(raw) > _MAX_NAME_LEN:
         return False
-    if raw.lower() in _NOT_A_NAME:
+    if _is_placeholder(raw):
         return False
     if not raw[0].isupper():
         return False
