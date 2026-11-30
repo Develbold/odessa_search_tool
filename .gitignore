@@ -86,3 +86,6 @@ tmp/
 
 # ── GSD baseline (auto-generated) ──
 .claude/settings.local.json
+
+# pi session transcript dumps must never be tracked (INV-05: real research data inside)
+session-*.md
