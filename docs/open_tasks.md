@@ -11137,3 +11137,31 @@ deleted lines, plus the two ledger commits) — and all five INV-05 surfaces
 measure **0**. The pack shrunk to 18,290 KB. Remaining worktrees: the
 operator checkout on `main` and `.gsd-worktrees/M074` on the merged
 `milestone/M074` line.
+
+### 89.7 addendum — the README review: the diagram verified, the prose artifacts and the stale defaults repaired (2026-11-30)
+
+A full README review against the code found no false architecture: the
+`## Script flow` diagram's core loop matches `cli` / `crawl` / `sanity` /
+`graph` exactly, the Usage block's `odessa-tool --given …` form still parses
+(the subcommand dispatch is optional and falls through to the crawl path),
+and every referenced `scripts/*.py` exists. Repaired in this pass:
+
+- seven prose-corruption sites — two "Siedkamp", three "Mueller", two
+  "Sterbhagen" — restored to the sanctioned vocabulary ("contains", "then",
+  "may", "would", and the RENZ parser identity). Verified against the
+  pre-purge READMEs in the M059 bundle: the corruptions predate the M059/M060
+  passes (milestone-era pseudonymization accidents, not rewrite damage);
+- the search-introduction paragraph and the diagram's Pop node no longer
+  present `direct-first` as the default: the two-phase `ancestors-first`
+  crawl is named as the default, matching `cli.py` and the flags table;
+- the package layout refreshed from 20 to all 39 modules, each line checked
+  against the module's own docstring;
+- `review-death-context` now documented (the one registered subcommand the
+  README omitted), with its positional-index and `--json` form as registered.
+
+Discovered sibling, deliberately not swept here (D-17-adjacent, one surgical
+sweep later under the map's own rules): the corrupted parser-identity form
+still appears inside three tracked non-README files' docstrings/tables
+(`odessa_tool/candidate_facts.py`, `scripts/non_bessarabian_yield_census.py`,
+`tests/test_non_bessarabian_glueckbm.py`) where the RENZ class belongs — the
+always-on INV-05 surfaces measure 0 there.

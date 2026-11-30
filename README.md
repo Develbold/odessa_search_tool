@@ -452,8 +452,8 @@ the export:
   searches with.
 - **Badge the linked GEDCOM people.** When the run also wrote the linked
   GEDCOM export (the subject's linked relatives only; `gedcom` is among
-  the default formats), the people list marks every person it Siedkamp
-  contain with a small `ged` badge, so a reviewer scrolling the list
+  the default formats), the people list marks every person it contains
+  with a small `ged` badge, so a reviewer scrolling the list
   sees at a glance who that export keeps and who it drops. An export
   written without `gedcom` among the formats wrote no linked GEDCOM, so
   its list serves unmarked.
@@ -567,7 +567,7 @@ the export:
   line](#review-progress-the-states-the-scope-and-the-finish-line).
   Clicking a correct or incorrect
   count opens a
-  drill-down below the table that Siedkamp list the adjudicated facts behind
+  drill-down below the table that then lists the adjudicated facts behind
   the count, each with its polarity, fact id and person link; recall,
   still-open and cleared counts keep the Facts-tab deep link. Every
   drill-down row carries a **clear** button, so a wrong label can be
@@ -583,7 +583,7 @@ the export:
   verdict stays an honest 400.
 - **Review the relationship candidates.** The **Candidates** tab
   (`?tab=candidates`) lists the pre-review relationship candidates the
-  SPOUSE, Sterbhagen and OTHERH parsers emit -- one row per stated spouse,
+  SPOUSE, RENZ and OTHERH parsers emit -- one row per stated spouse,
   parent-child or marriage claim that names the search subject -- grouped
   by format and then by kind.  Each row shows the stated role, both
   endpoints with any stated birth/marriage data, the verbatim evidence
@@ -1217,6 +1217,19 @@ to share.  A broken export (missing, unreadable, corrupt, or
 future-schema index; missing documents store) exits 2 naming the file,
 exactly like review-serve.
 
+### The war-death record
+
+`review-death-context` prints the name-free measured record of war-death
+contexts an existing review export carries: total persons, war-dead persons,
+and per-war / per-kind / per-stated-year subtotals -- counts and canonical
+war/kind/year tokens only. It reads the export's index, never fetches, and
+writes nothing; `--json` prints the machine-readable form, and a broken
+export exits 2 naming the file, like every other review command.
+
+```bash
+odessa-tool review-death-context odessa_results/<base>_review.json
+```
+
 ### Recall seeding on re-runs
 
 The review loop closes by itself as far as the crawl is concerned: when
@@ -1329,7 +1342,7 @@ Read it as follows.
   `_linked.ged` is still written from that connected component, so it
   stays similarly broad; the status block no longer reports it as though
   it meant kinship.
-- **Queue** counts only people who Mueller really be searched. The crawl
+- **Queue** counts only people who would really be searched. The crawl
   discards already-seen people when it pops them rather than when it
   enqueues them, so the raw queue is longer than the work remaining. The
   tier counts (`N ancestor, M descendant, ...`) show how many pending
@@ -1461,10 +1474,13 @@ odessa3.org.
 ### The search
 
 The crawl starts from `--given`/`--surname`, at depth 0, and pops people off
-a queue one at a time. Under the default `--strategy direct-first` the queue
-is tiered: ancestors are drained first, then descendants, then collateral
-relatives (siblings, spouses, cousins). Under `--strategy bfs` the queue is a
-plain FIFO -- the order the tool used before. For each person popped:
+a queue one at a time. Under the default `--strategy ancestors-first` the
+crawl climbs the direct ancestor line oldest-first, then sweeps the
+descendants of those oldest ancestors (see [Search order](#search-order)
+below). `--strategy direct-first` drains the most-direct pending tier first
+-- ancestors, then descendants, then collateral relatives (siblings, spouses,
+cousins) -- and `--strategy bfs` is a plain FIFO -- the order the tool used
+before. For each person popped:
 
 1. **Search every category twice.** ODESSA's search matches the query as a
    literal, word-order-sensitive phrase, not a word-order-independent
@@ -2041,7 +2057,7 @@ flowchart TD
     Start(["CLI: --given / --surname / ..."]) --> Init["Build CrawlConfig,<br/>seed queue with root person"]
     Init --> Loop{"Queue empty,<br/>or budget exhausted?"}
     Loop -- yes --> Export["Write GEDCOM / GraphML / CSV"]
-    Loop -- no --> Pop["Pop next (given, surname, depth)<br/>— most-direct pending tier first<br/>(tier recomputed at pop time)"]
+    Loop -- no --> Pop["Pop next (given, surname, depth)<br/>— default: ancestors-first climb-then-sweep<br/>(tier recomputed at pop time)"]
     Pop --> Visited{"Already visited?"}
     Visited -- yes --> Loop
     Visited -- no --> Search["Search each selected category<br/>(all 16 unless --categories),<br/>both name orders<br/>(cache checked first)"]
@@ -2099,13 +2115,13 @@ This is inherently noisy. Known limitations:
   only as a `NOTE` for manual review. The GraphML/DOT/PNG export always
   includes *everything*, gated or not, so you can see what got filtered.
 - **Name splitting and sex.** Splitting a matched name into given/surname
-  assumes Western given-then-surname order and Mueller be wrong for
+  assumes Western given-then-surname order and may be wrong for
   patronymics or multi-word surnames. `SEX` is only ever written from an
   explicit, high-confidence structured label -- never guessed from a name.
 - **Name matching.** Spelling-variant merging (`odessa_tool/data/name_variants.json`)
   is exact-match-after-normalization plus an explicit variant table you
   can extend -- there's no fuzzy matching, so two spellings not listed
-  together Mueller show up as separate (duplicate) people for you to merge
+  together may show up as separate (duplicate) people for you to merge
   by hand in Gramps. The same conservatism bounds the birth-data rejoin
   described under identity matching above: a repeat mention rejoins a
   split same-named identity only when its stated birth data exactly
@@ -2348,34 +2364,60 @@ auto-enabled by default; one rejection in thirty (96.7 %) already blocks. A
 missing sidecar is an empty reviewed sample, not an error, and the table
 carries counts and verdicts only -- never a name, row, document URL or path
 (INV-05). **No format auto-enables today**: this checkout holds no reviewed
-sample, so SPOUSE, Sterbhagen and OTHERH are owed one, as recorded in
+sample, so SPOUSE, RENZ and OTHERH are owed one, as recorded in
 `docs/open_tasks.md` section 68.
 
 ## Package layout
 
 ```
 odessa_tool/
+  cache_cli.py       offline cache subcommands: list, invalidate, migrate, reconstruct
+  cache_store.py     cache entry format: read/write/iterate/migrate (IO-only, no HTTP imports)
+  candidate_facts.py the review-candidate sidecar for the gated relationship
+                     formats (SPOUSE, RENZ, OTHERH; M055)
+  cli.py             command-line entry point: the crawl flags plus the offline
+                     subcommand dispatch (cache, review-serve, review-harness,
+                     review-death-context, review-migrate)
   config.py          CrawlConfig, site constants
+  crawl.py           the crawl orchestrator: recall seeding, the review-export
+                     leg, the post-crawl repair tail
+  csv_export.py      flat people/relationships CSV export
+  extraction.py      regex/heuristic + family-group-sheet relative extraction (English + German)
+  gedcom_export.py   hand-rolled GEDCOM 5.5.1 writer (+ the opt-in scope files)
+  gedcom_validate.py read-only structural validation of a written GEDCOM file
+  graph_export.py    GraphML / DOT / PNG export
+  graph.py           PersonGraph (networkx-backed): identity merge, structural-integrity checks, family-group derivation
+  http_client.py     rate limiting, retry/backoff, request budget, robots.txt disclosure
   invariants.py      the five architectural invariants (INV-01..INV-05) and
                       the soft-budget arithmetic, named and quoted by
                       tests/test_invariants.py -- no runtime call site
+  kinship.py         read-only MRCA kinship classification, the kinship census
+                     and the two kinship graph files
   logging_setup.py   console + file logging
-  http_client.py     rate limiting, retry/backoff, request budget, robots.txt disclosure
-  cache_store.py     cache entry format: read/write/iterate/migrate (IO-only, no HTTP imports)
-  cache_cli.py       offline cache subcommands: list, invalidate, migrate, reconstruct
-  site.py            search-form discovery, search execution, document fetching
-  parsing.py         search-result HTML parsing, village filter, text block splitting
-  normalization.py   name normalization + variant-table identity resolution
-  extraction.py      regex/heuristic + family-group-sheet relative extraction (English + German)
-  sanity.py          chronological plausibility checks (age gaps, lifespan, marriage age, sibling spacing)
   models.py          SearchHit, Person, Relationship, Evidence, FamilyGroup, ...
-  graph.py           PersonGraph (networkx-backed): identity merge, structural-integrity checks, family-group derivation
-  gedcom_export.py   hand-rolled GEDCOM 5.5.1 writer
-  graph_export.py    GraphML / DOT / PNG export; per-person SVG review graphs
-  csv_export.py      flat people/relationships CSV export
+  non_bessarabian.py content-sniffed registry for the non-Bessarabian formats
+                     (EWZ, GEDLIST, CEM person-fact parsers; M053)
+  normalization.py   name normalization + variant-table identity resolution
+  parsers_gedlist_ship.py  GEDLIST and Ship & Immigration layouts (M071)
+  parsers_otherh.py  OTHERH one-off layouts with a grammar (M071)
+  parsers_prose_spouse_land.py  PROSE, SPOUSE and LAND layouts (M071)
+  parsers_war.py     WAR index layouts with a grammar (M071)
+  parsing.py         search-result HTML parsing, village filter, text block splitting
+  person_identity.py the M048 cross-crawl stable person id
+  presence.py        identity-true "present in the previous export" lookups
+  registers.py       extraction from ODESSA's columnar vital registers (M010)
+  review_death_context.py  the measured war-death record (M045)
+  review_explorer.py the review-serve explorer: stdlib-only localhost server
+  review_export.py   the review index + documents store exporter
+  review_graph_render.py   the explorer's on-demand family-SVG renderer
+  review_harness.py  the offline verdict-measuring harness: fact, warning and
+                     recall replay -- whole-graph replay for the latter two
+  review_replay.py   the offline whole-graph replay for warning verdicts
+  review_verdicts.py the append-only verdict/recall store behind the sidecar
+  sanity.py          chronological plausibility checks (age gaps, lifespan, marriage age, sibling spacing)
   search_order.py    tiered search queue: pop-time lineage classification,
-                      direct-first / bfs strategies
-  crawl.py           crawl orchestrator tying it all together
+                      ancestors-first / direct-first / bfs strategies
+  site.py            search-form discovery, search execution, document fetching
   tui.py             live status display for a running crawl (--tui)
-  cli.py             command-line entry point
+  war_death.py       war-death remarks recognized and read as DeathContext facts
 ```
