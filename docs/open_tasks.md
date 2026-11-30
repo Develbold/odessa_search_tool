@@ -10823,6 +10823,20 @@ parent parse case), nor section 81 (same-year day/month) or section 82
 milestone. No names; reproduce via the duplicate-`stable_id` census output and
 each cluster's stated parent cells.
 
+**Status (M076/S01, 2026-11-30): the missing-parent half is implemented.**
+The post-crawl pass now re-derives a parent edge dropped on the split-off node
+(sub-pass 5b, `PersonGraph._rederive_missing_parent_edges`) and carries a
+field rollback, `--no-parent-edge-rederivation`. It acts only on a same
+content-`stable_id` pair (same name, birth and death) that shares a recorded
+spouse and whose partial parent set is a strict name-key subset of the
+sibling's; the merge predicate's own guards for two real people (direct edge,
+concurrent-union, fused-spouse, family-postdating-death, sex conflict) are
+reused, so the **8 different-parent + 6 none (14 clusters) stay for human
+review**. The **8 cell-shift** clusters remain open (a name in the wrong cell
+is a different shape from a dropped cell and is not touched here). The
+before/after census on the real corpus is operator-owned; this worktree
+carries synthetic fixtures only.
+
 ## 88. INV-05 purge inventory (M059/S04): the measured name-free baseline, the message-surface expansion, and the confirmed full-name blob (2026-11-27)
 
 `docs/m059-purge-inventory.md` records the committed, name-free baseline the

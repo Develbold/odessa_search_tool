@@ -4356,6 +4356,7 @@ class PersonGraph:
         *, reattach_death_before_family: bool = True,
         split_concurrent_union_fathers: bool = True,
         merge_cross_document_rows: bool = True,
+        rederive_missing_parent_edges: bool = True,
         residual_same_statement_merge: bool = True,
         day_level_birth_tolerance: bool = True,
     ) -> list[FamilyConsistencyChange]:
@@ -4374,7 +4375,7 @@ class PersonGraph:
         ``person_identity_key``) -- no edit distance, no new similarity
         heuristic.
 
-        Thirteen ordered sub-passes:
+        The ordered sub-passes below (5b was added by M076/S01):
 
         1. reassign a child's duplicate/wrong-generation father to the
            father whose recorded spouse is the child's resolved mother;
@@ -4395,13 +4396,33 @@ class PersonGraph:
            resolved onto now contradicts that data and exactly one identity
            positively agrees (zero or several agreeing identities withhold
            the edge with an INV-03 note);
-        6. re-run the duplicate merge when sub-pass 5 removed an edge (M060/
-           S04): a duplicate whose only family structure was the borrowed
-           union is hollow only AFTER that move, so the sub-pass 4 refusal
-           was correct when it ran and is stale by now. The same
-           conservative predicate decides again -- no tolerance is
-           relaxed, no similarity measure is added -- and a duplicate that
-           still carries its own family is still refused;
+        5b. re-derive a dropped parent edge from the same-stable_id sibling
+           node (M076/S01): when two nodes share one content stable id
+           (same name, birth and death) AND a recorded spouse, one carries
+           two recorded parent cells and the other carries exactly one of
+           them, the empty father-or-mother cell is a dropped edge rather
+           than a parent disagreement -- INV-02's different-parent split
+           requires both sides to STATE a parent and differ, so a cell the
+           partial node never states is missing data, not evidence of a
+           second family. The empty cell's edge (its evidence and row
+           statement) is copied from the fuller node BEFORE the duplicate
+           merge runs, so the pair becomes parent-set-equal and the ordinary
+           merge can collapse it. Strict guards: same stable id, a shared
+           recorded spouse, a non-empty partial parent set, a strict
+           name-key subset, no direct edge between the pair, and exactly the
+           stated missing cells -- a node with no parent data, a differently
+           stated parent, or the 8 different-parent clusters gain nothing. A
+           re-run cannot re-add an edge: after the copy the sets are equal.
+           CONDITIONAL (``rederive_missing_parent_edges``): skipped entirely
+           when the field rollback is off;
+        6. re-run the duplicate merge when sub-pass 5 removed an edge or
+           sub-pass 5b added a parent edge (M060/S04, M076/S01): a duplicate
+           whose only family structure was the borrowed union is hollow only
+           AFTER that move, so the sub-pass 4 refusal was correct when it
+           ran and is stale by now. The same conservative predicate decides
+           again -- no tolerance is relaxed, no similarity measure is added
+           -- and a duplicate that still carries its own family is still
+           refused;
         7. merge two differently-named identities that are two
            transcriptions of ONE family-sheet row (M057/S02): identical
            fully-dated birth (year, month AND day), identical recorded
@@ -4464,6 +4485,12 @@ class PersonGraph:
         an ordinary same-name duplicate is unaffected (that is sub-pass 4's
         predicate, not this one).
 
+        ``rederive_missing_parent_edges`` is sub-pass 5b's field rollback
+        (``config.CrawlConfig`` / ``--no-parent-edge-rederivation``): with it
+        False the missing-parent re-derivation is skipped entirely, so the
+        partial node keeps its empty cell and the pair stays split exactly as
+        the crawl resolved it. Every other sub-pass still runs.
+
         ``residual_same_statement_merge`` is the M068/S03 relaxation of
         sub-pass 4's duplicate predicate (``config.CrawlConfig`` /
         ``--no-residual-same-statement-merge``): with it False two same-named
@@ -4499,10 +4526,16 @@ class PersonGraph:
         )
         before_spouse_repair = len(changes)
         self._reassign_mismatched_spouse_edges(variant_table, changes, log)
+        if rederive_missing_parent_edges:
+            # Sub-pass 5b runs after the spouse repair so a re-attributed
+            # spouse edge is the one the shared-spouse gate reads, and before
+            # the merge re-run so the re-derived pair collapses in this call.
+            self._rederive_missing_parent_edges(variant_table, changes, log)
         if len(changes) != before_spouse_repair:
-            # Only the spouse repair can hollow a duplicate after sub-pass 4
-            # decided it was redundant; no other sub-pass removes family
-            # structure, so the re-run is gated on that repair having acted.
+            # The spouse repair can hollow a duplicate after sub-pass 4
+            # decided it was redundant, and the re-derivation can make a
+            # parent-set-differing pair mergeable; no other sub-pass changes
+            # that decision, so the re-run is gated on either having acted.
             self._merge_duplicate_identities(
                 variant_table, changes, log,
                 residual_same_statement_merge=residual_same_statement_merge,
@@ -6713,6 +6746,263 @@ class PersonGraph:
                 person_id=candidate_id,
                 related_ids=(other_id,),
                 birth_year=stated_year,
+            )
+
+    def _parent_cell_name_key(
+        self, parent_id: str, child_id: str, variant_table: VariantTable,
+    ) -> tuple[str, str] | None:
+        """The INV-02 name key of one recorded parent cell (M076/S01).
+
+        The row's own ``ParentStatement`` names the cell when it is complete
+        (the statement is the record's claim about this cell, never a node's
+        later-merged data). A statement-less edge falls back to the parent
+        node's canonical name, and an unmatchable parent (D-08) yields None
+        so that cell is simply not comparable -- absence of evidence, never a
+        fabricated cell."""
+        statement = self._parent_child_graph.edges[
+            parent_id, child_id
+        ].get("parent_statement")
+        if statement is not None:
+            return (statement.given, statement.surname)
+        parent = self._people.get(parent_id)
+        if parent is None:
+            return None
+        key = person_identity_key(
+            normalize_display_casing(parent.primary_given),
+            normalize_display_casing(parent.primary_surname),
+            variant_table,
+        )
+        if not key.is_matchable:
+            return None
+        return (key.given, key.surname)
+
+    def _parent_edges_by_cell(
+        self, child_id: str, variant_table: VariantTable,
+    ) -> dict[tuple[str, str], tuple[str, Relationship]]:
+        """One representative parent edge per recorded parent CELL.
+
+        Keyed by the cell's ``(given, surname)`` name key, so two duplicate
+        parent nodes carrying one name are one cell (exactly the census's
+        parent-set comparison, INV-02). The stored edge is the most recently
+        recorded one for that cell -- the same edge whose statement the
+        parent-child view carries -- so its evidence and row statement are
+        what a re-derivation copies."""
+        cells: dict[tuple[str, str], tuple[str, Relationship]] = {}
+        if not self._parent_child_graph.has_node(child_id):
+            return cells
+        for parent_id in sorted(
+            self._parent_child_graph.predecessors(child_id),
+            key=lambda pid: int(pid[1:]),
+        ):
+            cell = self._parent_cell_name_key(parent_id, child_id, variant_table)
+            if cell is None:
+                continue
+            edges = self._parent_child_relationships(parent_id, child_id)
+            if not edges:
+                continue
+            cells[cell] = (parent_id, edges[-1])
+        return cells
+
+    def _parent_child_relationships(
+        self, parent_id: str, child_id: str,
+    ) -> list[Relationship]:
+        """The parent-child ``Relationship`` rows recorded for one pair, in
+        insertion order (the MultiDiGraph keeps every independent source)."""
+        return [
+            data["rel"]
+            for data in self.g.get_edge_data(parent_id, child_id, default={}).values()
+            if data["rel"].type == "parent-child"
+        ]
+
+    def _shares_a_recorded_spouse(self, first_id: str, second_id: str) -> bool:
+        """Do these two nodes record the SAME spouse person (M076/S01)?
+
+        Compared on the spouse's content stable id, not the node id: a spouse
+        recorded from two documents can sit on two duplicate nodes that are
+        one person, and the re-derivation's gate is "same spouse", not "same
+        row". A pair with no spouse on either side shares nothing."""
+        first_spouses = {
+            self.person_stable_id(self._people[pid])
+            for pid in self.spouses_of(first_id)
+            if pid in self._people
+        }
+        second_spouses = {
+            self.person_stable_id(self._people[pid])
+            for pid in self.spouses_of(second_id)
+            if pid in self._people
+        }
+        return bool(first_spouses & second_spouses)
+
+    def _rederive_missing_parent_edges(
+        self, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Re-derive a dropped parent edge from a same-stable_id sibling node
+        (M076/S01, docs/open_tasks.md section 87 "missing-parent").
+
+        The measured shape: the duplicate-`stable_id` census surfaces one
+        person as two nodes with the same content stable id (same name, birth
+        and death) and the same recorded spouse, but one node carries a
+        father and a mother cell while the other's father-or-mother cell is
+        empty. That empty cell is a parent edge DROPPED on the split-off
+        node, not a parent disagreement: INV-02's deliberate different-parent
+        split (the 8 clusters this pass must not touch) requires both nodes to
+        STATE a parent and for the stated parents to differ. A cell one node
+        never states is missing data, so copying the sibling node's edge is
+        re-derivation, not a merge guess.
+
+        Only when the pair shares a content stable id (same name, birth and
+        death), shares a recorded spouse person, has no direct edge between
+        the two nodes (a direct edge is positive evidence of two people), has
+        a NON-EMPTY partial parent set, and that set is a STRICT name-key
+        subset of the fuller node's cells is the missing cell copied. The
+        merge predicate's own deliberate-split guards are reused, never
+        relaxed: the concurrent-union marker, the fused-spouse marker and a
+        family that postdates a stated death all keep the pair apart, and a
+        recorded sex conflict is the same direct evidence of two people. A
+        node with no parent data at all is left alone (nothing proves a
+        dropped edge rather than a genuinely parentless row), and a
+        differently stated parent is left alone (the different-parent
+        bucket). The copy carries the fuller edge's evidence and
+        ``parent_statement`` unchanged -- the same document states this
+        person's parent, and the two nodes are one content identity.
+
+        The pass runs before the merge re-run, so the now parent-set-equal
+        pair collapses through the ordinary duplicate merge. Idempotent: after
+        the copy the two cell sets are equal, so a second call finds no strict
+        subset left.
+
+        Cost: one O(people) grouping walk plus, inside each same-stable_id
+        group, an O(pairs) scan whose parent-cell read is O(parents) per node
+        (at most two) -- bounded by the duplicate-group size, exactly like the
+        duplicate merge itself."""
+        groups: dict[str, list[str]] = {}
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            stable_id = self.person_stable_id(self._people[person_id])
+            groups.setdefault(stable_id, []).append(person_id)
+
+        for stable_id in sorted(groups):
+            members = groups[stable_id]
+            if len(members) < 2:
+                continue
+            for index, first_id in enumerate(members):
+                for second_id in members[index + 1:]:
+                    self._rederive_pair_missing_parents(
+                        first_id, second_id, variant_table, changes, logger,
+                    )
+
+    def _rederive_pair_missing_parents(
+        self, first_id: str, second_id: str, variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Apply the M076/S01 guards to one same-stable_id pair and copy the
+        missing cell's edge when every guard holds.
+
+        The guards are the conservative ones the duplicate merge already
+        uses for "these are two people" -- a direct edge, the concurrent-union
+        and fused-spouse markers, a family that postdates a stated death, and
+        a recorded sex conflict -- plus this pass's own shared-spouse,
+        strict-subset shape. Re-deriving only where the pair is otherwise
+        merge-eligible means the copied edge is never stranded on a pair the
+        merge deliberately keeps apart."""
+        if first_id not in self._people or second_id not in self._people:
+            return
+        if first_id == second_id:
+            return
+        # A direct edge is positive evidence of two people (INV-03 shape).
+        if self.relation_types_between(first_id, second_id):
+            return
+        # The deliberate-split markers are the pair's own positive evidence
+        # for TWO people: the concurrent-union split and the fused-spouse
+        # split created these nodes on purpose, so copying a parent across
+        # them would put one man's family back on a node the split exists to
+        # keep apart. Reusing the merge predicate's own guards (never a new
+        # heuristic) keeps this pass from acting where the merge re-run would
+        # refuse and leave the copied edge stranded on a deliberate split.
+        if self._holds_concurrent_union_evidence(first_id, second_id):
+            return
+        if self._holds_fused_spouse_evidence(first_id, second_id):
+            return
+        if self._family_postdates_stated_death(first_id, second_id):
+            return
+        first_person = self._people[first_id]
+        second_person = self._people[second_id]
+        # A recorded, differing sex is a direct statement that these are two
+        # people, so a missing cell is missing data, not a dropped edge.
+        # Only a conflict (both stated and different) blocks; an unstated sex
+        # is not evidence either way (INV-02: never guess from absence).
+        if (
+            first_person.sex is not None
+            and second_person.sex is not None
+            and first_person.sex != second_person.sex
+        ):
+            return
+        if not self._shares_a_recorded_spouse(first_id, second_id):
+            return
+        first_cells = self._parent_edges_by_cell(first_id, variant_table)
+        second_cells = self._parent_edges_by_cell(second_id, variant_table)
+        if len(first_cells) >= len(second_cells):
+            full_id, full_cells = first_id, first_cells
+            partial_id, partial_cells = second_id, second_cells
+        else:
+            full_id, full_cells = second_id, second_cells
+            partial_id, partial_cells = first_id, first_cells
+        # Only the "one cell empty, the other stated" shape: the partial node
+        # must already have a parent (a parentless node is not a dropped edge)
+        # and its cells must be a STRICT subset (a differently stated parent
+        # is the different-parent bucket and must stay untouched).
+        if not partial_cells:
+            return
+        if not set(partial_cells) < set(full_cells):
+            return
+        if len(full_cells) - len(partial_cells) != 1:
+            return
+        partial = self._people[partial_id]
+        for cell in sorted(set(full_cells) - set(partial_cells)):
+            parent_id, source_rel = full_cells[cell]
+            # The parent-child view's own statement is the authoritative one
+            # (M068/S02): the copied cell must be COMPLETE exactly as the
+            # full node recorded it, never a bare edge the identity guard
+            # would later read as "incomplete".
+            statement = source_rel.parent_statement
+            if (
+                statement is None
+                and self._parent_child_graph.has_edge(parent_id, full_id)
+            ):
+                statement = self._parent_child_graph.edges[
+                    parent_id, full_id
+                ].get("parent_statement")
+            # ``add_relationship`` is a no-op when this exact evidence is
+            # already recorded; only a real topology change is a
+            # re-derivation worth noting or logging.
+            before_topology = self._topology_version
+            self.add_relationship(Relationship(
+                type="parent-child",
+                person_a=parent_id,
+                person_b=partial_id,
+                confidence=source_rel.confidence,
+                evidence=source_rel.evidence,
+                parent_statement=statement,
+            ))
+            if self._topology_version == before_topology:
+                continue
+            note = (
+                "Parent edge re-derived from another node for this same "
+                "person (same stable identity, birth and recorded spouse): "
+                "one parent cell was empty on this node and the sibling node "
+                "states the missing parent -- verify against the source "
+                "documents."
+            )
+            if note not in partial.notes:
+                partial.notes.append(note)
+            self._record_consistency_change(
+                changes, logger,
+                action="rederive-parent",
+                reason="missing-parent-cell",
+                person_id=partial_id,
+                related_ids=(full_id, parent_id),
+                birth_year=partial.birth_year,
+                death_year=partial.death_year,
             )
 
     def _move_stranded_marriage(

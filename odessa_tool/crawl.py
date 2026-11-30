@@ -5931,12 +5931,16 @@ def run_crawl(
     # -> False restores the node-id parent-set refusal exactly;
     # ``--no-day-level-birth-tolerance`` -> False restores the
     # year+month+day comparison exactly).
+    # M076/S01: the missing-parent re-derivation travels the same way
+    # (``--no-parent-edge-rederivation`` -> False leaves the empty parent cell
+    # exactly as the crawl resolved it).
     consistency_changes = graph.reconcile_family_consistency(
         variant_table,
         logger,
         reattach_death_before_family=config.reattach_death_before_family,
         split_concurrent_union_fathers=config.split_concurrent_union_fathers,
         merge_cross_document_rows=config.merge_cross_document_rows,
+        rederive_missing_parent_edges=config.rederive_missing_parent_edges,
         residual_same_statement_merge=config.residual_same_statement_merge,
         day_level_birth_tolerance=config.day_level_birth_tolerance,
     )

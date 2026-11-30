@@ -117,6 +117,7 @@ Key options:
 | `--no-agreeing-suffix-rejoin` | Do not rejoin an extraction-derived identity suffix to an unsuffixed default identity that already states the same birth data (default: rejoin). Extraction's within-document same-name split suffixes one row from that row's own birth data so two same-named rows of one document cannot merge; the suffix is document-local, not a claim that a person recorded from another subject's pass is someone else. When a document is re-parsed under a second subject (subject matching is name-only across the document), the first-listed same-named row wins the unsuffixed slot and a later row the graph already holds as its default can receive a birth-data suffix, minting a duplicate node for one real person (four exported records for three people). The rejoin drops such a suffix when the default identity states exactly the same birth data (the machinery's own year/place comparisons, never a heuristic), and it stops the exact-suffix rejoin from shadowing that agreeing default; a different year or place, missing data, or no default keeps the suffix exactly as before. Turning it off restores today's routing exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-residual-same-statement-merge` | Do not merge duplicate identities whose parent statements agree while their parent nodes differ (default: merge). The duplicate-merge predicate compares parent sets by resolved node ids, so two same-named children whose parents are the same people stating the same birth data stay split forever once those parents duplicated into two nodes. The relaxation lets such a pair fall through to the vital-data, anchor and redundancy checks instead of refusing on the node difference, and the concurrent-union and fused-spouse markers still refuse it; turning it off restores today's node-id refusal exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-day-level-birth-tolerance` | Do not tolerate a same-year day/month birth difference when merging duplicate identities (default: tolerate). Two sheets transcribing one person can disagree by a day or a month; the predicate otherwise compares the stated dates on year, month and day, so the pair reads as incompatible and stays split. The tolerance compares the dates on year alone, so a same-year pair merges; a different year or a conflicting place still refuses, and the fused-spouse/concurrent-union markers outrank it. Turning it off restores today's year+month+day comparison exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
+| `--no-parent-edge-rederivation` | Do not re-derive a dropped parent edge from a same-`stable_id` sibling node (default: re-derive). The duplicate-`stable_id` census surfaces one person as two nodes with the same content stable id (same name, birth and death) and the same recorded spouse where one node carries a father and a mother cell and the other's father-or-mother cell is empty: that empty cell is a parent edge dropped on the split-off node, not a parent disagreement, because the different-parent split requires **both** nodes to state a parent and for the two to differ. The pass copies the fuller node's edge (its evidence and row statement) onto the partial node before the duplicate merge re-runs, so the pair becomes parent-set equal and collapses; it needs a strict name-key subset with at least one stated parent, and never acts on a parentless node, a differently stated parent, a pair with no shared spouse, or a pair the concurrent-union/fused-spouse/death-before-family guards keep apart. Turning it off leaves the empty cell exactly as the crawl resolved it (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-spouse-generation-conflict` | Do not withhold a marriage whose two same-surname grooms are ancestor and descendant of each other and whose two marriages are dated within one year (default: withhold). Name-only matching can resolve a marriage register's groom to his own father when father and son share the surname, so one register event reads as a bride married to **both** a father and his son in the same year. That shape is structural and comes from the sources themselves: the two grooms share a canonical surname, stand ancestor/descendant of each other in the recorded parent-child graph, and both marriages state a year within one. The guard withholds the later union -- no marriage, no spouse edge, all three `Person` nodes kept with a reviewable note naming the collision (`INV-03`) and one name-free `INFO` line -- while serial remarriage years apart, a missing year on either side, an unrelated same-surname pair and a different-surname pair all take the ordinary path untouched. Turning it off restores the pre-M069 recording exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
 | `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
@@ -1923,6 +1924,26 @@ same-year refusal or the redundancy/anchor checks, so two data-bearing
 identities holding their own families are still refused, never merged by the
 tolerance alone.
 
+A third residual shape is the **dropped** parent edge rather than a
+duplicate. The duplicate-`stable_id` census surfaces one person as two nodes
+with the same content stable id (same name, birth and death) and the same
+recorded spouse where one node carries a father and a mother cell and the
+other's father-or-mother cell is empty. That empty cell is a parent edge lost
+on the split-off node, not a parent disagreement: the deliberate
+different-parent split requires **both** nodes to state a parent and for the
+stated parents to differ, so a cell one node never states is missing data.
+With `rederive_missing_parent_edges` on, the pass copies the fuller node's
+edge -- its evidence and its recorded parent statement unchanged -- onto the
+partial node before the duplicate merge re-runs, so the pair becomes
+parent-set equal and collapses. It requires a strict name-key subset with at
+least one stated parent, and it reuses the merge predicate's own guards for
+"these are two people" (a direct edge, the concurrent-union and fused-spouse
+markers, a family postdating a stated death, a recorded sex conflict): a
+parentless node, a differently stated parent and a pair with no shared spouse
+are never touched, so a genuinely distinct same-named person never gains a
+fabricated parent. `--no-parent-edge-rederivation` leaves the empty cell
+exactly as the crawl resolved it.
+
 One more duplicate comes from extraction rather than the graph. Extraction's
 within-document same-name split is graph-free: it suffixes one same-named row
 of a document from that row's own birth data so two rows of one document
@@ -2147,9 +2168,10 @@ ground-truth family tree.
 
 ### The post-crawl repair tail
 
-After the crawl stops, `PersonGraph.reconcile_family_consistency` runs eleven
-ordered sub-passes over the whole graph (reassign a wrong-generation father,
-move misattributed deaths, merge duplicate identities, split a
+After the crawl stops, `PersonGraph.reconcile_family_consistency` runs
+thirteen ordered sub-passes over the whole graph (reassign a wrong-generation
+father, move misattributed deaths, merge duplicate identities, re-derive a
+dropped parent edge from a same-`stable_id` sibling, split a
 concurrent-union father, withhold impossible parent-child edges, and so on),
 then `split_fused_spouses` and `flag_multiple_spouses` add their splits and
 review notes. These passes are the export tail's dominant cost.

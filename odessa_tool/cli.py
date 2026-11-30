@@ -184,6 +184,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "an agreeing default",
     )
     parser.add_argument(
+        "--no-parent-edge-rederivation", action="store_false",
+        dest="rederive_missing_parent_edges", default=True,
+        help="Do not re-derive a dropped parent edge from a same-stable_id "
+             "sibling node (default: re-derive). Two nodes that share one "
+             "content stable id (same name, birth and death) and a recorded "
+             "spouse can carry different parent cells when one parent edge "
+             "was dropped on the split-off node; the pass copies the fuller "
+             "node's missing-cell edge (its evidence and row statement) onto "
+             "the partial node so the ordinary duplicate merge can collapse "
+             "the pair. It only acts on a strict name-key subset of at least "
+             "one stated parent, never on a parentless node, a differently "
+             "stated parent, or a pair with no shared spouse. Turning this "
+             "off leaves the empty cell exactly as the crawl resolved it",
+    )
+    parser.add_argument(
         "--no-residual-same-statement-merge", action="store_false",
         dest="residual_same_statement_merge", default=True,
         help="Do not merge duplicate identities whose parent STATEMENTS agree "
@@ -628,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         reattach_death_before_family=args.reattach_death_before_family,
         split_concurrent_union_fathers=args.split_concurrent_union_fathers,
         merge_cross_document_rows=args.merge_cross_document_rows,
+        rederive_missing_parent_edges=args.rederive_missing_parent_edges,
         childlist_row_provenance=args.childlist_row_provenance,
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,

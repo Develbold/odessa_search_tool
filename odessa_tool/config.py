@@ -216,6 +216,24 @@ class CrawlConfig:
     # as the crawl resolved them. See README.md.
     merge_cross_document_rows: bool = True
 
+    # M076/S01: the missing-parent re-derivation's field rollback. The
+    # duplicate-`stable_id` census surfaces one person as two nodes with the
+    # same content stable id (same name, birth and death) and the same
+    # recorded spouse, where one node carries a father and a mother cell and
+    # the other's father-or-mother cell is empty. That empty cell is a parent
+    # edge dropped on the split-off node -- INV-02's different-parent split
+    # requires both nodes to STATE a parent and differ, so a cell one node
+    # never states is missing data, not a second family. Sub-pass 5b copies
+    # the fuller node's edge (its evidence and row statement) onto the partial
+    # node before the duplicate merge re-run, so the pair becomes parent-set
+    # equal and collapses; the 8 different-parent clusters, a parentless node
+    # and a pair with no shared spouse are never touched. Because it adds
+    # parent edges between real people it needs a field rollback like
+    # ``--strategy bfs`` and ``--no-cross-document-row-merge``: ``False``
+    # skips the re-derivation entirely and leaves the empty cell exactly as
+    # the crawl resolved it. See README.md.
+    rederive_missing_parent_edges: bool = True
+
     # M063/S02 (finding 1): the childlist-row fact-provenance guard's field
     # rollback. A bare children-list row (empty surname cell, two or more
     # name-like tokens after it -- a sibling list, not a ``Surname, Given``
