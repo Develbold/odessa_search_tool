@@ -567,7 +567,7 @@ the export:
   line](#review-progress-the-states-the-scope-and-the-finish-line).
   Clicking a correct or incorrect
   count opens a
-  drill-down below the table that then lists the adjudicated facts behind
+  drill-down below the table that will list the adjudicated facts behind
   the count, each with its polarity, fact id and person link; recall,
   still-open and cleared counts keep the Facts-tab deep link. Every
   drill-down row carries a **clear** button, so a wrong label can be
