@@ -8,4 +8,4 @@ See README.md for the robots.txt disclosure and usage notes before running
 this against the live site.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

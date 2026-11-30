@@ -11211,3 +11211,17 @@ tracked history.
   (verified, restore-proofed) by the same rollback doctrine as every earlier
   pass; the token list itself was operator-side temp state and was never
   committed, and was removed after the run.
+
+## 90. Release v0.2.0 (2026-11-30)
+
+The first published release. The package version moves to 0.2.0
+(`pyproject.toml` and `odessa_tool/__init__.py`; the site-facing User-Agent
+now reads the package version instead of a hard-coded `/0.1`), the full
+suite gates it at 4,911 passed / 1 skipped / 0 failed, and the release is
+tagged `v0.2.0` and published to the operator's private GitHub repository.
+The five INV-05 surfaces measure 0 across every reachable object, so the
+published history carries no watchlisted token and no corpus-derived example
+name; the untracked operator state (`.gsd/`, `odessa_results/`, the
+response cache) stays local and is not part of the release. The no-remote
+invariant is preserved: the publish path was transient, and the checkout's
+configured-remote assertion is verified again after the publish.
