@@ -11165,3 +11165,15 @@ still appears inside three tracked non-README files' docstrings/tables
 (`odessa_tool/candidate_facts.py`, `scripts/non_bessarabian_yield_census.py`,
 `tests/test_non_bessarabian_glueckbm.py`) where the RENZ class belongs — the
 always-on INV-05 surfaces measure 0 there.
+
+### 89.8 addendum — the README gained a two-goal roadmap (2026-11-30)
+
+Goal 1: 100% verified facts on the author's own reviewed corpus — measured
+by the explorer's open + unsure finish line, the review harness
+(still-wrong = 0, no regressions) and the standing corpus-gate floor (the
+89.3 baseline quoted). Goal 2: all 16 site collections not only searched
+but parsed — every fetched document yields provenance-bearing facts or a
+surveyed refusal class, measured by
+`scripts/non_bessarabian_coverage.py --statement-mode --json --compare`
+at zero uncovered records, with the M055 precision gate as the per-format
+bar. The goals compound: new parsers widen goal 1's corpus.

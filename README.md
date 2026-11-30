@@ -2421,3 +2421,71 @@ odessa_tool/
   tui.py             live status display for a running crawl (--tui)
   war_death.py       war-death remarks recognized and read as DeathContext facts
 ```
+
+## Roadmap
+
+Two goals. Both are measured by committed instruments, not impressions --
+the numbers below are name-free and the tools behind them are tracked.
+
+### Goal 1: 100% verified facts on the author's own family search
+
+"Verified" means **judged, not believed**: every reviewable fact, marriage,
+relationship edge, warning and recall report in the author's own reviewed
+corpus is labelled `correct` or `incorrect` in the review explorer, and the
+engine's current output agrees with every `correct` label. The finish line
+is the explorer's own: **`open + unsure = 0`** in the operator's chosen
+scope, with the review harness confirming no approved judgment has
+regressed.
+
+The measuring instruments (all offline, all committed):
+
+- the review explorer's Verdict summary tab and its per-scope finish line
+  (see [Review progress](#review-progress-the-states-the-scope-and-the-finish-line));
+- `odessa-tool review-harness` — `still-wrong = 0`, no regressions, and
+  every recall report answered with evidence (see [The review
+  harness](#the-review-harness));
+- the standing corpus gate,
+  `tests/test_verdict_ground_truth_gate_real.py`, pinning the recorded
+  floor with `correct-lost = 0` on every run.
+
+Standing floor on the reviewed corpus (as of 2026-11-30, `docs/open_tasks.md`
+section 89.3): **correct-found 2,515 / correct-lost 0 / incorrect-reported 5 /
+recalls-found 15**. The remaining review work is the operator's explorer
+session in the gitignored export directory and never a tracked figure.
+
+### Goal 2: use all 16 collections and parse their information
+
+All 16 of the site's data collections are **searched** on every default run
+already — both name orders, every category, per person. The goal is that
+every one of them is also **parsed**: every document a run pays a
+rate-limited request for either yields its person facts and relationship
+candidates with row-level provenance, or carries a surveyed, named refusal
+class — nothing is fetched and discarded.
+
+The measuring instrument is `scripts/non_bessarabian_coverage.py`
+(`--statement-mode` for parser reach instead of the derived winner, `--json
+--compare` against a dated baseline): **zero uncovered records**, every
+counted record either parsed or explicitly refused, across all 16
+categories.
+
+Current state:
+
+- the format registry handles the formats with a known grammar — the EWZ
+  resettlement index, GEDLIST and CEM listings emit subject-relative person
+  facts; the SPOUSE household index, the RENZ village family list, the
+  M071 PROSE/LAND/WAR layouts and the OTHERH one-offs emit review
+  candidates; Koblenz family-group sheets and the columnar vital registers
+  are the two big Bessarabian shapes, parsed by `extraction.py` and
+  `registers.py` (M010);
+- prose documents and layouts without a grammar land in the surveyed
+  `PROSE` / `OTHERH` buckets of `docs/vital_record_formats.md` — the gap to
+  close, shape by shape;
+- the per-format precision gate (a format may auto-enable only at ≥ 30
+  decided candidates and ≥ 98 % precision) is the bar each parsed format
+  must clear; no format auto-enables today.
+  The owed measurements ride `docs/open_tasks.md` sections 50, 51, 52,
+  55 and 65-67.
+
+The goals compound: goal 2 widens goal 1's corpus — every newly parsed fact
+joins the same export, review loop and harness measurement, so "100%
+verified" is read against whatever the full-coverage engine produces.
