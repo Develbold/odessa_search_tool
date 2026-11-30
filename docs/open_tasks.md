@@ -11093,3 +11093,32 @@ surface zero for the extended watchlist. The guard tests pinning the former
 40/48 baseline were migrated to pin the M060 baseline (0 blobs over 10
 commit ids, anchor retired, message-only contract), and
 `tests/test_m060_message_rewrite.py` adds the driver's fixture battery.
+
+### 89.5 addendum — the ref namespace pruned of unmerged lines (2026-11-30)
+
+The unmerged-branch and worktree disposition, after content verification
+against what shipped on main:
+
+- `gsd/quick/1-i-ve-run-the-odessa-search-…` deleted: its two commits'
+  substance (the unusable-cache-dir fail-fast, the committed `.odessa_cache`
+  symlink removal) shipped on main through other commits; verification showed
+  every surviving path present on main.
+- `milestone/M040` archived then deleted. The line is **not** obsolete work:
+  12 commits building the frozen-corpus capture/replay and external-
+  ground-truth facility (capture/curate/golden scripts, five test batteries,
+  `tests/golden/famous_ground_truth.json`, 1,689 captured site fixtures under
+  a directory-scoped INV-05 exemption decided in that GSD context), plus the
+  quick-task Q12 facts-tab half that shipped on main through a later line.
+  Deleting unverified would have destroyed it; the line is preserved in
+  `.gsd/m040-external-facts-2026-11-30.bundle` (complete-history bundle,
+  verified and restore-proofed with the ref explicitly required), and the
+  ref is gone.
+- Worktree heads are not in the purge contract's ref universe, but the
+  always-on message sweep's reachability does include the resync-seated
+  detached chains: they measure **0** watchlist hits over 821 commits
+  (verified chain-by-chain as well).
+
+Post-prune state: 17 refs (12 branch heads + 4 tags + backup), every branch
+merged into main except the operator's intentional
+`pre-history-rewrite-backup`; all five INV-05 surfaces **0**; the object
+database closed over the pruned reachability.
