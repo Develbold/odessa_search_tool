@@ -11283,3 +11283,63 @@ through the same fetch-and-apply route (18 refs moved, count preserved at
 future commits cannot reintroduce the mailbox. The v0.2.0 tag and release
 were re-issued a third time on the final pointer; the transient-remote
 discipline and the no-remote invariant both verified after the publish.
+
+## 91. Release v0.3.0 (2026-11-30)
+
+The second published release, carrying M075 (Fused-Spouse Split Duplicate
+Stable-ID Residual). The package version moves to 0.3.0 (`pyproject.toml`
+and `odessa_tool/__init__.py`); the release commit is gated by the full
+offline suite — 4,934 passed / 11 skipped / 2 xfailed from a clean
+checkout at the tag (the operator checkout's M075 closeout recorded 4,944
+passed / 1 skipped / 2 xfailed; the 10 extra skips are the watchlist- and
+operator-export-gated scans, which skip when the uncommitted operator
+state is absent). The release is tagged `v0.3.0` and published to the
+operator's private GitHub repository. No CLI surface is added or removed:
+all three fixes refine existing identity/attribution paths, add no new
+flags, and each leaves its pre-M075 fallback in place.
+
+### 91.1 — M075: fused-spouse split duplicate stable-ID residual
+
+M075 closes the docs/open_tasks.md §82 duplicate-stable-id residual with
+three fixes, each staying on the conservative side of INV-02 (a name match
+alone never moves an edge):
+
+- **Fused-spouse split re-attributes on positive evidence (S01,
+  `odessa_tool/graph.py`).** `split_fused_spouses` now re-attributes a
+  provably foreign spouse cluster onto the one same-named descendant whose
+  stated birth year positively agrees, gated on three independent positive
+  conditions: the cluster years conflict with the identity's own stated
+  year, the normalized name matches, and exactly one same-named descendant
+  positively agrees. Missing data is silence, only descendants are
+  considered, and every non-qualifying case reproduces the pre-M075 split
+  exactly — so the conservative gates are themselves the rollback. The
+  patriarch exports as one node with his own wife, the son and grandson
+  keep their own wives, and the fused-spouse cluster leaves the
+  duplicate-stable-id census (pinned by an export→census battery with a
+  paired pre-fix control and an anti-vacuous census guard).
+- **Cross-year day/month-same duplicates collapse behind a licence (S02,
+  `odessa_tool/graph.py`).** `PersonGraph._duplicate_merge_allowed` consults
+  the new `_cross_year_day_month_spouse_pair` predicate: exact day+month
+  equality, at most one year apart (`MAX_CROSS_YEAR_DAY_MONTH_DELTA=1`),
+  and one shared recorded spouse. The losing year is kept as a non-winning
+  birth_year statement plus one value-free review note, so a wrongly
+  collapsed person can be re-split from the statements; every existing
+  marker/death/parent-set/anchor/redundancy guard still decides first.
+- **A blanked parent-cell name is a placeholder, not a surname (S03,
+  `odessa_tool/extraction.py`).** A whole-cell run of blanks (___ / ----)
+  is classified by `_is_placeholder` as a cell shape, never as a name
+  guess; the father's stated name fills the father slot, and a
+  placeholder-surnamed mother keeps her given name and her name-free row
+  anchor as one node — no fabricated surname, no placeholder token, no
+  fabricated edge.
+
+Tests added: `tests/test_fused_spouse_split.py` (21 unit tests),
+`tests/test_fused_spouse_collapse.py` (end-to-end export→census battery),
+`tests/test_cross_year_day_month.py` (11 tests: the collapse and every
+refusal), and `tests/test_parent_cell_attribution.py` (12 tests including a
+stubbed-crawl run and a GEDCOM write/parse round trip).
+
+Known residual: on the real Friedenstal document the father's parent-child
+edge can still be withheld by the post-crawl same-name duplicate identity
+merge; that §87 residual is owned by M076, not a regression of the
+parent-cell fix.
