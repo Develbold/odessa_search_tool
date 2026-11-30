@@ -11122,3 +11122,18 @@ Post-prune state: 17 refs (12 branch heads + 4 tags + backup), every branch
 merged into main except the operator's intentional
 `pre-history-rewrite-backup`; all five INV-05 surfaces **0**; the object
 database closed over the pruned reachability.
+
+### 89.6 addendum — the detached worktrees removed; the namespace is at its rest state (2026-11-30)
+
+The four detached worktrees (the two GSD-path verify checkouts, the census
+worktree, and the M060-repair scratch) were removed after a per-worktree
+check: zero tracked modifications each, and only disposable untracked
+scratch (a superseded cache directory, GSD `.project/` metadata, and the
+census `venv` whose `git-filter-repo` no tooling needs). The census
+worktree's operator state was consolidated in the 89.2 step, so nothing
+moved with them. After `gc --prune=now` the object database closes over the
+ref reachability alone — 347 commits (= the M060 map's 359 minus the two
+deleted lines, plus the two ledger commits) — and all five INV-05 surfaces
+measure **0**. The pack shrunk to 18,290 KB. Remaining worktrees: the
+operator checkout on `main` and `.gsd-worktrees/M074` on the merged
+`milestone/M074` line.
