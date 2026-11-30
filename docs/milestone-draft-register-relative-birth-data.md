@@ -4,7 +4,7 @@
 > **ID:** to be assigned by `gsd_milestone_generate_id` (next after M032).
 > **Author:** agent investigation of a marriage in the groundtruth GEDCOM.
 > **INV-05 note:** all names below are the synthetic test-fixture names
-> (Weber / Steinmark / Rehberg). They stand in for a real same-named-sibling
+> (Sander / Steinmark / Rehberg). They stand in for a real same-named-sibling
 > case found in the gitignored groundtruth GEDCOM; the real names are never
 > written into tracked files.
 
@@ -129,8 +129,8 @@ synthetic fixtures, both fail on `main` and pass with S01's fix):
 1. **Unit (`registers.py`):** `register_candidates` emits a `register_sibling`
    `RelationCandidate` whose `birth_year` / `birth_place` match the sibling row.
 
-2. **Crawl-level (the regression guarantee):** a register "Maria Weber" (b.
-   1883) and a family-sheet child "Maria" (b. 1925) must resolve to **two
+2. **Crawl-level (the regression guarantee):** a register "Marta Sander" (b.
+   1883) and a family-sheet child "Marta" (b. 1925) must resolve to **two
    distinct Person nodes**, with the 1925 node still receiving its parent-child
    edge from the husband. This reproduces the exact observed symptom — pre-fix,
    one fused node with the note *"Not linked as parent-child to <husband>:

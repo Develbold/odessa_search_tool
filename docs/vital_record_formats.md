@@ -118,17 +118,17 @@ from the motivating defect):
 ```
 Last, First                   Date   Year Place         Father          Mother               Film/It   Pge Remarks
 
-REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Friedrich       Mueller, REDACTED  1766533/1 14
-REDACTED, Friedrich            28 Aug 1878 Friedenstahl  Karl            REDACTED, REDACTED 1766533/1 14  W.REDACTED Mueller
-Mueller, REDACTED           23 Jun 1879 Neu Arcis     Peter                                1766533/1 14  Wife/Friedrich REDACTED
+Rennerhold, Katharina            18 Jan 1906 Neu Arcis     Friedrich       Wexler, Josefine  1766533/1 14
+Rennerhold, Friedrich            28 Aug 1878 Friedenstahl  Kaspar            Reinhardt, Euphemia 1766533/1 14  W.Josefine Wexler
+Wexler, Josefine           23 Jun 1879 Neu Arcis     Peter                                1766533/1 14  Wife/Friedrich Rennerhold
 ```
 
 and from `stpete/bess/link/bes187xb.txt`:
 
 ```
-??, Heinrich                        22 May  1871 Gnadental                                  Siedried, REDACTED                  1884125/2   171  25 No father - Illegitimate
-REDACTED, REDACTED                     28 Feb  1874 Brienne        Christian                   REDACTED, REDACTED                    1884125/2   ...
-REDACTED, REDACTED                     21 Apr  1878 Brienne        Wilhelm                     REDACTED, REDACTED                    1884125/2   ...
+??, Heinrich                        22 May  1871 Gnadental                                  Siedried, Clementine                  1884125/2   171  25 No father - Illegitimate
+Dettmar, Balduin                     28 Feb  1874 Brienne        Christian                   Ahlbrecht, Theodora                    1884125/2   ...
+Dettmar, Balduin                     21 Apr  1878 Brienne        Wendelin                     Bernsmann, Clementine                    1884125/2   ...
 ```
 
 Recoverable per row: **subject name** (`Surname, Given`), **birth or death
@@ -180,10 +180,10 @@ family in the whole corpus: of 27,407 rows, 27,385 groom fields and
 `stpete/gluc/link/gluc188b.txt` and `gluc187d.txt`:
 
 ```
-REDACTED, REDACTED                   18 Oct 1883 Neudorf        Johann REDACTED
-REDACTED, REDACTED                    30 Nov 1881 Neudorf        REDACTED/REDACTED REDACTED
-REDACTED, Johann (?)                  16 Apr 1885 Klein Neudorf  Friedrich/REDACTED REDACTED
-REDACTED, REDACTED               8 May 1878 Bergdorf     h: Christian     ... nee REDACTED; widow 40-020
+Ehlers, Clementine                   18 Oct 1883 Neudorf        Jost Ehlers
+Ehlers, Clotilde                    30 Nov 1881 Neudorf        Marcella/Clotilde Wendt
+Ehlers, Jost (?)                  16 Apr 1885 Klein Neudorf  Friedrich/Edith Maurer
+Epping, Clara               8 May 1878 Bergdorf     h: Christian     ... nee Sperl; widow 40-020
 ```
 
 One column, at least eight incompatible encodings. Measured over 77,111
@@ -191,12 +191,12 @@ rows:
 
 | Parents column shape | rows | share | example |
 |---|---:|---:|---|
-| two bare words | 17,787 | 23.1% | `Johann Ablass` |
-| `Father/Mother Maidenname` | 17,596 | 22.8% | `Friedrich A./REDACTED Sauer` |
+| two bare words | 17,787 | 23.1% | `Jost Ablass` |
+| `Father/Mother Maidenname` | 17,596 | 22.8% | `Friedrich A./Rosaline Sauer` |
 | comma form | 14,040 | 18.2% | `Abel, Christian, Klein, Chris` |
 | blank | 13,542 | 17.6% | |
 | one bare word | 8,549 | 11.1% | `Father-Gottlieb` |
-| three bare words | 3,496 | 4.5% | `Johann Jakob Ackermann` |
+| three bare words | 3,496 | 4.5% | `Jost Jakob Ackermann` |
 | four or more words | 2,074 | 2.7% | `Jacob Grossmann  Justina Schm` |
 | `h:` / `w:` prefix — **a spouse, not a parent** | 27 | 0.0% | `H: Georg, MN: ?, from Grossliebental` |
 
@@ -211,8 +211,8 @@ edge.
 ```
 Last, First                    D/M   Year Birth Place                                Film            Frame Remarks
 
-REDACTED, REDACTED            24 Mar 1902 Ossowa, Shitomir                           A3342EWZ50-E062 2578  geb. Falion
-REDACTED, REDACTED            15 Aug 1871 Josefstal, Geb. Odessa                     A3342EWZ50-E061 1698  geb. REDACTED, gest. 1916 Josefstal
+Ostrowski, Euphrosine            24 Mar 1902 Ossowa, Shitomir                           A3342EWZ50-E062 2578  geb. Falion
+Buchmann, Beate            15 Aug 1871 Josefstal, Geb. Odessa                     A3342EWZ50-E061 1698  geb. Sommerfeld, gest. 1916 Josefstal
 Farndlohe, Franziska                      1884 Karlsruhe                                  A3342EWZ50-E062 1228  geb. Paul, Michael's wife
 ```
 
@@ -229,16 +229,16 @@ be exactly the kind of guessing this project avoids.
 line `* = Born, + = Died, c = Christened, b = Buried`:
 
 ```
-REDACTED, REDACTED REDACTED           *        1807 * Polen          +        1884 + Sarata
-REDACTED, Christian             *  4 Apr 1817 * Kloestitz      + 20 Aug 1817 + Kloestitz
-REDACTED, Johann Peter   *  5 Feb 1862 * Hoffnungstal   + 10 Feb 1932 + Hoffnungstal
-REDACTED, Gottlieb
+Ehlers, Amalia Rosaline           *        1807 * Polen          +        1884 + Sarata
+Ehlers, Christian             *  4 Apr 1817 * Kloestitz      + 20 Aug 1817 + Kloestitz
+Epping, Jost Peter   *  5 Feb 1862 * Hoffnungstal   + 10 Feb 1932 + Hoffnungstal
+Ehlers, Gottlieb
 ```
 
 Recoverable: **name**, **birth date + place**, **death date + place**. The
 sigils make this the only family in the corpus that needs no column
 geometry at all. **No parents, no spouse, no provenance.** Note the bare
-`REDACTED, Gottlieb` rows with no data at all — and there are two of them,
+`Ehlers, Gottlieb` rows with no data at all — and there are two of them,
 adjacent, in that file.
 
 ### The rest
@@ -263,14 +263,14 @@ the next column by a single space. Splitting `arc183ba.txt` on runs of
 
 ```
 'Abermann, Jakob              7 May 1833  Neu Arcis Jakob        Ahlgrund, Justine            1766532/1 8   6'   -> 6 fields
-'Arndt, Christian            21 Nov 1858  Neu Arcis Johann       Farndried, REDACTED          1766532/1 101 25'  -> 5 fields
-'Hirsch, Jakob               28 Dec 1859  Neu Arcis Johann Georg Brenner, REDACTED             1766532/1 109 37'  -> 4 fields
+'Arndt, Christian            21 Nov 1858  Neu Arcis Jost       Farndried, Clotilde          1766532/1 101 25'  -> 5 fields
+'Hirsch, Jakob               28 Dec 1859  Neu Arcis Jost Georg Brenner, Edith             1766532/1 109 37'  -> 4 fields
 ```
 
 `Neu Arcis` is 9 characters in a 10-wide `Place` column, so `Place` and
-`Father` merge. In the third row `Johann Georg` also fills its column, so
+`Father` merge. In the third row `Jost Georg` also fills its column, so
 `Place`, `Father` and `Mother` all merge into one field. Any parser using
-`_split_fields` here silently produces a person called `Neu Arcis Johann`.
+`_split_fields` here silently produces a person called `Neu Arcis Jost`.
 
 Two obvious alternatives, both of which fail on their own:
 
@@ -316,7 +316,7 @@ Heinrich Ackermann/Marg. Schr            (gluc REG-P Parents column)
 322 of 216,822 `REG-FM` rows (0.15%) have a name within one character of
 the column width. That is a floor, not the real rate: `Albert Friedric`
 is truncated and is one character short of its column. There is no way to
-detect this from the file, and no way to repair it. It Mueller produce
+detect this from the file, and no way to repair it. It Wexler produce
 `Friedric Farndweide` as a distinct person from `Friedrich Farndweide`.
 Given the project's no-fuzzy-matching rule, that duplicate is the correct
 outcome — it just needs to be understood as expected, not as a bug.
@@ -338,7 +338,7 @@ header-looking line:
   one file, with **the same column count and near-identical header text**
   but different semantics (`d/mon Year d/mon Year Father Mother page` vs
   `d/m/y died Father Mother page`). A parser that caches one column
-  geometry for the whole document Mueller read the death dates as birth
+  geometry for the whole document Wexler read the death dates as birth
   dates.
 - `cemeteries/sodak/link/bonhomsd.txt` — 10 different headers, one per
   cemetery.
@@ -349,9 +349,9 @@ has a copyright block and a compiler's note above the header.
 
 ### 3e. Sentinels that are not names
 
-`??, ??`, `??, REDACTED Maria`, `?`, `.Ruttke`, `not given, Maria`,
+`??, ??`, `??, Amalia Maria`, `?`, `.Ruttke`, `not given, Maria`,
 `Ahlhagen, stillborn`, `unMarried` (in the father column of `hoffb.txt`),
-`REDACTED, Magdalena nee Oster`, `Deshsien, von, Pauline Emma Ottilie` (two
+`Dettmar, Magdalena nee Oster`, `Deshsien, von, Pauline Emma Ottilie` (two
 commas), `Farndkuhle II, Otto II`. The existing `_looks_like_name` catches
 some of these and not others — it would reject `Ahlhagen, stillborn`
 (lowercase after the split) but accept `not given` as a surname.
@@ -373,25 +373,25 @@ the duplicate rows name **different parents**, i.e. they are provably
 different people:
 
 ```
-REDACTED, REDACTED   28 Feb 1874 Brienne  Christian  REDACTED, REDACTED
-REDACTED, REDACTED   21 Apr 1878 Brienne  Wilhelm    REDACTED, REDACTED
+Dettmar, Balduin   28 Feb 1874 Brienne  Christian  Ahlbrecht, Theodora
+Dettmar, Balduin   21 Apr 1878 Brienne  Wendelin    Bernsmann, Clementine
 ```
 
 And from the motivating document itself:
 
 ```
-REDACTED, REDACTED            18 Jan 1906 Neu Arcis     Friedrich       Mueller, REDACTED
-REDACTED, Magdalena                        Friedenstahl  Karl            REDACTED, REDACTED
+Rennerhold, Katharina            18 Jan 1906 Neu Arcis     Friedrich       Wexler, Josefine
+Rennerhold, Magdalena                        Friedenstahl  Kaspar            Reinhardt, Euphemia
 ```
 
-Two women, both `REDACTED` + a spelling of `Magdalena`, on the same page,
+Two women, both `Rennerhold` + a spelling of `Magdalena`, on the same page,
 with different parents — one is the other's aunt.
 
-`name_variants.json` does **not** list Magdalena/REDACTED as variants,
+`name_variants.json` does **not** list Magdalena/Katharina as variants,
 and `person_identity_key` resolves them to different keys
-(`given='REDACTED'` vs `given='magdalena'`), so today these stay two
+(`given='Katharina'` vs `given='magdalena'`), so today these stay two
 separate people. That is the safe outcome for this pair, but it also
-means the register row would not reach the `Magdalena REDACTED` node the
+means the register row would not reach the `Magdalena Rennerhold` node the
 crawl already built from the Koblenz sheets — the corroborating
 `18 Jan 1906` would land on a fresh duplicate person instead of
 correcting the one with the disputed date, so parsing this format would
@@ -464,8 +464,8 @@ Why this one:
 
 - It is the format from the motivating defect. `arc190ba.txt` is a
   `REG-FM` birth register, and parsing it supplies exactly the decisive
-  third opinion the defect needed: `REDACTED, REDACTED / 18 Jan 1906 /
-  Neu Arcis / Friedrich / Mueller, REDACTED`.
+  third opinion the defect needed: `Rennerhold, Katharina / 18 Jan 1906 /
+  Neu Arcis / Friedrich / Wexler, Josefine`.
 - It is the only large family that yields **parent-child edges** (`EWZ`
   and `GEDLIST` yield none; `MARR` yields spouse edges only). 49
   documents, ~217k rows.
@@ -509,34 +509,34 @@ above does about it:
 
 ### 5a. The implied father surname — the biggest new inference
 
-A `REG-FM` father cell reads `Friedrich`, not `Friedrich REDACTED`. The
+A `REG-FM` father cell reads `Friedrich`, not `Friedrich Rennerhold`. The
 surname is implied by the child's. Turning that into a graph node named
-`Friedrich REDACTED` is **an inference the source does not make**, and it
+`Friedrich Rennerhold` is **an inference the source does not make**, and it
 is a new kind of inference for this codebase — nothing in `extraction.py`
 today invents a surname.
 
 It is usually right and it is sometimes badly wrong:
 
 - **Illegitimate births.** `bes187xb.txt` has `??, Heinrich / 22 May 1871
-  / Gnadental / (no father) / Siedried, REDACTED / No father - Illegitimate`.
+  / Gnadental / (no father) / Siedried, Clementine / No father - Illegitimate`.
   Here the child's surname is the mother's. Where the father column is
   blank the rule does not fire, so this case is safe — but a row with a
   father named and the mother's surname on the child is not detectable.
-- **The two-word case is undecidable.** `REDACTED, Heinrich ... Jakob REDACTED`
-  is Given + Surname. `Hirsch, Jakob ... Johann Georg` is two given
+- **The two-word case is undecidable.** `Ehlers, Heinrich ... Jakob Ehlers`
+  is Given + Surname. `Hirsch, Jakob ... Jost Georg` is two given
   names. Without a surname dictionary there is no way to tell them apart,
   and 32,749 rows (15.1%) are in this state. The proposal's answer is to
   **not emit anything for them** — accept 68.9% coverage rather than get
   15% of parents wrong. A later refinement could accept the two-word case
   when the second word equals the child's surname.
 
-The mother is the safer side: `Mueller, REDACTED` names her own maiden
+The mother is the safer side: `Wexler, Josefine` names her own maiden
 surname explicitly, so no inference is needed. But note the consequence —
-she enters the graph as `REDACTED Mueller`, while the same woman on her
-husband's Koblenz sheet may appear as a `wife:` row also under `Mueller`,
-and in a death register as `REDACTED, REDACTED nee Mueller`. The third
-spelling Mueller be a separate node. That is the documented
-name-variant limitation working as designed, but a register parser Mueller
+she enters the graph as `Josefine Wexler`, while the same woman on her
+husband's Koblenz sheet may appear as a `wife:` row also under `Wexler`,
+and in a death register as `Rennerhold, Josefine nee Wexler`. The third
+spelling Wexler be a separate node. That is the documented
+name-variant limitation working as designed, but a register parser Wexler
 produce a lot more of it.
 
 **What I would want the owner to decide:** is the implied-surname
@@ -574,7 +574,7 @@ should probably happen before anyone commits to this.
 ### 5c. Sex
 
 Every `REG-FM` column that could imply sex implies it from a *name*
-(`REDACTED` is a woman) or from a *role* (a mother is a woman). The
+(`Katharina` is a woman) or from a *role* (a mother is a woman). The
 role case is genuinely structural — the `Mother` column header is an
 explicit label, exactly like `wife:` on a family sheet, and the existing
 parser does set `sex = "F"` from a `wife:`/`mother:` label. Setting
