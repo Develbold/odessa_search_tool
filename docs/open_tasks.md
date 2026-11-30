@@ -10835,7 +10835,11 @@ reused, so the **8 different-parent + 6 none (14 clusters) stay for human
 review**. The **8 cell-shift** clusters remain open (a name in the wrong cell
 is a different shape from a dropped cell and is not touched here). The
 before/after census on the real corpus is operator-owned; this worktree
-carries synthetic fixtures only.
+carries synthetic fixtures only. The dropped-edge contract and its
+no-fabrication guards are pinned by `tests/test_parent_edge_rederivation.py`
+(missing mother, missing father, duplicate parent node, different birth year,
+differently stated parent, sex conflict, no shared spouse, parentless,
+idempotency, and the `--no-parent-edge-rederivation` rollback).
 
 ## 88. INV-05 purge inventory (M059/S04): the measured name-free baseline, the message-surface expansion, and the confirmed full-name blob (2026-11-27)
 
