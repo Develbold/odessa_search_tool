@@ -82,6 +82,25 @@ _GENERATION_DELTA: dict[str, int] = {"parent-child": -1, "spouse": 0, "sibling":
 # same-named people than a typo or Julian/Gregorian calendar drift.
 CONFLICTING_YEAR_GAP_THRESHOLD = 18
 
+# M075/S02 (docs/open_tasks.md section 86 item 1): one person can be recorded
+# one year apart at the SAME day and month and with the SAME recorded spouse
+# (the measured shape: a grandson on his own sheet and again on his father's
+# children list). A year-boundary transcription is narrower than the ordinary
+# within-threshold year gap: only a single-year difference qualifies, and only
+# when the day, the month and a recorded spouse also agree. A wider gap stays
+# the M060/S05 refusal.
+MAX_CROSS_YEAR_DAY_MONTH_DELTA = 1
+
+# The review note a cross-year same-day/month/shared-spouse merge leaves on
+# the surviving identity. It names field LABELS only (never a stated value),
+# matching the other identity notes; the losing year itself survives on the
+# person as a non-winning statement (M065/S01, D195).
+_CROSS_YEAR_MERGE_NOTE = (
+    "Identity merged across a one-year birth-date discrepancy with the same "
+    "day and month and a recorded shared spouse; the other stated year is "
+    "kept as a non-winning statement -- verify this merge is correct."
+)
+
 # The vital facts identity decisions compare, with the label a note or ledger
 # may name (never the stated value). One ordered tuple so ``_has_vital_facts``,
 # the agreeing-subset test (``_states_only_agreed_vital_facts``) and the
@@ -5764,6 +5783,62 @@ class PersonGraph:
                     return True
         return False
 
+    def _cross_year_day_month_spouse_pair(
+        self, first_id: str, second_id: str,
+    ) -> bool:
+        """Is this same-name pair one person recorded one year apart at the
+        same day and month, with the same recorded spouse? (M075/S02, docs
+        section 86 item 1.)
+
+        The measured shape is a grandson recorded twice -- b. 18 Dec 1910 on
+        his own sheet and b. 18 Dec 1911 on his father's children list -- with
+        the same wife on both rows. Neither node is hollow: each names the
+        same full day and month and the same partner, and only the year
+        differs, so the ordinary duplicate-merge year refusal (M060/S05)
+        leaves two nodes for one person. This predicate is the narrow licence
+        to collapse them, and every clause is positive evidence:
+
+        * both sides state a COMPLETE date (year, month and day); a bare year
+          or a partial date is silence, never agreement;
+        * the month and the day are EQUAL (a differing day/month is the
+          section 81 shape and stays outside this rule);
+        * the years differ by at least one and at most
+          ``MAX_CROSS_YEAR_DAY_MONTH_DELTA`` (a single year boundary);
+        * the pair shares at least one recorded spouse identity -- the
+          partner the source names on both rows;
+        * a place stated on both sides does not contradict
+          (``normalize_place``).
+
+        Read-only; no counters are bumped. The caller still runs every other
+        duplicate-merge guard, so a concurrent-union or fused-spouse marker, a
+        distinct dated death, a conflicting parent pair or a non-redundant
+        duplicate still refuses the merge.
+        """
+        first = self._people[first_id]
+        second = self._people[second_id]
+        first_date = parse_date(first.birth_year) if first.birth_year else None
+        second_date = parse_date(second.birth_year) if second.birth_year else None
+        if first_date is None or second_date is None:
+            return False
+        if None in (first_date.year, first_date.month, first_date.day):
+            return False
+        if None in (second_date.year, second_date.month, second_date.day):
+            return False
+        if (first_date.month, first_date.day) != (second_date.month, second_date.day):
+            return False
+        year_gap = abs(first_date.year - second_date.year)
+        if not 0 < year_gap <= MAX_CROSS_YEAR_DAY_MONTH_DELTA:
+            return False
+        if not (
+            set(self._indexed_spouses_of(first_id))
+            & set(self._indexed_spouses_of(second_id))
+        ):
+            return False
+        if first.birth_place and second.birth_place:
+            if normalize_place(first.birth_place) != normalize_place(second.birth_place):
+                return False
+        return True
+
     def _duplicate_merge_allowed(
         self, keeper_id: str, duplicate_id: str, group_ids: list[str],
         *, residual_same_statement_merge: bool = True,
@@ -5801,7 +5876,17 @@ class PersonGraph:
         longer refuses the pair. It relaxes nothing else -- the separate
         same-year refusal (M060/S05) and the redundancy/anchor checks below
         still decide, and the marker guards run first. False restores the
-        pre-S03 year+month+day comparison exactly."""
+        pre-S03 year+month+day comparison exactly.
+
+        M075/S02 adds one narrow licence to the M060/S05 same-year refusal:
+        a pair that states the SAME day and month, whose years differ by at
+        most ``MAX_CROSS_YEAR_DAY_MONTH_DELTA`` (one), and that shares a
+        recorded spouse may collapse (``_cross_year_day_month_spouse_pair``).
+        That relaxation skips only the birth-date comparison and the
+        same-year refusal; the marker guards run first, and the death,
+        parent-set, anchor and redundancy checks still decide. The losing
+        year survives on the keeper as a non-winning statement and a review
+        note records the collapse."""
         if keeper_id == duplicate_id:
             return False
         if self.relation_types_between(keeper_id, duplicate_id):
@@ -5824,7 +5909,16 @@ class PersonGraph:
         # field rollback relaxes this marker.
         if self._holds_fused_spouse_evidence(keeper_id, duplicate_id):
             return False
-        if not self._birth_data_compatible(
+        # M075/S02: the one year-differing pair that is still one person. The
+        # predicate is deliberately narrow (same day, same month, a single
+        # year of drift, one shared recorded spouse) and it relaxes ONLY the
+        # birth-date comparison and the M060/S05 same-year refusal below.
+        # Every other guard -- markers, death data, parent set, anchor,
+        # redundancy -- still decides.
+        cross_year_pair = self._cross_year_day_month_spouse_pair(
+            keeper_id, duplicate_id,
+        )
+        if not cross_year_pair and not self._birth_data_compatible(
             keeper_id, duplicate_id,
             day_level_birth_tolerance=day_level_birth_tolerance,
         ):
@@ -5845,7 +5939,8 @@ class PersonGraph:
         keeper_year = _extract_year(self._people[keeper_id].birth_year)
         duplicate_year = _extract_year(self._people[duplicate_id].birth_year)
         if (
-            keeper_year is not None
+            not cross_year_pair
+            and keeper_year is not None
             and duplicate_year is not None
             and keeper_year != duplicate_year
         ):
@@ -5966,6 +6061,14 @@ class PersonGraph:
                 if best is None:
                     break
                 _, keeper_id, duplicate_id = best
+                if self._cross_year_day_month_spouse_pair(keeper_id, duplicate_id):
+                    # Keep the losing year reviewable on the survivor: the
+                    # statement store carries it as a non-winning claim (the
+                    # merge moves it across), and this note says why the pair
+                    # was collapsed. No stated value is named (INV-05).
+                    keeper = self._people[keeper_id]
+                    if _CROSS_YEAR_MERGE_NOTE not in keeper.notes:
+                        keeper.notes.append(_CROSS_YEAR_MERGE_NOTE)
                 self._merge_identity(
                     keeper_id, duplicate_id, "duplicate-identity", changes, logger,
                 )
