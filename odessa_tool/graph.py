@@ -3775,9 +3775,13 @@ class PersonGraph:
             ),
         )
 
-    def split_fused_spouses(self) -> int:
+    def split_fused_spouses(
+        self, variant_table: VariantTable | None = None,
+    ) -> int:
         """Split every person linked to spouses with conflicting birth
-        years into one identity per conflict-free spouse cluster.
+        years into one identity per conflict-free spouse cluster, and
+        re-attribute a foreign cluster to a same-named descendant when
+        its birth data positively agrees with that descendant.
 
         The fused-spouse defect (docs/open_tasks.md "Second instance of
         the same defect, more severe (a fused spouse)"): name-only
@@ -3794,22 +3798,53 @@ class PersonGraph:
         land in different clusters, while a no-birth-year spouse
         conflicts with nothing and stays with the first compatible
         cluster. The first (compatible) cluster stays on the original
-        identity; every additional cluster is split off onto a fresh
-        Person (_split_off_spouse_cluster) that re-routes that cluster's
-        spouse edges and the children whose co-parent sits in the
-        cluster. A person whose spouses are all compatible (or carry no
+        identity. A person whose spouses are all compatible (or carry no
         year) keeps one identity -- that is the ordinary remarriage
         case, which must not be split.
 
-        Returns the number of new identities created. Idempotent: a
-        second call finds no remaining conflicting-spouse person and
+        Every additional cluster is handled conservatively in two steps:
+
+        - RE-ATTRIBUTION (docs/open_tasks.md section 86). When the cluster
+          is FOREIGN to the current identity -- every spouse in it that
+          states a birth year conflicts with the identity's own stated
+          birth year -- and EXACTLY ONE same-named descendant states a
+          birth year that positively agrees with the cluster's stated
+          years, the cluster's spouse edge (and the children whose
+          co-parent sits in the cluster) is re-pointed onto that existing
+          descendant. That is the measured patriarch/son/grandson shape:
+          the foreign edges belong to the same-named son and grandson,
+          which already exist as their own nodes, so no second node with
+          the same ``stable_id`` is minted. The gate is positive birth
+          agreement on both sides, never a name guess: a missing year on
+          either side is silence, a stated disagreement disqualifies the
+          candidate, and zero or two+ agreeing candidates fall back to the
+          split below (the same conservative rule
+          ``resolve_identity_suffix`` uses for rejoining a split-off
+          variant).
+
+        - SPLIT (M035/S01, unchanged fallback). Otherwise the cluster is
+          split off onto a fresh Person (_split_off_spouse_cluster) that
+          re-routes that cluster's spouse edges and the children whose
+          co-parent sits in the cluster.
+
+        Returns the number of NEW identities created; a re-attribution
+        creates none and is instead observable as one name-free DEBUG
+        ``[fused-spouse]`` ledger line per re-attributed cluster. Idempotent:
+        a second call finds no remaining conflicting-spouse person and
         returns 0. The snapshot of person ids is taken up front, because
         each split-off identity holds exactly one conflict-free cluster
         and so can never itself need a further split.
 
         D085: a split bumps _identity_version once (the new Person) and
         _topology_version once per split (the edge moves), via
-        _split_off_spouse_cluster."""
+        _split_off_spouse_cluster; a re-attribution creates no Person but
+        bumps _topology_version once per cluster whose edges moved.
+
+        ``variant_table`` only widens the same-name comparison through the
+        curated surname/given-name groups (an INV-02-sanctioned identity
+        route, never a similarity measure). Without it the comparison is
+        exact normalized-name equality; either way the birth-agreement gate
+        still decides."""
         splits = 0
         for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
             spouse_ids = self.spouses_of(person_id)
@@ -3818,10 +3853,203 @@ class PersonGraph:
             clusters = _cluster_spouses_by_birth(self, spouse_ids)
             if len(clusters) < 2:
                 continue
+            # Computed once per person, BEFORE any edge moves: the candidate
+            # descendants are the same-named people already reachable
+            # downward from this identity in the graph as crawled.
+            descendants: set[str] | None = None
             for cluster in clusters[1:]:
+                if descendants is None:
+                    # ``descendants_of`` walks the parent-child-only graph,
+                    # which only holds nodes that carry at least one such
+                    # edge; a person with none has no descendants to offer
+                    # and must not raise (NetworkXError on an absent node).
+                    descendants = (
+                        self.descendants_of([person_id])
+                        if person_id in self._parent_child_graph
+                        else set()
+                    )
+                target_id = self._foreign_spouse_cluster_target(
+                    person_id, cluster, descendants, variant_table,
+                )
+                if target_id is not None:
+                    moved = self._reattribute_spouse_cluster(
+                        person_id, target_id, cluster,
+                    )
+                    logger.debug(
+                        "[fused-spouse] action=reattribute person=%s target=%s "
+                        "spouses=%d children=%d",
+                        person_id, target_id, moved[0], moved[1],
+                    )
+                    continue
                 self._split_off_spouse_cluster(person_id, cluster)
                 splits += 1
         return splits
+
+    def _foreign_spouse_cluster_target(
+        self,
+        person_id: str,
+        spouse_cluster: list[str],
+        descendants: set[str],
+        variant_table: VariantTable | None = None,
+    ) -> str | None:
+        """The one same-named descendant this foreign spouse cluster
+        belongs to, or None when the evidence is not positive and unique.
+
+        Three gates, all read-only, in order:
+
+        1. FOREIGN TO THE CURRENT IDENTITY: the identity must state its own
+           birth year, and EVERY stated spouse year in the cluster must
+           conflict with it (more than CONFLICTING_YEAR_GAP_THRESHOLD
+           apart). A no-year spouse is silence, so a cluster holding only
+           no-year spouses is never re-attributed. This is what keeps an
+           ordinary second marriage at home.
+        2. SAME NAME: the candidate's normalized given+surname key equals
+           the identity's (variant-table-resolved when a table is given).
+           A name match alone never routes anything -- it only selects the
+           candidates the birth gate then judges.
+        3. POSITIVE, UNIQUE BIRTH AGREEMENT: the candidate must state a
+           birth year that agrees with every stated cluster year (within
+           CONFLICTING_YEAR_GAP_THRESHOLD, a plausible spousal generation
+           gap). Missing data on either side is silence, never agreement.
+           Exactly one candidate must agree; zero or two+ stay conservative
+           (INV-02: leaving a same-stable_id duplicate for a human is the
+           lesser evil).
+
+        The candidate must not be one of the cluster's own spouses, must
+        not already be spouse-linked to the identity, and must be a
+        descendant in the graph (``descendants``), which is the shape the
+        measured defect takes: the fused node is the patriarch and the
+        foreign edges belong to his same-named son and grandson."""
+        person = self._people.get(person_id)
+        if person is None or _extract_year(person.birth_year) is None:
+            return None
+        stated_cluster_years = [
+            self._people[spouse_id].birth_year
+            for spouse_id in spouse_cluster
+            if spouse_id in self._people
+            and _extract_year(self._people[spouse_id].birth_year) is not None
+        ]
+        if not stated_cluster_years:
+            return None
+        if not all(
+            _spouse_years_conflict(person.birth_year, spouse_year)
+            for spouse_year in stated_cluster_years
+        ):
+            return None
+
+        cluster_ids = set(spouse_cluster)
+        agreeing: list[str] = []
+        for candidate_id in sorted(
+            descendants, key=lambda pid: int(pid[1:]),
+        ):
+            candidate = self._people.get(candidate_id)
+            if candidate is None or candidate_id in cluster_ids:
+                continue
+            if not _same_identity_name(person, candidate, variant_table):
+                continue
+            if "spouse" in self.relation_types_between(person_id, candidate_id):
+                continue
+            if all(
+                _spouse_year_positively_agrees_with(
+                    spouse_year, candidate.birth_year,
+                )
+                for spouse_year in stated_cluster_years
+            ):
+                agreeing.append(candidate_id)
+        if len(agreeing) != 1:
+            return None
+        return agreeing[0]
+
+    def _reattribute_spouse_cluster(
+        self, person_id: str, target_id: str, spouse_cluster: list[str],
+    ) -> tuple[int, int]:
+        """Move a foreign spouse cluster off a fused identity and onto an
+        EXISTING same-named descendant, instead of minting a new Person
+        that would carry the same ``stable_id`` as the original.
+
+        The spouse edges (with their recorded marriage and provenance)
+        are re-pointed exactly as ``_split_off_spouse_cluster`` does, but
+        the destination is an already-crawled descendant, so the identity
+        count does not grow and the duplicate-``stable_id`` census stops
+        seeing a fused-spouse cluster. Children whose co-parent sits in the
+        cluster follow only when that does not duplicate an edge the target
+        already records and cannot create a parent-child cycle (the
+        descendant may itself be one of those children, and moving that
+        edge would make it its own child). Every person node is kept
+        (INV-03): the original simply loses the foreign edges.
+
+        Returns ``(spouse_edges_moved, child_edges_moved)`` for the caller's
+        name-free ledger line. Bumps _topology_version once when any edge
+        moved; no _identity_version bump -- no Person is created."""
+        moved_spouses = 0
+        moved_children = 0
+        changed = False
+        for spouse_id in spouse_cluster:
+            if "spouse" in self.relation_types_between(target_id, spouse_id):
+                # The target already holds this union: drop the fused copy
+                # rather than add a parallel evidence row, and let the
+                # destination keep its own recorded marriage data.
+                self._drop_spouse_edges(person_id, spouse_id)
+                self._move_marriage(person_id, target_id, spouse_id)
+                changed = True
+                continue
+            self._move_spouse_edges(person_id, target_id, spouse_id)
+            moved_spouses += 1
+
+        spouse_set = set(spouse_cluster)
+        cycle_checked: dict[str, bool] = {}
+        for child_id in self.children_of(person_id):
+            if child_id == target_id:
+                continue
+            co_parents = (
+                set(self._parent_child_graph.predecessors(child_id)) - {person_id}
+            )
+            if not (co_parents & spouse_set):
+                continue
+            if self._parent_child_graph.has_edge(target_id, child_id):
+                # The target already records this child; drop the fused copy
+                # instead of adding a parallel parent-child row.
+                self._drop_child_edge(person_id, child_id)
+                changed = True
+                continue
+            if child_id not in cycle_checked:
+                cycle_checked[child_id] = nx.has_path(
+                    self._parent_child_graph, child_id, target_id,
+                )
+            if cycle_checked[child_id]:
+                continue
+            self._move_child_edge(person_id, target_id, child_id)
+            moved_children += 1
+
+        if moved_spouses or moved_children:
+            changed = True
+        if changed:
+            self._topology_version += 1
+        return moved_spouses, moved_children
+
+    def _drop_spouse_edges(self, person_id: str, spouse_id: str) -> None:
+        """Remove every spouse relationship row between these two people
+        from the relationship graph (the symmetric canonical pair). Used
+        when a re-attribution finds the target already holds the union, so
+        the fused identity's stale copy must go without being moved."""
+        for u, v in ((person_id, spouse_id), (spouse_id, person_id)):
+            if not self.g.has_edge(u, v):
+                continue
+            for key, data in list(self.g.get_edge_data(u, v).items()):
+                if data["rel"].type == "spouse":
+                    self.g.remove_edge(u, v, key=key)
+
+    def _drop_child_edge(self, person_id: str, child_id: str) -> None:
+        """Remove every parent-child row ``person_id -> child_id`` from
+        both the relationship graph and the parent-child-only view. Used by
+        the re-attribution when the destination already records the child,
+        so the stale fused copy must go without being moved."""
+        if self.g.has_edge(person_id, child_id):
+            for key, data in list(self.g.get_edge_data(person_id, child_id).items()):
+                if data["rel"].type == "parent-child":
+                    self.g.remove_edge(person_id, child_id, key=key)
+        if self._parent_child_graph.has_edge(person_id, child_id):
+            self._parent_child_graph.remove_edge(person_id, child_id)
 
     def _split_off_spouse_cluster(
         self, person_id: str, spouse_cluster: list[str], *,
@@ -3982,16 +4210,29 @@ class PersonGraph:
     def _move_marriage(self, old_id: str, new_id: str, spouse_id: str) -> None:
         """Move the recorded marriage (and its provenance) for the couple
         ``{old_id, spouse_id}`` to ``{new_id, spouse_id}``, so the
-        split-off identity's family still exports its MARR data."""
+        split-off identity's family still exports its MARR data.
+
+        When the destination already carries marriage data for the same
+        couple (possible on the M075/S01 re-attribution path, whose target
+        is an existing person rather than a fresh identity), the
+        destination's own claim wins and the stale source entry is dropped:
+        the destination is the identity that survives with the union, so its
+        recorded data is the one to keep."""
         old_key = frozenset({old_id, spouse_id})
         new_key = frozenset({new_id, spouse_id})
+        if old_key == new_key:
+            return
         if old_key in self._marriages:
-            self._marriages[new_key] = self._marriages.pop(old_key)
+            old_marriage = self._marriages.pop(old_key)
+            if new_key not in self._marriages:
+                self._marriages[new_key] = old_marriage
             # M073/S02: the union's person key set moved; the year projection
             # must not keep naming the old endpoint.
             self._marriage_version += 1
         if old_key in self._marriage_provenance:
-            self._marriage_provenance[new_key] = self._marriage_provenance.pop(old_key)
+            old_provenance = self._marriage_provenance.pop(old_key)
+            if new_key not in self._marriage_provenance:
+                self._marriage_provenance[new_key] = old_provenance
 
     # ------------------------------------------------------------------
     # Post-crawl row-provenance guards (M063/S02)
@@ -7481,6 +7722,59 @@ def _windows_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
     spouse-childbearing consistency rule (M042/S05): interleaving dated
     children mean the two unions cannot be one person's two marriages."""
     return a[0] <= b[1] and b[0] <= a[1]
+
+
+def _spouse_year_positively_agrees_with(
+    spouse_year: str | None, candidate_year: str | None,
+) -> bool:
+    """Does a foreign spouse's stated birth year agree with a candidate
+    same-named descendant's stated birth year?
+
+    Positive agreement means both sides state a year and they sit within
+    CONFLICTING_YEAR_GAP_THRESHOLD of each other -- a plausible spousal
+    generation gap, the same tolerance the fused-spouse clustering uses.
+    Missing or unparseable data on either side is silence, never agreement
+    (an absence of evidence must never become a re-attribution), and a
+    stated disagreement is not agreement. This predicate is only half the
+    gate: the caller additionally requires the candidate to be the UNIQUE
+    same-named descendant that agrees, and requires the spouse year to
+    CONFLICT with the current identity's own year -- so a name match plus
+    tolerance can never move an edge on its own (INV-02)."""
+    spouse_y = _extract_year(spouse_year)
+    candidate_y = _extract_year(candidate_year)
+    if spouse_y is None or candidate_y is None:
+        return False
+    return abs(spouse_y - candidate_y) <= CONFLICTING_YEAR_GAP_THRESHOLD
+
+
+def _same_identity_name(
+    first: Person, second: Person, variant_table: VariantTable | None,
+) -> bool:
+    """Are two people recorded under the same canonical name key?
+
+    With a variant table the key is the identity machinery's own
+    ``person_identity_key`` (normalization plus the curated, hand-reviewed
+    surname/given-name groups -- an INV-02-sanctioned route, never a
+    similarity measure). Without one it is ``normalize_name`` equality on
+    both parts. Either way a name missing a part is never matchable, exactly
+    like the identity index (D-08)."""
+    if variant_table is not None:
+        first_key = person_identity_key(
+            first.primary_given, first.primary_surname, variant_table,
+        )
+        second_key = person_identity_key(
+            second.primary_given, second.primary_surname, variant_table,
+        )
+    else:
+        first_key = PersonKey(
+            given=normalize_name(first.primary_given),
+            surname=normalize_name(first.primary_surname),
+        )
+        second_key = PersonKey(
+            given=normalize_name(second.primary_given),
+            surname=normalize_name(second.primary_surname),
+        )
+    return first_key.is_matchable and first_key == second_key
 
 
 def _cluster_spouses_by_birth(graph: "PersonGraph", spouse_ids: list[str]) -> list[list[str]]:

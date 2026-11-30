@@ -9,6 +9,14 @@ the people themselves have been fused. split_fused_spouses separates the
 conflicting spouse clusters into distinct identities; flag_multiple_spouses
 marks the legitimate remarriage survivors for human review.
 
+M075/S01 adds the re-attribution path: when a conflicting spouse cluster is
+provably foreign to the current identity (its stated birth years conflict
+with the identity's own) and exactly one same-named descendant's stated birth
+year positively agrees with it, the cluster's edges move onto that existing
+descendant instead of minting a second node with the same stable_id. The
+birth gate is positive and unique in both directions -- never a name guess --
+and every refusal falls back to the pre-M075 split.
+
 These tests build graphs through the public surface only --
 get_or_create_person / merge_person_attrs / add_relationship -- never by
 touching private state.
@@ -132,8 +140,247 @@ def test_split_fused_spouses_creates_second_identity_and_reroutes():
     assert karl.id in g._people
 
 
-def test_split_fused_spouses_no_year_spouse_is_not_split_remarriage():
-    # Vennhorst (b. 1854) + Farndstift (no year): a no-year spouse conflicts with
+def _same_named_identity(graph, given, surname, birth_year, suffix):
+    """A separate identity under the same name, forced apart by an
+    identity suffix exactly as the crawl mints one from a conflicting
+    document (M060/S05)."""
+    person = graph.get_or_create_person(
+        given, surname, VARIANTS, 1, identity_suffix=suffix,
+    )
+    graph.merge_person_attrs(person.id, birth_year=birth_year)
+    return person
+
+
+def _parent_of(graph, parent, child):
+    graph.add_relationship(Relationship(
+        type="parent-child", person_a=parent.id, person_b=child.id,
+        confidence=0.9, evidence=_evidence(),
+    ))
+
+
+def _stable_ids(graph):
+    return [graph.person_stable_id(person) for person in graph.people()]
+
+
+def test_split_fused_spouses_reattributes_foreign_spouses_to_same_named_descendants():
+    """docs/open_tasks.md section 86's measured shape: the fused patriarch
+    holds his own wife (b. 1825) plus the son's (b. 1870) and the grandson's
+    (b. 1914) wives. The son and grandson already exist as their own
+    same-named nodes, so the two foreign edges belong on them -- not on two
+    fresh nodes carrying the patriarch's same stable_id."""
+    g = PersonGraph()
+    patriarch = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    g.merge_person_attrs(patriarch.id, birth_year="1830")
+    wife = _spouse(g, "Katharina", "Vennhorst", "1825")
+    son_wife = _spouse(g, "Katharina", "Zimmer", "1870")
+    grandson_wife = _spouse(g, "Katharina", "Farndstift", "1914")
+    _marry(g, patriarch, wife)
+    _marry(g, patriarch, son_wife)
+    _marry(g, patriarch, grandson_wife)
+
+    son = _same_named_identity(g, "Karl", SURNAME, "1867", "1867")
+    grandson = _same_named_identity(g, "Karl", SURNAME, "1910", "1910")
+    _parent_of(g, patriarch, son)
+    _parent_of(g, son, grandson)
+    # A child of the son's union whose father edge was fused onto the
+    # patriarch: it must follow the son when the union is re-attributed.
+    anna = g.get_or_create_person("Anna", SURNAME, VARIANTS, 2)
+    _child_of(g, patriarch, anna, son_wife)
+
+    people_before = len(list(g.people()))
+    identity_before = g.identity_version
+    topology_before = g.topology_version
+    splits = g.split_fused_spouses()
+
+    # No identity is minted: the foreign edges move onto existing nodes.
+    assert splits == 0
+    assert len(list(g.people())) == people_before
+    assert g.spouses_of(patriarch.id) == [wife.id]
+    assert g.spouses_of(son.id) == [son_wife.id]
+    assert g.spouses_of(grandson.id) == [grandson_wife.id]
+    # The foreign union's child followed the son; the patriarch keeps only
+    # his own union's children (here: the son himself).
+    assert set(g.children_of(son.id)) == {grandson.id, anna.id}
+    assert anna.id not in g.children_of(patriarch.id)
+    # Exactly one spouse row per surviving union: the fused copies moved, no
+    # parallel evidence rows were left behind.
+    spouse_rows = [
+        frozenset({rel.person_a, rel.person_b})
+        for rel in g.relationships()
+        if rel.type == "spouse"
+    ]
+    assert spouse_rows.count(frozenset({son.id, son_wife.id})) == 1
+    assert spouse_rows.count(frozenset({patriarch.id, son_wife.id})) == 0
+    assert spouse_rows.count(frozenset({grandson.id, grandson_wife.id})) == 1
+    assert spouse_rows.count(frozenset({patriarch.id, grandson_wife.id})) == 0
+    # Every node still has its own stable_id: the fused-spouse residual is
+    # gone rather than duplicated onto new same-stable_id nodes.
+    stable_ids = _stable_ids(g)
+    assert len(stable_ids) == len(set(stable_ids))
+    # D085: a re-attribution mints no Person (identity counter unchanged) but
+    # does move edges (topology counter bumped).
+    assert g.identity_version == identity_before
+    assert g.topology_version > topology_before
+    # Idempotent: the re-attribution leaves no conflicting-spouse person and
+    # a second call mutates nothing at all.
+    topology_after_first = g.topology_version
+    assert g.split_fused_spouses() == 0
+    assert g.topology_version == topology_after_first
+
+
+def test_split_fused_spouses_still_mints_when_no_same_named_descendant_agrees():
+    """Control: the re-attribution gate is not a name guess. With no
+    same-named descendant at all, the pre-M075 split remains -- a fresh
+    identity carrying the SAME stable_id (the residual a human merges)."""
+    g = PersonGraph()
+    patriarch = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    g.merge_person_attrs(patriarch.id, birth_year="1830")
+    _marry(g, patriarch, _spouse(g, "Katharina", "Vennhorst", "1825"))
+    foreign_wife = _spouse(g, "Katharina", "Zimmer", "1870")
+    _marry(g, patriarch, foreign_wife)
+
+    splits = g.split_fused_spouses()
+
+    assert splits == 1
+    new_id = g.spouses_of(foreign_wife.id)[0]
+    assert new_id != patriarch.id
+    # The residual this slice collapses only when evidence allows it: the
+    # minted identity shares the patriarch's stable_id.
+    assert g.person_stable_id(g.get_person(new_id)) == g.person_stable_id(patriarch)
+
+
+def test_split_fused_spouses_refuses_two_agreeing_descendants():
+    """Two same-named descendants whose stated years both agree with the
+    foreign spouse are an ambiguous choice. INV-02: fall back to the split
+    rather than silently pick one."""
+    g = PersonGraph()
+    patriarch = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    g.merge_person_attrs(patriarch.id, birth_year="1830")
+    _marry(g, patriarch, _spouse(g, "Katharina", "Vennhorst", "1825"))
+    foreign_wife = _spouse(g, "Katharina", "Zimmer", "1870")
+    _marry(g, patriarch, foreign_wife)
+
+    older = _same_named_identity(g, "Karl", SURNAME, "1865", "1865")
+    younger = _same_named_identity(g, "Karl", SURNAME, "1875", "1875")
+    _parent_of(g, patriarch, older)
+    _parent_of(g, patriarch, younger)
+
+    assert g.split_fused_spouses() == 1
+    assert g.spouses_of(foreign_wife.id)[0] not in (older.id, younger.id)
+
+
+def test_split_fused_spouses_refuses_descendant_without_birth_year():
+    """A same-named descendant that states no birth year is silence, never
+    agreement: the edge must not move on the name alone."""
+    g = PersonGraph()
+    patriarch = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    g.merge_person_attrs(patriarch.id, birth_year="1830")
+    _marry(g, patriarch, _spouse(g, "Katharina", "Vennhorst", "1825"))
+    foreign_wife = _spouse(g, "Katharina", "Zimmer", "1870")
+    _marry(g, patriarch, foreign_wife)
+
+    son = g.get_or_create_person("Karl", SURNAME, VARIANTS, 1, identity_suffix="son")
+    _parent_of(g, patriarch, son)
+
+    assert g.split_fused_spouses() == 1
+    assert g.spouses_of(foreign_wife.id)[0] != son.id
+
+
+def test_split_fused_spouses_refuses_cluster_compatible_with_the_identity():
+    """The foreign cluster must CONFLICT with the identity's own stated
+    year. Two wives 34 years apart (1834/1868) around a man born 1850 are
+    an ordinary remarriage: both are within the tolerance of his own year,
+    so neither is re-attributed to a same-named descendant."""
+    g = PersonGraph()
+    patriarch = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    g.merge_person_attrs(patriarch.id, birth_year="1850")
+    first_wife = _spouse(g, "Katharina", "Vennhorst", "1834")
+    second_wife = _spouse(g, "Katharina", "Zimmer", "1868")
+    _marry(g, patriarch, first_wife)
+    _marry(g, patriarch, second_wife)
+
+    # A same-named son whose stated year would otherwise positively agree
+    # with the second wife (1866 vs 1868) -- the identity-conflict gate must
+    # still refuse the move.
+    son = _same_named_identity(g, "Karl", SURNAME, "1866", "1866")
+    _parent_of(g, patriarch, son)
+
+    assert g.split_fused_spouses() == 1
+    assert g.spouses_of(second_wife.id)[0] != son.id
+
+
+def test_split_fused_spouses_variant_table_widens_the_same_name_gate():
+    """The optional variant table is the INV-02-sanctioned same-name route:
+    a curated group link (Karl/Carl, Tannberg/Tannenberg) counts as the
+    same name, and the identical birth-agreement gate still decides. Without
+    the table the exact normalized-name comparison leaves the cluster a
+    split instead."""
+
+    def build():
+        g = PersonGraph()
+        patriarch = g.get_or_create_person("Karl", "Tannenberg", VARIANTS, 0)
+        g.merge_person_attrs(patriarch.id, birth_year="1830")
+        _marry(g, patriarch, _spouse(g, "Katharina", "Vennhorst", "1825"))
+        foreign_wife = _spouse(g, "Katharina", "Zimmer", "1870")
+        _marry(g, patriarch, foreign_wife)
+        son = g.get_or_create_person(
+            "Carl", "Tannberg", VARIANTS, 1, identity_suffix="1867",
+        )
+        g.merge_person_attrs(son.id, birth_year="1867")
+        _parent_of(g, patriarch, son)
+        return g, patriarch, foreign_wife, son
+
+    exact, _, foreign_wife, son = build()
+    assert exact.split_fused_spouses() == 1
+    assert exact.spouses_of(foreign_wife.id)[0] != son.id
+
+    widened, patriarch, foreign_wife, son = build()
+    assert widened.split_fused_spouses(VARIANTS) == 0
+    assert widened.spouses_of(son.id) == [foreign_wife.id]
+    assert widened.spouses_of(patriarch.id) != [foreign_wife.id]
+
+
+def test_split_fused_spouses_drops_duplicate_rows_when_the_descendant_already_has_them():
+    """The destination may already record the union and the child (from its
+    own sheet). The re-attribution must then drop the fused identity's
+    stale rows, never add a parallel evidence row -- and still bump the
+    topology counter because edges were removed."""
+    g = PersonGraph()
+    patriarch = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)
+    g.merge_person_attrs(patriarch.id, birth_year="1830")
+    _marry(g, patriarch, _spouse(g, "Katharina", "Vennhorst", "1825"))
+    foreign_wife = _spouse(g, "Katharina", "Zimmer", "1870")
+    _marry(g, patriarch, foreign_wife)
+
+    son = _same_named_identity(g, "Karl", SURNAME, "1867", "1867")
+    _parent_of(g, patriarch, son)
+    _marry(g, son, foreign_wife)
+    anna = g.get_or_create_person("Anna", SURNAME, VARIANTS, 2)
+    _child_of(g, patriarch, anna, foreign_wife)
+    _child_of(g, son, anna, foreign_wife)
+
+    topology_before = g.topology_version
+    splits = g.split_fused_spouses()
+
+    assert splits == 0
+    spouse_rows = [
+        frozenset({rel.person_a, rel.person_b})
+        for rel in g.relationships()
+        if rel.type == "spouse"
+    ]
+    assert spouse_rows.count(frozenset({son.id, foreign_wife.id})) == 1
+    assert spouse_rows.count(frozenset({patriarch.id, foreign_wife.id})) == 0
+    child_rows = [
+        (rel.person_a, rel.person_b)
+        for rel in g.relationships()
+        if rel.type == "parent-child"
+    ]
+    assert child_rows.count((son.id, anna.id)) == 1
+    assert child_rows.count((patriarch.id, anna.id)) == 0
+    assert g.topology_version > topology_before
+
+
+def test_split_fused_spouses_no_year_spouse_is_not_split_remarriage():    # Vennhorst (b. 1854) + Farndstift (no year): a no-year spouse conflicts with
     # nothing, so this is one conflict-free cluster and must not split.
     g = PersonGraph()
     karl = g.get_or_create_person("Karl", SURNAME, VARIANTS, 0)

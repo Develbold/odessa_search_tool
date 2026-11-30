@@ -5903,7 +5903,10 @@ def run_crawl(
     # is complete so the split sees every spouse edge and can never
     # leave a half-processed person (INV-04's soft budget already
     # finished each person). Pure post-processing: no request budget,
-    # no cache, no queue mutation.
+    # no cache, no queue mutation. M075/S01 adds the re-attribution of a
+    # foreign spouse cluster to a same-named descendant inside the pass;
+    # the call signature is unchanged because the same-name comparison is
+    # exact normalized-name equality there (the strictest INV-02 reading).
     splits = graph.split_fused_spouses()
     # M050/S05 T03: post-crawl family consistency and event linking. The
     # crawl resolves documents in isolation, so the last document can leave
