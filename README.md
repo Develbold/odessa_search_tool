@@ -2489,3 +2489,17 @@ Current state:
 The goals compound: goal 2 widens goal 1's corpus — every newly parsed fact
 joins the same export, review loop and harness measurement, so "100%
 verified" is read against whatever the full-coverage engine produces.
+
+## License
+
+GPL-3.0-or-later — the full text is in [`LICENSE`](LICENSE), and the
+package metadata carries it as the license. You may use, study, change and
+share this tool's code under the GNU General Public License; any fork or
+derivative stays under the same terms.
+
+The license governs the **code**. What it cannot govern is how the tool is
+pointed: odessa3.org's `robots.txt` disallows `/collections/`, and this
+project is built for low-volume, manually directed personal research — the
+[disclosure](#important-read-this-before-running-it-against-the-live-site)
+above states the intent, and running it as a bulk crawler violates it
+whether or not the code's license would permit the act.

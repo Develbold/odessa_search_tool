@@ -11225,3 +11225,13 @@ name; the untracked operator state (`.gsd/`, `odessa_results/`, the
 response cache) stays local and is not part of the release. The no-remote
 invariant is preserved: the publish path was transient, and the checkout's
 configured-remote assertion is verified again after the publish.
+
+### 90.1 addendum — the release carries GPL-3.0-or-later (2026-11-30)
+
+`LICENSE` is the canonical GNU GPLv3 text, pyproject declares the license
+as `GPL-3.0-or-later` with `LICENSE` as its license file (PEP-639 form; the
+build floor moved to `setuptools>=77` accordingly), and the README gained
+the License section — including the reminder that the license governs the
+code and the robots disclosure governs the behaviour. The v0.2.0 tag and
+release were re-published so the first public release itself carries the
+license text.
