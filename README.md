@@ -439,7 +439,7 @@ explorer is how you read it. Point the tool at an existing export's
 review index:
 
 ```
-odessa-tool review-serve odessa_results/Gruneberg_Wilhelm_review.json
+odessa-tool review-serve odessa_results/Dittmer_Kurt_review.json
 ```
 
 and open the URL it prints -- http://127.0.0.1:8765 by default (`--port`
@@ -683,8 +683,8 @@ the store.
 Verdicts are written to a sidecar file named
 `<base>_review_verdicts.jsonl` -- a sibling of the review index in the
 same directory.  For example, if your review index is
-`odessa_results/Kessler_Lydia_review.json`, the store is
-`odessa_results/Kessler_Lydia_review_verdicts.jsonl`.
+`odessa_results/Haverkamp_Clara_review.json`, the store is
+`odessa_results/Haverkamp_Clara_review_verdicts.jsonl`.
 
 The store is:
 
@@ -720,7 +720,7 @@ person it does have.  The person page's recall section files both:
   carry for the open person.
 
 Both forms take a free-text comment (why you believe the gap is real,
-e.g. "brother REDACTED, b. 1927, named on the family sheet").  The section
+e.g. "brother Oskar, b. 1927, named on the family sheet").  The section
 lists the reports filed here -- missing-person reports anchored to
 this person and missing-fact reports naming this person -- each with a
 **clear** button; clearing retracts a report exactly like clearing a
@@ -986,7 +986,7 @@ corpus offline and answers one question per record, of three kinds:
   still-missing or now-found.
 
 ```
-odessa-tool review-harness odessa_results/Gruneberg_Wilhelm_review.json
+odessa-tool review-harness odessa_results/Dittmer_Kurt_review.json
 ```
 
 The report starts with one counts line -- how many incorrect verdicts
@@ -1312,13 +1312,13 @@ replaces the scrolling log with a status block that says what it is
 doing:
 
 ```
-Searching   REDACTED REDACTED   ·  depth 3 / 5
+Searching   Bertha Haverkamp   ·  depth 3 / 5
 Progress    searching  [######--------]  7/16  Bessarabian Collection
 Requests    68 / 100  (+142 from cache)
-Found       19 people · 7 relatives of REDACTED REDACTED
+Found       19 people · 7 relatives of Clara Haverkamp
 Queue       7 waiting · 3 ancestor, 2 descendant, 2 collateral · 2 at depth 3, 4 at depth 4, 1 at depth 5
-Up next     REDACTED REDACTED (3) · REDACTED Weber (3) · REDACTED Roth (4)
-            · REDACTED Zimmer (4) · REDACTED Falk (4)
+Up next     Theodor Haverkamp (3) · Ida Brandenburg (3) · Ewald Dahlhoff (4)
+            · Sofie Kortmann (4) · Paul Lindhorst (4)
 ```
 
 Read it as follows.
@@ -1486,7 +1486,7 @@ before. For each person popped:
    literal, word-order-sensitive phrase, not a word-order-independent
    match. Structured vital-record tables (birth/marriage/cemetery/family-
    group listings -- most of the site) store names surname-first
-   ("REDACTED, REDACTED"), while prose (bibliography, narrative history)
+   ("Haverkamp, Clara"), while prose (bibliography, narrative history)
    tends to use given-name-first order. Both `"<given> <surname>"` and
    `"<surname> <given>"` are searched, in every one of the site's 16 data
    categories, and the (deduplicated) results merged. That is 32 requests
@@ -1567,7 +1567,7 @@ who was first discovered while only a collateral path was known. This
 promotion is visible in the log as:
 
 ```
-Re-promoted REDACTED REDACTED: collateral -> ancestor
+Re-promoted Erwin Dahlmann: collateral -> ancestor
 ```
 
 All three strategies honor `--max-tree-search-depth`, `--max-generations`
@@ -1580,7 +1580,7 @@ served last -- it is never dropped.
 Every pop logs the tier it used:
 
 ```
-[depth 2] Searching for REDACTED REDACTED (tier: ancestor)
+[depth 2] Searching for Erwin Dahlmann (tier: ancestor)
 ```
 
 That log line is the durable record of the actual search order a run used.
