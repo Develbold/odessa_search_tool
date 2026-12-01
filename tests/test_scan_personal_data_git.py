@@ -22,6 +22,9 @@ What is pinned here:
   * ``--full-names`` counts hits per surface (tree/history/messages), prints
     no matched name, is report-only by default, fails ``--strict`` on a hit,
     and rejects a missing/empty/watchlist-shaped names file with exit 2;
+  * the default watchlist path is the repository root's
+    ``personal_data_watchlist.txt``, and a legacy ``.gsd/``-only watchlist is
+    not silently picked up;
   * whole-name matching never fires inside a longer name or a reversed pair.
 """
 
@@ -147,6 +150,73 @@ def canary_watchlist(tmp_path: Path) -> Path:
     return _write_watchlist(
         tmp_path / "watchlist.txt", f"uni:{scanner.SELF_TEST_CANARY}"
     )
+
+
+def _run_scanner_default(repo: Path, *modes: str) -> subprocess.CompletedProcess[str]:
+    """Run the CLI from ``repo`` without ``--watchlist`` (default path)."""
+    return subprocess.run(
+        [sys.executable, str(SCANNER_PATH), *modes],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+
+
+# ------------------------------------------------- default watchlist path
+
+
+def test_tree_mode_defaults_to_the_repository_root_watchlist(tmp_path):
+    """Without ``--watchlist`` the scanner reads the root copy, so the hook's
+    explicit path and the everyday scan cannot drift apart."""
+    repo = _init_repo(tmp_path / "repo")
+    (repo / scanner.DEFAULT_WATCHLIST.name).write_text(
+        f"uni:{scanner.SELF_TEST_CANARY}\n", encoding="utf-8"
+    )
+    _commit(repo, "chore: clean", "a.txt", "clean\n")
+    seeded = repo / "seeded.txt"
+    seeded.write_text(
+        f"{scanner.SELF_TEST_CANARY.capitalize()} Jakob  3 Jan 1901\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", seeded.name)
+
+    result = _run_scanner_default(repo, "--tree")
+
+    assert result.returncode == 1, (
+        "the root watchlist must be the default input; a seeded row it should "
+        f"match exited {result.returncode}. stderr={result.stderr!r}"
+    )
+    assert scanner.SELF_TEST_CANARY in result.stdout, (
+        f"the default-path scan must report the canary; stdout={result.stdout!r}"
+    )
+    assert "tree scan: 1 hit(s)" in result.stdout, result.stdout
+
+
+def test_tree_mode_does_not_fall_back_to_a_legacy_dot_gsd_watchlist(tmp_path):
+    """The move is a move: a watchlist left only under ``.gsd/`` is no longer
+    read, so an operator cannot think a gate is running when it is not."""
+    repo = _init_repo(tmp_path / "repo")
+    legacy = repo / ".gsd" / "personal_data_watchlist.txt"
+    legacy.parent.mkdir()
+    legacy.write_text(f"uni:{scanner.SELF_TEST_CANARY}\n", encoding="utf-8")
+    _commit(repo, "chore: clean", "a.txt", "clean\n")
+    seeded = repo / "seeded.txt"
+    seeded.write_text(
+        f"{scanner.SELF_TEST_CANARY.capitalize()} Jakob  3 Jan 1901\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", seeded.name)
+
+    result = _run_scanner_default(repo, "--tree")
+
+    assert result.returncode == 0, (
+        "no root watchlist means the scan must loud-skip, not fall back to the "
+        f"legacy .gsd copy; exit={result.returncode} stdout={result.stdout!r}"
+    )
+    assert "SKIPPED (loud)" in result.stderr, (
+        f"the absence must be loud and explicit; stderr={result.stderr!r}"
+    )
+    assert scanner.DEFAULT_WATCHLIST.name in result.stderr, result.stderr
 
 
 # ------------------------------------------------------------ messages mode
