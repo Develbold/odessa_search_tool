@@ -82,11 +82,21 @@ Per-field fact provenance is implemented and tested offline (M002/S05):
   in `Person.fact_provenance` -- no field is attributed to a document that
   did not supply its value.
 - **SOUR/PAGE/TEXT citations (R017/R018).** `write_gedcom` emits structured
-  `SOUR` citations under each `BIRT`/`DEAT`/`SEX` fact, with `PAGE` citing
+  `SOUR` citations under each `BIRT`/`DEAT`/`MARR` fact, with `PAGE` citing
   the document URL and `TEXT` quoting the matched row.  A `0 @Sx@ SOUR`
   record with `1 TITL <url>` is emitted once per distinct cited URL.
   python-gedcom parses the output with no dangling xref pointers
   (`tests/test_crawl_fact_sources_e2e.py`, `tests/test_gedcom_fact_sources.py`).
+- **SEX provenance (R017, SEX leg).** GEDCOM 5.5.1 gives `SEX` no
+  subordinate structures, so a `2 SOUR` under `1 SEX` is invalid and Gramps
+  reports "Tag recognized but not supported" and skips `PAGE`/`DATA`/`TEXT`
+  (measured 2026-12-01 against the operator's import and confirmed in
+  Gramps 5.2 `libgedcom.py`: `__person_sex` parses no subordinates and the
+  citation falls through to `__ignore`).  `1 SEX` is emitted bare; the same
+  `(document, row)` provenance is written in its own `1 NOTE` record
+  (`Sex stated as M. Source: <url> -- "<row>"`), visible but not filterable
+  as a Citation.  Guarded by
+  `tests/test_gedcom_fact_sources.py::test_no_sex_line_carries_a_subordinate_citation`.
 
 **Size cost, measured on a synthetic 46,000-individual corpus**
 (`scripts/measure_evidence_cost.py`; evidence calibrated from real parser
@@ -113,9 +123,13 @@ re-measure below replaces this projection once a warm-cache run is available.
 2. **Final acceptance procedure.** Follow the operator acceptance
    checklist in README.md § "Importing into Gramps" → "Operator acceptance
    checklist": warm-cache depth-1 crawl on a UAT subject, export to GEDCOM,
-   import into Gramps, verify `BIRT`/`DEAT`/`SEX` facts carry visible
-   `SOUR` citations with the correct document URL and matched row text,
-   record outcome and real-export size delta here.
+   import into Gramps, verify `BIRT`/`DEAT` facts carry visible `SOUR`
+   citations with the correct document URL and matched row text and that
+   `SEX` provenance arrives as a `NOTE` with no "Tag recognized but not
+   supported" warning; record outcome and real-export size delta here.
+   The SEX half is measured (2026-12-01): the structured-citation shape was
+   rejected by Gramps and is now a NOTE; the fix still owes a live Gramps
+   import of a new export, plus the size delta.
 
 ## 5. A warm re-run is CPU-bound, and `normalize_name` is most of it (M011/S02 T05 adds the measured shared-pass record)
 

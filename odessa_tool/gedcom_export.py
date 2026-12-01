@@ -215,6 +215,45 @@ def _format_provenance(rel: Relationship, relation_phrase: str) -> str:
     )
 
 
+def _sex_provenance_note_lines(person: Person) -> list[str]:
+    """The SEX fact's provenance as NOTE prose, one line per evidence row.
+
+    GEDCOM 5.5.1 defines ``INDIVIDUAL_SEX`` as ``n SEX <SEX_VALUE>`` with
+    no subordinate structures, so a ``2 SOUR`` citation under ``SEX`` is
+    invalid GEDCOM -- not merely unusual. Gramps enforces that: its
+    ``__person_sex`` reads only the value and the citation reaches
+    ``__ignore``, which reports "Tag recognized but not supported" and
+    skips ``PAGE``/``DATA``/``TEXT`` with "Skipped subordinate line".
+
+    The same ``(value, document_url, evidence_text)`` triples the
+    citation path would carry are emitted here as visible NOTE lines
+    instead, so the document and matched row stay readable in Gramps
+    without an illegal structure. Dedup matches the citation writers:
+    one line per distinct triple, in statement arrival order. A statement
+    with a document but no evidence rows keeps an empty quoted gap
+    (D230's visible-absence rule) rather than dropping the citation.
+    """
+    note_lines: list[str] = []
+    seen: list[tuple[str, str, str]] = []
+    for statement in person.statements_for("sex"):
+        url = statement.document_url
+        if not url:
+            continue
+        value = statement.value_text()
+        evidence_texts = [
+            source.evidence_text for source in statement.evidence
+        ] or [""]
+        for evidence_text in evidence_texts:
+            triple = (value, url, evidence_text)
+            if triple in seen:
+                continue
+            seen.append(triple)
+            note_lines.append(
+                f'Sex stated as {value}. Source: {url} -- "{evidence_text}"'
+            )
+    return note_lines
+
+
 def _pair_phrase(graph: PersonGraph, rel: Relationship) -> str:
     """How a relationship reads with neither participant privileged --
     for a FAM note, which belongs to the family rather than to a person."""
@@ -548,7 +587,13 @@ def write_gedcom(
                 lines.extend(kinship_tags)
         if person.sex in ("M", "F"):
             lines.append(f"1 SEX {person.sex}")
-            _emit_statement_citations(lines, 2, person, ["sex"])
+            # No citation here: SEX has no subordinate structures in GEDCOM
+            # 5.5.1 and Gramps rejects one. The same provenance travels in
+            # its own INDI NOTE record instead (see
+            # _sex_provenance_note_lines), next to the fact it describes.
+            sex_note_lines = _sex_provenance_note_lines(person)
+            if sex_note_lines:
+                _add_text(lines, 1, "NOTE", "\n".join(sex_note_lines))
         if person.birth_year or person.birth_place:
             lines.append("1 BIRT")
             if person.birth_year:

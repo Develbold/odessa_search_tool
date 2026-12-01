@@ -109,10 +109,12 @@ def _xref_check(text: str) -> tuple[set[str], set[str]]:
     return defined, cited
 
 
-def test_fgs_birt_deat_sex_carry_citations_and_round_trip(monkeypatch, tmp_path: Path):
-    """Family-group-sheet path: BIRT/DEAT/SEX facts carry SOUR/PAGE/TEXT
-    citations from the FGS row.  python-gedcom parses the output with no
-    dangling xref pointers."""
+def test_fgs_birt_deat_sex_carry_provenance_and_round_trip(monkeypatch, tmp_path: Path):
+    """Family-group-sheet path: BIRT/DEAT facts carry SOUR/PAGE/TEXT
+    citations from the FGS row, and SEX provenance is a NOTE (GEDCOM 5.5.1
+    gives SEX no subordinate structures, so Gramps rejects a citation
+    there).  python-gedcom parses the output with no dangling xref
+    pointers."""
     graph = _run_crawl_stubbed(
         monkeypatch, "Wilhelm", "Gruneberg",
         [SearchHit(document_url=_FGS_URL, snippet=_FGS_TEXT)],
@@ -139,11 +141,14 @@ def test_fgs_birt_deat_sex_carry_citations_and_round_trip(monkeypatch, tmp_path:
     assert any(re.match(r"2 SOUR @S\d+@", l) for l in deat), "DEAT missing SOUR citation"
     assert any(f"3 PAGE {_FGS_URL}" == l for l in deat), "DEAT PAGE not citing FGS URL"
 
-    # SEX M must be immediately followed by a SOUR citation
+    # SEX M has no subordinate lines and its provenance is a NOTE line
     sex_idx = next((i for i, l in enumerate(lines) if l == "1 SEX M"), None)
     assert sex_idx is not None, "SEX M not found for Wilhelm"
-    assert re.match(r"2 SOUR @S\d+@", lines[sex_idx + 1]), (
-        f"SEX M not followed by SOUR citation; got: {lines[sex_idx + 1]!r}"
+    assert lines[sex_idx + 1].startswith("1 "), (
+        f"subordinate line under SEX: {lines[sex_idx + 1]!r}"
+    )
+    assert f"Sex stated as M. Source: {_FGS_URL}" in text, (
+        "SEX M provenance missing from the INDI NOTE block"
     )
 
     # The raw husband row text must appear as evidence under at least one TEXT line
@@ -161,10 +166,10 @@ def test_fgs_birt_deat_sex_carry_citations_and_round_trip(monkeypatch, tmp_path:
     assert not dangling, f"Dangling xref pointers in GEDCOM: {dangling}"
 
 
-def test_register_birt_and_parent_sex_carry_citations(monkeypatch, tmp_path: Path):
+def test_register_birt_and_parent_sex_carry_provenance(monkeypatch, tmp_path: Path):
     """Register path: a register-row birth fact carries SOUR/PAGE/TEXT with
-    the register row as evidence; a column-assigned parent SEX also carries
-    a citation."""
+    the register row as evidence; a column-assigned parent SEX carries its
+    provenance as a NOTE line (never as an illegal SEX citation)."""
     graph = _run_crawl_stubbed(
         monkeypatch, "Lydia", "Steinmark",
         [SearchHit(document_url=_REG_URL, snippet=_REG_TEXT)],
@@ -185,14 +190,16 @@ def test_register_birt_and_parent_sex_carry_citations(monkeypatch, tmp_path: Pat
     assert any(f"3 PAGE {_REG_URL}" == l for l in birt), "Lydia's BIRT PAGE not citing register URL"
 
     # At least one SEX M (Friedrich's, assigned from the Father column)
-    # must carry a SOUR citation
+    # carries its provenance in the NOTE block, and none carries a
+    # subordinate citation.
     sex_m_indices = [i for i, l in enumerate(lines) if l == "1 SEX M"]
     assert sex_m_indices, "No SEX M found (expected for Friedrich from Father column)"
-    has_sex_citation = any(
-        i + 1 < len(lines) and re.match(r"2 SOUR @S\d+@", lines[i + 1])
-        for i in sex_m_indices
-    )
-    assert has_sex_citation, "No SEX M fact carries a SOUR citation from the register"
+    has_sex_provenance = f"Sex stated as M. Source: {_REG_URL}" in text
+    assert has_sex_provenance, "No SEX M provenance NOTE from the register"
+    for i in sex_m_indices:
+        assert i + 1 == len(lines) or lines[i + 1].startswith("1 "), (
+            f"subordinate line under SEX: {lines[i + 1]!r}"
+        )
 
     # No dangling xrefs
     defined, cited = _xref_check(text)

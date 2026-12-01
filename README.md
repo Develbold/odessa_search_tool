@@ -1398,7 +1398,7 @@ regex pattern that matched, the source document URL, and the exact
 evidence snippet -- use these to manually verify anything that looks
 wrong before trusting it.
 
-**Per-fact provenance (SOUR/PAGE/TEXT).** Every `BIRT`, `DEAT`, and `SEX`
+**Per-fact provenance (SOUR/PAGE/TEXT).** Every `BIRT`, `DEAT`, and `MARR`
 fact in the GEDCOM now carries a structured citation: `2 SOUR @Sx@` pointing
 to a `0 @Sx@ SOUR` record whose `1 TITL` is the source document URL; the
 citation also carries `3 PAGE` (the document URL again, for quick filtering)
@@ -1415,10 +1415,14 @@ set **Page** to the document URL and the **Text** field shows the matched
 row. Use the Gramps source/citation filter to pull up every fact from a
 particular document.
 
-**SEX caveat.** GEDCOM 5.5.1 defines no subordinate records under `SEX`
-(unlike `BIRT`/`DEAT`). The citation is emitted per the requirement, and a
-Gramps version that drops it still imports the file correctly -- the
-acceptance checklist (below) records what this Gramps installation does.
+**SEX provenance is a NOTE, not a citation.** GEDCOM 5.5.1 gives `SEX` no
+subordinate structures, so `2 SOUR` under `1 SEX` is invalid GEDCOM; Gramps
+reports it as "Tag recognized but not supported" and skips the whole
+citation. `1 SEX` is therefore emitted bare, and the same fact provenance
+travels in its own `1 NOTE` record on the individual, one line per source
+row: `Sex stated as M. Source: <document URL> -- "<matched row>"` (also
+CONC-chunked when long). The document URL and row text stay readable in
+Gramps; they are just not filterable as a Citation.
 
 **Operator acceptance checklist.** After a code change touching provenance
 or GEDCOM export, run this procedure and record the outcome in
@@ -1435,7 +1439,11 @@ or GEDCOM export, run this procedure and record the outcome in
    document URL as **Page** and the matched source row as **Text**; use
    the source/citation filter to confirm the `0 @Sx@ SOUR` record is
    findable by URL.
-5. Record the outcome (pass/fail, Gramps version, file-size delta) in
+5. Open a person with a sourced `SEX` fact: `1 SEX` has no subordinate
+   lines, the sex provenance is in a `NOTE` (`Sex stated as ...`), and the
+   import log carries no "Tag recognized but not supported" warning for
+   `2 SOUR`.
+6. Record the outcome (pass/fail, Gramps version, file-size delta) in
    `docs/open_tasks.md` section 4 to replace the projected +335.9%.
 
 ### The response cache

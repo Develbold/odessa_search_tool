@@ -101,17 +101,41 @@ def test_birt_citation_carries_page_and_text(tmp_path: Path):
     assert "4 TEXT Karl Stumpp b. 1896" in text
 
 
-def test_sex_citation_emitted(tmp_path: Path):
+def test_sex_provenance_is_a_note_not_an_invalid_citation(tmp_path: Path):
+    """GEDCOM 5.5.1 gives SEX no subordinate structures, and Gramps rejects
+    a citation there ("Tag recognized but not supported") and skips it.
+    The provenance travels in the INDI NOTE block instead."""
     g = _graph_with_birt_provenance(sex_url=URL1, sex_ev="M found in record")
     out = tmp_path / "out.ged"
     write_gedcom(g, out)
     text = out.read_text(encoding="utf-8")
-
-    # SEX line followed by its citation
     lines = text.splitlines()
+
     sex_idx = next(i for i, l in enumerate(lines) if l == "1 SEX M")
-    assert lines[sex_idx + 1].startswith("2 SOUR @S")
-    assert "4 TEXT M found in record" in text
+    # Nothing is subordinate to SEX at all (invalid GEDCOM, Gramps warning).
+    assert lines[sex_idx + 1].startswith("1 "), (
+        f"SEX must have no subordinate lines; got {lines[sex_idx + 1]!r}"
+    )
+    assert f'Sex stated as M. Source: {URL1} -- "M found in record"' in text
+
+
+def test_no_sex_line_carries_a_subordinate_citation(tmp_path: Path):
+    """Regression guard for the Gramps import bug: no ``2 SOUR`` (or any
+    subordinate line) may ever follow a ``1 SEX`` line."""
+    g = _graph_with_birt_provenance(
+        death_year_url=URL2, death_year_ev="died 1982",
+        sex_url=URL1, sex_ev="M found in record",
+    )
+    out = tmp_path / "out.ged"
+    write_gedcom(g, out)
+    lines = out.read_text(encoding="utf-8").splitlines()
+
+    for idx, line in enumerate(lines):
+        if not line.startswith("1 SEX "):
+            continue
+        assert idx + 1 == len(lines) or lines[idx + 1].startswith("1 "), (
+            f"subordinate line under SEX: {lines[idx + 1]!r}"
+        )
 
 
 def test_deat_citation_emitted(tmp_path: Path):
@@ -285,7 +309,7 @@ def test_all_cited_sour_xrefs_are_defined(tmp_path: Path):
 
 # ---------------------------------------------------------------------------
 # MARR citations (T02): the MARR emit path cites FamilyGroup.marriage_provenance
-# with the same SOUR/PAGE/TEXT shape as BIRT/DEAT/SEX.
+# with the same SOUR/PAGE/TEXT shape as BIRT/DEAT.
 # ---------------------------------------------------------------------------
 
 def test_marr_citation_carries_page_and_text(tmp_path: Path):

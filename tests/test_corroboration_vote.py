@@ -477,7 +477,13 @@ def test_corroboration_vote_survives_the_real_crawl_and_reaches_the_gedcom(
         for c in wife_indi.get_child_elements()
         if c.get_tag() == "NOTE"
     ]
-    assert notes_full == [note], (
+    # The SEX fact's provenance travels in its own NOTE record (GEDCOM 5.5.1
+    # gives SEX no subordinate citations, so it cannot be a SOUR there), so
+    # compare only the identity note this test is about.
+    disagreement_notes = [
+        n for n in notes_full if n.startswith("Sources disagree on birth year")
+    ]
+    assert disagreement_notes == [note], (
         "after CONC reassembly the exported INDI NOTE must equal the graph "
         f"note exactly; got {notes_full!r}"
     )
