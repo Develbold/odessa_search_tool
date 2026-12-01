@@ -3198,6 +3198,29 @@ class PersonGraph:
                     f"child already has {MAX_PARENTS_PER_CHILD} recorded parents -- a 3rd distinct "
                     "parent is very likely a different, same-named person merged in error"
                 )
+            # A second parent of the same recorded sex is the two-parent case of
+            # the same "almost certainly two different same-named people" bug.
+            # Sex is only ever set from an explicit row label (D-14), never
+            # guessed from a name, so both parents positively recorded M (or F)
+            # means one of the edges is wrong. The edge is rejected here rather
+            # than rendered as a same-sex HUSB/WIFE pair in the export; INV-03
+            # keeps both people and the caller's note explains the rejection.
+            if self._parent_child_graph.has_node(person_b_id):
+                existing_parents = set(
+                    self._parent_child_graph.predecessors(person_b_id)
+                )
+                existing_parents.discard(person_a_id)
+                new_sex = self._people[person_a_id].sex if person_a_id in self._people else None
+                if new_sex:
+                    for other_id in existing_parents:
+                        other = self._people.get(other_id)
+                        if other is not None and other.sex == new_sex:
+                            return (
+                                f"child already has a parent recorded {new_sex}; a second "
+                                f"{new_sex} parent would make a same-sex parent pair -- almost "
+                                "certainly two different same-named people or a conflicting "
+                                "source row"
+                            )
         return None
 
     def relationship_from_evidence(

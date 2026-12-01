@@ -515,6 +515,51 @@ def test_check_structural_integrity_rejects_a_cycle():
     assert "ancestor" in reason
 
 
+def test_check_structural_integrity_rejects_a_second_same_sex_parent():
+    """Two positively recorded same-sex parents are a linking conflict, not
+    a family shape: sex is only ever set from an explicit row label, so one
+    edge is wrong. Reject the second edge; both people stay."""
+    for sex in ("M", "F"):
+        g = PersonGraph()
+        first = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+        second = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+        child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+        g.merge_person_attrs(first.id, sex=sex)
+        g.merge_person_attrs(second.id, sex=sex)
+        g.add_relationship(
+            Relationship("parent-child", first.id, child.id, 0.9, _evidence("u1"))
+        )
+
+        reason = g.check_structural_integrity(second.id, child.id, "parent-child")
+
+        assert reason is not None
+        assert "same-sex parent pair" in reason
+        assert g.get_person(first.id) is not None
+        assert g.get_person(second.id) is not None
+        assert g.get_person(child.id) is not None
+        assert g.relation_types_between(second.id, child.id) == set()
+
+
+def test_check_structural_integrity_allows_opposite_or_unknown_sex_parents():
+    """Only two positively recorded same-sex parents are rejected. Missing
+    sex is the ordinary missing-data case, not evidence of a conflict."""
+    cases = (("M", "F"), ("M", None), (None, "F"), (None, None))
+    for first_sex, second_sex in cases:
+        g = PersonGraph()
+        first = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+        second = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+        child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+        if first_sex:
+            g.merge_person_attrs(first.id, sex=first_sex)
+        if second_sex:
+            g.merge_person_attrs(second.id, sex=second_sex)
+        g.add_relationship(
+            Relationship("parent-child", first.id, child.id, 0.9, _evidence("u1"))
+        )
+
+        assert g.check_structural_integrity(second.id, child.id, "parent-child") is None
+
+
 def test_get_or_create_person_distinguishes_different_people():
     g = PersonGraph()
     p1 = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)

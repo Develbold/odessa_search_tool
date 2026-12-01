@@ -102,6 +102,79 @@ _SIBLING_SHEET_TEXT = (
 _SPOUSE_THEN_SIBLING_TEXT = _MARRIED_TEXT + "\n\n" + _SIBLING_SHEET_TEXT
 
 
+def test_run_crawl_rejects_a_second_same_sex_parent(monkeypatch):
+    """Two family sheets name the same child under two different fathers.
+
+    Both parents are positively recorded M, so one of the two edges is a
+    linking error. INV-03 rejects the second edge, keeps both people, and
+    notes the child -- it must not become a same-sex FAM in the export.
+    """
+    doc_a = "https://example.invalid/father_a.txt"
+    doc_b = "https://example.invalid/father_b.txt"
+    father_a = (
+        "husband:   Weber           Friedrich        1 Jan 1870 Arzis\n"
+        "children:                  Otto             1 Jan 1900 Arzis\n"
+    )
+    father_b = (
+        "husband:   Weber           Karl             1 Jan 1868 Teplitz\n"
+        "children:                  Otto             1 Jan 1900 Arzis\n"
+    )
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        if (given, surname) == ("Otto", "Weber"):
+            return [
+                SearchHit(document_url=doc_a, snippet=father_a),
+                SearchHit(document_url=doc_b, snippet=father_b),
+            ]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return {doc_a: father_a, doc_b: father_b}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Otto",
+        surname="Weber",
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    graph = crawl.run_crawl(config, logging.getLogger("test_crawl_structural"))
+
+    otto = [
+        p for p in graph.people()
+        if p.primary_given == "Otto" and p.primary_surname == "Weber"
+    ]
+    assert len(otto) == 1, "the second parent edge is rejected; the child is not split"
+    child = otto[0]
+    parent_edges = [
+        rel for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_b == child.id
+    ]
+    assert len(parent_edges) == 1, (
+        "only the first father edge survives; the second same-sex parent edge "
+        f"must be withheld, got {len(parent_edges)}"
+    )
+    assert graph.get_person(parent_edges[0].person_a).sex == "M"
+    assert any("same-sex parent pair" in note for note in child.notes), (
+        f"the rejected edge must leave an INV-03 note on the child: {child.notes}"
+    )
+    assert {p.primary_given for p in graph.people() if p.primary_surname == "Weber"} >= {
+        "Friedrich", "Karl", "Otto",
+    }, "both men stay as people even though one edge is rejected"
+    child_families = [fam for fam in graph.families() if child.id in fam.child_ids]
+    assert len(child_families) == 1
+    assert (child_families[0].husb_id is None) != (child_families[0].wife_id is None), (
+        "the surviving family is single-parent, not a same-sex couple"
+    )
+
+
 def test_run_crawl_rejects_a_relation_type_that_contradicts_an_existing_one(monkeypatch):
     doc_url = "https://example.invalid/contradiction.txt"
 
