@@ -434,6 +434,15 @@ must never be committed to git. The tool itself logs only URLs and
 counts, never row text; the committed measurement script
 (`scripts/measure_review_graphs_cost.py`) uses synthetic data only.
 
+**The operator watchlist (INV-05's scan input).** The real family names the
+personal-data scan protects live in `personal_data_watchlist.txt` at the
+repository root: one `uni:<surname>` or `bi:<given>|<surname>` directive per
+line. It is uncommitted operator state, explicitly gitignored, and the
+pre-commit hook refuses to commit it even if force-added. A fresh clone has no
+watchlist, so the watchlist-driven scan skips loudly (exit 0) instead of
+pretending it ran; the always-on fixture-shape audit still runs. Keep the file
+out of git and replace the rows a hit points at -- never weaken the guard.
+
 ### The review explorer
 
 The review export is a self-contained review session; the review

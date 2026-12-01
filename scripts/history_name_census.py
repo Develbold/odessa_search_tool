@@ -3,9 +3,9 @@ against the operator corpus, producing the removal list.
 
 Scope (2026-11-26): research only. This tool is read-only over the
 repository — it never mutates history, refs, or the watchlist. It writes two
-UNTRACKED reports (default under ``.gsd/``, like the operator watchlist)
-carrying real names: a human census (markdown sections A-E) plus a machine
-sidecar (JSONL) for the eventual rewrite tooling.
+UNTRACKED reports (default under ``.gsd/``; the operator watchlist lives at
+the repository root) carrying real names: a human census (markdown sections
+A-E) plus a machine sidecar (JSONL) for the eventual rewrite tooling.
 
 Name-free by construction: this source commits no real identifier.
 * ``--corpus`` is a REQUIRED CLI argument with no default and the docstrings

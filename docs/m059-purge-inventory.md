@@ -3,7 +3,8 @@
 This is the committed, name-free inventory the M059 history rewrite compares
 before and after. It records **counts, source ids, file paths and categories
 only**; it contains no matched name. Family identities resolve through the
-uncommitted operator watchlist `.gsd/personal_data_watchlist.txt`, using the
+uncommitted operator watchlist `personal_data_watchlist.txt` at the repository
+root (moved there from `.gsd/` on 2026-12-01), using the
 section-10 convention: `FAM-k` is the k-th `uni:` directive in file order
 (11 distinctive surnames) and `BI-k` is the k-th `bi:` directive (8 two-token
 identifiers). The watchlist and the operator review export are uncommitted

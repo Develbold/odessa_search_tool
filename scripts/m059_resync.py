@@ -82,7 +82,7 @@ from pathlib import Path
 
 GATE = "m059-resync"
 
-DEFAULT_WATCHLIST = ".gsd/personal_data_watchlist.txt"
+DEFAULT_WATCHLIST = "personal_data_watchlist.txt"
 DEFAULT_BUNDLE = ".gsd/m059-pre-rewrite.bundle"
 DEFAULT_RECIPE_DOC = "docs/open_tasks.md"
 DEFAULT_ARCHIVE = ".gsd/phases/01-m001/planning-archive"

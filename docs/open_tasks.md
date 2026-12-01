@@ -377,8 +377,9 @@ re-entry.
 This entry is deliberately name-free: the permanent watchlist scan would
 flag any real token it re-committed, including its own documentation.
 Family identities resolve through the uncommitted operator watchlist
-`.gsd/personal_data_watchlist.txt` (never committed; `.gsd/` has zero
-commits in this repository's entire history and is double-ignored):
+`personal_data_watchlist.txt` at the repository root (never committed; moved
+there from `.gsd/` on 2026-12-01 and explicitly gitignored, with the
+pre-commit hook also refusing to commit it even if force-added):
 
 - `FAM-k` is the k-th `uni:` directive in that file, in file order (11
   distinctive surnames).
@@ -526,12 +527,12 @@ identifiers were reintroduced into four tracked files by post-rewrite
 commits, so `--tree` and `--history` both exit 1 again. This addendum is
 the measured baseline for M058; it is deliberately name-free (no
 identifier, no family token). Measured in the M058 worktree with the
-operator watchlist copied in from the main checkout's `.gsd/`:
+operator watchlist copied in from the main checkout's repository root:
 
 ```
-python3 scripts/scan_personal_data.py --tree --watchlist .gsd/personal_data_watchlist.txt
-python3 scripts/scan_personal_data.py --history --watchlist .gsd/personal_data_watchlist.txt
-python3 scripts/scan_personal_data.py --all-objects --watchlist .gsd/personal_data_watchlist.txt
+python3 scripts/scan_personal_data.py --tree --watchlist personal_data_watchlist.txt
+python3 scripts/scan_personal_data.py --history --watchlist personal_data_watchlist.txt
+python3 scripts/scan_personal_data.py --all-objects --watchlist personal_data_watchlist.txt
 ```
 
 | File | Tree hits | Introduced by |
@@ -609,9 +610,9 @@ and S03's hook/docstring work (name-free, counts only):
 
 | scan | hits | exit | disposition |
 | --- | --- | --- | --- |
-| `--tree --watchlist .gsd/personal_data_watchlist.txt` | **0** | 0 | green; the M058/S02 replacement holds |
-| `--history --watchlist .gsd/personal_data_watchlist.txt` | **54** blob hits, 0 assertion failures | 1 | **unchanged**; parked as **M059** (history-only) |
-| `--all-objects --watchlist .gsd/personal_data_watchlist.txt` | **88** | 0 | report-only residue; unchanged, folded into M059's re-cleanup |
+| `--tree --watchlist personal_data_watchlist.txt` | **0** | 0 | green; the M058/S02 replacement holds |
+| `--history --watchlist personal_data_watchlist.txt` | **54** blob hits, 0 assertion failures | 1 | **unchanged**; parked as **M059** (history-only) |
+| `--all-objects --watchlist personal_data_watchlist.txt` | **88** | 0 | report-only residue; unchanged, folded into M059's re-cleanup |
 | `--audit` | **0** findings | 0 | fixture shape pool-clean (always-on, needs no operator state) |
 
 The 21 tree hits in the S01 baseline are gone; the 54 reachable-blob hits
@@ -5738,7 +5739,7 @@ the README subsection above.
 | post-fix delta guard | `.venv/bin/python -m pytest tests/test_stpete_fix_coverage_delta.py -q` | 11 passed |
 | invariants / INV-05 guards | `.venv/bin/python -m pytest tests/test_invariants.py -q` | 17 passed, 1 skipped |
 | INV-05 scan self-test | `.venv/bin/python scripts/scan_personal_data.py --self-test` | exit 0, four seeded/negative checks ok |
-| full INV-05 watchlist scan | `.venv/bin/python scripts/scan_personal_data.py` | SKIPPED (loud): this machine carries no `.gsd/personal_data_watchlist.txt`, the expected state on a fresh clone |
+| full INV-05 watchlist scan | `.venv/bin/python scripts/scan_personal_data.py` | SKIPPED (loud): this machine carries no `personal_data_watchlist.txt`, the expected state on a fresh clone |
 | command surface | `.venv/bin/python scripts/non_bessarabian_coverage.py --help` | exit 0, lists `--index` / `--kinship-csv` / `--cache-dir` / `--json` / `--compare` |
 | command on this worktree | `.venv/bin/python scripts/non_bessarabian_coverage.py` | exit 0 with the one-line absent-corpus message (no table, no fabricated number) |
 
@@ -5964,7 +5965,7 @@ real-corpus census test, which declines to run when `odessa_results/`
 holds only side files rather than exactly one export) -- so no INV-05 red
 is open on this tree. The watchlist gate itself still reports its expected loud
 **SKIP**: `.venv/bin/python scripts/scan_personal_data.py` finds no
-`.gsd/personal_data_watchlist.txt` on this machine, and the self-test
+`personal_data_watchlist.txt` on this machine, and the self-test
 (`--self-test`) exits 0 with its seeded positive/negative checks.
 
 ### Follow-ups
@@ -6643,7 +6644,7 @@ structured name fields. That is exactly the data INV-05 keeps out of tracked
 files: real families, not synthetic fixtures.
 
 Why the gate did not fire. The milestone worktree's clone carries no
-`.gsd/personal_data_watchlist.txt` (watchlists are deliberately uncommitted
+`personal_data_watchlist.txt` (watchlists are deliberately uncommitted
 operator state), so the pre-commit hook took its designed loud-skip path.
 The hook's own docstring names this as the failure signal on the machine
 that owns a watchlist; a snapshot commit made from a worktree is the class
@@ -6712,7 +6713,7 @@ new `tests/test_precommit_guard.py` (19 tests) and the pre-existing
   personal-data scan can only skip: the mechanism behind this incident.
 - **Rule 2, worktree-aware watchlist.** Inside a `*/.gsd-worktrees/*`
   checkout the hook resolves the parent clone's watchlist
-  (`<worktree>/../../.gsd/personal_data_watchlist.txt`) and invokes the
+  (`<worktree>/../../personal_data_watchlist.txt`) and invokes the
   scanner with an explicit `--watchlist` from the worktree root. A plain
   checkout never looks outside itself. With no watchlist anywhere the hook
   keeps the K002 loud skip and exits 0.
@@ -6734,7 +6735,7 @@ one-way rewrite. The repo already owns the tooling -- the four M059 gates
 `m059_rewrite_apply.py`, `m059_resync.py`) -- so do not improvise a fresh
 history operation; those tools encode the scope, the fail-closed checks and
 the name-free output. Run every step **in the operator checkout that holds
-`.gsd/personal_data_watchlist.txt`**, never in a milestone worktree.
+`personal_data_watchlist.txt`**, never in a milestone worktree.
 
 1. **Back up and park.** A fresh all-refs bundle, verified, kept (the
 existing `.gsd/pre-removal-*.bundle` backups are never deleted):
@@ -6752,7 +6753,7 @@ in-scope id sets live in `docs/m059-purge-inventory.md`; the boundary
 (what must not be purged) lives in `docs/m059-purge-scope.md`:
 
        .venv/bin/python scripts/m059_rewrite_dry_run.py --repo . \
-         --watchlist .gsd/personal_data_watchlist.txt \
+         --watchlist personal_data_watchlist.txt \
          --inventory docs/m059-purge-inventory.md \
          --scope docs/m059-purge-scope.md
 
@@ -6767,7 +6768,7 @@ one-way trailer to every reachable commit so pre-rewrite ids cannot be
 fast-forwarded back, and moves every ref atomically:
 
        .venv/bin/python scripts/m059_rewrite_apply.py --repo . \
-         --watchlist .gsd/personal_data_watchlist.txt \
+         --watchlist personal_data_watchlist.txt \
          --inventory docs/m059-purge-inventory.md \
          --scope docs/m059-purge-scope.md \
          --bundle .gsd/m072-pre-rewrite.bundle \
@@ -6796,10 +6797,10 @@ untouched. Read the read-only report first and confirm each worktree's
 apply:
 
        .venv/bin/python scripts/m059_resync.py --repo . \
-         --watchlist .gsd/personal_data_watchlist.txt \
+         --watchlist personal_data_watchlist.txt \
          --bundle .gsd/m072-pre-rewrite.bundle
        .venv/bin/python scripts/m059_resync.py --repo . \
-         --watchlist .gsd/personal_data_watchlist.txt \
+         --watchlist personal_data_watchlist.txt \
          --bundle .gsd/m072-pre-rewrite.bundle --apply
 
 5. **Post-rewrite acceptance -- the five name-free surfaces.** A rewrite is
@@ -7148,7 +7149,7 @@ runs **4 passed**. The one skip is the operator-export guard in
 **Repo-wide suite.** `pytest -q` runs **3,125 passed, 7 skipped, 1
 xfailed, 0 failed** (84s). No remaining red. The seven skips are all
 operator-state guards: the INV-05 watchlist scans (no uncommitted
-`.gsd/personal_data_watchlist.txt` on a fresh worktree/clone; the always-on
+`personal_data_watchlist.txt` on a fresh worktree/clone; the always-on
 fixture-shape half of INV-05 still runs), the networked live test
 (`ODESSA_LIVE_TESTS` unset), the real-export census guard above, and the
 reviewed-corpus verdict gate (needs the operator export + warm cache).
@@ -7383,7 +7384,7 @@ Measured in this worktree on 2026-11-19:
 | `tests/test_invariants.py -k "inv_05 or personal"` | 4 passed, 1 skipped |
 
 INV-05's watchlist half **cannot run in this worktree**: there is no
-`.gsd/personal_data_watchlist.txt` (the documented fresh-clone state), so
+`personal_data_watchlist.txt` (the documented fresh-clone state), so
 both `scripts/scan_personal_data.py --tree` and `--audit` print their loud
 `SKIPPED` line and exit 0. That is a **skip, not a pass** -- it is not
 evidence that any touched file is clean, and a later reader must not read it
@@ -8185,7 +8186,7 @@ Repo-wide suite at the end of S02: **3304 passed, 7 skipped, 1 xfailed** --
 no red, so no red-identity classification was needed. `tests/test_invariants.py`
 is green (INV-02 untouched, no similarity call introduced) and
 `scripts/scan_personal_data.py --tree` exits 0; on this worktree the scan
-skips loudly because `.gsd/personal_data_watchlist.txt` is untracked
+skips loudly because `personal_data_watchlist.txt` is untracked
 operator state, which the scanner documents as the expected fresh-clone
 state.
 

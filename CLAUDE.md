@@ -15,9 +15,11 @@ before changing behaviour; this file covers what it doesn't.
   once per clone with `git config core.hooksPath .githooks` (per-clone
   config, not a tracked file). It runs
   `scripts/scan_personal_data.py --tree` and refuses the commit on a hit;
-  it skips loudly when `.gsd/personal_data_watchlist.txt` is absent,
-  because a fresh clone carries no operator watchlist and must not be
-  blocked. Do not bypass it by weakening the guard -- replace the rows.
+  it skips loudly when `personal_data_watchlist.txt` (repository root,
+  explicitly gitignored) is absent, because a fresh clone carries no
+  operator watchlist and must not be blocked. The hook also fails closed if
+  the watchlist itself is staged, even when force-added. Do not bypass it by
+  weakening the guard -- replace the rows.
 
 ## Commands
 
@@ -107,8 +109,9 @@ where the guard for each one lives:
 - **INV-05, no real personal data in tracked files** (`scripts/scan_personal_data.py`,
   `tests/test_invariants.py`). Tracked files and git history carry no real
   personal data: real families appear only as synthetic fixtures of the same
-  shape, enforced by the watchlist-driven scan plus the fixture-shape audit
-  in `scripts/scan_personal_data.py`. A real row that re-enters tracked files
+  shape, enforced by the watchlist-driven scan (the uncommitted, gitignored
+  repo-root `personal_data_watchlist.txt`) plus the fixture-shape audit in
+  `scripts/scan_personal_data.py`. A real row that re-enters tracked files
   re-exposes the family the history rewrite removed.
 
 Two bounds, both required: `max_tree_search_depth` counts relationship

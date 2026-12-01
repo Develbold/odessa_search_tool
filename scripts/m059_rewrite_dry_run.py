@@ -63,7 +63,7 @@ from pathlib import Path
 GATE = "m059-dry-run"
 DEFAULT_INVENTORY = "docs/m059-purge-inventory.md"
 DEFAULT_SCOPE = "docs/m059-purge-scope.md"
-DEFAULT_WATCHLIST = ".gsd/personal_data_watchlist.txt"
+DEFAULT_WATCHLIST = "personal_data_watchlist.txt"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1

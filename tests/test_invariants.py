@@ -1411,6 +1411,12 @@ def test_inv_05_operator_watchlist_is_rooted_and_gitignored():
     if shutil.which("git") is None:
         pytest.skip("git not available -- cannot run git check-ignore")
     repo_root = Path(__file__).parent.parent
+    gitignore = (repo_root / ".gitignore").read_text(encoding="utf-8")
+    assert "/personal_data_watchlist.txt" in gitignore, (
+        "the tracked .gitignore must carry the explicit root watchlist rule; "
+        "relying on the .gsd/ directory rule would leave the moved file exposed. "
+        f"{invariants.INV_05.statement}"
+    )
     ignored = subprocess.run(
         ["git", "check-ignore", "-q", "personal_data_watchlist.txt"],
         cwd=repo_root,

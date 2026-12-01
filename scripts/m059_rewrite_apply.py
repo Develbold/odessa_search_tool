@@ -82,7 +82,7 @@ from pathlib import Path
 
 GATE = "m059-apply"
 
-DEFAULT_WATCHLIST = ".gsd/personal_data_watchlist.txt"
+DEFAULT_WATCHLIST = "personal_data_watchlist.txt"
 DEFAULT_INVENTORY = "docs/m059-purge-inventory.md"
 DEFAULT_SCOPE = "docs/m059-purge-scope.md"
 DEFAULT_BUNDLE = ".gsd/m059-pre-rewrite.bundle"
