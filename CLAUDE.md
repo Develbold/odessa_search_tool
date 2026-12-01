@@ -20,6 +20,15 @@ before changing behaviour; this file covers what it doesn't.
   operator watchlist and must not be blocked. The hook also fails closed if
   the watchlist itself is staged, even when force-added. Do not bypass it by
   weakening the guard -- replace the rows.
++ INV-05 also has a generated exact given+family gate. `personal_relatives.txt`
+  (repository root, explicitly gitignored) is produced by
+  `scripts/generate_relative_names.py` from the operator review export; it
+  contains every person's given+family name plus every distinct family name.
+  `.githooks/pre-commit` runs
+  `--full-names --full-names-only --suppress-committed-lexicon` over the tree
+  and blocks on a match; the multi-token filter and lexicon suppression are
+  deliberate (a corpus-wide bare-surname match is measured at 1,818 tree hits).
+  A fresh clone has no list and the gate skips loudly.
 
 ## Commands
 
@@ -110,7 +119,8 @@ where the guard for each one lives:
   `tests/test_invariants.py`). Tracked files and git history carry no real
   personal data: real families appear only as synthetic fixtures of the same
   shape, enforced by the watchlist-driven scan (the uncommitted, gitignored
-  repo-root `personal_data_watchlist.txt`) plus the fixture-shape audit in
+  repo-root `personal_data_watchlist.txt`) plus the generated exact-name gate
+  (`personal_relatives.txt`) and the fixture-shape audit in
   `scripts/scan_personal_data.py`. A real row that re-enters tracked files
   re-exposes the family the history rewrite removed.
 

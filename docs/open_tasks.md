@@ -394,6 +394,13 @@ pre-commit hook also refusing to commit it even if force-added):
   files below, plus 2 hits in the still-tracked
   `.planning/codebase/ARCHITECTURE.md`.
 
+The exact-name counterpart is `personal_relatives.txt` at the repository root
+(gitignored): generated from the operator review export by
+`scripts/generate_relative_names.py`, it contains every person's given+family
+name and every distinct family name. The pre-commit and pytest gates use
+`--full-names --full-names-only --suppress-committed-lexicon` over the tracked
+tree; the history and message surfaces stay report-only.
+
 ### Working-tree census (26 tracked files)
 
 ```

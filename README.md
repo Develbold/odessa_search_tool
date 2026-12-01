@@ -443,6 +443,24 @@ watchlist, so the watchlist-driven scan skips loudly (exit 0) instead of
 pretending it ran; the always-on fixture-shape audit still runs. Keep the file
 out of git and replace the rows a hit points at -- never weaken the guard.
 
+**The exact-name relatives gate.** `personal_relatives.txt` (also repository
+root, also gitignored) is the generated exact given+family list. Create or
+refresh it from an operator review export:
+
+```bash
+python3 scripts/generate_relative_names.py \
+  --review odessa_results/<subject>_review.json
+```
+
+It writes every person's given+family name plus every distinct family name.
+The pre-commit hook and `tests/test_invariants.py` run the `--full-names` gate
+over the tracked tree with `--full-names-only --suppress-committed-lexicon`:
+multi-token names are enforced, bare family names stay in the file for audit
+(a corpus-wide bare-surname match would flood the gate), and committed
+synthetic/sanctioned names are suppressed. A fresh clone has no list and the
+gate skips loudly. The history/message surfaces remain report-only
+(`--scope history` / `--scope messages`).
+
 ### The review explorer
 
 The review export is a self-contained review session; the review
