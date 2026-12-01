@@ -374,6 +374,77 @@ def _identity_suffix_for_recorded_spouse(
 
 
 
+def _complete_register_parent_pair(
+    graph: PersonGraph,
+    subject: Person,
+    child: Person,
+    candidate: RelationCandidate,
+    variant_table: VariantTable,
+    logger: logging.Logger,
+    depth: int,
+) -> bool:
+    """Record the register row's OTHER parent -> ``child`` edge, when the row
+    states one and the graph already corroborates the couple.
+
+    A columnar register row names both parents of the child in its name cell.
+    Reading that row as ONE parent (the subject) stores the subject->child
+    edge and the parent-couple spouse edge, but the other parent's edge
+    normally waits for that person's own visit -- and that visit is often out
+    of the crawl's reach: the other parent is discovered BY this collateral
+    subject, one hop past the ``search_discovered_parents`` relaxation. The
+    graph then holds a childless couple beside a mother-only family, and the
+    export renders one family as two FAM records (the reported bug).
+
+    Completion is positive-evidence only (INV-02): the row's other parent
+    cell must name exactly ONE already-recorded spouse of the subject -- the
+    couple this same row states -- so no node is minted and no identity is
+    guessed. An existing edge, a cell that matches no recorded spouse (or
+    matches more than one), and an edge the ordinary sanity/structural gates
+    reject all leave the graph unchanged; a rejected edge keeps both people
+    with an INV-03 note, like every other edge.
+
+    Returns True when an edge was recorded."""
+    co_given, co_surname = split_full_name(candidate.co_parent_name or "")
+    if not (co_given and co_surname):
+        return False
+    co_parent = _recorded_agreeing_spouse(
+        graph, subject.id, co_given, co_surname, None, None,
+        variant_table, allow_data_less=True,
+    )
+    if co_parent is None or co_parent.id in (subject.id, child.id):
+        return False
+    if "parent-child" in graph.relation_types_between(co_parent.id, child.id):
+        return False
+    rel = build_relationship(co_parent, child, candidate)
+    violation = sanity.check_parent_child(co_parent, child)
+    if violation is None:
+        structural_reason = graph.check_structural_integrity(
+            co_parent.id, child.id, "parent-child",
+        )
+        if structural_reason:
+            violation = sanity.SanityViolation(structural_reason)
+    if violation is not None:
+        logger.warning(
+            "[depth %d] Not linking %s as parent of %s (register parent pair): %s",
+            depth, co_parent.display_name(), child.display_name(), violation.reason,
+        )
+        graph.merge_person_attrs(
+            child.id,
+            notes=[
+                f"Not linked as parent-child to {co_parent.display_name()}: "
+                f"{violation.reason} (pattern {candidate.pattern_name}, "
+                f"source {candidate.document_url})"
+            ],
+        )
+        return False
+    graph.add_relationship(rel)
+    logger.debug(
+        "[register-parent-pair] subject=%s completed=%s child=%s",
+        subject.id, co_parent.id, child.id,
+    )
+    return True
+
+
 def _variant_parent_uncorroborated_reason(
     graph: PersonGraph,
     subject: Person,
@@ -4692,6 +4763,20 @@ def process_search_hit(
             continue
 
         graph.add_relationship(rel)
+
+        # The register row that named the subject as ONE parent cell also
+        # names the child's other parent. Complete that half of the row's
+        # parent pair from the recorded couple when the family would
+        # otherwise export as a childless couple beside a single-parent
+        # family (see ``_complete_register_parent_pair``).
+        if (
+            candidate.pattern_name == "register_child"
+            and candidate.relation_type == "parent-child"
+        ):
+            _complete_register_parent_pair(
+                graph, edge_subject, relative, candidate,
+                variant_table, logger, depth,
+            )
 
         rel_identity = (rel_key.given, rel_key.surname)
         if (

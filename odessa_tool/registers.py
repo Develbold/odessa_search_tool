@@ -3096,7 +3096,13 @@ def register_candidates(
             identity_suffix=child_identity_suffix,
             identity_source="parent-pair" if child_identity_suffix else None,
             parent_match_mode=parent_match_mode,
-            co_parent_name=_other_parent if parent_match_mode == "variant" else None,
+            # The row's OTHER parent cell, always. For a variant match the
+            # corroboration gate reads it; for every match it lets the crawl
+            # complete the row's parent pair -- the same row states both
+            # parents of this child, and the other parent's own visit is
+            # often beyond the hop gate (see
+            # ``crawl._complete_register_parent_pair``).
+            co_parent_name=_other_parent or None,
         ))
 
     return result

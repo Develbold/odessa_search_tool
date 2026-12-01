@@ -737,11 +737,12 @@ class RelationCandidate:
     # variant table, so the edge still needs corroboration before crawl
     # admits it. None for every non-register-parent-cell candidate.
     parent_match_mode: str | None = None
-    # The row's OTHER parent when ``parent_match_mode == "variant"`` -- the
-    # couple the variant-matched parent cell belongs to, so crawl can
-    # corroborate the edge against a couple the graph already records (or
-    # against the row's positively matched child). None for exact matches
-    # and for every other pattern.
+    # The row's OTHER parent cell. A register parent-cell candidate always
+    # carries it: for a ``variant`` match crawl's corroboration gate reads
+    # it, and for every match the crawl completes the row's parent pair from
+    # it (see ``crawl._complete_register_parent_pair``) so one register row's
+    # child keeps BOTH stated parents instead of only the visited one. None
+    # for prose-pattern matches, which carry no parent columns.
     co_parent_name: str | None = None
     # Every full-name spelling the SOURCE itself states for this named
     # relative, when it states more than one (M070/S04). A family-sheet

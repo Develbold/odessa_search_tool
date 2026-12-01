@@ -1689,6 +1689,18 @@ document's text:
   person's birth year, and a fresh export therefore differs from older
   exports on death-kind documents by design.
 
+  **Register parent pairs.** A register row names both of its child's
+  parents in the Father and Mother columns. Reading that row because the
+  subject is *one* of the two parents records that parent's child edge and
+  the couple's marriage edge; the other parent's child edge is completed
+  from the same row as soon as that parent is already one of the subject's
+  recorded spouses, so the child does not enter the export as a
+  single-parent family beside a childless couple. Completion never mints a
+  person and never guesses an identity: a cell that names no recorded
+  spouse, or names more than one, leaves the edge absent (the ordinary
+  chronological and structural gates still apply), and the person nodes are
+  kept with an explanatory note when an edge is rejected.
+
 Every candidate relative becomes a graph node via **identity matching**:
 name normalization (case/diacritics/punctuation-insensitive) plus an
 explicit, user-maintained spelling-variant table

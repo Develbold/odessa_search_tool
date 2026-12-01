@@ -84,7 +84,11 @@ def test_exact_match_wins_and_the_variant_cells_are_not_merged():
     assert [(c.raw_name, c.parent_match_mode) for c in children] == [
         ("Otto Tannberg", "exact"),
     ]
-    assert children[0].co_parent_name is None
+    # Every register_child candidate carries the row's other parent cell, so
+    # the crawl can complete the row's parent pair (see
+    # ``crawl._complete_register_parent_pair``); an exact match needs no
+    # corroboration for it, unlike the variant path's co-parent handle.
+    assert children[0].co_parent_name == "Wilhelm Tannberg"
 
 
 def test_variant_only_parent_cell_is_tagged_with_its_co_parent():

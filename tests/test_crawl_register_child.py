@@ -29,6 +29,7 @@ import logging
 
 from odessa_tool import crawl, registers
 from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Evidence, Relationship
 from odessa_tool.normalization import load_variant_table
 
 _LOG = logging.getLogger("test_crawl_register_child")
@@ -262,3 +263,122 @@ def test_plausible_register_parent_couple_keeps_the_spouse_edge():
     graph, father, mother = _replay_with_mother_birth_year("1860")
 
     assert graph.spouses_of(father.id) == [mother.id]
+
+
+# ---------------------------------------------------------------------------
+# Parent-pair completion: a row that names the subject as ONE parent cell
+# names the child's OTHER parent in the opposite column. Reading that row as
+# the mother must not leave every child mother-only when the father is a
+# person the same row already married to her -- the export then splits one
+# family into a childless couple FAM plus a mother-only child FAM.
+# ---------------------------------------------------------------------------
+
+def _spouse_edge(graph: PersonGraph, a, b) -> bool:
+    return any(
+        r.type == "spouse"
+        and {r.person_a, r.person_b} == {a.id, b.id}
+        for r in graph.relationships()
+    )
+
+
+def test_mother_only_subject_completes_the_father_edges():
+    """The reported shape: reading the register as the MOTHER (who occurs
+    only in the Mother column) must still record the father->child edges.
+    The row states the father cell, and the same row's parent couple makes
+    him the mother's recorded spouse, so the family is one family."""
+    graph = _replay([_MOTHER])
+    friedrich = _person_by_name(graph, _FATHER)
+    christiana = _person_by_name(graph, _MOTHER)
+    assert friedrich is not None and christiana is not None
+
+    children = [
+        p for p in graph.people()
+        if p.primary_surname == "Steinmark" and p.id != friedrich.id
+    ]
+    assert len(children) == 5, "all five register children must be present"
+    for child in children:
+        assert _spouse_edge(graph, friedrich, christiana), (
+            "the row's own parent couple is still a recorded marriage"
+        )
+        assert _directed_edge(graph, "parent-child", christiana, child) is not None, (
+            f"{child.display_name()} must keep the mother edge"
+        )
+        assert _directed_edge(graph, "parent-child", friedrich, child) is not None, (
+            f"{child.display_name()}'s father cell must become an edge, "
+            "not stay an unlinked person"
+        )
+
+
+def test_parent_pair_completion_yields_one_family():
+    """The export consequence: both parents and all five children in ONE
+    derived family, not a childless couple FAM beside a mother-only FAM."""
+    graph = _replay([_MOTHER])
+    friedrich = _person_by_name(graph, _FATHER)
+    christiana = _person_by_name(graph, _MOTHER)
+    families = graph.families(min_confidence=0.5)
+    assert len(families) == 1, f"one family expected, got {len(families)}"
+    (family,) = families
+    assert {family.husb_id, family.wife_id} == {friedrich.id, christiana.id}
+    assert len(family.child_ids) == 5
+
+
+def test_parent_pair_completion_targets_the_named_cell_among_two_spouses():
+    """A mother with an unrelated earlier marriage: the completion must pick
+    the spouse the row's father cell names, never merely "the" spouse."""
+    graph = PersonGraph()
+    variants = load_variant_table()
+    mother = graph.get_or_create_person(*_MOTHER, variants, 0)
+    decoy = graph.get_or_create_person("Gustav", "Dornfeld", variants, 1)
+    graph.add_relationship(Relationship(
+        "spouse", mother.id, decoy.id, 0.9,
+        Evidence(
+            document_url="https://example.invalid/other.txt",
+            search_name="Christiana Quellenfeld",
+            category="",
+            snippet_text="wife: Quellenfeld Christiana",
+            pattern_name="family_sheet_spouse",
+        ),
+    ))
+    crawl.process_search_hit(
+        graph, mother, *_MOTHER, REG_CHILDREN_TEXT, _URL, 0,
+        config=None, variant_table=variants, logger=_LOG, queue=None,
+    )
+    friedrich = _person_by_name(graph, _FATHER)
+    assert friedrich is not None
+    lydia = _person_by_name(graph, _LYDIA)
+    assert _directed_edge(graph, "parent-child", friedrich, lydia) is not None
+    assert not any(
+        r.type == "parent-child" and r.person_a == decoy.id
+        for r in graph.relationships()
+    ), "the unrelated spouse must not be made a parent"
+
+
+def test_parent_pair_completion_keeps_a_withheld_couple_unlinked():
+    """When the row's parent couple is withheld (here the mother is
+    chronologically impossible), the same row must not smuggle the mother
+    back in through the child: no invented edge, INV-03 note stays."""
+    graph, father, mother = _replay_with_mother_birth_year("1878")
+    assert graph.spouses_of(father.id) == []
+    assert graph.parents_of(_person_by_name(graph, _LYDIA).id) == [father.id]
+
+
+def test_parent_pair_completion_adds_no_duplicate_edge():
+    """Replaying both parents -- the fully searched shape -- still leaves
+    one parent-child edge per (parent, child)."""
+    graph = _replay([_FATHER, _MOTHER])
+    friedrich = _person_by_name(graph, _FATHER)
+    christiana = _person_by_name(graph, _MOTHER)
+    for child in [
+        p for p in graph.people()
+        if p.primary_surname == "Steinmark" and p.id != friedrich.id
+    ]:
+        for parent in (friedrich, christiana):
+            count = sum(
+                1 for r in graph.relationships()
+                if r.type == "parent-child"
+                and r.person_a == parent.id and r.person_b == child.id
+            )
+            assert count == 1, (
+                f"{parent.display_name()} -> {child.display_name()} "
+                f"must be recorded exactly once, got {count}"
+            )
