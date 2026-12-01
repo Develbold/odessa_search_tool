@@ -6030,6 +6030,7 @@ def run_crawl(
         merge_cross_document_rows=config.merge_cross_document_rows,
         rederive_missing_parent_edges=config.rederive_missing_parent_edges,
         reattribute_shifted_parent_cells=config.reattribute_shifted_parent_cells,
+        same_content_duplicate_merge=config.same_content_duplicate_merge,
         residual_same_statement_merge=config.residual_same_statement_merge,
         day_level_birth_tolerance=config.day_level_birth_tolerance,
     )

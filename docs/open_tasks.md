@@ -11400,3 +11400,89 @@ Known residual: on the real Friedenstal document the father's parent-child
 edge can still be withheld by the post-crawl same-name duplicate identity
 merge; that §87 residual is owned by M076, not a regression of the
 parent-cell fix.
+
+## 92. Same-content duplicate evidence (M077, 2026-12-01): the three positive links, the measured census drop, and the date-less ambiguity that stays split
+
+The operator reported nine same-name duplicate pairs in the released closure
+GEDCOM (Lydia/Emma/Andreas/Jakob/Ferdinand/Magdalena/Gotthilf/Johann and one
+surname-spelling pair). All nine reproduce from the export alone and all fall
+in the duplicate-`stable_id` census's residual buckets -- the parent-cell
+residual of section 87 plus the surname variant that never had a curated
+group. The legacy duplicate predicate refused them for four structural
+reasons: a nested parent set where both sides stated a birth place (so neither
+was "hollow"), two data-bearing family-less restatements with no family
+asymmetry, a withheld-family remnant that went hollow *after* the last merge
+run, and a union split across two nodes (one held the spouse, the other the
+children). The M076/S01 dropped-edge repair did not reach them because its
+gate requires a shared recorded spouse, which a duplicated *child* does not
+have.
+
+The fix is one evidence decision (`PersonGraph._identity_evidence`, M077)
+ahead of the legacy predicate. Two identities merge only when their canonical
+name keys are equal **and** one of three positive links holds:
+
+- **exact content** -- identical complete birth date (year, month, day) and a
+  compatible place;
+- **fragment** -- one side has no family of its own and its recorded parent
+  *name keys* are a subset of the other's (a dropped cell, not a different
+  statement), with the fragment never carrying a parent the account does not
+  state; or
+- **union halves** -- two family-bearing identities whose recorded families
+  are the two halves of one union (a shared spouse/child, a spouse of one is
+  a parent of the other's child, or one node's child names the other node's
+  spouse as its other parent).
+
+The existing statements of two people still refuse: a direct edge, a
+concurrent-union split, a family after a stated death, two distinct dated
+death events, two stated sexes that differ, a differing stated parent name, a
+differing year or place, and a third data-bearing account the fragment could
+equally restate. The child birth/death record-link shape stays with its own
+pass. A merge never creates an impossible marriage: a moved spouse edge more
+than a generation away (the sanity module's mother/child plausibility bound)
+is withheld with an INV-03 note on both people, and a family whose *only*
+structure is such an edge counts as no independent family, which is the
+measured grandparent-derivation fragment. The merge runs once more after the
+withhold passes so a family-withheld remnant collapses. Field rollback:
+`--no-same-content-duplicate-merge` (it also skips the final run, and
+`--no-residual-same-statement-merge` disables the new route so that older
+rollback still restores the pre-M068 decision in full). One data fix rides
+along: a curated `Brandt`/`Brand` surname group.
+
+**Measured, cache-only, zero live requests.** The before number is the
+operator export in the bug report (5,197 people / 14,028 edges); the after is
+a clean cache-only replay of the same subject on the current engine (4,583
+people, 0 misses, 0 live-request lines). The replay is smaller because its
+search budget/seed state is not the operator's, so compare the ratios and the
+bucket movement, not the absolute totals:
+
+| census | before | after |
+|---|---:|---:|
+| duplicate `stable_id` clusters | 158 | 111 |
+| excess nodes | 181 | 121 |
+| `parent_set_nested` clusters | 27 | 0 |
+| `parent_set_same` clusters | 6 | 0 |
+| `parent_set_missing` clusters | 43 | 33 |
+| `parent_set_different` clusters | 82 | 78 |
+
+All nine reported shapes collapse (the surname pair through the new variant
+group; the union-split pair through the union-halves link; the rest through
+exact content or fragment). The remaining `parent_set_different` (78) is
+section 87's deliberate different-parent residual, and most of the remaining
+`parent_set_missing` (33) is the date-less ambiguity: a register row that
+states no birth year can restate any of two or more dated same-named
+accounts, so the evidence model refuses to pick one (INV-02) and leaves the
+duplicate for a human. That is the honest boundary, not an unmeasured guess.
+
+Pinned by `tests/test_identity_evidence.py` (three classes, the negative
+guards, the moved-generation-gap withhold, the rollback, idempotency) plus
+the updated legacy batteries. Reproduce:
+
+```bash
+python scripts/reexport_cache_only.py --given <given> --surname <surname> \
+    --contact <contact> --max-tree-search-depth 1 --max-generations 5 \
+    --max-requests 5000 --on-miss abort \
+    --output-dir <gitignored-dir> --cache-dir .odessa_cache
+python scripts/measure_duplicate_stable_id_census.py \
+    --people <gitignored-dir>/<base>_people.csv \
+    --relationships <gitignored-dir>/<base>_relationships.csv
+```

@@ -263,11 +263,14 @@ def test_two_data_bearing_nodes_with_different_birth_years_never_merge():
 # 4. The allowance's boundaries
 # ---------------------------------------------------------------------------
 
-def test_agreeing_restatement_sharing_a_parent_stays_split():
-    """The restatement allowance is scoped to pairs with no shared parent or
-    child: with a parent in common the pair is decided by the pre-existing
-    parent-pair rules, and two data-bearing twins with no family of their own
-    are not redundant (neither is hollow, neither holds a family)."""
+def test_agreeing_restatement_sharing_a_parent_now_merges():
+    """M077: the same-content evidence collapses two data-bearing, family-less
+    identities that share a parent name and agree on birth data. The legacy
+    parent-pair allowance refused them because neither side was hollow; the
+    evidence model treats the shared parent plus the agreeing vitals as the
+    positive link, and the different-parent/direct-edge/twin guards still
+    refuse a genuinely different statement (pinned in
+    ``tests/test_identity_evidence.py``)."""
     graph, keeper, twin = _restatement_pair(with_family=False)
     father = _person(graph, *_FATHER, birth_year="1855", sex="M")
     for person in (keeper, twin):
@@ -276,9 +279,16 @@ def test_agreeing_restatement_sharing_a_parent_stays_split():
     assert graph.parents_of(keeper.id) == graph.parents_of(twin.id)
     assert graph._duplicate_merge_allowed(
         keeper.id, twin.id, [keeper.id, twin.id],
-    ) is False
-    assert _merges(graph.reconcile_family_consistency(_VARIANTS, _LOG)) == []
-    assert {person.id for person in graph.people()} >= {keeper.id, twin.id}
+        variant_table=_VARIANTS,
+    ) is True
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert len(_merges(changes)) == 1
+    assert len([
+        person for person in graph.people()
+        if person.primary_given == _GIVEN and person.primary_surname == _SURNAME
+    ]) == 1
 
 
 def test_a_third_distinct_account_keeps_the_pair_refused():

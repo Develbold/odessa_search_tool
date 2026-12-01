@@ -252,6 +252,19 @@ class CrawlConfig:
     # export slotting exactly. See README.md.
     reattribute_shifted_parent_cells: bool = True
 
+    # M077: the same-content duplicate collapse's field rollback. The
+    # duplicate-`stable_id` census leaves same-name identities split when the
+    # legacy merge predicate refuses a nested parent set or a family-less
+    # restatement. The evidence route names the positive link -- identical
+    # complete birth data (EXACT_CONTENT), a family-less fragment whose
+    # recorded parent names are a subset of the fuller node's (FRAGMENT), or
+    # two family-bearing nodes whose recorded families are the two halves of
+    # one union (UNION_HALVES) -- and merges only when no direct edge, split
+    # marker, differing year/place/sex/parent name or third competing account
+    # blocks it. ``False`` restores the legacy predicate exactly (and the
+    # final post-withhold merge run is skipped). See README.md.
+    same_content_duplicate_merge: bool = True
+
     # M063/S02 (finding 1): the childlist-row fact-provenance guard's field
     # rollback. A bare children-list row (empty surname cell, two or more
     # name-like tokens after it -- a sibling list, not a ``Surname, Given``

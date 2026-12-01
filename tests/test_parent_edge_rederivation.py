@@ -246,7 +246,9 @@ def test_missing_mother_is_re_derived_and_the_pair_collapses():
     )
     assert _parent_names(graph, full.id) == {FATHER, MOTHER}
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     rederived = _rederivation_changes(changes)
     assert len(rederived) == 1
@@ -271,7 +273,9 @@ def test_missing_father_is_re_derived_from_the_sibling_node():
         graph, partial_parents=(MOTHER,),
     )
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     rederived = _rederivation_changes(changes)
     assert len(rederived) == 1
@@ -285,7 +289,9 @@ def test_re_derivation_logs_a_name_free_ledger_line(caplog):
     _build_same_stable_pair(graph)
 
     with caplog.at_level(logging.DEBUG, logger=_LOG.name):
-        graph.reconcile_family_consistency(VARIANTS, _LOG)
+        graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     lines = [
         record.getMessage() for record in caplog.records
@@ -310,7 +316,9 @@ def test_different_birth_year_is_a_different_person_and_gains_no_parent():
     assert graph.person_stable_id(full) != graph.person_stable_id(partial)
     people_before = len(list(graph.people()))
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     assert _rederivation_changes(changes) == []
     assert len(list(graph.people())) == people_before, "no identity may be minted"
@@ -324,7 +332,9 @@ def test_differently_stated_parent_is_never_replaced():
     fixture = _build_same_stable_pair(graph, partial_parents=(OTHER_FATHER,))
     full, partial = fixture["full"], fixture["partial"]
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     assert _rederivation_changes(changes) == []
     # INV-02: both nodes STATE a parent and the stated parents differ -- the
@@ -338,7 +348,9 @@ def test_recorded_sex_conflict_keeps_the_pair_apart():
     fixture = _build_same_stable_pair(graph, full_sex="M", partial_sex="F")
     full, partial = fixture["full"], fixture["partial"]
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     assert _rederivation_changes(changes) == []
     assert _parent_names(graph, full.id) == {FATHER, MOTHER}
@@ -350,7 +362,9 @@ def test_no_shared_recorded_spouse_means_no_re_derivation():
     fixture = _build_same_stable_pair(graph, shared_spouse=False)
     full, partial = fixture["full"], fixture["partial"]
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     assert _rederivation_changes(changes) == []
     assert _parent_names(graph, full.id) == {FATHER, MOTHER}
@@ -367,7 +381,9 @@ def test_parentless_duplicate_records_no_re_derivation():
     partial = fixture["partial"]
     assert graph.parents_of(partial.id) == []
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     assert _rederivation_changes(changes) == []
     still_alive = partial.id in {person.id for person in graph.people()}
@@ -389,7 +405,9 @@ def test_duplicate_parent_node_counts_as_the_same_cell():
     assert _parent_names(graph, partial.id) == {FATHER}
     people_before = len(list(graph.people()))
 
-    changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    changes = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     rederived = _rederivation_changes(changes)
     assert len(rederived) == 1
@@ -409,7 +427,9 @@ def test_re_derived_cell_carries_the_sibling_edges_evidence_and_statement():
     fixture = _build_duplicate_parent_node_pair(graph)
     partial, mother = fixture["partial"], fixture["mother"]
 
-    graph.reconcile_family_consistency(VARIANTS, _LOG)
+    graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     view = graph.parent_child_view()
     assert view.has_edge(mother.id, partial.id)
@@ -431,11 +451,15 @@ def test_a_second_reconcile_records_no_further_re_derivation():
     graph = PersonGraph()
     fixture = _build_duplicate_parent_node_pair(graph)
 
-    first = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    first = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
     assert len(_rederivation_changes(first)) == 1
     parents_after_first = _parent_names(graph, fixture["partial"].id)
 
-    second = graph.reconcile_family_consistency(VARIANTS, _LOG)
+    second = graph.reconcile_family_consistency(
+        VARIANTS, _LOG, same_content_duplicate_merge=False,
+    )
 
     assert _rederivation_changes(second) == []
     assert _parent_names(graph, fixture["partial"].id) == parents_after_first
@@ -453,6 +477,7 @@ def test_rollback_switch_leaves_the_empty_cell_untouched():
 
     changes = graph.reconcile_family_consistency(
         VARIANTS, _LOG, rederive_missing_parent_edges=False,
+        same_content_duplicate_merge=False,
     )
 
     assert _rederivation_changes(changes) == []

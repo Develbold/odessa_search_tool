@@ -206,24 +206,32 @@ def test_flag_off_restores_the_node_id_refusal():
 
 
 # ---------------------------------------------------------------------------
-# 3. An incomplete statement side stays split (absence of evidence)
+# 3. A statement-less edge: the legacy refusal, the evidence route's merge
 # ---------------------------------------------------------------------------
 
-def test_statement_less_edge_reads_incomplete_and_stays_split():
+def test_statement_less_edge_merges_by_parent_name_but_the_rollback_refuses():
+    """M077: the same-content evidence compares parent NAME keys, so a
+    parent edge that lost its row statement is missing statement detail, not
+    a different parent. The legacy predicate (and its field rollback) still
+    refuses the pair -- that contract stays pinned -- while the default
+    evidence route collapses it."""
     graph, keeper, duplicate = _keeper_and_duplicate(duplicate_statements=False)
 
     assert graph._recorded_parent_statements(duplicate.id) is None
     assert graph._recorded_parent_statements_agree(keeper.id, duplicate.id) is False
     assert graph._duplicate_merge_allowed(
         keeper.id, duplicate.id, [keeper.id, duplicate.id],
+        variant_table=VARIANTS, same_content_duplicate_merge=False,
     ) is False
+    assert graph._duplicate_merge_allowed(
+        keeper.id, duplicate.id, [keeper.id, duplicate.id],
+        variant_table=VARIANTS,
+    ) is True
 
     changes = graph.reconcile_family_consistency(VARIANTS, _LOG)
 
-    assert _merges(changes) == []
-    assert {person.id for person in _survivors(graph, GIVEN, SURNAME)} == {
-        keeper.id, duplicate.id,
-    }
+    assert len(_merges(changes)) == 1
+    assert len(_survivors(graph, GIVEN, SURNAME)) == 1
 
 
 # ---------------------------------------------------------------------------

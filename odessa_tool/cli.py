@@ -229,6 +229,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "whichever cell the crawl recorded first",
     )
     parser.add_argument(
+        "--no-same-content-duplicate-merge", action="store_false",
+        dest="same_content_duplicate_merge", default=True,
+        help="Do not collapse same-name identities that the same-content "
+             "evidence proves are one person (default: collapse). The "
+             "evidence is identical complete birth data (exact content), a "
+             "family-less fragment whose recorded parent names are a subset "
+             "of the fuller node's (a dropped cell, not a different "
+             "statement), or two family-bearing nodes whose recorded "
+             "families are the two halves of one union. Direct edges, the "
+             "concurrent-union and fused-spouse markers, a differing "
+             "year/place/sex/parent name and a third competing account all "
+             "still refuse. Turning this off restores the legacy duplicate "
+             "predicate and skips the final post-withhold merge run",
+    )
+    parser.add_argument(
         "--no-spouse-generation-conflict", action="store_false",
         dest="spouse_generation_conflict_guard", default=True,
         help="Do not withhold a marriage whose two same-surname grooms are "
@@ -661,6 +676,7 @@ def main(argv: list[str] | None = None) -> int:
         merge_cross_document_rows=args.merge_cross_document_rows,
         rederive_missing_parent_edges=args.rederive_missing_parent_edges,
         reattribute_shifted_parent_cells=args.reattribute_shifted_parent_cells,
+        same_content_duplicate_merge=args.same_content_duplicate_merge,
         childlist_row_provenance=args.childlist_row_provenance,
         surname_harvest_guard=args.surname_harvest_guard,
         source_less_mint_guard=args.source_less_mint_guard,

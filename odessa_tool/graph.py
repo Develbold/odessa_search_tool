@@ -15,6 +15,7 @@ import logging
 import re
 from collections import deque
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Iterable, Literal
 
 import networkx as nx
@@ -38,6 +39,7 @@ from .normalization import (
     PersonKey,
     VariantTable,
     canonical_place,
+    load_variant_table,
     normalize_display_casing,
     normalize_name,
     normalize_place,
@@ -68,6 +70,34 @@ MAX_DISTINCT_SPOUSES = 2
 #: second marriage. A legitimate serial remarriage into the same family --
 #: a widow marrying the son years later -- sits outside this window.
 MAX_SPOUSE_GENERATION_YEAR_DELTA = 1
+
+#: M077: the same-content duplicate collapse's evidence classes. Each names
+#: the positive link proving two same-name identities are one person's
+#: records, so a merge decision says WHY it merged rather than only which
+#: guard it passed.
+IDENTITY_EVIDENCE_EXACT = "exact-content"
+IDENTITY_EVIDENCE_FRAGMENT = "fragment"
+IDENTITY_EVIDENCE_UNION = "union-halves"
+
+#: M077: a spouse edge moved onto a surviving identity by a duplicate merge
+#: is withheld when the two stated birth years are farther apart than this.
+#: Reuses the mother/child biological bound sanity.py already owns rather
+#: than inventing a new plausibility number: a gap this wide cannot be one
+#: marriage, and a missing year on either side is silence, never a refusal.
+MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS = MAX_MOTHER_CHILD_GAP_YEARS
+
+
+@lru_cache(maxsize=1)
+def _shipped_variant_table() -> VariantTable:
+    """The shipped variant table, read once per process.
+
+    ``_duplicate_merge_allowed`` accepts an explicit table from the crawl (the
+    only production caller); a direct test call that omits it still reads the
+    same curated spelling authority rather than silently falling back to a
+    narrower rule. Cached here so a per-pair predicate never re-reads the JSON.
+    """
+    return load_variant_table()
+
 
 # How far an edge moves you between generations, walking person_a ->
 # person_b. Parent-child edges always point parent -> child (see
@@ -4383,6 +4413,7 @@ class PersonGraph:
         reattribute_shifted_parent_cells: bool = True,
         residual_same_statement_merge: bool = True,
         day_level_birth_tolerance: bool = True,
+        same_content_duplicate_merge: bool = True,
     ) -> list[FamilyConsistencyChange]:
         """Final family-consistency pass, run after fact ingestion and
         before export.
@@ -4572,6 +4603,7 @@ class PersonGraph:
             variant_table, changes, log,
             residual_same_statement_merge=residual_same_statement_merge,
             day_level_birth_tolerance=day_level_birth_tolerance,
+            same_content_duplicate_merge=same_content_duplicate_merge,
         )
         before_spouse_repair = len(changes)
         self._reassign_mismatched_spouse_edges(variant_table, changes, log)
@@ -4589,6 +4621,7 @@ class PersonGraph:
                 variant_table, changes, log,
                 residual_same_statement_merge=residual_same_statement_merge,
                 day_level_birth_tolerance=day_level_birth_tolerance,
+                same_content_duplicate_merge=same_content_duplicate_merge,
             )
         if reattribute_shifted_parent_cells:
             # Sub-pass 5c runs after 5b and the merge re-run so every parent
@@ -4607,6 +4640,19 @@ class PersonGraph:
             self._reattach_death_before_family_edges(variant_table, changes, log)
         self._link_child_birth_death_records(variant_table, changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
+        if same_content_duplicate_merge:
+            # M077: the withhold passes above can leave an identity hollow
+            # (its recorded family was moved or withheld after the last merge
+            # run), which is exactly the shape the same-content evidence
+            # collapses. Run the merge once more over the final topology; the
+            # predicate is idempotent, so an unchanged graph costs one group
+            # walk and merges nothing.
+            self._merge_duplicate_identities(
+                variant_table, changes, log,
+                residual_same_statement_merge=residual_same_statement_merge,
+                day_level_birth_tolerance=day_level_birth_tolerance,
+                same_content_duplicate_merge=same_content_duplicate_merge,
+            )
         # Last, so the notes describe the surviving identities rather than a
         # pair a later sub-pass went on to merge or move.
         self._note_withheld_duplicate_restatements(variant_table, log)
@@ -5928,10 +5974,354 @@ class PersonGraph:
                 return False
         return True
 
+    # ------------------------------------------------------------------
+    # Same-content duplicate evidence (M077)
+    # ------------------------------------------------------------------
+
+    def _identity_name_key(
+        self, person_id: str, variant_table: VariantTable,
+    ) -> tuple[str, str] | None:
+        """The canonical matchable ``(given, surname)`` key for one node.
+
+        ``None`` for a missing person or a D-08 partial name -- the same
+        never-match-on-one-name-part rule ``person_identity_key`` applies
+        everywhere else."""
+        person = self._people.get(person_id)
+        if person is None:
+            return None
+        key = person_identity_key(
+            normalize_display_casing(person.primary_given),
+            normalize_display_casing(person.primary_surname),
+            variant_table,
+        )
+        if not key.is_matchable:
+            return None
+        return key.given, key.surname
+
+    def _parent_name_keys(
+        self, person_id: str, variant_table: VariantTable,
+    ) -> set[tuple[str, str]]:
+        """The canonical name keys of one node's recorded parents.
+
+        Read through the shared family index, so this is the same parent
+        data every other per-person helper sees. A parent whose own name is
+        not matchable (D-08) contributes nothing: a partial name cannot
+        prove a parent shared with another node."""
+        keys: set[tuple[str, str]] = set()
+        for parent_id in self.parents_of(person_id):
+            parent = self._people.get(parent_id)
+            if parent is None:
+                continue
+            key = person_identity_key(
+                normalize_display_casing(parent.primary_given),
+                normalize_display_casing(parent.primary_surname),
+                variant_table,
+            )
+            if key.is_matchable:
+                keys.add((key.given, key.surname))
+        return keys
+
+    @staticmethod
+    def _parent_name_sets_compatible(
+        left: set[tuple[str, str]], right: set[tuple[str, str]],
+    ) -> bool:
+        """Is one recorded parent set missing data rather than a different
+        statement?
+
+        An empty side is silence; a nested side is a dropped cell (the
+        parent the other node states is the same person, so the sets are
+        one statement with a cell missing); an equal set is the same pair.
+        Two non-empty sets that overlap only partly -- a stated different
+        parent -- are the INV-02 different-parent bucket and are never
+        treated as missing data here."""
+        if not left or not right:
+            return True
+        return left <= right or right <= left
+
+    @staticmethod
+    def _full_date_equal(left: str | None, right: str | None) -> bool:
+        """Do two stated dates agree on year, month AND day?
+
+        Positive identity evidence only: a partial date (a bare year or
+        year+month) is not a full match. Places are compared separately by
+        ``_birth_data_compatible``."""
+        if not left or not right:
+            return False
+        left_date, right_date = parse_date(left), parse_date(right)
+        if left_date is None or right_date is None:
+            return False
+        return (
+            left_date.year == right_date.year
+            and left_date.month is not None
+            and right_date.month is not None
+            and left_date.day is not None
+            and right_date.day is not None
+            and left_date.month == right_date.month
+            and left_date.day == right_date.day
+        )
+
+    def _union_halves(self, first_id: str, second_id: str) -> bool:
+        """Are the two nodes' recorded families the two halves of ONE union?
+
+        The measured shape: one duplicate holds the children (their co-parent
+        recorded) and the other holds the spouse edge to that same co-parent.
+        Four structural links, any one sufficient, all read from the
+        source's own recorded edges:
+
+        * a shared spouse or a shared child;
+        * a spouse of one is a recorded parent of the other's child;
+        * one node's child names the other node's spouse as its other
+          parent (the split-spouse shape).
+
+        No name comparison and no similarity measure participates."""
+        first_spouses = set(self.spouses_of(first_id))
+        second_spouses = set(self.spouses_of(second_id))
+        first_children = set(self.children_of(first_id))
+        second_children = set(self.children_of(second_id))
+        if first_spouses & second_spouses or first_children & second_children:
+            return True
+        for spouse_id in first_spouses:
+            if set(self.children_of(spouse_id)) & second_children:
+                return True
+        for spouse_id in second_spouses:
+            if set(self.children_of(spouse_id)) & first_children:
+                return True
+        for child_id in first_children:
+            if second_spouses & set(self.parents_of(child_id)):
+                return True
+        for child_id in second_children:
+            if first_spouses & set(self.parents_of(child_id)):
+                return True
+        return False
+
+    def _third_account_conflicts(
+        self, fragment_id: str, account_id: str, group_ids: list[str],
+    ) -> bool:
+        """Would collapsing this fragment onto this account be a guess
+        between two accounts?
+
+        A third data-bearing identity in the same name group that is
+        COMPATIBLE with the fragment's stated data and CONTRADICTS the
+        account's is a second account the fragment could equally restate.
+        Merging then would pick one of them -- the INV-02 guess the legacy
+        predicate's ``_one_agreeing_vital_account`` guard already refuses.
+        A third identity that agrees with the account (or lacks vital data)
+        is not a competing reading and does not block the merge."""
+        for other_id in group_ids:
+            if other_id in (fragment_id, account_id):
+                continue
+            other = self._people.get(other_id)
+            if other is None or not self._has_vital_facts(other):
+                continue
+            if not self._birth_data_compatible(
+                fragment_id, other_id, day_level_birth_tolerance=True,
+            ):
+                continue
+            if not self._birth_data_compatible(
+                account_id, other_id, day_level_birth_tolerance=True,
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _spouse_birth_gap_implausible(keeper: Person, spouse: Person) -> bool:
+        """Could these two stated birth years not be one marriage?
+
+        Used only when a duplicate merge would MOVE a spouse edge onto the
+        survivor. A missing year on either side is silence and never
+        withholds; a gap past ``MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS`` cannot be
+        one marriage, so the edge is withheld rather than created (INV-03).
+        An ordinary wide-age-gap marriage sits far below the bound."""
+        keeper_year = _extract_year(keeper.birth_year)
+        spouse_year = _extract_year(spouse.birth_year)
+        if keeper_year is None or spouse_year is None:
+            return False
+        return abs(keeper_year - spouse_year) > MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS
+
+    def _only_implausible_spouse_family(self, person_id: str) -> bool:
+        """Is this node's only recorded family an impossible spouse edge?
+
+        The measured shape: a same-named fragment minted by the grandparent
+        derivation carries one spouse edge to a partner born more than a
+        generation away, and no children of its own. That edge cannot be one
+        marriage (the same bound the moved-edge withhold uses), so the node
+        has no independent family to keep it apart from the account it
+        duplicates. A node with children, no spouse, or a plausible spouse is
+        not this shape."""
+        person = self._people.get(person_id)
+        if person is None or self.children_of(person_id):
+            return False
+        spouses = self.spouses_of(person_id)
+        if len(spouses) != 1:
+            return False
+        spouse = self._people.get(spouses[0])
+        return spouse is not None and self._spouse_birth_gap_implausible(
+            person, spouse,
+        )
+
+    def _identity_evidence(
+        self, keeper_id: str, duplicate_id: str, group_ids: list[str],
+        variant_table: VariantTable, *,
+        day_level_birth_tolerance: bool = True,
+    ) -> str | None:
+        """The positive link proving two same-name identities are one
+        person's records, or ``None`` when they stay split.
+
+        This is the single decision the same-content duplicate collapse is
+        built on (M077). It never compares name spellings by similarity: the
+        name keys must be canonically EQUAL (the curated variant table is the
+        only spelling authority), and then exactly one of three positive
+        evidence classes is required:
+
+        ``IDENTITY_EVIDENCE_EXACT``
+            identical complete birth date (year, month, day) and a
+            compatible stated place;
+        ``IDENTITY_EVIDENCE_FRAGMENT``
+            one side has no recorded family of its own and its recorded
+            parent name keys are a subset of the other's (a dropped cell,
+            not a different statement), or both are family-less with a
+            shared recorded parent name; and
+        ``IDENTITY_EVIDENCE_UNION``
+            two family-bearing identities whose recorded families are the
+            two halves of one union (``_union_halves``).
+
+        The machinery's existing statements of two people are checked first
+        and always refuse: a direct relationship edge, a concurrent-union
+        split, a family that postdates a stated death, two distinct dated
+        death events, and two stated different sexes. Birth data and parent
+        names must also be compatible (missing is silence, a stated
+        difference is refusal), and a same-year-only pair never merges across
+        differing years.
+
+        A FRAGMENT pair is additionally refused when a third data-bearing
+        identity could equally be the account the fragment restates
+        (``_third_account_conflicts``): the merge must be the only reading,
+        not a pick between two."""
+        if keeper_id == duplicate_id:
+            return None
+        keeper = self._people.get(keeper_id)
+        duplicate = self._people.get(duplicate_id)
+        if keeper is None or duplicate is None:
+            return None
+        keeper_key = self._identity_name_key(keeper_id, variant_table)
+        duplicate_key = self._identity_name_key(duplicate_id, variant_table)
+        if keeper_key is None or duplicate_key is None or keeper_key != duplicate_key:
+            return None
+        if self.relation_types_between(keeper_id, duplicate_id):
+            return None
+        if self._holds_concurrent_union_evidence(keeper_id, duplicate_id):
+            return None
+        if self._family_postdates_stated_death(keeper_id, duplicate_id):
+            return None
+        if not self._death_data_compatible(keeper_id, duplicate_id):
+            return None
+        if keeper.sex and duplicate.sex and keeper.sex != duplicate.sex:
+            return None
+        # The child birth/death event-linking pass (M050) owns the shape where
+        # one node states only a birth and the other only a death: it has the
+        # death-after-birth window and the "exactly one death identity"
+        # ambiguity rule. Do not pre-empt it with a generic duplicate merge;
+        # if its guards decline, both records stay separate (INV-02).
+        keeper_birth = bool(keeper.birth_year or keeper.birth_place)
+        keeper_death = bool(
+            keeper.death_year or keeper.death_place or keeper.death_context
+        )
+        duplicate_birth = bool(duplicate.birth_year or duplicate.birth_place)
+        duplicate_death = bool(
+            duplicate.death_year or duplicate.death_place or duplicate.death_context
+        )
+        if (
+            (keeper_birth and not keeper_death
+             and duplicate_death and not duplicate_birth)
+            or (duplicate_birth and not duplicate_death
+                and keeper_death and not keeper_birth)
+        ):
+            return None
+        if not self._birth_data_compatible(
+            keeper_id, duplicate_id,
+            day_level_birth_tolerance=day_level_birth_tolerance,
+        ):
+            return None
+        keeper_year = _extract_year(keeper.birth_year)
+        duplicate_year = _extract_year(duplicate.birth_year)
+        if (
+            keeper_year is not None
+            and duplicate_year is not None
+            and keeper_year != duplicate_year
+        ):
+            return None
+        keeper_parents = self._parent_name_keys(keeper_id, variant_table)
+        duplicate_parents = self._parent_name_keys(duplicate_id, variant_table)
+        if not self._parent_name_sets_compatible(keeper_parents, duplicate_parents):
+            return None
+        keeper_family = self._has_family_structure(keeper_id)
+        duplicate_family = self._has_family_structure(duplicate_id)
+        union = self._union_halves(keeper_id, duplicate_id)
+        full_date_equal = self._full_date_equal(
+            keeper.birth_year, duplicate.birth_year,
+        )
+        if keeper_family and duplicate_family and not union:
+            # Two surviving accounts with their own disjoint families are two
+            # people, exactly as the legacy redundancy gate decides -- UNLESS
+            # one side's only family structure is a generation-impossible
+            # spouse edge. That is not a second family; it is the measured
+            # grandparent-derivation artifact, and the merge withholds it
+            # rather than carrying it onto the survivor.
+            if not (
+                full_date_equal
+                and (
+                    self._only_implausible_spouse_family(keeper_id)
+                    or self._only_implausible_spouse_family(duplicate_id)
+                )
+            ):
+                return None
+        shared_parent = bool(keeper_parents & duplicate_parents)
+        if not (full_date_equal or shared_parent or union):
+            return None
+        if keeper_family and not duplicate_family:
+            fragment_id, account_id = duplicate_id, keeper_id
+        elif duplicate_family and not keeper_family:
+            fragment_id, account_id = keeper_id, duplicate_id
+        else:
+            fragment_id, account_id = (
+                (duplicate_id, keeper_id)
+                if self._identity_fact_score(duplicate_id)
+                <= self._identity_fact_score(keeper_id)
+                else (keeper_id, duplicate_id)
+            )
+        if not union:
+            fragment_parents = (
+                keeper_parents if fragment_id == keeper_id else duplicate_parents
+            )
+            account_parents = (
+                keeper_parents if account_id == keeper_id else duplicate_parents
+            )
+            # The fragment may be MISSING a parent cell, never CARRY an extra
+            # one: a parent the account does not state is a different-parent
+            # statement (or a structurally invalid third parent), not a
+            # dropped edge. Only the subset direction is missing data.
+            if (
+                fragment_parents
+                and account_parents
+                and not fragment_parents <= account_parents
+            ):
+                return None
+        if not union and self._third_account_conflicts(
+            fragment_id, account_id, group_ids,
+        ):
+            return None
+        if full_date_equal:
+            return IDENTITY_EVIDENCE_EXACT
+        if union:
+            return IDENTITY_EVIDENCE_UNION
+        return IDENTITY_EVIDENCE_FRAGMENT
+
     def _duplicate_merge_allowed(
         self, keeper_id: str, duplicate_id: str, group_ids: list[str],
         *, residual_same_statement_merge: bool = True,
         day_level_birth_tolerance: bool = True,
+        variant_table: VariantTable | None = None,
+        same_content_duplicate_merge: bool = True,
     ) -> bool:
         """Would merging these two same-named identities be a conservative
         duplicate collapse rather than a guess between two real people?
@@ -5975,9 +6365,26 @@ class PersonGraph:
         same-year refusal; the marker guards run first, and the death,
         parent-set, anchor and redundancy checks still decide. The losing
         year survives on the keeper as a non-winning statement and a review
-        note records the collapse."""
+        note records the collapse.
+
+        M077 adds the evidence-based same-content route ahead of this legacy
+        body: ``_identity_evidence`` names the positive link (exact content,
+        a dropped-parent fragment, or the two halves of one union) and the
+        hard guards are re-checked there, so an evidenced pair merges even
+        when the legacy parent-set/redundancy clauses would refuse it.
+        ``same_content_duplicate_merge=False`` (the field rollback) restores
+        the legacy body exactly; the route is also skipped when
+        ``residual_same_statement_merge`` is False, so that older rollback
+        keeps restoring the pre-M068/S03 decision in full."""
         if keeper_id == duplicate_id:
             return False
+        if same_content_duplicate_merge and residual_same_statement_merge:
+            table = variant_table or _shipped_variant_table()
+            if self._identity_evidence(
+                keeper_id, duplicate_id, group_ids, table,
+                day_level_birth_tolerance=day_level_birth_tolerance,
+            ) is not None:
+                return True
         if self.relation_types_between(keeper_id, duplicate_id):
             return False
         # M061/S02: two identities that each hold their own union, with the
@@ -6105,6 +6512,7 @@ class PersonGraph:
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
         *, residual_same_statement_merge: bool = True,
         day_level_birth_tolerance: bool = True,
+        same_content_duplicate_merge: bool = True,
     ) -> None:
         """Collapse the duplicate same-named nodes the family rules prove are
         one person (see ``_duplicate_merge_allowed``), preserving the keeper
@@ -6114,7 +6522,9 @@ class PersonGraph:
         relaxation into the predicate; False restores the pre-S03 node-id
         parent-set refusal exactly. ``day_level_birth_tolerance`` threads the
         S03 same-year date relaxation; False restores the pre-S03
-        year+month+day comparison exactly."""
+        year+month+day comparison exactly. ``same_content_duplicate_merge``
+        (M077) threads the evidence-based same-content route and its field
+        rollback; False restores the legacy predicate exactly."""
         for group_ids in self._identity_groups(variant_table):
             while True:
                 present = [pid for pid in group_ids if pid in self._people]
@@ -6127,6 +6537,8 @@ class PersonGraph:
                             first_id, second_id, present,
                             residual_same_statement_merge=residual_same_statement_merge,
                             day_level_birth_tolerance=day_level_birth_tolerance,
+                            variant_table=variant_table,
+                            same_content_duplicate_merge=same_content_duplicate_merge,
                         ):
                             continue
                         keeper_id = max(
@@ -6232,6 +6644,7 @@ class PersonGraph:
         duplicate = self._people[duplicate_id]
 
         moved_edges: list[Relationship] = []
+        withheld_spouse_ids: set[str] = set()
         for rel in list(self.relationships()):
             if rel.type == "parent-child":
                 if rel.person_b == duplicate_id:
@@ -6247,6 +6660,25 @@ class PersonGraph:
                     new_a, new_b = rel.person_a, keeper_id
                 else:
                     continue
+                if rel.type == "spouse":
+                    # M077: a merge must never CREATE an impossible marriage.
+                    # The duplicate may hold a wrong-generation spouse edge
+                    # (the measured grandparent-derivation artifact); moving
+                    # it onto the survivor would put a partner more than a
+                    # generation away on the merged record. Withhold the edge
+                    # and keep the person, exactly the INV-03 shape.
+                    other_id = (
+                        rel.person_b if rel.person_a == duplicate_id
+                        else rel.person_a
+                    )
+                    spouse = self._people.get(other_id)
+                    if (
+                        other_id != keeper_id
+                        and spouse is not None
+                        and self._spouse_birth_gap_implausible(keeper, spouse)
+                    ):
+                        withheld_spouse_ids.add(other_id)
+                        continue
             if new_a == new_b:
                 continue
             if rel.type in ("spouse", "sibling"):
@@ -6398,6 +6830,32 @@ class PersonGraph:
                 if self.relation_types_between(rel.person_a, rel.person_b) - {rel.type}:
                     continue
             self.add_relationship(rel)
+
+        # M077: record the spouse edges the merge refused to move. INV-03: the
+        # edge is withheld, both people stay, and both carry the reason.
+        for other_id in sorted(withheld_spouse_ids, key=lambda pid: int(pid[1:])):
+            other = self._people.get(other_id)
+            if other is None:
+                continue
+            note = (
+                "Spouse edge withheld when this identity absorbed a duplicate "
+                "record: the recorded partner's stated birth year is more "
+                "than a plausible generation away from this person's, so the "
+                "pair cannot be one marriage -- verify against the source "
+                "documents."
+            )
+            for recipient in (keeper, other):
+                if note not in recipient.notes:
+                    recipient.notes.append(note)
+            self._record_consistency_change(
+                changes, logger,
+                action="withhold-spouse",
+                reason="moved-generation-gap",
+                person_id=keeper_id,
+                related_ids=(other_id,),
+                birth_year=keeper.birth_year,
+                death_year=keeper.death_year,
+            )
 
         self._record_consistency_change(
             changes, logger,
