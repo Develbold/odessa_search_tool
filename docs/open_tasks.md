@@ -130,6 +130,11 @@ re-measure below replaces this projection once a warm-cache run is available.
    The SEX half is measured (2026-12-01): the structured-citation shape was
    rejected by Gramps and is now a NOTE; the fix still owes a live Gramps
    import of a new export, plus the size delta.
+   **Live import verified (2026-12-01, operator):** a fresh export of the
+   fixed writer imported into Gramps with no errors -- the four
+   `2 SOUR`/`Skipped subordinate line` warnings are gone and the sex
+   provenance arrives as a `NOTE`. The real-export size delta in item 1
+   is still unmeasured.
 
 ## 5. A warm re-run is CPU-bound, and `normalize_name` is most of it (M011/S02 T05 adds the measured shared-pass record)
 
