@@ -118,6 +118,19 @@ class CrawlConfig:
     # Empty by default: no subjects means byte-identical behaviour.
     search_subjects: tuple[tuple[str, str], ...] = ()
 
+    # T004: family-sheet children are recorded from surname-less rows (the
+    # child row carries only a given name; extraction inherits the sheet's
+    # surname), so a cold search by the child's own name never finds them --
+    # they surface only via a parent crawl.  This default-on fix queues each
+    # child stated by a visited family sheet as a terminal direct search
+    # subject at max_tree_search_depth, reusing the search_subjects/recall
+    # terminal contract: one deduped, serial search per child, its relatives
+    # recorded but never queued, and a terminal subject's own document never
+    # extending the discovery.  False is the rollback switch and the test
+    # control -- it restores the pre-fix traversal exactly (the ordinary hop
+    # gate only), and max_tree_search_depth 0 stays root-only either way.
+    search_family_sheet_children: bool = True
+
     # Politeness
     request_delay_seconds: float = 1.0
     contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email

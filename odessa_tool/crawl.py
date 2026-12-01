@@ -2769,6 +2769,7 @@ def process_search_hit(
     logger: logging.Logger,
     queue: "deque[tuple[str, str, int]] | SearchQueue | None" = None,
     visited_identities: set[tuple[str, str]] | None = None,
+    terminal_subjects: set[tuple[str, str]] | None = None,
 ) -> None:
     """Process one search hit: the per-(subject, document) engine unit --
     everything run_crawl does with a hit once its text is resolved, with
@@ -2782,10 +2783,14 @@ def process_search_hit(
 
     Extracted verbatim from run_crawl's hit loop, behavior-preserving:
     run_crawl passes its real ``queue`` and ``visited_identities``, so
-    the two BFS queue-growth gates below behave exactly as before.
+    the BFS queue-growth gates below behave exactly as before.
+    ``terminal_subjects`` is the run's set of terminal direct-search
+    identities (review recall seeds, explicit search subjects, and the
+    family-sheet children queued below): a subject in that set is read for
+    its own facts but its document discovers nothing further.
 
     With ``queue=None`` (the offline replay) no BFS growth happens: the
-    two queue-growth gates are guarded on ``queue is not None``, which
+    queue-growth gates are guarded on ``queue is not None``, which
     also means ``config`` is never read on that path -- a queue-less
     caller may pass ``config=None`` (the caller owns depth bookkeeping;
     judgments do not consult generations). ``visited_identities`` is
@@ -2805,6 +2810,27 @@ def process_search_hit(
 
     subject_key = person_identity_key(given, surname, variant_table)
     identity = (subject_key.given, subject_key.surname)
+
+    # T004: a family sheet records its children from surname-less rows, so a
+    # child named only by its given name is invisible to a cold search by its
+    # own name unless the run searches for it.  The visited sheet is the one
+    # place the child's (given, family-sheet surname) pair is known: each
+    # family-sheet parent-child edge recorded below queues that pair as a
+    # terminal direct search subject at max_tree_search_depth -- the same
+    # terminal contract as config.search_subjects and the review recall seeds
+    # (its own document is read, its relatives are never queued).  A terminal
+    # subject's own document discovers nothing further, so the added requests
+    # stay bounded by the corpus and the run's request budget.  Rollback:
+    # search_family_sheet_children False, or max_tree_search_depth 0
+    # (root-only), restores the pre-fix traversal exactly.
+    discover_family_sheet_children = (
+        queue is not None
+        and config is not None
+        and getattr(config, "search_family_sheet_children", True)
+        and config.max_tree_search_depth > 0
+        and (terminal_subjects is None or identity not in terminal_subjects)
+    )
+    family_sheet_children: list[tuple[str, str]] = []
 
     extraction = extract_relatives(
         text, given, surname, document_url,
@@ -4101,6 +4127,18 @@ def process_search_hit(
             ),
         ))
 
+        # T004: only an edge that was actually recorded may source a search
+        # subject -- the INV-03 rejection paths above already continued, so a
+        # withheld edge never queues anything.  The pair is deduped at the
+        # enqueue below (a sheet states the same child once per parent cell).
+        if (
+            discover_family_sheet_children
+            and pcf.parent_cell_origin == "family_sheet"
+            and child_given
+            and child_surname
+        ):
+            family_sheet_children.append((child_given, child_surname))
+
         for key, key_given, key_surname, key_id, is_parent_cell in (
             (parent_key, parent_given, parent_surname, parent_person.id, pcf.parent_cell_only),
             (child_key, child_given, child_surname, child_person.id, False),
@@ -4894,6 +4932,35 @@ def process_search_hit(
             ):
                 queue.append((key_given, key_surname, depth + 1))
 
+    # T004: queue every surname-less family-sheet child as a terminal direct
+    # search subject at max_tree_search_depth -- the contract the recall seeds
+    # and explicit search subjects already use.  Canonical-identity dedupe
+    # against the visited set, the entries the ordinary hop gates above
+    # already queued (a child inside the hop budget keeps that baseline
+    # entry, and its own document may still discover its children) and the
+    # terminal set keeps one search per child.  Only the children queued by
+    # this path become terminal: a terminal subject's own document discovers
+    # nothing further, which bounds the added requests to the corpus and the
+    # run's request budget.
+    if discover_family_sheet_children and family_sheet_children:
+        for child_given, child_surname in family_sheet_children:
+            child_key = person_identity_key(child_given, child_surname, variant_table)
+            if not _identity_gate_allows(child_key):
+                continue
+            child_identity = (child_key.given, child_key.surname)
+            if visited_identities is not None and child_identity in visited_identities:
+                continue
+            if terminal_subjects is not None and child_identity in terminal_subjects:
+                continue
+            if any(
+                person_identity_key(pending_given, pending_surname, variant_table) == child_key
+                for pending_given, pending_surname, _pending_depth in queue
+            ):
+                continue
+            if terminal_subjects is not None:
+                terminal_subjects.add(child_identity)
+            queue.append((child_given, child_surname, config.max_tree_search_depth))
+
 
 @dataclass
 class _RecallSeedStats:
@@ -5621,6 +5688,10 @@ def run_crawl(
 
     queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
     queue.append((config.given_name, config.surname, 0))
+    # T004: the identities whose own document must discover nothing further
+    # -- the terminal contract recall seeds and explicit subjects already
+    # have, extended by the family-sheet children process_search_hit queues.
+    terminal_subjects: set[tuple[str, str]] = set()
     for seed_given, seed_surname in recall_seeds:
         # D090: review recalls seed as a terminal direct subject at the max
         # tree-search depth.  The seed is searched for its own facts like the
@@ -5630,6 +5701,8 @@ def run_crawl(
         # metadata; relationships are built from documents as always
         # (INV-01/INV-03), never fabricated.
         queue.append((seed_given, seed_surname, config.max_tree_search_depth))
+        seed_key = person_identity_key(seed_given, seed_surname, variant_table)
+        terminal_subjects.add((seed_key.given, seed_key.surname))
 
     if config.search_subjects:
         # F2 (docs/open_tasks.md section 55): explicit terminal direct
@@ -5657,6 +5730,8 @@ def run_crawl(
             explicit_subjects.append((subject_given, subject_surname))
         for subject_given, subject_surname in explicit_subjects:
             queue.append((subject_given, subject_surname, config.max_tree_search_depth))
+            subject_key = person_identity_key(subject_given, subject_surname, variant_table)
+            terminal_subjects.add((subject_key.given, subject_key.surname))
         logger.info(
             "Explicit search subjects: %d queued as terminal direct searches "
             "(%d duplicate(s) skipped).",
@@ -5861,6 +5936,7 @@ def run_crawl(
                 graph, person, given, surname, text, hit.document_url, depth,
                 config, variant_table, logger, queue=queue,
                 visited_identities=visited_identities,
+                terminal_subjects=terminal_subjects,
             )
 
         if budget_exhausted:
