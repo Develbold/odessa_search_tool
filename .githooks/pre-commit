@@ -15,17 +15,19 @@
 #      section 59: .gsd-exec-tmp-*/, .gsd-uat-tmp/, .artifacts/ and a
 #      tracked odessa_results symlink). Those paths are working artifacts,
 #      never source: if any is in the index this hook fails CLOSED. The
-#      check is watchlist-independent by design -- it must fire in exactly
-#      the worktree state where the personal-data scan can only skip.
+#      operator watchlist itself (personal_data_watchlist.txt) is in the
+#      same class: force-adding it must fail closed too. The check is
+#      watchlist-independent by design -- it must fire in exactly the
+#      worktree state where the personal-data scan can only skip.
 #
 #   2. The personal-data scan. The watchlist
-#      (.gsd/personal_data_watchlist.txt) is deliberately uncommitted
-#      operator state, so a fresh clone necessarily has no watchlist. In
-#      that state the hook skips LOUDLY instead of blocking every commit
-#      (decision K002): a clone without operator data cannot run the scan,
-#      and pretending otherwise would train people to bypass the hook.
-#      Inside a `.gsd-worktrees/<id>` checkout the watchlist lives in the
-#      parent clone, so it is resolved there rather than skipped (MEM015:
+#      (personal_data_watchlist.txt at the repository root) is deliberately
+#      uncommitted operator state, so a fresh clone necessarily has no
+#      watchlist. In that state the hook skips LOUDLY instead of blocking
+#      every commit (decision K002): a clone without operator data cannot run
+#      the scan, and pretending otherwise would train people to bypass the
+#      hook. Inside a `.gsd-worktrees/<id>` checkout the watchlist lives in
+#      the parent clone, so it is resolved there rather than skipped (MEM015:
 #      the watchlist is uncommitted single-copy operator state).
 set -u
 
@@ -42,7 +44,7 @@ cd "$repo_root" || exit 1
 # reads (`git ls-files | grep -E '^\.(gsd-exec-tmp|gsd-uat-tmp|artifacts)'`).
 operator_artifacts=$(
     git ls-files 2>/dev/null |
-        grep -E '(^|/)(\.gsd-exec-tmp-[^/]*|\.gsd-uat-tmp|\.artifacts|odessa_results)(/|$)'
+        grep -E '(^|/)(\.gsd-exec-tmp-[^/]*|\.gsd-uat-tmp|\.artifacts|odessa_results|personal_data_watchlist\.txt)(/|$)'
 ) || operator_artifacts=""
 
 if [ -n "$operator_artifacts" ]; then
@@ -50,10 +52,10 @@ if [ -n "$operator_artifacts" ]; then
         "pre-commit: BLOCKED INV-05 -- operator-artifact path(s) are staged for commit:" >&2
     printf '%s\n' "$operator_artifacts" | sed 's/^/  - /' >&2
     printf '%s\n' \
-        "These are executor temp dumps, browser artifacts or the real-output" \
-        "symlink (docs/open_tasks.md section 59); they are never source." \
-        "Unstage them. history is NOT cleaned by this guard -- replace the" \
-        "rows, do not weaken the guard." >&2
+        "These are executor temp dumps, browser artifacts, the real-output" \
+        "symlink, or the operator watchlist (docs/open_tasks.md section 59);" \
+        "they are never source. Unstage them. history is NOT cleaned by this" \
+        "guard -- replace the rows, do not weaken the guard." >&2
     exit 1
 fi
 
@@ -61,17 +63,17 @@ fi
 #
 # Watchlist precedence: the checkout's own copy, then -- only for the
 # documented `.gsd-worktrees/<id>` layout -- the parent clone's copy at
-# `<worktree>/../../.gsd/personal_data_watchlist.txt`. A plain checkout never
+# `<worktree>/../../personal_data_watchlist.txt`. A plain checkout never
 # looks outside itself, so the resolution cannot surprise an ordinary clone.
-watchlist="$repo_root/.gsd/personal_data_watchlist.txt"
+watchlist="$repo_root/personal_data_watchlist.txt"
 watchlist_origin="this checkout"
 
 if [ ! -f "$watchlist" ]; then
     case "$repo_root" in
         */.gsd-worktrees/*)
             parent_root=$(CDPATH= cd -- "$repo_root/../.." 2>/dev/null && pwd) || parent_root=""
-            if [ -n "$parent_root" ] && [ -f "$parent_root/.gsd/personal_data_watchlist.txt" ]; then
-                watchlist="$parent_root/.gsd/personal_data_watchlist.txt"
+            if [ -n "$parent_root" ] && [ -f "$parent_root/personal_data_watchlist.txt" ]; then
+                watchlist="$parent_root/personal_data_watchlist.txt"
                 watchlist_origin="parent clone"
             fi
             ;;

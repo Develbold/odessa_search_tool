@@ -4,7 +4,7 @@ Section 59 of ``docs/open_tasks.md`` records the failure this file exists to
 prevent: an unattended working-tree snapshot swept an executor temp dump
 (``.gsd-exec-tmp-*/``, ``.gsd-uat-tmp/``, ``.artifacts/``, a tracked
 ``odessa_results`` symlink) into git history. The hook did not fire because
-the milestone worktree carries no ``.gsd/personal_data_watchlist.txt``
+the milestone worktree carries no ``personal_data_watchlist.txt`` at its root
 (watchlists are deliberately uncommitted operator state), so it took its
 designed loud-skip path -- exactly the state where a snapshot commit needs
 a gate and had none.
@@ -13,7 +13,7 @@ The hardened hook lands both halves of section 59's option 1:
 
   * **Watchlist resolution across the worktree boundary.** Inside the
     documented ``.gsd-worktrees/<id>`` layout the hook reads the parent
-    clone's watchlist (``<worktree>/../../.gsd/personal_data_watchlist.txt``)
+    clone's watchlist (``<worktree>/../../personal_data_watchlist.txt``)
     so the personal-data scan actually runs instead of skipping. A plain
     checkout never looks outside itself.
   * **Operator-artifact fail-closed.** Any staged/indexed path in the
@@ -164,7 +164,7 @@ def test_worktree_resolves_parent_clone_watchlist_and_runs_the_scan(tmp_path):
     skipping. This is the resolution half of section 59's guard gap."""
     parent = tmp_path / "parent_clone"
     _write_watchlist(
-        parent / ".gsd" / "personal_data_watchlist.txt", f"uni:{CANARY}"
+        parent / "personal_data_watchlist.txt", f"uni:{CANARY}"
     )
     worktree = parent / ".gsd-worktrees" / "Mtest"
     _init_repo(worktree)
@@ -212,7 +212,7 @@ def test_plain_checkout_never_resolves_a_parent_watchlist(tmp_path):
     the hook still skips loudly and never scans an unrelated tree."""
     grandparent = tmp_path / "grandparent"
     _write_watchlist(
-        grandparent / ".gsd" / "personal_data_watchlist.txt", f"uni:{CANARY}"
+        grandparent / "personal_data_watchlist.txt", f"uni:{CANARY}"
     )
     plain = grandparent / "mid" / "main_clone"
     _init_repo(plain)
@@ -240,6 +240,7 @@ ARTIFACT_CASES = [
     ".gsd-uat-tmp/evidence.json",
     ".artifacts/browser/session.har",
     "odessa_results",
+    "personal_data_watchlist.txt",
 ]
 
 
@@ -307,7 +308,7 @@ def test_lookalike_paths_do_not_false_positive(tmp_path, lookalike):
     """Paths that merely mention an artifact word must not block: the rule
     matches a full path component, not a substring."""
     repo = _init_repo(tmp_path / "repo")
-    _write_watchlist(repo / ".gsd" / "personal_data_watchlist.txt", f"uni:{CANARY}")
+    _write_watchlist(repo / "personal_data_watchlist.txt", f"uni:{CANARY}")
     _stage(repo, lookalike, "harmless\n")
     env = _hook_env(tmp_path)
 
@@ -327,7 +328,7 @@ def test_clean_tree_with_watchlist_reports_clean(tmp_path):
     """A watchlist-bearing checkout with a clean staged tree exits 0 and says
     the scan ran clean -- the positive path the blocks must not shadow."""
     repo = _init_repo(tmp_path / "repo")
-    _write_watchlist(repo / ".gsd" / "personal_data_watchlist.txt", f"uni:{CANARY}")
+    _write_watchlist(repo / "personal_data_watchlist.txt", f"uni:{CANARY}")
     _stage(repo, "source.py", "x = 1\n")
     env = _hook_env(tmp_path)
 
@@ -344,7 +345,7 @@ def test_missing_scanner_blocks_rather_than_silently_passing(tmp_path):
     """Failure mode: the hook's scanner sibling is absent. It must fail closed
     with a fix-the-checkout message -- never pass a commit it could not scan."""
     repo = _init_repo(tmp_path / "repo")
-    _write_watchlist(repo / ".gsd" / "personal_data_watchlist.txt", f"uni:{CANARY}")
+    _write_watchlist(repo / "personal_data_watchlist.txt", f"uni:{CANARY}")
     _stage(repo, "source.py", "x = 1\n")
 
     # Run a copy of the hook whose ../scripts sibling does not exist.

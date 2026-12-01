@@ -1356,10 +1356,11 @@ def test_inv_05_no_real_personal_data_in_tracked_files():
 
     The watchlist is deliberately UNCOMMITTED operator state (a recorded
     decision): it carries the real identifiers this invariant exists to keep
-    out, so committing it would defeat itself. The guard therefore reads the
-    watchlist only when present -- on a fresh clone (``.gsd/`` is never
-    committed) it skips loudly rather than passing silently, and on the
-    machine that generated the watchlist its absence is the failure signal.
+    out, so committing it would defeat itself. It lives at the repository root
+    as ``personal_data_watchlist.txt`` and is explicitly gitignored. The guard
+    therefore reads the watchlist only when present -- on a fresh clone it
+    skips loudly rather than passing silently, and on the machine that owns the
+    watchlist its absence is the failure signal.
     It never reads GSD planning artifacts and works on any fresh clone.
 
     What a red here has meant, and what it means now. The pre-remediation
@@ -1389,6 +1390,37 @@ def test_inv_05_no_real_personal_data_in_tracked_files():
         f"{len(hits)} watchlist hit(s) across {len({hit.source for hit in hits})} "
         "tracked file(s) -- run `python scripts/scan_personal_data.py --tree` for "
         "the file:line inventory (stdout is never committed)."
+    )
+
+
+def test_inv_05_operator_watchlist_is_rooted_and_gitignored():
+    """The operator watchlist's path contract: the repository root, explicitly
+    gitignored.
+
+    The file itself is uncommitted operator state, so this guard asserts the
+    *path* and the *ignore rule*, never the names inside. The root location is
+    what lets the scanner default, the pre-commit hook and the operator find
+    the same file; the explicit .gitignore rule is what protects it now that it
+    no longer sits under the already-ignored ``.gsd/`` directory.
+    """
+    assert scanner.DEFAULT_WATCHLIST == Path("personal_data_watchlist.txt"), (
+        "the operator watchlist must default to the repository root; a stale "
+        ".gsd path would make the pre-commit gate and the scanner disagree. "
+        f"{invariants.INV_05.statement}"
+    )
+    if shutil.which("git") is None:
+        pytest.skip("git not available -- cannot run git check-ignore")
+    repo_root = Path(__file__).parent.parent
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "personal_data_watchlist.txt"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert ignored.returncode == 0, (
+        "personal_data_watchlist.txt must be ignored at the repository root; "
+        "the explicit .gitignore rule is the protection, not the .gsd/ "
+        f"directory. {invariants.INV_05.statement}"
     )
 
 
@@ -1456,8 +1488,6 @@ def test_inv_05_pre_commit_hook_blocks_a_seeded_violation(tmp_path):
     seeded_repo = tmp_path / "seeded_repo"
     seeded_repo.mkdir()
     subprocess.run(["git", "init", "-q", str(seeded_repo)], check=True)
-    watchlist_dir = seeded_repo / ".gsd"
-    watchlist_dir.mkdir()
     copied = ""
     if scanner.DEFAULT_WATCHLIST.exists():
         copied = scanner.DEFAULT_WATCHLIST.read_text(encoding="utf-8")
@@ -1465,7 +1495,7 @@ def test_inv_05_pre_commit_hook_blocks_a_seeded_violation(tmp_path):
             # The operator watchlist may lack a trailing newline; appending
             # without this guard would glue the canary onto its last line.
             copied += "\n"
-    (watchlist_dir / "personal_data_watchlist.txt").write_text(
+    (seeded_repo / scanner.DEFAULT_WATCHLIST.name).write_text(
         copied + f"uni:{scanner.SELF_TEST_CANARY}\n", encoding="utf-8"
     )
     seeded_row = seeded_repo / "seeded_rows.txt"
