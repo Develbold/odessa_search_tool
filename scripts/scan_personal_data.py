@@ -4,9 +4,10 @@ INV-05 (odessa_tool/invariants.py) says: tracked files and git history carry no
 real personal data; real families appear only as synthetic fixtures of the same
 shape. This script is the enforcement half of that invariant. It is watchlist
 driven: the watchlist itself is uncommitted operator state (recorded decision --
-``.gsd/`` has zero commits in the entire repository history and is double
-ignored), so the committed scanner carries no real names and a fresh clone gets
-a loud, explicit skip instead of a false sense of security.
+it lives at the repository root as ``personal_data_watchlist.txt`` and is
+explicitly gitignored; the pre-commit hook refuses to commit it even if it is
+force-added), so the committed scanner carries no real names and a fresh clone
+gets a loud, explicit skip instead of a false sense of security.
 
 Watchlist format (one directive per line, ``#`` starts a comment):
 
@@ -243,7 +244,7 @@ SYNTHETIC_POOL = SYNTHETIC_POOL_SURNAMES | SYNTHETIC_POOL_GIVEN
 SELF_TEST_CANARY = "nebelkranz"
 SELF_TEST_CANARY_PARTNER = "quintus"
 
-DEFAULT_WATCHLIST = Path(".gsd/personal_data_watchlist.txt")
+DEFAULT_WATCHLIST = Path("personal_data_watchlist.txt")
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -963,7 +964,12 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--all-objects", action="store_true", help="report-only sweep of every object")
     modes.add_argument("--audit", action="store_true", help="fixture-shape audit: row-shaped names outside the committed lexicon")
     modes.add_argument("--self-test", action="store_true", help="run the seeded-detection self-test")
-    parser.add_argument("--watchlist", type=Path, default=None, help="watchlist path (default .gsd/personal_data_watchlist.txt)")
+    parser.add_argument(
+        "--watchlist",
+        type=Path,
+        default=None,
+        help="watchlist path (default personal_data_watchlist.txt at the repo root)",
+    )
     parser.add_argument(
         "--names-file",
         type=Path,
