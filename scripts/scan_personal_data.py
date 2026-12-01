@@ -130,11 +130,34 @@ EXCLUDED_PREFIXES = (".agents/", ".claude/", ".devcontainer/")
 # diacritic-folded; compared after the same folding as watchlist tokens.
 SANCTIONED_ALLOWLIST = frozenset(
     {
+        # docs/test_subjects.md public figures (deceased; living people are
+        # excluded there). Their names are already tracked in that document,
+        # so the exact-full-name gate must not treat them as leaks.
         "stumpp",
         "widmer",
         "schmidt",
         "baumann",
         "koehler",
+        "werner",
+        "lindl",
+        "schertzinger",
+        "faltin",
+        "sterbdamm",
+        "gerstenberger",
+        "erdmann",
+        "wagner",
+        "haase",
+        "winkler",
+        "rub",
+        "rueb",
+        "ahlbrook",
+        "fiess",
+        "schreiber",
+        "kelm",
+        "dulger",
+        "fink",
+        "kohler",
+        # Obviously synthetic standing fixture names.
         "mustermann",
         "musterfrau",
         "mueller",
@@ -245,6 +268,11 @@ SELF_TEST_CANARY = "nebelkranz"
 SELF_TEST_CANARY_PARTNER = "quintus"
 
 DEFAULT_WATCHLIST = Path("personal_data_watchlist.txt")
+
+# The exact given+family name list generated from the operator review export.
+# It is uncommitted operator state (gitignored) and is used by the
+# ``--full-names`` gate; a fresh clone has none and the gate skips loudly.
+DEFAULT_RELATIVES = Path("personal_relatives.txt")
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -746,7 +774,9 @@ class NameHit:
         return f"{self.source}:{self.line}"
 
 
-def load_names(names_file: Path | str) -> list[str]:
+def load_names(
+    names_file: Path | str, *, full_names_only: bool = False
+) -> list[str]:
     """Load an operator names file: one full name per line, folded and deduped.
 
     Blank lines and ``#`` comments are skipped. A missing or unreadable file,
@@ -754,6 +784,13 @@ def load_names(names_file: Path | str) -> list[str]:
     are usage errors: the names file is a different artifact from the watchlist
     and confusing the two would silently empty the audit or re-key it to
     surnames.
+
+    With ``full_names_only`` a single-token line (a bare family name) is
+    skipped. The generated relatives list includes every distinct family name
+    as a bare line for audit completeness; the always-on gate uses this flag
+    because a corpus-wide surname list matches ordinary prose and the committed
+    synthetic fixtures too broadly (measured: 1,818 tree hits after lexicon
+    suppression versus 2 for the multi-token names).
     """
     path = Path(names_file)
     try:
@@ -780,6 +817,8 @@ def load_names(names_file: Path | str) -> list[str]:
                 "uni:/bi: belong to the watchlist; write one full name per line"
             )
         folded = fold(line)
+        if full_names_only and len(folded.split()) < 2:
+            continue
         if folded and folded not in seen:
             seen.add(folded)
             names.append(folded)
@@ -819,58 +858,124 @@ def _scan_names_lines(text: str, pattern: re.Pattern[str], source: str) -> list[
     return hits
 
 
+_SAFE_FAMILY_NAMES = frozenset(
+    fold(name) for name in (SYNTHETIC_POOL_SURNAMES | SANCTIONED_ALLOWLIST)
+)
+_COMMITTED_NAME_LEXICON = frozenset(
+    fold(name) for name in (SYNTHETIC_POOL | SANCTIONED_ALLOWLIST | PLACE_TOKENS)
+)
+
+
+def _is_suppressed_name_match(matched: str) -> bool:
+    """True when a gate match is a committed synthetic/sanctioned name.
+
+    The ``--full-names`` audit deliberately reports every match: its output is
+    source ids only, and an operator reads it. The always-on relatives gate
+    uses this filter instead, because the generated list is corpus-wide and a
+    full-name match whose family name is a synthetic fixture or a sanctioned
+    public test subject is not a leak. The watchlist remains the gate for
+    distinctive real surnames; this filter only keeps the exact-name gate from
+    firing on the committed lexicon.
+    """
+    tokens = matched.split()
+    if not tokens:
+        return True
+    if tokens[-1] in _SAFE_FAMILY_NAMES:
+        return True
+    return all(token in (_COMMITTED_NAME_LEXICON | _NON_NAME_WORDS) for token in tokens)
+
+
+def _scan_names_lines_gated(
+    text: str, pattern: re.Pattern[str], source: str
+) -> list[NameHit]:
+    """Report one hit per line with at least one non-suppressed name match."""
+    hits: list[NameHit] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        folded = fold(line)
+        for match in pattern.finditer(folded):
+            if _is_suppressed_name_match(match.group(0)):
+                continue
+            hits.append(NameHit(source=source, line=lineno))
+            break
+    return hits
+
+
 def _reachable_object_shas() -> list[str]:
     """Every object sha reachable from any ref (``--history``'s surface)."""
     listing = _git("rev-list", "--objects", "--all")
     return [line.split(" ", 1)[0] for line in listing.splitlines() if line.strip()]
 
 
-def _scan_names_scope(pattern: re.Pattern[str], scope: str) -> list[NameHit]:
+def _scan_names_scope(
+    pattern: re.Pattern[str],
+    scope: str,
+    *,
+    suppress_committed_lexicon: bool = False,
+) -> list[NameHit]:
     """Run the exact-name pattern against one committed surface.
 
     Sources are the same ids the watchlist modes report -- tree paths,
     ``blob:<sha12>`` and ``commit:<sha12>`` -- so an inventory can quote them.
     No structural assertions run here: this is an operator audit, report-only,
-    and must keep working even while a rewrite is in progress.
+    and must keep working even while a rewrite is in progress. With
+    ``suppress_committed_lexicon`` a match on a synthetic/sanctioned name is
+    skipped, which is what the always-on relatives gate uses.
     """
+    scan_lines = (
+        _scan_names_lines_gated if suppress_committed_lexicon else _scan_names_lines
+    )
     if scope == "tree":
         hits: list[NameHit] = []
         for path in tree_files():
             text = _read_text_or_none(path)
             if text is not None:
-                hits.extend(_scan_names_lines(text, pattern, str(path)))
+                hits.extend(scan_lines(text, pattern, str(path)))
         return hits
 
     if scope == "history":
         hits = []
         for sha, text in _blob_pairs(("cat-file", "--batch"), _reachable_object_shas()):
-            hits.extend(_scan_names_lines(text, pattern, f"blob:{sha[:12]}"))
+            hits.extend(scan_lines(text, pattern, f"blob:{sha[:12]}"))
         return hits
 
     if scope == "messages":
         raw = _git_bytes("log", "--all", "--format=%H%x00%B%x00")
         hits = []
         for sha, message in _iter_commit_messages(raw.decode("utf-8", "replace")):
-            hits.extend(_scan_names_lines(message, pattern, f"commit:{sha[:12]}"))
+            hits.extend(scan_lines(message, pattern, f"commit:{sha[:12]}"))
         return hits
 
     raise ValueError(f"unknown full-name scope {scope!r}")
 
 
-def scan_names(names_file: Path | str, scope: str = "all") -> list[NameHit]:
+def scan_names(
+    names_file: Path | str,
+    scope: str = "all",
+    *,
+    full_names_only: bool = False,
+    suppress_committed_lexicon: bool = False,
+) -> list[NameHit]:
     """Exact-full-name audit over ``tree``, ``history``, ``messages``, or ``all``.
 
     Report-only by design; the CLI decides the exit code (``--strict``). Raises
     ``NamesFileError`` for every operator-input problem so the CLI can turn it
-    into exit 2 instead of a traceback.
+    into exit 2 instead of a traceback. ``full_names_only`` and
+    ``suppress_committed_lexicon`` are the gate's two filters; the plain audit
+    keeps both off so its counts stay comparable with past inventories.
     """
     scopes = ("tree", "history", "messages") if scope == "all" else (scope,)
     if any(one not in {"tree", "history", "messages"} for one in scopes):
         raise ValueError(f"unknown full-name scope {scope!r}")
-    pattern = _compile_name_pattern(load_names(names_file))
+    pattern = _compile_name_pattern(
+        load_names(names_file, full_names_only=full_names_only)
+    )
     hits: list[NameHit] = []
     for one in scopes:
-        hits.extend(_scan_names_scope(pattern, one))
+        hits.extend(
+            _scan_names_scope(
+                pattern, one, suppress_committed_lexicon=suppress_committed_lexicon
+            )
+        )
     return hits
 
 
@@ -988,6 +1093,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="--full-names: exit 1 when any name matches (default is report-only)",
     )
+    parser.add_argument(
+        "--full-names-only",
+        action="store_true",
+        help=("--full-names: match only multi-token given+family entries; "
+              "ignore bare family-name lines"),
+    )
+    parser.add_argument(
+        "--suppress-committed-lexicon",
+        action="store_true",
+        help=("--full-names: skip matches on committed synthetic/sanctioned "
+              "names (the always-on gate's filter)"),
+    )
     args = parser.parse_args(argv)
 
     mode = (
@@ -1013,6 +1130,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--scope is only valid with --full-names")
         if args.strict:
             parser.error("--strict is only valid with --full-names")
+        if args.full_names_only:
+            parser.error("--full-names-only is only valid with --full-names")
+        if args.suppress_committed_lexicon:
+            parser.error("--suppress-committed-lexicon is only valid with --full-names")
 
     if mode == "self-test":
         return 0 if self_test() else 1
@@ -1023,11 +1144,17 @@ def main(argv: list[str] | None = None) -> int:
         scope = args.scope or "all"
         scopes = ("tree", "history", "messages") if scope == "all" else (scope,)
         try:
-            names = load_names(args.names_file)
+            names = load_names(
+                args.names_file, full_names_only=args.full_names_only
+            )
             pattern = _compile_name_pattern(names)
             hits: list[NameHit] = []
             for one in scopes:
-                scope_hits = _scan_names_scope(pattern, one)
+                scope_hits = _scan_names_scope(
+                    pattern,
+                    one,
+                    suppress_committed_lexicon=args.suppress_committed_lexicon,
+                )
                 hits.extend(scope_hits)
                 for hit in scope_hits:
                     print(hit)
@@ -1042,9 +1169,16 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        qualifiers = []
+        if args.full_names_only:
+            qualifiers.append("full names only")
+        if args.suppress_committed_lexicon:
+            qualifiers.append("committed lexicon suppressed")
+        suffix = f" [{', '.join(qualifiers)}]" if qualifiers else ""
         print(
-            f"full-names audit (report-only): {len(hits)} hit(s) across "
-            f"{len(scopes)} surface(s), {len(names)} name(s) checked"
+            f"full-names audit ({'gate' if args.strict else 'report-only'}){suffix}: "
+            f"{len(hits)} hit(s) across {len(scopes)} surface(s), "
+            f"{len(names)} name(s) checked"
             + (" -- clean" if not hits else "")
         )
         return 1 if args.strict and hits else 0

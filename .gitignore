@@ -34,6 +34,9 @@ open_problem.md
 # INV-05 operator watchlist: the author's real family names. Canonical location
 # is the repo root (moved out of .gsd/ on 2026-12-01); never tracked.
 /personal_data_watchlist.txt
+# INV-05 exact given+family relatives list generated from the operator review
+# export; uncommitted operator state, never tracked.
+/personal_relatives.txt
 .gsd/
 *_review_verdicts.jsonl
 

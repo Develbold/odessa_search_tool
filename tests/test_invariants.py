@@ -1430,6 +1430,69 @@ def test_inv_05_operator_watchlist_is_rooted_and_gitignored():
     )
 
 
+def test_inv_05_personal_relatives_list_is_rooted_and_gitignored():
+    """The generated exact-name list's path and ignore rule.
+
+    The list itself is uncommitted operator state produced by
+    ``scripts/generate_relative_names.py``; this guard asserts only the path
+    contract and the explicit ignore rule, never the names inside.
+    """
+    assert scanner.DEFAULT_RELATIVES == Path("personal_relatives.txt"), (
+        "the exact-name relatives list must default to the repository root; "
+        f"{invariants.INV_05.statement}"
+    )
+    if shutil.which("git") is None:
+        pytest.skip("git not available -- cannot run git check-ignore")
+    repo_root = Path(__file__).parent.parent
+    gitignore = (repo_root / ".gitignore").read_text(encoding="utf-8")
+    assert "/personal_relatives.txt" in gitignore, (
+        "the tracked .gitignore must carry the explicit exact-name list rule. "
+        f"{invariants.INV_05.statement}"
+    )
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "personal_relatives.txt"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert ignored.returncode == 0, (
+        "personal_relatives.txt must be ignored at the repository root. "
+        f"{invariants.INV_05.statement}"
+    )
+
+
+def test_inv_05_no_personal_relatives_in_tracked_files():
+    """The generated exact-name gate over the tracked tree.
+
+    The list is deliberately uncommitted operator state; a fresh clone has no
+    copy and this guard loud-skips. On the machine that owns the review export,
+    generate it with ``scripts/generate_relative_names.py``. The gate matches
+    multi-token names only and suppresses committed synthetic/sanctioned names,
+    so a hit here is a real pool-external relative name in the tracked tree.
+    """
+    if not scanner.DEFAULT_RELATIVES.exists():
+        pytest.skip(
+            "LOUD: no personal-relatives list found at "
+            f"{scanner.DEFAULT_RELATIVES} -- generate it from the operator "
+            "review export with `python scripts/generate_relative_names.py "
+            "--review odessa_results/<subject>_review.json`. Expected on a "
+            "fresh clone; on the machine that owns the export this skip is "
+            "the failure signal."
+        )
+    hits = scanner.scan_names(
+        scanner.DEFAULT_RELATIVES,
+        scope="tree",
+        full_names_only=True,
+        suppress_committed_lexicon=True,
+    )
+    assert not hits, (
+        f"{len(hits)} exact personal-relative name hit(s) across "
+        f"{len({hit.source for hit in hits})} tracked file(s) -- replace the "
+        f"row(s); never commit them. {invariants.INV_05.statement} "
+        f"{invariants.INV_05.consequence}"
+    )
+
+
 def test_inv_05_pre_commit_hook_blocks_a_seeded_violation(tmp_path):
     """The tracked pre-commit hook is the before-commit half of INV-05.
 

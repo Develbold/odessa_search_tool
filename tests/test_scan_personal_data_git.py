@@ -507,7 +507,7 @@ def test_full_names_requires_names_file(tmp_path):
 
 
 def test_full_names_flags_require_full_names_mode(tmp_path, names_file):
-    """--names-file/--scope/--strict are meaningless outside the audit mode."""
+    """--names-file/--scope/--strict and the gate filters require the audit mode."""
     repo = _init_repo(tmp_path / "repo")
     _commit(repo, "chore: harmless", "a.txt", "clean\n")
 
@@ -515,6 +515,8 @@ def test_full_names_flags_require_full_names_mode(tmp_path, names_file):
         ("--names-file", str(names_file)),
         ("--scope", "tree"),
         ("--strict",),
+        ("--full-names-only",),
+        ("--suppress-committed-lexicon",),
     ):
         result = subprocess.run(
             [sys.executable, str(SCANNER_PATH), "--tree", *flags],
@@ -545,6 +547,90 @@ def test_full_names_is_mutually_exclusive_with_other_modes():
     assert result.returncode == 2, (
         f"argparse must reject --full-names with --history; stderr={result.stderr!r}"
     )
+
+
+# ------------------------------------------------- exact-name gate filters
+
+
+def test_full_names_only_ignores_bare_surname_entries(tmp_path):
+    """The gate keeps multi-token names and ignores the audit's bare surnames."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "chore: clean", "clean.txt", "clean\n")
+    bare = repo / "bare.txt"
+    bare.write_text(f"{scanner.SELF_TEST_CANARY.capitalize()} family\n", encoding="utf-8")
+    _git(repo, "add", bare.name)
+    names = _write_names(
+        tmp_path / "names.txt", scanner.SELF_TEST_CANARY, CANARY_FULL_NAME
+    )
+
+    reported = _run_full_names(repo, names, "--scope", "tree", "--strict")
+    assert reported.returncode == 1, (
+        "the bare surname entry must match the bare occurrence; "
+        f"stdout={reported.stdout!r}"
+    )
+
+    gated = _run_full_names(
+        repo, names, "--scope", "tree", "--strict", "--full-names-only"
+    )
+    assert gated.returncode == 0, (
+        "--full-names-only must ignore the bare surname entry; "
+        f"stdout={gated.stdout!r}"
+    )
+    assert "full-names tree scan: 0 hit(s)" in gated.stdout
+
+
+def test_suppress_committed_lexicon_skips_synthetic_names(tmp_path):
+    """A synthetic/sanctioned full name is reported by the audit but skipped
+    by the gate filter, so the corpus-wide list cannot block every commit."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "chore: clean", "clean.txt", "clean\n")
+    seeded = repo / "fixture.txt"
+    seeded.write_text("Karl Mustermann  3 Jan 1901\n", encoding="utf-8")
+    _git(repo, "add", seeded.name)
+    names = _write_names(tmp_path / "names.txt", "Karl Mustermann")
+
+    reported = _run_full_names(repo, names, "--scope", "tree", "--strict")
+    assert reported.returncode == 1, (
+        "without suppression the audit must report the synthetic full name; "
+        f"stdout={reported.stdout!r}"
+    )
+
+    gated = _run_full_names(
+        repo,
+        names,
+        "--scope",
+        "tree",
+        "--strict",
+        "--suppress-committed-lexicon",
+    )
+    assert gated.returncode == 0, (
+        "the gate filter must skip the committed synthetic name; "
+        f"stdout={gated.stdout!r}"
+    )
+    assert "full-names tree scan: 0 hit(s)" in gated.stdout
+    assert "committed lexicon suppressed" in gated.stdout
+
+
+def test_suppress_committed_lexicon_still_flags_a_pool_external_name(tmp_path):
+    """Suppression must not hide a name outside the committed lexicon."""
+    repo = _canary_repo(tmp_path)
+    names = _write_names(tmp_path / "names.txt", CANARY_FULL_NAME)
+
+    result = _run_full_names(
+        repo,
+        names,
+        "--scope",
+        "tree",
+        "--strict",
+        "--full-names-only",
+        "--suppress-committed-lexicon",
+    )
+
+    assert result.returncode == 1, (
+        "a pool-external canary full name must survive the gate filter; "
+        f"stdout={result.stdout!r}"
+    )
+    assert "full-names tree scan: 1 hit(s)" in result.stdout
 
 
 def test_full_names_library_entry_point_is_name_free(tmp_path, names_file, monkeypatch):

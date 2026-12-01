@@ -8,17 +8,18 @@
 #
 # Enable once per clone:  git config core.hooksPath .githooks
 #
-# Two independent rules, in order:
+# Three independent rules, in order:
 #
 #   1. Operator-artifact paths. An unattended working-tree snapshot once
 #      swept an executor temp dump into history (docs/open_tasks.md
 #      section 59: .gsd-exec-tmp-*/, .gsd-uat-tmp/, .artifacts/ and a
 #      tracked odessa_results symlink). Those paths are working artifacts,
 #      never source: if any is in the index this hook fails CLOSED. The
-#      operator watchlist itself (personal_data_watchlist.txt) is in the
-#      same class: force-adding it must fail closed too. The check is
-#      watchlist-independent by design -- it must fire in exactly the
-#      worktree state where the personal-data scan can only skip.
+#      two operator lists (personal_data_watchlist.txt and
+#      personal_relatives.txt) are in the same class: force-adding either
+#      must fail closed too. The check is watchlist-independent by design --
+#      it must fire in exactly the worktree state where the personal-data
+#      scans can only skip.
 #
 #   2. The personal-data scan. The watchlist
 #      (personal_data_watchlist.txt at the repository root) is deliberately
@@ -29,6 +30,14 @@
 #      hook. Inside a `.gsd-worktrees/<id>` checkout the watchlist lives in
 #      the parent clone, so it is resolved there rather than skipped (MEM015:
 #      the watchlist is uncommitted single-copy operator state).
+#
+#   3. The exact given+family relatives gate. personal_relatives.txt is
+#      generated from the operator review export by
+#      scripts/generate_relative_names.py and is uncommitted too. It is
+#      corpus-wide, so the gate matches multi-token names only (bare family
+#      names would match ordinary prose and the committed synthetic fixtures)
+#      and suppresses matches on committed synthetic/sanctioned names. A
+#      fresh clone has no list and this rule loud-skips, same K002 shape.
 set -u
 
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || repo_root=$(pwd)
@@ -44,7 +53,7 @@ cd "$repo_root" || exit 1
 # reads (`git ls-files | grep -E '^\.(gsd-exec-tmp|gsd-uat-tmp|artifacts)'`).
 operator_artifacts=$(
     git ls-files 2>/dev/null |
-        grep -E '(^|/)(\.gsd-exec-tmp-[^/]*|\.gsd-uat-tmp|\.artifacts|odessa_results|personal_data_watchlist\.txt)(/|$)'
+        grep -E '(^|/)(\.gsd-exec-tmp-[^/]*|\.gsd-uat-tmp|\.artifacts|odessa_results|personal_data_watchlist\.txt|personal_relatives\.txt)(/|$)'
 ) || operator_artifacts=""
 
 if [ -n "$operator_artifacts" ]; then
@@ -53,7 +62,7 @@ if [ -n "$operator_artifacts" ]; then
     printf '%s\n' "$operator_artifacts" | sed 's/^/  - /' >&2
     printf '%s\n' \
         "These are executor temp dumps, browser artifacts, the real-output" \
-        "symlink, or the operator watchlist (docs/open_tasks.md section 59);" \
+        "symlink, or one of the operator lists (docs/open_tasks.md section 59);" \
         "they are never source. Unstage them. history is NOT cleaned by this" \
         "guard -- replace the rows, do not weaken the guard." >&2
     exit 1
@@ -65,6 +74,16 @@ fi
 # documented `.gsd-worktrees/<id>` layout -- the parent clone's copy at
 # `<worktree>/../../personal_data_watchlist.txt`. A plain checkout never
 # looks outside itself, so the resolution cannot surprise an ordinary clone.
+hook_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+scanner="$hook_dir/../scripts/scan_personal_data.py"
+
+if [ ! -f "$scanner" ]; then
+    printf '%s\n' \
+        "pre-commit: BLOCKED INV-05 scan unavailable -- expected $scanner." \
+        "Fix the checkout; do not bypass the guard." >&2
+    exit 1
+fi
+
 watchlist="$repo_root/personal_data_watchlist.txt"
 watchlist_origin="this checkout"
 
@@ -84,28 +103,58 @@ if [ ! -f "$watchlist" ]; then
     printf '%s\n' \
         "pre-commit: SKIPPED (loud) INV-05 personal-data scan -- no watchlist at $watchlist." \
         "Fresh clones carry no operator watchlist; on the machine that owns one, its absence is the failure signal." >&2
-    exit 0
+else
+    if scan_output=$(python3 "$scanner" --tree --watchlist "$watchlist" 2>&1); then
+        printf '%s\n' "pre-commit: INV-05 personal-data scan clean (watchlist: $watchlist_origin)." >&2
+    else
+        # Failure: surface the scanner's own file:line diagnostics (stdout is
+        # never committed) plus the remedy. Never silently swallow a hit.
+        printf '%s\n' "$scan_output" >&2
+        printf '%s\n' \
+            "pre-commit: BLOCKED by INV-05 -- watchlisted personal data is in the tracked tree." \
+            "history is NOT cleaned; replace the rows, do not weaken the guard." >&2
+        exit 1
+    fi
 fi
 
-hook_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-scanner="$hook_dir/../scripts/scan_personal_data.py"
+# -- Rule 3: exact given+family relatives gate, with worktree-aware list -----
+#
+# The generated list is uncommitted operator state too. It is deliberately
+# corpus-wide, so the gate matches multi-token names only and suppresses
+# committed synthetic/sanctioned names; bare family-name lines stay in the
+# file for audit completeness. A fresh clone has no list, so this rule loud-
+# skips rather than blocking (same K002 shape as the watchlist scan).
+relatives="$repo_root/personal_relatives.txt"
+relatives_origin="this checkout"
 
-if [ ! -f "$scanner" ]; then
+if [ ! -f "$relatives" ]; then
+    case "$repo_root" in
+        */.gsd-worktrees/*)
+            parent_root=$(CDPATH= cd -- "$repo_root/../.." 2>/dev/null && pwd) || parent_root=""
+            if [ -n "$parent_root" ] && [ -f "$parent_root/personal_relatives.txt" ]; then
+                relatives="$parent_root/personal_relatives.txt"
+                relatives_origin="parent clone"
+            fi
+            ;;
+    esac
+fi
+
+if [ ! -f "$relatives" ]; then
     printf '%s\n' \
-        "pre-commit: BLOCKED INV-05 scan unavailable -- expected $scanner." \
-        "Fix the checkout; do not bypass the guard." >&2
-    exit 1
-fi
-
-if scan_output=$(python3 "$scanner" --tree --watchlist "$watchlist" 2>&1); then
-    printf '%s\n' "pre-commit: INV-05 personal-data scan clean (watchlist: $watchlist_origin)." >&2
+        "pre-commit: SKIPPED (loud) INV-05 relatives gate -- no list at $relatives." \
+        "Run scripts/generate_relative_names.py on the machine that owns the operator review export." >&2
     exit 0
 fi
 
-# Failure: surface the scanner's own file:line diagnostics (stdout is never
-# committed) plus the remedy. Never silently swallow a hit.
-printf '%s\n' "$scan_output" >&2
+if relatives_output=$(python3 "$scanner" \
+    --full-names --names-file "$relatives" --scope tree --strict \
+    --full-names-only --suppress-committed-lexicon 2>&1); then
+    printf '%s\n' "pre-commit: INV-05 relatives gate clean (list: $relatives_origin)." >&2
+    exit 0
+fi
+
+printf '%s\n' "$relatives_output" >&2
 printf '%s\n' \
-    "pre-commit: BLOCKED by INV-05 -- watchlisted personal data is in the tracked tree." \
-    "history is NOT cleaned; replace the rows, do not weaken the guard." >&2
+    "pre-commit: BLOCKED by INV-05 -- a tracked file matches a generated personal-relative name." \
+    "Replace the row; history is NOT cleaned; do not weaken the guard." >&2
 exit 1

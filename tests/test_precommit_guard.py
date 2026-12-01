@@ -231,7 +231,117 @@ def test_plain_checkout_never_resolves_a_parent_watchlist(tmp_path):
     )
 
 
-# --------------------------------- operator-artifact fail-closed (no watchlist)
+# ------------------------------------- relatives gate (exact given+family)
+
+CANARY_FULL_NAME = f"{scanner.SELF_TEST_CANARY} {scanner.SELF_TEST_CANARY_PARTNER}"
+
+
+def test_relatives_gate_blocks_a_seeded_full_name_without_a_watchlist(tmp_path):
+    """The exact-name gate runs independently of the watchlist scan.
+
+    A fresh clone may have both operator files absent; if the generated list
+    is present but the curated watchlist is not, the relatives gate must still
+    bite. The seed is the scanner's canary full name, outside the committed
+    lexicon, so suppression cannot mask it.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _write_watchlist(repo / "personal_relatives.txt", CANARY_FULL_NAME)
+    _stage(
+        repo,
+        "seeded.txt",
+        f"{CANARY_FULL_NAME.title()} Jakob  3 Jan 1901\n",
+    )
+    env = _hook_env(tmp_path)
+
+    result = _run_hook(repo, env)
+
+    assert _blocked(result), (
+        "a relative's exact given+family name in the staged tree must block "
+        f"even with no watchlist; the hook exited {result.returncode}.\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert "personal-relative" in result.stderr, (
+        "the refusal must say the exact-name gate found the hit, not the "
+        f"watchlist scan.\nstderr:\n{result.stderr}"
+    )
+    assert "seeded.txt" in result.stdout + result.stderr, (
+        "the scanner's source:line diagnostic must identify the offending "
+        f"file.\nstdout:\n{result.stdout}"
+    )
+    assert CANARY_FULL_NAME not in result.stdout + result.stderr, (
+        "the exact-name gate must never print the matched name -- source ids "
+        "only, so its output stays committable."
+    )
+
+
+def test_relatives_gate_skips_loudly_when_the_list_is_absent(tmp_path):
+    """A fresh clone with no generated list must loud-skip, never block."""
+    repo = _init_repo(tmp_path / "repo")
+    _stage(repo, "source.py", "x = 1\n")
+    env = _hook_env(tmp_path)
+
+    result = _run_hook(repo, env)
+
+    assert result.returncode == 0, (
+        "an absent relatives list must not block a clean commit; the hook "
+        f"exited {result.returncode}.\nstderr:\n{result.stderr}"
+    )
+    assert "SKIPPED" in result.stderr and "personal_relatives.txt" in result.stderr, (
+        "the skip must be loud and name the missing list path.\n"
+        f"stderr:\n{result.stderr}"
+    )
+
+
+def test_relatives_gate_suppresses_committed_lexicon_names(tmp_path):
+    """A generated list entry that is a synthetic/sanctioned name is skipped.
+
+    The corpus-wide list necessarily includes fixture and public-figure names.
+    The gate's lexicon suppression keeps those from blocking every commit while
+    still enforcing pool-external names (the preceding test).
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _write_watchlist(repo / "personal_relatives.txt", "Karl Mustermann")
+    _stage(repo, "fixture.txt", "Karl Mustermann  3 Jan 1901\n")
+    env = _hook_env(tmp_path)
+
+    result = _run_hook(repo, env)
+
+    assert result.returncode == 0, (
+        "a sanctioned/synthetic full name must be suppressed by the exact-name "
+        f"gate; the hook exited {result.returncode}.\nstderr:\n{result.stderr}"
+    )
+    assert "relatives gate clean" in result.stderr, (
+        f"the gate must report that it ran clean.\nstderr:\n{result.stderr}"
+    )
+
+
+def test_worktree_resolves_parent_relatives_list(tmp_path):
+    """Inside the worktree layout the exact-name gate reads the parent's list."""
+    parent = tmp_path / "parent_clone"
+    _write_watchlist(parent / "personal_relatives.txt", CANARY_FULL_NAME)
+    # A clean, non-matching watchlist so the hook reaches the relatives gate
+    # instead of blocking on the watchlist scan (or loud-skipping it).
+    _write_watchlist(parent / "personal_data_watchlist.txt", "uni:zzznotpresent")
+    worktree = parent / ".gsd-worktrees" / "Mtest"
+    _init_repo(worktree)
+    _stage(
+        worktree,
+        "seeded.txt",
+        f"{CANARY_FULL_NAME.title()} Jakob  3 Jan 1901\n",
+    )
+    env = _hook_env(tmp_path)
+
+    result = _run_hook(worktree, env)
+
+    assert _blocked(result), (
+        "a worktree with no local relatives list but a parent-clone list must "
+        f"resolve it and block; the hook exited {result.returncode}.\n"
+        f"stderr:\n{result.stderr}"
+    )
+    assert "personal-relative" in result.stderr
+    assert "SKIPPED" not in result.stderr, (
+        "the parent list was resolved, so the relatives skip must not appear."
+    )
 
 
 ARTIFACT_CASES = [
@@ -241,6 +351,7 @@ ARTIFACT_CASES = [
     ".artifacts/browser/session.har",
     "odessa_results",
     "personal_data_watchlist.txt",
+    "personal_relatives.txt",
 ]
 
 
