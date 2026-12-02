@@ -743,6 +743,41 @@ def test_crawl_ledger_entry_is_name_free_and_keeps_both_cell_claims(
     assert stated == ["F", "M"]
 
 
+def test_crawl_parent_cell_shift_export_is_document_order_independent(
+    monkeypatch, tmp_path,
+):
+    """The same two documents must export the same HUSB/WIFE slots in
+    either arrival order.
+
+    The shifted cell is repaired from the document that states the complete
+    pair, not decided by which document the crawl happened to read first.
+    This is the regression the post-crawl same-sex withhold exists to keep:
+    a check at edge-add time saw only the first document's cell role, so it
+    rejected the true parent and left the export order-dependent."""
+    observed = []
+    for label, documents in (
+        ("shifted-first", [(_URL_A, _SHIFTED_MOTHER_IN_FATHER), (_URL_B, _COMPLETE_PAIR)]),
+        ("complete-first", [(_URL_B, _COMPLETE_PAIR), (_URL_A, _SHIFTED_MOTHER_IN_FATHER)]),
+    ):
+        out_dir = tmp_path / label
+        out_dir.mkdir()
+        graph, _ledger = _run_crawl(
+            monkeypatch, documents, output_dir=out_dir / "crawl",
+        )
+        mother = _crawl_person(graph, "Elisabeth")
+        father = _crawl_person(graph, "Johann")
+        row = _csv_person_row(graph, out_dir, "Wilhelm", "Winteraue")
+        observed.append(
+            (mother.sex, father.sex, row["father"], row["mother"])
+        )
+
+    expected = ("F", "M", "Johann Winteraue", "Elisabeth Winteraue")
+    assert observed == [expected, expected], (
+        "the exported parent slots changed with document arrival order: "
+        f"{observed}"
+    )
+
+
 def test_crawl_rollback_keeps_the_shifted_cell_in_the_export(monkeypatch, tmp_path):
     """``--no-parent-cell-reattribution`` leaves the exported father slot
     holding the mother's name, exactly as the crawl recorded it."""

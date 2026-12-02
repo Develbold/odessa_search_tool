@@ -3210,7 +3210,14 @@ class PersonGraph:
         """Topology-only checks run before a new relationship edge is
         added, independent of any date-based plausibility check (see
         sanity.py). Returns a human-readable rejection reason, or None
-        if the edge is fine to add."""
+        if the edge is fine to add.
+
+        Deliberately says nothing about the two parents' recorded sexes.
+        A same-sex pair can be a genuinely conflicting pair, but it can
+        equally be one parent whose cell was shifted (M076/S02), and that
+        is only decidable from the documents the whole graph holds -- so
+        the check lives in :meth:`_withhold_same_sex_parent_edges`, after
+        the cell-shift repair has had its chance."""
         conflicting_types = self.relation_types_between(person_a_id, person_b_id) - {rel_type}
         if conflicting_types:
             return (
@@ -3228,29 +3235,6 @@ class PersonGraph:
                     f"child already has {MAX_PARENTS_PER_CHILD} recorded parents -- a 3rd distinct "
                     "parent is very likely a different, same-named person merged in error"
                 )
-            # A second parent of the same recorded sex is the two-parent case of
-            # the same "almost certainly two different same-named people" bug.
-            # Sex is only ever set from an explicit row label (D-14), never
-            # guessed from a name, so both parents positively recorded M (or F)
-            # means one of the edges is wrong. The edge is rejected here rather
-            # than rendered as a same-sex HUSB/WIFE pair in the export; INV-03
-            # keeps both people and the caller's note explains the rejection.
-            if self._parent_child_graph.has_node(person_b_id):
-                existing_parents = set(
-                    self._parent_child_graph.predecessors(person_b_id)
-                )
-                existing_parents.discard(person_a_id)
-                new_sex = self._people[person_a_id].sex if person_a_id in self._people else None
-                if new_sex:
-                    for other_id in existing_parents:
-                        other = self._people.get(other_id)
-                        if other is not None and other.sex == new_sex:
-                            return (
-                                f"child already has a parent recorded {new_sex}; a second "
-                                f"{new_sex} parent would make a same-sex parent pair -- almost "
-                                "certainly two different same-named people or a conflicting "
-                                "source row"
-                            )
         return None
 
     def relationship_from_evidence(
@@ -4486,6 +4470,12 @@ class PersonGraph:
            a child with fewer than two recorded parents and a value that
            already wins are all left untouched, so a genuinely different
            parent name (the different-parent bucket, INV-02) never moves.
+           Its terminal step, ``_withhold_same_sex_parent_edges`` (run after
+           every pass that moves a parent edge), withholds the later parent
+           edge of a pair that is STILL same-sex after the repair -- that
+           pair is a real conflict rather than a shifted cell, and exporting
+           it would render a same-sex HUSB/WIFE couple. INV-03 shape: edge
+           rejected, both people kept, note on both.
            CONDITIONAL (``reattribute_shifted_parent_cells``): skipped
            entirely when the field rollback is off;
         6. re-run the duplicate merge when sub-pass 5 removed an edge or
@@ -4568,8 +4558,11 @@ class PersonGraph:
         (``config.CrawlConfig`` / ``--no-parent-cell-reattribution``): with it
         False the shifted-cell re-attribution is skipped entirely, so each
         parent keeps whichever cell role the crawl recorded first -- the
-        pre-M076/S02 export slotting exactly. Every other sub-pass still
-        runs.
+        pre-M076/S02 export slotting exactly. Its terminal same-sex withhold
+        is skipped with it, because the pre-M076/S02 behaviour the rollback
+        restores is the same-sex pair reaching the export under
+        ``families()``' tie-break with its "both recorded same sex" review
+        note. Every other sub-pass still runs.
 
         ``residual_same_statement_merge`` is the M068/S03 relaxation of
         sub-pass 4's duplicate predicate (``config.CrawlConfig`` /
@@ -4639,6 +4632,14 @@ class PersonGraph:
         if reattach_death_before_family:
             self._reattach_death_before_family_edges(variant_table, changes, log)
         self._link_child_birth_death_records(variant_table, changes, log)
+        if reattribute_shifted_parent_cells:
+            # 5c's terminal step: a same-sex parent pair that survived the
+            # shifted-cell repair is a real conflict, so its later edge is
+            # withheld here. Deliberately after every pass that moves a
+            # parent edge (8/9) and gated by 5c's own rollback, because the
+            # pre-M076/S02 behaviour the rollback restores is exactly the
+            # same-sex FAM export slotting with its review note.
+            self._withhold_same_sex_parent_edges(changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
         if same_content_duplicate_merge:
             # M077: the withhold passes above can leave an identity hollow
@@ -8609,6 +8610,91 @@ class PersonGraph:
                 death_id = matches[0]
                 self._merge_identity(
                     birth_id, death_id, "child-birth-death-linked", changes, logger,
+                )
+
+    def _withhold_same_sex_parent_edges(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold the parent edge that leaves a child with two parents of
+        one recorded sex (sub-pass 5c's terminal step).
+
+        Sex is only ever set from an explicit row label (D-14), never guessed
+        from a name, so a child recorded under two fathers (or two mothers)
+        is almost certainly two different same-named people or a conflicting
+        source row rather than a real couple -- exporting it would render a
+        same-sex HUSB/WIFE pair.
+
+        This cannot live at edge-add time (the M077 shape that was reverted):
+        one parent whose cell was SHIFTED produces the same signature, and
+        the repair can only recognise it from the complete pair another
+        document states for the same child -- evidence that arrives after the
+        edge was offered. Rejecting at add time therefore deleted a true
+        parent before sub-pass 5c could see the pair, which defeated the
+        repair and made the export depend on document arrival order.
+
+        So the crawl records every stated edge, 5c moves a shifted cell to
+        its correct role, and only a pair still same-sex afterwards is a
+        conflict. INV-03 shape: ``withhold_relationship`` removes the later
+        parent's edge(s), keeps both Person nodes, and notes the reason on
+        both. The earlier parent in numeric-id (discovery) order keeps the
+        child, which is the outcome the former add-time gate produced
+        ("the second edge is rejected").
+
+        Scope is exactly two recorded parents, because that is the pair the
+        export puts in HUSB/WIFE and the only shape this pass may decide. A
+        child with MORE parents is already over ``MAX_PARENTS_PER_CHILD``
+        and leaves an identity question (two non-empty, disagreeing parent
+        sets are two people, never one to collapse) — withholding one of
+        those edges would turn a deliberate split into a mergeable pair, so
+        it is left to the duplicate predicate. A parent with no recorded sex
+        is missing data, not a conflict, and is never counted. Idempotent:
+        the survivor leaves fewer than two same-sex parents behind.
+        """
+        # One index build for the whole pass: withhold_relationship bumps the
+        # topology counter, so asking per child would rebuild the index after
+        # every removal (D217).
+        _, _, parents_by = self._family_index()
+        for child_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if child_id not in self._people:
+                continue
+            child = self._people[child_id]
+            parents = sorted(
+                set(parents_by.get(child_id, ())),
+                key=lambda pid: int(pid[1:]),
+            )
+            if len(parents) != 2:
+                continue
+            first = self._people.get(parents[0])
+            second = self._people.get(parents[1])
+            if (
+                first is None or second is None
+                or first.sex not in ("M", "F")
+                or second.sex != first.sex
+            ):
+                continue
+            reason = (
+                f"child already has a parent recorded {second.sex}; a second "
+                f"{second.sex} parent would make a same-sex parent pair -- almost "
+                "certainly two different same-named people or a conflicting "
+                "source row"
+            )
+            note = (
+                "Family consistency pass withheld the parent-child edge to "
+                f"{child.display_name()} from {second.display_name()}: {reason} "
+                "-- verify against the source documents."
+            )
+            removed = self.withhold_relationship(
+                second.id, child_id, "parent-child", note,
+            )
+            if removed:
+                self._record_consistency_change(
+                    changes, logger,
+                    action="withhold-edge",
+                    reason="same-sex-parent-pair",
+                    person_id=child_id,
+                    related_ids=(second.id,),
+                    birth_year=child.birth_year,
+                    death_year=second.death_year,
                 )
 
     def _withhold_impossible_parent_child_edges(

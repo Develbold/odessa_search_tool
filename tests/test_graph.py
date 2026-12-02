@@ -515,10 +515,15 @@ def test_check_structural_integrity_rejects_a_cycle():
     assert "ancestor" in reason
 
 
-def test_check_structural_integrity_rejects_a_second_same_sex_parent():
+def test_reconcile_withholds_a_second_same_sex_parent():
     """Two positively recorded same-sex parents are a linking conflict, not
     a family shape: sex is only ever set from an explicit row label, so one
-    edge is wrong. Reject the second edge; both people stay."""
+    edge is wrong. The post-crawl withhold pass drops the later edge and
+    keeps both people.
+
+    Deliberately NOT decided by ``check_structural_integrity``: the same
+    signature is produced by a shifted parent cell (M076/S02), which the
+    whole-graph repair can distinguish only after both edges are recorded."""
     for sex in ("M", "F"):
         g = PersonGraph()
         first = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
@@ -529,19 +534,32 @@ def test_check_structural_integrity_rejects_a_second_same_sex_parent():
         g.add_relationship(
             Relationship("parent-child", first.id, child.id, 0.9, _evidence("u1"))
         )
+        g.add_relationship(
+            Relationship("parent-child", second.id, child.id, 0.9, _evidence("u2"))
+        )
 
-        reason = g.check_structural_integrity(second.id, child.id, "parent-child")
+        changes = g.reconcile_family_consistency(VARIANTS)
 
-        assert reason is not None
-        assert "same-sex parent pair" in reason
         assert g.get_person(first.id) is not None
         assert g.get_person(second.id) is not None
         assert g.get_person(child.id) is not None
+        withdrawn = [
+            change for change in changes
+            if change.action == "withhold-edge"
+            and change.reason == "same-sex-parent-pair"
+        ]
+        assert len(withdrawn) == 1
+        assert withdrawn[0].person_id == child.id
+        assert withdrawn[0].related_ids == (second.id,)
+        assert any("same-sex parent pair" in note for note in child.notes)
+        # The earlier parent (discovery order) keeps the child; the later
+        # one is the rejected edge, matching the former add-time outcome.
+        assert "parent-child" in g.relation_types_between(first.id, child.id)
         assert g.relation_types_between(second.id, child.id) == set()
 
 
-def test_check_structural_integrity_allows_opposite_or_unknown_sex_parents():
-    """Only two positively recorded same-sex parents are rejected. Missing
+def test_reconcile_keeps_opposite_or_unknown_sex_parents():
+    """Only two positively recorded same-sex parents are withheld. Missing
     sex is the ordinary missing-data case, not evidence of a conflict."""
     cases = (("M", "F"), ("M", None), (None, "F"), (None, None))
     for first_sex, second_sex in cases:
@@ -557,7 +575,24 @@ def test_check_structural_integrity_allows_opposite_or_unknown_sex_parents():
             Relationship("parent-child", first.id, child.id, 0.9, _evidence("u1"))
         )
 
-        assert g.check_structural_integrity(second.id, child.id, "parent-child") is None
+        # The topology gate no longer looks at sex; the post-crawl pass
+        # decides from the whole graph.
+        assert g.check_structural_integrity(
+            second.id, child.id, "parent-child"
+        ) is None
+        g.add_relationship(
+            Relationship("parent-child", second.id, child.id, 0.9, _evidence("u2"))
+        )
+
+        changes = g.reconcile_family_consistency(VARIANTS)
+
+        assert not [
+            change for change in changes
+            if change.action == "withhold-edge"
+            and change.reason == "same-sex-parent-pair"
+        ]
+        assert "parent-child" in g.relation_types_between(first.id, child.id)
+        assert "parent-child" in g.relation_types_between(second.id, child.id)
 
 
 def test_get_or_create_person_distinguishes_different_people():
