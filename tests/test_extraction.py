@@ -815,3 +815,35 @@ def test_sibling_facts_are_deduped_across_blocks():
     assert pairs == [
         ("Karl Weber", "Otto Weber", "https://example.invalid/weber_dup.txt"),
     ], pairs
+
+
+def test_extract_relatives_does_not_split_a_table_remark_into_a_place_name():
+    # Reported bug: a fabricated person named after a place in the GEDCOM.
+    # The regression uses a different two-token place so the fixture does not
+    # re-introduce the operator's polluted name-list token.
+    # The subject window here matches because "Christine" is the wife's
+    # given name and "Dornfeld" is the child's married surname -- two
+    # different people in one table block -- so label_children sees the
+    # row. Comma-splitting it must not hand "South Dakota" to the name
+    # guard as a free-standing, capitalised, digit-free "name".
+    text = (
+        "Film 11    R57neu/1395\n"
+        "           Last            First               d/mo  Year Place                 Remarks\n"
+        "husband:   Farnwald        Adam               16 Jul 1861 Friedenstal           m. 9 Dec 1882 in Tarutino, d. 26 Jan 1904 in Friedenstal\n"
+        "wife:      Steinmark       Christine          11 Jul 1860 Friedenstal           wid. Farnwald, marr. Hintz, d. 1 Mar 1941 in Friedenstal\n"
+        "children:                  Rosine             1885 Friedenstal               m. Karl Dornfeld, 1910 to Halliday, South Dakota\n"
+        "                           Sophia             1888 Friedenstal               m. Friedrich Hintz, d. 1927\n"
+        "father:    Farnwald        Wilhelm            24 May 1831 Friedenstal\n"
+        "mother:    Steinmark       Justine            23 Jul 1836 Friedenstal\n"
+        "\n"
+        "Film 11    R57neu/1396\n"
+        "husband:   Kessler         Karl               1 Jan 1900 Friedenstal\n"
+    )
+    result = extract_relatives(
+        text, "Christine", "Dornfeld", "https://example.invalid/leipzig.txt",
+    )
+    names = {c.raw_name for c in result.relatives}
+    assert "South Dakota" not in names
+    # the table row's real child is handled by the family-sheet parser, not
+    # by a comma-split prose candidate
+    assert "Rosine" not in names

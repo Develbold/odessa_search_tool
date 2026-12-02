@@ -2707,6 +2707,21 @@ def _split_name_list(raw: str) -> list[str]:
     return [p for p in parts if p]
 
 
+def _looks_like_fixed_width_row(raw: str) -> bool:
+    """The label capture is a whole fixed-width table row, not a name list.
+
+    ``_looks_like_name`` already rejects a table row on its own: two or more
+    consecutive spaces, or a digit, are the column tells. A list-shaped
+    label must not be comma-split BEFORE that guard runs. A Koblenz
+    family-sheet ``children:`` row puts a comma between a child's marriage
+    note and a place ("m. Karl Dornfeld, 1910 to Halliday, South Dakota");
+    splitting first handed the standalone fragment "South Dakota" to the
+    name guard, which cannot tell a capitalised, digit-free place from a
+    person -- the reported fabricated person in the GEDCOM.
+    """
+    return "  " in raw or any(ch.isdigit() for ch in raw)
+
+
 def split_full_name(raw: str) -> tuple[str, str]:
     """Heuristically split 'Given [Middle] Surname' or 'Surname, Given'
     into (given, surname). Assumes Western given-then-surname ordering
@@ -3087,7 +3102,10 @@ def extract_relatives(
                         result.self_surname_aliases.append(raw)
                     continue
 
-                names = _split_name_list(raw) if pattern.is_list else [raw]
+                if pattern.is_list and not _looks_like_fixed_width_row(raw):
+                    names = _split_name_list(raw)
+                else:
+                    names = [raw]
                 for one_name in names:
                     if not _looks_like_name(one_name):
                         continue
