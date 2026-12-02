@@ -200,7 +200,7 @@ _FIELD_SPLIT_RE = re.compile(r"\s{2,}")
 # special case in ``_PersonRow`` emission below).
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
-    "emigration_destination",
+    "emigration_destination", "emigration_year",
 )
 # What a remarks cell opens with: "d." died, "m." married, "b." born,
 # "geb."/"verh." maiden/married name. Used to tell a remarks column that
@@ -260,21 +260,25 @@ def _emigration_destination(text: str) -> str | None:
 # the fragment is anchored at a comma (the comma-separated remarks the parser
 # joins) or the start of the remarks, so a bare year elsewhere does not match.
 _EMIGRATION_YEAR_RE = re.compile(
-    r"(?i)(?:^|,\s*)(\d{3,4})\s+to\s+"
+    r"(?i)(?:^|,\s*)(?P<year>\d{3,4})\s+to\s+"
     r"(?P<destination>[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*)*"
     r"(?:\s*,\s*[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*)*)*)"
 )
 
 
-def _emigration_destination_with_year(text: str) -> str | None:
-    """Return the destination of a dated emigration fragment embedded in a
-    remarks string, or None.
+def _emigration_destination_with_year(
+    text: str,
+) -> tuple[str, str] | None:
+    """Return the ``(destination, year)`` of a dated emigration fragment
+    embedded in a remarks string, or None.
 
     A children row can state the migration year and destination inside the
     remarks column, after a marriage remark: "m. Karl Dornfeld, 1910 to
-    Halliday, South Dakota".  Only the destination is returned -- the year
-    is not a stored field, matching the M062/S01 "to Canada" contract
-    (``emigration_destination`` carries the destination alone).
+    Halliday, South Dakota".  The year is the fragment's own "<year>"
+    literal (never normalized), and the destination is the full
+    (possibly multi-word, possibly comma-qualified) place.  The whole-cell
+    "to Canada" shape has no year and is handled separately by
+    ``_emigration_destination``; this helper is only for the dated form.
     """
     match = _EMIGRATION_YEAR_RE.search(text)
     if not match:
@@ -282,7 +286,7 @@ def _emigration_destination_with_year(text: str) -> str | None:
     destination = match.group("destination").strip()
     if not destination:
         return None
-    return destination
+    return destination, match.group("year")
 
 
 _MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
@@ -649,6 +653,11 @@ class _PersonRow:
     # instead of a birthplace. ``birth_place`` stays None for such a row and
     # the verbatim source line (``raw``) is the claim's evidence.
     emigration_destination: str | None = None
+    # The year of a DATED emigration fragment ("m. <name>, 1910 to
+    # <destination>"): the fragment's own "<year>" literal, carried beside
+    # ``emigration_destination``. None for the whole-cell "to Canada" shape,
+    # which states no year.
+    emigration_year: str | None = None
     # True when the emigration remark occupied the birth-cell position, so
     # recording it suppressed a would-be birthplace; False (the default)
     # when the destination was a dated fragment in the remarks column and
@@ -734,6 +743,7 @@ def _row_from_fields(
     birth_place: str | None = None
     emigration_destination: str | None = None
     emigration_suppressed_birth_place: bool = False
+    emigration_year: str | None = None
     if rest and (
         _REMARK_PREFIX_RE.match(rest[0])
         or _PLAIN_DEATH_CELL_RE.match(rest[0].strip())
@@ -804,7 +814,9 @@ def _row_from_fields(
         # a proper-noun destination and the birth data already parsed is
         # real, so it never suppresses a birthplace (the flag stays False).
         if emigration_destination is None:
-            emigration_destination = _emigration_destination_with_year(joined_remarks)
+            dated = _emigration_destination_with_year(joined_remarks)
+            if dated is not None:
+                emigration_destination, emigration_year = dated
         facts = _parse_remarks(joined_remarks)
         death_year = facts.get("death_year")  # type: ignore[assignment]
         death_place = facts.get("death_place")  # type: ignore[assignment]
@@ -844,6 +856,7 @@ def _row_from_fields(
         marriage_remark_name=marriage_remark_name,
         emigration_destination=emigration_destination,
         emigration_suppressed_birth_place=emigration_suppressed_birth_place,
+        emigration_year=emigration_year,
     )
 
 
@@ -1520,6 +1533,11 @@ class PersonFact:
     # the verbatim row is cited through
     # ``evidence["emigration_destination"]``.
     emigration_destination: str | None = None
+    # The year of a DATED emigration fragment ("m. <name>, 1910 to
+    # <destination>"): the fragment's own year literal, cited through
+    # ``evidence["emigration_year"]``. None for the whole-cell "to Canada"
+    # shape, which states no year.
+    emigration_year: str | None = None
 
 
 @dataclass
@@ -2066,6 +2084,7 @@ def _family_sheet_candidates(
                         context_birth_year=context_birth_year, context_birth_place=context_birth_place,
                         death_context=row.death_context,
                         emigration_destination=row.emigration_destination,
+                        emigration_year=row.emigration_year,
                     )
                 )
                 return
@@ -2092,6 +2111,7 @@ def _family_sheet_candidates(
                         evidence=row_evidence,
                         death_context=row.death_context,
                         emigration_destination=row.emigration_destination,
+                        emigration_year=row.emigration_year,
                     )
                 )
 
@@ -3317,6 +3337,9 @@ def extract_relatives(
                 death_context=existing.death_context or pf.death_context,
                 emigration_destination=(
                     existing.emigration_destination or pf.emigration_destination
+                ),
+                emigration_year=(
+                    existing.emigration_year or pf.emigration_year
                 ),
             )
     result.person_facts.extend(facts_by_key.values())

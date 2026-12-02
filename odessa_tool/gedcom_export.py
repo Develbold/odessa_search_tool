@@ -198,6 +198,41 @@ def _emigration_recorded_place(
     return None
 
 
+def _emigration_year_for(
+    person: Person, statements: list[FactStatement],
+) -> str | None:
+    """The year a dated emigration fragment states, if it stated one.
+
+    A children row can state both the year and the destination
+    (``m. <name>, 1910 to Halliday, South Dakota``): extraction keeps both
+    claims and both cite the same verbatim row.  The row is the join key --
+    an ``emigration_year`` statement that cites one of this group's rows is
+    the year this EMIG event records.  The whole-cell "to Canada" shape
+    states no year, so the event carries no DATE line rather than a
+    fabricated one.
+    """
+    rows: set[str] = set()
+    urls: set[str] = set()
+    for statement in statements:
+        if statement.document_url:
+            urls.add(statement.document_url)
+        for source in statement.evidence:
+            if source.evidence_text:
+                rows.add(source.evidence_text)
+    if not rows:
+        return None
+    for year in person.statements_for("emigration_year"):
+        if year.document_url not in urls:
+            continue
+        if any(
+            source.evidence_text in rows
+            for source in year.evidence
+            if source.evidence_text
+        ):
+            return year.value_text() or None
+    return None
+
+
 def _format_provenance(rel: Relationship, relation_phrase: str) -> str:
     """One relationship's evidence, headed by ``relation_phrase`` saying
     *who* it was with.
@@ -652,6 +687,11 @@ def write_gedcom(
             )
             if recorded_place:
                 _add_text(lines, 2, "PLAC", recorded_place)
+            emigration_year = _emigration_year_for(
+                person, emigration_statements,
+            )
+            if emigration_year:
+                _add_text(lines, 2, "DATE", emigration_year)
             # One NOTE per distinct verbatim row, so two documents that
             # agree on the destination still show the wording each used.
             note_rows: list[str] = []

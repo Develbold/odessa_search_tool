@@ -61,7 +61,7 @@ from .tui import CrawlState, Phase
 # migration remark, citing the verbatim row.
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
-    "emigration_destination",
+    "emigration_destination", "emigration_year",
 )
 
 # Candidate-ledger vocabulary (M050/S03). The ledger is a DEBUG-only
@@ -3341,6 +3341,11 @@ def process_search_hit(
             # so it arrives as its own statement-backed field -- the row's
             # verbatim line is cited through fact_sources above.
             emigration_destination=pf.emigration_destination,
+            # A DATED fragment ("m. <name>, 1910 to <destination>") also
+            # states the year; it rides beside the destination as its own
+            # statement-backed field, None for the whole-cell "to Canada"
+            # shape that states no year.
+            emigration_year=pf.emigration_year,
             fact_sources=fact_sources or None,
         )
         if pf.death_context is not None:

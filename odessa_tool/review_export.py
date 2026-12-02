@@ -512,6 +512,19 @@ def _person_entry(
                 filename_by_url,
             ),
         })
+    # The year of a dated emigration fragment rides beside the destination
+    # as its own fact row (a whole-cell "to Canada" shape has none).
+    if person.emigration_year:
+        facts.append({
+            "field": "emigration_year",
+            "value": person.emigration_year,
+            "fact_id": f"{person.id}/emigration_year",
+            "stable_fact_id": f"{stable_id}/emigration_year",
+            **_provenance_fields(
+                person.fact_provenance.get("emigration_year"),
+                filename_by_url,
+            ),
+        })
     return {
         "id": person.id,
         "stable_id": stable_id,

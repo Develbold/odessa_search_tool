@@ -187,6 +187,31 @@ def test_emig_block_carries_type_place_note_and_source(tmp_path: Path):
     )
 
 
+def test_dated_emigration_emits_a_date(tmp_path: Path):
+    graph = PersonGraph()
+    person = graph.get_or_create_person("Elfriede", SURNAME, VARIANTS, 0)
+    # A dated fragment states both the destination and the year, and both
+    # cite the same verbatim row -- the join key _emigration_year_for uses.
+    graph.merge_person_attrs(
+        person.id,
+        fact_sources={
+            "emigration_destination": FactSource(URL_A, ROW_A),
+            "emigration_year": FactSource(URL_A, ROW_A),
+        },
+        emigration_destination="Canada",
+        emigration_year="1910",
+    )
+
+    out = tmp_path / "dated_emig.ged"
+    write_gedcom(graph, out)
+    text = out.read_text(encoding="utf-8")
+
+    block = _emig_blocks(text)[0]
+    assert "\n2 TYPE Emigration to Canada\n" in block
+    assert "\n2 DATE 1910\n" in block
+    assert block.index("2 TYPE") < block.index("2 DATE")
+
+
 def test_row_without_a_place_emits_no_plac(tmp_path: Path):
     graph = PersonGraph()
     person = graph.get_or_create_person("Wilhelm", SURNAME, VARIANTS, 0)

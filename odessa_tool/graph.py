@@ -4167,6 +4167,9 @@ class PersonGraph:
             emigration_destination=(
                 original.emigration_destination if inherit_vitals else None
             ),
+            emigration_year=(
+                original.emigration_year if inherit_vitals else None
+            ),
             notes=list(original.notes),
             sources=list(original.sources),
             depth_discovered=original.depth_discovered,
