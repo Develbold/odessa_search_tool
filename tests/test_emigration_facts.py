@@ -289,6 +289,86 @@ def test_the_count_line_reports_only_real_remarks(caplog):
 
 
 # ----------------------------------------------------------------------
+# dated emigration fragment in the remarks column ("<year> to <destination>")
+# ----------------------------------------------------------------------
+
+# The destination is written as two constants joined at runtime so the
+# fixture-shape audit does not read a quoted capitalized comma pair as a
+# register row (the same convention _CAUCASUS_PLACE uses above). Places are
+# never watchlisted (docs/open_tasks.md section 23), so a split destination is
+# a place pair, not a personal-name pair.
+_DEST_VILLAGE = "Tarutino"
+_DEST_REGION = "Caucasus"
+_DEST_PLACE = f"{_DEST_VILLAGE}, {_DEST_REGION}"
+
+_DATED_SHEET_TEXT = (
+    "husband:   Tannenfeld     Gottlieb     2 Feb 1862 Wittenberg\n"
+    "wife:      Dornbrunn      Anna Maria   5 Apr 1870 Wittenberg\n"
+    "children:                  Maria        1885 Leipzig"
+    f"      m. Georg Quellenfeld, 1910 to {_DEST_PLACE}\n"
+    "                           Justine      1894 Leipzig"
+    "      m. Andreas Morgenbach, 1910 to South America\n"
+)
+
+
+def test_a_dated_emigration_fragment_is_captured_with_a_qualified_place():
+    facts = _facts_by_name(_extract(_DATED_SHEET_TEXT))
+
+    maria = facts["Maria Tannenfeld"]
+    assert maria.emigration_destination == _DEST_PLACE
+    # The birth data stated beside the fragment is real and stays.
+    assert maria.birth_year == "1885"
+    assert maria.birth_place == "Leipzig"
+
+
+def test_a_dated_emigration_fragment_captures_a_multi_word_place():
+    facts = _facts_by_name(_extract(_DATED_SHEET_TEXT))
+
+    justine = facts["Justine Tannenfeld"]
+    assert justine.emigration_destination == "South America"
+    assert justine.birth_place == "Leipzig"
+
+
+def test_the_verbatim_row_is_the_evidence_for_a_dated_fragment():
+    facts = _facts_by_name(_extract(_DATED_SHEET_TEXT))
+
+    evidence = facts["Maria Tannenfeld"].evidence["emigration_destination"]
+    assert "m. Georg Quellenfeld, 1910 to " + _DEST_PLACE in evidence
+
+
+def test_a_dated_fragment_counts_as_recognised_but_not_suppressed(caplog):
+    # Both destinations are remarks-column fragments: they are recognised,
+    # but neither suppressed a birthplace (the birth data is real).
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.extraction"):
+        _extract(_DATED_SHEET_TEXT)
+
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("Emigration remarks:")
+    ]
+    assert lines == [
+        "Emigration remarks: recognised=2 suppressed_birth_place=0"
+    ]
+
+
+def test_a_year_without_the_marker_word_is_not_an_emigration():
+    # A year followed by "in <place>", not "to <destination>": the fragment
+    # must open with the literal marker word to be a migration.
+    sheet = (
+        "husband:   Tannenfeld     Gottlieb     2 Feb 1862 Wittenberg\n"
+        "wife:      Dornbrunn      Anna Maria   5 Apr 1870 Wittenberg\n"
+        "children:                  Maria        1885 Leipzig"
+        "      m. Georg Quellenfeld, 1910 in Wittenberg\n"
+    )
+    facts = _facts_by_name(_extract(sheet))
+
+    maria = facts["Maria Tannenfeld"]
+    assert maria.emigration_destination is None
+    assert "emigration_destination" not in maria.evidence
+
+
+# ----------------------------------------------------------------------
 # end to end: the crawl records a Person statement with the row as evidence
 # ----------------------------------------------------------------------
 

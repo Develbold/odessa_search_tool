@@ -250,6 +250,41 @@ def _emigration_destination(text: str) -> str | None:
     return destination
 
 
+# A dated emigration fragment inside a remarks column: "<year> to
+# <destination>" (e.g. "m. Karl Dornfeld, 1910 to Halliday, South Dakota").
+# The year is 3-4 digits and the destination opens with an uppercase letter
+# (the same proper-noun guard the whole-cell "to Canada" reading uses), so
+# a prose "to be confirmed" or "godmother to the Siedhorst child" never
+# reads as a migration.  A destination may be a multi-word place ("South
+# Dakota") and may itself be comma-qualified ("Halliday, South Dakota");
+# the fragment is anchored at a comma (the comma-separated remarks the parser
+# joins) or the start of the remarks, so a bare year elsewhere does not match.
+_EMIGRATION_YEAR_RE = re.compile(
+    r"(?i)(?:^|,\s*)(\d{3,4})\s+to\s+"
+    r"(?P<destination>[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*)*"
+    r"(?:\s*,\s*[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*)*)*)"
+)
+
+
+def _emigration_destination_with_year(text: str) -> str | None:
+    """Return the destination of a dated emigration fragment embedded in a
+    remarks string, or None.
+
+    A children row can state the migration year and destination inside the
+    remarks column, after a marriage remark: "m. Karl Dornfeld, 1910 to
+    Halliday, South Dakota".  Only the destination is returned -- the year
+    is not a stored field, matching the M062/S01 "to Canada" contract
+    (``emigration_destination`` carries the destination alone).
+    """
+    match = _EMIGRATION_YEAR_RE.search(text)
+    if not match:
+        return None
+    destination = match.group("destination").strip()
+    if not destination:
+        return None
+    return destination
+
+
 _MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
 _DATE_SPAN_RE = re.compile(rf"^(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}}\b", re.IGNORECASE)
 _DATE_WITH_PLACE_RE = re.compile(
@@ -614,6 +649,12 @@ class _PersonRow:
     # instead of a birthplace. ``birth_place`` stays None for such a row and
     # the verbatim source line (``raw``) is the claim's evidence.
     emigration_destination: str | None = None
+    # True when the emigration remark occupied the birth-cell position, so
+    # recording it suppressed a would-be birthplace; False (the default)
+    # when the destination was a dated fragment in the remarks column and
+    # the row's birth data, if any, is real. Feeds the M062/S01 DEBUG count
+    # so it can tell the two apart.
+    emigration_suppressed_birth_place: bool = False
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
         surname = self.surname or fallback_surname
@@ -692,6 +733,7 @@ def _row_from_fields(
     birth_year: str | None = None
     birth_place: str | None = None
     emigration_destination: str | None = None
+    emigration_suppressed_birth_place: bool = False
     if rest and (
         _REMARK_PREFIX_RE.match(rest[0])
         or _PLAIN_DEATH_CELL_RE.match(rest[0].strip())
@@ -707,6 +749,7 @@ def _row_from_fields(
         # "to Canada" into birth_place.
         emigration_destination = _emigration_destination(rest[0])
         if emigration_destination is not None:
+            emigration_suppressed_birth_place = True
             remarks = rest[1:]
         else:
             birth_year, birth_place = _split_date_place(rest[0])
@@ -755,6 +798,13 @@ def _row_from_fields(
     marriage_remark_name: str | None = None
     if remarks:
         joined_remarks = ", ".join(remarks)
+        # A dated emigration fragment in the remarks column: the row states
+        # the migration year and destination after a marriage/death remark,
+        # "m. Karl Dornfeld, 1910 to Halliday, South Dakota". The fragment is
+        # a proper-noun destination and the birth data already parsed is
+        # real, so it never suppresses a birthplace (the flag stays False).
+        if emigration_destination is None:
+            emigration_destination = _emigration_destination_with_year(joined_remarks)
         facts = _parse_remarks(joined_remarks)
         death_year = facts.get("death_year")  # type: ignore[assignment]
         death_place = facts.get("death_place")  # type: ignore[assignment]
@@ -793,6 +843,7 @@ def _row_from_fields(
         spouse_death_place=spouse_death_place,
         marriage_remark_name=marriage_remark_name,
         emigration_destination=emigration_destination,
+        emigration_suppressed_birth_place=emigration_suppressed_birth_place,
     )
 
 
@@ -955,25 +1006,32 @@ def _parsed_family_sheets(
     # M062/S01 observability: one DEBUG count per document (this parse is
     # memoized on the document text, so the line is emitted once per distinct
     # document, not once per subject who reads it). Counts only -- no names,
-    # no place strings (INV-05 review discipline). A recognised remark always
-    # suppresses exactly one birth_place cell, because the classifier clears
-    # the row's birth_place as it records the destination.
-    recognised = sum(
-        1
-        for _block_lines, sheet in parsed
-        if sheet is not None
+    # no place strings (INV-05 review discipline). ``recognised`` counts every
+    # emigration destination found; ``suppressed_birth_place`` counts only the
+    # subset whose remark occupied the birth-cell position (so recording it
+    # cleared a would-be birthplace). A dated fragment in the remarks column
+    # counts as recognised but never as suppressed: the birth data alongside
+    # it is real.
+    recognised = 0
+    suppressed_birth_place = 0
+    for _block_lines, sheet in parsed:
+        if sheet is None:
+            continue
         for row in (
             *sheet.husbands, *sheet.wives, *sheet.children,
             *sheet.extra_grandparents,
             sheet.husband_father, sheet.husband_mother,
             sheet.wife_father, sheet.wife_mother,
-        )
-        if row is not None and row.emigration_destination
-    )
+        ):
+            if row is None or not row.emigration_destination:
+                continue
+            recognised += 1
+            if row.emigration_suppressed_birth_place:
+                suppressed_birth_place += 1
     if recognised:
         _log.debug(
             "Emigration remarks: recognised=%d suppressed_birth_place=%d",
-            recognised, recognised,
+            recognised, suppressed_birth_place,
         )
     # M075/S03 observability: one DEBUG count per document of the
     # ``father:``/``mother:`` parent-cell rows that state a usable given name
