@@ -367,7 +367,7 @@ def test_crawl_records_provenance_on_every_entry_it_writes(monkeypatch, tmp_path
     # Both exact name orders and the proximity query were searched; each
     # search entry names the query it actually issued.
     category_value = form["category_map"][_CATEGORY]
-    for name in ("Karl Stumpp", "Stumpp Karl", "Karl w/100 Stumpp"):
+    for name in ("Karl Stumpp", "Stumpp Karl", "Karl w/175 Stumpp"):
         params = {form["query_field_name"]: name, form["category_field_name"]: category_value}
         key = cache_store.cache_key("GET", form["action_url"], params, None)
         assert key in entries, f"the {name!r} search must be cached"

@@ -161,7 +161,7 @@ def soft_budget_overshoot(
 
     Three queries are searched per category by default -- the given-first
     and surname-first exact phrases plus ODESSA's proximity query
-    (``Given w/100 Surname``) -- so restarting the finish-the-person pass
+    (``Given w/175 Surname``) -- so restarting the finish-the-person pass
     after the budget already ran out costs ``3 * categories_searched``
     search requests, plus up to ``max_docs_per_person`` document fetches.
     ``--no-proximity-search`` restores the two-query search exactly; pass

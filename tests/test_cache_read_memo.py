@@ -533,8 +533,8 @@ _RESULTS_BY_NAME = {
     # The proximity query reaches the same sheet; dedup keeps the hit list
     # unchanged.  Peter's and Rosine's proximity queries deliberately fall
     # through to the no-hits page, so their extra requests add no documents.
-    "Jakob w/100 Moosbeck": _result_page("Jakob w/100 Moosbeck", _BOTH_HITS),
-    "Moosbeck w/100 Jakob": _result_page("Moosbeck w/100 Jakob", _BOTH_HITS),
+    "Jakob w/175 Moosbeck": _result_page("Jakob w/175 Moosbeck", _BOTH_HITS),
+    "Moosbeck w/175 Jakob": _result_page("Moosbeck w/175 Jakob", _BOTH_HITS),
 }
 
 
@@ -629,12 +629,12 @@ def _search_key(name):
 
 _KEY_ROOT_GIVEN_FIRST = _search_key("Jakob Moosbeck")
 _KEY_ROOT_SURNAME_FIRST = _search_key("Moosbeck Jakob")
-_KEY_ROOT_PROXIMITY = _search_key("Jakob w/100 Moosbeck")
-_KEY_ELDER_PROXIMITY = _search_key("Moosbeck w/100 Jakob")
+_KEY_ROOT_PROXIMITY = _search_key("Jakob w/175 Moosbeck")
+_KEY_ELDER_PROXIMITY = _search_key("Moosbeck w/175 Jakob")
 _KEY_PETER_GIVEN_FIRST = _search_key("Peter Moosbeck")
-_KEY_PETER_PROXIMITY = _search_key("Peter w/100 Moosbeck")
+_KEY_PETER_PROXIMITY = _search_key("Peter w/175 Moosbeck")
 _KEY_ROSINE_GIVEN_FIRST = _search_key("Rosine Kessler")
-_KEY_ROSINE_PROXIMITY = _search_key("Rosine w/100 Kessler")
+_KEY_ROSINE_PROXIMITY = _search_key("Rosine w/175 Kessler")
 
 _CRAWL_LOGGER = logging.getLogger("test_cache_read_memo.crawl")
 _CRAWL_LOGGER.addHandler(logging.NullHandler())

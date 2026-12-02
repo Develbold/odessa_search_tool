@@ -298,7 +298,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-proximity-search", action="store_false",
         dest="proximity_search", default=True,
-        help="Do not add ODESSA's proximity query (Given w/100 Surname) to the two exact name "
+        help="Do not add ODESSA's proximity query (Given w/175 Surname) to the two exact name "
              "orders (default: add). The proximity query is what reaches a person named only by "
              "a given name on someone else's record -- a bare child row on their parents' "
              "family-group sheet -- because the family surname appears on the parents' rows but "

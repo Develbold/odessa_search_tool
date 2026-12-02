@@ -287,7 +287,7 @@ def test_full_crawl_fully_covered_completes_with_zero_live_requests(monkeypatch,
     proximity query are served as cache hits, no budget slot is spent, and
     the sentinel session is never reached."""
     config = _cache_only_config(tmp_path)
-    for name in ("Wilhelm Gruneberg", "Gruneberg Wilhelm", "Wilhelm w/100 Gruneberg"):
+    for name in ("Wilhelm Gruneberg", "Gruneberg Wilhelm", "Wilhelm w/175 Gruneberg"):
         write_entry(config.cache_dir, _search_post_key(name), {
             "status_code": 200, "url": _FORM_CONFIG["action_url"],
             "text": "", "headers": {}, "request": {},

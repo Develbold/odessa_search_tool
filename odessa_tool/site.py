@@ -184,11 +184,13 @@ def select_categories(
 #: and whitespace are ignored), and ``w/n`` looks in either order.  A child
 #: listed on a family-group sheet carries only a given name; the family
 #: surname sits on the parents' rows, often dozens of terms away (a long
-#: children list pushes it further).  100 covers the measured sheets -- a
-#: live ``w/50`` query already reached the two sheets whose child row says
-#: only the given name -- while staying narrow enough to keep the result
-#: set useful.
-PROXIMITY_SEARCH_WINDOW = 100
+#: children list pushes it further).  Measured over 113,499 bare child rows
+#: in the reviewed corpus (``.gsd/spikes/001/``), the maximum child-to-
+#: family-surname distance is 157 terms, and live queries confirm ``w/100``
+#: misses those sheets while the engine returns them exactly at their
+#: measured distance.  175 covers that maximum with 18 terms of margin,
+#: without widening so far that incidental near-matches dominate.
+PROXIMITY_SEARCH_WINDOW = 175
 
 
 def search_all_categories(
@@ -222,7 +224,7 @@ def search_all_categories(
     merged here.
 
     The third query is ODESSA's documented proximity form
-    (``Given w/100 Surname``), which finds the two name parts within a
+    (``Given w/175 Surname``), which finds the two name parts within a
     window in either order.  This is what reaches a person named only by a
     given name on someone else's record -- classically a bare child row on
     their parents' family-group sheet, where the family surname appears on

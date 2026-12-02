@@ -5,7 +5,7 @@ The reported bug: searching for a child who has no record of their own
 (the child row carries only the given name; the family surname appears on
 the parents' rows) exports no relationships, because neither exact
 ``Given Surname`` nor ``Surname Given`` phrase occurs in the document.
-ODESSA's documented proximity query (``Given w/100 Surname``) reaches the
+ODESSA's documented proximity query (``Given w/175 Surname``) reaches the
 sheet, and the ordinary subject-relative extraction then links the child
 to both parents and the sibling.
 
@@ -33,7 +33,7 @@ _FORM_CONFIG = {
     "category_field_name": "db",
     "category_map": {"Bessarabian Collection": "bess"},
 }
-_PROXIMITY_QUERY = "Lydia w/100 Tannberg"
+_PROXIMITY_QUERY = "Lydia w/175 Tannberg"
 
 
 def _run_crawl(monkeypatch, tmp_path, *, proximity_search: bool):

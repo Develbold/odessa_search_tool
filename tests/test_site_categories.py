@@ -92,7 +92,7 @@ def test_every_category_gets_the_two_exact_orders_and_one_proximity_query(monkey
     assert names == [
         "Karl Stumpp",
         "Stumpp Karl",
-        "Karl w/100 Stumpp",
+        "Karl w/175 Stumpp",
     ]
 
 
@@ -118,7 +118,7 @@ def test_a_one_part_name_does_not_double_the_exact_query(monkeypatch):
         _StubSession(["Bessarabian Collection"]), _FORM_CONFIG, "Karl", "Karl",
         logging.getLogger("test_site_categories"), [], 20,
     )
-    assert searched == ["Karl Karl", "Karl w/100 Karl"]
+    assert searched == ["Karl Karl", "Karl w/175 Karl"]
 
 
 def test_matching_is_case_insensitive_and_accepts_an_unambiguous_prefix(monkeypatch):

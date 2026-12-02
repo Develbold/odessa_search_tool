@@ -142,7 +142,7 @@ class CrawlConfig:
     # that matches no category or more than one.
     categories: list[str] = field(default_factory=list)
 
-    # ODESSA's documented proximity query (``Given w/100 Surname``) in
+    # ODESSA's documented proximity query (``Given w/175 Surname``) in
     # addition to the two exact name orders.  This is what reaches a person
     # who is named only by a given name on someone else's record -- a bare
     # child row on their parents' family-group sheet, where the family

@@ -1232,7 +1232,7 @@ def test_inv_04_the_soft_budget_finishes_the_current_person_within_its_stated_bo
     submitted_names = {
         entry["params"].get(query_field) for entry in call_log if query_field in entry["params"]
     }
-    assert submitted_names == {"Karl Stumpp", "Stumpp Karl", "Karl w/100 Stumpp"}, (
+    assert submitted_names == {"Karl Stumpp", "Stumpp Karl", "Karl w/175 Stumpp"}, (
         f"only the searched person's own three queries may reach the transport once the budget "
         f"has run out -- a relative's name here means a new person was started. "
         f"{invariants.INV_04.statement} {invariants.INV_04.consequence}"

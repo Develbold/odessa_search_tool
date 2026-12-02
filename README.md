@@ -126,7 +126,7 @@ Key options:
 | `--delay` | Minimum seconds between requests (default 1) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
 | `--categories` | Only search these search categories, named as the site's search page shows them (default: all 16). Matched case-insensitively against any part of the name, so `--categories bessarabian` picks "Bessarabian Collection"; a name matching nothing, or more than one category, is an error listing the valid names. Each category costs 3 requests per person, so this is the single biggest lever on how expensive a run is |
-| `--no-proximity-search` | Do not add ODESSA's proximity query (`<given> w/100 <surname>`) to the two exact name orders (default: add). The proximity query is what reaches a person named only by a given name on someone else's record -- a bare child row on their parents' family-group sheet, where the family surname appears on the parents' rows but never next to the child, so neither exact phrase exists in the document. Turning it off restores the two-query search exactly |
+| `--no-proximity-search` | Do not add ODESSA's proximity query (`<given> w/175 <surname>`) to the two exact name orders (default: add). The proximity query is what reaches a person named only by a given name on someone else's record -- a bare child row on their parents' family-group sheet, where the family surname appears on the parents' rows but never next to the child, so neither exact phrase exists in the document. Turning it off restores the two-query search exactly |
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
@@ -1530,7 +1530,7 @@ before. For each person popped:
    Both `"<given> <surname>"` and `"<surname> <given>"` are searched, in
    every one of the site's 16 data categories, and the (deduplicated)
    results merged. The third query is ODESSA's documented proximity form,
-   `"<given> w/100 <surname>"`, which finds the two name parts within 100
+   `"<given> w/175 <surname>"`, which finds the two name parts within 175
    terms in either order. It reaches a person who is named only by a
    given name on someone else's record -- a bare child row on their
    parents' family-group sheet, where the family surname appears on the
@@ -1586,7 +1586,8 @@ family-group sheet carries only a given name, while the family surname sits
 on the parents' rows. Neither exact phrase `"<given> <surname>"` nor
 `"<surname> <given>"` occurs in that document, so without the proximity
 query the sheet is never fetched and the child exports alone. The window is
-100 terms -- enough to span a long children list -- and the query is
+175 terms -- the measured maximum child-to-surname distance in the reviewed
+corpus is 157, so 175 adds margin -- and the query is
 deduplicated against the two exact orders, which are still issued first.
 
 The cost is one extra search request per category: **3 instead of 2 per

@@ -11507,9 +11507,10 @@ so the crawl had no path to the family sheet at all.
 **Root cause and fix.** ODESSA's documented query language supports
 proximity search (`phrase1 w/n phrase2`, either order). `site.search_all_
 categories` only ever issued the two exact phrases. It now issues a third
-query per category, `"<given> w/100 <surname>"`, alongside the two exact
-orders; `PROXIMITY_SEARCH_WINDOW` (100 terms) is wide enough to span a long
-children list while keeping the result set useful. The proximity query is
+query per category, `"<given> w/175 <surname>"`, alongside the two exact
+orders; `PROXIMITY_SEARCH_WINDOW` (175 terms) covers the measured maximum
+child-to-surname distance (157, see `.gsd/spikes/001/`) with 18 terms of
+margin. The proximity query is
 what reaches the bare child row; the fetched sheet then goes through the
 existing subject-relative extraction unchanged, so INV-01 and INV-02 are
 untouched. `--no-proximity-search` removes the third query and restores the
@@ -11546,3 +11547,11 @@ category does not suppress the proximity query (it is always issued), but
 the per-category hit cap keeps the first 20 deduplicated hits, so a target
 that a category's exact hits already fill could still be cut. That is the
 same cap every search has today, not a proximity-specific defect.
+
+**Correction (2026-12-02).** The window was later raised from 100 to 175.
+A live-verified census (`.gsd/spikes/001/`, 113,499 bare child rows over
+887 cached documents) found the maximum child-to-surname distance is 157
+terms, and live requests confirmed `w/100` misses two real family sheets
+returned only at `w/139`/`w/157`. 100 therefore left a real recall gap in
+the exact use case the query exists for; 175 covers the maximum with
+margin. Recorded as decision D233 (supersedes D232).
