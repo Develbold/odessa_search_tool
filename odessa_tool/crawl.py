@@ -374,75 +374,102 @@ def _identity_suffix_for_recorded_spouse(
 
 
 
-def _complete_register_parent_pair(
+def _complete_register_parent_pairs(
     graph: PersonGraph,
-    subject: Person,
-    child: Person,
-    candidate: RelationCandidate,
     variant_table: VariantTable,
     logger: logging.Logger,
-    depth: int,
-) -> bool:
-    """Record the register row's OTHER parent -> ``child`` edge, when the row
+) -> int:
+    """Post-crawl: record the OTHER parent of a register row, when the row
     states one and the graph already corroborates the couple.
 
     A columnar register row names both parents of the child in its name cell.
-    Reading that row as ONE parent (the subject) stores the subject->child
-    edge and the parent-couple spouse edge, but the other parent's edge
-    normally waits for that person's own visit -- and that visit is often out
-    of the crawl's reach: the other parent is discovered BY this collateral
-    subject, one hop past the ``search_discovered_parents`` relaxation. The
-    graph then holds a childless couple beside a mother-only family, and the
-    export renders one family as two FAM records (the reported bug).
+    Reading that row as ONE parent (the crawl subject) stores the
+    subject->child edge and the parent-couple spouse edge, but the other
+    parent's edge normally waits for that person's own visit -- and that
+    visit is often out of the crawl's reach: the other parent is discovered
+    BY a collateral subject, one hop past the ``search_discovered_parents``
+    relaxation. The graph then holds a childless couple beside a
+    single-parent family, and the export renders one family as two FAM
+    records (the reported bug).
+
+    This runs after the queue is drained, deliberately: adding the edge
+    during the walk changes ``lineage()`` and therefore the hop gate and the
+    phase-2 sweep, which alters WHICH people are searched and can re-route
+    unrelated identities. A post-crawl correction cannot touch the walk.
 
     Completion is positive-evidence only (INV-02): the row's other parent
-    cell must name exactly ONE already-recorded spouse of the subject -- the
+    cell (persisted on the source edge's ``Evidence.co_parent_name``) must
+    name exactly ONE already-recorded spouse of the visited parent -- the
     couple this same row states -- so no node is minted and no identity is
-    guessed. An existing edge, a cell that matches no recorded spouse (or
-    matches more than one), and an edge the ordinary sanity/structural gates
-    reject all leave the graph unchanged; a rejected edge keeps both people
-    with an INV-03 note, like every other edge.
+    guessed. A cell that matches no recorded spouse (or matches more than
+    one), an already-recorded edge, and an edge the ordinary
+    sanity/structural gates reject all leave the graph unchanged; a rejected
+    edge keeps both people with an INV-03 note, like every other edge.
 
-    Returns True when an edge was recorded."""
-    co_given, co_surname = split_full_name(candidate.co_parent_name or "")
-    if not (co_given and co_surname):
-        return False
-    co_parent = _recorded_agreeing_spouse(
-        graph, subject.id, co_given, co_surname, None, None,
-        variant_table, allow_data_less=True,
-    )
-    if co_parent is None or co_parent.id in (subject.id, child.id):
-        return False
-    if "parent-child" in graph.relation_types_between(co_parent.id, child.id):
-        return False
-    rel = build_relationship(co_parent, child, candidate)
-    violation = sanity.check_parent_child(co_parent, child)
-    if violation is None:
-        structural_reason = graph.check_structural_integrity(
-            co_parent.id, child.id, "parent-child",
+    Returns the number of edges recorded."""
+    additions: list[Relationship] = []
+    for rel in list(graph.relationships()):
+        if rel.type != "parent-child":
+            continue
+        co_parent_name = rel.evidence.co_parent_name
+        if not co_parent_name:
+            continue
+        co_given, co_surname = split_full_name(co_parent_name)
+        if not (co_given and co_surname):
+            continue
+        subject = graph.get_person(rel.person_a)
+        child = graph.get_person(rel.person_b)
+        co_parent = _recorded_agreeing_spouse(
+            graph, subject.id, co_given, co_surname, None, None,
+            variant_table, allow_data_less=True,
         )
-        if structural_reason:
-            violation = sanity.SanityViolation(structural_reason)
-    if violation is not None:
-        logger.warning(
-            "[depth %d] Not linking %s as parent of %s (register parent pair): %s",
-            depth, co_parent.display_name(), child.display_name(), violation.reason,
+        if co_parent is None or co_parent.id in (subject.id, child.id):
+            continue
+        if "parent-child" in graph.relation_types_between(co_parent.id, child.id):
+            continue
+        candidate = Relationship(
+            type="parent-child",
+            person_a=co_parent.id,
+            person_b=child.id,
+            confidence=rel.confidence,
+            evidence=Evidence(
+                document_url=rel.evidence.document_url,
+                search_name=co_parent.display_name(),
+                category=rel.evidence.category,
+                snippet_text=rel.evidence.snippet_text,
+                pattern_name=rel.evidence.pattern_name,
+                note=rel.evidence.note,
+            ),
         )
-        graph.merge_person_attrs(
-            child.id,
-            notes=[
-                f"Not linked as parent-child to {co_parent.display_name()}: "
-                f"{violation.reason} (pattern {candidate.pattern_name}, "
-                f"source {candidate.document_url})"
-            ],
+        violation = sanity.check_parent_child(co_parent, child)
+        if violation is None:
+            structural_reason = graph.check_structural_integrity(
+                co_parent.id, child.id, "parent-child",
+            )
+            if structural_reason:
+                violation = sanity.SanityViolation(structural_reason)
+        if violation is not None:
+            logger.warning(
+                "Not linking %s as parent of %s (register parent pair): %s",
+                co_parent.display_name(), child.display_name(), violation.reason,
+            )
+            graph.merge_person_attrs(
+                child.id,
+                notes=[
+                    f"Not linked as parent-child to {co_parent.display_name()}: "
+                    f"{violation.reason} (pattern {rel.evidence.pattern_name}, "
+                    f"source {rel.evidence.document_url})"
+                ],
+            )
+            continue
+        additions.append(candidate)
+    for rel in additions:
+        graph.add_relationship(rel)
+        logger.debug(
+            "[register-parent-pair] completed=%s child=%s",
+            rel.person_a, rel.person_b,
         )
-        return False
-    graph.add_relationship(rel)
-    logger.debug(
-        "[register-parent-pair] subject=%s completed=%s child=%s",
-        subject.id, co_parent.id, child.id,
-    )
-    return True
+    return len(additions)
 
 
 def _variant_parent_uncorroborated_reason(
@@ -4676,6 +4703,16 @@ def process_search_hit(
                 )
                 continue
         rel = build_relationship(edge_subject, relative, candidate)
+        if (
+            candidate.pattern_name == "register_child"
+            and candidate.relation_type == "parent-child"
+            and candidate.co_parent_name
+        ):
+            # Persist the row's other parent cell on the edge. Nothing acts on
+            # it during the crawl (that would change lineage and the search
+            # walk); ``_complete_register_parent_pairs`` reads it after the
+            # queue is drained.
+            rel.evidence.co_parent_name = candidate.co_parent_name
 
         if candidate.relation_type == "parent-child":
             violation = sanity.check_parent_child(graph.get_person(rel.person_a), graph.get_person(rel.person_b))
@@ -4763,20 +4800,6 @@ def process_search_hit(
             continue
 
         graph.add_relationship(rel)
-
-        # The register row that named the subject as ONE parent cell also
-        # names the child's other parent. Complete that half of the row's
-        # parent pair from the recorded couple when the family would
-        # otherwise export as a childless couple beside a single-parent
-        # family (see ``_complete_register_parent_pair``).
-        if (
-            candidate.pattern_name == "register_child"
-            and candidate.relation_type == "parent-child"
-        ):
-            _complete_register_parent_pair(
-                graph, edge_subject, relative, candidate,
-                variant_table, logger, depth,
-            )
 
         rel_identity = (rel_key.given, rel_key.surname)
         if (
@@ -6069,6 +6092,22 @@ def run_crawl(
                 "[surname-harvest] action=withhold removed=%d",
                 removed_surnames,
             )
+
+    # A columnar register row that named the visited subject as ONE parent
+    # cell also names the child's other parent. Complete that half of the
+    # row's parent pair on the finished graph, so the export does not render
+    # one family as a childless couple FAM beside a single-parent FAM. It
+    # runs here, after every graph-mutating pass and before the kinship
+    # classification and exports: adding the edge during the walk would
+    # change lineage and therefore WHICH people the crawl searches.
+    completed_parent_pairs = _complete_register_parent_pairs(
+        graph, variant_table, logger,
+    )
+    if completed_parent_pairs:
+        logger.info(
+            "Register parent-pair completion: %d parent-child edge(s) added.",
+            completed_parent_pairs,
+        )
 
     # M043/S01: read-only kinship census of the finished graph. Diagnostic
     # only -- it mutates nothing and can never fail the crawl (the helper

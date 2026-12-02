@@ -605,6 +605,13 @@ class Evidence:
     candidate_person_id: str | None = None
     candidate_birth_year: str | None = None
     candidate_birth_place: str | None = None
+    # The register row's OTHER parent cell, carried on a parent-child edge
+    # built from a ``register_child`` candidate. The crawl only records it;
+    # ``crawl._complete_register_parent_pairs`` reads it after the queue is
+    # drained to complete the row's parent pair (see that function for why
+    # the edge must not be added during the walk). None for every other
+    # edge, including the completed edge itself.
+    co_parent_name: str | None = None
 
 
 @dataclass

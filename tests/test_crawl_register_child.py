@@ -28,8 +28,9 @@ from __future__ import annotations
 import logging
 
 from odessa_tool import crawl, registers
+from odessa_tool.config import CrawlConfig
 from odessa_tool.graph import PersonGraph
-from odessa_tool.models import Evidence, Relationship
+from odessa_tool.models import Evidence, Relationship, SearchHit
 from odessa_tool.normalization import load_variant_table
 
 _LOG = logging.getLogger("test_crawl_register_child")
@@ -281,12 +282,25 @@ def _spouse_edge(graph: PersonGraph, a, b) -> bool:
     )
 
 
+def _complete_parent_pairs(graph: PersonGraph, variants=None) -> int:
+    """Run the post-crawl parent-pair completion over a replayed graph.
+
+    The pass is deliberately post-crawl (adding the edge during the walk
+    changes lineage and therefore the search set), so a queue-less replay
+    must invoke it the way ``run_crawl`` does after the queue is drained.
+    """
+    return crawl._complete_register_parent_pairs(
+        graph, variants or load_variant_table(), _LOG,
+    )
+
+
 def test_mother_only_subject_completes_the_father_edges():
     """The reported shape: reading the register as the MOTHER (who occurs
     only in the Mother column) must still record the father->child edges.
     The row states the father cell, and the same row's parent couple makes
     him the mother's recorded spouse, so the family is one family."""
     graph = _replay([_MOTHER])
+    assert _complete_parent_pairs(graph) == 5
     friedrich = _person_by_name(graph, _FATHER)
     christiana = _person_by_name(graph, _MOTHER)
     assert friedrich is not None and christiana is not None
@@ -313,6 +327,7 @@ def test_parent_pair_completion_yields_one_family():
     """The export consequence: both parents and all five children in ONE
     derived family, not a childless couple FAM beside a mother-only FAM."""
     graph = _replay([_MOTHER])
+    _complete_parent_pairs(graph)
     friedrich = _person_by_name(graph, _FATHER)
     christiana = _person_by_name(graph, _MOTHER)
     families = graph.families(min_confidence=0.5)
@@ -343,6 +358,7 @@ def test_parent_pair_completion_targets_the_named_cell_among_two_spouses():
         graph, mother, *_MOTHER, REG_CHILDREN_TEXT, _URL, 0,
         config=None, variant_table=variants, logger=_LOG, queue=None,
     )
+    _complete_parent_pairs(graph, variants)
     friedrich = _person_by_name(graph, _FATHER)
     assert friedrich is not None
     lydia = _person_by_name(graph, _LYDIA)
@@ -358,6 +374,7 @@ def test_parent_pair_completion_keeps_a_withheld_couple_unlinked():
     chronologically impossible), the same row must not smuggle the mother
     back in through the child: no invented edge, INV-03 note stays."""
     graph, father, mother = _replay_with_mother_birth_year("1878")
+    assert _complete_parent_pairs(graph) == 0
     assert graph.spouses_of(father.id) == []
     assert graph.parents_of(_person_by_name(graph, _LYDIA).id) == [father.id]
 
@@ -366,6 +383,7 @@ def test_parent_pair_completion_adds_no_duplicate_edge():
     """Replaying both parents -- the fully searched shape -- still leaves
     one parent-child edge per (parent, child)."""
     graph = _replay([_FATHER, _MOTHER])
+    assert _complete_parent_pairs(graph) == 0
     friedrich = _person_by_name(graph, _FATHER)
     christiana = _person_by_name(graph, _MOTHER)
     for child in [
@@ -382,3 +400,61 @@ def test_parent_pair_completion_adds_no_duplicate_edge():
                 f"{parent.display_name()} -> {child.display_name()} "
                 f"must be recorded exactly once, got {count}"
             )
+
+
+def test_run_crawl_completes_the_parent_pair_after_the_walk(monkeypatch, tmp_path):
+    """The orchestrator calls the completion pass after the queue drains.
+
+    This is the wiring guard: a queue-less ``process_search_hit`` replay
+    cannot prove ``run_crawl`` invokes the pass, and invoking it during the
+    walk would change lineage and therefore the search set. Only the MOTHER
+    is ever searched here -- the father is discovered solely through her
+    rows, so his own visit cannot supply the edge.
+    """
+    searched: list[tuple[str, str]] = []
+
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits,
+        state=None,
+    ):
+        searched.append((given, surname))
+        if (given, surname) == _MOTHER:
+            return [SearchHit(document_url=_URL, snippet=REG_CHILDREN_TEXT)]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return REG_CHILDREN_TEXT if url == _URL else ""
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    graph = crawl.run_crawl(
+        CrawlConfig(
+            given_name=_MOTHER[0],
+            surname=_MOTHER[1],
+            max_tree_search_depth=0,
+            max_generations=5,
+            max_requests=50,
+            contact="test@example.invalid",
+            output_dir=tmp_path,
+            export_formats=[],
+            kinship_graph=False,
+        ),
+        _LOG,
+    )
+
+    assert searched == [_MOTHER], (
+        "only the mother may be searched; the completion must not depend on "
+        "the father's own visit"
+    )
+    friedrich = _person_by_name(graph, _FATHER)
+    christiana = _person_by_name(graph, _MOTHER)
+    families = graph.families(min_confidence=0.5)
+    assert len(families) == 1, f"one family expected, got {len(families)}"
+    (family,) = families
+    assert {family.husb_id, family.wife_id} == {friedrich.id, christiana.id}
+    assert len(family.child_ids) == 5
