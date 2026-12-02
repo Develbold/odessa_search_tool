@@ -179,6 +179,18 @@ def select_categories(
     return selected
 
 
+#: How far, in query terms, the proximity search looks for the two name
+#: parts.  ODESSA's query language measures distance in terms (punctuation
+#: and whitespace are ignored), and ``w/n`` looks in either order.  A child
+#: listed on a family-group sheet carries only a given name; the family
+#: surname sits on the parents' rows, often dozens of terms away (a long
+#: children list pushes it further).  100 covers the measured sheets -- a
+#: live ``w/50`` query already reached the two sheets whose child row says
+#: only the given name -- while staying narrow enough to keep the result
+#: set useful.
+PROXIMITY_SEARCH_WINDOW = 100
+
+
 def search_all_categories(
     session: PoliteSession,
     form_config: dict,
@@ -200,7 +212,7 @@ def search_all_categories(
     can only be resolved here, against the display names discovered from
     the live form.
 
-    ODESSA's search matches the query as a literal word-order-sensitive
+    ODESSA's search matches a query as a literal word-order-sensitive
     phrase, not a word-order-independent match. Structured vital-record
     tables (birth/marriage/cemetery/family-group listings -- most of the
     site) store names surname-first ("Kessler, Lydia" / "Kessler
@@ -209,13 +221,31 @@ def search_all_categories(
     whichever kind of source uses the other, so both orders are tried and
     merged here.
 
+    The third query is ODESSA's documented proximity form
+    (``Given w/100 Surname``), which finds the two name parts within a
+    window in either order.  This is what reaches a person named only by a
+    given name on someone else's record -- classically a bare child row on
+    their parents' family-group sheet, where the family surname appears on
+    the parents' rows but never next to the child.  The exact-phrase
+    queries above cannot match that shape.  ``--no-proximity-search``
+    turns the third query off and restores the two-query behaviour
+    exactly.
+
     ``state``, when given, is told which category is in flight. This is
     the only place that knows: one call spends minutes here (every
-    category, in both name orders, each throttled by --delay), so a
-    display without it would sit blank for the bulk of every person.
+    category, three queries each, every request throttled by --delay), so
+    a display without it would sit blank for the bulk of every person.
     """
     given_first = f"{given} {surname}"
     surname_first = f"{surname} {given}"
+    queries = [given_first]
+    if surname_first != given_first:
+        queries.append(surname_first)
+    if session.config.proximity_search:
+        # ``w/n`` is symmetric in ODESSA's grammar, so one proximity query
+        # covers both name orders; the window is a constant, not a guess
+        # made at the call site (see PROXIMITY_SEARCH_WINDOW).
+        queries.append(f"{given} w/{PROXIMITY_SEARCH_WINDOW} {surname}")
     all_hits: list[SearchHit] = []
     categories = select_categories(form_config["category_map"], session.config.categories, logger)
     for index, (category_display, category_value) in enumerate(categories.items(), start=1):
@@ -223,7 +253,7 @@ def search_all_categories(
             state.phase = Phase("searching", index, len(categories), category_display)
         seen_doc_urls: set[str] = set()
         kept: list[SearchHit] = []
-        for name in (given_first, surname_first) if surname_first != given_first else (given_first,):
+        for name in queries:
             hits = run_search(session, form_config, name, category_display, category_value, logger)
             for hit in hits:
                 dedup_key = hit.document_url or f"{hit.title}|{hit.snippet[:200]}"

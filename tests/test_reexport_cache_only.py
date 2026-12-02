@@ -283,11 +283,11 @@ def test_runner_main_aborts_with_exit_1_and_aborted_line(monkeypatch, tmp_path, 
 
 def test_full_crawl_fully_covered_completes_with_zero_live_requests(monkeypatch, tmp_path):
     """A warm cache that covers every needed search completes the replay
-    with zero live requests: both name-order search POSTs are served as
-    cache hits, no budget slot is spent, and the sentinel session is never
-    reached."""
+    with zero live requests: both exact name-order search POSTs and the
+    proximity query are served as cache hits, no budget slot is spent, and
+    the sentinel session is never reached."""
     config = _cache_only_config(tmp_path)
-    for name in ("Wilhelm Gruneberg", "Gruneberg Wilhelm"):
+    for name in ("Wilhelm Gruneberg", "Gruneberg Wilhelm", "Wilhelm w/100 Gruneberg"):
         write_entry(config.cache_dir, _search_post_key(name), {
             "status_code": 200, "url": _FORM_CONFIG["action_url"],
             "text": "", "headers": {}, "request": {},
@@ -295,7 +295,7 @@ def test_full_crawl_fully_covered_completes_with_zero_live_requests(monkeypatch,
     graph, session = _run_cache_only_crawl(monkeypatch, config, on_miss="abort")
     assert session.request_count == 0
     assert session.cache_misses == 0
-    assert session.cache_hit_count == 2  # one per name order
+    assert session.cache_hit_count == 3  # two exact orders plus proximity
     # The root is the only person: the empty results page yields no relatives.
     assert len(list(graph.people())) == 1
 

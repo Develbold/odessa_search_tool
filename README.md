@@ -48,14 +48,14 @@ To keep that true in practice, the tool:
 it can be missed.** When the budget runs out in the middle of a person,
 the crawl finishes that one person rather than leaving them half
 searched, and the requests it spends doing so are allowed through past
-the budget. Finishing one person costs at most 2 name orders x however
+the budget. Finishing one person costs at most 3 queries x however
 many categories the run searches, plus `max_docs_per_person` document
 fetches (default 10): **a run can therefore issue up to
-`2 * <categories searched> + --max-docs-per-person` requests more than
-`--max-requests`**. By default that is all 16 categories x 2 = 32 search
-requests plus 10 fetches = **42 requests**, i.e. 142 with the default
+`3 * <categories searched> + --max-docs-per-person` requests more than
+`--max-requests`**. By default that is all 16 categories x 3 = 48 search
+requests plus 10 fetches = **58 requests**, i.e. 158 with the default
 budget of 100. Narrowing the search with `--categories` shrinks it in
-proportion: a single category costs 2 x 1 + 10 = **12**. This happens at
+proportion: a single category costs 3 x 1 + 10 = **13**. This happens at
 most once per run, because the crawl stops as soon as that person is
 done.
 
@@ -63,9 +63,9 @@ With the cache on, the overshoot is usually smaller than that: restarting
 the person's search replays whatever it had already fetched from disk
 instead of re-fetching it. **`--no-cache` removes that mitigation
 entirely** -- the restarted search re-issues every search request live,
-every time, so the overshoot is the full bound. Measured against a
-stubbed transport with a budget of 20, at the default all-16-categories
-setting: 42 live requests with the cache on, 62 with `--no-cache`.
+every time, so the overshoot is the full bound described above (58
+requests over the default 16-category/10-document shape, i.e. 158 total
+with a budget of 100).
 
 If you're not comfortable with this tradeoff, don't run it against the
 live site -- or reach out to the site maintainers first and ask for
@@ -122,10 +122,11 @@ Key options:
 | `--no-same-content-duplicate-merge` | Do not collapse same-name identities that the same-content evidence proves are one person (default: collapse). The evidence is one of three named positive links, all compared with the machinery's own rules and never by name similarity: identical complete birth data (year, month and day) plus a compatible place; a family-less fragment whose recorded parent names are a subset of the fuller node's (a dropped parent cell, not a different statement); or two family-bearing nodes whose recorded families are the two halves of one union (one holds the spouse edge, the other the children of that same co-parent). A direct edge, a differing stated parent name, a differing year/place/sex, two distinct dated death events, the concurrent-union and fused-spouse splits, and a third data-bearing account the fragment could equally restate all still refuse. A moved spouse edge more than a plausible generation away is withheld on the survivor rather than created. Turning it off restores the legacy duplicate predicate and skips the final post-withhold merge run (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--no-spouse-generation-conflict` | Do not withhold a marriage whose two same-surname grooms are ancestor and descendant of each other and whose two marriages are dated within one year (default: withhold). Name-only matching can resolve a marriage register's groom to his own father when father and son share the surname, so one register event reads as a bride married to **both** a father and his son in the same year. That shape is structural and comes from the sources themselves: the two grooms share a canonical surname, stand ancestor/descendant of each other in the recorded parent-child graph, and both marriages state a year within one. The guard withholds the later union -- no marriage, no spouse edge, all three `Person` nodes kept with a reviewable note naming the collision (`INV-03`) and one name-free `INFO` line -- while serial remarriage years apart, a missing year on either side, an unrelated same-surname pair and a different-surname pair all take the ordinary path untouched. Turning it off restores the pre-M069 recording exactly (the rollback switch, see [How relationships get established](#how-relationships-get-established)) |
 | `--strategy` | Search order: `ancestors-first` (default), `direct-first`, or `bfs`. `ancestors-first` is a two-phase crawl: it climbs the direct ancestor line oldest-first (great-grandparent before grandparent before parent) up to `--max-generations`, then searches the descendants of those oldest ancestors within the remaining request budget, so it searches more people than the rollbacks. `direct-first` searches the direct line before collateral relatives -- ancestors first, then descendants, then siblings, spouses, and cousins; `bfs` is the plain breadth-first hop order the tool used before. `direct-first` and `bfs` search exactly the same people as each other, and all three honor `--max-tree-search-depth`, `--max-generations` and `--search-discovered-parents` |
-| `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `2 * <categories searched> + --max-docs-per-person` requests over it (42 by default, 12 with a single `--categories`), see above |
+| `--max-requests` | Request budget for the whole run (default 100) -- not a hard cap: a run can go up to `3 * <categories searched> + --max-docs-per-person` requests over it (58 by default, 13 with a single `--categories`), see above |
 | `--delay` | Minimum seconds between requests (default 1) |
 | `--max-docs-per-person` | How many not-yet-fetched documents to open per person (default 10). A document already fetched for someone else is re-read for free and does not count against this |
-| `--categories` | Only search these search categories, named as the site's search page shows them (default: all 16). Matched case-insensitively against any part of the name, so `--categories bessarabian` picks "Bessarabian Collection"; a name matching nothing, or more than one category, is an error listing the valid names. Each category costs 2 requests per person, so this is the single biggest lever on how expensive a run is |
+| `--categories` | Only search these search categories, named as the site's search page shows them (default: all 16). Matched case-insensitively against any part of the name, so `--categories bessarabian` picks "Bessarabian Collection"; a name matching nothing, or more than one category, is an error listing the valid names. Each category costs 3 requests per person, so this is the single biggest lever on how expensive a run is |
+| `--no-proximity-search` | Do not add ODESSA's proximity query (`<given> w/100 <surname>`) to the two exact name orders (default: add). The proximity query is what reaches a person named only by a given name on someone else's record -- a bare child row on their parents' family-group sheet, where the family surname appears on the parents' rows but never next to the child, so neither exact phrase exists in the document. Turning it off restores the two-query search exactly |
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
@@ -1299,7 +1300,7 @@ search supplies whatever family rows the documents actually carry.
 (D090, M012/S01: this supersedes D076's second-root contract; previously
 each seed was a depth-0 subject with the root's full depth allowance.)
 
-**Cost.**  A seed costs what any subject costs, 2 requests per
+**Cost.**  A seed costs what any subject costs, 3 requests per
 category.  17 recalled people on a cold cache with all 16 categories is
 500+ requests -- scope `--categories` or raise `--max-requests` for the
 follow-up run.  On a warm-cache re-run every previously searched person
@@ -1520,21 +1521,30 @@ below). `--strategy direct-first` drains the most-direct pending tier first
 cousins) -- and `--strategy bfs` is a plain FIFO -- the order the tool used
 before. For each person popped:
 
-1. **Search every category twice.** ODESSA's search matches the query as a
-   literal, word-order-sensitive phrase, not a word-order-independent
-   match. Structured vital-record tables (birth/marriage/cemetery/family-
-   group listings -- most of the site) store names surname-first
-   ("Haverkamp, Clara"), while prose (bibliography, narrative history)
-   tends to use given-name-first order. Both `"<given> <surname>"` and
-   `"<surname> <given>"` are searched, in every one of the site's 16 data
-   categories, and the (deduplicated) results merged. That is 32 requests
-   per person, and the categories are far from equally productive: a
-   measurement over 389 cached documents found 99.8% of all extractable
-   facts came from documents surfaced by the "Bessarabian Collection"
-   category alone, so `--categories "Bessarabian Collection"` cuts a
-   person's search from 32 requests to 2 at almost no cost in facts. The
-   category list is read from the search page's own form, not hardcoded,
-   and `--categories` names are matched against what that form offers.
+1. **Search every category three times.** ODESSA's search matches the
+   query as a literal, word-order-sensitive phrase, not a
+   word-order-independent match. Structured vital-record tables
+   (birth/marriage/cemetery/family-group listings -- most of the site)
+   store names surname-first ("Haverkamp, Clara"), while prose
+   (bibliography, narrative history) tends to use given-name-first order.
+   Both `"<given> <surname>"` and `"<surname> <given>"` are searched, in
+   every one of the site's 16 data categories, and the (deduplicated)
+   results merged. The third query is ODESSA's documented proximity form,
+   `"<given> w/100 <surname>"`, which finds the two name parts within 100
+   terms in either order. It reaches a person who is named only by a
+   given name on someone else's record -- a bare child row on their
+   parents' family-group sheet, where the family surname appears on the
+   parents' rows but never next to the child, so neither exact phrase
+   exists in the document. That is 48 requests per person, and the
+   categories are far from equally productive: a measurement over 389
+   cached documents found 99.8% of all extractable facts came from
+   documents surfaced by the "Bessarabian Collection" category alone, so
+   `--categories "Bessarabian Collection"` cuts a person's search from 48
+   requests to 3 at almost no cost in facts. `--no-proximity-search`
+   removes the proximity query and restores the two-query search exactly
+   (32 requests per person; 2 with a single category). The category list
+   is read from the search page's own form, not hardcoded, and
+   `--categories` names are matched against what that form offers.
 2. **Fetch the full document** behind each hit (unless `--no-fetch-documents`
    is set), up to `--max-docs-per-person` newly-fetched documents per
    person -- the short search snippet alone is often truncated
@@ -2183,7 +2193,7 @@ flowchart TD
     Loop -- no --> Pop["Pop next (given, surname, depth)<br/>— default: ancestors-first climb-then-sweep<br/>(tier recomputed at pop time)"]
     Pop --> Visited{"Already visited?"}
     Visited -- yes --> Loop
-    Visited -- no --> Search["Search each selected category<br/>(all 16 unless --categories),<br/>both name orders<br/>(cache checked first)"]
+    Visited -- no --> Search["Search each selected category<br/>(all 16 unless --categories),<br/>two name orders + proximity query<br/>(cache checked first)"]
     Search --> Hits{"Any hits?"}
     Hits -- no --> Loop
     Hits -- yes --> Fetch["Fetch full document<br/>(or use search snippet)"]
@@ -2581,7 +2591,7 @@ session in the gitignored export directory and never a tracked figure.
 ### Goal 2: use all 16 collections and parse their information
 
 All 16 of the site's data collections are **searched** on every default run
-already — both name orders, every category, per person. The goal is that
+already — two exact name orders plus a proximity query, every category, per person. The goal is that
 every one of them is also **parsed**: every document a run pays a
 rate-limited request for either yields its person facts and relationship
 candidates with row-level provenance, or carries a surveyed, named refusal

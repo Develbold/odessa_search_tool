@@ -134,13 +134,23 @@ class CrawlConfig:
     # Filtering / behavior
     # Which search categories to search, by (partial, case-insensitive)
     # display name as offered by the live search form -- empty means all
-    # of them. Every person costs 2 requests per category searched, and
-    # in practice almost everything extractable lives in one collection,
-    # so naming it turns a 32-request-per-person search into a
-    # 2-request one. Resolved against the discovered names in
-    # site.select_categories, which refuses a name that matches no
-    # category or more than one.
+    # of them. Every person costs 3 requests per category searched (two
+    # exact name orders plus one proximity query), and in practice almost
+    # everything extractable lives in one collection, so naming it turns a
+    # 48-request-per-person search into a 3-request one. Resolved against
+    # the discovered names in site.select_categories, which refuses a name
+    # that matches no category or more than one.
     categories: list[str] = field(default_factory=list)
+
+    # ODESSA's documented proximity query (``Given w/100 Surname``) in
+    # addition to the two exact name orders.  This is what reaches a person
+    # who is named only by a given name on someone else's record -- a bare
+    # child row on their parents' family-group sheet, where the family
+    # surname appears on the parents' rows but never next to the child, so
+    # neither exact phrase exists in the document.  ``False`` restores the
+    # two-query search exactly (the rollback switch and the test control).
+    proximity_search: bool = True
+
     village_filter: list[str] = field(default_factory=list)
     fetch_full_documents: bool = True
     min_confidence_for_structural_fam: float = 0.5

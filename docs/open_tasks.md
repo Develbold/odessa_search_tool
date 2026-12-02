@@ -11491,3 +11491,58 @@ python scripts/measure_duplicate_stable_id_census.py \
     --people <gitignored-dir>/<base>_people.csv \
     --relationships <gitignored-dir>/<base>_relationships.csv
 ```
+
+## 93. A person recorded only as a bare child row is reachable via ODESSA's proximity query (2026-12-02)
+
+**The bug.** A search rooted at a person who has no record of their own --
+the classic case is a bare child row on their parents' family-group sheet,
+where the child row carries only a given name and the family surname sits
+on the parents' rows -- exported the root alone with zero relationships.
+Neither exact query (`"<given> <surname>"` / `"<surname> <given>"`) occurs
+in the document: the two parts are never adjacent, because the child row
+does not repeat the surname. The one document the exact queries did find
+was a candidates-only couple format, which by design yields no graph edge,
+so the crawl had no path to the family sheet at all.
+
+**Root cause and fix.** ODESSA's documented query language supports
+proximity search (`phrase1 w/n phrase2`, either order). `site.search_all_
+categories` only ever issued the two exact phrases. It now issues a third
+query per category, `"<given> w/100 <surname>"`, alongside the two exact
+orders; `PROXIMITY_SEARCH_WINDOW` (100 terms) is wide enough to span a long
+children list while keeping the result set useful. The proximity query is
+what reaches the bare child row; the fetched sheet then goes through the
+existing subject-relative extraction unchanged, so INV-01 and INV-02 are
+untouched. `--no-proximity-search` removes the third query and restores the
+two-query search exactly (the rollback switch and the test control).
+
+**Cost.** A category now costs 3 search requests per person instead of 2.
+INV-04's soft-budget arithmetic moves with it: `soft_budget_overshoot`
+defaults to `3 * categories + max_docs_per_person` (58 over the default
+16-category/10-document shape, 13 with a single category); passing
+`queries_per_category=2` states the rollback bound. README, the CLI help,
+`CrawlConfig`, `http_client`'s disclosure block and `invariants` all carry
+the new figures.
+
+**Tests.** `tests/test_crawl_implicit_record.py` drives the real
+`run_crawl` over a synthetic family sheet, with the real
+`search_all_categories` and only `site.run_search` stubbed to return the
+sheet for the proximity query: the child-only root is linked to both
+parents and the sibling, and the `--no-proximity-search` control reproduces
+the reported one-person/zero-edge miss. `tests/test_site_categories.py`
+pins the three query shapes and the rollback; the INV-04 arithmetic and the
+cache-provenance/cache-only replay batteries were updated for the third
+query.
+
+**Live verification (warm cache, one category, name-free).** A run rooted
+at the reported subject over the Bessarabian Collection only, with the
+exact-phrase responses already cached and one live proximity request,
+finished with the root carrying both recorded parents and the
+family-group document among the fetched sources; the crawl continued into
+the discovered family until the request budget stopped it. No real names
+or document rows are recorded here (INV-05).
+
+**Known residual.** A same-named person's unrelated record in the same
+category does not suppress the proximity query (it is always issued), but
+the per-category hit cap keeps the first 20 deduplicated hits, so a target
+that a category's exact hits already fill could still be cut. That is the
+same cap every search has today, not a proximity-specific defect.

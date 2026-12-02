@@ -215,15 +215,25 @@ def test_inv_04_the_soft_budget_bound_is_the_arithmetic_the_docstrings_state():
     odessa_tool/http_client.py's allow_over_budget comment at this module
     instead of restating the arithmetic, which is why this assertion is
     what keeps README.md's copy honest now. Both figures agree with the
-    function as written: 42 for the default all-16-categories/10-document
-    shape, and 12 for the single-category shape -- confirmed by reading
+    function as written: 58 for the default all-16-categories/10-document
+    shape, and 13 for the single-category shape -- confirmed by reading
     README.md before writing these assertions, not merely assumed."""
-    # The default shape: all 16 categories, both name orders, 10
-    # documents per person.
-    assert invariants.soft_budget_overshoot(16, 10) == 42, invariants.INV_04.statement
+    # The default shape: all 16 categories, three queries per category
+    # (two exact name orders plus one proximity query), 10 documents per
+    # person.
+    assert invariants.soft_budget_overshoot(16, 10) == 58, invariants.INV_04.statement
 
     # The single-category shape.
-    assert invariants.soft_budget_overshoot(1, 10) == 12, invariants.INV_04.statement
+    assert invariants.soft_budget_overshoot(1, 10) == 13, invariants.INV_04.statement
+
+    # The rollback shape: --no-proximity-search restores the two exact
+    # name orders, exactly as before the proximity query existed.
+    assert (
+        invariants.soft_budget_overshoot(16, 10, queries_per_category=2) == 42
+    ), invariants.INV_04.statement
+    assert (
+        invariants.soft_budget_overshoot(1, 10, queries_per_category=2) == 12
+    ), invariants.INV_04.statement
 
     # The empty case: a run that never searched a category and never
     # fetched a document has no permitted overshoot at all -- the
@@ -231,14 +241,15 @@ def test_inv_04_the_soft_budget_bound_is_the_arithmetic_the_docstrings_state():
     assert invariants.soft_budget_overshoot(0, 0) == 0, invariants.INV_04.statement
 
     # The step either side of a pinned value: one more searched category
-    # costs exactly two more permitted requests, because each category is
-    # searched in both name orders. Two adjacent pairs, not one lucky
-    # point, so the factor is pinned rather than coincidental.
+    # costs exactly three more permitted requests, because each category
+    # is searched in two exact name orders plus one proximity query. Two
+    # adjacent pairs, not one lucky point, so the factor is pinned rather
+    # than coincidental.
     assert (
-        invariants.soft_budget_overshoot(3, 7) - invariants.soft_budget_overshoot(2, 7) == 2
+        invariants.soft_budget_overshoot(3, 7) - invariants.soft_budget_overshoot(2, 7) == 3
     ), invariants.INV_04.statement
     assert (
-        invariants.soft_budget_overshoot(9, 4) - invariants.soft_budget_overshoot(8, 4) == 2
+        invariants.soft_budget_overshoot(9, 4) - invariants.soft_budget_overshoot(8, 4) == 3
     ), invariants.INV_04.statement
 
     # An arbitrary non-round pair: exact integer arithmetic, no division
@@ -246,7 +257,7 @@ def test_inv_04_the_soft_budget_bound_is_the_arithmetic_the_docstrings_state():
     # overflow contract to state -- made explicit here rather than left
     # implied.
     result = invariants.soft_budget_overshoot(5, 3)
-    assert result == 13, invariants.INV_04.statement
+    assert result == 18, invariants.INV_04.statement
     assert isinstance(result, int), invariants.INV_04.statement
 
 
@@ -1211,17 +1222,18 @@ def test_inv_04_the_soft_budget_finishes_the_current_person_within_its_stated_bo
         f"{invariants.INV_04.consequence}"
     )
 
-    # No new person was started: only the searched person's own two name
-    # orders ever reached the transport as a submitted query, even though
-    # Sophie and Friedrich were discovered and queued (max_tree_search_
+    # No new person was started: only the searched person's own three
+    # queries (both exact name orders plus the proximity query) ever
+    # reached the transport as a submitted query, even though Sophie and
+    # Friedrich were discovered and queued (max_tree_search_
     # depth=1 above) and would have been searched next had the budget not
     # run out first.
     query_field = form_info["query_field_name"]
     submitted_names = {
         entry["params"].get(query_field) for entry in call_log if query_field in entry["params"]
     }
-    assert submitted_names == {"Karl Stumpp", "Stumpp Karl"}, (
-        f"only the searched person's own two name orders may reach the transport once the budget "
+    assert submitted_names == {"Karl Stumpp", "Stumpp Karl", "Karl w/100 Stumpp"}, (
+        f"only the searched person's own three queries may reach the transport once the budget "
         f"has run out -- a relative's name here means a new person was started. "
         f"{invariants.INV_04.statement} {invariants.INV_04.consequence}"
     )

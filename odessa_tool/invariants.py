@@ -151,15 +151,22 @@ INVARIANTS: dict[str, Invariant] = {
 }
 
 
-def soft_budget_overshoot(categories_searched: int, max_docs_per_person: int) -> int:
+def soft_budget_overshoot(
+    categories_searched: int,
+    max_docs_per_person: int,
+    queries_per_category: int = 3,
+) -> int:
     """The number of requests a run may issue past ``max_requests`` while
     finishing the person it is mid-way through (INV_04).
 
-    Two name orders are searched per category, so restarting the finish-
-    the-person pass after the budget already ran out costs
-    ``2 * categories_searched`` search requests, plus up to
-    ``max_docs_per_person`` document fetches. This is the same arithmetic
-    already stated in prose in ``CrawlConfig``'s docstring and
+    Three queries are searched per category by default -- the given-first
+    and surname-first exact phrases plus ODESSA's proximity query
+    (``Given w/100 Surname``) -- so restarting the finish-the-person pass
+    after the budget already ran out costs ``3 * categories_searched``
+    search requests, plus up to ``max_docs_per_person`` document fetches.
+    ``--no-proximity-search`` restores the two-query search exactly; pass
+    ``queries_per_category=2`` for that rollback shape. This is the same
+    arithmetic already stated in prose in ``CrawlConfig``'s docstring and
     ``PoliteSession.allow_over_budget``'s comment -- here it is asserted
     rather than restated.
 
@@ -170,4 +177,4 @@ def soft_budget_overshoot(categories_searched: int, max_docs_per_person: int) ->
     budget into an enforced cap, relocating budget policy out of
     ``crawl.py``, which ``PROJECT.md`` lists Out of Scope.
     """
-    return 2 * categories_searched + max_docs_per_person
+    return queries_per_category * categories_searched + max_docs_per_person

@@ -8,7 +8,7 @@ keep that use honest, every request:
 
   * goes through a single rate-limited session (``PoliteSession``),
   * is counted against a per-run budget (``max_requests``) -- a budget
-    the crawl deliberately overshoots, by up to 42 requests with the
+    the crawl deliberately overshoots, by up to 58 requests with the
     default settings and fewer when ``--categories`` narrows the search,
     to finish the person it is in the middle of (see
     ``allow_over_budget`` below and README.md),
@@ -326,8 +326,8 @@ This run proceeds anyway, on the basis that it is low-volume, manually
 directed, personal genealogical research -- not indexing, mirroring, or
 redistribution. To keep that true, this tool enforces a request budget
 (which it can overshoot to finish the person it is searching when the
-budget runs out, by 2 requests per searched category plus
---max-docs-per-person: up to 42 with the default settings, 12 when
+budget runs out, by 3 requests per searched category plus
+--max-docs-per-person: up to 58 with the default settings, 13 when
 --categories restricts the run to a single category) and a delay between
 requests, and identifies itself with a descriptive User-Agent naming a
 real contact:

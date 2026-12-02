@@ -530,6 +530,11 @@ _BOTH_HITS = [(_SHARED_URL, _SHARED_SHEET), (_MISSING_URL, _MISSING_PRE)]
 _RESULTS_BY_NAME = {
     "Jakob Moosbeck": _result_page("Jakob Moosbeck", _BOTH_HITS),
     "Moosbeck Jakob": _result_page("Moosbeck Jakob", _BOTH_HITS),
+    # The proximity query reaches the same sheet; dedup keeps the hit list
+    # unchanged.  Peter's and Rosine's proximity queries deliberately fall
+    # through to the no-hits page, so their extra requests add no documents.
+    "Jakob w/100 Moosbeck": _result_page("Jakob w/100 Moosbeck", _BOTH_HITS),
+    "Moosbeck w/100 Jakob": _result_page("Moosbeck w/100 Jakob", _BOTH_HITS),
 }
 
 
@@ -624,8 +629,12 @@ def _search_key(name):
 
 _KEY_ROOT_GIVEN_FIRST = _search_key("Jakob Moosbeck")
 _KEY_ROOT_SURNAME_FIRST = _search_key("Moosbeck Jakob")
+_KEY_ROOT_PROXIMITY = _search_key("Jakob w/100 Moosbeck")
+_KEY_ELDER_PROXIMITY = _search_key("Moosbeck w/100 Jakob")
 _KEY_PETER_GIVEN_FIRST = _search_key("Peter Moosbeck")
+_KEY_PETER_PROXIMITY = _search_key("Peter w/100 Moosbeck")
 _KEY_ROSINE_GIVEN_FIRST = _search_key("Rosine Kessler")
+_KEY_ROSINE_PROXIMITY = _search_key("Rosine w/100 Kessler")
 
 _CRAWL_LOGGER = logging.getLogger("test_cache_read_memo.crawl")
 _CRAWL_LOGGER.addHandler(logging.NullHandler())
@@ -703,10 +712,14 @@ def test_replay_reads_each_cached_key_exactly_once_despite_identical_search_keys
         _KEY_PAGE,
         _KEY_ROOT_GIVEN_FIRST,
         _KEY_ROOT_SURNAME_FIRST,
+        _KEY_ROOT_PROXIMITY,
+        _KEY_ELDER_PROXIMITY,
         _search_key("Peter Moosbeck"),
         _search_key("Moosbeck Peter"),
+        _KEY_PETER_PROXIMITY,
         _KEY_ROSINE_GIVEN_FIRST,
         _search_key("Kessler Rosine"),
+        _KEY_ROSINE_PROXIMITY,
         _KEY_SHARED,
     }
     for key in sorted(entry_keys):
@@ -776,19 +789,20 @@ def test_cache_hit_count_counts_every_served_hit_including_the_memo_served_repea
 ):
     # (d) '+N from cache' keeps its per-served-request meaning: cache_hit_count
     # counts every SERVED hit (memo-served re-hits included) and never a disk
-    # read. The replay serves 10 requests: the search page, the byte-identical
-    # search keys issued by BOTH subjects (4), Peter's and Rosine's searches
-    # (4), and the shared document (1) -- over only 8 distinct cached keys,
-    # so exactly the 2 byte-identical search re-hits cost zero extra disk
-    # reads; the 2 error-document attempts are neither hits nor memoized.
+    # read. The replay serves 14 requests: the search page, the three queries
+    # issued by BOTH same-named subjects (6), Peter's and Rosine's three
+    # queries each (6), and the shared document (1) -- over only 12 distinct
+    # cached keys, so exactly the 2 byte-identical exact-name re-hits cost
+    # zero extra disk reads; the 2 error-document attempts are neither hits
+    # nor memoized.
     r = _seed_and_replay(monkeypatch, tmp_path)
 
-    assert r.replay_session.cache_hit_count == 10  # 10 served hits
+    assert r.replay_session.cache_hit_count == 14  # 14 served hits
     assert r.replay_session.request_count == 2  # only the error-document attempts cost slots
     # The seed's 2: the father's byte-identical both-name-order search keys,
     # already written by the root, served as hits within the same run.
     assert r.seed_session.cache_hit_count == 2
-    assert r.seed_session.request_count == 10  # every live request a slot
+    assert r.seed_session.request_count == 14  # every live request a slot
 
 
 def test_replay_graph_equals_seed_graph(monkeypatch, tmp_path):

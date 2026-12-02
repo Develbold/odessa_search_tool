@@ -364,10 +364,10 @@ def test_crawl_records_provenance_on_every_entry_it_writes(monkeypatch, tmp_path
     assert page_record["search_name"] == ""
     assert page_record["search_category"] == ""
 
-    # Both name orders were searched; each search entry names the query
-    # it actually issued.
+    # Both exact name orders and the proximity query were searched; each
+    # search entry names the query it actually issued.
     category_value = form["category_map"][_CATEGORY]
-    for name in ("Karl Stumpp", "Stumpp Karl"):
+    for name in ("Karl Stumpp", "Stumpp Karl", "Karl w/100 Stumpp"):
         params = {form["query_field_name"]: name, form["category_field_name"]: category_value}
         key = cache_store.cache_key("GET", form["action_url"], params, None)
         assert key in entries, f"the {name!r} search must be cached"
@@ -393,10 +393,10 @@ def test_crawl_records_provenance_on_every_entry_it_writes(monkeypatch, tmp_path
         )
         assert record["search_category"] == _CATEGORY
 
-    # The whole run wrote exactly: form discovery, two name-order
-    # searches, two documents.
-    assert len(entries) == 5, (
-        f"expected exactly the form-discovery GET, the two name-order searches and the two "
+    # The whole run wrote exactly: form discovery, three searches (two
+    # exact name orders plus proximity) and two documents.
+    assert len(entries) == 6, (
+        f"expected exactly the form-discovery GET, the three search queries and the two "
         f"document GETs; got {sorted(entries)}"
     )
 

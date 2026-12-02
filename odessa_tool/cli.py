@@ -280,7 +280,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "and bfs search exactly the same people as each other; both crawl bounds "
              "still apply.",
     )
-    parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 2 requests per searched category plus --max-docs-per-person more -- 42 with the defaults, 12 with a single --categories")
+    parser.add_argument("--max-requests", type=int, default=100, help="Request budget for this run (default 100). Not a hard cap: finishing the person being searched when the budget runs out can cost up to 3 requests per searched category plus --max-docs-per-person more -- 58 with the defaults, 13 with a single --categories")
     parser.add_argument("--delay", type=float, default=1.0, help="Minimum seconds between requests (default 1)")
     parser.add_argument(
         "--max-docs-per-person", type=int, default=10,
@@ -292,8 +292,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Only search these search categories, by name as shown on the site's search page "
              "(default: all of them). Matched case-insensitively against any part of the name, "
              "e.g. --categories bessarabian; a name matching no category or more than one is an "
-             "error. Each category costs 2 requests per person, so narrowing this makes a run "
+             "error. Each category costs 3 requests per person, so narrowing this makes a run "
              "dramatically cheaper",
+    )
+    parser.add_argument(
+        "--no-proximity-search", action="store_false",
+        dest="proximity_search", default=True,
+        help="Do not add ODESSA's proximity query (Given w/100 Surname) to the two exact name "
+             "orders (default: add). The proximity query is what reaches a person named only by "
+             "a given name on someone else's record -- a bare child row on their parents' "
+             "family-group sheet -- because the family surname appears on the parents' rows but "
+             "never next to the child. Turning it off restores the two-query search exactly",
     )
     parser.add_argument(
         "--search-subject", action="append", default=None, type=_search_subject,
@@ -692,6 +701,7 @@ def main(argv: list[str] | None = None) -> int:
         max_docs_per_person=args.max_docs_per_person,
         search_subjects=tuple(args.search_subject or ()),
         categories=args.categories,
+        proximity_search=args.proximity_search,
         village_filter=args.village_filter,
         output_dir=args.output_dir,
         contact=args.contact,
