@@ -1577,6 +1577,27 @@ before. For each person popped:
    was queued as collateral can be promoted to a direct-line tier if the
    graph grows to show a path before their turn comes.
 
+#### Proximity search
+
+ODESSA supports a proximity query (`<term> w/<n> <term>`, either order),
+and the crawl uses it as the third query in every category. It is what
+reaches a person who has no record of their own: a bare child row on a
+family-group sheet carries only a given name, while the family surname sits
+on the parents' rows. Neither exact phrase `"<given> <surname>"` nor
+`"<surname> <given>"` occurs in that document, so without the proximity
+query the sheet is never fetched and the child exports alone. The window is
+100 terms -- enough to span a long children list -- and the query is
+deduplicated against the two exact orders, which are still issued first.
+
+The cost is one extra search request per category: **3 instead of 2 per
+person**, or 48 instead of 32 over all 16 categories. The query is issued
+for every person, including one who already has an ordinary record, so the
+hit cap, dedup and village filter apply exactly as they do to the exact
+queries. To restore the pre-proximity two-query search, pass
+`--no-proximity-search`; that is the rollback switch, and it also returns
+INV-04's soft-budget bound to
+`2 * <categories searched> + --max-docs-per-person`.
+
 The two bounds do different jobs and you need both. A person's
 *generation* is their signed distance from the starting person along
 parent-child links -- +1 per step towards a parent, -1 towards a child,
