@@ -24,6 +24,15 @@ Output:
   [The tier histogram](#the-tier-histogram). Like the kinship files it
   names people, so it lives in `--output-dir` and is never a tracked file.
 
+**Agent access.** [odessa_mcp](https://github.com/Develbold/odessa_mcp) is a
+companion MCP server that wraps this package and exposes a bounded, sourced
+crawl to AI agents over stdio (`disclose`, `extract_start`, `extract_status`,
+`extract_result`). It keeps the same polite-use posture -- required contact,
+1 s request spacing, a one-shot confirmation token, a cross-process crawl
+lock -- and returns each fact with its quoted source passage and document URL.
+This repository remains the crawler, parser and exporter; odessa_mcp is the
+agent-facing transport.
+
 ## Important: read this before running it against the live site
 
 **odessa3.org's `robots.txt` disallows `/collections/`** -- and that is
