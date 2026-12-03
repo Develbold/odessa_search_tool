@@ -719,6 +719,17 @@ def _row_from_fields(
             return None
         surname, given, rest = None, f[0], f[1:]
 
+    # A remark that slid into the name cell ("d. in Krasna") is not a name:
+    # blank it so the row can never emit a person named by a death/marriage
+    # remark. The guard is case-insensitive on the leading verb (d./m./b./
+    # geb./verh./gest.) and needs the period+space, so a genuine given name
+    # is never caught. Blanking only the name cell leaves the row's own
+    # birth/death/remark fields untouched.
+    if given and _REMARK_PREFIX_RE.match(given.strip()):
+        given = None
+    if surname and _REMARK_PREFIX_RE.match(surname.strip()):
+        surname = None
+
     # EXTR-01's sibling shape: the name cell itself can state the person's
     # birth date and place ("<Given> <date> <place>"), fused there by a
     # single-space column gutter. Peel it before anything reads the name, so
@@ -2095,6 +2106,10 @@ def _family_sheet_candidates(
                 given_part, surname_part = parts
                 # Use the usable part as raw_name for display/logging.
                 raw = given_part or surname_part
+                # A remark-shaped partial name is not a person (defense in
+                # depth: the name-cell guard above usually blanks it first).
+                if not _looks_like_name(raw):
+                    return
                 result.person_facts.append(
                     PersonFact(
                         raw_name=raw,
