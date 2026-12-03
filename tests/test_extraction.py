@@ -204,6 +204,26 @@ def test_extract_relatives_rejects_a_remark_in_the_name_cell():
         assert raw and not raw.startswith("d. "), pf
 
 
+def test_extract_relatives_reports_a_name_free_debug_line_when_a_name_cell_is_blanked(caplog):
+    # M077/S01 observability: a remark-shaped name cell that is blanked is
+    # counted once per document, and the DEBUG line carries no name or
+    # place string (INV-05 review discipline).
+    text = (
+        "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal\n"
+        "wife:      Dornbrunn      Anna              20 Oct 1904 Wittenberg\n"
+        "children:                  Otto              16 Aug 1926 Friedenstal\n"
+        "father:    Tannberg       d. in Krasna\n"
+    )
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.extraction"):
+        extract_relatives(text, "Gottlieb", "Tannberg", "https://example.invalid/doc.txt")
+    logged = caplog.text
+    assert "[name-cell] remark_blanked=1" in logged
+    # Name-free: neither the blanked remark fragment nor the subject names leak.
+    assert "Krasna" not in logged
+    assert "Gottlieb" not in logged
+    assert "Tannberg" not in logged
+
+
 def test_extract_relatives_empty_text_returns_empty_result():
     result = extract_relatives("", "Karl", "Stumpp", "")
     assert result.relatives == []

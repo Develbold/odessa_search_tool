@@ -664,6 +664,11 @@ class _PersonRow:
     # the row's birth data, if any, is real. Feeds the M062/S01 DEBUG count
     # so it can tell the two apart.
     emigration_suppressed_birth_place: bool = False
+    # True when a remark-shaped name cell ("d. in Krasna") was blanked by
+    # the name-cell guard in ``_row_from_fields`` -- the row kept its other
+    # fields but neither name cell is a person name. Feeds the M077/S01
+    # DEBUG count (name-free: count only, no name or place).
+    name_cell_blanked: bool = False
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
         surname = self.surname or fallback_surname
@@ -725,10 +730,13 @@ def _row_from_fields(
     # geb./verh./gest.) and needs the period+space, so a genuine given name
     # is never caught. Blanking only the name cell leaves the row's own
     # birth/death/remark fields untouched.
+    name_cell_blanked = False
     if given and _REMARK_PREFIX_RE.match(given.strip()):
         given = None
+        name_cell_blanked = True
     if surname and _REMARK_PREFIX_RE.match(surname.strip()):
         surname = None
+        name_cell_blanked = True
 
     # EXTR-01's sibling shape: the name cell itself can state the person's
     # birth date and place ("<Given> <date> <place>"), fused there by a
@@ -868,6 +876,7 @@ def _row_from_fields(
         emigration_destination=emigration_destination,
         emigration_suppressed_birth_place=emigration_suppressed_birth_place,
         emigration_year=emigration_year,
+        name_cell_blanked=name_cell_blanked,
     )
 
 
@@ -1082,6 +1091,27 @@ def _parsed_family_sheets(
     if blanked_parent_cells:
         _log.debug(
             "[parent-cell] placeholder_surname=%d", blanked_parent_cells,
+        )
+    # M077/S01 observability: one DEBUG count per document of the rows whose
+    # name cell was blanked by the remark-prefix guard -- a remark/place
+    # fragment ("d. in Krasna") that must never be minted as a person name.
+    # Count only: no name, no place (INV-05 review discipline). The zero stays
+    # quiet.
+    remark_blanked_name_cells = sum(
+        1
+        for _block_lines, sheet in parsed
+        if sheet is not None
+        for row in (
+            *sheet.husbands, *sheet.wives, *sheet.children,
+            *sheet.extra_grandparents,
+            sheet.husband_father, sheet.husband_mother,
+            sheet.wife_father, sheet.wife_mother,
+        )
+        if row is not None and row.name_cell_blanked
+    )
+    if remark_blanked_name_cells:
+        _log.debug(
+            "[name-cell] remark_blanked=%d", remark_blanked_name_cells,
         )
     return parsed
 
