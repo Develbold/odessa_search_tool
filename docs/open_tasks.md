@@ -11555,3 +11555,43 @@ terms, and live requests confirmed `w/100` misses two real family sheets
 returned only at `w/139`/`w/157`. 100 therefore left a real recall gap in
 the exact use case the query exists for; 175 covers the maximum with
 margin. Recorded as decision D233 (supersedes D232).
+
+## 94. M077 data-quality deferred work: death-before-birth, self-as-parent, identity disambiguation, identical-content rejoin (2026-12-03)
+
+The M077 export-consistency analysis (gitignored
+`docs/export-consistency-findings.md`) found six defect classes across the
+two `blood_spouse_parents_closure` exports examined for that milestone.
+Two were fixed and landed (`80486a2`, `7248844`, `71e801e`):
+
+- **E1** — a remark/place fragment minted as a person name ("d. in Krasna").
+  `_row_from_fields` now blanks any given/surname opening with a remark
+  prefix (d./m./b./geb./verh./gest.) and the partial-name emission path
+  applies `_looks_like_name`.
+- **E3 (narrow)** — a known-sex parent slotted as the wrong role when the
+  other parent's sex is unrecorded. A recorded M is now always HUSB and a
+  recorded F always WIFE, fixing the "male-as-wife" shape without touching
+  the same-sex / no-sex keep-and-flag branches.
+
+Four were **deferred** because a broad fix reverses pinned policy (MEM1338):
+
+- **E2 death-before-birth.** Withholding a death that precedes a birth would
+  reverse M047/S03 ("a lifespan data error, not a second person") and
+  M070/S02 (death-before-birth as a split signal). The observed cases are
+  downstream of name-only identity fusion (a death-register row
+  "d. 1877, age 6" fusing onto a row "b. 1921"), not a merge bug.
+- **E4 self-as-parent / dateless-child-inherits-parent-year.** Sits in
+  `resolve_identity_suffix` (K003/K004); a broad fix collides with the same
+  pinned policies.
+- **E5 stronger identity disambiguation** (birth place + death in the split
+  key). The real fix for E2's fusion (one subject built an 18-spouse node),
+  but the highest-risk identity-core change — it churns the census/replay
+  goldens. Candidate for its own investigation-first milestone.
+- **E6 rejoin identical-content identities despite differing parent columns.**
+  Would reverse the M077 "differing stated parent" refusal (D214).
+
+**Measured improvement from E1+E3 alone.** A cache-replayed re-run shrank
+the first closure 536 -> 264 individuals (185 -> 89 families) and the
+second closure 180 -> 133 (51 -> 39 families); E3 male-as-wife went 11 -> 0
+and 1 -> 0. E2/E4/E6 counts also dropped as cascading side effects (e.g.
+death-before-birth 3 -> 2, gap<=0 4 -> 0, duplicate name+birth 18 -> 7).
+The full before/after table lives in the gitignored findings file.

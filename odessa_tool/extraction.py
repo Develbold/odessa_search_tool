@@ -3170,6 +3170,28 @@ def _fold_non_bessarabian_facts(
         result.marriages.append(fact)
 
 
+@lru_cache(maxsize=1024)
+def _is_psl_prose_layout(document_text: str) -> bool:
+    """D053/M078/S01: is this document the line-anchored PROSE layout?
+
+    ``parsers_prose_spouse_land.detect_psl_layout`` classifies the registry's
+    PROSE bucket into a readable narrative-row layout only when at least
+    ``_MIN_PROSE_ROWS`` lines open with their own ``Surname, Given`` anchor;
+    that is exactly the shape where a row's "husband of X" / "married X"
+    belongs to the row's anchor, never to the crawl subject.
+
+    Memoized on the document text (D-01/D-02, same as ``is_columnar_register``
+    and ``_scan_blocks``): the caller is per-(subject, document) and the crawl
+    hands back the identical string object on every re-read of a document, so
+    the large key is hashed once; bounded at the same 1024.  The import is
+    lazy because ``parsers_prose_spouse_land`` reads ``extraction.PATTERNS``
+    at module scope -- a top-level import here would be circular.
+    """
+    from .parsers_prose_spouse_land import PSLFormat, detect_psl_layout
+
+    return detect_psl_layout(document_text).format is PSLFormat.PROSE
+
+
 def extract_relatives(
     document_text: str,
     subject_given: str,
@@ -3208,6 +3230,14 @@ def extract_relatives(
     # loop -- the gate is a document-shape property, not a window property.
     from .registers import is_columnar_register  # circular at module scope
     register_class_document = is_columnar_register(document_text)
+    # D053 (M078/S01): the withhold extends to a PROSE-layout list document.
+    # PROSE rows each open with their OWN anchor person, so a "husband of X"
+    # / "married X" phrase in the row is a statement about that anchor, not
+    # about the crawl subject -- the subject merely shares the window.  The
+    # measured defect class: cemetery/obituary rows minting spouse edges for
+    # a wife named in another row's anchor.
+    prose_layout_document = _is_psl_prose_layout(document_text)
+    prose_spouse_withheld_document = register_class_document or prose_layout_document
     withheld_spouse_candidates = 0
 
     windows = _context_windows(document_text, subject_given, subject_surname)
@@ -3232,7 +3262,7 @@ def extract_relatives(
                 for one_name in names:
                     if not _looks_like_name(one_name):
                         continue
-                    if register_class_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
+                    if prose_spouse_withheld_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
                         # D053: withheld before emission -- the candidate
                         # never enters the list, so no person is minted
                         # from it and no spouse edge can arise.
@@ -3256,9 +3286,10 @@ def extract_relatives(
 
     if withheld_spouse_candidates:
         _log.info(
-            "register-class document: withheld %d prose spouse candidate(s) "
-            "(D053 columnar register class): %s",
-            withheld_spouse_candidates, document_url,
+            "prose-spouse gate: withheld %d candidate(s) "
+            "(D053; columnar register class: %s, prose layout: %s): %s",
+            withheld_spouse_candidates, register_class_document,
+            prose_layout_document, document_url,
         )
 
     sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
