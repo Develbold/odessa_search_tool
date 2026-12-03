@@ -3201,6 +3201,7 @@ def extract_relatives(
     subject_birth_year: str | None = None,
     subject_birth_place: str | None = None,
     cache_dir: Path | str | None = None,
+    name_mentions_only: bool = False,
 ) -> ExtractionResult:
     """Find relative mentions and self-name-alias mentions near the
     subject's own name within ``document_text``.
@@ -3220,6 +3221,22 @@ def extract_relatives(
     source of non-Bessarabian facts here, and the candidates-only formats
     (SPOUSE, RENZ) contribute no fact at all, so this call cannot add a graph
     edge the family-sheet or register path did not already produce.
+
+    ``name_mentions_only`` (M078/S02) is the search-snippet guard: when the
+    crawl processed only a search-result snippet for this document, the
+    text carries no columnar header and no PROSE shape, so both the D053
+    columnar gate and the S01 PROSE gate classify it as ordinary narrative
+    and silently pass. Relationship extraction on an out-of-context snippet
+    is unreliable by construction -- the window cannot show that the phrase
+    belongs to the subject rather than to whichever row the snippet cut
+    off -- so with this flag the four relationship collections (relatives,
+    marriages, parent_child_facts, sibling_facts) are dropped before they
+    leave this function, while the name mentions (``person_facts`` and
+    ``self_surname_aliases``, which mint person nodes and attributes but no
+    edge) are kept. Every downstream loop in ``crawl.process_search_hit``
+    reads one of those four lists, so clearing them here is the single
+    boundary that makes an edge from a snippet impossible. Default False
+    keeps every non-snippet caller byte-identical.
     """
     result = ExtractionResult()
     if not document_text:
@@ -3516,5 +3533,30 @@ def extract_relatives(
         cache_dir=cache_dir,
     )
     _fold_non_bessarabian_facts(result, non_bess_result)
+
+    # M078/S02 (T01): the search-snippet guard. Applied last, after every
+    # parser seam has contributed, so no relationship collection can escape
+    # the withhold regardless of which format the snippet happens to look
+    # like. Name mentions survive: person_facts (a mentioned person's own
+    # stated vitals) and self_surname_aliases never become an edge. The
+    # DEBUG line is name-free (counts + URL), matching the D053 gate's
+    # convention, and fires once per skipped snippet so an operator can
+    # confirm the gate ran even when the snippet held no relationship row.
+    if name_mentions_only:
+        withheld = (
+            len(result.relatives)
+            + len(result.marriages)
+            + len(result.parent_child_facts)
+            + len(result.sibling_facts)
+        )
+        result.relatives.clear()
+        result.marriages.clear()
+        result.parent_child_facts.clear()
+        result.sibling_facts.clear()
+        _log.debug(
+            "snippet relationship gate: name mentions only, withheld %d "
+            "relationship row(s) (shape=snippet, person facts kept): %s",
+            withheld, document_url,
+        )
 
     return result
