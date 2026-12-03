@@ -7,6 +7,7 @@ from odessa_tool import crawl
 from odessa_tool.extraction import _PersonRow, extract_relatives, split_full_name
 from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import load_variant_table
+from odessa_tool.parsers_prose_spouse_land import PSLFormat, detect_psl_layout
 from .conftest import load_fixture
 
 
@@ -678,6 +679,103 @@ def test_non_spouse_prose_patterns_still_bind_on_columnar_registers():
     assert "en_son_of" in patterns
     assert "en_brother_of" in patterns
     assert not any(c.relation_type == "spouse" for c in result.relatives)
+
+
+# ----------------------------------------------------------------------
+# D053/M078/S01: the prose-spouse withhold also covers the PROSE layout
+# (line-anchored cemetery/obituary indexes and family-history narrative
+# rows).  Fixtures use the committed synthetic-name pool so they stay
+# outside the personal-data watchlist (INV-05); the shapes are the
+# measured ones -- line-anchored rows in family-name-first anchor form,
+# with a spouse phrase in a row that belongs to that row's own anchor.
+# ----------------------------------------------------------------------
+
+
+def _prose_layout_cemetery_doc() -> str:
+    """A line-anchored cemetery index: every row opens with its own
+    family-name-first anchor, and the spouse phrases name relations of the
+    row anchors -- not of the crawl subject."""
+    return "\n".join([
+        "Tannberg, Karl: born 1896 Tarutino.",
+        "Dornfeld, Wilhelm: husband of Rosine Quellmoor, 1900.",
+        "Quellmoor, Rosine: born 1878 Tarutino.",
+        "Bergmann, Jakob: married Anna Mueller, 1918.",
+        "Mueller, Anna: born 1880 Tarutino.",
+        "Weber, Otto: son of Gustav Weber, 1905.",
+        "Krieger, Christine: wife of Emil Bergmann, 1920.",
+    ])
+
+
+def test_prose_layout_cemetery_row_husband_of_mints_no_spouse_candidate(caplog):
+    """M078/S01: a PROSE-layout cemetery row 'Dornfeld, Wilhelm: husband of
+    Rosine Quellmoor' belongs to Wilhelm Dornfeld, not to a subject who
+    merely shares the context window.  The subject-relative prose spouse
+    patterns must emit no candidate for Karl Tannberg."""
+    doc = _prose_layout_cemetery_doc()
+    assert detect_psl_layout(doc).format is PSLFormat.PROSE
+
+    with caplog.at_level(logging.INFO, logger="odessa_tool.extraction"):
+        result = extract_relatives(doc, "Karl", "Tannberg", _URL)
+
+    spouses = [c for c in result.relatives if c.relation_type == "spouse"]
+    assert spouses == [], [c.pattern_name for c in spouses]
+    # The withhold is observable through the existing name-free count; the
+    # log states the document class but never the withheld names.
+    assert "prose-spouse gate: withheld" in caplog.text
+    assert "prose layout: True" in caplog.text
+    assert "Quellmoor" not in caplog.text
+    assert "Mueller" not in caplog.text
+
+
+def _prose_layout_family_history_doc() -> str:
+    """A line-anchored family-history narrative: the 'He married ...' line
+    continues the preceding row anchor, so it states that anchor's
+    marriage, not the subject's."""
+    return "\n".join([
+        "Tannberg, Karl: born 1896 Tarutino.",
+        "Tannberg, Karl: farmed near Arzis.",
+        "He married Katharina Krieger, 1918.",
+        "Krieger, Katharina: born 1899 Arzis.",
+        "Tannberg, Wilhelm: born 1920 Arzis.",
+        "Tannberg, Anna: born 1922 Arzis.",
+        "Krieger, Emil: born 1870 Arzis.",
+    ])
+
+
+def test_prose_layout_family_history_married_row_mints_no_en_married_candidate():
+    """M078/S01: on a PROSE-layout family-history document the en_married
+    'He married Katharina Krieger' phrase is not a subject-relative
+    statement, so no en_married spouse candidate is emitted."""
+    doc = _prose_layout_family_history_doc()
+    assert detect_psl_layout(doc).format is PSLFormat.PROSE
+
+    result = extract_relatives(doc, "Karl", "Tannberg", _URL)
+
+    assert not any(c.pattern_name == "en_married" for c in result.relatives)
+    assert not any(c.relation_type == "spouse" for c in result.relatives)
+
+    # Control: the same phrase in a non-PROSE narrative does emit the
+    # candidate, so the absence above is the gate rather than a pattern
+    # mismatch (Q7 negative-test non-vacuity).
+    control = "Karl Tannberg was born in 1896.\nHe married Katharina Krieger, 1918."
+    control_result = extract_relatives(control, "Karl", "Tannberg", _URL)
+    assert {c.pattern_name for c in control_result.relatives} >= {"en_married"}
+
+
+def test_prose_layout_gate_still_binds_outside_prose_layout_documents():
+    """The gate is scoped to the PROSE layout: the same subject-relative
+    'wife of' prose on a non-PROSE narrative document still yields the
+    spouse candidate."""
+    text = (
+        "Anna Mueller, wife of Otto Weber, was born 1 Jan 1902 in Arzis.\n"
+        "Her sister Berta, wife of Jakob Bergmann, lived nearby."
+    )
+    assert detect_psl_layout(text).format is not PSLFormat.PROSE
+
+    result = extract_relatives(text, "Anna", "Mueller", "https://example.invalid/prose.txt")
+
+    wife_of = [c for c in result.relatives if c.pattern_name == "en_wife_of"]
+    assert {c.raw_name for c in wife_of} == {"Otto Weber", "Jakob Bergmann"}
 
 
 def test_no_field_can_be_written_onto_a_shared_family_sheet_row_the_frozen_row_guard():
