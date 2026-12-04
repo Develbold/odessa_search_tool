@@ -44,6 +44,7 @@ open_problem.md
 # INV-05 exact given+family relatives list generated from the operator review
 # export; uncommitted operator state, never tracked.
 /personal_relatives.txt
+verification-fixtures.json
 .gsd/
 *_review_verdicts.jsonl
 
