@@ -47,7 +47,7 @@ import pytest
 
 from odessa_tool import cli, crawl, review_harness as rh
 from odessa_tool import review_replay as rr
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import PersonGraph, _composite_identity_suffix
 from odessa_tool.models import SearchHit
 from odessa_tool.normalization import load_variant_table, person_identity_key
 
@@ -492,7 +492,10 @@ def test_replay_identity_index_mirrors_the_live_canonical_index(exported):
     wilhelm = _key(export, "Wilhelm", "Gruneberg")
     wilhelm_keys = replay.identity_keys_for(wilhelm)
     assert len(wilhelm_keys) == 2
-    assert {key[2] for key in wilhelm_keys} == {None, "1870"}
+    assert {key[2] for key in wilhelm_keys} == {
+        None,
+        _composite_identity_suffix("1870", "Waldheim", None, None),
+    }
     # A name the replay never saw has no identity at all.
     assert replay.identity_keys_for(
         rh.person_identity_key("Nobody", "Nowhere", export.variant_table)

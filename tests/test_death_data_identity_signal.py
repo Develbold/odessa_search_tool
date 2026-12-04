@@ -36,7 +36,7 @@ import logging
 from odessa_tool import crawl
 from odessa_tool import sanity
 from odessa_tool.config import CrawlConfig
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import PersonGraph, _composite_identity_suffix
 from odessa_tool.models import Person, SearchHit
 from odessa_tool.normalization import load_variant_table
 
@@ -105,7 +105,7 @@ def test_death_before_birth_splits_and_keeps_death_off_the_default():
     # birth data alone does NOT split), died 1890 (before the adult's 1907
     # birth -- the physical impossibility that is the whole signal).
     suffix = _resolve(graph, birth_year="1 Jan 1889", death_year="1890")
-    assert suffix == "1889", suffix
+    assert suffix == _composite_identity_suffix("1 Jan 1889", None, "1890", None), suffix
     infant = graph.get_or_create_person(
         "August", "Quellenfeld", VARIANTS, 1, identity_suffix=suffix,
     )

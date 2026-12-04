@@ -35,7 +35,7 @@ import pytest
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
 from odessa_tool.extraction import ExtractionResult, PersonFact
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import PersonGraph, _composite_identity_suffix
 from odessa_tool.models import SearchHit
 from odessa_tool.normalization import load_variant_table
 
@@ -111,18 +111,20 @@ def test_guard_ledger_names_the_two_ids_and_no_name(caplog):
     caplog.set_level(logging.DEBUG, logger="odessa_tool.graph")
     graph, default = _graph_1882_default()
 
-    # A split-off identity already sits at the suffix the mint would reuse,
-    # and it does NOT positively agree with the source-less fact (the place
-    # differs), so the guard's decision reaches the mint with a real
-    # ``related`` id at stake.
-    variant_suffix = graph.resolve_identity_suffix(
-        _GIVEN, _SURNAME, VARIANTS, "1850", "Tarutino",
-    )
-    assert variant_suffix == "1850"
+    # A split-off identity already sits at the composite suffix the
+    # source-less mint would reuse (M080/S01: the split key is the composite
+    # digest, so the fixture is indexed under it directly), and it does NOT
+    # positively agree with the source-less fact (the place differs), so the
+    # guard's decision reaches the mint with a real ``related`` id at stake.
+    variant_suffix = _composite_identity_suffix("1850", "Arzis", None, None)
     variant = graph.get_or_create_person(
         _GIVEN, _SURNAME, VARIANTS, 1, identity_suffix=variant_suffix,
     )
     graph.merge_person_attrs(variant.id, birth_year="1850", birth_place="Tarutino")
+
+    # The source-less fact mints the SAME composite key, so the withhold's
+    # ``related`` lookup names the variant -- while its differing place keeps
+    # the two from positively agreeing.
 
     suffix = graph.resolve_identity_suffix(
         _GIVEN, _SURNAME, VARIANTS, "1850", "Arzis", source_less=True,
@@ -147,7 +149,7 @@ def test_rollback_restores_the_pre_m064_minting(caplog):
     )
 
     # Today's behaviour: the conflicting fact splits off its own identity.
-    assert suffix == "1850"
+    assert suffix == _composite_identity_suffix("1850", "Arzis", None, None)
     minted = graph.get_or_create_person(
         _GIVEN, _SURNAME, VARIANTS, 1, identity_suffix=suffix,
     )
@@ -164,7 +166,7 @@ def test_sourced_fact_still_mints_exactly_as_before():
         _GIVEN, _SURNAME, VARIANTS, "1850", "Arzis", source_less=False,
     )
 
-    assert suffix == "1850"
+    assert suffix == _composite_identity_suffix("1850", "Arzis", None, None)
     minted = graph.get_or_create_person(
         _GIVEN, _SURNAME, VARIANTS, 1, identity_suffix=suffix,
     )
@@ -495,7 +497,9 @@ def test_rollback_restores_the_death_event_split_for_the_agreeing_fact(caplog):
         _GIVEN, _SURNAME, VARIANTS, None, "Arzis", "1 Jan 1890",
     )
 
-    assert suffix == "arzis", "today's behaviour: the death event splits"
+    assert suffix == _composite_identity_suffix(None, "Arzis", "1 Jan 1890", None), (
+        "today's behaviour: the death event splits"
+    )
     minted = graph.get_or_create_person(
         _GIVEN, _SURNAME, VARIANTS, 1, identity_suffix=suffix,
     )

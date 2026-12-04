@@ -30,6 +30,7 @@ from bs4 import BeautifulSoup
 from odessa_tool import crawl, invariants, site
 from odessa_tool.extraction import extract_relatives
 from odessa_tool.config import ODESSA_SEARCH_PAGE, CrawlConfig
+from odessa_tool.graph import _composite_identity_suffix
 from odessa_tool.models import SearchHit
 from odessa_tool.tui import CrawlState
 
@@ -1002,7 +1003,12 @@ def test_inv_02_a_differently_stated_repeat_mention_rejoins_the_split_identity(m
         f"rejoin is not observable from a crawl log. {invariants.INV_02.consequence}"
     )
     assert all("Amalie Braun" in m for m in rejoined)
-    assert any("split-off identity suffix '1862'" in m for m in rejoined)
+    assert any(
+        "split-off identity suffix "
+        f"'{_composite_identity_suffix('1 Jan 1862', 'Glueckstal', None, None)}'"
+        in m
+        for m in rejoined
+    )
 
 
 # -- INV-04 crawl guard: a real PoliteSession, stubbed one layer below ----

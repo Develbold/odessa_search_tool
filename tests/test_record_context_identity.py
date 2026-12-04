@@ -34,7 +34,7 @@ from odessa_tool.extraction import (
     _record_context_for_mention,
     extract_relatives,
 )
-from odessa_tool.graph import _extract_year
+from odessa_tool.graph import _composite_identity_suffix, _extract_year
 from odessa_tool.models import SearchHit
 from odessa_tool.normalization import load_variant_table, person_identity_key
 
@@ -68,6 +68,9 @@ _PAGE_URL = "https://example.invalid/voigt-family-page.txt"
 
 _SHEET_A_CHILD_ROW = "children:                  Jakob           1 Jan 1901 Arzis"
 _SHEET_B_CHILD_ROW = "children:                  Jakob           1 Jan 1937 Arzis"
+# M080/S01: the record-stated man states birth year + birth place, so his
+# identity index key is the composite digest (re-baselined from "1901").
+_STATED_MAN_SUFFIX = _composite_identity_suffix("1 Jan 1901", "Arzis", None, None)
 
 
 def _ctx_mention_values(document_text, exclude_block, key=("jakob", "vogt")):
@@ -354,7 +357,7 @@ def _crawl_config() -> CrawlConfig:
 def _jakob_identities(graph):
     return {
         suffix: graph._identity_index[("jakob", "vogt", suffix)]
-        for suffix in (None, "1901", "1937")
+        for suffix in (None, _STATED_MAN_SUFFIX, "1937")
         if ("jakob", "vogt", suffix) in graph._identity_index
     }
 
@@ -364,18 +367,23 @@ def test_three_jakobs_split_into_three_identities(patched_crawl, caplog):
     graph = crawl.run_crawl(_crawl_config(), logging.getLogger("test_record_context_identity"))
     identities = _jakob_identities(graph)
     # Exactly three: the default (seed man), the record-stated man
-    # (canonical birth-year suffix), and the collision-suffixed child.
-    assert set(identities) == {None, "1901", "1937"}
+    # (composite key over his stated birth year + place), and the
+    # collision-suffixed child.
+    assert set(identities) == {None, _STATED_MAN_SUFFIX, "1937"}
     # And no fourth fragment under the name from this page.
     jakob_keys = {k for k in graph._identity_index if k[0] == "jakob" and k[1] == "vogt"}
-    assert jakob_keys == {("jakob", "vogt", None), ("jakob", "vogt", "1901"), ("jakob", "vogt", "1937")}
+    assert jakob_keys == {
+        ("jakob", "vogt", None),
+        ("jakob", "vogt", _STATED_MAN_SUFFIX),
+        ("jakob", "vogt", "1937"),
+    }
 
 
 def test_marriage_and_children_land_on_the_record_stated_identity(patched_crawl, caplog):
     caplog.set_level(logging.INFO)
     graph = crawl.run_crawl(_crawl_config(), logging.getLogger("test_record_context_identity"))
     identities = _jakob_identities(graph)
-    stated_man = graph._people[identities["1901"]]
+    stated_man = graph._people[identities[_STATED_MAN_SUFFIX]]
     child = graph._people[identities["1937"]]
 
     # The record-stated man carries HIS OWN row's birth evidence (the
@@ -462,7 +470,11 @@ def test_repeat_mention_rejoins_the_canonical_suffix(patched_crawl, caplog):
     rejoined = [r.getMessage() for r in caplog.records if "[identity-rejoined]" in r.getMessage()]
     assert rejoined, "the canonical-suffix rejoin path never fired"
     jakob_keys = {k for k in graph._identity_index if k[0] == "jakob" and k[1] == "vogt"}
-    assert jakob_keys == {("jakob", "vogt", None), ("jakob", "vogt", "1901"), ("jakob", "vogt", "1937")}
+    assert jakob_keys == {
+        ("jakob", "vogt", None),
+        ("jakob", "vogt", _STATED_MAN_SUFFIX),
+        ("jakob", "vogt", "1937"),
+    }
 
 
 def test_name_only_subject_row_routes_relatives_by_record_context(patched_crawl, caplog):
@@ -470,7 +482,7 @@ def test_name_only_subject_row_routes_relatives_by_record_context(patched_crawl,
     graph = crawl.run_crawl(_crawl_config(), logging.getLogger("test_record_context_identity"))
     identities = _jakob_identities(graph)
     default = graph._people[identities[None]]
-    stated_man = graph._people[identities["1901"]]
+    stated_man = graph._people[identities[_STATED_MAN_SUFFIX]]
 
     # The name-only subject row (block 1's husband row) is the measured
     # 15-of-22 wrong-join path: the document's relatives anchored at the

@@ -524,8 +524,9 @@ def _describe_conflict(field_name: str, existing: str, new: str) -> str | None:
 
 def _fact_positively_agrees_with_variant(
     variant: Person, birth_year: str | None, birth_place: str | None,
+    death_year: str | None = None, death_place: str | None = None,
 ) -> bool:
-    """Does a fact's stated birth data positively agree with what this
+    """Does a fact's stated data positively agree with what this
     split-off variant of the same (given, surname) has recorded, judged
     by exactly the comparisons _describe_conflict uses?
 
@@ -550,12 +551,28 @@ def _fact_positively_agrees_with_variant(
       carrying the same year) from a second person who merely falls
       inside the noise margin. A fact and a variant that share no
       stated pair never rejoin either: the rejoin is always backed by a
-      real comparison between two stated values, never by missing data."""
+      real comparison between two stated values, never by missing data.
+
+    Death datums take part when the caller passes them (M080/S01 T02).
+    The composite split suffix (``_composite_identity_suffix``) encodes
+    birth year, birth place, death year and death place together, so a
+    variant whose death data contradicts the fact's is a different
+    person even when the birth data happens to agree -- the predicate
+    must compare every datum the composite key encodes, or two
+    same-named same-birth-data people with materially different death
+    data can never be told apart on this path. Call sites whose evidence
+    records no death data (the spouse-edge repair) keep passing only the
+    birth pair, byte-identical. The birth-anchored M047/S03 mint guard
+    deliberately stays birth-only: a death disagreement on an identity
+    whose name + birth data already agree is a reviewable note, never a
+    split signal."""
     stated = False
     equal_pair = False
     for field_name, new_value, existing_value in (
         ("birth_year", birth_year, variant.birth_year),
         ("birth_place", birth_place, variant.birth_place),
+        ("death_year", death_year, variant.death_year),
+        ("death_place", death_place, variant.death_place),
     ):
         if new_value and existing_value:
             if _describe_conflict(field_name, existing_value, new_value):
@@ -570,8 +587,9 @@ def _fact_positively_agrees_with_variant(
 
 def _fact_states_the_same_vitals(
     person: Person, birth_year: str | None, birth_place: str | None,
+    death_year: str | None = None, death_place: str | None = None,
 ) -> bool:
-    """Does this person state EXACTLY the fact's own birth data, field by
+    """Does this person state EXACTLY the fact's own data, field by
     field, for every pair both sides state?
 
     Stricter than ``_fact_positively_agrees_with_variant`` on purpose: that
@@ -582,11 +600,23 @@ def _fact_states_the_same_vitals(
     Here every both-stated pair must be equal under the machinery's own
     comparison (same extracted year, ``normalize_place``-equal place), and at
     least one pair must be stated. Missing data on either side is silence,
-    never agreement. No new comparison, no edit distance (INV-02)."""
+    never agreement. No new comparison, no edit distance (INV-02).
+
+    Death datums take part when the caller passes them (M080/S01 T02), for
+    the same reason ``_fact_positively_agrees_with_variant`` does: the
+    composite split suffix encodes all four datums, so a composite-form
+    exact rejoin must compare the death data too. Callers that pass only
+    the birth pair (the extraction-suffix guard, the default-shadow guard)
+    are byte-identical to before. Unlike the positively-agrees predicate
+    this one never tolerates a difference -- exact equality is the whole
+    point of the exact-suffix route -- which is why it, not the tolerant
+    predicate, backs the composite-sibling recognition below."""
     stated = False
     for field_name, new_value, existing_value in (
         ("birth_year", birth_year, person.birth_year),
         ("birth_place", birth_place, person.birth_place),
+        ("death_year", death_year, person.death_year),
+        ("death_place", death_place, person.death_place),
     ):
         if not (new_value and existing_value):
             continue
@@ -938,6 +968,16 @@ class PersonGraph:
         self.g = nx.MultiDiGraph()
         self._people: dict[str, Person] = {}
         self._identity_index: dict[tuple[str, str, str | None], str] = {}
+        # Composite split suffixes currently registered in ``_identity_index``,
+        # grouped by canonical (given, surname) (M080/S01 T02). The exact-
+        # suffix rejoin must recognise a split identity minted under the
+        # composite form (``_composite_identity_suffix``) even when the
+        # repeat mention states only a subset of the datums the composite
+        # encodes -- the per-name list keeps that lookup a dict get instead
+        # of an identity-index scan on the no-conflict hot path. Written only
+        # beside the two ``_identity_index`` write sites (new-person creation
+        # and the post-crawl merge consolidation), never read by exporters.
+        self._composite_suffixes: dict[tuple[str, str], list[str]] = {}
         # Name-independent source anchors (partially-named rows only):
         # anchor string -> person id. Purely additive beside
         # ``_identity_index`` -- a fact without an anchor never reads it, and
@@ -1219,6 +1259,16 @@ class PersonGraph:
         self._people[person.id] = person
         if key.is_matchable:
             self._identity_index[index_key] = person.id
+            canonical_suffix = index_key[2]
+            if (
+                canonical_suffix is not None
+                and canonical_suffix.startswith(_COMPOSITE_SUFFIX_PREFIX)
+            ):
+                siblings = self._composite_suffixes.setdefault(
+                    (key.given, key.surname), [],
+                )
+                if canonical_suffix not in siblings:
+                    siblings.append(canonical_suffix)
         if identity_anchor:
             self._identity_anchor_index[identity_anchor] = person.id
         self.g.add_node(person.id)
@@ -1477,11 +1527,18 @@ class PersonGraph:
             agreeing = [
                 (suffix, person)
                 for suffix, person in self._split_off_variants(key.given, key.surname)
-                if _fact_positively_agrees_with_variant(person, birth_year, birth_place)
+                if _fact_positively_agrees_with_variant(
+                    person, birth_year, birth_place, death_year, death_place,
+                )
             ]
             if len(agreeing) == 1:
+                self._log_composite_rejoin(
+                    agreeing[0],
+                    len(_stated_identity_datums(
+                        birth_year, birth_place, death_year, death_place,
+                    )),
+                )
                 return self._log_identity_rejoined(agreeing[0])
-            # Two variants can both agree with one fact: a stated year inside
             # the tolerance beside an equal place agrees with both, which is
             # the measured split-identity shape (a register-parent-pair
             # variant and a stated-year variant of the same name). Among
@@ -1499,6 +1556,12 @@ class PersonGraph:
                     if _extract_year(agreed[1].birth_year) == stated_year
                 ]
                 if len(exact) == 1:
+                    self._log_composite_rejoin(
+                        exact[0],
+                        len(_stated_identity_datums(
+                            birth_year, birth_place, death_year, death_place,
+                        )),
+                    )
                     return self._log_identity_rejoined(exact[0])
             return None
         existing = self._people[existing_id]
@@ -1582,61 +1645,96 @@ class PersonGraph:
             )
         )
         if not conflicts_with_default:
-            # Exact-suffix rejoin (M060/S03). The fact's OWN stated birth
-            # data can itself be the disambiguator an already-split-off
-            # identity is indexed under: when that exact index key exists
-            # and names a different person, this fact is a repeat mention
-            # of that person, and returning the suffix rejoins it. This is
-            # positive, EXACT evidence -- one identity is indexed under
-            # exactly the canonical form of the data this fact states --
-            # not a relaxation of the within-threshold tolerance, which
-            # still never routes anything on its own (a near-miss year
-            # like 1883 against an 1888 identity stays on the default; see
+            # Exact-suffix rejoin (M060/S03). The fact's OWN stated data can
+            # itself be the disambiguator an already-split-off identity is
+            # indexed under: when that exact index key exists and names a
+            # different person, this fact is a repeat mention of that
+            # person, and returning the suffix rejoins it. This is positive,
+            # EXACT evidence -- one identity is indexed under exactly the
+            # canonical form of the data this fact states -- not a relaxation
+            # of the within-threshold tolerance, which still never routes
+            # anything on its own (a near-miss year like 1883 against an 1888
+            # identity stays on the default; see
             # tests/test_identity_exact_suffix.py).
             #
-            # One dict lookup on the identity index: no variant scan, no
-            # new identity minted, and a missing key keeps the historic
-            # default routing. A data-less mention states no suffix at all
-            # and is untouched. The key is canonical
-            # (_canonical_identity_suffix), the same form
-            # get_or_create_person indexed, so this compares the
-            # machinery's own vocabulary and never an edit distance
-            # (INV-02). ``exact_suffix_identity_route=False`` skips the
-            # lookup entirely, restoring the pre-M060 default path exactly
-            # (the field rollback switch; see config.CrawlConfig).
+            # M080/S01 T02: the split key can now be the composite form
+            # (_composite_identity_suffix), so the lookup tries the composite
+            # key first and the historic single-datum canonical key second,
+            # keeping the pre-M080 form working byte-identically. Either way
+            # it is a bounded number of dict gets on the identity index: no
+            # variant scan, no new identity minted, and a missing key keeps
+            # the historic default routing. A data-less mention states no
+            # suffix at all and is untouched. The keys are canonical
+            # (_canonical_identity_suffix leaves the digit-free composite
+            # token unchanged), the same form get_or_create_person indexed,
+            # so this compares the machinery's own vocabulary and never an
+            # edit distance (INV-02). ``exact_suffix_identity_route=False``
+            # skips the lookup entirely, restoring the pre-M060 default path
+            # exactly (the field rollback switch; see config.CrawlConfig).
             if self.exact_suffix_identity_route and (birth_year or birth_place):
-                exact_suffix = _canonical_identity_suffix(birth_year or birth_place)
-                exact_id = (
-                    self._identity_index.get((key.given, key.surname, exact_suffix))
-                    if exact_suffix
-                    else None
+                exact_suffixes: list[str] = []
+                composite_suffix = _composite_identity_suffix(
+                    birth_year, birth_place, death_year, death_place,
                 )
-                if exact_id is not None and exact_id != existing_id:
-                    # M069/S01: a split variant indexed under exactly this
-                    # birth data must not shadow a DEFAULT identity that
-                    # states the same data. If the default positively
-                    # agrees, the suffix is not disambiguating vitals at
-                    # all -- it is the residue of a within-document split
-                    # that already duplicated this person -- so the fact
-                    # belongs to the default. Without agreement the M060
-                    # rejoin is unchanged (the variant states data the
-                    # default does not).
-                    if (
-                        self.agreeing_suffix_rejoin
-                        and _fact_states_the_same_vitals(
-                            existing, birth_year, birth_place,
-                        )
+                if composite_suffix:
+                    exact_suffixes.append(composite_suffix)
+                single_suffix = _canonical_identity_suffix(
+                    birth_year or birth_place,
+                )
+                if single_suffix and single_suffix not in exact_suffixes:
+                    exact_suffixes.append(single_suffix)
+                for exact_suffix in exact_suffixes:
+                    exact_id = self._identity_index.get(
+                        (key.given, key.surname, exact_suffix),
+                    )
+                    if exact_id is None or exact_id == existing_id:
+                        continue
+                    if self._prefer_default_over_exact_suffix(
+                        existing, exact_id, birth_year, birth_place,
+                        death_year, death_place,
                     ):
-                        logger.debug(
-                            "[agreeing-suffix] action=prefer-default "
-                            "reason=default-agrees variant=%s person=%s",
-                            exact_id,
-                            existing_id,
-                        )
                         return None
+                    self._log_composite_rejoin(
+                        (exact_suffix, self._people[exact_id]),
+                        len(_stated_identity_datums(
+                            birth_year, birth_place, death_year, death_place,
+                        )),
+                    )
                     return self._log_identity_rejoined(
                         (exact_suffix, self._people[exact_id]),
                     )
+                # A partial repeat mention of a composite split identity
+                # states only a subset of the datums the digest encodes, so
+                # it cannot recompute the key. If exactly one composite
+                # identity exists for this name, and its recorded data is
+                # EXACTLY what the fact states for every pair both sides
+                # state (_fact_states_the_same_vitals, never the tolerance),
+                # that is the same exact-evidence class as the key hit and
+                # the fact rejoins it. Two or more composite identities are
+                # ambiguous and route nowhere (INV-02's conservative side).
+                composite_variants = self._composite_variants(
+                    key.given, key.surname,
+                )
+                if len(composite_variants) == 1:
+                    variant_suffix, variant_id = composite_variants[0]
+                    if variant_id != existing_id and (
+                        not self._prefer_default_over_exact_suffix(
+                            existing, variant_id, birth_year, birth_place,
+                            death_year, death_place,
+                        )
+                        and _fact_states_the_same_vitals(
+                            self._people[variant_id], birth_year, birth_place,
+                            death_year, death_place,
+                        )
+                    ):
+                        logger.debug(
+                            "[identity-composite] action=rejoin "
+                            "reason=exact-partial person=%s",
+                            variant_id,
+                        )
+                        return self._log_identity_rejoined(
+                            (variant_suffix, self._people[variant_id]),
+                        )
             # Otherwise the fact belongs to the default identity exactly as
             # before. Still no variant PREFERENCE here: a stated year that
             # merely falls inside the tolerance is not a signal this fact is
@@ -1652,9 +1750,17 @@ class PersonGraph:
         agreeing = [
             (suffix, person)
             for suffix, person in self._split_off_variants(key.given, key.surname)
-            if _fact_positively_agrees_with_variant(person, birth_year, birth_place)
+            if _fact_positively_agrees_with_variant(
+                person, birth_year, birth_place, death_year, death_place,
+            )
         ]
         if len(agreeing) == 1:
+            self._log_composite_rejoin(
+                agreeing[0],
+                len(_stated_identity_datums(
+                    birth_year, birth_place, death_year, death_place,
+                )),
+            )
             return self._log_identity_rejoined(agreeing[0])
         # M080/S01 (E5 seam 1): a fact stating at least two vital datums
         # splits on the composite of ALL of them (birth year + birth place +
@@ -1707,6 +1813,44 @@ class PersonGraph:
                 existing.id,
             )
         return minted_suffix
+
+    def _prefer_default_over_exact_suffix(
+        self,
+        default: Person,
+        exact_id: str,
+        birth_year: str | None,
+        birth_place: str | None,
+        death_year: str | None = None,
+        death_place: str | None = None,
+    ) -> bool:
+        """Should an exact-suffix hit yield to the unsuffixed default?
+
+        The M069/S01 guard, extracted so the single-datum key hit and the
+        composite-form hit share one rule (M080/S01 T02): a split variant
+        indexed under exactly this data must not shadow a DEFAULT identity
+        that states the same data. If the default states the fact's vitals
+        exactly (``_fact_states_the_same_vitals``, all four datums now that
+        the composite key encodes death data), the suffix is not
+        disambiguating vitals at all -- it is the residue of a
+        within-document split that already duplicated this person -- so the
+        fact belongs to the default. Without agreement the historic rejoin
+        is unchanged (the variant states data the default does not).
+
+        ``agreeing_suffix_rejoin=False`` restores the pre-M069 behaviour (no
+        default preference), exactly as before."""
+        if not self.agreeing_suffix_rejoin:
+            return False
+        if not _fact_states_the_same_vitals(
+            default, birth_year, birth_place, death_year, death_place,
+        ):
+            return False
+        logger.debug(
+            "[agreeing-suffix] action=prefer-default reason=default-agrees "
+            "variant=%s person=%s",
+            exact_id,
+            default.id,
+        )
+        return True
 
     def _withhold_agreeing_mint(
         self,
@@ -1826,6 +1970,44 @@ class PersonGraph:
         )
         return None
 
+    def _rebuild_composite_suffix_index(self) -> None:
+        """Recompute ``_composite_suffixes`` from ``_identity_index``
+        (M080/S01 T02).
+
+        Only the post-crawl identity merge rewrites the name index in bulk
+        (it may drop one of two composite keys), so this O(index) rebuild
+        runs once per merge, never on the ordinary resolution path."""
+        self._composite_suffixes = {}
+        for (given_key, surname_key, suffix), _person_id in self._identity_index.items():
+            if suffix is None or not suffix.startswith(_COMPOSITE_SUFFIX_PREFIX):
+                continue
+            siblings = self._composite_suffixes.setdefault(
+                (given_key, surname_key), [],
+            )
+            if suffix not in siblings:
+                siblings.append(suffix)
+
+    def _composite_variants(
+        self, given_key: str, surname_key: str,
+    ) -> list[tuple[str, str]]:
+        """The (composite suffix, person id) pairs already split off under
+        this canonical (given, surname), one dict get (M080/S01 T02).
+
+        A partial repeat mention of a composite split identity states only
+        some of the datums the composite digest encodes, so it cannot
+        recompute the key. The per-name list lets the exact-suffix route ask
+        whether exactly ONE composite identity exists for the name and, if
+        so, whether its recorded data exactly agrees with the fact's (the
+        caller's ``_fact_states_the_same_vitals`` -- exact equality, never the
+        within-threshold tolerance). Two or more composite identities are
+        ambiguous and route nowhere, exactly the conservative shape the
+        conflict-path variant scan uses."""
+        return [
+            (suffix, self._identity_index[(given_key, surname_key, suffix)])
+            for suffix in self._composite_suffixes.get((given_key, surname_key), ())
+            if (given_key, surname_key, suffix) in self._identity_index
+        ]
+
     def _split_off_variants(self, given_key: str, surname_key: str) -> list[tuple[str, Person]]:
         """The (canonical suffix, person) pairs of every split-off identity
         already recorded under this canonical (given, surname) -- a scan
@@ -1940,6 +2122,26 @@ class PersonGraph:
             person.display_name(), suffix,
         )
         return suffix
+
+    def _log_composite_rejoin(
+        self, agreed: tuple[str, Person], datums: int,
+    ) -> None:
+        """One name-free DEBUG ledger line when a COMPOSITE-suffix rejoin
+        routes (M080/S01 T02), mirroring the mint-side ledger line.
+
+        ``datums`` is the number of vital datums the fact states -- a count,
+        never a value -- and the line carries only the person id. Safe to
+        paste into a bug report verbatim (INV-05), and countable without
+        trusting a display name. Non-composite (single-datum) rejoins keep
+        their historic [identity-rejoined] line only."""
+        suffix, person = agreed
+        if suffix is None or not suffix.startswith(_COMPOSITE_SUFFIX_PREFIX):
+            return
+        logger.debug(
+            "[identity-composite] action=rejoin datums=%d person=%s",
+            datums,
+            person.id,
+        )
 
     def resolve_exact_birth_year_variant(
         self,
@@ -6956,6 +7158,10 @@ class PersonGraph:
                 self._identity_index.pop(key, None)
         if chosen_key is not None:
             self._identity_index[chosen_key] = keeper_id
+        # The composite-sibling index mirrors the name index; the merge above
+        # can drop a composite key entirely (a survivor keeps one canonical
+        # entry), so rebuild it from the consolidated index (M080/S01 T02).
+        self._rebuild_composite_suffix_index()
         self._identity_version += 1
         self._topology_version += 1
 
