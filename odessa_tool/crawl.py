@@ -2794,7 +2794,13 @@ def _apply_one_candidate(
             )
         _note_withheld_candidate(
             graph, subject, relative, plan, violation.reason,
-            both_endpoints=plan.relation_type == "spouse",
+            # INV-03: a chronological refusal is reviewable from either side
+            # of the rejected edge, exactly as the document path's
+            # ``withhold_relationship`` note is (both Person nodes stay).
+            both_endpoints=(
+                gate_code == CANDIDATE_WITHHOLD_SANITY
+                or plan.relation_type == "spouse"
+            ),
         )
         return CandidateApplicationOutcome(
             candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
