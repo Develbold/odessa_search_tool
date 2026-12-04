@@ -10200,22 +10200,43 @@ approved as an improvement.
 ## 81. Backlog (bug): same-name day/month birth disagreement keeps distinct stable ids (2026-11-24)
 
 Two same-named children whose records state the **same year and the same
-place** but a different day/month remain two nodes with two different content
-`stable_id`s. They are merge-compatible under `day_level_birth_tolerance`
-(same year, same normalized place), but the content key is derived from the
-full stated birth date, so the pair never shares an id and the duplicate
-census counts them as two distinct people rather than as a duplicate cluster.
-The measured shape is a handful of pairs on the reviewed replay; each pair is
-a same-year day/month disagreement (a few weeks to a few months apart) with
-matching parent name keys.
+place** but a different day/month remain two nodes that the duplicate-merge
+pass refuses to collapse. They are merge-compatible under
+`day_level_birth_tolerance` (same year, same normalized place), but the merge
+decision requires a full year+month+day match when no shared-parent or
+union-halves link vouches for the pair, so the pair stays split. The measured
+shape is a handful of pairs on the reviewed replay; each pair is a same-year
+day/month disagreement (a few weeks to a few months apart) with matching
+parent name keys.
 
-**Why it is not covered by M069/S01.** The same-content family-slice merge
-licence requires `person_stable_id` equality. These pairs fail that gate by
-construction. Folding them in would mean comparing a second, weaker key --
-name + stated year + normalized place, deliberately ignoring the day/month --
-which is a policy decision about when a stated date difference is
-transcription noise and when it is two people. That decision is not implied by
-the exact-content rule and must not be smuggled in through it.
+**Correction (2026-12-04).** The original wording said these pairs "never
+share an id" because "the content key is derived from the full stated birth
+date". That is wrong against the code: `person_stable_id`
+(`odessa_tool/person_identity.py`, `PersonIdentityKey.payload`) joins the
+INV-02 name key, birth YEAR, birth place, death YEAR and death place —
+`canonical_identity_datum` runs every date field through `_extract_year`,
+which keeps one 3-4 digit year and discards day/month. Two same-named records
+with the same year and place therefore ALREADY share a `stable_id` and land in
+the same duplicate cluster. The split is enforced a layer above the id, in
+`_identity_evidence` (`odessa_tool/graph.py`): `_full_date_equal` requires
+year AND month AND day, and the terminal gate
+`full_date_equal or shared_parent or union` returns no merge for a
+same-year/different-day pair that has no shared parent name key and no
+union-halves link. `day_level_birth_tolerance` (default True in the merge
+path) relaxes `_birth_data_compatible` to year-only but does not feed
+`_full_date_equal`, so it never collapses this shape on its own. The options
+below are unchanged; option 2's "add a second key" is more precisely "relax
+the exact-content link's date comparison for this class".
+
+**Why it is not covered by M069/S01.** The same-content merge licence keys on
+`person_stable_id`, and these pairs DO share that id (it is year-only — see
+the correction above); the gate they fail is the full-date comparison in
+`_identity_evidence` (`_full_date_equal`). Folding them in would mean
+comparing a second, weaker key -- name + stated year + normalized place,
+deliberately ignoring the day/month -- which is a policy decision about when
+a stated date difference is transcription noise and when it is two people.
+That decision is not implied by the exact-content rule and must not be
+smuggled in through it.
 
 **Policy question.** Should a same-named pair with identical stated year and
 place and a within-threshold day/month difference collapse to one identity,
