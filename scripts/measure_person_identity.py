@@ -59,7 +59,7 @@ from pathlib import Path
 # an editable install -- the repo's other measurement scripts do the same.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from odessa_tool.person_identity import identity_key  # noqa: E402
+from odessa_tool.person_identity import identity_key
 
 #: The columns this census needs from ``<base>_people.csv``.  Extra
 #: columns (father, spouses, notes, ...) are ignored; a missing one is a

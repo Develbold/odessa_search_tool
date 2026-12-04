@@ -24,10 +24,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from odessa_tool.graph import PersonGraph  # noqa: E402
-from odessa_tool.normalization import load_variant_table  # noqa: E402
+from profile_post_crawl_passes import build_synthetic_graph
 
-from profile_post_crawl_passes import build_synthetic_graph  # noqa: E402
+from odessa_tool.graph import PersonGraph
+from odessa_tool.normalization import load_variant_table
 
 _LOG = logging.getLogger("measure_post_crawl_index_speedup")
 
