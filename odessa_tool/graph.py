@@ -300,6 +300,100 @@ def _statement_identity_suffix(statements: frozenset[ParentStatement]) -> str:
     return "statement-" + "".join(chr(97 + byte % 26) for byte in digest[:16])
 
 
+# The token a composite split suffix starts with (M080/S01). Kept as a
+# constant so the rejoin paths and the mint-side ledger line can recognise
+# the form without re-deriving it from the digest.
+_COMPOSITE_SUFFIX_PREFIX = "composite"
+
+
+def _stated_identity_datums(
+    birth_year: str | None,
+    birth_place: str | None,
+    death_year: str | None,
+    death_place: str | None,
+) -> list[tuple[str, str]]:
+    """The canonical, stated vital datums of one fact, field-labelled.
+
+    Each value goes through the machinery's own canonical form -- the same
+    one ``_canonical_identity_suffix`` applies to a single-datum suffix: a
+    year (``_extract_year``) or a normalized place (``normalize_place``).
+    A datum that is absent or unparseable is omitted, never represented as
+    an empty string, so the count of returned entries is the number of
+    real datums the fact states. Field labels are kept because the
+    composite digest must distinguish the same value in different fields
+    (a death year equal to the birth year is not the same statement as two
+    birth years). No comparison and no similarity measure is involved
+    (INV-02)."""
+    stated: list[tuple[str, str]] = []
+    birth_year_value = _extract_year(birth_year)
+    if birth_year_value is not None:
+        stated.append(("birth_year", str(birth_year_value)))
+    if birth_place:
+        normalized_place = normalize_place(birth_place)
+        if normalized_place:
+            stated.append(("birth_place", normalized_place))
+    death_year_value = _extract_year(death_year)
+    if death_year_value is not None:
+        stated.append(("death_year", str(death_year_value)))
+    if death_place:
+        normalized_death_place = normalize_place(death_place)
+        if normalized_death_place:
+            stated.append(("death_place", normalized_death_place))
+    return stated
+
+
+def _composite_identity_suffix(
+    birth_year: str | None,
+    birth_place: str | None,
+    death_year: str | None,
+    death_place: str | None,
+) -> str | None:
+    """A stable, year-free identity suffix derived from EVERY vital datum
+    one fact states, or None when fewer than two datums are stated
+    (M080/S01, the E5 seam).
+
+    Before M080 ``resolve_identity_suffix`` fell back to the FIRST stated
+    value (birth year, else birth place, else death year, else death
+    place) as the split key. Two same-named people born in the same year
+    but in different villages therefore collided on one year suffix --
+    the Johann Mueller 17-FAMS conflation (E5). The composite key hashes
+    the whole stated datum set instead, so both the birth place and the
+    death data separate them.
+
+    Only facts stating at least two datums get a composite key. A
+    single-datum fact keeps the single-datum canonical suffix exactly as
+    before (``_canonical_identity_suffix``): there is nothing extra to
+    hash, and staying on the old form keeps every existing single-datum
+    rejoin path byte-identical.
+
+    The token must never look like a birth year: ``_canonical_identity_suffix``
+    reads the first 3-4 digit run of any suffix as a birth year
+    (``_YEAR_RE``), so the digest is re-encoded into lowercase letters
+    only (``chr(97 + byte % 26)``), exactly as ``_statement_identity_suffix``
+    does. The prefix is letters only too, and the canonical form
+    (``normalize_place`` on a digit-free lowercase token) is a no-op, so
+    the suffix the caller returns is the form the identity index stores.
+
+    Serialization is field-label + canonical value for every stated datum
+    in fixed field order, records separated by control characters that
+    cannot appear in a normalized place or a year, so the encoding is
+    deterministic across processes (no PYTHONHASHSEED dependence) and
+    never compares missing data. Not reversible and never exported
+    (INV-05): it is an internal identity-index key only."""
+    stated = _stated_identity_datums(
+        birth_year, birth_place, death_year, death_place,
+    )
+    if len(stated) < 2:
+        return None
+    payload = "\x1e".join(
+        f"{label}\x1f{value}" for label, value in stated
+    )
+    digest = hashlib.sha256(payload.encode("utf-8")).digest()
+    return _COMPOSITE_SUFFIX_PREFIX + "".join(
+        chr(97 + byte % 26) for byte in digest[:16]
+    )
+
+
 def build_parent_statement(
     given: str,
     surname: str,
@@ -1249,7 +1343,14 @@ class PersonGraph:
         split-off person hash to the same index key however their birth
         data happens to be stated -- the full date "22 Sep 1899" and the
         bare year "1899", or a place stated with case/punctuation noise,
-        are one split identity, not one node per stated shape.
+        are one split identity, not one node per stated shape. A fact
+        stating at least two vital datums instead receives the composite
+        digest (_composite_identity_suffix) built from every datum it
+        states -- birth year + birth place + death year + death place --
+        which is canonical by construction (digit-free, so
+        _canonical_identity_suffix leaves it unchanged). That is the E5
+        seam's key: two same-named same-year people from different
+        villages no longer collide on the single year suffix.
 
         Before minting a Woltbrook-new suffix on the conflict path, the
         split-off variants already recorded under this (given, surname)
@@ -1555,7 +1656,20 @@ class PersonGraph:
         ]
         if len(agreeing) == 1:
             return self._log_identity_rejoined(agreeing[0])
-        minted_suffix = _canonical_identity_suffix(
+        # M080/S01 (E5 seam 1): a fact stating at least two vital datums
+        # splits on the composite of ALL of them (birth year + birth place +
+        # death year + death place), not on the first one available. Two
+        # same-named same-year people from different villages used to share
+        # the year suffix and fuse; the composite key separates them on the
+        # place and the death data while staying year-free (a digit-free
+        # digest, so it can never be read back as a birth year). A
+        # single-datum fact (or a fact whose only parseable datum is one
+        # value) keeps the historic canonical suffix exactly -- there is
+        # nothing extra to hash.
+        composite_suffix = _composite_identity_suffix(
+            birth_year, birth_place, death_year, death_place,
+        )
+        minted_suffix = composite_suffix or _canonical_identity_suffix(
             birth_year or birth_place or death_year or death_place
         )
         # The agreeing-fact half (M064/S03 T02). ``birth_agrees_with_default``
@@ -1578,6 +1692,19 @@ class PersonGraph:
         if self.source_less_mint_guard and source_less:
             return self._withhold_source_less_mint(
                 key, existing, minted_suffix, birth_year, death_year,
+            )
+        if composite_suffix is not None:
+            # One name-free ledger line per composite mint (INV-05): the
+            # datum COUNT and the conflicting default identity's id only --
+            # never a name, a place value or any document text. The split
+            # person does not exist yet, so there is no created id to name
+            # either. Countable from the log without trusting a name.
+            logger.debug(
+                "[identity-composite] action=mint datums=%d person=%s",
+                len(_stated_identity_datums(
+                    birth_year, birth_place, death_year, death_place,
+                )),
+                existing.id,
             )
         return minted_suffix
 
