@@ -50,9 +50,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from odessa_tool.graph import PersonGraph  # noqa: E402
-from odessa_tool.models import Evidence, Relationship  # noqa: E402
-from odessa_tool.normalization import load_variant_table  # noqa: E402
+from odessa_tool.graph import PersonGraph
+from odessa_tool.models import Evidence, Relationship
+from odessa_tool.normalization import load_variant_table
 
 
 def orchestrated_sub_passes() -> tuple[str, ...]:

@@ -45,6 +45,16 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:  # the runtime import is lazy, inside extract_relatives
     from .non_bessarabian import NonBessarabianResult
 
+# The identity machinery's own year-extraction comparison (graph.py) -- the
+# record-context value collapse compares stated years through it, so no new
+# year comparison vocabulary is introduced (D074). graph.py does not import
+# this module, so a module-scope import is cycle-free.
+from .graph import (
+    _canonical_identity_suffix,
+    _death_precedes_birth,
+    _describe_conflict,
+    _extract_year,
+)
 from .models import DeathContext, RelationCandidate, RelationType
 from .normalization import (
     VariantTable,
@@ -55,12 +65,6 @@ from .normalization import (
 )
 from .parsing import split_paragraphs
 from .war_death import parse_plain_death, parse_war_death
-
-# The identity machinery's own year-extraction comparison (graph.py) -- the
-# record-context value collapse compares stated years through it, so no new
-# year comparison vocabulary is introduced (D074). graph.py does not import
-# this module, so a module-scope import is cycle-free.
-from .graph import _extract_year, _describe_conflict, _canonical_identity_suffix, _death_precedes_birth
 
 _log = logging.getLogger(__name__)
 

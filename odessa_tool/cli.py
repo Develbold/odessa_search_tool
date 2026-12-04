@@ -6,15 +6,11 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import cache_cli
-from . import review_death_context
-from . import review_explorer
-from . import review_harness
+from . import cache_cli, review_death_context, review_explorer, review_harness, search_order
 from .config import CrawlConfig
 from .crawl import run_crawl
-from .extraction import split_full_name
-from . import search_order
 from .csv_export import export_csv
+from .extraction import split_full_name
 from .gedcom_export import (
     gedcom_blood_relatives_ids,
     gedcom_blood_spouse_parents_closure_ids,

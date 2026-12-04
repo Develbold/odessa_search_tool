@@ -20,7 +20,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import sys
 import tempfile
 from pathlib import Path
 
@@ -178,7 +177,7 @@ def main(argv: list[str] | None = None) -> None:
 
     row_samples, block_samples = _collect_evidence_strings()
 
-    print(f"Evidence calibration anchors:")
+    print("Evidence calibration anchors:")
     print(f"  row_samples:   {len(row_samples)} strings, "
           f"lengths {sorted(len(s) for s in row_samples)}")
     print(f"  block_samples: {len(block_samples)} strings, "
@@ -195,8 +194,8 @@ def main(argv: list[str] | None = None) -> None:
         return f"+{(x - baseline) / baseline * 100:.1f}%"
 
     print(f"Synthetic corpus: {n:,} individuals")
-    print(f"  each person has birth_year + birth_place + sex provenance")
-    print(f"  every 2nd person also has death_year provenance")
+    print("  each person has birth_year + birth_place + sex provenance")
+    print("  every 2nd person also has death_year provenance")
     print()
     header = f"{'Evidence corpus':<16}  {'Bytes':>12}  {'MB':>7}  {'Premium vs baseline':>20}"
     print(header)
@@ -211,7 +210,7 @@ def main(argv: list[str] | None = None) -> None:
     # its matched row, the export would grow by:
     #   ~46k people × 3 facts × 175 KB median = ~24 GB  (rejected)
     full_resp_gb = (_ANCHOR_N_PEOPLE * 3 * _ANCHOR_MEDIAN_DOC_KB) / (1024 * 1024)
-    print(f"Full-response arithmetic projection (rejected -- never materialized):")
+    print("Full-response arithmetic projection (rejected -- never materialized):")
     print(f"  {_ANCHOR_N_PEOPLE:,} people × 3 facts × {_ANCHOR_MEDIAN_DOC_KB} KB median doc"
           f" ≈ {full_resp_gb:.1f} GB")
     print(f"  Decision: matched-row (row.raw or row.raw[:400]) chosen against "

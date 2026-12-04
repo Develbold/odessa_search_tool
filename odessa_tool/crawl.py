@@ -10,8 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import presence
-from . import sanity
+from . import presence, sanity
 from .candidate_facts import CandidateStore
 from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name

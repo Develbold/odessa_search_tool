@@ -30,8 +30,8 @@ from .models import (
     ParentStatement,
     Person,
     RelationCandidate,
-    RelationType,
     Relationship,
+    RelationType,
 )
 
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]

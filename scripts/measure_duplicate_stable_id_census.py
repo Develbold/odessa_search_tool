@@ -96,8 +96,8 @@ from pathlib import Path
 # via an editable install -- the repo's other measurement scripts do the same.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from odessa_tool.normalization import VariantTable, load_variant_table  # noqa: E402
-from odessa_tool.person_identity import (  # noqa: E402
+from odessa_tool.normalization import VariantTable, load_variant_table
+from odessa_tool.person_identity import (
     PersonIdentityKey,
     identity_key,
 )
