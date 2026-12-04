@@ -1,9 +1,10 @@
 # Upstream feature requests
 
 Requests to file against this repository, derived from inspection of the
-code at v0.4.0 and from this repository's own measurements. Opening them
-in the tracker is operator action at ship time; this file is the filing
-source.
+code at v0.4.0 and from this repository's own measurements. The document
+is PREPARED at the v0.4.0 tag (`b385a266` / `57623ce3`); publication is
+deferred per INTENT C5 (owner ruling 2026-12-04) -- no PR filed, no push
+-- and this file is the filing source.
 
 ## Conventions
 

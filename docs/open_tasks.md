@@ -11603,7 +11603,11 @@ by the child-only record's own name lands that person's own facts
 branch `gsd-path/odessa-mcp-M002` (base `3b6093f`, reviewed head
 `5b863576`): disposition recorded in the program member-lock -- withdrawn,
 owner ruling 2026-12-02; PR #1 closed superseded; content not landed
-upstream. Executed at this closeout: the published ref
-`gsd-path/odessa-mcp-M002` is deleted from the upstream remote. This note
-is the single record of the disposition; the execution is never repeated
-and this record is never re-written (E11).
+upstream. Per INTENT C5 (owner ruling 2026-12-04) the closeout is
+documentation-only: the branch `gsd-path/odessa-mcp-M002` is RETAINED on
+the upstream remote, and the upstream filings -- the `.gitignore`
+`verification-fixtures.json` line, the revised feature-request document,
+and the live-signoff checklist item -- are PREPARED at the v0.4.0 tag
+with publication deferred: no PR filed, no push, no remote mutation.
+This note is the single record of the disposition; the execution is never
+repeated and this record is never re-written (E11).
