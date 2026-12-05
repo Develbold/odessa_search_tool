@@ -4818,6 +4818,12 @@ class PersonGraph:
            rejected, both people kept, note on both.
            CONDITIONAL (``reattribute_shifted_parent_cells``): skipped
            entirely when the field rollback is off;
+           its terminal grandmother gate, ``_withhold_grandmother_mother_edges``
+           (always run, M081/S01), withholds a child's stated-mother edge when
+           that "mother" is the father's OWN recorded mother -- the
+           document-order-independent form of the crawl-time register gate,
+           which only fires when the father's parents arrived first.
+           INV-03 shape: edge rejected, both people kept, note on both;
         6. re-run the duplicate merge when sub-pass 5 removed an edge or
            sub-pass 5b added a parent edge (M060/S04, M076/S01): a duplicate
            whose only family structure was the borrowed union is hollow only
@@ -4980,6 +4986,12 @@ class PersonGraph:
             # pre-M076/S02 behaviour the rollback restores is exactly the
             # same-sex FAM export slotting with its review note.
             self._withhold_same_sex_parent_edges(changes, log)
+        # M081/S01: document-order-independent grandmother gate. Deliberately
+        # after every duplicate merge (so the father's recorded parents are
+        # consolidated) and before the chronological withhold, which then
+        # never sees the wrong edge at all. Always-run: this is a stated
+        # structural contradiction, not a field-toggle repair.
+        self._withhold_grandmother_mother_edges(variant_table, changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
         if same_content_duplicate_merge:
             # M077: the withhold passes above can leave an identity hollow
@@ -9089,6 +9101,121 @@ class PersonGraph:
                     related_ids=(second.id,),
                     birth_year=child.birth_year,
                     death_year=second.death_year,
+                )
+
+    def _withhold_grandmother_mother_edges(
+        self,
+        variant_table: VariantTable,
+        changes: list[FamilyConsistencyChange],
+        logger: logging.Logger,
+    ) -> None:
+        """Withhold a "mother" edge that actually names the father's own
+        recorded mother (the child's grandmother).
+
+        The crawl-time register gate (``_register_mother_cell_resolution``
+        rule 2) recognises this shape only when the father's parents are
+        already recorded when the death row is resolved. A death register row
+        visited BEFORE the father's family sheet therefore attaches the child
+        to the grandmother as a second parent, and the export derives an
+        inferred FAM pairing a son with his mother. This pass runs once after
+        every document has merged, so the outcome no longer depends on which
+        document the crawl happened to reach first.
+
+        The signal is purely structural and name-keyed (INV-02): the child has
+        exactly two recorded parents, one recorded-sex M (the father) and one
+        recorded-sex F (the stated mother), and the mother's
+        ``person_identity_key`` equals the identity key of one of the
+        father's own recorded parents. The curated variant table is the only
+        fold used, so a mother written under one spelling in the family sheet
+        and another in the register resolves to the same woman while two
+        genuinely different people never merge. A person of unrecorded sex, a
+        child with fewer or more than two parents, and an unmatchable key
+        (D-08) are all left untouched -- missing data is not a contradiction.
+
+        INV-03 shape: ``withhold_relationship`` removes the mother->child
+        edge, keeps both Person nodes, and appends the grandmother note to
+        both. Idempotent: the survivor leaves fewer than two parents behind,
+        so a second reconcile call finds nothing."""
+        # One index build for the whole pass (the _withhold_same_sex_parent_edges
+        # pattern): withhold_relationship bumps the topology counter, so asking
+        # per child would rebuild the index after every removal (D217).
+        _, _, parents_by = self._family_index()
+
+        # Cache one identity key per person: the compare is asked once per
+        # (child, father-parent) pair and the key itself is pure.
+        key_cache: dict[str, PersonKey] = {}
+
+        def identity_key(person_id: str) -> PersonKey | None:
+            if person_id not in key_cache:
+                person = self._people.get(person_id)
+                if person is None:
+                    return None
+                key_cache[person_id] = person_identity_key(
+                    person.primary_given, person.primary_surname,
+                    variant_table,
+                )
+            return key_cache[person_id]
+
+        for child_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if child_id not in self._people:
+                continue
+            child = self._people[child_id]
+            parents = sorted(
+                set(parents_by.get(child_id, ())),
+                key=lambda pid: int(pid[1:]),
+            )
+            if len(parents) != 2:
+                continue
+            father = mother = None
+            for parent_id in parents:
+                parent = self._people.get(parent_id)
+                if parent is None:
+                    continue
+                if parent.sex == "M":
+                    father = parent
+                elif parent.sex == "F":
+                    mother = parent
+            if father is None or mother is None:
+                continue
+            mother_key = identity_key(mother.id)
+            if mother_key is None or not mother_key.is_matchable:
+                continue
+            matched_parent = None
+            for grandparent_id in sorted(
+                set(parents_by.get(father.id, ())),
+                key=lambda pid: int(pid[1:]),
+            ):
+                grandparent_key = identity_key(grandparent_id)
+                if (
+                    grandparent_key is not None
+                    and grandparent_key.is_matchable
+                    and grandparent_key == mother_key
+                ):
+                    matched_parent = grandparent_id
+                    break
+            if matched_parent is None:
+                continue
+            reason = (
+                f"the stated mother is {father.display_name()}'s recorded mother "
+                "(the child's grandmother), not the child's mother"
+            )
+            note = (
+                "Family consistency pass withheld the parent-child edge to "
+                f"{child.display_name()} from {mother.display_name()}: {reason} "
+                "-- verify against the source documents."
+            )
+            removed = self.withhold_relationship(
+                mother.id, child_id, "parent-child", note,
+            )
+            if removed:
+                self._record_consistency_change(
+                    changes, logger,
+                    action="withhold-edge",
+                    reason="grandmother-as-mother",
+                    person_id=child_id,
+                    related_ids=(mother.id,),
+                    birth_year=child.birth_year,
+                    death_year=mother.death_year,
                 )
 
     def _withhold_impossible_parent_child_edges(
