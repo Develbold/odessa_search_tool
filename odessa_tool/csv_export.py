@@ -28,6 +28,7 @@ _STATEMENT_SOURCE_FIELDS: tuple[str, ...] = (
     "death_place",
     "death_context",
     "emigration_destination",
+    "emigration_year",
 )
 
 

@@ -3453,7 +3453,15 @@ class PersonGraph:
                         "here is arbitrary (lower person id first) and follows from no stated "
                         "father/mother evidence. Verify both parents against the source documents."
                     )
-                elif sex_a == "F" and sex_b != "F":
+                # E3 (M077/S03, narrow): a known-sex parent must never land
+                # in the wrong slot just because the other parent's sex is
+                # unrecorded. If the lower-id parent is female, or the
+                # higher-id parent is male, the known sex owns its slot and
+                # the unknown (or opposite) sex takes the other. This fixes
+                # the "male-as-wife" shape (e.g. a father M + a no-sex
+                # co-parent) without changing the same-sex / no-sex
+                # keep-and-flag branches above.
+                elif sex_a == "F" or sex_b == "M":
                     group.wife_id, group.husb_id = a, b
                 else:
                     group.husb_id, group.wife_id = a, b
@@ -4166,6 +4174,9 @@ class PersonGraph:
             # identity does not lose where the document said they went.
             emigration_destination=(
                 original.emigration_destination if inherit_vitals else None
+            ),
+            emigration_year=(
+                original.emigration_year if inherit_vitals else None
             ),
             notes=list(original.notes),
             sources=list(original.sources),

@@ -36,6 +36,8 @@ odessa_results
 .odessa_cache/
 .odessa_cache
 open_problem.md
+# Export-consistency analysis: references real corpus names (INV-05), never tracked.
+/docs/export-consistency-findings.md
 # INV-05 operator watchlist: the author's real family names. Canonical location
 # is the repo root (moved out of .gsd/ on 2026-12-01); never tracked.
 /personal_data_watchlist.txt

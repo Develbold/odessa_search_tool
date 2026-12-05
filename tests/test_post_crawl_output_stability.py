@@ -289,10 +289,13 @@ def test_post_crawl_repairs_have_a_stable_pinned_shape(tmp_path):
 
     combined = gedcom + b"\0" + people_csv + b"\0" + relationships_csv + b"\0" + dump
     digest = hashlib.sha256(combined).hexdigest()
-    # Pinned 2026-11-25 (M073/S03). Moving this digest means a repair decision
-    # changed -- same people, relationships, notes and export bytes, or not.
+    # Pinned 2026-11-25 (M073/S03), re-pinned 2026-12-02 for the additive
+    # ``emigration_year`` statement field: it adds one trailing
+    # ``emigration_year_sources`` CSV column (empty for this fixture, which
+    # states no emigration), so only the CSV header/rows move -- the people,
+    # relationships, notes, GEDCOM and canonical dump are byte-identical.
     assert digest == (
-        "9732b54c00f05c0208ffbfdc7600f3f2cf34d52730bfc0b19eedaf0b9f7c674a"
+        "eb21c5e1c5eaf48cccbe2a977dcc4f4d242172a6e6502171dfeb031cd93dd92a"
     ), (
         "the post-crawl repair outcome moved; if that was deliberate, update "
         "the pin below and describe the decision change in the commit"

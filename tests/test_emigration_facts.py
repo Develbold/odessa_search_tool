@@ -115,6 +115,8 @@ def test_children_row_migration_remark_carries_its_destination():
     # The remark is not a birthplace, and it is not a birth year either.
     assert el_friede.birth_place is None
     assert el_friede.birth_year is None
+    # The whole-cell "to Canada" shape states no year.
+    assert el_friede.emigration_year is None
 
 
 def test_children_row_migration_remark_cites_the_verbatim_row():
@@ -316,6 +318,7 @@ def test_a_dated_emigration_fragment_is_captured_with_a_qualified_place():
 
     maria = facts["Maria Tannenfeld"]
     assert maria.emigration_destination == _DEST_PLACE
+    assert maria.emigration_year == "1910"
     # The birth data stated beside the fragment is real and stays.
     assert maria.birth_year == "1885"
     assert maria.birth_place == "Leipzig"
@@ -326,6 +329,7 @@ def test_a_dated_emigration_fragment_captures_a_multi_word_place():
 
     justine = facts["Justine Tannenfeld"]
     assert justine.emigration_destination == "South America"
+    assert justine.emigration_year == "1910"
     assert justine.birth_place == "Leipzig"
 
 
