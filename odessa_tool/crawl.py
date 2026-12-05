@@ -2867,6 +2867,7 @@ def process_search_hit(
     logger: logging.Logger,
     queue: "deque[tuple[str, str, int]] | SearchQueue | None" = None,
     visited_identities: set[tuple[str, str]] | None = None,
+    snippet_only: bool = False,
 ) -> None:
     """Process one search hit: the per-(subject, document) engine unit --
     everything run_crawl does with a hit once its text is resolved, with
@@ -2887,7 +2888,19 @@ def process_search_hit(
     also means ``config`` is never read on that path -- a queue-less
     caller may pass ``config=None`` (the caller owns depth bookkeeping;
     judgments do not consult generations). ``visited_identities`` is
-    likewise only read inside those gates."""
+    likewise only read inside those gates.
+
+    ``snippet_only`` (M078/S02) says ``text`` is only the search-result
+    snippet for ``document_url`` -- the full document was never fetched
+    (fetching off, a fetch that returned nothing, or the per-person
+    document cap reached). A snippet has no columnar header and no PROSE
+    shape, so the document-shape gates cannot tell it apart from a
+    narrative, and a relationship read from an out-of-context window is
+    unreliable by construction: the flag makes extraction emit name
+    mentions only (see ``extraction.extract_relatives``), so the person
+    still appears while the relatives, parent-child, marriage and sibling
+    loops below all see empty lists and mint no edge. Default False keeps
+    every full-text and replay caller byte-identical."""
     # The parsed-document cache lives under the response-cache root and is
     # disabled exactly when the response cache is (--no-cache, or an inert
     # cache_dir). A queue-less caller is the offline replay: it passes
@@ -2909,6 +2922,7 @@ def process_search_hit(
         subject_birth_year=person.birth_year,
         subject_birth_place=person.birth_place,
         cache_dir=parsed_cache_dir,
+        name_mentions_only=snippet_only,
     )
 
     # The relatives loop below is the only consumer of the subject-relative
@@ -5974,6 +5988,12 @@ def run_crawl(
                 graph, person, given, surname, text, hit.document_url, depth,
                 config, variant_table, logger, queue=queue,
                 visited_identities=visited_identities,
+                # M078/S02: a hit whose processed text stayed the snippet
+                # (fetching off, the fetch returned nothing, or the
+                # per-person document cap was reached) may contribute the
+                # person's name but no relationship edge -- a snippet has
+                # no header/PROSE shape for the D053 gates to key on.
+                snippet_only=not got_full_text,
             )
 
         if budget_exhausted:

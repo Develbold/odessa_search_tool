@@ -139,7 +139,7 @@ Key options:
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
-| `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
+| `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents. Snippet hits contribute name mentions but no relationship edges (a snippet cannot prove whose relationship it states) |
 | `--no-verdict-migration` | Do not re-anchor this run's review-verdict sidecar onto the fresh export's fact ids (default: re-anchor). After the review export is written, a sidecar that exists is migrated by appending one record per judgment whose stored fact id has shifted -- existing lines are never rewritten or deleted -- and the `checked`/`appended`/`skipped`/`unmatched` counts are logged. Idempotent: a second run appends nothing. Turning it off restores the pre-M066 behaviour exactly, leaving re-anchoring to the offline scripts below (the rollback switch, see [Carrying verdicts across a re-crawl](#carrying-verdicts-across-a-re-crawl)) |
 | `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
 | `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
@@ -1570,7 +1570,13 @@ before. For each person popped:
    replays from disk instead of re-fetching from the live site.
 4. Each fetched document is run through **relative extraction** (below),
    which returns candidate relatives, birth/death/sex facts, marriage
-   facts, and parent-child facts to fold into the graph.
+   facts, and parent-child facts to fold into the graph. A hit that stays
+   on its **search-result snippet** -- `--no-fetch-documents`, a fetch that
+   returned nothing, or `--max-docs-per-person` reached -- contributes the
+   people it names but **no relationship edge**: a snippet carries no
+   columnar header and no row-anchored prose layout, so a relationship read
+   from it cannot be attributed to the searched person rather than to a row
+   the snippet truncated.
 5. Every newly-discovered relative is added to the queue at `depth + 1`,
    until `--max-tree-search-depth` or `--max-requests` is reached. An
    ancestor more than `--max-generations` above the starting person is

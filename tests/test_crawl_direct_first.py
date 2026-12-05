@@ -85,6 +85,10 @@ def _make_stubs(
         _URL_NUCLEAR: _TEXT_NUCLEAR,
         _URL_PARENTS: _TEXT_PARENTS,
         _URL_GRANDPARENTS: _TEXT_GRANDPARENTS,
+        # M078/S02: Karl's own-family sheet is fetched as full text too;
+        # a snippet-only hit mints no relationship edge, so the phase-2
+        # sweep would never see the grandchild it discovers here.
+        _URL_KARL_FAMILY: _TEXT_KARL_FAMILY,
     }
 
     def fake_discover_form(session, logger):
