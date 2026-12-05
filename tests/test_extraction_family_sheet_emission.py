@@ -582,3 +582,55 @@ def test_different_named_children_keep_unsuffixed_identities():
     ]
     assert len(children) == 1
     assert children[0].identity_suffix is None
+
+
+# ---------------------------------------------------------------------------
+# M080/S03: a same-named child row that states only its birth PLACE (the
+# family-sheet children rows print the village in every row) must not merge
+# into the father's same-named row fact. Before this fix the child's row
+# shared the (name, suffix) key with the husband row and the husband's birth
+# year / death rode into the child's fact, so the crawl later minted a
+# same-content "father as his own child" node (the @I16@/@I278@ shape).
+# INV-05: every name is drawn from SYNTHETIC_POOL.
+# ---------------------------------------------------------------------------
+
+_SAME_NAME_PLACE_CHILD_SHEET = (
+    "husband:   Ehrenhold      Gottlieb            9 Nov 1841 Lichtental            "
+    "m. 12 Nov 1864 in Lichtental, d. 1908 in Lichtental\n"
+    "wife:      Moosbeck       Rosina             22 Nov 1844 Lichtental            "
+    "d. 1926 in Lichtental\n"
+    "children:                  Christian                      Lichtental            "
+    "m. Christina Winteraue\n"
+    "                           Gottlieb                       Lichtental            "
+    "m. Rosina Achterberg\n"
+    "father:    Ehrenhold      Gottlieb           10 Apr 1792 Kleebronn             "
+    "d. in Lichtental\n"
+    "mother:    Winteraue      Maria Juliana     10 Apr 1806 Stetten               "
+    "d. in Lichtental\n"
+)
+
+
+def test_place_only_same_named_child_row_is_not_merged_into_the_parent_fact():
+    """The record's own parent-child fact names the husband row and a
+    year-less same-named children row as two people. The children row's
+    stated place ("Lichtental") is not an identifying datum here, so the
+    extraction merge must keep two facts: the parent keeps its birth year and
+    death, the child keeps only the place."""
+    result = extract_relatives(
+        _SAME_NAME_PLACE_CHILD_SHEET, "Rosina", "Moosbeck", _URL,
+    )
+    facts = [
+        pf for pf in result.person_facts if pf.raw_name == "Gottlieb Ehrenhold"
+    ]
+    assert len(facts) == 2, (
+        "the year-less same-named child row must stay a separate fact from "
+        "the father's row, got " + repr([(f.birth_year, f.birth_place) for f in facts])
+    )
+    parent = next(pf for pf in facts if pf.birth_year == "9 Nov 1841")
+    child = next(pf for pf in facts if pf.birth_year is None)
+    assert parent.death_year == "1908"
+    assert child.birth_place == "Lichtental"
+    assert child.death_year is None and child.death_place is None, (
+        "the year-less child fact must not inherit the father's death data, got "
+        f"{child.death_year!r}/{child.death_place!r}"
+    )

@@ -5683,6 +5683,52 @@ class PersonGraph:
             if len(ids) > 1
         ]
 
+    def _same_named_parent_child_in_group(
+        self, keeper_id: str, duplicate_id: str, group_ids: list[str],
+    ) -> bool:
+        """True when merging these two candidates would fold a same-named
+        PARENT (or child) into its own child (or parent).
+
+        A same-named parent-child edge is positive structural evidence that
+        two people are different (a person cannot be their own parent). The
+        direct-pair check in ``_duplicate_merge_allowed`` only sees an edge
+        between the two candidates; the measured M080/S03 shape has the
+        dateless child split to ``distinct-from-{parent}`` while OTHER
+        duplicate nodes of the parent sit in the same name group with no
+        edge to the child. A content-equality merge of one of those parent
+        duplicates into the child re-imports the parent's vitals and
+        re-forms the father-as-own-child pair.
+
+        The unsafe condition is content-specific: for a candidate X that is
+        an endpoint of a same-named parent-child edge with R, the merge is
+        refused only when the OTHER candidate's exported content equals
+        R's. Merging a duplicate of the CHILD into the child (or a duplicate
+        of the parent into the parent) stays allowed -- that is the ordinary
+        duplicate collapse, and ``test_same_name_duplicate_rejoin`` /
+        ``test_death_move_identity_guard`` pin it."""
+        members = set(group_ids)
+        if not members:
+            return False
+        _, children_by, parents_by = self._family_index()
+        for candidate_id, other_id in (
+            (keeper_id, duplicate_id), (duplicate_id, keeper_id),
+        ):
+            candidate = self._people.get(candidate_id)
+            other = self._people.get(other_id)
+            if candidate is None or other is None:
+                continue
+            other_content = self.person_stable_id(other)
+            for related_id in (
+                list(children_by.get(candidate_id, ()))
+                + list(parents_by.get(candidate_id, ()))
+            ):
+                if related_id == other_id or related_id not in members:
+                    continue
+                related = self._people.get(related_id)
+                if related is not None and self.person_stable_id(related) == other_content:
+                    return True
+        return False
+
     def _identity_fact_score(self, person_id: str) -> int:
         person = self._people[person_id]
         return sum(
@@ -6544,6 +6590,8 @@ class PersonGraph:
         duplicate = self._people.get(duplicate_id)
         if keeper is None or duplicate is None:
             return None
+        if self._same_named_parent_child_in_group(keeper_id, duplicate_id, group_ids):
+            return None
         keeper_key = self._identity_name_key(keeper_id, variant_table)
         duplicate_key = self._identity_name_key(duplicate_id, variant_table)
         if keeper_key is None or duplicate_key is None or keeper_key != duplicate_key:
@@ -6718,6 +6766,8 @@ class PersonGraph:
         ``residual_same_statement_merge`` is False, so that older rollback
         keeps restoring the pre-M068/S03 decision in full."""
         if keeper_id == duplicate_id:
+            return False
+        if self._same_named_parent_child_in_group(keeper_id, duplicate_id, group_ids):
             return False
         if same_content_duplicate_merge and residual_same_statement_merge:
             table = variant_table or _shipped_variant_table()

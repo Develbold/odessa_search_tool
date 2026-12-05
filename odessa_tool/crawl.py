@@ -3203,33 +3203,67 @@ def process_search_hit(
                         parent_person.id, fact_given, fact_surname, variant_table,
                     )
                     if degenerate_suffix is not None and (
-                        pf.birth_year is None and pf.birth_place is None
-                        and child_row_birth_year is None and child_row_birth_place is None
-                        and (pf.death_year is not None or pf.death_place is not None)
+                        pf.birth_year is None
+                        and child_row_birth_year is None
+                        and getattr(pf, "row_name_is_fact_subject", True)
                     ):
-                        # T03 sharpens the row-identity mark: with record-kind
-                        # honesty, a death-kind row's own fact states its
-                        # when-blob as DEATH data (birth data-less, death
-                        # data-full) while the same row's father-cell fact
-                        # carries nothing at all -- before the mark both
-                        # satisfied the data-less clauses and the father-cell
-                        # mention fused onto the infant's split identity, its
-                        # sex landing on the child node. An event-stating fact
-                        # is the row's own mention; a bare name-only fact (a
-                        # register parent cell, an undated row's bare mention)
-                        # cannot claim the row and keeps default routing --
-                        # the pcf loop's own degenerate check below still
-                        # splits the same-name parent-child edge structurally.
-                        # The row-identity guard, structural bookkeeping not a
-                        # person-identity predicate: this fact can be the
-                        # consulted child row only when NEITHER states any
-                        # birth data. A fact carrying its own birth data is
-                        # some other same-named row (the parent's own row --
-                        # another same-named fact consulting the same entry --
-                        # must not be re-routed off its own identity), and a
-                        # data-stating child row routes through its own suffix
-                        # machinery instead.
+                        # M080/S03: the death-stating precondition is DROPPED,
+                        # but the row-identity mark it carried survives in its
+                        # structural form. It used to be that an
+                        # event-stating fact (death data in the when-blob)
+                        # was the row's own mention, so only that kind of
+                        # data-less mention could claim the collapse. A
+                        # dateless same-named child (no birth year on the
+                        # child row OR the fact) resolving to its own parent
+                        # is the same structural collapse: the record still
+                        # names one canonical person on both sides of one of
+                        # its own parent-child facts, and a person cannot be
+                        # their own parent (INV-02: the record's stated
+                        # fact, no data predicate). A stated birth PLACE is
+                        # not a disambiguator here -- the measured family
+                        # sheet prints the village on every children row, so
+                        # requiring the place to be absent let the dateless
+                        # child's fact merge into the father's row and
+                        # inherit his birth year and death (the measured
+                        # identical-_STID father-as-own-child pair). A
+                        # place that actually distinguishes the child would
+                        # already have routed it through its own suffix
+                        # machinery, so this branch only sees an agreeing or
+                        # absent place. Leaving that mention on the
+                        # same-named adult is what let a later subject
+                        # visit re-read the adult's row and merge the
+                        # parent's birth/death data onto the child node.
+                        # The remaining clauses are structural
+                        # bookkeeping, not a person-identity predicate: the
+                        # fact and the consulted child row must BOTH state
+                        # no birth year, and the fact must be the row's OWN name
+                        # cell (`row_name_is_fact_subject`) -- without that,
+                        # a bare name-only parent-cell fact on the same row
+                        # (the register Father column T03 measured, whose
+                        # fact is flagged False by registers.py) would claim
+                        # the child's split identity and fuse its sex onto
+                        # the child, the exact fusion the dropped death mark
+                        # used to prevent. A fact carrying its own birth data
+                        # (the parent's own row -- another same-named fact
+                        # consulting the same entry -- must not be re-routed
+                        # off its own identity) and a data-stating child row
+                        # (routed through its own suffix machinery) are
+                        # never claimed here. A bare name-only mention whose
+                        # parent side resolves elsewhere (the T01 three-Jakobs
+                        # shape) never reaches this branch at all:
+                        # parent_suffix is not None.
                         identity_suffix = degenerate_suffix
+                        # M080/S03 observability (slice verification): one
+                        # name-free ledger line per split decision, ids and
+                        # the machinery's own suffix only. The suffix carries
+                        # the parent id ("distinct-from-{id}"), so a reviewer
+                        # can trace the split without a name, place or
+                        # document text crossing the line (INV-05).
+                        logger.debug(
+                            "[degenerate-split] action=split reason=dateless-same-name-child "
+                            "parent=%s child_suffix=%s source=person_fact",
+                            parent_person.id, degenerate_suffix,
+                        )
                         logger.info(
                             "[depth %d] Degenerate same-name parent-child fact on %s: the record "
                             "names %s as child of itself (%s) -- routing the mention to the "
@@ -4006,7 +4040,10 @@ def process_search_hit(
             # Unusable parent cell name: nothing to link (the ordinary path
             # refuses it the same way).
             continue
-        if parent_person.id == child_person.id:
+        if parent_person.id == child_person.id or (
+            co_parent_person is not None
+            and co_parent_person.id == child_person.id
+        ):
             # A person cannot be their own parent. Both sides of THIS
             # parent-child fact resolved to one node, and the record named
             # the same canonical person on both sides -- that collapse is
@@ -4017,8 +4054,25 @@ def process_search_hit(
             # child edge is still built through the ordinary sanity/structural
             # gates below. Only a genuinely degenerate, non-same-named pair
             # keeps the old skip (T02).
+            #
+            # M080/S03 extends the collapse to the CO-PARENT: a family
+            # sheet states each child under both parents, and the
+            # mother-side fact of a dateless same-named child resolves the
+            # child cell to the default identity the father-side fact just
+            # used -- i.e. to the child's own father, not to the mother.
+            # Without this arm the mother edge stayed on the father node
+            # (the measured @I16@/@I278@ pair survived via the mother's
+            # FAMC even after the father edge was withheld). Splitting on
+            # the co-parent's id mints the SAME distinct-from-{father}
+            # identity the father-side arm mints, so both edges land on
+            # one child node.
+            same_named_parent = (
+                parent_person
+                if parent_person.id == child_person.id
+                else co_parent_person
+            )
             degenerate_suffix = graph.resolve_degenerate_same_name_child_suffix(
-                parent_person.id, child_given, child_surname, variant_table,
+                same_named_parent.id, child_given, child_surname, variant_table,
             )
             if degenerate_suffix is None:
                 continue  # guard against a genuinely degenerate same-identity parent/child pair
@@ -4026,7 +4080,7 @@ def process_search_hit(
                 "[depth %d] Degenerate same-name parent-child fact on %s: %s named a "
                 "same-named child -- routing the child side to the distinct identity "
                 "instead of skipping the edge.",
-                depth, document_url, parent_person.display_name(),
+                depth, document_url, same_named_parent.display_name(),
             )
             child_person = graph.get_or_create_person(
                 child_given, child_surname, variant_table, depth + 1,

@@ -175,6 +175,12 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
         argv.append("--no-cross-document-row-merge")
     if args.no_source_less_mint_guard:
         argv.append("--no-source-less-mint-guard")
+    if args.gedcom_export_all:
+        # The acceptance census reads <base>_blood_spouse_parents_closure.ged,
+        # which the CLI only writes behind this opt-in. Forwarding the alias
+        # (not the four individual flags) keeps the runner's argv the same
+        # spelling an operator would use by hand.
+        argv.append("--gedcom-export-all")
     return argv
 
 
@@ -279,6 +285,12 @@ def main(argv: list[str] | None = None) -> int:
                              "differs, so the pre-M064 minting behaviour is the "
                              "before half of an A/B measurement (the flag itself is "
                              "the crawl's --no-source-less-mint-guard rollback).")
+    parser.add_argument("--gedcom-export-all", action="store_true",
+                        help="Forward --gedcom-export-all to the crawl so the replay writes "
+                             "every opt-in GEDCOM scope (including "
+                             "<base>_blood_spouse_parents_closure.ged, the acceptance census "
+                             "input). Off by default; the default replay writes the same "
+                             "files as a plain crawl.")
     parser.add_argument("--report-json", type=Path, default=None,
                         help="write the run's name-free provenance as JSON here "
                              "(written on an aborted run too; gitignored location)")
