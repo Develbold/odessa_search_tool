@@ -67,9 +67,9 @@ from pathlib import Path
 # via an editable install -- the repo's other measurement scripts do the same.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from odessa_tool import crawl  # noqa: E402
-from odessa_tool.config import CrawlConfig  # noqa: E402
-from odessa_tool.models import SearchHit  # noqa: E402
+from odessa_tool import crawl
+from odessa_tool.config import CrawlConfig
+from odessa_tool.models import SearchHit
 
 #: The four dispositions the gate can produce. Fixed order: the printed
 #: record and the returned dict both follow it, so output is deterministic.

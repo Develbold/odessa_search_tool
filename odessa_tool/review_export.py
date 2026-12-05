@@ -174,8 +174,8 @@ from pathlib import Path
 
 from .graph import PersonGraph
 from .graph_export import (
-    _ImmediateFamilyIndex,
     _family_content_hash,
+    _ImmediateFamilyIndex,
     _render_person_svg_from_flat,
 )
 from .models import FactSource
