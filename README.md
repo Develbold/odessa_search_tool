@@ -328,6 +328,33 @@ never writes the file.
 python3 scripts/validate_gedcom.py odessa_results/<base>*.ged
 ```
 
+### Diffing and versioning exports
+
+Every GEDCOM this tool writes carries a `2 _TOOL_SHA <full-git-sha>` header
+line identifying the exact code that produced it, so an export can always be
+traced back to its version. The stamp is deterministic -- the run's wall
+clock is deliberately *not* written into the file -- so a re-run of the same
+checkout stays byte-identical. The run date lives in the *filename* instead:
+each written GEDCOM is also copied into `<output-dir>/history/` as
+`<stem>_<YYYY-MM-DD-HHMM>_<sha12>.ged`, so successive runs accumulate a
+dated, sha-tagged history of every export scope (full, linked, and whichever
+opt-in scopes the run wrote).
+
+Diff any two exports -- e.g. before and after a code change or a re-crawl --
+semantically:
+
+```bash
+python3 scripts/gedcom_diff.py before.ged after.ged
+```
+
+The diff keys individuals by their stable `_STID` tag and families by their
+parent pair, so the `P<n>`/`_SID` renumbering a plain text diff reports as
+spurious changes is ignored; only real additions, removals and field changes
+surface (birth date corrected, a death event added, a child gained). Pass
+`--json` for a structured report, `--unified` for the raw line-level diff,
+and `--exit-code` to make a shell script fail when the files differ. The
+script is read-only and never writes either file.
+
 ### Emigration remarks
 
 A children-row cell that reads `to <Destination>` (or `nach <Destination>`)
