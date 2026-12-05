@@ -17,6 +17,7 @@ from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import (
     MAX_DISTINCT_SPOUSES,
+    MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
     PersonGraph,
     _describe_conflict,
     _symmetric_endpoint_order,
@@ -77,6 +78,10 @@ LEDGER_REASON_CONFLICT_RESOLVED = "conflict-resolved"
 LEDGER_REASON_CONFLICT_UNRESOLVED = "endpoint-conflict"
 LEDGER_REASON_AMBIGUOUS_IDENTITY = "ambiguous-identity"
 LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED = "variant-parent-uncorroborated"
+#: A candidate that states no marriage year is withheld when the resolved
+#: endpoints' recorded birth years are more than a biological generation
+#: apart (M080/S02).  DEBUG ledger vocabulary only, never exported.
+LEDGER_REASON_CHRONOLOGICAL_GAP = "chronological-gap"
 
 # Couple-first register mother-cell vocabulary (M050/S04 T04). A register
 # father cell states his child's mother independently on every row, so the
@@ -2272,6 +2277,7 @@ CANDIDATE_WITHHOLD_UNKNOWN_KIND = "unknown-kind"
 CANDIDATE_WITHHOLD_UNKNOWN_ROLE = "unknown-role"
 CANDIDATE_WITHHOLD_SPOUSE_SEX = "spouse-sex"
 CANDIDATE_WITHHOLD_SPOUSE_CONSISTENCY = "spouse-consistency"
+CANDIDATE_WITHHOLD_SPOUSE_BIRTH_GAP = "spouse-birth-gap"
 CANDIDATE_WITHHOLD_SANITY = "sanity"
 CANDIDATE_WITHHOLD_STRUCTURAL = "structural"
 
@@ -2680,6 +2686,34 @@ def _apply_one_candidate(
                 candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
                 CANDIDATE_WITHHOLD_SPOUSE_SEX, sex_violation.reason,
             )
+        # A candidate that states no marriage year carries no corroborating
+        # union date, so the only chronological evidence is the two resolved
+        # people's recorded birth years.  When those are more than a
+        # biological generation apart they cannot be one marriage: the edge is
+        # withheld (INV-03), both people stay, and the resolved spouse is left
+        # for a reviewer rather than fused onto a same-named person of another
+        # generation (the E5 Johann Mueller shape).
+        if (
+            plan.marriage_year is None
+            and graph._spouse_birth_gap_implausible(subject, relative)
+        ):
+            reason = (
+                "the candidate states no marriage year and the two recorded "
+                f"birth years are more than {MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS} "
+                "years apart -- implausible as one marriage, so this is very "
+                "likely a same-named spouse of a different generation"
+            )
+            _log_candidate_ledger(
+                logger, subject.id, relative.id, relative_view,
+                LEDGER_WITHHOLD, LEDGER_REASON_CHRONOLOGICAL_GAP, "birth-data",
+            )
+            _note_withheld_candidate(
+                graph, subject, relative, plan, reason, both_endpoints=True,
+            )
+            return CandidateApplicationOutcome(
+                candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+                CANDIDATE_WITHHOLD_SPOUSE_BIRTH_GAP, reason,
+            )
         conflict = (
             graph.concurrent_spouse_conflict(subject.id, relative.id)
             or graph.concurrent_spouse_conflict(relative.id, subject.id)
@@ -2715,9 +2749,21 @@ def _apply_one_candidate(
     violation: sanity.SanityViolation | None = None
     gate_code = CANDIDATE_WITHHOLD_SANITY
     if plan.relation_type == "parent-child":
-        violation = sanity.check_parent_child(
-            graph.get_person(rel.person_a), graph.get_person(rel.person_b),
-        )
+        # Prefer the row's STATED child year over the resolved Person's
+        # recorded one: the subject-side birth year is never merged onto the
+        # anchor, so a data-less anchor whose row states a child a generation
+        # away would otherwise pass the Person-level check silently.  Reusing
+        # ``check_parent_child_birth_data`` keeps one plausibility boundary.
+        if plan.role == "subject-is-child":
+            child_stated_year = subject_view.birth_year or graph.get_person(rel.person_b).birth_year
+            violation = sanity.check_parent_child_birth_data(
+                graph.get_person(rel.person_a), child_stated_year,
+            )
+        else:
+            child_stated_year = relative_view.birth_year or graph.get_person(rel.person_b).birth_year
+            violation = sanity.check_parent_child_birth_data(
+                graph.get_person(rel.person_a), child_stated_year,
+            )
     else:
         # A spouse candidate's union is checked against the marriage the graph
         # already records for the pair; a marriage-stating candidate checks
@@ -2739,9 +2785,22 @@ def _apply_one_candidate(
             gate_code = CANDIDATE_WITHHOLD_STRUCTURAL
 
     if violation is not None:
+        # One name-free ledger line per withheld chronological edge (INV-05,
+        # the M050 ledger convention): reason code and the two ids only.
+        if gate_code == CANDIDATE_WITHHOLD_SANITY:
+            _log_candidate_ledger(
+                logger, subject.id, relative.id, relative_view,
+                LEDGER_WITHHOLD, LEDGER_REASON_CHRONOLOGICAL_GAP, "birth-data",
+            )
         _note_withheld_candidate(
             graph, subject, relative, plan, violation.reason,
-            both_endpoints=plan.relation_type == "spouse",
+            # INV-03: a chronological refusal is reviewable from either side
+            # of the rejected edge, exactly as the document path's
+            # ``withhold_relationship`` note is (both Person nodes stay).
+            both_endpoints=(
+                gate_code == CANDIDATE_WITHHOLD_SANITY
+                or plan.relation_type == "spouse"
+            ),
         )
         return CandidateApplicationOutcome(
             candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,

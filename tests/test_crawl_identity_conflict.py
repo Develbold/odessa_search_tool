@@ -29,6 +29,7 @@ import logging
 
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
+from odessa_tool.graph import _composite_identity_suffix
 from odessa_tool.models import SearchHit
 
 _DOC_B_URL = "https://example.invalid/mueller_family.txt"
@@ -297,7 +298,12 @@ def test_run_crawl_rejoins_repeat_mention_of_split_same_named_identity(caplog, m
     rejoined = [m for m in caplog.messages if "[identity-rejoined]" in m]
     assert rejoined, "expected the [identity-rejoined] INFO reason code for the rejoining mention"
     assert all("August Quellenfeld" in m for m in rejoined)
-    assert any("split-off identity suffix '1899'" in m for m in rejoined)
+    assert any(
+        "split-off identity suffix "
+        f"'{_composite_identity_suffix('22 Sep 1899', 'Tarutino', None, None)}'"
+        in m
+        for m in rejoined
+    )
 
     # No relationship edge references a node that does not exist.
     known_ids = {p.id for p in graph.people()}

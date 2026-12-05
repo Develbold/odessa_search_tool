@@ -42,7 +42,11 @@ import pytest
 from odessa_tool import crawl
 from odessa_tool import sanity
 from odessa_tool.config import CrawlConfig
-from odessa_tool.graph import _canonical_identity_suffix, PersonGraph
+from odessa_tool.graph import (
+    _canonical_identity_suffix,
+    _composite_identity_suffix,
+    PersonGraph,
+)
 from odessa_tool.models import SearchHit
 from odessa_tool.normalization import load_variant_table
 
@@ -376,7 +380,11 @@ def test_data_less_husband_mention_still_routes_via_record_context(monkeypatch):
     })
     graph = crawl.run_crawl(_config("Jakob", "Vogt"), logging.getLogger("test_same_name_parent_child_split"))
     ids = _identities(graph, "jakob", "vogt")
-    assert set(ids.keys()) == {None, "1901", "1937"}, ids
+    assert set(ids.keys()) == {
+        None,
+        _composite_identity_suffix("1 Jan 1901", "Arzis", None, None),
+        "1937",
+    }, ids
 
 
 def test_distinct_from_suffix_behaves_like_any_other_identity_suffix(monkeypatch):

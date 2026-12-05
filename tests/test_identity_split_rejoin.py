@@ -43,7 +43,9 @@ a real-world referent (INV-05)."""
 
 from __future__ import annotations
 
-from odessa_tool.graph import PersonGraph
+import logging
+
+from odessa_tool.graph import PersonGraph, _COMPOSITE_SUFFIX_PREFIX, _composite_identity_suffix
 from odessa_tool.models import Person
 from odessa_tool.normalization import load_variant_table
 
@@ -61,29 +63,45 @@ def _quellenfeld_graph() -> tuple[PersonGraph, Person]:
 
 def _mention(
     graph: PersonGraph, birth_year: str | None, birth_place: str | None,
+    death_year: str | None = None, death_place: str | None = None,
 ) -> Person:
     """The crawl's fact-consumption pattern for one birth-data mention
     of "August Quellenfeld" (odessa_tool/crawl.py's person_facts loop):
     resolve the identity suffix for the fact, mint-or-reuse the node
     under that suffix, and merge the fact's own birth data into it.
     Mirrors the measured fragment reproductions exactly."""
-    suffix = graph.resolve_identity_suffix("August", "Quellenfeld", VARIANTS, birth_year, birth_place)
+    suffix = graph.resolve_identity_suffix(
+        "August", "Quellenfeld", VARIANTS, birth_year, birth_place,
+        death_year, death_place,
+    )
     person = graph.get_or_create_person("August", "Quellenfeld", VARIANTS, 1, identity_suffix=suffix)
-    graph.merge_person_attrs(person.id, birth_year=birth_year, birth_place=birth_place)
+    graph.merge_person_attrs(
+        person.id, birth_year=birth_year, birth_place=birth_place,
+        death_year=death_year, death_place=death_place,
+    )
     return person
 
 
-def _split_off(graph: PersonGraph, birth_year: str | None, birth_place: str | None) -> Person:
+def _split_off(
+    graph: PersonGraph, birth_year: str | None, birth_place: str | None,
+    death_year: str | None = None, death_place: str | None = None,
+) -> Person:
     """The first mention of the split-off person: their birth data
     conflicts with the default identity, so the engine legitimately
     splits them off under their own identity suffix."""
-    suffix = graph.resolve_identity_suffix("August", "Quellenfeld", VARIANTS, birth_year, birth_place)
+    suffix = graph.resolve_identity_suffix(
+        "August", "Quellenfeld", VARIANTS, birth_year, birth_place,
+        death_year, death_place,
+    )
     assert suffix is not None, (
         "the first mention must legitimately split (conflict with the default "
         "identity) -- this scenario is a validated split, not a no-op"
     )
     person = graph.get_or_create_person("August", "Quellenfeld", VARIANTS, 1, identity_suffix=suffix)
-    graph.merge_person_attrs(person.id, birth_year=birth_year, birth_place=birth_place)
+    graph.merge_person_attrs(
+        person.id, birth_year=birth_year, birth_place=birth_place,
+        death_year=death_year, death_place=death_place,
+    )
     return person
 
 
@@ -286,3 +304,194 @@ def test_no_default_and_no_shared_stated_pair_mints_a_new_identity():
     assert fact.id != variant.id
     assert len(_same_named(graph)) == 2
     assert variant.birth_year == "1905"
+
+
+# -- M080/S01 (E5 seam 1): the composite split suffix ---------------------
+# The single-datum fallback keyed a split on the FIRST stated datum, so two
+# same-named same-year people from different villages collided on one year
+# suffix (the Johann Mueller 17-FAMS conflation). A fact stating at least two
+# vital datums now splits on a composite digest of all of them. These pins
+# cover the helper contract and the mint wire-in; the rejoin/side-path
+# recognition is S02's half of the slice.
+
+
+def test_composite_suffix_is_none_below_two_stated_datums():
+    from odessa_tool.graph import _composite_identity_suffix
+
+    assert _composite_identity_suffix(None, None, None, None) is None
+    assert _composite_identity_suffix("1888", None, None, None) is None
+    assert _composite_identity_suffix(None, "Tarutino", None, None) is None
+    assert _composite_identity_suffix(None, None, "1933", None) is None
+    # An unparseable year is an absent datum, not a stated one.
+    assert _composite_identity_suffix("unknown", "Tarutino", None, None) is None
+
+
+def test_composite_suffix_is_digit_free_deterministic_and_discriminating():
+    from odessa_tool.graph import (
+        _COMPOSITE_SUFFIX_PREFIX,
+        _canonical_identity_suffix,
+        _composite_identity_suffix,
+    )
+
+    base = _composite_identity_suffix("1888", "Tarutino", "1933", None)
+    assert base is not None
+    assert base.startswith(_COMPOSITE_SUFFIX_PREFIX)
+    # No 3-4 digit run may appear: _canonical_identity_suffix reads one as a
+    # birth year, so a digitful digest would collide with a real year suffix.
+    assert not any(ch.isdigit() for ch in base)
+    # Canonicalizing the token is a no-op -- the minted value is already the
+    # identity index's stored form.
+    assert _canonical_identity_suffix(base) == base
+    # Deterministic across calls (no PYTHONHASHSEED dependence).
+    assert base == _composite_identity_suffix("1888", "Tarutino", "1933", None)
+    # A different place or death year is a different person's key.
+    assert base != _composite_identity_suffix("1888", "Sarata", "1933", None)
+    assert base != _composite_identity_suffix("1888", "Tarutino", "1944", None)
+    # Field position matters: the same year in the birth and death slots is
+    # not the same statement as a birth year plus a place.
+    assert _composite_identity_suffix("1888", None, "1888", None) != \
+        _composite_identity_suffix("1888", "1888", None, None)
+
+
+def test_same_year_different_place_splits_are_distinct():
+    from odessa_tool.graph import _COMPOSITE_SUFFIX_PREFIX
+
+    graph, _default = _quellenfeld_graph()
+    first = _split_off(graph, "22 Sep 1899", "Tarutino")
+    second = _split_off(graph, "1899", "Sarata")
+
+    assert first.id != second.id
+    assert len(_same_named(graph)) == 3  # default + two genuinely distinct people
+    keys = {
+        key[2] for key in graph._identity_index
+        if key[0] == "august" and key[1] == "quellenfeld"
+    }
+    composites = {key for key in keys if key and key.startswith(_COMPOSITE_SUFFIX_PREFIX)}
+    assert len(composites) == 2, (
+        "each same-year different-place fact must mint its own composite key, "
+        f"got {keys!r}"
+    )
+
+
+def test_two_datums_mint_composite_and_one_datum_keeps_the_old_form():
+    from odessa_tool.graph import _COMPOSITE_SUFFIX_PREFIX
+
+    graph, _default = _quellenfeld_graph()
+    two_datums = _split_off(graph, "1899", "Tarutino")
+    one_datum = _split_off(graph, "1905", None)
+
+    assert two_datums.id != one_datum.id
+    keys = {
+        key[2] for key in graph._identity_index
+        if key[0] == "august" and key[1] == "quellenfeld"
+    }
+    assert "1905" in keys, "a single-datum split keeps the historic canonical suffix"
+    assert any(
+        key and key.startswith(_COMPOSITE_SUFFIX_PREFIX) for key in keys
+    ), f"a two-datum split must mint a composite key, got {keys!r}"
+
+
+def test_same_year_different_place_repeats_rejoin_their_own_identity():
+    """The slice demo's rejoin half on the conflict path: a repeat mention
+    of either same-year/different-place person resolves to exactly one
+    positively agreeing variant (the other's place conflicts), so each
+    lands on its own composite identity instead of a third node or the
+    wrong person. Same-data repeats of a death-differing pair are pinned in
+    the M080/S01 T02 battery below."""
+    graph, _default = _quellenfeld_graph()
+    first = _split_off(graph, "22 Sep 1899", "Tarutino")
+    second = _split_off(graph, "1899", "Sarata")
+
+    assert _mention(graph, "22 Sep 1899", "Tarutino").id == first.id
+    assert _mention(graph, "1899", "Sarata").id == second.id
+    assert len(_same_named(graph)) == 3
+
+
+# -- M080/S01 T02: composite rejoin recognition ---------------------------
+# The mint half (T01) gives two same-named same-year people distinct composite
+# keys. These pins cover the rejoin half: each person's own repeat mention
+# resolves back to that person -- through the death-aware agreement predicate
+# on the conflict path, and through the composite/partial key on the
+# no-conflict path -- instead of minting a third node or rejoining the wrong
+# person. No new comparison primitive: exact extraction years and
+# normalize_place equality only (INV-02).
+
+
+def test_same_year_different_death_splits_are_distinct_composites():
+    graph, _default = _quellenfeld_graph()
+    first = _split_off(graph, "1899", "Tarutino", death_year="1890")
+    second = _split_off(graph, "1899", "Tarutino", death_year="1950")
+
+    assert first.id != second.id
+    assert len(_same_named(graph)) == 3  # default + two genuinely distinct people
+    keys = {
+        key[2] for key in graph._identity_index
+        if key[0] == "august" and key[1] == "quellenfeld"
+    }
+    composites = {key for key in keys if key and key.startswith(_COMPOSITE_SUFFIX_PREFIX)}
+    assert len(composites) == 2, (
+        "a different death year must mint its own composite key, "
+        f"got {keys!r}"
+    )
+    assert _composite_identity_suffix("1899", "Tarutino", "1890", None) in composites
+    assert _composite_identity_suffix("1899", "Tarutino", "1950", None) in composites
+
+
+def test_same_year_different_death_repeats_rejoin_their_own_identity():
+    graph, _default = _quellenfeld_graph()
+    first = _split_off(graph, "1899", "Tarutino", death_year="1890")
+    second = _split_off(graph, "1899", "Tarutino", death_year="1950")
+    first_suffix = graph.identity_index_key_for_person(first.id)[2]
+
+    assert _mention(graph, "1899", "Tarutino", death_year="1890").id == first.id
+    assert _mention(graph, "1899", "Tarutino", death_year="1950").id == second.id
+    assert len(_same_named(graph)) == 3
+
+    # A repeat whose death year differs only INSIDE the source-noise
+    # tolerance (5 years off first's 1890, 55 off second's 1950) is the
+    # death-aware agreement predicate's job: exactly one variant positively
+    # agrees, so the fact rejoins it instead of minting a third node. This
+    # pins the predicate's death participation -- birth-data-only agreement
+    # would see both variants agree and fall through to a new mint.
+    assert graph.resolve_identity_suffix(
+        "August", "Quellenfeld", VARIANTS, "1899", "Tarutino", "1895", None,
+    ) == first_suffix
+    assert _mention(graph, "1899", "Tarutino", death_year="1895").id == first.id
+    assert len(_same_named(graph)) == 3
+
+
+def test_composite_repeat_states_the_full_data_and_rejoins_on_the_conflict_path():
+    # The two same-year different-place people from T01's mint pin: each
+    # full-data repeat resolves to exactly one positively agreeing variant
+    # (the other's place conflicts), so both stay on their own identity.
+    graph, _default = _quellenfeld_graph()
+    first = _split_off(graph, "22 Sep 1899", "Tarutino")
+    second = _split_off(graph, "1899", "Sarata")
+
+    assert _mention(graph, "1899", "Tarutino").id == first.id
+    assert _mention(graph, "1899", "Sarata").id == second.id
+    assert len(_same_named(graph)) == 3
+
+
+def test_composite_rejoin_emits_a_name_free_ledger_line(caplog):
+    """Slice observability: when a composite suffix rejoins, one DEBUG line
+    records the datum count and the person id -- never a name, a place value
+    or document text (INV-05), so the routing is countable without trusting a
+    display name."""
+    graph, _default = _quellenfeld_graph()
+    split_off = _split_off(graph, "1899", "Tarutino", death_year="1890")
+
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.graph"):
+        landed = _mention(graph, "1899", "Tarutino", death_year="1890")
+
+    assert landed.id == split_off.id
+    ledger = [
+        message for message in caplog.messages
+        if "[identity-composite]" in message and "action=rejoin" in message
+    ]
+    assert ledger, "a composite rejoin must emit its name-free ledger line"
+    for message in ledger:
+        assert "datums=" in message
+        assert f"person={split_off.id}" in message
+        assert "Quellenfeld" not in message
+        assert "Tarutino" not in message
