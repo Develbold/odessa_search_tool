@@ -186,6 +186,24 @@ def test_extract_relatives_rejects_fixed_width_table_rows_as_names():
         assert not any(ch.isdigit() for ch in candidate.raw_name)
 
 
+def test_extract_relatives_rejects_a_remark_in_the_name_cell():
+    # A father:/mother: row whose name cell was left blank and a death
+    # remark slid into it ("d. in <place>") must not mint a person named
+    # by that remark -- the failure the "d. in Krasna" export showed. The
+    # guard blanks the remark-shaped cell and the partial-name path rejects
+    # what remains.
+    text = (
+        "husband:   Tannberg       Gottlieb          15 Dec 1904 Friedenstal\n"
+        "wife:      Dornbrunn      Anna              20 Oct 1904 Wittenberg\n"
+        "children:                  Otto              16 Aug 1926 Friedenstal\n"
+        "father:    d. in Wittenberg\n"
+    )
+    result = extract_relatives(text, "Gottlieb", "Tannberg", "https://example.invalid/doc.txt")
+    for pf in result.person_facts:
+        raw = (pf.explicit_parts[0] or pf.explicit_parts[1]) if pf.explicit_parts else pf.raw_name
+        assert raw and not raw.startswith("d. "), pf
+
+
 def test_extract_relatives_empty_text_returns_empty_result():
     result = extract_relatives("", "Karl", "Stumpp", "")
     assert result.relatives == []
