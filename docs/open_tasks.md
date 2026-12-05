@@ -10799,6 +10799,7 @@ layer with no `LAND` / `WAR` / `SHIP` names; adopting the registry there is the
 baseline-breaking change its docstring already describes. The offline yield
 census (`scripts/non_bessarabian_yield_census.py`) does read the registry and
 now counts the new formats automatically.
+=======
 **Scope.** Do not fold this into M069/S01: that rule rests on exact content
 identity. This item stays open until the policy above is chosen. No names,
 places or person ids are recorded here; reproduce by pairing same-`stable_id`
@@ -11873,21 +11874,29 @@ pin it in the gate test in the same milestone, or the operator floor goes
 red and someone will blame the cache. Re-warming the cache with live
 requests would have hidden this instead of fixing it.
 
+### 94b. M081/S01: Zebt/Sept canonical direction and verdict durability (2026-12-05)
 
-`tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
-fails on the operator machine with one honest cache miss
-(`POST .../hsearch`) after 7153 cache hits. It reproduces with the working
-tree stashed at `a6ab215` (T01/T02 committed, T03 absent), so it is
-pre-existing operator-cache drift, not a T03 regression. The reviewed
-corpus and `odessa_results/` index are present; the warm `.odessa_cache`
-simply does not cover the replay.
+The curated `["Zebt", "Sept"]` surname group was first landed with **Zebt**
+canonical. That changed `person_identity_key` for a reviewed Sept-spelling
+marriage in the reviewed corpus: the zero-request verdict gate
+reported `correct_total=4766`, `correct_found=4764`, `correct_lost=2`
+(both lost facts are `marriage_place`/`marriage_year` for the same reviewed
+couple, reason `person-absent`). The sidecar's legacy
+`stable_key` carries the old surname spelling, so the verdict migration
+cannot re-anchor it by content; the canonical direction itself is the
+binding.
 
-M088/S01's alternate-surname search is default-on, so the replay would
-otherwise append queries the pre-M088 cache cannot hold. The gate's replay
-argv therefore pins `--no-alternate-surname-search` (forwarded through
-`scripts/verdict_ground_truth_gate.py` -> `scripts/reexport_cache_only.py`),
-keeping the zero-request replay on the pre-feature traversal shape the
-golden baseline was measured on. Follow-up for the operator: re-warm the
-cache with the default-on crawl shape, then drop the pinned rollback so the
-gate exercises the feature, and only then decide whether the recorded
-`correct_found` floor rises.
+The group is now **`["Sept", "Zebt"]`** (D242): Sept is the spelling
+already present in the reviewed ground truth, so keeping it canonical
+preserves the reviewer's fact bindings while still folding both spellings
+into one identity -- the milestone's actual goal. Zebt-first was an
+arbitrary plan choice, not a data requirement. With the flip the verdict
+gate is green (4 passed, 721s) and the bounded full suite passes
+(5,079 passed, 2 skipped, 1 deselected, 2 xfailed).
+
+Operational note for any future surname-variant group: the canonical
+(first) spelling is part of the durable verdict key. Prefer the spelling
+already present in `tests/golden/ground_truth_baseline.json` and the
+reviewed sidecars, or run a deliberate verdict re-anchor before landing
+the group.
+
