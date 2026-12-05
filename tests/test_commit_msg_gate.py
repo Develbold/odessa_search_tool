@@ -43,7 +43,7 @@ PARTNER = scanner.SELF_TEST_CANARY_PARTNER
 
 def test_name_pattern_matches_a_pluralized_family_token():
     pattern = scanner._compile_name_pattern([f"{PARTNER} {CANARY}"])
-    # The prose plural ("the Lindemanns" shape) matches ...
+    # The prose plural (surname plus a trailing "s") matches ...
     assert pattern.search(scanner.fold(f"the {PARTNER} {CANARY}s left")) is not None
     # ... the plain form still matches ...
     assert pattern.search(scanner.fold(f"the {PARTNER} {CANARY} left")) is not None
@@ -150,6 +150,41 @@ def test_full_names_text_scope_flags_a_seeded_name(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Plural tolerance in the watchlist gate (unigrams and bigrams)
+# ---------------------------------------------------------------------------
+
+def test_watchlist_unigram_matches_a_pluralized_token():
+    watchlist = scanner.parse_watchlist(f"uni:{CANARY}\n")
+    text = f"the {CANARY}s left the village\n"
+    hits = scanner.scan_text(text, watchlist, "t")
+    assert len(hits) == 1
+    assert hits[0].token_class == "uni"
+    # A longer suffix never matches (the rule is one trailing plural "s").
+    assert scanner.scan_text(f"the {CANARY}ssen left\n", watchlist, "t") == []
+
+
+def test_watchlist_bigram_matches_a_pluralized_family_token():
+    watchlist = scanner.parse_watchlist(f"bi:{PARTNER}|{CANARY}\n")
+    hits = scanner.scan_text(f"{PARTNER} {CANARY}s arrived\n", watchlist, "t")
+    assert len(hits) == 1
+    assert hits[0].token_class == "bi"
+
+
+def test_watchlist_plural_respects_the_sanctioned_allowlist():
+    # "stumpp" is this project's sanctioned public figure (docs/test_subjects.md).
+    watchlist = scanner.parse_watchlist("uni:stumpp\n")
+    assert scanner.scan_text("the stumpps moved\n", watchlist, "t") == []
+
+
+def test_watchlist_plural_never_matches_the_bare_singular_of_a_bigram_component():
+    # A common-word surname watchlisted ONLY as a bigram component must not
+    # match as a bare unigram, plural or not (the bigram rule).
+    watchlist = scanner.parse_watchlist(f"bi:{PARTNER}|{CANARY}\n")
+    assert scanner.scan_text(f"{CANARY}s alone\n", watchlist, "t") == []
+    assert scanner.scan_text(f"{CANARY} alone\n", watchlist, "t") == []
+
+
+# ---------------------------------------------------------------------------
 # The tracked commit-msg hook itself
 # ---------------------------------------------------------------------------
 
@@ -211,6 +246,17 @@ def test_commit_msg_hook_blocks_a_seeded_message_violation(tmp_path):
         capture_output=True, text=True,
     )
     assert passed.returncode == 0
+
+    # A pluralized watchlisted token in the message is refused too.
+    plural_msg = seeded / "MSG4"
+    plural_msg.write_text(f"the {CANARY}s visited\n", encoding="utf-8")
+    blocked_plural = subprocess.run(
+        [str(hook), str(plural_msg)], cwd=seeded, env=env,
+        capture_output=True, text=True,
+    )
+    assert blocked_plural.returncode != 0, (
+        "a pluralized watchlisted token in the message must be refused"
+    )
 
     # Comment lines are stripped before scanning (git drops them from the
     # saved message too).

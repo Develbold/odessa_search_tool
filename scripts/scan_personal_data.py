@@ -375,20 +375,38 @@ def _line_hits(line: str, watchlist: Watchlist, place_tokens: frozenset[str]) ->
     Words are maximal runs of word characters, so punctuation cannot glue a
     surname to itself (``Mueller,`` must match ``uni:...``-style whole-word rules
     and ``Falk, Anna`` must still form the bigram pair).
+
+    A word also matches a watchlisted token when it is that token plus one
+    trailing ``s`` -- the prose plural (surname + trailing "s") is a shape a
+    strict whole-word unigram cannot see, and the measured re-entry came
+    through exactly that form. The tolerance is one trailing ``s`` only, on
+    both unigram and bigram components; a longer suffix never matches.
     """
     folded = fold(line)
     words = re.findall(r"[a-z0-9_]+", folded)
     found: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+
+    def matched_token(word: str) -> str | None:
+        """The watchlisted token this word states, singular or plural."""
+        if word in watchlist.unigrams:
+            return word
+        if word.endswith("s") and word[:-1] in watchlist.unigrams:
+            return word[:-1]
+        return None
+
     for word in words:
-        if word in watchlist.unigrams and word not in place_tokens:
-            entry = ("uni", watchlist.unigram_display[word])
-            if entry not in seen:
-                found.append(entry)
-                seen.add(entry)
+        token = matched_token(word)
+        if token is None or token in place_tokens:
+            continue
+        entry = ("uni", watchlist.unigram_display[token])
+        if entry not in seen:
+            found.append(entry)
+            seen.add(entry)
     for i in range(len(words) - 1):
-        pair = frozenset((words[i], words[i + 1]))
-        if pair in watchlist.bigrams:
+        for pair in _singular_pairs(words[i], words[i + 1]):
+            if pair not in watchlist.bigrams:
+                continue
             # A bigram whose both components are place tokens is a place
             # mention (e.g. "neu arcis"), not a person identifier.
             if pair <= place_tokens:
@@ -397,7 +415,26 @@ def _line_hits(line: str, watchlist: Watchlist, place_tokens: frozenset[str]) ->
             if entry not in seen:
                 found.append(entry)
                 seen.add(entry)
+            break
     return found
+
+
+def _singular_pairs(a: str, b: str):
+    """The word pair plus every plural-tolerant reading of it, exact first.
+
+    The exact pair keeps today's matching (and display) behaviour; the
+    pluralized readings follow so a trailing "s" on either component still
+    resolves to the same watchlisted bigram.
+    """
+    yield frozenset((a, b))
+    a_singular = a[:-1] if a.endswith("s") else None
+    b_singular = b[:-1] if b.endswith("s") else None
+    if a_singular is not None:
+        yield frozenset((a_singular, b))
+    if b_singular is not None:
+        yield frozenset((a, b_singular))
+    if a_singular is not None and b_singular is not None:
+        yield frozenset((a_singular, b_singular))
 
 
 def _load_place_tokens() -> frozenset[str]:
