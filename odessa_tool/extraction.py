@@ -664,6 +664,11 @@ class _PersonRow:
     # the row's birth data, if any, is real. Feeds the M062/S01 DEBUG count
     # so it can tell the two apart.
     emigration_suppressed_birth_place: bool = False
+    # True when a remark-shaped name cell ("d. in Krasna") was blanked by
+    # the name-cell guard in ``_row_from_fields`` -- the row kept its other
+    # fields but neither name cell is a person name. Feeds the M077/S01
+    # DEBUG count (name-free: count only, no name or place).
+    name_cell_blanked: bool = False
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
         surname = self.surname or fallback_surname
@@ -725,10 +730,13 @@ def _row_from_fields(
     # geb./verh./gest.) and needs the period+space, so a genuine given name
     # is never caught. Blanking only the name cell leaves the row's own
     # birth/death/remark fields untouched.
+    name_cell_blanked = False
     if given and _REMARK_PREFIX_RE.match(given.strip()):
         given = None
+        name_cell_blanked = True
     if surname and _REMARK_PREFIX_RE.match(surname.strip()):
         surname = None
+        name_cell_blanked = True
 
     # EXTR-01's sibling shape: the name cell itself can state the person's
     # birth date and place ("<Given> <date> <place>"), fused there by a
@@ -868,6 +876,7 @@ def _row_from_fields(
         emigration_destination=emigration_destination,
         emigration_suppressed_birth_place=emigration_suppressed_birth_place,
         emigration_year=emigration_year,
+        name_cell_blanked=name_cell_blanked,
     )
 
 
@@ -1082,6 +1091,27 @@ def _parsed_family_sheets(
     if blanked_parent_cells:
         _log.debug(
             "[parent-cell] placeholder_surname=%d", blanked_parent_cells,
+        )
+    # M077/S01 observability: one DEBUG count per document of the rows whose
+    # name cell was blanked by the remark-prefix guard -- a remark/place
+    # fragment ("d. in Krasna") that must never be minted as a person name.
+    # Count only: no name, no place (INV-05 review discipline). The zero stays
+    # quiet.
+    remark_blanked_name_cells = sum(
+        1
+        for _block_lines, sheet in parsed
+        if sheet is not None
+        for row in (
+            *sheet.husbands, *sheet.wives, *sheet.children,
+            *sheet.extra_grandparents,
+            sheet.husband_father, sheet.husband_mother,
+            sheet.wife_father, sheet.wife_mother,
+        )
+        if row is not None and row.name_cell_blanked
+    )
+    if remark_blanked_name_cells:
+        _log.debug(
+            "[name-cell] remark_blanked=%d", remark_blanked_name_cells,
         )
     return parsed
 
@@ -3140,6 +3170,28 @@ def _fold_non_bessarabian_facts(
         result.marriages.append(fact)
 
 
+@lru_cache(maxsize=1024)
+def _is_psl_prose_layout(document_text: str) -> bool:
+    """D053/M078/S01: is this document the line-anchored PROSE layout?
+
+    ``parsers_prose_spouse_land.detect_psl_layout`` classifies the registry's
+    PROSE bucket into a readable narrative-row layout only when at least
+    ``_MIN_PROSE_ROWS`` lines open with their own ``Surname, Given`` anchor;
+    that is exactly the shape where a row's "husband of X" / "married X"
+    belongs to the row's anchor, never to the crawl subject.
+
+    Memoized on the document text (D-01/D-02, same as ``is_columnar_register``
+    and ``_scan_blocks``): the caller is per-(subject, document) and the crawl
+    hands back the identical string object on every re-read of a document, so
+    the large key is hashed once; bounded at the same 1024.  The import is
+    lazy because ``parsers_prose_spouse_land`` reads ``extraction.PATTERNS``
+    at module scope -- a top-level import here would be circular.
+    """
+    from .parsers_prose_spouse_land import PSLFormat, detect_psl_layout
+
+    return detect_psl_layout(document_text).format is PSLFormat.PROSE
+
+
 def extract_relatives(
     document_text: str,
     subject_given: str,
@@ -3149,6 +3201,7 @@ def extract_relatives(
     subject_birth_year: str | None = None,
     subject_birth_place: str | None = None,
     cache_dir: Path | str | None = None,
+    name_mentions_only: bool = False,
 ) -> ExtractionResult:
     """Find relative mentions and self-name-alias mentions near the
     subject's own name within ``document_text``.
@@ -3168,6 +3221,22 @@ def extract_relatives(
     source of non-Bessarabian facts here, and the candidates-only formats
     (SPOUSE, RENZ) contribute no fact at all, so this call cannot add a graph
     edge the family-sheet or register path did not already produce.
+
+    ``name_mentions_only`` (M078/S02) is the search-snippet guard: when the
+    crawl processed only a search-result snippet for this document, the
+    text carries no columnar header and no PROSE shape, so both the D053
+    columnar gate and the S01 PROSE gate classify it as ordinary narrative
+    and silently pass. Relationship extraction on an out-of-context snippet
+    is unreliable by construction -- the window cannot show that the phrase
+    belongs to the subject rather than to whichever row the snippet cut
+    off -- so with this flag the four relationship collections (relatives,
+    marriages, parent_child_facts, sibling_facts) are dropped before they
+    leave this function, while the name mentions (``person_facts`` and
+    ``self_surname_aliases``, which mint person nodes and attributes but no
+    edge) are kept. Every downstream loop in ``crawl.process_search_hit``
+    reads one of those four lists, so clearing them here is the single
+    boundary that makes an edge from a snippet impossible. Default False
+    keeps every non-snippet caller byte-identical.
     """
     result = ExtractionResult()
     if not document_text:
@@ -3178,6 +3247,14 @@ def extract_relatives(
     # loop -- the gate is a document-shape property, not a window property.
     from .registers import is_columnar_register  # circular at module scope
     register_class_document = is_columnar_register(document_text)
+    # D053 (M078/S01): the withhold extends to a PROSE-layout list document.
+    # PROSE rows each open with their OWN anchor person, so a "husband of X"
+    # / "married X" phrase in the row is a statement about that anchor, not
+    # about the crawl subject -- the subject merely shares the window.  The
+    # measured defect class: cemetery/obituary rows minting spouse edges for
+    # a wife named in another row's anchor.
+    prose_layout_document = _is_psl_prose_layout(document_text)
+    prose_spouse_withheld_document = register_class_document or prose_layout_document
     withheld_spouse_candidates = 0
 
     windows = _context_windows(document_text, subject_given, subject_surname)
@@ -3202,7 +3279,7 @@ def extract_relatives(
                 for one_name in names:
                     if not _looks_like_name(one_name):
                         continue
-                    if register_class_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
+                    if prose_spouse_withheld_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
                         # D053: withheld before emission -- the candidate
                         # never enters the list, so no person is minted
                         # from it and no spouse edge can arise.
@@ -3226,9 +3303,10 @@ def extract_relatives(
 
     if withheld_spouse_candidates:
         _log.info(
-            "register-class document: withheld %d prose spouse candidate(s) "
-            "(D053 columnar register class): %s",
-            withheld_spouse_candidates, document_url,
+            "prose-spouse gate: withheld %d candidate(s) "
+            "(D053; columnar register class: %s, prose layout: %s): %s",
+            withheld_spouse_candidates, register_class_document,
+            prose_layout_document, document_url,
         )
 
     sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
@@ -3455,5 +3533,30 @@ def extract_relatives(
         cache_dir=cache_dir,
     )
     _fold_non_bessarabian_facts(result, non_bess_result)
+
+    # M078/S02 (T01): the search-snippet guard. Applied last, after every
+    # parser seam has contributed, so no relationship collection can escape
+    # the withhold regardless of which format the snippet happens to look
+    # like. Name mentions survive: person_facts (a mentioned person's own
+    # stated vitals) and self_surname_aliases never become an edge. The
+    # DEBUG line is name-free (counts + URL), matching the D053 gate's
+    # convention, and fires once per skipped snippet so an operator can
+    # confirm the gate ran even when the snippet held no relationship row.
+    if name_mentions_only:
+        withheld = (
+            len(result.relatives)
+            + len(result.marriages)
+            + len(result.parent_child_facts)
+            + len(result.sibling_facts)
+        )
+        result.relatives.clear()
+        result.marriages.clear()
+        result.parent_child_facts.clear()
+        result.sibling_facts.clear()
+        _log.debug(
+            "snippet relationship gate: name mentions only, withheld %d "
+            "relationship row(s) (shape=snippet, person facts kept): %s",
+            withheld, document_url,
+        )
 
     return result

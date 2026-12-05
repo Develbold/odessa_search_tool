@@ -1053,3 +1053,185 @@ def test_primary_father_son_collision_rolls_back_to_the_census_count_one(
     assert population == 1
     assert not any(refusals.values()), refusals
     assert collisions + sum(refusals.values()) == population
+
+
+# ----------------------------------------------------------------------
+# M078/S02: a hit processed on its search snippet alone contributes name
+# mentions but no relationship edge. A snippet carries no columnar header
+# and no PROSE shape, so neither the D053 gate nor the S01 PROSE gate can
+# key on it; the guard is the extraction-boundary withhold.
+# ----------------------------------------------------------------------
+
+_SNIP_SHEET_URL = "https://example.invalid/m078_snippet_family.txt"
+_SNIP_SHEET = (
+    "husband:   Weber           Otto             1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna             1 Jan 1902 Arzis\n"
+    "children:                  Karl             1 Jan 1925 Arzis\n"
+)
+
+# The measured M078 defect shape: a columnar register fragment cut down to
+# a search-result snippet. Without its column header (the snippet starts
+# inside the table) it is not a columnar register to D053, so the remarks
+# column's ``wife of`` prose binds -- exactly the register-sourced Vokatus
+# spouse edge (@F8@) the slice removes.
+_SNIP_REGISTER_URL = "https://example.invalid/m078_snippet_register.txt"
+_SNIP_REGISTER = (
+    "Neu Arcis Birth Records, 1900-1920\n"
+    "Steinmark, Magdalene          18 Jan 1908 Neu Arcis     Friedrich"
+    "       Quellenfeld, Christiana  2766533/1 14  wife of Jakob Bergmann\n"
+)
+
+
+def _run_snippet_crawl(monkeypatch, *, url, given, surname, text, max_docs):
+    """The snippet corpus through the real orchestrator, stub transport.
+
+    ``max_docs`` is the per-person document cap: 0 means the full fetch is
+    capped for the subject's every hit, so each hit is processed on its
+    snippet; 1 lets the single hit be fetched as full text (the control
+    arm proving the same document does mint its edges when fetched).
+
+    Returns ``(graph, fetched_urls, search_calls)``; the search stub answers
+    only the root person, so the crawl stays a single search."""
+    fetched_urls: list[str] = []
+    search_calls: list[tuple[str, str]] = []
+
+    def fake_discover(session, logger):
+        return {}
+
+    def fake_search(
+        session, form_config, search_given, search_surname, logger,
+        village_filter, max_hits, state=None,
+    ):
+        search_calls.append((search_given, search_surname))
+        if (search_given, search_surname) == (given, surname):
+            return [SearchHit(document_url=url, snippet=text)]
+        return []
+
+    def fake_fetch(session, requested_url, logger):
+        fetched_urls.append(requested_url)
+        return text if requested_url == url else ""
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    config = CrawlConfig(
+        given_name=given,
+        surname=surname,
+        max_tree_search_depth=0,
+        max_generations=0,
+        max_requests=10,
+        max_docs_per_person=max_docs,
+        # Hermetic: the stub transport makes no requests, and the snippet
+        # path never consults the response/parsed cache.
+        use_cache=False,
+        contact="test@example.invalid",
+    )
+    graph = crawl.run_crawl(config, logging.getLogger("test_crawl_budget"))
+    return graph, fetched_urls, search_calls
+
+
+def _snippet_person(graph, given, surname):
+    matches = [
+        p for p in graph.people()
+        if (p.primary_given, p.primary_surname) == (given, surname)
+    ]
+    assert len(matches) == 1, (given, surname, [p.id for p in matches])
+    return matches[0]
+
+
+def test_snippet_only_hit_contributes_name_mentions_but_no_relationship_edge(
+    monkeypatch, caplog,
+):
+    """A capped full fetch leaves the hit on its snippet: everyone the
+    snippet names becomes a person (name mentions survive), but no spouse
+    or parent-child edge is minted -- and the fetched control arm proves
+    this corpus does mint both edges when the document is fetched."""
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.extraction"):
+        graph, fetched_urls, search_calls = _run_snippet_crawl(
+            monkeypatch, url=_SNIP_SHEET_URL, given="Otto", surname="Weber",
+            text=_SNIP_SHEET, max_docs=0,
+        )
+
+    # The cap withheld the fetch: the hit's processed text stayed the snippet.
+    assert fetched_urls == []
+    assert search_calls == [("Otto", "Weber")]
+
+    # Name mentions survive: all three sheet names are person nodes, and the
+    # subject kept the birth data his own person fact stated.
+    otto = _snippet_person(graph, "Otto", "Weber")
+    _snippet_person(graph, "Anna", "Mueller")
+    _snippet_person(graph, "Karl", "Weber")
+    assert otto.birth_year == "1 Jan 1900"
+
+    # ...but the snippet minted no relationship edge of any kind.
+    assert list(graph.relationships()) == []
+
+    # The skip is observable and name-free: one gate line, counts + URL.
+    gate_lines = [
+        record.getMessage() for record in caplog.records
+        if record.getMessage().startswith("snippet relationship gate:")
+    ]
+    assert len(gate_lines) == 1, gate_lines
+    assert "withheld 3 relationship row(s)" in gate_lines[0], gate_lines[0]
+    assert _SNIP_SHEET_URL in gate_lines[0]
+    for name in ("Otto", "Weber", "Anna", "Mueller", "Karl"):
+        assert name not in gate_lines[0]
+
+    # Control: the same document fetched as full text mints the edges the
+    # capped arm withheld, so the empty assertion above is not a fixture
+    # that never held the shape.
+    control_graph, control_fetched, _calls = _run_snippet_crawl(
+        monkeypatch, url=_SNIP_SHEET_URL, given="Otto", surname="Weber",
+        text=_SNIP_SHEET, max_docs=1,
+    )
+    assert control_fetched == [_SNIP_SHEET_URL]
+    control_types = {r.type for r in control_graph.relationships()}
+    assert "spouse" in control_types
+    assert "parent-child" in control_types
+
+
+def test_columnar_register_snippet_mints_no_spouse_edge_but_the_document_does(
+    monkeypatch, caplog,
+):
+    """The measured defect shape: a columnar register hit processed as a
+    headerless snippet. Its remarks-column ``wife of`` prose would mint a
+    register-sourced spouse edge (@F8@); processed as a snippet it mints
+    none, while the same text fetched as full text still mints it."""
+    with caplog.at_level(logging.DEBUG, logger="odessa_tool.extraction"):
+        graph, fetched_urls, _search_calls = _run_snippet_crawl(
+            monkeypatch, url=_SNIP_REGISTER_URL, given="Magdalene",
+            surname="Steinmark", text=_SNIP_REGISTER, max_docs=0,
+        )
+
+    assert fetched_urls == []
+    # The subject node exists (the crawl root), but no partner node and no
+    # relationship of any kind was minted from the snippet.
+    _snippet_person(graph, "Magdalene", "Steinmark")
+    assert list(graph.relationships()) == []
+    assert [
+        (p.primary_given, p.primary_surname) for p in graph.people()
+    ] == [("Magdalene", "Steinmark")]
+
+    gate_lines = [
+        record.getMessage() for record in caplog.records
+        if record.getMessage().startswith("snippet relationship gate:")
+    ]
+    assert len(gate_lines) == 1, gate_lines
+    assert "withheld 1 relationship row(s)" in gate_lines[0], gate_lines[0]
+
+    # Control: fetched as full text, the headerless fragment's wife-of prose
+    # binds and the spouse edge appears -- the snippet guard, not the fixture,
+    # is what withholds it above.
+    control_graph, control_fetched, _calls = _run_snippet_crawl(
+        monkeypatch, url=_SNIP_REGISTER_URL, given="Magdalene",
+        surname="Steinmark", text=_SNIP_REGISTER, max_docs=1,
+    )
+    assert control_fetched == [_SNIP_REGISTER_URL]
+    spouse_edges = [r for r in control_graph.relationships() if r.type == "spouse"]
+    assert len(spouse_edges) == 1
+    control_magdalene = _snippet_person(control_graph, "Magdalene", "Steinmark")
+    control_jakob = _snippet_person(control_graph, "Jakob", "Bergmann")
+    assert {spouse_edges[0].person_a, spouse_edges[0].person_b} == {
+        control_magdalene.id, control_jakob.id,
+    }

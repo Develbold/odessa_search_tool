@@ -167,8 +167,14 @@ def test_live_recalls_are_seeded_at_max_depth_and_do_not_expand(tmp_path, monkey
     """D090: a seed is a terminal direct subject at the max tree-search
     depth.  Its own search runs, but its relatives are recorded at depth+1
     and never pass the enqueue gate -- both the parent-child-fact gate and
-    the relatives loop stay behind the depth bound."""
+    the relatives loop stay behind the depth bound.
+
+    M078/S02: the seed's document is fetched as full text here -- the
+    snippet relationship gate deliberately mints no edge from snippet
+    text, and this test pins the depth/enqueue behaviour, not snippet
+    extraction."""
     config = _config(tmp_path)
+    config.fetch_full_documents = True
     VerdictStore(_sidecar(config)).record_recall_person(given=_SEED_B[0], surname=_SEED_B[1])
     search_calls: list[tuple[str, str]] = []
 
@@ -180,7 +186,10 @@ def test_live_recalls_are_seeded_at_max_depth_and_do_not_expand(tmp_path, monkey
 
     monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
     monkeypatch.setattr(crawl, "search_all_categories", fake_search)
-    monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: "")
+    monkeypatch.setattr(
+        crawl, "fetch_document",
+        lambda session, url, logger: _SEED_B_DOC_TEXT if url == _SEED_B_DOC_URL else "",
+    )
     graph = crawl.run_crawl(config, _LOG)
 
     # Root and the seed itself are searched; the seed's spouse and child are
@@ -213,9 +222,13 @@ def test_terminal_seed_at_depth_bound_zero_records_relatives_but_does_not_expand
 ):
     """The bound-0 case: even when --max-tree-search-depth is 0 the seed
     is searched at depth 0 (== the bound), and its relatives are recorded
-    at depth 1 without being queued -- identical to a normal bound-0 run."""
+    at depth 1 without being queued -- identical to a normal bound-0 run.
+
+    M078/S02: full-text fetch, for the same reason as the max-depth case
+    above -- snippet text contributes no relationship edge."""
     config = _config(tmp_path)
     config.max_tree_search_depth = 0
+    config.fetch_full_documents = True
     VerdictStore(_sidecar(config)).record_recall_person(given=_SEED_B[0], surname=_SEED_B[1])
     search_calls: list[tuple[str, str]] = []
 
@@ -227,7 +240,10 @@ def test_terminal_seed_at_depth_bound_zero_records_relatives_but_does_not_expand
 
     monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
     monkeypatch.setattr(crawl, "search_all_categories", fake_search)
-    monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: "")
+    monkeypatch.setattr(
+        crawl, "fetch_document",
+        lambda session, url, logger: _SEED_B_DOC_TEXT if url == _SEED_B_DOC_URL else "",
+    )
     graph = crawl.run_crawl(config, _LOG)
 
     assert search_calls == [_ROOT, _SEED_B]

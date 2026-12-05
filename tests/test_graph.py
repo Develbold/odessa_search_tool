@@ -772,6 +772,42 @@ def test_families_slots_a_known_female_parent_when_the_other_is_unknown():
     assert fam.husb_id == unknown.id
 
 
+@pytest.mark.parametrize("known_sex", ["M", "F"])
+@pytest.mark.parametrize("known_parent_created_first", [True, False])
+def test_families_a_known_sex_parent_always_owns_its_slot_whatever_the_id_order(
+    known_sex, known_parent_created_first
+):
+    # Exhaustive boundary over the one-known-sex branch: a recorded M is
+    # HUSB and a recorded F is WIFE in BOTH person-id orders, so the slot
+    # can never depend on which parent id happens to sort lower.
+    g = PersonGraph()
+    if known_parent_created_first:
+        known = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+        unknown = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    else:
+        unknown = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+        known = g.get_or_create_person("Otto", "Weber", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.merge_person_attrs(known.id, sex=known_sex)
+
+    g.add_relationship(Relationship("parent-child", known.id, child.id, 0.9, _evidence("u1")))
+    g.add_relationship(Relationship("parent-child", unknown.id, child.id, 0.9, _evidence("u2")))
+
+    fam = g.families(min_confidence=0.5)[0]
+    if known_sex == "M":
+        assert fam.husb_id == known.id
+        assert fam.wife_id == unknown.id
+    else:
+        assert fam.wife_id == known.id
+        assert fam.husb_id == unknown.id
+    # one-known-sex is neither same-sex nor both-unknown: the narrow fix
+    # must leave the keep-and-flag notes off this branch entirely
+    assert not any("same recorded sex" in n for n in fam.notes)
+    assert not any("Neither recorded parent" in n for n in fam.notes)
+    # neither person nor edge is dropped (INV-03)
+    assert fam.child_ids == [child.id]
+
+
 def test_families_two_parents_with_unknown_sex_are_kept_slotted_by_id_and_flagged():
     g = PersonGraph()
     a = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
