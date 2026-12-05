@@ -344,8 +344,11 @@ Diff any two exports -- e.g. before and after a code change or a re-crawl --
 semantically:
 
 ```bash
-python3 scripts/gedcom_diff.py before.ged after.ged
+odessa-diff before.ged after.ged
 ```
+
+(`python3 scripts/gedcom_diff.py before.ged after.ged` runs the same command
+straight from a checkout, without the install.)
 
 The diff keys individuals by their stable `_STID` tag and families by their
 parent pair, so the `P<n>`/`_SID` renumbering a plain text diff reports as

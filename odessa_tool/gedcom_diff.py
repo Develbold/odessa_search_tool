@@ -161,15 +161,15 @@ def _diff_records(
     changes: list[RecordChange] = []
     for key in sorted(set(before) - set(after)):
         rec = before[key]
-        changes.append(RecordChange(key, "removed", rec.name() or key))
+        changes.append(RecordChange(key, "removed", _display_name(rec) or key))
     for key in sorted(set(after) - set(before)):
         rec = after[key]
-        changes.append(RecordChange(key, "added", rec.name() or key))
+        changes.append(RecordChange(key, "added", _display_name(rec) or key))
     for key in sorted(set(before) & set(after)):
         delta = _field_delta(before[key], after[key], resolve)
         if delta:
             rec = after[key]
-            changes.append(RecordChange(key, "changed", rec.name() or key, delta))
+            changes.append(RecordChange(key, "changed", _display_name(rec) or key, delta))
     return changes
 
 
