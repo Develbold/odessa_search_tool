@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from . import cache_cli, review_death_context, review_explorer, review_harness, search_order
@@ -25,6 +27,7 @@ from .normalization import load_variant_table
 from .review_export import export_review
 from .review_verdicts import VerdictMigrationReport, migrate_verdicts, store_path_for_index
 from .tui import CrawlState, TuiUnavailable, tui_display
+from .version import tool_sha as resolve_tool_sha
 
 # The pinned default export formats (tests/test_cli.py,
 # test_formats_default_includes_review). One constant so the parser's
@@ -505,6 +508,31 @@ def _gedcom_record_counts(path: Path) -> tuple[int, int]:
     return indi, fam
 
 
+def _history_snapshot_name(stem: str, timestamp: str, tool_sha: str) -> str:
+    """The dated, sha-tagged filename for a history snapshot.
+
+    ``timestamp`` is the run's wall clock (``YYYY-MM-DD-HHMM``), computed once
+    per run so every variant snapshot shares it; ``tool_sha`` is the full git
+    id, shortened to 12 chars for the filename. The date lives here (in the
+    name), never in the file body, so the export's byte-identical re-run
+    invariant is untouched.
+    """
+    return f"{stem}_{timestamp}_{tool_sha[:12]}.ged"
+
+
+def _write_history_snapshot(output_dir: Path, source: Path, snapshot_name: str) -> Path:
+    """Copy a just-written GEDCOM into ``<output_dir>/history/``.
+
+    The copy is byte-for-byte, so it inherits the ``_TOOL_SHA`` header stamp
+    the source already carries. Returns the snapshot path.
+    """
+    history_dir = output_dir / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    dest = history_dir / snapshot_name
+    shutil.copy2(source, dest)
+    return dest
+
+
 def _review_export_type_ids(
     graph, root_id: str, config: CrawlConfig,
 ) -> dict[str, frozenset[str]]:
@@ -762,6 +790,12 @@ def main(argv: list[str] | None = None) -> int:
     # already created that Person, so the lookup adds nobody.)
     linked_ids: frozenset[str] | None = None
     if "gedcom" in config.export_formats:
+        # The producing tool's SHA, resolved once and stamped into every
+        # GEDCOM this run writes (deterministic -- the header is clock-free).
+        # The run's wall clock is resolved once too and carried only in the
+        # history snapshot *filenames*, never the file bodies.
+        tool_sha = resolve_tool_sha()
+        history_timestamp = datetime.now().strftime("%Y-%m-%d-%H%M")
         # The census origin, resolved once before the first write so all
         # three GEDCOMs annotate every INDI against the same person (S02
         # T03). The lookup is idempotent -- get_or_create_person with the
@@ -776,9 +810,13 @@ def main(argv: list[str] | None = None) -> int:
         ged_path = config.output_dir / f"{base_name}.ged"
         write_gedcom(
             graph, ged_path, config.min_confidence_for_structural_fam,
-            root_id=root_person.id,
+            root_id=root_person.id, tool_sha=tool_sha,
         )
         logger.info("Wrote GEDCOM: %s", ged_path)
+        _write_history_snapshot(
+            config.output_dir, ged_path,
+            _history_snapshot_name(base_name, history_timestamp, tool_sha),
+        )
 
         # A second, additional GEDCOM restricted to the search subject's
         # own family-tree component -- drops same-named people whose
@@ -789,9 +827,13 @@ def main(argv: list[str] | None = None) -> int:
         linked_ged_path = config.output_dir / f"{base_name}_linked.ged"
         write_gedcom(
             graph, linked_ged_path, config.min_confidence_for_structural_fam,
-            only_person_ids=linked_ids, root_id=root_person.id,
+            only_person_ids=linked_ids, root_id=root_person.id, tool_sha=tool_sha,
         )
         logger.info("Wrote GEDCOM (subject's linked relatives only): %s", linked_ged_path)
+        _write_history_snapshot(
+            config.output_dir, linked_ged_path,
+            _history_snapshot_name(f"{base_name}_linked", history_timestamp, tool_sha),
+        )
 
         # An optional third GEDCOM: the blood+affinal kin plus the family
         # closure that keeps every one of their FAM records whole. The
@@ -804,12 +846,16 @@ def main(argv: list[str] | None = None) -> int:
             kinship_ged_path = config.output_dir / f"{base_name}_kinship.ged"
             write_gedcom(
                 graph, kinship_ged_path, config.min_confidence_for_structural_fam,
-                only_person_ids=kinship_ids, root_id=root_person.id,
+                only_person_ids=kinship_ids, root_id=root_person.id, tool_sha=tool_sha,
             )
             indi_count, fam_count = _gedcom_record_counts(kinship_ged_path)
             logger.info(
                 "Wrote GEDCOM (kinship family closure): %s (%d individuals, %d families)",
                 kinship_ged_path, indi_count, fam_count,
+            )
+            _write_history_snapshot(
+                config.output_dir, kinship_ged_path,
+                _history_snapshot_name(f"{base_name}_kinship", history_timestamp, tool_sha),
             )
 
         # Three narrower, independently opt-in scopes. Each flag is
@@ -822,12 +868,16 @@ def main(argv: list[str] | None = None) -> int:
             blood_ids = gedcom_blood_relatives_ids(graph, root_person.id)
             write_gedcom(
                 graph, blood_ged_path, config.min_confidence_for_structural_fam,
-                only_person_ids=blood_ids, root_id=root_person.id,
+                only_person_ids=blood_ids, root_id=root_person.id, tool_sha=tool_sha,
             )
             indi_count, fam_count = _gedcom_record_counts(blood_ged_path)
             logger.info(
                 "Wrote GEDCOM (blood relatives): %s (%d individuals, %d families)",
                 blood_ged_path, indi_count, fam_count,
+            )
+            _write_history_snapshot(
+                config.output_dir, blood_ged_path,
+                _history_snapshot_name(f"{base_name}_blood_relatives", history_timestamp, tool_sha),
             )
 
         blood_spouse_parents_ged_path = (
@@ -840,13 +890,19 @@ def main(argv: list[str] | None = None) -> int:
             write_gedcom(
                 graph, blood_spouse_parents_ged_path,
                 config.min_confidence_for_structural_fam,
-                only_person_ids=blood_spouse_parents_ids, root_id=root_person.id,
+                only_person_ids=blood_spouse_parents_ids, root_id=root_person.id, tool_sha=tool_sha,
             )
             indi_count, fam_count = _gedcom_record_counts(blood_spouse_parents_ged_path)
             logger.info(
                 "Wrote GEDCOM (blood relatives and spouse parents): %s "
                 "(%d individuals, %d families)",
                 blood_spouse_parents_ged_path, indi_count, fam_count,
+            )
+            _write_history_snapshot(
+                config.output_dir, blood_spouse_parents_ged_path,
+                _history_snapshot_name(
+                    f"{base_name}_blood_spouse_parents", history_timestamp, tool_sha,
+                ),
             )
 
         blood_spouse_parents_closure_ged_path = (
@@ -860,7 +916,7 @@ def main(argv: list[str] | None = None) -> int:
                 graph, blood_spouse_parents_closure_ged_path,
                 config.min_confidence_for_structural_fam,
                 only_person_ids=blood_spouse_parents_closure_ids,
-                root_id=root_person.id,
+                root_id=root_person.id, tool_sha=tool_sha,
             )
             indi_count, fam_count = _gedcom_record_counts(
                 blood_spouse_parents_closure_ged_path,
@@ -869,6 +925,12 @@ def main(argv: list[str] | None = None) -> int:
                 "Wrote GEDCOM (blood-spouse-parents family closure): %s "
                 "(%d individuals, %d families)",
                 blood_spouse_parents_closure_ged_path, indi_count, fam_count,
+            )
+            _write_history_snapshot(
+                config.output_dir, blood_spouse_parents_closure_ged_path,
+                _history_snapshot_name(
+                    f"{base_name}_blood_spouse_parents_closure", history_timestamp, tool_sha,
+                ),
             )
     if "graphml" in config.export_formats:
         graphml_path = config.output_dir / f"{base_name}.graphml"
