@@ -6,6 +6,12 @@ is PREPARED at the v0.4.0 tag (`b385a266` / `57623ce3`); publication is
 deferred per INTENT C5 (owner ruling 2026-12-04) -- no PR filed, no push
 -- and this file is the filing source.
 
+> **Upstream has since advanced (revision note, 2026-12-05).** This document's
+> anchors are snapshots of the v0.4.0 tag. The upstream main has since merged
+> its M077 data-quality, M078 spouse-gate, and M080 identity-disambiguation
+> lines; each request should be re-anchored against the current main before any
+> future filing. The prepared-state deferral (INTENT C5) is unchanged.
+
 ## Conventions
 
 - **Code anchor.** Every item names the symbol and the file:line at the
