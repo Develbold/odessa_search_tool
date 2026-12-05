@@ -4179,7 +4179,8 @@ class PersonGraph:
         The fused-spouse defect (docs/open_tasks.md "Second instance of
         the same defect, more severe (a fused spouse)"): name-only
         identity matching (INV-02) merges two *different* same-named
-        people -- e.g. two Karl Lindemanns -- into one Person node, each
+        people -- e.g. two same-named people of different generations --
+        into one Person node, each
         with their own spouse of a different generation. The spouses'
         birth years sit more than CONFLICTING_YEAR_GAP_THRESHOLD apart,
         which is the only signal left once the people themselves have
