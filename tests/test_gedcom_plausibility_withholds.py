@@ -272,3 +272,84 @@ def test_fused_spouse_split_keeps_citing_statements_for_inherited_vitals():
     assert any(statement.document_url == _URL for statement in birth_statements)
     death_statements = split_person.statements_for("death_year")
     assert any(statement.document_url == _URL for statement in death_statements)
+
+
+# ---------------------------------------------------------------------------
+# A marriage whose stated year precedes a spouse's recorded birth year is
+# withheld (INV-03) -- the union cannot be that person's
+# ---------------------------------------------------------------------------
+
+def test_marriage_year_preceding_spouse_birth_is_withheld():
+    graph = PersonGraph()
+    husband = _person(
+        graph, "Johann", "Kienholz", suffix="1906",
+        birth_year="9 Nov 1906", sex="M",
+    )
+    wife = _person(graph, "Wilhelmine", "Quellmoor", sex="F")
+
+    _edge(graph, husband.id, wife.id, "spouse")
+    graph.record_marriage(husband.id, wife.id, "1892", "Leipzig")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert graph.recorded_marriage(husband.id, wife.id) is None
+    assert not _has_edge(graph, husband.id, wife.id, "spouse")
+    assert any(
+        "withheld the recorded marriage (year 1892)" in note
+        for note in husband.notes + wife.notes
+    )
+    withheld = _changes(changes, "withhold-marriage")
+    assert len(withheld) == 1
+    assert withheld[0].reason == "marriage-before-birth"
+    assert withheld[0].person_id == husband.id
+    assert wife.id in withheld[0].related_ids
+
+
+def test_marriage_before_birth_withhold_is_idempotent():
+    graph = PersonGraph()
+    husband = _person(
+        graph, "Johann", "Kienholz", suffix="1906",
+        birth_year="9 Nov 1906", sex="M",
+    )
+    wife = _person(graph, "Wilhelmine", "Quellmoor", sex="F")
+
+    _edge(graph, husband.id, wife.id, "spouse")
+    graph.record_marriage(husband.id, wife.id, "1892", "Leipzig")
+
+    graph.reconcile_family_consistency(_VARIANTS, _LOG)
+    changes_again = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _changes(changes_again, "withhold-marriage") == []
+
+
+def test_marriage_with_plausible_spouse_age_is_kept():
+    graph = PersonGraph()
+    husband = _person(
+        graph, "Johann", "Kienholz", suffix="1906",
+        birth_year="9 Nov 1906", sex="M",
+    )
+    wife = _person(graph, "Wilhelmine", "Quellmoor", sex="F")
+
+    _edge(graph, husband.id, wife.id, "spouse")
+    graph.record_marriage(husband.id, wife.id, "1925", "Leipzig")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert graph.recorded_marriage(husband.id, wife.id) == ("1925", "Leipzig")
+    assert _has_edge(graph, husband.id, wife.id, "spouse")
+    assert _changes(changes, "withhold-marriage") == []
+
+
+def test_marriage_with_birthless_spouse_is_kept():
+    graph = PersonGraph()
+    husband = _person(graph, "Johann", "Kienholz", sex="M")
+    wife = _person(graph, "Wilhelmine", "Quellmoor", sex="F")
+
+    _edge(graph, husband.id, wife.id, "spouse")
+    graph.record_marriage(husband.id, wife.id, "1892", "Leipzig")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert graph.recorded_marriage(husband.id, wife.id) == ("1892", "Leipzig")
+    assert _has_edge(graph, husband.id, wife.id, "spouse")
+    assert _changes(changes, "withhold-marriage") == []

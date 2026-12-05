@@ -5016,6 +5016,7 @@ class PersonGraph:
         # structural contradiction, not a field-toggle repair.
         self._withhold_grandmother_mother_edges(variant_table, changes, log)
         self._withhold_self_as_parent_child_edges(changes, log)
+        self._withhold_impossible_marriages(changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
         if same_content_duplicate_merge:
             # M077: the withhold passes above can leave an identity hollow
@@ -9335,6 +9336,82 @@ class PersonGraph:
                         birth_year=child.birth_year,
                         death_year=parent.death_year,
                     )
+
+    def _withhold_impossible_marriages(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a recorded marriage whose stated year precedes one
+        spouse's recorded birth year by more than the plausible minimum
+        marriage age.
+
+        The record-time marriage gate (``sanity.check_marriage``) can only
+        judge a union whose spouses already carry birth data when the
+        marriage row is applied; a husband's birth year often arrives later,
+        from a different document, and then the recorded union silently
+        stays impossible -- the measured marriage register shape, where a
+        same-named groom born in 1906 kept the 1892 marriage of a different
+        same-named man. This terminal pass re-runs the arithmetic over the
+        finished graph: a union whose stated year falls before
+        ``birth + MIN_MARRIAGE_AGE_YEARS`` for either spouse cannot be that
+        spouse's, so both the marriage record and the spouse edge are
+        withheld (INV-03 shape: the facts are rejected, both people are
+        kept) with a reviewable note on both -- never a guess about which
+        same-named person the union really belongs to (INV-02).
+
+        A union whose spouses state no birth year, or whose age at marriage
+        is plausible, is untouched. Idempotent: the survivor leaves no
+        impossible marriage behind.
+        """
+        for person_a, person_b, year, _place, _sources in self.recorded_marriages():
+            marriage_year = _extract_year(year)
+            if marriage_year is None:
+                continue
+            for person_id, other_id in ((person_a, person_b), (person_b, person_a)):
+                person = self._people.get(person_id)
+                if person is None:
+                    continue
+                birth_year = _extract_year(person.birth_year)
+                if birth_year is None:
+                    continue
+                if marriage_year >= birth_year + MIN_MARRIAGE_AGE_YEARS:
+                    continue
+                other = self._people.get(other_id)
+                reason = (
+                    f"the stated marriage year {marriage_year} precedes "
+                    f"{person.display_name()}'s recorded birth year "
+                    f"{birth_year} by more than the plausible minimum "
+                    f"marriage age ({MIN_MARRIAGE_AGE_YEARS}y), so the union "
+                    "cannot be this person's"
+                )
+                note = (
+                    "Family consistency pass withheld the recorded marriage "
+                    f"(year {marriage_year}) between {person.display_name()} and "
+                    f"{other.display_name() if other else other_id}: {reason} -- "
+                    "verify which same-named person the union belongs to "
+                    "against the source documents."
+                )
+                for recipient in (person, other):
+                    if recipient is not None and note not in recipient.notes:
+                        recipient.notes.append(note)
+                key = frozenset({person_id, other_id})
+                self._marriages.pop(key, None)
+                self._marriage_provenance.pop(key, None)
+                # The marriage-year projection is memoized on this counter
+                # (M073/S02); a removal is a store mutation like any other.
+                self._marriage_version += 1
+                self.withhold_relationship(
+                    person_id, other_id, "spouse", note,
+                )
+                self._record_consistency_change(
+                    changes, logger,
+                    action="withhold-marriage",
+                    reason="marriage-before-birth",
+                    person_id=person_id,
+                    related_ids=(other_id,),
+                    birth_year=person.birth_year,
+                    death_year=other.death_year if other else None,
+                )
+                break
 
     def _withhold_impossible_parent_child_edges(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
