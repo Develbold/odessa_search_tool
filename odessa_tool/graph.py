@@ -4992,6 +4992,7 @@ class PersonGraph:
         # never sees the wrong edge at all. Always-run: this is a stated
         # structural contradiction, not a field-toggle repair.
         self._withhold_grandmother_mother_edges(variant_table, changes, log)
+        self._withhold_self_as_parent_child_edges(changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
         if same_content_duplicate_merge:
             # M077: the withhold passes above can leave an identity hollow
@@ -5505,6 +5506,40 @@ class PersonGraph:
             person = self._people[person_id]
             death = parse_date(person.death_year)
             if death is None:
+                continue
+            # A stated death year BEFORE the person's stated birth year is
+            # impossible for one life -- the strongest form of the borrowed
+            # death, and the one the identity resolution deliberately keeps
+            # note-only (M047/S03, M070/S02: when the death row's birth data
+            # agrees with the default, the impossibility stays a
+            # disagreement note instead of a split). The terminal pass
+            # withholds the death (INV-03 shape: the fact is rejected, the
+            # person is kept) -- the same policy the death-beyond-lifespan
+            # shape applies below. No owner is ever guessed (INV-02): a
+            # death before this person's birth belongs to someone born
+            # earlier, and no recorded statement positively identifies
+            # them.
+            if _death_precedes_birth(person.death_year, person.birth_year):
+                withdrawn_year = self._withhold_death_facts(person_id)
+                if withdrawn_year is None:  # defensive: the parse succeeded
+                    continue
+                note = (
+                    "Family consistency pass withheld this person's stated "
+                    f"death ({withdrawn_year}): the stated death year precedes "
+                    "the person's stated birth year, so the death cannot be "
+                    "this person's, and no same-named identity could be "
+                    "positively identified as its owner -- verify against the "
+                    "source documents."
+                )
+                if note not in person.notes:
+                    person.notes.append(note)
+                self._record_consistency_change(
+                    changes, logger,
+                    action="withhold-death",
+                    reason="death-before-birth",
+                    person_id=person_id,
+                    death_year=str(withdrawn_year),
+                )
                 continue
             birth_year = _extract_year(person.birth_year)
             event_years = self._dated_family_event_years(person_id)
@@ -9217,6 +9252,66 @@ class PersonGraph:
                     birth_year=child.birth_year,
                     death_year=mother.death_year,
                 )
+
+    def _withhold_self_as_parent_child_edges(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a parent-child edge whose two sides share one content id.
+
+        A FAM whose parent and child carry the same ``person_stable_id``
+        (identical name key and canonicalized vital content) states one
+        person on both sides of a parent-child fact, and a person cannot be
+        their own parent. The crawl splits the dateless same-named child
+        onto its own node, but when no record states a distinguishing datum
+        the two nodes' content ids stay byte-identical, so the export still
+        renders a father and a child a consumer cannot tell apart (the
+        measured father-as-own-child shape).
+
+        This is a terminal pass (always run, no field rollback) exactly like
+        the grandmother gate: the contradiction is structural and stated,
+        not a repair choice. INV-03 shape: ``withhold_relationship`` removes
+        the edge, keeps both Person nodes, and notes the reason on both. A
+        parent and child whose content differs (the child states its own
+        birth data) are never touched. Idempotent: the survivor leaves no
+        same-content parent-child edge behind.
+        """
+        _, _, parents_by = self._family_index()
+        for child_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if child_id not in self._people:
+                continue
+            child = self._people[child_id]
+            child_content = self.person_stable_id(child)
+            for parent_id in sorted(
+                set(parents_by.get(child_id, ())),
+                key=lambda pid: int(pid[1:]),
+            ):
+                parent = self._people.get(parent_id)
+                if parent is None:
+                    continue
+                if self.person_stable_id(parent) != child_content:
+                    continue
+                reason = (
+                    "parent and child share the same recorded content "
+                    "(name and vital data) -- one person cannot be their own parent"
+                )
+                note = (
+                    "Family consistency pass withheld the parent-child edge to "
+                    f"{child.display_name()} from {parent.display_name()}: {reason} "
+                    "-- verify against the source documents."
+                )
+                removed = self.withhold_relationship(
+                    parent_id, child_id, "parent-child", note,
+                )
+                if removed:
+                    self._record_consistency_change(
+                        changes, logger,
+                        action="withhold-edge",
+                        reason="self-as-parent",
+                        person_id=child_id,
+                        related_ids=(parent_id,),
+                        birth_year=child.birth_year,
+                        death_year=parent.death_year,
+                    )
 
     def _withhold_impossible_parent_child_edges(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
