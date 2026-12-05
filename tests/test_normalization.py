@@ -519,3 +519,43 @@ def test_umlaut_transliteration_surname_pair_is_one_identity():
     assert person_identity_key("Friedrich", _UMLAUT_SURNAME_B, table) == (
         person_identity_key("Friedrich", _UMLAUT_SURNAME_A, table)
     )
+
+
+# ---------------------------------------------------------------------------
+# The mother-cell surname pair (M081/S01). One Neu Arcis family writes the
+# mother's surname one way in the family sheet and the other way in a
+# register row, which split the stated couple into two identities and
+# exported a duplicate FAM under the second spelling. The fixed pair is the
+# curated-table answer (INV-02's one sanctioned merge mechanism), never a
+# similarity heuristic. One literal per line, per the house shape above:
+# never in a row-shaped literal, never beside a given name or a date in
+# committed text.
+# ---------------------------------------------------------------------------
+
+_MOTHER_SURNAME_A = "Zebt"
+_MOTHER_SURNAME_B = "Sept"
+
+
+def test_mother_cell_surname_pair_is_one_identity():
+    table = load_variant_table()
+    norm_a = normalize_name(_MOTHER_SURNAME_A)
+    norm_b = normalize_name(_MOTHER_SURNAME_B)
+    # The group's canonical (first) entry is spelling A.
+    assert table.resolve_surname(norm_a) == norm_a
+    assert table.resolve_surname(norm_b) == norm_a
+    # Both spellings fold onto one key, whichever order they arrive in, and
+    # the shared surname side is the canonical (first) spelling.
+    key_a = person_identity_key("Friedrich", _MOTHER_SURNAME_A, table)
+    key_b = person_identity_key("Friedrich", _MOTHER_SURNAME_B, table)
+    assert key_a == key_b
+    assert key_b == person_identity_key("Friedrich", _MOTHER_SURNAME_A, table)
+    assert key_b.surname == normalize_name(_MOTHER_SURNAME_A)
+
+
+def test_mother_cell_surname_pair_does_not_merge_different_given_names():
+    # Mirrors test_satellite_surname_group_does_not_merge_different_given_names:
+    # the pair merges spellings, never distinct people.
+    table = load_variant_table()
+    key_friedrich = person_identity_key("Friedrich", _MOTHER_SURNAME_A, table)
+    key_wilhelm = person_identity_key("Wilhelm", _MOTHER_SURNAME_B, table)
+    assert key_friedrich != key_wilhelm
