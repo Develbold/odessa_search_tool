@@ -11616,3 +11616,177 @@ second closure 180 -> 133 (51 -> 39 families); E3 male-as-wife went 11 -> 0
 and 1 -> 0. E2/E4/E6 counts also dropped as cascading side effects (e.g.
 death-before-birth 3 -> 2, gap<=0 4 -> 0, duplicate name+birth 18 -> 7).
 The full before/after table lives in the gitignored findings file.
+
+### 94a. M080 closeout (2026-12-05): E5+E4 implemented; the self-as-parent pair is repaired, and the FAMS/E2 criteria are re-scoped after measurement
+
+M080 committed two of the four deferred classes (D238): **E5** stronger
+identity disambiguation and **E4** stop inheriting a parent's birth year
+onto a same-named dateless child. **E2 and E6 stay deferred** for the
+reasons below. What landed, all exact-comparison only (INV-02, no
+similarity/edit distance):
+
+- **E5 seam 1, composite split key** (`graph.py`): `resolve_identity_suffix`
+mints `composite<16 hex>` from birth year + birth place + death year +
+death place whenever a fact states at least two of those datums. A
+single-datum fact keeps the historic canonical suffix byte-identically.
+A composite rejoin is exact-equality on every stated datum (no year
+tolerance), so a near-miss stays split. Name-free DEBUG ledger lines:
+`[identity-composite] action=mint|rejoin datums=N person=<id>`.
+- **E5 seam 2, data-less chronological edge gate** (`crawl.py`,
+`_apply_one_candidate`): a spouse candidate with no stated marriage year
+whose endpoints' resolved birth years are farther apart than
+`MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS` is withheld (`spouse-birth-gap`); the
+parent-child sanity gate now sees the row's *stated* child year. Both
+reject the edge only (INV-03, note on both endpoints) and emit
+`[candidate-ledger] ... reason=chronological-gap` (ids only). NOTE: this
+gate lives on the reviewed-candidate path (`apply_accepted_candidates`),
+which the CLI does not yet wire a `CandidateStore` into, so it does not
+affect a plain crawl export.
+- **E4, self-as-parent split** (`crawl.py`, person-facts degenerate
+same-name last resort): the death-stating precondition is gone; a dateless
+same-named child that the record's own parent-child fact resolves onto its
+same-named parent is split to `distinct-from-<parent-id>`. The row-identity
+function is kept structurally via `row_name_is_fact_subject` (register
+parent cells are False), so a bare parent cell still cannot claim the
+split. One name-free `[degenerate-split] action=split
+reason=dateless-same-name-child parent=<id> child_suffix=distinct-from-<id>
+source=person_fact` DEBUG line per split.
+
+**Census-instrument correction (important).** `.gsd/export_consistency_analysis.py`
+parsed `1 HUSB @I278@`/`1 CHIL @I16@` without stripping the `@...@`
+wrappers while keying persons without them, so E3 (wife-slot sex), E4
+(parent-child gap) and the new E4b (same-`_STID` parent+child) silently
+resolved nothing and always read 0. The pre-M080 "E4 gap<=0 is 0" claim
+in the M077/M080 plan was therefore vacuous: the corrected instrument
+reads **E4 = 4** on the larger 2026-12-04 closure export, one of which is the
+`@I16@`/`@I278@` self-as-parent pair (E4b = 1). The instrument is fixed
+(`_ref()` strips the wrappers) and E4b was added as the id- and name-free
+self-as-parent detector; it measures the same defect on a replay with a
+fresh id space.
+
+**Acceptance re-run (cache-only replay, current engine, 2026-12-05).**
+Both closures were replayed through `scripts/reexport_cache_only.py`
+(`--gedcom-export-all` added to that script so the closure GEDCOM is
+written; new tests in `tests/test_reexport_cache_only.py`) with the
+recorded config `--max-tree-search-depth 1 --max-generations 5
+--max-requests 5000 --max-docs-per-person 10 --delay 0`, output to
+`odessa_results/M080_closure_replay_fix2/` (gitignored). Provenance:
+
+| closure | hits | misses | live | degraded |
+|---|---|---|---|---|
+| smaller closure | 11,492 | 48 | 0 | yes (48 search POSTs for names the 2026-12-04 cache never held) |
+| larger closure | 13,691 | 0 | 0 | no (clean) |
+
+**Root cause and repair (2026-12-05).** The T01 person-fact branch was
+necessary but not sufficient. The measured family sheet prints the
+village on every `children:` row, so the dateless same-named child row
+states a birth *place* ("Lichtental") even though it states no birth
+year. Two guards required that place to be absent:
+`extraction._record_names_same_name_parent_child_edge` (the same-name
+cross-row merge) and the crawl person-facts degenerate branch. The
+child's fact therefore merged into the father's same-named fact and rode
+the father's 1841 birth year and 1908 death into the child identity. On
+the mother-side parent-child fact the child cell resolved to the default
+identity (the father) rather than the mother, so the child's `FAMC`
+stayed on that father-content node; withholding the father edge in the
+family-consistency pass did not remove the FAM grouping because the
+mother edge still held it, and E4b stayed 1.
+
+The repair has four clauses, all exact-comparison (INV-02, no
+similarity/edit distance):
+
+- `extraction._record_names_same_name_parent_child_edge`: "year-less"
+  means no birth *year* on the child side (a stated place is not a
+  disambiguator), and the parent/child assignment is order-independent.
+  The pcf child side must still state no year, so a b.-1937
+  collision-suffixed third row is never claimed.
+- `crawl.process_search_hit` person-facts degenerate branch: the guard is
+  year-only (`pf.birth_year is None and child_row_birth_year is None`); a
+  place that actually distinguishes the child would already have routed
+  it through its own suffix machinery.
+- `crawl.process_search_hit` pcf loop: the `distinct-from-{id}` split now
+  also fires when the child cell resolves to the **co-parent** (the
+  mother-side fact resolving the child to the father), minting the same
+  `distinct-from-{father}` identity the father-side fact mints, so both
+  parent edges land on one child node.
+- `graph._duplicate_merge_allowed`: a content-specific guard refuses
+  folding a duplicate of a same-named *parent* into its *child* (and vice
+  versa) while still collapsing a duplicate of the child into the child;
+  otherwise the post-crawl duplicate merge re-imported the father's
+  vitals after the split.
+
+Regression pins: `tests/test_extraction_family_sheet_emission.py::
+test_place_only_same_named_child_row_is_not_merged_into_the_parent_fact`,
+`tests/test_crawl_same_name_children.py::
+test_dateless_same_named_child_is_one_child_of_both_parents`, and
+`tests/test_same_name_duplicate_rejoin.py::
+test_father_duplicate_is_not_folded_into_his_place_only_same_named_child`.
+
+Census before (2026-12-04 exports) -> after (current-engine replay,
+2026-12-05), with the corrected instrument:
+
+| metric | larger before | larger after | smaller before | smaller after |
+|---|---|---|---|---|
+| individuals / families | 524 / 168 | 519 / 164 | 175 / 46 | 175 / 47 |
+| E1 remark names | 0 | 0 | 0 | 0 |
+| E2 death-before-birth | 4 | **5** | 0 | 0 |
+| E3 wife-slot SEX=M | 0 | 0 | 0 | 0 |
+| E4 parent-child gap<=0 | 4 | **2** | 0 | 0 |
+| E4b same-`_STID` parent+child | 1 | **0** | 0 | 0 |
+| E6 dup name+birth / identical-`_STID` | 12 / 5 | 10 / 3 | 1 / 0 | 1 / 0 |
+| max FAMS (holders) | **17 (1)** | **19 (1)** | 4 (1) | 4 (1) |
+
+**Verdict after the repair.** The E4 acceptance criterion is met: the
+`@I16@`/`@I278@` self-as-parent pair is gone (E4b = 0), the dateless
+same-named child is one distinct place-only identity parented by both
+parents, and E4 gap<=0 fell 4 -> 2 (the remaining two rows are the
+unrelated F146 family, not the pair). E1 and E3 remain 0.
+
+**Post-repair re-verification (2026-12-05, closing attempt).** The
+recorded fix2 outputs postdate every source change (last source write
+11:11; the larger closure finished 11:34) and were re-read with the
+corrected census instrument: the table's counts reproduce exactly
+(larger 519/164, E1 0, E2 5, E3 0, E4 2, E4b 0, E6 10/3, max FAMS 19;
+smaller 175/47, every defect class 0, E6 1/0, max FAMS 4). A structural
+probe of the larger closure confirms the old id pair no longer forms a
+parent-child edge (E4b 0) and finds exactly one dateless same-named
+child: place-only birth (no birth year), a distinct `_STID` from both
+parents, and `FAMC` on the family whose `HUSB` and `WIFE` are its two
+parents. The JSON golden probe again reads no identity-suffix value and
+`tests/golden/ground_truth_baseline.json` is unchanged (mtime
+2026-11-24), so no golden re-baseline was needed.
+
+The FAMS and E2 criteria are **not** met and are re-scoped rather than
+papered over. The larger replay is cache-clean but not scope-identical
+(519 vs 524 individuals), and the S02 chronological gate lives on the
+reviewed-candidate path (`apply_accepted_candidates`), which the CLI
+does not wire a `CandidateStore` into -- so a plain crawl export cannot
+exercise it, and the E5 FAMS drop it was meant to demonstrate is not
+measurable there. The replay's max-FAMS holder is a b.1886 Johann
+Mueller with 19 families (the original export's holder is a b.1889
+Johann Mueller with 17), a different identity under the composite key,
+not the same node gaining families. E2's 5th row (b.1889 / d.1883) is a
+fusion artifact in the replay's identity grouping. Both are recorded as
+follow-up work: wire the candidate store into the CLI crawl (or
+re-measure a comparable scope) before treating FAMS/E2 as an
+acceptance metric.
+
+**Golden re-baseline status.** No JSON golden changed under M080:
+`tests/fixtures/extraction_golden.json` carries no identity-suffix values,
+and `tests/golden/ground_truth_baseline.json` held when the real-corpus
+verdict gate was re-run on the repaired tree
+(`pytest -q tests/test_verdict_ground_truth_gate_real.py` -> 4 passed in
+654s). The only golden diff that landed in M080 is S01/T02's deliberate
+identity-suffix literal re-baseline (single year -> composite digest, list
+in that task's summary); S02 and S03 added new pins without changing any
+existing golden. So "the remaining goldens" needed no re-baseline, and the
+recorded before/after diff for this task is the census table above plus the
+S01/T02 suffix list.
+
+**Why E2 and E6 remain deferred (unchanged, D238).** E2's narrow withhold
+would reverse M047/S03 ("a lifespan data error, not a second person") and
+M070/S02 (death-before-birth as a split signal); the observed E2 cases are
+downstream of fusion. E6's identical-content rejoin despite differing
+parent columns would reverse the M077 "differing stated parent" refusal
+(D214) and is the §81 same-name day/month policy question.
+

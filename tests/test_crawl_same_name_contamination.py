@@ -36,7 +36,11 @@ import logging
 
 from odessa_tool import crawl
 from odessa_tool.config import CrawlConfig
-from odessa_tool.graph import PersonGraph, Relationship
+from odessa_tool.graph import (
+    PersonGraph,
+    Relationship,
+    _composite_identity_suffix,
+)
 from odessa_tool.models import Evidence
 from odessa_tool.normalization import load_variant_table
 
@@ -419,7 +423,7 @@ def test_rollback_flag_still_splits_a_contradicting_fact():
         _GIVEN_1882, _SURNAME, _VARIANTS, "1 Jan 1888", None, "1861", None,
     )
 
-    assert suffix == "1888"
+    assert suffix == _composite_identity_suffix("1 Jan 1888", None, "1861", None)
     split_off = graph.get_or_create_person(
         _GIVEN_1882, _SURNAME, _VARIANTS, 1, identity_suffix=suffix,
     )

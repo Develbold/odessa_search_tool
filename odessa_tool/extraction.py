@@ -3037,29 +3037,45 @@ def _record_names_same_name_parent_child_edge(
     signal: no data predicates, no chronology, no new comparison
     vocabulary (INV-02).
 
-    Conservative guards: the later row must be the data-less one and the
-    earlier row must state birth data -- when neither row states any, the
-    record cannot attribute the merged fields to either same-named row,
-    and the historical merged shape is kept (see the ambiguity residuals
-    documented for T04). The pcf's own child side must be data-less too:
-    a pcf whose child row states data refers to a collision-suffixed
-    third row (e.g. the three-Jakobs page's b.-1937 child), not to either
-    of the rows being merged -- so every documented merge that pins the
-    record-stated man's identity keeps working."""
-    if pf.birth_year is not None or pf.birth_place is not None:
-        return False  # the later row states its own birth data
-    if existing.birth_year is None and existing.birth_place is None:
-        return False  # both rows data-less: keep the historical merge
+    Conservative guards: exactly one of the two rows must be year-less
+    (the child side) and the other must state a birth year (the parent
+    side) -- when neither row states a year, the record cannot attribute
+    the merged fields to either same-named row, and the historical merged
+    shape is kept (see the ambiguity residuals documented for T04). A
+    place is NOT disambiguating here: the measured family-sheet shape
+    states the village on every children row, so a same-named child row
+    that states "Lichtental" but no birth year is still the year-less side
+    of the record's own parent->child statement -- requiring its place to
+    be absent let the parent's birth year and death fields ride into the
+    child's fact (M080/S03). The pcf's own child side must state no birth
+    year too: a pcf whose child row states a year refers to a
+    collision-suffixed third row (e.g. the three-Jakobs page's b.-1937
+    child), not to either of the rows being merged -- so every documented
+    merge that pins the record-stated man's identity keeps working.
+
+    Order-independent: extraction emits the husband row before the
+    children rows in the measured shape, but subject-relative emission
+    (INV-01) can hand the year-less row first on another visit. Either
+    assignment of existing/pf to parent/child is accepted; the pcf still
+    has to name the parent row on its parent side and the year-less row
+    on its child side."""
     existing_key = normalize_name(existing.raw_name)
     pf_key = normalize_name(pf.raw_name)
     if not existing_key or not pf_key:
         return False
+    existing_has_year = existing.birth_year is not None
+    pf_has_year = pf.birth_year is not None
+    if pf.birth_year is None and existing_has_year:
+        child_key, parent_key = pf_key, existing_key
+    elif existing.birth_year is None and pf_has_year:
+        child_key, parent_key = existing_key, pf_key
+    else:
+        return False
     for pcf in pcfs:
         if (
-            normalize_name(pcf.parent_name) == existing_key
-            and normalize_name(pcf.child_name) == pf_key
+            normalize_name(pcf.parent_name) == parent_key
+            and normalize_name(pcf.child_name) == child_key
             and pcf.child_birth_year is None
-            and pcf.child_birth_place is None
             and pcf.child_identity_suffix is None
         ):
             return True

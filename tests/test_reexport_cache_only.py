@@ -161,6 +161,25 @@ def test_search_subject_is_forwarded_to_the_cli(monkeypatch, tmp_path):
     assert "Falk, Karl" in argv
 
 
+def test_gedcom_export_all_is_forwarded_to_the_cli(monkeypatch, tmp_path):
+    """The acceptance census reads the blood-spouse-parents closure GEDCOM,
+    which only the CLI's --gedcom-export-all opt-in writes: the runner must
+    forward it, or a replayed export has no file to census."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    assert _reexport.main(_runner_args(tmp_path, "--gedcom-export-all")) == 0
+    assert "--gedcom-export-all" in captured["argv"]
+
+
+def test_gedcom_export_all_absent_by_default(monkeypatch, tmp_path):
+    """A default replay stays byte-identical to a plain crawl: the opt-in
+    export scopes are not silently added."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    assert _reexport.main(_runner_args(tmp_path)) == 0
+    assert "--gedcom-export-all" not in captured["argv"]
+
+
 def test_live_line_scan_counts_only_non_cached_request_lines(tmp_path):
     """The post-run scan: the engine's 'GET  #N'/'POST #N' debug lines are
     live requests; '(cached)' lines are not; other log lines never count."""

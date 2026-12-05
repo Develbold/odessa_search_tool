@@ -32,7 +32,7 @@ tests/test_death_data_identity_signal.py uses.
 
 from __future__ import annotations
 
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import PersonGraph, _composite_identity_suffix
 from odessa_tool.models import Person
 from odessa_tool.normalization import load_variant_table
 
@@ -182,7 +182,7 @@ def test_birth_year_conflict_still_splits():
     graph, default = _graph_with_default(birth_year="1 Jan 1907", birth_place="Arzis")
 
     suffix = _resolve(graph, birth_year="1870", birth_place="Arzis")
-    assert suffix == "1870"
+    assert suffix == _composite_identity_suffix("1870", "Arzis", None, None)
 
     other = _mention(graph, birth_year="1870", birth_place="Arzis")
     assert other.id != default.id
@@ -258,7 +258,7 @@ def test_death_before_birth_still_splits():
     # data alone does not split; the 1890 death preceding the 1907 birth
     # does.
     suffix = _resolve(graph, birth_year="1 Jan 1889", death_year="1890")
-    assert suffix == "1889"
+    assert suffix == _composite_identity_suffix("1 Jan 1889", None, "1890", None)
 
     infant = _mention(graph, birth_year="1 Jan 1889", death_year="1890")
     assert infant.id != default.id

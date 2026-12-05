@@ -44,6 +44,11 @@ import logging
 import pytest
 
 from odessa_tool import crawl
+from odessa_tool.candidate_facts import (
+    CandidateFact,
+    CandidateStore,
+    candidate_stable_id,
+)
 from odessa_tool.graph import PersonGraph
 from odessa_tool.models import Person
 from odessa_tool.normalization import load_variant_table
@@ -686,3 +691,136 @@ def test_two_subject_rows_resolving_elsewhere_keep_the_visited_default_anchor():
         "keep the historic visited-node anchor"
     )
     assert split_off.id not in spouses
+
+
+# ---------------------------------------------------------------------------
+# M080/S02 (T02): the data-less chronological gate on the APPLY path
+# ---------------------------------------------------------------------------
+#
+# The document path's spouse candidates carry a marriage year or enough
+# structured data for ``sanity.check_marriage``; a review-store SPOUSE
+# candidate that states neither a marriage year nor either person's birth
+# data has only the two resolved Person years to go on. When those are a
+# biological generation apart the union is withheld (INV-03: edge only, both
+# people stay, a reviewable note on each endpoint), never fused onto the
+# same-named spouse of another generation. Everything here runs through the
+# real ``apply_accepted_candidates`` seam.
+
+_GAP_SPOUSE_URL = "https://example.invalid/s05_gap_spouse.txt"
+_GAP_SPOUSE_SNIPPET = "Johann Mueller | Anna Weber | Arzis"
+
+
+def _gap_spouse_candidate(**overrides) -> CandidateFact:
+    """A SPOUSE row stating no marriage year and no birth data of its own."""
+    fields = dict(
+        format="SPOUSE",
+        kind="spouse",
+        role="husband",
+        subject_name="Johann Mueller",
+        relative_name="Anna Weber",
+        document_url=_GAP_SPOUSE_URL,
+        row_index=0,
+        evidence_snippet=_GAP_SPOUSE_SNIPPET,
+    )
+    fields.update(overrides)
+    return CandidateFact(**fields)
+
+
+def _accepted_store(tmp_path, fact: CandidateFact) -> CandidateStore:
+    store = CandidateStore(tmp_path / "candidates.jsonl")
+    store.record_candidate(fact)
+    store.set_status(candidate_stable_id(fact), "accepted")
+    return store
+
+
+def _spouse_gap_graph(subject_year: str | None, relative_year: str | None):
+    graph = PersonGraph()
+    subject = graph.get_or_create_person("Johann", "Mueller", _VARIANTS, 0)
+    graph.merge_person_attrs(subject.id, birth_year=subject_year)
+    relative = graph.get_or_create_person("Anna", "Weber", _VARIANTS, 0)
+    graph.merge_person_attrs(relative.id, birth_year=relative_year)
+    return graph, subject, relative
+
+
+def _chronological_ledger_lines(caplog) -> list[str]:
+    return [
+        record.getMessage() for record in caplog.records
+        if "[candidate-ledger]" in record.getMessage()
+        and "decision=withhold" in record.getMessage()
+        and "reason=chronological-gap" in record.getMessage()
+    ]
+
+
+def test_data_less_spouse_candidate_with_a_generation_gap_is_withheld(tmp_path, caplog):
+    """The E5 Johann Mueller shape: an undated union whose resolved birth
+    years are 64 years apart is not one marriage. The edge is withheld, both
+    Person nodes stay, both carry the reviewable note, and one name-free
+    ledger line records the decision."""
+    graph, subject, relative = _spouse_gap_graph("1874", "1810")
+    fact = _gap_spouse_candidate()
+    store = _accepted_store(tmp_path, fact)
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.withheld
+    assert outcome.code == crawl.CANDIDATE_WITHHOLD_SPOUSE_BIRTH_GAP
+    assert outcome.decision == crawl.CANDIDATE_APPLY_WITHHELD
+    assert not list(graph.relationships()), "no FAMS edge may be added"
+
+    # INV-03: the failed check rejects the edge, never the person.
+    assert {person.id for person in graph.people()} == {subject.id, relative.id}
+    for person in (subject, relative):
+        assert any(
+            "Not linked as spouse" in note
+            and "no marriage year" in note
+            and "years apart" in note
+            for note in person.notes
+        ), f"the withheld edge must carry its note on {person.id}"
+
+    # Slice verification: one ledger line naming the reason and the two ids,
+    # and never a name, year or snippet (INV-05 / the M050 convention).
+    lines = _chronological_ledger_lines(caplog)
+    assert len(lines) == 1, lines
+    (line,) = lines
+    assert f"subject={subject.id}" in line
+    assert f"relative={relative.id}" in line
+    for forbidden in (
+        "Johann", "Mueller", "Anna", "Weber",
+        "1874", "1810", _GAP_SPOUSE_SNIPPET,
+    ):
+        assert forbidden not in line, f"{forbidden!r} leaked into the ledger line"
+
+
+def test_data_less_spouse_candidate_with_plausible_years_is_not_withheld(tmp_path):
+    """Non-vacuity: a data-less union 6 years apart is plausible and stays."""
+    graph, subject, relative = _spouse_gap_graph("1874", "1880")
+    fact = _gap_spouse_candidate()
+    store = _accepted_store(tmp_path, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.applied
+    assert outcome.decision == crawl.CANDIDATE_APPLY_APPLIED
+    (rel,) = list(graph.relationships())
+    assert rel.type == "spouse"
+    assert {rel.person_a, rel.person_b} == {subject.id, relative.id}
+    assert all(not person.notes for person in graph.people())
+
+
+def test_spouse_candidate_with_stated_birth_data_is_not_withheld_by_the_gate(tmp_path):
+    """A candidate whose row states both birth years is corroborated: the
+    years agree with the graph, so the union is applied and the gate leaves
+    no note behind."""
+    graph, subject, relative = _spouse_gap_graph("1874", "1880")
+    fact = _gap_spouse_candidate(
+        subject_birth_year=1874, relative_birth_year=1880,
+    )
+    store = _accepted_store(tmp_path, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.applied
+    assert outcome.decision == crawl.CANDIDATE_APPLY_APPLIED
+    assert len(list(graph.relationships())) == 1
+    assert all(not person.notes for person in graph.people())

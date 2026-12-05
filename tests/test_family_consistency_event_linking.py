@@ -529,3 +529,171 @@ def test_marriage_year_projection_follows_a_merge():
 
     assert duplicate.id not in {person.id for person in graph.people()}
     assert graph._dated_marriage_years(keeper.id) == [1850]
+
+
+# ---------------------------------------------------------------------------
+# 9. A death row naming the grandmother as the mother loses that edge (M081/S01)
+# ---------------------------------------------------------------------------
+
+# The curated Zebt/Sept fold (M081/S01). One literal per line, per the house
+# fixture shape (INV-05): never row-shaped, never beside a given name.
+_GRANDMOTHER_SURNAME_A = "Zebt"
+_GRANDMOTHER_SURNAME_B = "Sept"
+
+
+def test_grandmother_named_as_mother_withholds_that_edge_and_keeps_people():
+    """The document-order-independent half of the register grandmother gate.
+
+    A death register row that names the father's own mother as the child's
+    mother is only recognisable once both edges exist. With the father's
+    parent already recorded, the stated "mother" IS the grandmother node, so
+    the pass withholds her edge to the child and keeps both people (INV-03).
+    """
+    graph = PersonGraph()
+    grandmother = _person(
+        graph, "Rosine", _GRANDMOTHER_SURNAME_B,
+        birth_year="1 Jan 1820", birth_place="Neu Arcis", sex="F",
+    )
+    father = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+    )
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="12 Mar 1868")
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, grandmother.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, grandmother.id, child.id, "parent-child")
+    assert _has_edge(graph, father.id, child.id, "parent-child")
+    ids = {person.id for person in graph.people()}
+    assert grandmother.id in ids
+    assert child.id in ids
+    withheld = [
+        change for change in _changes(changes, "withhold-edge")
+        if change.reason == "grandmother-as-mother"
+    ]
+    assert len(withheld) == 1
+    assert withheld[0].person_id == child.id
+    assert grandmother.id in withheld[0].related_ids
+    notes = " ".join(child.notes) + " " + " ".join(grandmother.notes)
+    assert "grandmother" in notes
+    assert "recorded mother" in notes
+
+
+def test_grandmother_match_uses_the_curated_surname_fold_not_spelling():
+    """The stated mother's surname is written one way in the family sheet and
+    another in the register (the Zebt/Sept pair). The pass compares
+    ``person_identity_key`` -- the curated variant table is the one sanctioned
+    fold (INV-02) -- so the two spellings still match the grandmother, while a
+    different given name never does.
+    """
+    graph = PersonGraph()
+    grandmother = _person(
+        graph, "Rosine", _GRANDMOTHER_SURNAME_B, sex="F",
+    )
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="1868")
+    # A separate identity for the register's spelling of the same woman: the
+    # graph can hold it as an over-split (MEM119), and the variant fold is
+    # what lets the pass still recognise her.
+    stated_mother = _person(
+        graph, "Rosine", _GRANDMOTHER_SURNAME_A, suffix="register", sex="F",
+    )
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, stated_mother.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, stated_mother.id, child.id, "parent-child")
+    assert stated_mother.id in {person.id for person in graph.people()}
+    withheld = [
+        change for change in _changes(changes, "withhold-edge")
+        if change.reason == "grandmother-as-mother"
+    ]
+    assert len(withheld) == 1
+    assert withheld[0].person_id == child.id
+    assert stated_mother.id in withheld[0].related_ids
+
+
+def test_unrelated_wife_is_not_mistaken_for_the_grandmother():
+    """A mother whose identity key differs from every recorded parent of the
+    father keeps her edge: missing or different data is not a contradiction
+    (the negative half of the name-keyed gate)."""
+    graph = PersonGraph()
+    grandmother = _person(graph, "Rosine", _GRANDMOTHER_SURNAME_B, sex="F")
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    mother = _person(graph, "Katharina", "Quellmoor", sex="F")
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="1868")
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, mother.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _has_edge(graph, mother.id, child.id, "parent-child")
+    assert not any(
+        change.reason == "grandmother-as-mother" for change in changes
+    )
+
+
+def test_grandmother_gate_is_idempotent_and_leaves_missing_data_alone():
+    """A second reconcile call finds nothing (the survivor leaves one parent),
+    and shapes outside the pass's contract -- a third recorded parent, or a
+    parent of unrecorded sex -- are left to the duplicate predicate rather
+    than guessed at (INV-02/INV-03)."""
+    graph = PersonGraph()
+    grandmother = _person(graph, "Rosine", _GRANDMOTHER_SURNAME_B, sex="F")
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="1868")
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, grandmother.id, child.id, "parent-child")
+
+    first = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+    second = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, grandmother.id, child.id, "parent-child")
+    assert not any(
+        change.reason == "grandmother-as-mother" for change in second
+    ), "a re-run must not re-record the same withhold"
+    assert len([c for c in first if c.reason == "grandmother-as-mother"]) == 1
+    assert grandmother.id in {person.id for person in graph.people()}
+
+    # A third recorded parent: over MAX_PARENTS_PER_CHILD, an identity question
+    # for the duplicate predicate -- the grandmother pass must not touch it.
+    other = _person(graph, "Katharina", "Quellmoor", suffix="third", sex="F")
+    wider_child = _person(graph, "Christina", "Kienholz", birth_year="1870")
+    _edge(graph, father.id, wider_child.id, "parent-child")
+    _edge(graph, other.id, wider_child.id, "parent-child")
+    _edge(graph, grandmother.id, wider_child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not any(
+        change.reason == "grandmother-as-mother" for change in changes
+    )
+    assert _has_edge(graph, grandmother.id, wider_child.id, "parent-child")
+
+
+def test_grandmother_gate_skips_a_parent_with_unrecorded_sex():
+    """Sex is only ever a stated row label (D-14): without one the pair is
+    missing data, not the grandmother contradiction, so the edge stands."""
+    graph = PersonGraph()
+    grandmother = _person(graph, "Rosine", _GRANDMOTHER_SURNAME_B, sex="F")
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    # No ``sex`` attr: the register row labelled no parent cell.
+    unstated = _person(graph, "Rosine", _GRANDMOTHER_SURNAME_A, suffix="unstated")
+    child = _person(graph, "Gottlieb", "Kienholz", birth_year="1868")
+    _edge(graph, grandmother.id, father.id, "parent-child")
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, unstated.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _has_edge(graph, unstated.id, child.id, "parent-child")
+    assert not any(
+        change.reason == "grandmother-as-mother" for change in changes
+    )
