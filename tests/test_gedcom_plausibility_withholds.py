@@ -406,3 +406,52 @@ def test_opposite_sex_spouse_edge_is_kept():
     assert _has_edge(graph, husband.id, wife.id, "spouse")
     assert graph.recorded_marriage(husband.id, wife.id) == ("1892", "Leipzig")
     assert _changes(changes, "withhold-edge") == []
+
+
+# ---------------------------------------------------------------------------
+# The terminal death-before-birth sweep catches a pair a later merge creates
+# ---------------------------------------------------------------------------
+
+def test_terminal_sweep_withholds_a_merge_created_death_before_birth():
+    # A birth-dated identity that later gains a death-only same-named
+    # fragment through the duplicate merge re-creates the impossible pair
+    # AFTER the early death-relocation pass has run; the terminal sweep is
+    # the re-check.
+    graph = PersonGraph()
+    person = _person(
+        graph, "Christian", "Kienholz",
+        birth_year="23 Jul 1877", birth_place="Leipzig", sex="M",
+    )
+
+    graph.merge_person_attrs(
+        person.id, death_year="1867", death_place="Leipzig",
+        fact_sources={"death_year": FactSource(_URL, "death row")},
+    )
+
+    changes: list = []
+    graph._withhold_death_before_birth_deaths(changes, _LOG)
+
+    assert person.death_year is None
+    assert person.death_place is None
+    assert any(
+        "withheld this person's stated death (1867)" in note
+        for note in person.notes
+    )
+    withheld = _changes(changes, "withhold-death")
+    assert len(withheld) == 1
+    assert withheld[0].reason == "death-before-birth"
+
+
+def test_terminal_sweep_is_idempotent():
+    graph = PersonGraph()
+    person = _person(
+        graph, "Christian", "Kienholz",
+        birth_year="23 Jul 1877", death_year="1867",
+    )
+
+    graph._withhold_death_before_birth_deaths([], _LOG)
+    changes_again: list = []
+    graph._withhold_death_before_birth_deaths(changes_again, _LOG)
+
+    assert person.death_year is None
+    assert _changes(changes_again, "withhold-death") == []

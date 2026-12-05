@@ -5015,9 +5015,6 @@ class PersonGraph:
         # never sees the wrong edge at all. Always-run: this is a stated
         # structural contradiction, not a field-toggle repair.
         self._withhold_grandmother_mother_edges(variant_table, changes, log)
-        self._withhold_self_as_parent_child_edges(changes, log)
-        self._withhold_same_sex_spouse_edges(changes, log)
-        self._withhold_impossible_marriages(changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
         if same_content_duplicate_merge:
             # M077: the withhold passes above can leave an identity hollow
@@ -5035,6 +5032,18 @@ class PersonGraph:
         # Last, so the notes describe the surviving identities rather than a
         # pair a later sub-pass went on to merge or move.
         self._note_withheld_duplicate_restatements(variant_table, log)
+        # The terminal plausibility withholds, deliberately AFTER the final
+        # merge: the duplicate merge (and its same-content re-run) can fuse
+        # two same-named nodes and recreate any of these impossible shapes
+        # -- a death-only fragment onto a birth-dated identity, a spouse
+        # edge between two people of one recorded sex, a marriage predating
+        # a spouse's birth, a parent-child pair sharing one content id.
+        # Every one of them is idempotent, so the early withhold (where one
+        # exists) and this re-check never double-record a change.
+        self._withhold_self_as_parent_child_edges(changes, log)
+        self._withhold_same_sex_spouse_edges(changes, log)
+        self._withhold_impossible_marriages(changes, log)
+        self._withhold_death_before_birth_deaths(changes, log)
         return changes
 
     @staticmethod
@@ -5457,6 +5466,64 @@ class PersonGraph:
         ]
         return str(death.year)
 
+    def _withhold_death_before_birth(
+        self, person_id: str,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> bool:
+        """Withhold a stated death whose year precedes the person's stated
+        birth year (INV-03 shape: the fact is rejected, the person is kept).
+
+        The identity-resolution policy deliberately keeps the impossible
+        pair note-only (M047/S03, M070/S02), so it reaches the finished
+        graph; the death-relocation sub-pass calls this early so the later
+        sub-passes never reason from the impossible death, and the terminal
+        sweep calls it again after every merge (the duplicate merge can fuse
+        a death-only fragment back onto a birth-dated identity). No owner is
+        ever guessed (INV-02): a death before this person's birth belongs to
+        someone born earlier, and no recorded statement positively
+        identifies them. Returns True when a death was withheld.
+        """
+        person = self._people.get(person_id)
+        if person is None:
+            return False
+        if not _death_precedes_birth(person.death_year, person.birth_year):
+            return False
+        withdrawn_year = self._withhold_death_facts(person_id)
+        if withdrawn_year is None:  # defensive: the parse succeeded above
+            return False
+        note = (
+            "Family consistency pass withheld this person's stated "
+            f"death ({withdrawn_year}): the stated death year precedes "
+            "the person's stated birth year, so the death cannot be "
+            "this person's, and no same-named identity could be "
+            "positively identified as its owner -- verify against the "
+            "source documents."
+        )
+        if note not in person.notes:
+            person.notes.append(note)
+        self._record_consistency_change(
+            changes, logger,
+            action="withhold-death",
+            reason="death-before-birth",
+            person_id=person_id,
+            death_year=str(withdrawn_year),
+        )
+        return True
+
+    def _withhold_death_before_birth_deaths(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """The terminal re-check of the death-before-birth withhold, run
+        after every merge in the reconcile pass (the duplicate merge and its
+        final re-run can fuse a death-only same-named fragment onto a
+        birth-dated identity, recreating the impossible pair the early
+        sub-pass already withheld once). Idempotent: the survivor holds no
+        death-before-birth pair, so a second call finds nothing."""
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if person_id not in self._people:
+                continue
+            self._withhold_death_before_birth(person_id, changes, logger)
+
     def _relocate_impossible_family_death(
         self, variant_table: VariantTable,
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
@@ -5537,34 +5604,13 @@ class PersonGraph:
             # death, and the one the identity resolution deliberately keeps
             # note-only (M047/S03, M070/S02: when the death row's birth data
             # agrees with the default, the impossibility stays a
-            # disagreement note instead of a split). The terminal pass
-            # withholds the death (INV-03 shape: the fact is rejected, the
-            # person is kept) -- the same policy the death-beyond-lifespan
-            # shape applies below. No owner is ever guessed (INV-02): a
-            # death before this person's birth belongs to someone born
-            # earlier, and no recorded statement positively identifies
-            # them.
-            if _death_precedes_birth(person.death_year, person.birth_year):
-                withdrawn_year = self._withhold_death_facts(person_id)
-                if withdrawn_year is None:  # defensive: the parse succeeded
-                    continue
-                note = (
-                    "Family consistency pass withheld this person's stated "
-                    f"death ({withdrawn_year}): the stated death year precedes "
-                    "the person's stated birth year, so the death cannot be "
-                    "this person's, and no same-named identity could be "
-                    "positively identified as its owner -- verify against the "
-                    "source documents."
-                )
-                if note not in person.notes:
-                    person.notes.append(note)
-                self._record_consistency_change(
-                    changes, logger,
-                    action="withhold-death",
-                    reason="death-before-birth",
-                    person_id=person_id,
-                    death_year=str(withdrawn_year),
-                )
+            # disagreement note instead of a split). Withheld here (INV-03
+            # shape: the fact is rejected, the person is kept) so the later
+            # sub-passes never reason from the impossible death. The shared
+            # helper also runs as the terminal sweep, because the duplicate
+            # merge can fuse a death-only fragment back onto a birth-dated
+            # identity after this pass has run.
+            if self._withhold_death_before_birth(person_id, changes, logger):
                 continue
             birth_year = _extract_year(person.birth_year)
             event_years = self._dated_family_event_years(person_id)
