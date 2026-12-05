@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 
 from .models import Person
+from .months import MONTH_NUMBERS, MONTH_TOKEN_RE
 
 MIN_PARENT_CHILD_GAP_YEARS = 12
 # Upper bounds on the parent/child birth-year gap, split by the parent's
@@ -47,11 +48,10 @@ MIN_SIBLING_GAP_DAYS = 270  # ~9 months; only enforced when a full day+month+yea
 # pre-marital birth.
 MAX_MARRIAGE_AFTER_CHILD_BIRTH_YEARS = 1
 
-_MONTH_NUMBERS = {
-    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
-}
-_DATE_FIELD_RE = re.compile(r"^(?:(?P<day>\d{1,2})\s+)?(?:(?P<month>[A-Za-z]+)\.?\s+)?(?P<year>\d{3,4})$")
+_MONTH_NUMBERS = MONTH_NUMBERS
+_DATE_FIELD_RE = re.compile(
+    rf"^(?:(?P<day>\d{{1,2}})\s+)?(?:(?P<month>{MONTH_TOKEN_RE})\.?\s+)?(?P<year>\d{{3,4}})$"
+)
 
 
 @dataclass(frozen=True)

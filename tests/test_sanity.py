@@ -10,6 +10,7 @@ from odessa_tool.sanity import (
     check_parent_child_birth_data,
     check_siblings,
     check_spouse_sex,
+    parse_date,
 )
 
 
@@ -249,3 +250,25 @@ def test_check_spouse_sex_keeps_an_unrecorded_sex_the_ordinary_missing_data_case
 
 def test_check_spouse_sex_keeps_two_differently_recorded_sexes():
     assert check_spouse_sex(_person(sex="M"), _person(sex="F")) is None
+
+
+def test_parse_date_recognizes_german_month_names():
+    """German month spellings that don't share an English 3-letter prefix
+    (Mai, März/Maerz, Okt, Dez) must resolve to the right month+day."""
+    for raw, expected in {
+        "5 Mai 1901": (1901, 5, 5),
+        "18 März 1830": (1830, 3, 18),
+        "18 Maerz 1830": (1830, 3, 18),
+        "18 Mär 1830": (1830, 3, 18),
+        "18 Okt 1830": (1830, 10, 18),
+        "18 Oktober 1830": (1830, 10, 18),
+        "18 Dez 1830": (1830, 12, 18),
+        "18 Dezember 1830": (1830, 12, 18),
+        # English + shared-prefix German still resolve
+        "18 Jan 1830": (1830, 1, 18),
+        "18 Januar 1830": (1830, 1, 18),
+        "Nov 1883": (1883, 11, None),
+    }.items():
+        d = parse_date(raw)
+        assert d is not None, raw
+        assert (d.year, d.month, d.day) == expected, raw

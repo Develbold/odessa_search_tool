@@ -56,6 +56,7 @@ from .graph import (
     _extract_year,
 )
 from .models import DeathContext, RelationCandidate, RelationType
+from .months import MONTH_NAME_RE
 from .normalization import (
     VariantTable,
     _default_variant_table,
@@ -293,7 +294,7 @@ def _emigration_destination_with_year(
     return destination, match.group("year")
 
 
-_MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
+_MONTH_RE = MONTH_NAME_RE
 _DATE_SPAN_RE = re.compile(rf"^(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}}\b", re.IGNORECASE)
 _DATE_WITH_PLACE_RE = re.compile(
     rf"^(?P<date>(?:\d{{1,2}}\s+)?(?:{_MONTH_RE}\.?\s+)?\d{{3,4}})\s*(?:in\s+(?P<place>.+))?$",

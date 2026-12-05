@@ -120,6 +120,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Sequence
 
+from .months import MONTH_ONLY_RE
+
 logger = logging.getLogger("odessa")
 
 #: Parser-version stamp.  Fold it into ``non_bessarabian.PARSER_VERSION`` at
@@ -281,9 +283,7 @@ _YEAR_RE = re.compile(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)")
 #: A month token, used only to decide whether a *single* GEDLIST sigil value
 #: is a date or a place (a value with neither a year nor a month cannot be a
 #: date, so it is the place).
-_MONTH_RE = re.compile(
-    r"(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b"
-)
+_MONTH_RE = re.compile(MONTH_ONLY_RE, re.IGNORECASE)
 
 #: ``Abt``/``about``/``ca.`` prefixed dates, which carry no four-digit year but
 #: are still dates (``Abt 1801``).
