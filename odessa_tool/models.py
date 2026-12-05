@@ -91,6 +91,7 @@ STATEMENT_FIELDS: tuple[str, ...] = (
     "sex",
     "death_context",
     "emigration_destination",
+    "emigration_year",
 )
 
 
@@ -291,6 +292,7 @@ class Person:
         death_context: Optional[DeathContext] = None,
         death_kind: Optional[str] = None,
         emigration_destination: Optional[str] = None,
+        emigration_year: Optional[str] = None,
         notes: Optional[list[str]] = None,
         sources: Optional[list[str]] = None,
         depth_discovered: int = 0,
@@ -327,6 +329,7 @@ class Person:
             ("death_place", death_place),
             ("death_context", death_context),
             ("emigration_destination", emigration_destination),
+            ("emigration_year", emigration_year),
         ):
             if value is not None and value != "":
                 self._assign_scalar(field_name, value)
@@ -420,6 +423,18 @@ class Person:
     @emigration_destination.setter
     def emigration_destination(self, value: Optional[str]) -> None:
         self._assign_scalar("emigration_destination", value)
+
+    @property
+    def emigration_year(self) -> Optional[str]:
+        """The year a dated emigration remark ("m. <name>, 1910 to
+        <destination>") states, as its own literal -- or None. A distinct
+        field from ``emigration_destination``: the whole-cell "to Canada"
+        shape has a destination but no year."""
+        return self._derived("emigration_year")
+
+    @emigration_year.setter
+    def emigration_year(self, value: Optional[str]) -> None:
+        self._assign_scalar("emigration_year", value)
 
     # -- the one statement funnel ---------------------------------------
 

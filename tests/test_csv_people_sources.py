@@ -35,6 +35,7 @@ STATEMENT_SOURCE_COLUMNS = [
     "death_place_sources",
     "death_context_sources",
     "emigration_destination_sources",
+    "emigration_year_sources",
 ]
 
 #: The pre-D196 header, in its original order. No existing column moved.

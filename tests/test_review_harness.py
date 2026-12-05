@@ -64,6 +64,7 @@ import pytest
 from odessa_tool import cli, crawl, extraction, registers, review_replay, review_harness as rh
 from odessa_tool import review_verdicts
 from odessa_tool import sanity
+from odessa_tool.graph import _composite_identity_suffix
 from odessa_tool.models import DeathContext, SearchHit
 from odessa_tool.review_export import _document_filename
 from odessa_tool.review_verdicts import VerdictStore
@@ -2905,7 +2906,11 @@ def test_recall_same_named_gap_is_disambiguated_through_the_identity_index(expor
     identities = replay.identity_keys_for(wilhelm)
     assert identities == (
         (wilhelm.given, wilhelm.surname, None),
-        (wilhelm.given, wilhelm.surname, "1870"),
+        (
+            wilhelm.given,
+            wilhelm.surname,
+            _composite_identity_suffix("1870", "Waldheim", None, None),
+        ),
     )
     ids = [replay.identity_index[key] for key in identities]
     assert len(set(ids)) == 2

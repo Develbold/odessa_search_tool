@@ -725,13 +725,19 @@ def test_kinship_files_are_the_only_addition_to_an_export_directory(tmp_path, mo
     assert cli.main([*argv, "--no-kinship-graph"]) == 0
     baseline = _export_files(output_dir)
     baseline_names = {
-        path.name for path in output_dir.iterdir() if path.suffix != ".log"
+        path.name
+        for path in output_dir.iterdir()
+        if path.suffix != ".log" and not path.name.startswith("search_log_")
     }
 
     # With kinship files: same exports byte-for-byte, plus exactly two files.
     assert cli.main(argv) == 0
     after = _export_files(output_dir)
-    after_names = {path.name for path in output_dir.iterdir() if path.suffix != ".log"}
+    after_names = {
+        path.name
+        for path in output_dir.iterdir()
+        if path.suffix != ".log" and not path.name.startswith("search_log_")
+    }
 
     assert after == baseline
     assert after_names - baseline_names == {

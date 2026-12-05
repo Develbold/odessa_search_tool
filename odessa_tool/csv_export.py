@@ -13,7 +13,6 @@ from pathlib import Path
 from .graph import PersonGraph
 from .models import Person
 
-
 #: The per-field statement-source columns appended after ``sources``
 #: (D196). ``sex`` is deliberately excluded from the widened CSV: the
 #: review export's statement block covers it, and the CSV reviewer only
@@ -28,6 +27,7 @@ _STATEMENT_SOURCE_FIELDS: tuple[str, ...] = (
     "death_place",
     "death_context",
     "emigration_destination",
+    "emigration_year",
 )
 
 

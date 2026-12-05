@@ -11611,3 +11611,58 @@ and the live-signoff checklist item -- are PREPARED at the v0.4.0 tag
 with publication deferred: no PR filed, no push, no remote mutation.
 This note is the single record of the disposition; the execution is never
 repeated and this record is never re-written (E11).
+## 95. M-2 live-signoff lesson and the gsd-path/odessa-mcp-M002 closeout (2026-12-04)
+
+**The live-signoff lesson.** The M002 children-fix pin (`5b863576`)
+carried a member-side enqueue: each surname-less family-sheet child was
+queued as a terminal direct-search subject under the sheet surname
+(`CrawlConfig.search_family_sheet_children`, default-on). At that pin's
+live signoff, a cold search by a child's own name through the site's
+two-order query (`odessa_tool/site.py` literal `given surname` /
+`surname given` phrases) returned `match_status=matched` with 0 facts in
+34 requests -- the child row carries no surname, and neither exact-order
+phrase can match it. The same pin's parent-route cold crawl reached both
+fixture child rows as terminal subjects:
+`children_bound=2/2 identity_signals=10 distinct_person_ids=2/2
+facts=429 requests=126 collections=16`. The two runs measure different
+things: the own-name search exercises the site's query semantics, while
+the terminal-subject enqueue is exercised by a parent-route crawl. At the
+v0.4.0 tag the site gained the third, proximity query (section 93), and
+the operator-run spike at the tag recorded a cold crawl by a child-only
+record's own name landing that person's own facts -- so the own-name
+search is the right live vehicle on the tag and was the wrong one at the
+old pin.
+
+**Checklist (durable member-work item; name-free).** Before any
+member-side live signoff of child reachability:
+
+1. Name the pin and its own-name query construction first -- the query
+   list is the thing under test (`search_all_categories`; at the tag the
+   two exact orders plus the proximity query).
+2. A live cold child-own-name search that returns `matched` with 0 facts
+   does not disprove a member-side terminal-subject enqueue: the enqueue
+   is exercised by a cold parent-route crawl, never an own-name search.
+3. Record both runs name-free -- status, request counts and bound-row
+   counts only (`matched`, `children_bound`, `facts`, `requests`,
+   `collections`); the subject identities never enter a tracked file.
+
+**Reproduction.** Live, name-free: (a) a cold crawl rooted at the parent
+subject with `search_family_sheet_children` default-on at the pin -- the
+`children_bound`/`facts`/`requests` summary line; (b) a cold crawl rooted
+at one child-only subject's own name -- `matched` with 0 facts at the old
+pin. On the v0.4.0 tag the own-name shape (b) is the spike: a cold crawl
+by the child-only record's own name lands that person's own facts
+(env-gated operator evidence, name-free).
+
+**M002 closeout (recorded once, E11).** Member `odessa-search-tool`,
+branch `gsd-path/odessa-mcp-M002` (base `3b6093f`, reviewed head
+`5b863576`): disposition recorded in the program member-lock -- withdrawn,
+owner ruling 2026-12-02; PR #1 closed superseded; content not landed
+upstream. Per INTENT C5 (owner ruling 2026-12-04) the closeout is
+documentation-only: the branch `gsd-path/odessa-mcp-M002` is RETAINED on
+the upstream remote, and the upstream filings -- the `.gitignore`
+`verification-fixtures.json` line, the revised feature-request document,
+and the live-signoff checklist item -- are PREPARED at the v0.4.0 tag
+with publication deferred: no PR filed, no push, no remote mutation.
+This note is the single record of the disposition; the execution is never
+repeated and this record is never re-written (E11).

@@ -19,7 +19,7 @@ Every name is drawn from the committed synthetic pool (INV-05).
 
 from __future__ import annotations
 
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import PersonGraph, _composite_identity_suffix
 from odessa_tool.models import Person
 from odessa_tool.normalization import load_variant_table
 
@@ -104,7 +104,7 @@ def test_same_place_death_before_birth_splits_on_distinct_stated_years():
         birth_place=PLACE,
         death_year="1890",
     )
-    assert suffix == "1894"
+    assert suffix == _composite_identity_suffix("1 Jan 1894", PLACE, "1890", None)
 
     infant = _mention(
         graph,
@@ -133,7 +133,7 @@ def test_reverse_direction_same_place_death_before_birth_splits():
         birth_year="1 Jan 1907",
         birth_place=PLACE,
     )
-    assert suffix == "1907"
+    assert suffix == _composite_identity_suffix("1 Jan 1907", PLACE, None, None)
 
     adult = _mention(graph, birth_year="1 Jan 1907", birth_place=PLACE)
     assert adult.id != infant.id
@@ -190,7 +190,7 @@ def test_different_place_death_before_birth_still_splits():
         birth_place="Tarutino",
         death_year="1890",
     )
-    assert suffix == "1894"
+    assert suffix == _composite_identity_suffix("1 Jan 1894", "Tarutino", "1890", None)
     other = _mention(
         graph,
         birth_year="1 Jan 1894",
@@ -220,7 +220,7 @@ def test_curated_place_spelling_variant_still_counts_as_agreement_and_splits():
         birth_place="Arcis",
         death_year="1890",
     )
-    assert suffix == "1894"
+    assert suffix == _composite_identity_suffix("1 Jan 1894", PLACE, "1890", None)
 
     infant = _mention(
         graph,
@@ -274,7 +274,7 @@ def test_agreement_on_year_but_not_place_still_splits_despite_override():
         birth_place="Tarutino",
         death_year="1890",
     )
-    assert suffix == "1894"
+    assert suffix == _composite_identity_suffix("1 Jan 1894", "Tarutino", "1890", None)
     other = _mention(
         graph,
         birth_year="1 Jan 1894",

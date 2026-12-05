@@ -342,7 +342,7 @@ def _stress_fixture_makers():
     failing the whole measurement -- the store table above never depends
     on the test tree."""
     try:
-        from tests.test_person_graph_render import (  # noqa: PLC0415 -- lazy: keep the store measurement independent of the test tree
+        from tests.test_person_graph_render import (
             _dense_children_family,
             _dense_sibling_family,
             _small_long_name_family,
@@ -376,16 +376,16 @@ def _measure_stress_sheet(label: str, maker, repeats: int, base: Path) -> dict:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from tests.test_person_graph_render import (  # noqa: PLC0415 -- the battery's own geometry helpers
-        _painted_bands_per_row,
-        _painted_circle_collisions,
-        _painted_name_boxes,
-        _person_family_figure,
-    )
     from odessa_tool.graph_export import (
         immediate_family,
         render_person_png,
         render_person_svg,
+    )
+    from tests.test_person_graph_render import (
+        _painted_bands_per_row,
+        _painted_circle_collisions,
+        _painted_name_boxes,
+        _person_family_figure,
     )
 
     graph, subject_id = maker()
@@ -623,8 +623,8 @@ def main(argv: list[str] | None = None) -> None:
 
     print()
     print(
-        f"Toggle threshold: total graphs-step wall time <= ~30 s (well under a "
-        f"live crawl's own runtime; a cache replay pays it once per export)."
+        "Toggle threshold: total graphs-step wall time <= ~30 s (well under a "
+        "live crawl's own runtime; a cache replay pays it once per export)."
     )
     print(
         "Decision rule: if total wall time (matplotlib SVG path, ~200 people) "

@@ -40,7 +40,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from odessa_tool import crawl
 from odessa_tool.cache_store import cache_key, read_entry
-from odessa_tool.config import CrawlConfig, ODESSA_SEARCH_PAGE
+from odessa_tool.config import ODESSA_SEARCH_PAGE, CrawlConfig
 from odessa_tool.http_client import PoliteSession, RequestBudgetExceeded, _CachedResponse
 from odessa_tool.models import SearchHit
 
@@ -526,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         # Cache mode: report only, never assert (real cache shape not controllable)
         print(
-            f"\n  INFO: cache-mode comparison printed above. "
+            "\n  INFO: cache-mode comparison printed above. "
             "No assertion is made (real cache shape is not controllable)."
         )
         return 0

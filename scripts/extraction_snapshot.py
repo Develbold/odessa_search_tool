@@ -56,6 +56,10 @@ def snapshot_extraction(
     optional field on the same contract as ``death_context``: omitted while
     None, so every pre-M062 golden entry keeps its exact bytes and the key
     appears only when a children-row migration remark was recognized.
+    ``PersonFact.emigration_year`` (the dated fragment "m. <name>, 1910 to
+    <destination>") follows the same additive-optional contract: omitted
+    while None, so the whole-cell "to Canada" shape and every pre-year
+    golden entry keep their exact bytes.
 
     ``PersonFact.identity_anchor`` and ``ParentChildFact``'s
     ``parent_explicit_parts``/``child_explicit_parts``/
@@ -76,6 +80,11 @@ def snapshot_extraction(
         # pre-M062 document states no emigration, so its bytes stay stable.
         if fact.get("emigration_destination") is None:
             fact.pop("emigration_destination", None)
+        # The year of a dated emigration fragment is additive too: omitted
+        # while None (the whole-cell "to Canada" shape states no year), so
+        # every pre-year golden entry keeps its exact bytes.
+        if fact.get("emigration_year") is None:
+            fact.pop("emigration_year", None)
         # M060/S02: ``row_name_is_fact_subject`` is crawl ROUTING metadata
         # (which cell of the row named this fact's person), not an
         # extraction fact: it never reaches an export and must not churn

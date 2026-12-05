@@ -139,7 +139,7 @@ Key options:
 | `--village-filter` | Keep only hits mentioning this place (repeatable) |
 | `--contact` | Your contact info, sent in the User-Agent (required) |
 | `--yes` | Skip the interactive robots.txt confirmation prompt |
-| `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents |
+| `--no-fetch-documents` | Only use short search-result snippets, never fetch full documents. Snippet hits contribute name mentions but no relationship edges (a snippet cannot prove whose relationship it states) |
 | `--no-verdict-migration` | Do not re-anchor this run's review-verdict sidecar onto the fresh export's fact ids (default: re-anchor). After the review export is written, a sidecar that exists is migrated by appending one record per judgment whose stored fact id has shifted -- existing lines are never rewritten or deleted -- and the `checked`/`appended`/`skipped`/`unmatched` counts are logged. Idempotent: a second run appends nothing. Turning it off restores the pre-M066 behaviour exactly, leaving re-anchoring to the offline scripts below (the rollback switch, see [Carrying verdicts across a re-crawl](#carrying-verdicts-across-a-re-crawl)) |
 | `--kinship-detail` | After the always-on crawl-end kinship census, also log one line per person with their kinship degree, term and name. Off by default because those lines carry names |
 | `--no-kinship-graph` | Skip the two kinship graph files every run otherwise writes (`<base>_kinship.csv`, `<base>_kinship.dot`). Both carry real names; suppress them for a run whose output leaves the machine. The census log is unaffected |
@@ -1570,7 +1570,13 @@ before. For each person popped:
    replays from disk instead of re-fetching from the live site.
 4. Each fetched document is run through **relative extraction** (below),
    which returns candidate relatives, birth/death/sex facts, marriage
-   facts, and parent-child facts to fold into the graph.
+   facts, and parent-child facts to fold into the graph. A hit that stays
+   on its **search-result snippet** -- `--no-fetch-documents`, a fetch that
+   returned nothing, or `--max-docs-per-person` reached -- contributes the
+   people it names but **no relationship edge**: a snippet carries no
+   columnar header and no row-anchored prose layout, so a relationship read
+   from it cannot be attributed to the searched person rather than to a row
+   the snippet truncated.
 5. Every newly-discovered relative is added to the queue at `depth + 1`,
    until `--max-tree-search-depth` or `--max-requests` is reached. An
    ancestor more than `--max-generations` above the starting person is
@@ -1756,10 +1762,14 @@ hand in Gramps.
 The same exact-data rule runs in both directions on a repeated name. Two
 different real people who share a name are **split apart** by their
 conflicting birth data: each keeps its own node, distinguished by a
-*canonical* identity suffix (the stated year when a year is parseable,
-the normalized birth place otherwise), so a repeat mention of the same
-person lands on the same node however its birth data happens to be
-stated. A later mention whose stated birth data **positively agrees**
+*canonical* identity suffix -- the composite digest of every vital datum
+the fact states (birth year, birth place, death year, death place) when it
+states at least two of them, otherwise the historic single-datum form (the
+stated year when a year is parseable, the normalized birth place
+otherwise) -- so a repeat mention of the same person lands on the same
+node however its birth data happens to be stated, and two same-named
+same-year people from different villages no longer share one year suffix.
+A later mention whose stated birth data **positively agrees**
 with exactly one split-off identity -- every birth-data pair both sides
 state is conflict-free, and at least one stated pair is exactly equal
 (same year, or same place after normalization) -- is **rejoined** to that
@@ -1769,12 +1779,19 @@ matching); when no split-off identity positively agrees -- or more than
 one does -- the engine keeps minting a separate node: an ambiguous
 duplicate you merge by hand in Gramps beats silently merging two real
 people. Every rejoin is visible and countable in the run log as one
-`[identity-rejoined]` INFO line. A fact that states its **own** birth data
-and exactly names an existing identity key (the canonical suffix an earlier
-split minted -- 1888 for the 1888-born identity) rejoins that identity too,
-which matters when the two people sit inside the year tolerance: 1882 and
+`[identity-rejoined]` INFO line, and a composite-suffix rejoin also writes
+one name-free `[identity-composite]` DEBUG line (datum count and person id
+only). A fact that states its **own** birth data
+and exactly names an existing identity key (the canonical or composite
+suffix an earlier split minted -- 1888 for the 1888-born identity) rejoins
+that identity too, which matters when the two people sit inside the year
+tolerance: 1882 and
 1888 never contradict each other, so without the exact key the 1888 row
-would drift onto the 1882 default. Only an *existing* key routes; nothing
+would drift onto the 1882 default. A repeat that states only some of the
+datums a composite key encodes rejoins the name's single composite
+identity only when its recorded data exactly matches what the fact states;
+two composite identities make the partial repeat ambiguous and it keeps
+the default routing. Only an *existing* key routes; nothing
 is minted from it, and a near-miss (1883 against an 1888 identity) keeps
 the old default routing. Because that is an identity-routing policy, it
 has an explicit field rollback: `--no-exact-suffix-identity-route`

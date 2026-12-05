@@ -322,3 +322,72 @@ def test_two_data_bearing_same_name_fathers_are_never_merged():
 
     assert _changes(changes, "merge-identity", "duplicate-identity") == []
     assert len(_same_named(graph)) == 2
+
+
+# ---------------------------------------------------------------------------
+# M080/S03: a duplicate of the FATHER must not be folded into the
+# father's dateless same-named CHILD.
+#
+# The measured family-sheet shape: the father states b.1841/d.1908, the
+# children list carries a year-less same-named row (place only), and the
+# crawl splits that row to `distinct-from-{father}` with both parent edges.
+# Other documents leave duplicate nodes of the father in the same name
+# group. A content-equality duplicate merge of one of those into the child
+# re-imports the father's vitals and re-forms the father-as-own-child pair
+# (the @I16@/@I278@ shape). The guard is content-specific -- a duplicate of
+# the CHILD still merges (pinned above) -- and refuses only the
+# parent-content-into-child fold.
+# ---------------------------------------------------------------------------
+
+def test_father_duplicate_is_not_folded_into_his_place_only_same_named_child():
+    graph = PersonGraph()
+    father = _person(
+        graph, "Gottlieb", "Ehrenhold",
+        birth_year="9 Nov 1841", birth_place="Lichtental",
+        death_year="1908", death_place="Lichtental", sex="M",
+    )
+    father_duplicate = _person(
+        graph, "Gottlieb", "Ehrenhold",
+        suffix="1841",
+        birth_year="9 Nov 1841", birth_place="Lichtental",
+        death_year="1908", death_place="Lichtental", sex="M",
+    )
+    mother = _person(
+        graph, "Rosina", "Moosbeck",
+        birth_year="22 Nov 1844", birth_place="Lichtental", sex="F",
+    )
+    child = _person(
+        graph, "Gottlieb", "Ehrenhold",
+        suffix=f"distinct-from-{father.id}",
+        birth_place="Lichtental", sex="M",
+    )
+    _edge(graph, father.id, child.id, "parent-child")
+    _edge(graph, mother.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+    merges = _changes(changes, "merge-identity", "duplicate-identity")
+
+    assert all(
+        {change.person_id, *change.related_ids} != {child.id, father_duplicate.id}
+        and not (
+            change.person_id == child.id
+            and father_duplicate.id in change.related_ids
+        )
+        and not (
+            change.person_id == father_duplicate.id
+            and child.id in change.related_ids
+        )
+        for change in merges
+    ), [change.action for change in changes]
+
+    # The child keeps only its own stated place -- never the father's year
+    # or death -- so its content id stays different and E4b cannot form.
+    surviving_child = graph.get_person(child.id)
+    assert surviving_child.birth_year is None
+    assert surviving_child.death_year is None and surviving_child.death_place is None
+    assert surviving_child.birth_place == "Lichtental"
+    assert graph.person_stable_id(surviving_child) != graph.person_stable_id(
+        graph.get_person(father.id),
+    )
+    # Both parent edges still point at the child identity.
+    assert set(graph.parents_of(child.id)) == {father.id, mother.id}

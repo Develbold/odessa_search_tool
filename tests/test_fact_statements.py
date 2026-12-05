@@ -92,6 +92,7 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
         death_place="Stuttgart",
         death_context=ctx,
         emigration_destination="Canada",
+        emigration_year="1910",
     )
 
     assert person.sex == "F"
@@ -101,6 +102,7 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
     assert person.death_place == "Stuttgart"
     assert person.death_context is ctx
     assert person.emigration_destination == "Canada"
+    assert person.emigration_year == "1910"
 
     for field_name in STATEMENT_FIELDS:
         statements = person.statements_for(field_name)
@@ -191,6 +193,7 @@ def test_statement_fields_constant_is_the_derived_set():
         "sex",
         "death_context",
         "emigration_destination",
+        "emigration_year",
     )
 
 

@@ -164,3 +164,226 @@ def test_same_named_children_both_link_to_both_parents(monkeypatch):
             f"{otto.display_name()} ({otto.birth_year}) must keep both parents, "
             f"got {_parent_ids(graph, otto)}"
         )
+
+
+# ---------------------------------------------------------------------------
+# M080/S03: a DATELESS same-named child that resolves to its own parent.
+#
+# The baseline closure carried a father-as-own-child pair -- two
+# INDI with the same name, the same birth year and place and the same death
+# data, one recorded as the other's child (identical _STID, E6).  The
+# measured source shape is a family sheet whose husband states his birth
+# data (b. 1841) and whose children list carries a DATELESS row with the
+# same given name; the record names one canonical person on both sides of
+# one of its own parent-child facts, so the two sides cannot be one node.
+# The crawl's degenerate same-name last resort now splits that dateless
+# child regardless of death data (it previously required the child row to
+# state death data), so the child keeps its own (empty) identity and never
+# inherits the parent's birth year.
+#
+# INV-05: every name is drawn from SYNTHETIC_POOL; no real personal data.
+# ---------------------------------------------------------------------------
+
+_DATELESS_CHILD_URL = "https://example.invalid/ehrenhold-dateless-child-sheet.txt"
+_DATELESS_CHILD_SHEET = (
+    "husband:   Ehrenhold       Gottlieb            9 Nov 1841 Lichtental            "
+    "m. 12 Nov 1864 in Lichtental, d. 1908 in Lichtental\n"
+    "wife:      Moosbeck        Rosina             22 Nov 1844 Lichtental            "
+    "d. 1926 in Lichtental\n"
+    "children:                  Christian                      Lichtental            "
+    "m. Christina Winteraue\n"
+    "                           Gottlieb                       Lichtental            "
+    "m. Rosina Achterberg\n"
+    "                           Sophia                         Lichtental            "
+    "m. Christina Moosbeck\n"
+    "father:    Ehrenhold       Gottlieb           10 Apr 1792 Kleebronn             "
+    "d. in Lichtental\n"
+    "mother:    Winteraue       Maria Juliana     10 Apr 1806 Stetten               "
+    "d. in Lichtental\n"
+)
+
+_SYNTHETIC_NAME_TOKENS = ("Gottlieb", "Ehrenhold", "Lichtental", "Moosbeck")
+
+
+def _run_dateless_child_crawl(monkeypatch):
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits, state=None,
+    ):
+        if (given, surname) == ("Gottlieb", "Ehrenhold"):
+            return [SearchHit(document_url=_DATELESS_CHILD_URL, snippet="")]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        return _DATELESS_CHILD_SHEET if url == _DATELESS_CHILD_URL else ""
+
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="Gottlieb",
+        surname="Ehrenhold",
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+        use_cache=False,
+        cache_dir=None,
+    )
+    return crawl.run_crawl(config, _LOG)
+
+
+def _gottliebs(graph):
+    return [
+        p for p in graph.people()
+        if p.primary_given == "Gottlieb" and p.primary_surname == "Ehrenhold"
+    ]
+
+
+def test_dateless_same_named_child_splits_and_keeps_no_parent_birth_year(monkeypatch):
+    """The record's own parent-child fact names one canonical person on both
+    sides; the dateless child side must become its own identity, and that
+    identity must not carry the parent's birth year/place or death data."""
+    graph = _run_dateless_child_crawl(monkeypatch)
+
+    identities = _gottliebs(graph)
+    parent = max(identities, key=lambda p: p.birth_year or "")
+    assert parent.birth_year == "9 Nov 1841", (
+        f"the sheet's own husband row must keep its birth year, got "
+        f"{[(p.id, p.birth_year) for p in identities]}"
+    )
+    assert parent.death_year == "1908"
+
+    child_edges = {
+        rel.person_b for rel in graph.relationships()
+        if rel.type == "parent-child" and rel.person_a == parent.id
+    }
+    children = [p for p in identities if p.id in child_edges]
+    assert len(children) == 1, (
+        "the dateless same-named child must be one distinct child identity, "
+        f"got {[(p.id, p.birth_year) for p in identities]}"
+    )
+    child = children[0]
+    assert child.id != parent.id
+    assert child.birth_year is None, (
+        "the dateless child must not inherit the parent's birth year, got "
+        f"{child.birth_year!r}"
+    )
+    assert child.death_year is None and child.death_place is None, (
+        "the dateless child must not inherit the parent's death data, got "
+        f"{child.death_year!r}/{child.death_place!r}"
+    )
+    # The pair is no longer an identical-_STID duplicate (E6): the child's
+    # content id differs from the adult's.
+    assert graph.person_stable_id(child) != graph.person_stable_id(parent)
+    # The split is reviewable on the child identity.
+    assert any("Identity kept distinct" in note for note in child.notes)
+
+
+def test_dateless_same_named_child_is_one_child_of_both_parents(monkeypatch):
+    """M080/S03: a family sheet states every child under BOTH parents. The
+    mother-side fact of a dateless same-named child resolves the child cell
+    to the default identity the father-side fact used (the father himself),
+    so without the co-parent arm the mother edge stays on the father node
+    and the FAM re-renders the father as his own child. Both parent edges
+    must land on the SAME distinct child identity, and that identity must
+    carry only the row's place -- never the father's birth year or death."""
+    graph = _run_dateless_child_crawl(monkeypatch)
+
+    identities = _gottliebs(graph)
+    father = max(identities, key=lambda p: p.birth_year or "")
+    mother = next(
+        p for p in graph.people()
+        if p.primary_given == "Rosina" and p.primary_surname == "Moosbeck"
+    )
+
+    parent_child = [
+        (rel.person_a, rel.person_b)
+        for rel in graph.relationships() if rel.type == "parent-child"
+    ]
+    children_of_father = {b for a, b in parent_child if a == father.id}
+    children_of_mother = {b for a, b in parent_child if a == mother.id}
+    same_named_children = {
+        p.id for p in identities
+        if p.id in children_of_father and p.id != father.id
+    }
+    assert len(same_named_children) == 1, (
+        "the dateless same-named child must be exactly one identity, got "
+        f"{same_named_children}"
+    )
+    assert same_named_children <= children_of_mother, (
+        "the mother's edge must land on the same same-named child identity, "
+        f"father={children_of_father} mother={children_of_mother}"
+    )
+
+    child = graph.get_person(next(iter(same_named_children)))
+    assert child.id != father.id
+    assert child.birth_year is None, (
+        "the child must not inherit the father's birth year, got "
+        f"{child.birth_year!r}"
+    )
+    assert child.death_year is None and child.death_place is None
+    assert child.birth_place == "Lichtental", (
+        "the child row's own stated place is legitimate data and must be kept, "
+        f"got {child.birth_place!r}"
+    )
+    # The father is not present as his own child: the child's content id
+    # differs, so the E4b same-_STID parent+child shape cannot form.
+    assert graph.person_stable_id(child) != graph.person_stable_id(father)
+
+
+def test_dateless_same_name_split_emits_a_name_free_debug_line(monkeypatch, caplog):
+    """Slice observability contract: the dateless-same-name child split logs
+    one DEBUG line carrying the parent id and the machinery's distinct-from
+    suffix -- no name, place or document text (INV-05)."""
+    bare_sheet = (
+        "husband:   Ehrenhold       Gottlieb            9 Nov 1841 Lichtental            "
+        "m. 12 Nov 1864 in Lichtental, d. 1908 in Lichtental\n"
+        "wife:      Moosbeck        Rosina             22 Nov 1844 Lichtental            "
+        "d. 1926 in Lichtental\n"
+        "children:                  Christian                      Lichtental            "
+        "m. Christina Winteraue\n"
+        "                           Gottlieb\n"
+        "father:    Ehrenhold       Gottlieb           10 Apr 1792 Kleebronn             "
+        "d. in Lichtental\n"
+        "mother:    Winteraue       Maria Juliana     10 Apr 1806 Stetten               "
+        "d. in Lichtental\n"
+    )
+
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits, state=None,
+    ):
+        if (given, surname) == ("Gottlieb", "Ehrenhold"):
+            return [SearchHit(document_url=_DATELESS_CHILD_URL, snippet="")]
+        return []
+
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(
+        crawl, "fetch_document",
+        lambda session, url, logger: bare_sheet if url == _DATELESS_CHILD_URL else "",
+    )
+
+    config = CrawlConfig(
+        given_name="Gottlieb", surname="Ehrenhold",
+        max_tree_search_depth=1, max_requests=50,
+        contact="test@example.invalid", use_cache=False, cache_dir=None,
+    )
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        graph = crawl.run_crawl(config, _LOG)
+
+    lines = [
+        record.getMessage() for record in caplog.records
+        if "[degenerate-split]" in record.getMessage()
+    ]
+    assert lines, "the dateless same-name split must emit one [degenerate-split] DEBUG line"
+    line = lines[0]
+    assert "reason=dateless-same-name-child" in line
+    assert "source=person_fact" in line
+    parent = next(
+        p for p in _gottliebs(graph)
+        if p.birth_year == "9 Nov 1841"
+    )
+    assert f"parent={parent.id}" in line
+    assert f"child_suffix=distinct-from-{parent.id}" in line
+    for token in _SYNTHETIC_NAME_TOKENS + (_DATELESS_CHILD_URL,):
+        assert token not in line, f"the split ledger line leaked {token!r}: {line!r}"

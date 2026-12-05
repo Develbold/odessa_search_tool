@@ -68,7 +68,6 @@ if str(_REPO_ROOT) not in sys.path:
 
 from odessa_tool.normalization import normalize_name  # noqa: E402
 
-
 # ---------------------------------------------------------------------------
 # Export loading
 # ---------------------------------------------------------------------------

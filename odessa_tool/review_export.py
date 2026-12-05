@@ -174,8 +174,8 @@ from pathlib import Path
 
 from .graph import PersonGraph
 from .graph_export import (
-    _ImmediateFamilyIndex,
     _family_content_hash,
+    _ImmediateFamilyIndex,
     _render_person_svg_from_flat,
 )
 from .models import FactSource
@@ -509,6 +509,19 @@ def _person_entry(
             "stable_fact_id": f"{stable_id}/emigration_destination",
             **_provenance_fields(
                 person.fact_provenance.get("emigration_destination"),
+                filename_by_url,
+            ),
+        })
+    # The year of a dated emigration fragment rides beside the destination
+    # as its own fact row (a whole-cell "to Canada" shape has none).
+    if person.emigration_year:
+        facts.append({
+            "field": "emigration_year",
+            "value": person.emigration_year,
+            "fact_id": f"{person.id}/emigration_year",
+            "stable_fact_id": f"{stable_id}/emigration_year",
+            **_provenance_fields(
+                person.fact_provenance.get("emigration_year"),
                 filename_by_url,
             ),
         })

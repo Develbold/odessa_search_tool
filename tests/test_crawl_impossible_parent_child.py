@@ -31,6 +31,11 @@ from __future__ import annotations
 import logging
 
 from odessa_tool import crawl
+from odessa_tool.candidate_facts import (
+    CandidateFact,
+    CandidateStore,
+    candidate_stable_id,
+)
 from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import load_variant_table
 from scripts import report_identity_defects as census_script
@@ -240,3 +245,156 @@ def test_census_counts_the_impossible_gap_when_present_and_zero_after_the_fix():
     ]
     fixed = census_script.census(fixed_people, fixed_relationships)
     assert fixed.impossible_parent_child_gap == 0
+
+
+# ---------------------------------------------------------------------------
+# M080/S02 (T02): the data-less chronological gate on the APPLY path
+# ---------------------------------------------------------------------------
+#
+# A review-store parent-child candidate can carry the child's birth year in
+# its row while the anchor Person states no year of its own (the row's
+# subject-side year is never merged onto the anchor). The apply path feeds
+# that STATED child year to ``sanity.check_parent_child_birth_data`` so a
+# generation-scale gap is withheld instead of adding the edge. INV-03: both
+# Person nodes stay and both carry the reviewable note.
+
+_PARENT_GAP_URL = "https://example.invalid/s04_parent_gap.txt"
+_PARENT_GAP_SNIPPET = "Mueller, Otto | Friedrich Mueller | Arzis"
+
+
+def _parent_candidate(**overrides) -> CandidateFact:
+    """A parent-anchored parent-child row (subject is the parent)."""
+    fields = dict(
+        format="OTHERH",
+        kind="parent-child",
+        role="father",
+        subject_name="Friedrich Mueller",
+        relative_name="Otto Mueller",
+        document_url=_PARENT_GAP_URL,
+        row_index=0,
+        evidence_snippet=_PARENT_GAP_SNIPPET,
+    )
+    fields.update(overrides)
+    return CandidateFact(**fields)
+
+
+def _accepted_store(tmp_path, fact: CandidateFact) -> CandidateStore:
+    store = CandidateStore(tmp_path / "candidates.jsonl")
+    store.record_candidate(fact)
+    store.set_status(candidate_stable_id(fact), "accepted")
+    return store
+
+
+def _chronological_ledger_lines(caplog) -> list[str]:
+    return [
+        record.getMessage() for record in caplog.records
+        if "[candidate-ledger]" in record.getMessage()
+        and "decision=withhold" in record.getMessage()
+        and "reason=chronological-gap" in record.getMessage()
+    ]
+
+
+def _assert_both_notes(graph: PersonGraph, *people) -> None:
+    for person in people:
+        assert any(
+            "Not linked as parent-child" in note
+            and "plausible" in note
+            for note in person.notes
+        ), f"the withheld edge must carry its note on {person.id}"
+
+
+def test_data_less_parent_candidate_with_a_generation_gap_is_withheld(tmp_path, caplog):
+    """The row states a child born 50 years BEFORE the anchor parent: the
+    edge is rejected, both people stay, both carry the note, and one
+    name-free ledger line records the chronological-gap decision."""
+    graph = PersonGraph()
+    parent = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
+    graph.merge_person_attrs(parent.id, birth_year="1900")
+    fact = _parent_candidate(relative_birth_year=1850)
+    store = _accepted_store(tmp_path, fact)
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.withheld
+    assert outcome.code == crawl.CANDIDATE_WITHHOLD_SANITY
+    assert "below the plausible minimum" in (outcome.reason or "")
+    assert not list(graph.relationships())
+
+    child = _person(graph, "Otto", "Mueller")
+    assert child is not None
+    # INV-03: the person is KEPT with the row's stated birth data.
+    assert child.birth_year == "1850"
+    assert {person.id for person in graph.people()} == {parent.id, child.id}
+    _assert_both_notes(graph, parent, child)
+
+    lines = _chronological_ledger_lines(caplog)
+    assert len(lines) == 1, lines
+    (line,) = lines
+    assert f"subject={parent.id}" in line
+    assert f"relative={child.id}" in line
+    for forbidden in (
+        "Friedrich", "Mueller", "Otto", "1900", "1850", _PARENT_GAP_SNIPPET,
+    ):
+        assert forbidden not in line, f"{forbidden!r} leaked into the ledger line"
+
+
+def test_child_anchored_data_less_parent_candidate_is_withheld(tmp_path):
+    """The mirror direction: the row's subject is the child and states a
+    birth a full century after the anchor parent, above the plausible
+    maximum. The stated child year reaches the check even though the anchor
+    carries no year of its own."""
+    graph = PersonGraph()
+    parent = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
+    graph.merge_person_attrs(parent.id, birth_year="1850")
+    fact = _parent_candidate(
+        role="child",
+        subject_name="Otto Mueller",
+        relative_name="Friedrich Mueller",
+        subject_birth_year=1950,
+    )
+    store = _accepted_store(tmp_path, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.withheld
+    assert outcome.code == crawl.CANDIDATE_WITHHOLD_SANITY
+    assert "exceeds the plausible maximum" in (outcome.reason or "")
+    assert not list(graph.relationships())
+    child = _person(graph, "Otto", "Mueller")
+    assert child is not None
+    _assert_both_notes(graph, parent, child)
+
+
+def test_corroborated_parent_candidate_is_not_withheld(tmp_path):
+    """Non-vacuity: a parent b.1850 with a row-stated child b.1883 is 33
+    years apart -- plausible, so the edge is added and no note is left."""
+    graph = PersonGraph()
+    parent = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
+    graph.merge_person_attrs(parent.id, birth_year="1850")
+    fact = _parent_candidate(relative_birth_year=1883)
+    store = _accepted_store(tmp_path, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    (outcome,) = result.applied
+    assert outcome.decision == crawl.CANDIDATE_APPLY_APPLIED
+    (rel,) = list(graph.relationships())
+    assert rel.type == "parent-child"
+    assert rel.person_a == parent.id
+    assert all(not person.notes for person in graph.people())
+
+
+def test_parent_child_gap_at_the_plausible_maximum_keeps_the_edge(tmp_path):
+    """Boundary: a 75-year gap equals ``MAX_FATHER_CHILD_GAP_YEARS``, so the
+    check must not reject it (the rule is ``gap > max``)."""
+    graph = PersonGraph()
+    parent = graph.get_or_create_person("Friedrich", "Mueller", _VARIANTS, 0)
+    graph.merge_person_attrs(parent.id, birth_year="1850")
+    fact = _parent_candidate(relative_birth_year=1925)
+    store = _accepted_store(tmp_path, fact)
+
+    result = crawl.apply_accepted_candidates(graph, store, _VARIANTS, _LOG)
+
+    assert len(result.applied) == 1
+    assert len(list(graph.relationships())) == 1

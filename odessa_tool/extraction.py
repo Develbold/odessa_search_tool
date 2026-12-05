@@ -45,6 +45,16 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:  # the runtime import is lazy, inside extract_relatives
     from .non_bessarabian import NonBessarabianResult
 
+# The identity machinery's own year-extraction comparison (graph.py) -- the
+# record-context value collapse compares stated years through it, so no new
+# year comparison vocabulary is introduced (D074). graph.py does not import
+# this module, so a module-scope import is cycle-free.
+from .graph import (
+    _canonical_identity_suffix,
+    _death_precedes_birth,
+    _describe_conflict,
+    _extract_year,
+)
 from .models import DeathContext, RelationCandidate, RelationType
 from .normalization import (
     VariantTable,
@@ -55,12 +65,6 @@ from .normalization import (
 )
 from .parsing import split_paragraphs
 from .war_death import parse_plain_death, parse_war_death
-
-# The identity machinery's own year-extraction comparison (graph.py) -- the
-# record-context value collapse compares stated years through it, so no new
-# year comparison vocabulary is introduced (D074). graph.py does not import
-# this module, so a module-scope import is cycle-free.
-from .graph import _extract_year, _describe_conflict, _canonical_identity_suffix, _death_precedes_birth
 
 _log = logging.getLogger(__name__)
 
@@ -200,7 +204,7 @@ _FIELD_SPLIT_RE = re.compile(r"\s{2,}")
 # special case in ``_PersonRow`` emission below).
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
-    "emigration_destination",
+    "emigration_destination", "emigration_year",
 )
 # What a remarks cell opens with: "d." died, "m." married, "b." born,
 # "geb."/"verh." maiden/married name. Used to tell a remarks column that
@@ -260,21 +264,25 @@ def _emigration_destination(text: str) -> str | None:
 # the fragment is anchored at a comma (the comma-separated remarks the parser
 # joins) or the start of the remarks, so a bare year elsewhere does not match.
 _EMIGRATION_YEAR_RE = re.compile(
-    r"(?i)(?:^|,\s*)(\d{3,4})\s+to\s+"
+    r"(?i)(?:^|,\s*)(?P<year>\d{3,4})\s+to\s+"
     r"(?P<destination>[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*)*"
     r"(?:\s*,\s*[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*)*)*)"
 )
 
 
-def _emigration_destination_with_year(text: str) -> str | None:
-    """Return the destination of a dated emigration fragment embedded in a
-    remarks string, or None.
+def _emigration_destination_with_year(
+    text: str,
+) -> tuple[str, str] | None:
+    """Return the ``(destination, year)`` of a dated emigration fragment
+    embedded in a remarks string, or None.
 
     A children row can state the migration year and destination inside the
     remarks column, after a marriage remark: "m. Karl Dornfeld, 1910 to
-    Halliday, South Dakota".  Only the destination is returned -- the year
-    is not a stored field, matching the M062/S01 "to Canada" contract
-    (``emigration_destination`` carries the destination alone).
+    Halliday, South Dakota".  The year is the fragment's own "<year>"
+    literal (never normalized), and the destination is the full
+    (possibly multi-word, possibly comma-qualified) place.  The whole-cell
+    "to Canada" shape has no year and is handled separately by
+    ``_emigration_destination``; this helper is only for the dated form.
     """
     match = _EMIGRATION_YEAR_RE.search(text)
     if not match:
@@ -282,7 +290,7 @@ def _emigration_destination_with_year(text: str) -> str | None:
     destination = match.group("destination").strip()
     if not destination:
         return None
-    return destination
+    return destination, match.group("year")
 
 
 _MONTH_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"
@@ -649,12 +657,22 @@ class _PersonRow:
     # instead of a birthplace. ``birth_place`` stays None for such a row and
     # the verbatim source line (``raw``) is the claim's evidence.
     emigration_destination: str | None = None
+    # The year of a DATED emigration fragment ("m. <name>, 1910 to
+    # <destination>"): the fragment's own "<year>" literal, carried beside
+    # ``emigration_destination``. None for the whole-cell "to Canada" shape,
+    # which states no year.
+    emigration_year: str | None = None
     # True when the emigration remark occupied the birth-cell position, so
     # recording it suppressed a would-be birthplace; False (the default)
     # when the destination was a dated fragment in the remarks column and
     # the row's birth data, if any, is real. Feeds the M062/S01 DEBUG count
     # so it can tell the two apart.
     emigration_suppressed_birth_place: bool = False
+    # True when a remark-shaped name cell ("d. in Krasna") was blanked by
+    # the name-cell guard in ``_row_from_fields`` -- the row kept its other
+    # fields but neither name cell is a person name. Feeds the M077/S01
+    # DEBUG count (name-free: count only, no name or place).
+    name_cell_blanked: bool = False
     def full_name(self, fallback_surname: str | None = None) -> str | None:
         given = self.given
         surname = self.surname or fallback_surname
@@ -710,6 +728,20 @@ def _row_from_fields(
             return None
         surname, given, rest = None, f[0], f[1:]
 
+    # A remark that slid into the name cell ("d. in Krasna") is not a name:
+    # blank it so the row can never emit a person named by a death/marriage
+    # remark. The guard is case-insensitive on the leading verb (d./m./b./
+    # geb./verh./gest.) and needs the period+space, so a genuine given name
+    # is never caught. Blanking only the name cell leaves the row's own
+    # birth/death/remark fields untouched.
+    name_cell_blanked = False
+    if given and _REMARK_PREFIX_RE.match(given.strip()):
+        given = None
+        name_cell_blanked = True
+    if surname and _REMARK_PREFIX_RE.match(surname.strip()):
+        surname = None
+        name_cell_blanked = True
+
     # EXTR-01's sibling shape: the name cell itself can state the person's
     # birth date and place ("<Given> <date> <place>"), fused there by a
     # single-space column gutter. Peel it before anything reads the name, so
@@ -734,6 +766,7 @@ def _row_from_fields(
     birth_place: str | None = None
     emigration_destination: str | None = None
     emigration_suppressed_birth_place: bool = False
+    emigration_year: str | None = None
     if rest and (
         _REMARK_PREFIX_RE.match(rest[0])
         or _PLAIN_DEATH_CELL_RE.match(rest[0].strip())
@@ -804,7 +837,9 @@ def _row_from_fields(
         # a proper-noun destination and the birth data already parsed is
         # real, so it never suppresses a birthplace (the flag stays False).
         if emigration_destination is None:
-            emigration_destination = _emigration_destination_with_year(joined_remarks)
+            dated = _emigration_destination_with_year(joined_remarks)
+            if dated is not None:
+                emigration_destination, emigration_year = dated
         facts = _parse_remarks(joined_remarks)
         death_year = facts.get("death_year")  # type: ignore[assignment]
         death_place = facts.get("death_place")  # type: ignore[assignment]
@@ -844,6 +879,8 @@ def _row_from_fields(
         marriage_remark_name=marriage_remark_name,
         emigration_destination=emigration_destination,
         emigration_suppressed_birth_place=emigration_suppressed_birth_place,
+        emigration_year=emigration_year,
+        name_cell_blanked=name_cell_blanked,
     )
 
 
@@ -1058,6 +1095,27 @@ def _parsed_family_sheets(
     if blanked_parent_cells:
         _log.debug(
             "[parent-cell] placeholder_surname=%d", blanked_parent_cells,
+        )
+    # M077/S01 observability: one DEBUG count per document of the rows whose
+    # name cell was blanked by the remark-prefix guard -- a remark/place
+    # fragment ("d. in Krasna") that must never be minted as a person name.
+    # Count only: no name, no place (INV-05 review discipline). The zero stays
+    # quiet.
+    remark_blanked_name_cells = sum(
+        1
+        for _block_lines, sheet in parsed
+        if sheet is not None
+        for row in (
+            *sheet.husbands, *sheet.wives, *sheet.children,
+            *sheet.extra_grandparents,
+            sheet.husband_father, sheet.husband_mother,
+            sheet.wife_father, sheet.wife_mother,
+        )
+        if row is not None and row.name_cell_blanked
+    )
+    if remark_blanked_name_cells:
+        _log.debug(
+            "[name-cell] remark_blanked=%d", remark_blanked_name_cells,
         )
     return parsed
 
@@ -1520,6 +1578,11 @@ class PersonFact:
     # the verbatim row is cited through
     # ``evidence["emigration_destination"]``.
     emigration_destination: str | None = None
+    # The year of a DATED emigration fragment ("m. <name>, 1910 to
+    # <destination>"): the fragment's own year literal, cited through
+    # ``evidence["emigration_year"]``. None for the whole-cell "to Canada"
+    # shape, which states no year.
+    emigration_year: str | None = None
 
 
 @dataclass
@@ -2066,6 +2129,7 @@ def _family_sheet_candidates(
                         context_birth_year=context_birth_year, context_birth_place=context_birth_place,
                         death_context=row.death_context,
                         emigration_destination=row.emigration_destination,
+                        emigration_year=row.emigration_year,
                     )
                 )
                 return
@@ -2076,6 +2140,10 @@ def _family_sheet_candidates(
                 given_part, surname_part = parts
                 # Use the usable part as raw_name for display/logging.
                 raw = given_part or surname_part
+                # A remark-shaped partial name is not a person (defense in
+                # depth: the name-cell guard above usually blanks it first).
+                if not _looks_like_name(raw):
+                    return
                 result.person_facts.append(
                     PersonFact(
                         raw_name=raw,
@@ -2092,6 +2160,7 @@ def _family_sheet_candidates(
                         evidence=row_evidence,
                         death_context=row.death_context,
                         emigration_destination=row.emigration_destination,
+                        emigration_year=row.emigration_year,
                     )
                 )
 
@@ -2972,29 +3041,45 @@ def _record_names_same_name_parent_child_edge(
     signal: no data predicates, no chronology, no new comparison
     vocabulary (INV-02).
 
-    Conservative guards: the later row must be the data-less one and the
-    earlier row must state birth data -- when neither row states any, the
-    record cannot attribute the merged fields to either same-named row,
-    and the historical merged shape is kept (see the ambiguity residuals
-    documented for T04). The pcf's own child side must be data-less too:
-    a pcf whose child row states data refers to a collision-suffixed
-    third row (e.g. the three-Jakobs page's b.-1937 child), not to either
-    of the rows being merged -- so every documented merge that pins the
-    record-stated man's identity keeps working."""
-    if pf.birth_year is not None or pf.birth_place is not None:
-        return False  # the later row states its own birth data
-    if existing.birth_year is None and existing.birth_place is None:
-        return False  # both rows data-less: keep the historical merge
+    Conservative guards: exactly one of the two rows must be year-less
+    (the child side) and the other must state a birth year (the parent
+    side) -- when neither row states a year, the record cannot attribute
+    the merged fields to either same-named row, and the historical merged
+    shape is kept (see the ambiguity residuals documented for T04). A
+    place is NOT disambiguating here: the measured family-sheet shape
+    states the village on every children row, so a same-named child row
+    that states "Lichtental" but no birth year is still the year-less side
+    of the record's own parent->child statement -- requiring its place to
+    be absent let the parent's birth year and death fields ride into the
+    child's fact (M080/S03). The pcf's own child side must state no birth
+    year too: a pcf whose child row states a year refers to a
+    collision-suffixed third row (e.g. the three-Jakobs page's b.-1937
+    child), not to either of the rows being merged -- so every documented
+    merge that pins the record-stated man's identity keeps working.
+
+    Order-independent: extraction emits the husband row before the
+    children rows in the measured shape, but subject-relative emission
+    (INV-01) can hand the year-less row first on another visit. Either
+    assignment of existing/pf to parent/child is accepted; the pcf still
+    has to name the parent row on its parent side and the year-less row
+    on its child side."""
     existing_key = normalize_name(existing.raw_name)
     pf_key = normalize_name(pf.raw_name)
     if not existing_key or not pf_key:
         return False
+    existing_has_year = existing.birth_year is not None
+    pf_has_year = pf.birth_year is not None
+    if pf.birth_year is None and existing_has_year:
+        child_key, parent_key = pf_key, existing_key
+    elif existing.birth_year is None and pf_has_year:
+        child_key, parent_key = existing_key, pf_key
+    else:
+        return False
     for pcf in pcfs:
         if (
-            normalize_name(pcf.parent_name) == existing_key
-            and normalize_name(pcf.child_name) == pf_key
+            normalize_name(pcf.parent_name) == parent_key
+            and normalize_name(pcf.child_name) == child_key
             and pcf.child_birth_year is None
-            and pcf.child_birth_place is None
             and pcf.child_identity_suffix is None
         ):
             return True
@@ -3105,6 +3190,28 @@ def _fold_non_bessarabian_facts(
         result.marriages.append(fact)
 
 
+@lru_cache(maxsize=1024)
+def _is_psl_prose_layout(document_text: str) -> bool:
+    """D053/M078/S01: is this document the line-anchored PROSE layout?
+
+    ``parsers_prose_spouse_land.detect_psl_layout`` classifies the registry's
+    PROSE bucket into a readable narrative-row layout only when at least
+    ``_MIN_PROSE_ROWS`` lines open with their own ``Surname, Given`` anchor;
+    that is exactly the shape where a row's "husband of X" / "married X"
+    belongs to the row's anchor, never to the crawl subject.
+
+    Memoized on the document text (D-01/D-02, same as ``is_columnar_register``
+    and ``_scan_blocks``): the caller is per-(subject, document) and the crawl
+    hands back the identical string object on every re-read of a document, so
+    the large key is hashed once; bounded at the same 1024.  The import is
+    lazy because ``parsers_prose_spouse_land`` reads ``extraction.PATTERNS``
+    at module scope -- a top-level import here would be circular.
+    """
+    from .parsers_prose_spouse_land import PSLFormat, detect_psl_layout
+
+    return detect_psl_layout(document_text).format is PSLFormat.PROSE
+
+
 def extract_relatives(
     document_text: str,
     subject_given: str,
@@ -3114,6 +3221,7 @@ def extract_relatives(
     subject_birth_year: str | None = None,
     subject_birth_place: str | None = None,
     cache_dir: Path | str | None = None,
+    name_mentions_only: bool = False,
 ) -> ExtractionResult:
     """Find relative mentions and self-name-alias mentions near the
     subject's own name within ``document_text``.
@@ -3133,6 +3241,22 @@ def extract_relatives(
     source of non-Bessarabian facts here, and the candidates-only formats
     (SPOUSE, RENZ) contribute no fact at all, so this call cannot add a graph
     edge the family-sheet or register path did not already produce.
+
+    ``name_mentions_only`` (M078/S02) is the search-snippet guard: when the
+    crawl processed only a search-result snippet for this document, the
+    text carries no columnar header and no PROSE shape, so both the D053
+    columnar gate and the S01 PROSE gate classify it as ordinary narrative
+    and silently pass. Relationship extraction on an out-of-context snippet
+    is unreliable by construction -- the window cannot show that the phrase
+    belongs to the subject rather than to whichever row the snippet cut
+    off -- so with this flag the four relationship collections (relatives,
+    marriages, parent_child_facts, sibling_facts) are dropped before they
+    leave this function, while the name mentions (``person_facts`` and
+    ``self_surname_aliases``, which mint person nodes and attributes but no
+    edge) are kept. Every downstream loop in ``crawl.process_search_hit``
+    reads one of those four lists, so clearing them here is the single
+    boundary that makes an edge from a snippet impossible. Default False
+    keeps every non-snippet caller byte-identical.
     """
     result = ExtractionResult()
     if not document_text:
@@ -3143,6 +3267,14 @@ def extract_relatives(
     # loop -- the gate is a document-shape property, not a window property.
     from .registers import is_columnar_register  # circular at module scope
     register_class_document = is_columnar_register(document_text)
+    # D053 (M078/S01): the withhold extends to a PROSE-layout list document.
+    # PROSE rows each open with their OWN anchor person, so a "husband of X"
+    # / "married X" phrase in the row is a statement about that anchor, not
+    # about the crawl subject -- the subject merely shares the window.  The
+    # measured defect class: cemetery/obituary rows minting spouse edges for
+    # a wife named in another row's anchor.
+    prose_layout_document = _is_psl_prose_layout(document_text)
+    prose_spouse_withheld_document = register_class_document or prose_layout_document
     withheld_spouse_candidates = 0
 
     windows = _context_windows(document_text, subject_given, subject_surname)
@@ -3167,7 +3299,7 @@ def extract_relatives(
                 for one_name in names:
                     if not _looks_like_name(one_name):
                         continue
-                    if register_class_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
+                    if prose_spouse_withheld_document and pattern.name in _PROSE_SPOUSE_PATTERNS:
                         # D053: withheld before emission -- the candidate
                         # never enters the list, so no person is minted
                         # from it and no spouse edge can arise.
@@ -3191,9 +3323,10 @@ def extract_relatives(
 
     if withheld_spouse_candidates:
         _log.info(
-            "register-class document: withheld %d prose spouse candidate(s) "
-            "(D053 columnar register class): %s",
-            withheld_spouse_candidates, document_url,
+            "prose-spouse gate: withheld %d candidate(s) "
+            "(D053; columnar register class: %s, prose layout: %s): %s",
+            withheld_spouse_candidates, register_class_document,
+            prose_layout_document, document_url,
         )
 
     sheet_result = _family_sheet_candidates(document_text, subject_given, subject_surname, document_url)
@@ -3318,6 +3451,9 @@ def extract_relatives(
                 emigration_destination=(
                     existing.emigration_destination or pf.emigration_destination
                 ),
+                emigration_year=(
+                    existing.emigration_year or pf.emigration_year
+                ),
             )
     result.person_facts.extend(facts_by_key.values())
     result.person_facts.extend(unmerged_facts)
@@ -3417,5 +3553,30 @@ def extract_relatives(
         cache_dir=cache_dir,
     )
     _fold_non_bessarabian_facts(result, non_bess_result)
+
+    # M078/S02 (T01): the search-snippet guard. Applied last, after every
+    # parser seam has contributed, so no relationship collection can escape
+    # the withhold regardless of which format the snippet happens to look
+    # like. Name mentions survive: person_facts (a mentioned person's own
+    # stated vitals) and self_surname_aliases never become an edge. The
+    # DEBUG line is name-free (counts + URL), matching the D053 gate's
+    # convention, and fires once per skipped snippet so an operator can
+    # confirm the gate ran even when the snippet held no relationship row.
+    if name_mentions_only:
+        withheld = (
+            len(result.relatives)
+            + len(result.marriages)
+            + len(result.parent_child_facts)
+            + len(result.sibling_facts)
+        )
+        result.relatives.clear()
+        result.marriages.clear()
+        result.parent_child_facts.clear()
+        result.sibling_facts.clear()
+        _log.debug(
+            "snippet relationship gate: name mentions only, withheld %d "
+            "relationship row(s) (shape=snippet, person facts kept): %s",
+            withheld, document_url,
+        )
 
     return result

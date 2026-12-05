@@ -10,13 +10,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import presence
-from . import sanity
+from . import presence, sanity
 from .candidate_facts import CandidateStore
 from .config import CrawlConfig
 from .extraction import MarriageFact, extract_relatives, split_full_name
 from .graph import (
     MAX_DISTINCT_SPOUSES,
+    MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS,
     PersonGraph,
     _describe_conflict,
     _symmetric_endpoint_order,
@@ -61,7 +61,7 @@ from .tui import CrawlState, Phase
 # migration remark, citing the verbatim row.
 _FACT_EVIDENCE_FIELDS = (
     "birth_year", "birth_place", "death_year", "death_place", "sex", "death_context",
-    "emigration_destination",
+    "emigration_destination", "emigration_year",
 )
 
 # Candidate-ledger vocabulary (M050/S03). The ledger is a DEBUG-only
@@ -77,6 +77,10 @@ LEDGER_REASON_CONFLICT_RESOLVED = "conflict-resolved"
 LEDGER_REASON_CONFLICT_UNRESOLVED = "endpoint-conflict"
 LEDGER_REASON_AMBIGUOUS_IDENTITY = "ambiguous-identity"
 LEDGER_REASON_VARIANT_PARENT_UNCORROBORATED = "variant-parent-uncorroborated"
+#: A candidate that states no marriage year is withheld when the resolved
+#: endpoints' recorded birth years are more than a biological generation
+#: apart (M080/S02).  DEBUG ledger vocabulary only, never exported.
+LEDGER_REASON_CHRONOLOGICAL_GAP = "chronological-gap"
 
 # Couple-first register mother-cell vocabulary (M050/S04 T04). A register
 # father cell states his child's mother independently on every row, so the
@@ -2272,6 +2276,7 @@ CANDIDATE_WITHHOLD_UNKNOWN_KIND = "unknown-kind"
 CANDIDATE_WITHHOLD_UNKNOWN_ROLE = "unknown-role"
 CANDIDATE_WITHHOLD_SPOUSE_SEX = "spouse-sex"
 CANDIDATE_WITHHOLD_SPOUSE_CONSISTENCY = "spouse-consistency"
+CANDIDATE_WITHHOLD_SPOUSE_BIRTH_GAP = "spouse-birth-gap"
 CANDIDATE_WITHHOLD_SANITY = "sanity"
 CANDIDATE_WITHHOLD_STRUCTURAL = "structural"
 
@@ -2680,6 +2685,34 @@ def _apply_one_candidate(
                 candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
                 CANDIDATE_WITHHOLD_SPOUSE_SEX, sex_violation.reason,
             )
+        # A candidate that states no marriage year carries no corroborating
+        # union date, so the only chronological evidence is the two resolved
+        # people's recorded birth years.  When those are more than a
+        # biological generation apart they cannot be one marriage: the edge is
+        # withheld (INV-03), both people stay, and the resolved spouse is left
+        # for a reviewer rather than fused onto a same-named person of another
+        # generation (the E5 Johann Mueller shape).
+        if (
+            plan.marriage_year is None
+            and graph._spouse_birth_gap_implausible(subject, relative)
+        ):
+            reason = (
+                "the candidate states no marriage year and the two recorded "
+                f"birth years are more than {MAX_MOVED_SPOUSE_BIRTH_GAP_YEARS} "
+                "years apart -- implausible as one marriage, so this is very "
+                "likely a same-named spouse of a different generation"
+            )
+            _log_candidate_ledger(
+                logger, subject.id, relative.id, relative_view,
+                LEDGER_WITHHOLD, LEDGER_REASON_CHRONOLOGICAL_GAP, "birth-data",
+            )
+            _note_withheld_candidate(
+                graph, subject, relative, plan, reason, both_endpoints=True,
+            )
+            return CandidateApplicationOutcome(
+                candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
+                CANDIDATE_WITHHOLD_SPOUSE_BIRTH_GAP, reason,
+            )
         conflict = (
             graph.concurrent_spouse_conflict(subject.id, relative.id)
             or graph.concurrent_spouse_conflict(relative.id, subject.id)
@@ -2715,9 +2748,21 @@ def _apply_one_candidate(
     violation: sanity.SanityViolation | None = None
     gate_code = CANDIDATE_WITHHOLD_SANITY
     if plan.relation_type == "parent-child":
-        violation = sanity.check_parent_child(
-            graph.get_person(rel.person_a), graph.get_person(rel.person_b),
-        )
+        # Prefer the row's STATED child year over the resolved Person's
+        # recorded one: the subject-side birth year is never merged onto the
+        # anchor, so a data-less anchor whose row states a child a generation
+        # away would otherwise pass the Person-level check silently.  Reusing
+        # ``check_parent_child_birth_data`` keeps one plausibility boundary.
+        if plan.role == "subject-is-child":
+            child_stated_year = subject_view.birth_year or graph.get_person(rel.person_b).birth_year
+            violation = sanity.check_parent_child_birth_data(
+                graph.get_person(rel.person_a), child_stated_year,
+            )
+        else:
+            child_stated_year = relative_view.birth_year or graph.get_person(rel.person_b).birth_year
+            violation = sanity.check_parent_child_birth_data(
+                graph.get_person(rel.person_a), child_stated_year,
+            )
     else:
         # A spouse candidate's union is checked against the marriage the graph
         # already records for the pair; a marriage-stating candidate checks
@@ -2739,9 +2784,22 @@ def _apply_one_candidate(
             gate_code = CANDIDATE_WITHHOLD_STRUCTURAL
 
     if violation is not None:
+        # One name-free ledger line per withheld chronological edge (INV-05,
+        # the M050 ledger convention): reason code and the two ids only.
+        if gate_code == CANDIDATE_WITHHOLD_SANITY:
+            _log_candidate_ledger(
+                logger, subject.id, relative.id, relative_view,
+                LEDGER_WITHHOLD, LEDGER_REASON_CHRONOLOGICAL_GAP, "birth-data",
+            )
         _note_withheld_candidate(
             graph, subject, relative, plan, violation.reason,
-            both_endpoints=plan.relation_type == "spouse",
+            # INV-03: a chronological refusal is reviewable from either side
+            # of the rejected edge, exactly as the document path's
+            # ``withhold_relationship`` note is (both Person nodes stay).
+            both_endpoints=(
+                gate_code == CANDIDATE_WITHHOLD_SANITY
+                or plan.relation_type == "spouse"
+            ),
         )
         return CandidateApplicationOutcome(
             candidate_id, kind, status, CANDIDATE_APPLY_WITHHELD,
@@ -2867,6 +2925,7 @@ def process_search_hit(
     logger: logging.Logger,
     queue: "deque[tuple[str, str, int]] | SearchQueue | None" = None,
     visited_identities: set[tuple[str, str]] | None = None,
+    snippet_only: bool = False,
 ) -> None:
     """Process one search hit: the per-(subject, document) engine unit --
     everything run_crawl does with a hit once its text is resolved, with
@@ -2887,7 +2946,19 @@ def process_search_hit(
     also means ``config`` is never read on that path -- a queue-less
     caller may pass ``config=None`` (the caller owns depth bookkeeping;
     judgments do not consult generations). ``visited_identities`` is
-    likewise only read inside those gates."""
+    likewise only read inside those gates.
+
+    ``snippet_only`` (M078/S02) says ``text`` is only the search-result
+    snippet for ``document_url`` -- the full document was never fetched
+    (fetching off, a fetch that returned nothing, or the per-person
+    document cap reached). A snippet has no columnar header and no PROSE
+    shape, so the document-shape gates cannot tell it apart from a
+    narrative, and a relationship read from an out-of-context window is
+    unreliable by construction: the flag makes extraction emit name
+    mentions only (see ``extraction.extract_relatives``), so the person
+    still appears while the relatives, parent-child, marriage and sibling
+    loops below all see empty lists and mint no edge. Default False keeps
+    every full-text and replay caller byte-identical."""
     # The parsed-document cache lives under the response-cache root and is
     # disabled exactly when the response cache is (--no-cache, or an inert
     # cache_dir). A queue-less caller is the offline replay: it passes
@@ -2909,6 +2980,7 @@ def process_search_hit(
         subject_birth_year=person.birth_year,
         subject_birth_place=person.birth_place,
         cache_dir=parsed_cache_dir,
+        name_mentions_only=snippet_only,
     )
 
     # The relatives loop below is the only consumer of the subject-relative
@@ -3130,33 +3202,67 @@ def process_search_hit(
                         parent_person.id, fact_given, fact_surname, variant_table,
                     )
                     if degenerate_suffix is not None and (
-                        pf.birth_year is None and pf.birth_place is None
-                        and child_row_birth_year is None and child_row_birth_place is None
-                        and (pf.death_year is not None or pf.death_place is not None)
+                        pf.birth_year is None
+                        and child_row_birth_year is None
+                        and getattr(pf, "row_name_is_fact_subject", True)
                     ):
-                        # T03 sharpens the row-identity mark: with record-kind
-                        # honesty, a death-kind row's own fact states its
-                        # when-blob as DEATH data (birth data-less, death
-                        # data-full) while the same row's father-cell fact
-                        # carries nothing at all -- before the mark both
-                        # satisfied the data-less clauses and the father-cell
-                        # mention fused onto the infant's split identity, its
-                        # sex landing on the child node. An event-stating fact
-                        # is the row's own mention; a bare name-only fact (a
-                        # register parent cell, an undated row's bare mention)
-                        # cannot claim the row and keeps default routing --
-                        # the pcf loop's own degenerate check below still
-                        # splits the same-name parent-child edge structurally.
-                        # The row-identity guard, structural bookkeeping not a
-                        # person-identity predicate: this fact can be the
-                        # consulted child row only when NEITHER states any
-                        # birth data. A fact carrying its own birth data is
-                        # some other same-named row (the parent's own row --
-                        # another same-named fact consulting the same entry --
-                        # must not be re-routed off its own identity), and a
-                        # data-stating child row routes through its own suffix
-                        # machinery instead.
+                        # M080/S03: the death-stating precondition is DROPPED,
+                        # but the row-identity mark it carried survives in its
+                        # structural form. It used to be that an
+                        # event-stating fact (death data in the when-blob)
+                        # was the row's own mention, so only that kind of
+                        # data-less mention could claim the collapse. A
+                        # dateless same-named child (no birth year on the
+                        # child row OR the fact) resolving to its own parent
+                        # is the same structural collapse: the record still
+                        # names one canonical person on both sides of one of
+                        # its own parent-child facts, and a person cannot be
+                        # their own parent (INV-02: the record's stated
+                        # fact, no data predicate). A stated birth PLACE is
+                        # not a disambiguator here -- the measured family
+                        # sheet prints the village on every children row, so
+                        # requiring the place to be absent let the dateless
+                        # child's fact merge into the father's row and
+                        # inherit his birth year and death (the measured
+                        # identical-_STID father-as-own-child pair). A
+                        # place that actually distinguishes the child would
+                        # already have routed it through its own suffix
+                        # machinery, so this branch only sees an agreeing or
+                        # absent place. Leaving that mention on the
+                        # same-named adult is what let a later subject
+                        # visit re-read the adult's row and merge the
+                        # parent's birth/death data onto the child node.
+                        # The remaining clauses are structural
+                        # bookkeeping, not a person-identity predicate: the
+                        # fact and the consulted child row must BOTH state
+                        # no birth year, and the fact must be the row's OWN name
+                        # cell (`row_name_is_fact_subject`) -- without that,
+                        # a bare name-only parent-cell fact on the same row
+                        # (the register Father column T03 measured, whose
+                        # fact is flagged False by registers.py) would claim
+                        # the child's split identity and fuse its sex onto
+                        # the child, the exact fusion the dropped death mark
+                        # used to prevent. A fact carrying its own birth data
+                        # (the parent's own row -- another same-named fact
+                        # consulting the same entry -- must not be re-routed
+                        # off its own identity) and a data-stating child row
+                        # (routed through its own suffix machinery) are
+                        # never claimed here. A bare name-only mention whose
+                        # parent side resolves elsewhere (the T01 three-Jakobs
+                        # shape) never reaches this branch at all:
+                        # parent_suffix is not None.
                         identity_suffix = degenerate_suffix
+                        # M080/S03 observability (slice verification): one
+                        # name-free ledger line per split decision, ids and
+                        # the machinery's own suffix only. The suffix carries
+                        # the parent id ("distinct-from-{id}"), so a reviewer
+                        # can trace the split without a name, place or
+                        # document text crossing the line (INV-05).
+                        logger.debug(
+                            "[degenerate-split] action=split reason=dateless-same-name-child "
+                            "parent=%s child_suffix=%s source=person_fact",
+                            parent_person.id, degenerate_suffix,
+                        )
                         logger.info(
                             "[depth %d] Degenerate same-name parent-child fact on %s: the record "
                             "names %s as child of itself (%s) -- routing the mention to the "
@@ -3341,6 +3447,11 @@ def process_search_hit(
             # so it arrives as its own statement-backed field -- the row's
             # verbatim line is cited through fact_sources above.
             emigration_destination=pf.emigration_destination,
+            # A DATED fragment ("m. <name>, 1910 to <destination>") also
+            # states the year; it rides beside the destination as its own
+            # statement-backed field, None for the whole-cell "to Canada"
+            # shape that states no year.
+            emigration_year=pf.emigration_year,
             fact_sources=fact_sources or None,
         )
         if pf.death_context is not None:
@@ -3928,7 +4039,10 @@ def process_search_hit(
             # Unusable parent cell name: nothing to link (the ordinary path
             # refuses it the same way).
             continue
-        if parent_person.id == child_person.id:
+        if parent_person.id == child_person.id or (
+            co_parent_person is not None
+            and co_parent_person.id == child_person.id
+        ):
             # A person cannot be their own parent. Both sides of THIS
             # parent-child fact resolved to one node, and the record named
             # the same canonical person on both sides -- that collapse is
@@ -3939,8 +4053,25 @@ def process_search_hit(
             # child edge is still built through the ordinary sanity/structural
             # gates below. Only a genuinely degenerate, non-same-named pair
             # keeps the old skip (T02).
+            #
+            # M080/S03 extends the collapse to the CO-PARENT: a family
+            # sheet states each child under both parents, and the
+            # mother-side fact of a dateless same-named child resolves the
+            # child cell to the default identity the father-side fact just
+            # used -- i.e. to the child's own father, not to the mother.
+            # Without this arm the mother edge stayed on the father node
+            # (the measured @I16@/@I278@ pair survived via the mother's
+            # FAMC even after the father edge was withheld). Splitting on
+            # the co-parent's id mints the SAME distinct-from-{father}
+            # identity the father-side arm mints, so both edges land on
+            # one child node.
+            same_named_parent = (
+                parent_person
+                if parent_person.id == child_person.id
+                else co_parent_person
+            )
             degenerate_suffix = graph.resolve_degenerate_same_name_child_suffix(
-                parent_person.id, child_given, child_surname, variant_table,
+                same_named_parent.id, child_given, child_surname, variant_table,
             )
             if degenerate_suffix is None:
                 continue  # guard against a genuinely degenerate same-identity parent/child pair
@@ -3948,7 +4079,7 @@ def process_search_hit(
                 "[depth %d] Degenerate same-name parent-child fact on %s: %s named a "
                 "same-named child -- routing the child side to the distinct identity "
                 "instead of skipping the edge.",
-                depth, document_url, parent_person.display_name(),
+                depth, document_url, same_named_parent.display_name(),
             )
             child_person = graph.get_or_create_person(
                 child_given, child_surname, variant_table, depth + 1,
@@ -5969,6 +6100,12 @@ def run_crawl(
                 graph, person, given, surname, text, hit.document_url, depth,
                 config, variant_table, logger, queue=queue,
                 visited_identities=visited_identities,
+                # M078/S02: a hit whose processed text stayed the snippet
+                # (fetching off, the fetch returned nothing, or the
+                # per-person document cap was reached) may contribute the
+                # person's name but no relationship edge -- a snippet has
+                # no header/PROSE shape for the D053 gates to key on.
+                snippet_only=not got_full_text,
             )
 
         if budget_exhausted:

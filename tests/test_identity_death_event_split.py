@@ -26,7 +26,11 @@ Every name is drawn from the committed synthetic pool (INV-05).
 
 from __future__ import annotations
 
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import (
+    PersonGraph,
+    _COMPOSITE_SUFFIX_PREFIX,
+    _composite_identity_suffix,
+)
 from odessa_tool.models import Person
 from odessa_tool.normalization import load_variant_table
 
@@ -215,9 +219,13 @@ def test_death_before_birth_still_splits():
     adult = _mention(graph, birth_year="1 Jan 1907", birth_place="Arzis")
 
     # 1889 sits inside CONFLICTING_YEAR_GAP_THRESHOLD of 1907; the 1890
-    # death preceding the 1907 birth is the physical impossibility.
+    # death preceding the 1907 birth is the physical impossibility. The fact
+    # states two vital datums, so since M080/S01 the split key is the
+    # composite digest (re-baselined deliberately: the split itself, and its
+    # precedence over the death-event rule, is unchanged).
     suffix = _resolve(graph, birth_year="1 Jan 1889", death_year="1890")
-    assert suffix == "1889"
+    assert suffix == _composite_identity_suffix("1 Jan 1889", None, "1890", None)
+    assert suffix.startswith(_COMPOSITE_SUFFIX_PREFIX)
 
     infant = _mention(graph, birth_year="1 Jan 1889", death_year="1890")
     assert infant.id != adult.id
@@ -235,9 +243,10 @@ def test_death_before_birth_precedence_wins_over_the_death_event_rule():
     infant = _mention(graph, death_year="1890")
 
     suffix = _resolve(graph, birth_year="1 Jan 1907", death_year="1942")
-    assert suffix == "1907", (
+    assert suffix == _composite_identity_suffix("1 Jan 1907", None, "1942", None), (
         "death-before-birth keeps its precedence: the fact's birth year "
-        "postdates the default's recorded death"
+        "postdates the default's recorded death (composite key of its two "
+        "stated datums)"
     )
     adult = _mention(graph, birth_year="1 Jan 1907", death_year="1942")
     assert adult.id != infant.id
