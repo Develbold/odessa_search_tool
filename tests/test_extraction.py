@@ -4,7 +4,7 @@ import logging
 import pytest
 
 from odessa_tool import crawl
-from odessa_tool.extraction import _PersonRow, extract_relatives, split_full_name
+from odessa_tool.extraction import _PersonRow, _split_date_place, extract_relatives, split_full_name
 from odessa_tool.graph import PersonGraph
 from odessa_tool.normalization import load_variant_table
 from odessa_tool.parsers_prose_spouse_land import PSLFormat, detect_psl_layout
@@ -22,6 +22,17 @@ from .conftest import load_fixture
 )
 def test_split_full_name(raw, expected):
     assert split_full_name(raw) == expected
+
+
+def test_split_date_place_recognizes_german_months():
+    # German month spellings that don't share an English prefix must split
+    # into a date (not fall back to being the whole place).
+    for blob, expected in {
+        "5 Mai 1901 Neu Arcis": ("5 Mai 1901", "Neu Arcis"),
+        "18 März 1830 Neu Arcis": ("18 März 1830", "Neu Arcis"),
+        "18 Okt 1830": ("18 Okt 1830", None),
+    }.items():
+        assert _split_date_place(blob) == expected
 
 
 def test_extract_relatives_family_group_sheet_labels():

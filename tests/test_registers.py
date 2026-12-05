@@ -50,6 +50,15 @@ def test_columns_survive_a_place_that_fills_its_column():
     assert magdalene.birth_place == "Neu Arcis"
 
 
+def test_register_date_parses_a_german_month():
+    # German month spellings that don't share an English prefix (Mai, März,
+    # Okt, Dez) must still yield a full month+day birth date and a clean place.
+    from odessa_tool.registers import _date_and_place
+    assert _date_and_place("5 Mai 1901 Neu Arcis") == ("5 Mai 1901", "Neu Arcis")
+    assert _date_and_place("18 März 1830 Neu Arcis") == ("18 März 1830", "Neu Arcis")
+    assert _date_and_place("Okt 1883 Neu Arcis") == ("Okt 1883", "Neu Arcis")
+
+
 def test_father_surname_is_inferred_from_the_family_surname():
     r = _facts(_DOC, "Magdalene", "Steinmark")
     pcfs = [p for p in r.parent_child_facts if p.child_name == "Magdalene Steinmark"]

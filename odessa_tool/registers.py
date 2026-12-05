@@ -104,6 +104,7 @@ _KIND_BAPTISM_RE = re.compile(r"\bbaptisms?\b|\bchristenings?\b|tauf", re.IGNORE
 _KIND_DEATH_RE = re.compile(r"\bdeaths?\b|\bdied\b|todes|sterbe|gestorben", re.IGNORECASE)
 
 from .models import DeathContext, RelationCandidate
+from .months import MONTH_NAME_RE, MONTH_ONLY_RE
 from .normalization import (
     PersonKey,
     load_variant_table,
@@ -131,7 +132,7 @@ _MAX_SNAP = 6
 _NAME_ROW_RE = re.compile(r"^\S[^,]{0,40},\s")
 _YEAR_RE = re.compile(r"\b(1[6-9]\d\d)\b")
 _DAY_MONTH_RE = re.compile(
-    r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\b", re.IGNORECASE
+    rf"\b\d{{1,2}}\s+{MONTH_NAME_RE}\b", re.IGNORECASE
 )
 # A month with no day ("Nov 1883"): the when-blob's date carries the month,
 # but the month is not part of the place. _DAY_MONTH_RE cannot strip this
@@ -139,11 +140,7 @@ _DAY_MONTH_RE = re.compile(
 # month names out rather than accepting any `[a-z]*` suffix: a bare
 # abbreviation prefix would also consume place names that merely begin
 # with one ("Marburg", "Janow"), which must survive in the place.
-_MONTH_RE = re.compile(
-    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
-    r"|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b",
-    re.IGNORECASE,
-)
+_MONTH_RE = re.compile(MONTH_ONLY_RE, re.IGNORECASE)
 
 
 def _date_and_place(blob: str) -> tuple[str | None, str | None]:
