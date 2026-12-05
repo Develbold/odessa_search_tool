@@ -10799,7 +10799,6 @@ layer with no `LAND` / `WAR` / `SHIP` names; adopting the registry there is the
 baseline-breaking change its docstring already describes. The offline yield
 census (`scripts/non_bessarabian_yield_census.py`) does read the registry and
 now counts the new formats automatically.
-=======
 **Scope.** Do not fold this into M069/S01: that rule rests on exact content
 identity. This item stays open until the policy above is chosen. No names,
 places or person ids are recorded here; reproduce by pairing same-`stable_id`
