@@ -353,3 +353,56 @@ def test_marriage_with_birthless_spouse_is_kept():
     assert graph.recorded_marriage(husband.id, wife.id) == ("1892", "Leipzig")
     assert _has_edge(graph, husband.id, wife.id, "spouse")
     assert _changes(changes, "withhold-marriage") == []
+
+
+# ---------------------------------------------------------------------------
+# A spouse edge between two people of the same recorded sex is withheld
+# (INV-03) -- exporting it would render a same-sex marriage FAM
+# ---------------------------------------------------------------------------
+
+def test_same_sex_spouse_edge_is_withheld():
+    graph = PersonGraph()
+    husband = _person(graph, "Gottlieb", "Quellmoor", sex="M")
+    other = _person(graph, "Peter", "Quellmoor", sex="M")
+
+    _edge(graph, husband.id, other.id, "spouse")
+    graph.record_marriage(husband.id, other.id, "1892", "Leipzig")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, husband.id, other.id, "spouse")
+    assert graph.recorded_marriage(husband.id, other.id) is None
+    assert any(
+        "same recorded sex" in note
+        for note in husband.notes + other.notes
+    )
+    withheld = _changes(changes, "withhold-edge")
+    assert any(change.reason == "same-sex-spouses" for change in withheld)
+
+
+def test_same_sex_spouse_withhold_is_idempotent():
+    graph = PersonGraph()
+    husband = _person(graph, "Gottlieb", "Quellmoor", sex="M")
+    other = _person(graph, "Peter", "Quellmoor", sex="M")
+
+    _edge(graph, husband.id, other.id, "spouse")
+
+    graph.reconcile_family_consistency(_VARIANTS, _LOG)
+    changes_again = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _changes(changes_again, "withhold-edge") == []
+
+
+def test_opposite_sex_spouse_edge_is_kept():
+    graph = PersonGraph()
+    husband = _person(graph, "Gottlieb", "Quellmoor", sex="M")
+    wife = _person(graph, "Wilhelmine", "Quellmoor", sex="F")
+
+    _edge(graph, husband.id, wife.id, "spouse")
+    graph.record_marriage(husband.id, wife.id, "1892", "Leipzig")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _has_edge(graph, husband.id, wife.id, "spouse")
+    assert graph.recorded_marriage(husband.id, wife.id) == ("1892", "Leipzig")
+    assert _changes(changes, "withhold-edge") == []

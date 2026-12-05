@@ -5016,6 +5016,7 @@ class PersonGraph:
         # structural contradiction, not a field-toggle repair.
         self._withhold_grandmother_mother_edges(variant_table, changes, log)
         self._withhold_self_as_parent_child_edges(changes, log)
+        self._withhold_same_sex_spouse_edges(changes, log)
         self._withhold_impossible_marriages(changes, log)
         self._withhold_impossible_parent_child_edges(changes, log)
         if same_content_duplicate_merge:
@@ -9336,6 +9337,64 @@ class PersonGraph:
                         birth_year=child.birth_year,
                         death_year=parent.death_year,
                     )
+
+    def _withhold_same_sex_spouse_edges(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a spouse edge between two people of the same recorded sex.
+
+        Sex is only ever set from an explicit row label (D-14), never guessed
+        from a name, so a spouse pair carrying the same recorded sex is a
+        mis-parsed source row or a wrongly merged same-named person --
+        exporting it would render a same-sex HUSB/WIFE FAM. The crawl-time
+        spouse guard cannot judge an edge a later document or a
+        family-consistency repair created, so this terminal pass re-checks
+        every spouse edge over the finished graph (always run, like the
+        grandmother gate). INV-03 shape: the spouse edge and any recorded
+        marriage between the pair are withheld, both people are kept, note
+        on both. A pair with unrecorded or opposite sex is untouched.
+        Idempotent: the survivor leaves no same-sex spouse edge behind.
+        """
+        for rel in list(self.relationships()):
+            if rel.type != "spouse":
+                continue
+            person_a = self._people.get(rel.person_a)
+            person_b = self._people.get(rel.person_b)
+            if (
+                person_a is None or person_b is None
+                or person_a.sex not in ("M", "F")
+                or person_b.sex != person_a.sex
+            ):
+                continue
+            reason = (
+                f"both spouses carry the same recorded sex ({person_a.sex}) "
+                "-- one of them is very likely a mis-parsed source row or a "
+                "wrongly merged same-named person"
+            )
+            note = (
+                "Family consistency pass withheld the spouse edge to "
+                f"{person_b.display_name()} from {person_a.display_name()}: "
+                f"{reason}. Verify against the source documents."
+            )
+            for person in (person_a, person_b):
+                if note not in person.notes:
+                    person.notes.append(note)
+            key = frozenset({person_a.id, person_b.id})
+            self._marriages.pop(key, None)
+            self._marriage_provenance.pop(key, None)
+            self._marriage_version += 1
+            self.withhold_relationship(
+                person_a.id, person_b.id, "spouse", note,
+            )
+            self._record_consistency_change(
+                changes, logger,
+                action="withhold-edge",
+                reason="same-sex-spouses",
+                person_id=person_a.id,
+                related_ids=(person_b.id,),
+                birth_year=person_a.birth_year,
+                death_year=person_b.death_year,
+            )
 
     def _withhold_impossible_marriages(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
