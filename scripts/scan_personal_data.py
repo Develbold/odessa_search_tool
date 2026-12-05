@@ -27,6 +27,12 @@ Modes:
                     by ``tests/test_normalization.py``, and the triage decision
                     (docs/open_tasks.md D-17) is that places are never
                     watchlisted. Exits 1 on any hit.
+    --text-file PATH
+                    scan one file's text with the watchlist rules instead of a
+                    git surface -- the commit-msg hook's input. Selecting it
+                    without another mode flag runs this mode; the same
+                    watchlist skip/empty policies apply. With ``--full-names
+                    --scope text`` it is the names-gate source instead.
     --history       one-way-rewrite gate: sweeps every blob reachable from
                     ``git rev-list --all``, asserts ``.planning`` is absent from
                     every commit tree, and asserts zero configured remotes (the
@@ -47,11 +53,15 @@ Modes:
                     the exact-full-name surface the surname watchlist cannot
                     see. Requires ``--names-file PATH`` (one folded full name
                     per line, ``#`` comments allowed, never committed) and
-                    takes ``--scope {tree,history,messages,all}``. A name
+                    takes ``--scope {tree,history,messages,text,all}``. A name
                     matches only as a whole-name phrase after ``fold`` -- the
                     pattern is the folded name's tokens joined by whitespace,
                     anchored by non-name boundaries, so a name inside a longer
-                    name never matches. Default is report-only: prints hit
+                    name never matches. The family token (the last one)
+                    tolerates a trailing plural ``s`` -- a prose plural
+                    (surname + trailing "s") is exactly the surface a
+                    whole-word unigram cannot see -- while the fences still
+                    reject any longer suffix. Default is report-only: prints hit
                     counts and source ids (file path, ``blob:<sha12>``,
                     ``commit:<sha12>``) and NEVER the matched name; ``--strict``
                     exits 1 on any hit. A missing/empty names file, a names
@@ -838,7 +848,20 @@ def _compile_name_pattern(names: list[str]) -> re.Pattern[str]:
     are folded (casefold + diacritic fold) at load time, so callers must fold
     the text line before searching.
     """
-    bodies = [r"\s+".join(re.escape(part) for part in name.split()) for name in names]
+    bodies = []
+    for name in names:
+        parts = [re.escape(part) for part in name.split()]
+        if not parts:
+            continue
+        # The last token is the family name. A prose plural (surname plus a
+        # trailing "s") is the one surface a whole-word unigram cannot see --
+        # the trailing "s" is an alphanumeric neighbour -- so the pattern
+        # tolerates it on the family token only. The fences still reject any
+        # longer suffix ("...ssen"), and the suppression filter de-pluralizes
+        # before its lexicon checks so a pluralized synthetic fixture stays
+        # suppressed.
+        parts[-1] += "s?"
+        bodies.append(r"\s+".join(parts))
     bodies = [body for body in bodies if body]
     if not bodies:
         raise NamesFileError("names file yielded no usable name after folding")
@@ -880,7 +903,13 @@ def _is_suppressed_name_match(matched: str) -> bool:
     tokens = matched.split()
     if not tokens:
         return True
-    if tokens[-1] in _SAFE_FAMILY_NAMES:
+    family = tokens[-1]
+    # The pattern tolerates a trailing plural on the family token; the
+    # lexicon check must see the singular again, or a prose plural of a
+    # pooled fixture surname would trip the gate forever.
+    if family in _SAFE_FAMILY_NAMES or (
+        family.endswith("s") and family[:-1] in _SAFE_FAMILY_NAMES
+    ):
         return True
     return all(token in (_COMMITTED_NAME_LEXICON | _NON_NAME_WORDS) for token in tokens)
 
@@ -1084,9 +1113,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--scope",
-        choices=("tree", "history", "messages", "all"),
+        choices=("tree", "history", "messages", "text", "all"),
         default=None,
-        help="--full-names surface (default: all)",
+        help="--full-names surface (default: all; text scans --text-file)",
     )
     parser.add_argument(
         "--strict",
@@ -1105,6 +1134,16 @@ def main(argv: list[str] | None = None) -> int:
         help=("--full-names: skip matches on committed synthetic/sanctioned "
               "names (the always-on gate's filter)"),
     )
+    parser.add_argument(
+        "--text-file",
+        type=Path,
+        default=None,
+        help=(
+            "scan one file's text instead of a git surface (the commit-msg "
+            "hook's input); alone it selects the watchlist text mode, and "
+            "with --full-names --scope text it is the names-gate source"
+        ),
+    )
     args = parser.parse_args(argv)
 
     mode = (
@@ -1120,6 +1159,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.all_objects
         else "audit"
         if args.audit
+        else "text"
+        if args.text_file is not None
         else "tree"  # default: the everyday scan
     )
 
@@ -1134,6 +1175,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--full-names-only is only valid with --full-names")
         if args.suppress_committed_lexicon:
             parser.error("--suppress-committed-lexicon is only valid with --full-names")
+    else:
+        scope = args.scope or "all"
+        if scope != "text" and args.text_file is not None:
+            parser.error("--text-file is only used by --full-names --scope text")
+        if scope == "text" and args.text_file is None:
+            parser.error("--scope text requires --text-file PATH")
 
     if mode == "self-test":
         return 0 if self_test() else 1
@@ -1150,11 +1197,23 @@ def main(argv: list[str] | None = None) -> int:
             pattern = _compile_name_pattern(names)
             hits: list[NameHit] = []
             for one in scopes:
-                scope_hits = _scan_names_scope(
-                    pattern,
-                    one,
-                    suppress_committed_lexicon=args.suppress_committed_lexicon,
-                )
+                if one == "text":
+                    content = _read_text_or_none(args.text_file)
+                    scope_hits = (
+                        _scan_names_lines_gated(
+                            content or "", pattern, str(args.text_file),
+                        )
+                        if args.suppress_committed_lexicon
+                        else _scan_names_lines(
+                            content or "", pattern, str(args.text_file),
+                        )
+                    )
+                else:
+                    scope_hits = _scan_names_scope(
+                        pattern,
+                        one,
+                        suppress_committed_lexicon=args.suppress_committed_lexicon,
+                    )
                 hits.extend(scope_hits)
                 for hit in scope_hits:
                     print(hit)
@@ -1203,6 +1262,13 @@ def main(argv: list[str] | None = None) -> int:
         for hit in hits:
             print(hit)
         print(f"tree scan: {len(hits)} hit(s)" + ("" if hits else " -- clean"))
+        return 1 if hits else 0
+
+    if mode == "text":
+        hits = scan_file(args.text_file, watchlist)
+        for hit in hits:
+            print(hit)
+        print(f"text-file scan: {len(hits)} hit(s)" + ("" if hits else " -- clean"))
         return 1 if hits else 0
 
     if mode == "history":
