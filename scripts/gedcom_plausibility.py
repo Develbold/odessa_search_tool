@@ -208,21 +208,6 @@ def analyze(path):
         if cited[key] == 0
     }
 
-    dup_name_birth_without_note = []
-    groups = defaultdict(list)
-    for person in persons.values():
-        if person.birth_yr is not None:
-            groups[person.birth_yr].append(person)
-    for year, group in groups.items():
-        if len(group) > 1:
-            for person in group:
-                if not any(
-                    "Identity kept distinct" in note
-                    or "verify this split is correct" in note
-                    for note in person.notes
-                ):
-                    dup_name_birth_without_note.append(person.xref)
-
     return {
         "individuals": len(persons),
         "families": len(families),
@@ -233,7 +218,6 @@ def analyze(path):
         "duplicate_marriage_pairs": duplicate_pairs,
         "multi_marr_families": multi_marr_fams,
         "unsourced_facts": unsourced,
-        "duplicate_name_birth_without_note": dup_name_birth_without_note,
     }
 
 
@@ -250,10 +234,6 @@ def report(path):
     print(f"duplicate HUSB+WIFE pairs:        {len(result['duplicate_marriage_pairs'])}")
     print(f"FAMs with >1 MARR:                {len(result['multi_marr_families'])}")
     print(f"unsourced BIRT/DEAT/MARR facts:   {len(result['unsourced_facts'])}")
-    print(
-        "duplicate name+birth w/o note:   "
-        f"{len(result['duplicate_name_birth_without_note'])}"
-    )
     if result["same_sex_families"]:
         print(f"  same-sex: {result['same_sex_families'][:10]}")
     if result["death_before_birth"]:
