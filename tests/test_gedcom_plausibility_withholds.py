@@ -455,3 +455,51 @@ def test_terminal_sweep_is_idempotent():
 
     assert person.death_year is None
     assert _changes(changes_again, "withhold-death") == []
+
+
+# ---------------------------------------------------------------------------
+# The chronological parent-child re-check withholds an edge a later merge
+# created (terminal cluster member, idempotent)
+# ---------------------------------------------------------------------------
+
+def test_parent_child_recheck_withholds_an_impossible_birth_gap():
+    # A direct call is what the terminal cluster performs after the final
+    # merge: a parent born after the child is an impossible edge wherever
+    # it was created.
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Gottlieb", "Quellmoor", suffix="1864",
+        birth_year="10 Oct 1864", sex="M",
+    )
+    child = _person(
+        graph, "Gottlieb", "Quellmoor", suffix="1848",
+        birth_year="1848",
+    )
+
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    changes: list = []
+    graph._withhold_impossible_parent_child_edges(changes, _LOG)
+
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert len(_changes(changes, "withhold-edge")) == 1
+
+
+def test_parent_child_recheck_is_idempotent():
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Gottlieb", "Quellmoor", suffix="1864",
+        birth_year="10 Oct 1864", sex="M",
+    )
+    child = _person(
+        graph, "Gottlieb", "Quellmoor", suffix="1848",
+        birth_year="1848",
+    )
+
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    graph._withhold_impossible_parent_child_edges([], _LOG)
+    changes_again: list = []
+    graph._withhold_impossible_parent_child_edges(changes_again, _LOG)
+
+    assert _changes(changes_again, "withhold-edge") == []

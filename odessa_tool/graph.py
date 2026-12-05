@@ -5044,6 +5044,14 @@ class PersonGraph:
         self._withhold_same_sex_spouse_edges(changes, log)
         self._withhold_impossible_marriages(changes, log)
         self._withhold_death_before_birth_deaths(changes, log)
+        # The chronological parent-child re-check also belongs in the
+        # terminal cluster: the final duplicate merge can move a
+        # birth-dated adult's edges onto a same-named infant identity (or
+        # fuse the child side), recreating a birth-year gap the mid-sequence
+        # run of the pass already judged. The pass is idempotent, so this
+        # call only ever withholds edges the merge created after its first
+        # run.
+        self._withhold_impossible_parent_child_edges(changes, log)
         return changes
 
     @staticmethod
