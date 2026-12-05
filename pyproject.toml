@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dot = ["pydot>=2.0"]
 tui = ["rich>=13"]
-dev = ["pytest>=8.0", "python-gedcom>=1.0.0", "rich>=13"]
+dev = ["pytest>=8.0", "python-gedcom>=1.0.0", "rich>=13", "ruff>=0.5"]
 
 [project.scripts]
 odessa-tool = "odessa_tool.cli:main"
@@ -30,3 +30,32 @@ packages = ["odessa_tool"]
 
 [tool.setuptools.package-data]
 odessa_tool = ["data/*.json"]
+
+# ── Ruff (lint + format) ────────────────────────────────────────────────────
+# The code already carries `# noqa: BLE001` (flake8-bugbear) comments; this
+# config makes that standard enforced rather than aspirational.
+[tool.ruff]
+target-version = "py310"          # matches `requires-python = ">=3.10"`
+line-length = 100
+# Project code only: keep GSD runtime state and vendored dirs out of scope.
+extend-exclude = [".venv", ".gsd", ".gsd-worktrees", "build", "dist"]
+
+[tool.ruff.lint]
+# Core, high-signal set. Phase 2 (opt-in, more churn): add "UP", "SIM", "C4",
+# "PERF" once the baseline below is clean.
+select = ["E", "F", "B", "BLE", "I", "RUF"]
+ignore = [
+    # Line length is ruff-format's job, not lint's: the tree has ~360 lines
+    # over 88 chars (max 137) that the formatter should reflow, not fail lint.
+    "E501",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.ruff.lint.per-file-ignores]
+# tests/test_review_harness.py source-scans this module for the three
+# separate `from . import X` lines; isort wants to merge them onto one line,
+# so pin the layout here instead of fighting it.
+"odessa_tool/review_harness.py" = ["I001"]

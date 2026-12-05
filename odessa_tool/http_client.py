@@ -32,7 +32,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
 from . import cache_store
-from .config import CrawlConfig, DISALLOWED_PATH_PREFIX
+from .config import DISALLOWED_PATH_PREFIX, CrawlConfig
 
 
 class RequestBudgetExceeded(RuntimeError):

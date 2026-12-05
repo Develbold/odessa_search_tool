@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import logging
 import re
-
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -104,6 +103,7 @@ _KIND_BIRTH_RE = re.compile(r"\bbirths?\b|\bborn\b|geburt|geboren", re.IGNORECAS
 _KIND_BAPTISM_RE = re.compile(r"\bbaptisms?\b|\bchristenings?\b|tauf", re.IGNORECASE)
 _KIND_DEATH_RE = re.compile(r"\bdeaths?\b|\bdied\b|todes|sterbe|gestorben", re.IGNORECASE)
 
+from .models import DeathContext, RelationCandidate
 from .normalization import (
     PersonKey,
     load_variant_table,
@@ -111,7 +111,6 @@ from .normalization import (
     normalize_place,
     person_identity_key,
 )
-from .models import DeathContext, RelationCandidate
 from .war_death import parse_plain_death
 
 # A register header names its columns. Both a Father and a Mother column
@@ -2345,8 +2344,13 @@ def register_candidates(
     derivation is withheld instead of unioning the pairs (M042/S03, A1).
     """
     from .extraction import (  # circular at module scope
-        FamilySheetResult, MarriageFact, ParentChildFact, PersonFact,
-        _collapse_record_birth_values, _context_key, _record_context_birth_data,
+        FamilySheetResult,
+        MarriageFact,
+        ParentChildFact,
+        PersonFact,
+        _collapse_record_birth_values,
+        _context_key,
+        _record_context_birth_data,
         split_full_name,
     )
 

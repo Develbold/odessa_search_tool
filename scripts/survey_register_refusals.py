@@ -74,11 +74,9 @@ def _classify(text: str) -> tuple[str, str]:
     the parser's decision.
     """
     from odessa_tool.registers import (
-        _data_rows,
+        _MIN_HEADER_TOKENS,
         _find_header,
         _header_tokens,
-        _MIN_DATA_ROWS,
-        _MIN_HEADER_TOKENS,
         _parse_rows,
         _refusal_reason,
     )
