@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 
 from odessa_tool.graph import PersonGraph, Relationship
-from odessa_tool.models import Evidence
+from odessa_tool.models import Evidence, FactSource
 from odessa_tool.normalization import load_variant_table
 
 _VARIANTS = load_variant_table()
@@ -232,3 +232,43 @@ def test_self_as_parent_withhold_spares_other_children():
     assert not _has_edge(graph, father.id, same_child.id, "parent-child")
     assert _has_edge(graph, father.id, other_child.id, "parent-child")
     assert len(_changes(changes, "withhold-edge")) == 1
+
+
+# ---------------------------------------------------------------------------
+# A fused-spouse split inherits the citing statements behind inherited vitals
+# ---------------------------------------------------------------------------
+
+def test_fused_spouse_split_keeps_citing_statements_for_inherited_vitals():
+    graph = PersonGraph()
+    person = _person(graph, "Karl", "Dornbrunn", sex="M")
+    graph.merge_person_attrs(
+        person.id,
+        birth_year="1 Mar 1858", birth_place="Friedenstal",
+        death_year="7 Feb 1921", death_place="Friedenstal",
+        fact_sources={
+            "birth_year": FactSource(_URL, "father: row"),
+            "death_year": FactSource(_URL, "death row"),
+        },
+    )
+    wife_a = _person(graph, "Anna", "Quellmoor", birth_year="1860", sex="F")
+    wife_b = _person(graph, "Berta", "Quellmoor", birth_year="1900", sex="F")
+    _edge(graph, person.id, wife_a.id, "spouse")
+    _edge(graph, person.id, wife_b.id, "spouse")
+
+    known_ids = {person.id for person in graph.people()}
+
+    splits = graph.split_fused_spouses(_VARIANTS)
+
+    assert splits == 1
+    new_ids = {person.id for person in graph.people()} - known_ids
+    assert len(new_ids) == 1
+    split_person = graph.get_person(next(iter(new_ids)))
+    # The inherited vitals survive the split ...
+    assert split_person.birth_year == "1 Mar 1858"
+    assert split_person.death_year == "7 Feb 1921"
+    # ... and they keep the citing statements of the identity they were
+    # copied from, so the export can cite the document that stated them.
+    birth_statements = split_person.statements_for("birth_year")
+    assert any(statement.document_url == _URL for statement in birth_statements)
+    death_statements = split_person.statements_for("death_year")
+    assert any(statement.document_url == _URL for statement in death_statements)

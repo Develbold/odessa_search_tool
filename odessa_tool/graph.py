@@ -4520,6 +4520,29 @@ class PersonGraph:
                 "is correct."
             )
         )
+        # The inherited vitals are the ORIGINAL's extracted facts, so the
+        # split identity must carry the statements that cite the documents
+        # which stated them -- not only the constructor's provenance-less
+        # copies. Without them the export shows the inherited values with no
+        # SOUR citation: a fact no reviewer can trace to the extracted
+        # text. Appending never moves the winner (it stays on the
+        # constructor's copy); the copied claims only add citations, and
+        # their stable ids are the originals' own (the claim is the same
+        # claim, M065).
+        if inherit_vitals:
+            for field_name in (
+                "sex", "birth_year", "birth_place",
+                "death_year", "death_place", "death_context",
+                "emigration_destination", "emigration_year",
+            ):
+                for statement in original.statements_for(field_name):
+                    if not statement.document_url:
+                        continue
+                    new_person._append_statement(
+                        field_name, statement.value,
+                        document_url=statement.document_url,
+                        evidence=statement.evidence,
+                    )
         self._people[new_id] = new_person
         self.g.add_node(new_id)
         # A split identity occupies the same tree slot as its original, so
