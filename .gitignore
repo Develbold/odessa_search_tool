@@ -14,6 +14,11 @@ odessa_results_*/
 # five such directories -- see docs/open_tasks.md section 59.
 .gsd-exec-tmp-*/
 .gsd-uat-tmp/
+# Bare form also matches scratch FILES written under the repo root with this
+# name prefix: the trailing-slash pattern only matches directories, so four
+# .gsd-exec-tmp-s02-*.txt dumps were swept into the M078 closeout auto-add and
+# the INV-05 gate blocked the close (file case of the M060 directory sweep).
+.gsd-exec-tmp-*
 # GSD browser/session artifacts (screenshots, HARs, network logs) are working
 # state, never source: an auto-snapshot sweep committed 145 of them once.
 .artifacts/
