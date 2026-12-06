@@ -11845,32 +11845,6 @@ with publication deferred: no PR filed, no push, no remote mutation.
 This note is the single record of the disposition; the execution is never
 repeated and this record is never re-written (E11).
 
-### 94b. M081/S01: Zebt/Sept canonical direction and verdict durability (2026-12-05)
-
-The curated `["Zebt", "Sept"]` surname group was first landed with **Zebt**
-canonical. That changed `person_identity_key` for a reviewed Sept-spelling
-marriage in the reviewed corpus: the zero-request verdict gate
-reported `correct_total=4766`, `correct_found=4764`, `correct_lost=2`
-(both lost facts are `marriage_place`/`marriage_year` for the same reviewed
-couple, reason `person-absent`). The sidecar's legacy
-`stable_key` carries the old surname spelling, so the verdict migration
-cannot re-anchor it by content; the canonical direction itself is the
-binding.
-
-The group is now **`["Sept", "Zebt"]`** (D242): Sept is the spelling
-already present in the reviewed ground truth, so keeping it canonical
-preserves the reviewer's fact bindings while still folding both spellings
-into one identity -- the milestone's actual goal. Zebt-first was an
-arbitrary plan choice, not a data requirement. With the flip the verdict
-gate is green (4 passed, 721s) and the bounded full suite passes
-(5,079 passed, 2 skipped, 1 deselected, 2 xfailed).
-
-Operational note for any future surname-variant group: the canonical
-(first) spelling is part of the durable verdict key. Prefer the spelling
-already present in `tests/golden/ground_truth_baseline.json` and the
-reviewed sidecars, or run a deliberate verdict re-anchor before landing
-the group.
-
 ## 96. Backlog (bug): the legacy narrative PATTERNS scanner still attributes a chronicle row's relatives to the crawl subject (M082/S03, 2026-12-06)
 
 **The finding.** The CHRONICLE registry projection (M082/S03) is review-gated
