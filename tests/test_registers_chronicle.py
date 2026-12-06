@@ -422,3 +422,222 @@ def test_parse_refuses_non_chronicle_text_by_name() -> None:
     with pytest.raises(ChronicleRefusal) as caught:
         parse_chronicle_records(PROSE_OBITUARY_TEXT)
     assert caught.value.reason == REFUSAL_CHRONICLE_LAYOUT
+
+
+# ---------------------------------------------------------------------------
+# INV-02 / INV-03 / INV-05 guards (M082/S02/T03)
+# ---------------------------------------------------------------------------
+
+#: A row whose named parent is the anchor itself: the parent-child edge must
+#: be rejected (one identity is not a relationship) while both people stay.
+#: Three rows clear the detector's floor; synthetic names/places only (INV-05).
+SELF_PARENT_TEXT = "\n".join(
+    [
+        "Testdorf village chronicle, 1880-1920",
+        "",
+        "Anna Mustermann, born 12 Oct 1888 in Testdorf, daughter of Anna "
+        "Mustermann and Maria Weber",
+        "Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler",
+        "Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber",
+    ]
+)
+
+#: A subject born 1900 who ``married ... in 1905`` is below
+#: ``sanity.MIN_MARRIAGE_AGE_YEARS``: the marriage edge must be rejected while
+#: every person stays (INV-03).
+TOO_YOUNG_MARRIAGE_TEXT = "\n".join(
+    [
+        "Testdorf village chronicle, 1880-1920",
+        "",
+        "Anna Mustermann, born 1900 in Testdorf, daughter of Johann "
+        "Mustermann, married Karl Adler in 1905",
+        "Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler",
+        "Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber",
+    ]
+)
+
+#: One row naming two spellings of a surname: no edit distance may fuse them,
+#: so both stay distinct people (INV-02).
+TWO_SPELLINGS_TEXT = "\n".join(
+    [
+        "Testdorf village chronicle, 1880-1920",
+        "",
+        "Anna Mustermann, born 12 Oct 1888 in Testdorf, daughter of Anna "
+        "Mustermann and Anna Musterman",
+        "Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler",
+        "Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber",
+    ]
+)
+
+
+def test_inv03_rejected_parent_edge_keeps_the_person() -> None:
+    """A self-identity parent drops the edge and codes a note; people stay."""
+    records = parse_chronicle_records(SELF_PARENT_TEXT)
+    record = next(
+        item for item in records if item.raw_line.startswith("Anna Mustermann")
+    )
+
+    # The anchor person is still in the record despite the rejected edge.
+    assert any(
+        person.name == "Anna Mustermann" and person.role == "person"
+        for person in record.persons
+    )
+    # The named second parent keeps its accepted edge.
+    assert any(
+        edge.kind == "parent-child" and edge.anchor == "Maria Weber"
+        for edge in record.edges
+    )
+    # The self-edge is dropped, not the person...
+    assert not any(
+        edge.kind == "parent-child" and edge.anchor == "Anna Mustermann"
+        for edge in record.edges
+    )
+    # ...and the rejection is recorded as the name-free INV-03 code.
+    assert "chronicle-parent-child-endpoints-are-one-identity" in record.notes
+
+
+def test_inv03_marriage_chronology_drops_edge_and_keeps_the_person() -> None:
+    """A marriage before ``MIN_MARRIAGE_AGE_YEARS`` drops the edge, not the person."""
+    from odessa_tool.sanity import MIN_MARRIAGE_AGE_YEARS
+
+    records = parse_chronicle_records(TOO_YOUNG_MARRIAGE_TEXT)
+    record = next(
+        item for item in records if item.raw_line.startswith("Anna Mustermann")
+    )
+
+    # Both spouses still exist as people (INV-03: reject the edge, not the node).
+    names = {person.name for person in record.persons}
+    assert "Anna Mustermann" in names
+    assert "Karl Adler" in names
+    # The marriage edge is dropped and coded; the age gap is below the floor.
+    assert not any(edge.kind == "marriage" for edge in record.edges)
+    assert any(
+        note.startswith("chronicle-marriage-chronology: ")
+        for note in record.notes
+    )
+    assert "would have been 5 years old" in next(
+        note for note in record.notes if note.startswith("chronicle-marriage")
+    )
+    assert 5 < MIN_MARRIAGE_AGE_YEARS
+
+
+def test_inv02_distinct_spellings_never_fuse() -> None:
+    """Identity comes only from ``person_identity_key``; no edit distance.
+
+    A one-letter surname difference yields two distinct identity keys, and the
+    parser keeps both spellings as two separate people rather than merging
+    them -- the INV-02 rule that a duplicate is better than a false merge.
+    """
+    key_a = chronicle._identity_of("Anna Mustermann")
+    key_b = chronicle._identity_of("Anna Musterman")
+    assert key_a is not None
+    assert key_b is not None
+    assert key_a != key_b
+
+    records = parse_chronicle_records(TWO_SPELLINGS_TEXT)
+    record = next(
+        item for item in records if item.raw_line.startswith("Anna Mustermann")
+    )
+    parent_names = {
+        person.name for person in record.persons if person.role == "parent"
+    }
+    assert parent_names == {"Anna Musterman"}
+    # The anchor spelling and the misspelled parent never collapse to one
+    # person: both names are present in the record's person set.
+    assert {"Anna Mustermann", "Anna Musterman"} <= {
+        person.name for person in record.persons
+    }
+
+
+#: Every surname a fixture may use: the committed synthetic pool (INV-05).
+_SYNTHETIC_SURNAMES = {
+    "Mustermann",
+    # Deliberate one-letter misspelling of the synthetic surname, used only to
+    # prove INV-02 does not fuse two spellings by edit distance.
+    "Musterman",
+    "Mueller",
+    "Weber",
+    "Adler",
+    "Kessler",
+    "Vogt",
+    "Rehberg",
+}
+#: Given names, places, month abbreviations and header words are not surnames;
+#: they are the fixed vocabulary the synthetic fixtures are built from.
+_NON_SURNAME_VOCABULARY = {
+    # given names
+    "Anna",
+    "Johann",
+    "Maria",
+    "Georg",
+    "Karl",
+    "Friedrich",
+    "Wilhelm",
+    # invented places
+    "Testdorf",
+    "Alt",
+    "Arcis",
+    # month abbreviations used verbatim in the fixtures
+    "Jan",
+    "Mar",
+    "Jul",
+    "Oct",
+    "Aug",
+    # front matter / table header / title placeholder
+    "T",
+    "T.",
+    "Example",
+    "Notes",
+    "Obituary",
+    "Name",
+    "Born",
+    "Place",
+    "Father",
+}
+
+
+def test_inv05_fixtures_use_only_the_synthetic_name_pool() -> None:
+    """Every surname in every fixture belongs to the synthetic pool (INV-05).
+
+    This is a structural guard rather than a string match: a fixture that
+    reintroduces a real surname fails here even if the place is invented.
+    """
+    import re
+
+    token_re = re.compile(r"[A-ZÀ-Ý][\wÀ-ÿ'’.\-]+")
+    fixtures = {
+        "CHRONICLE_TEXT": CHRONICLE_TEXT,
+        "PROSE_OBITUARY_TEXT": PROSE_OBITUARY_TEXT,
+        "TOO_FEW_ROWS_TEXT": TOO_FEW_ROWS_TEXT,
+        "MIXED_COMPILATION_TEXT": MIXED_COMPILATION_TEXT,
+        "CHRONICLE_GRAMMAR_TEXT": CHRONICLE_GRAMMAR_TEXT,
+        "NO_RELATION_TEXT": NO_RELATION_TEXT,
+        "SELF_PARENT_TEXT": SELF_PARENT_TEXT,
+        "TOO_YOUNG_MARRIAGE_TEXT": TOO_YOUNG_MARRIAGE_TEXT,
+        "TWO_SPELLINGS_TEXT": TWO_SPELLINGS_TEXT,
+    }
+    allowed = _SYNTHETIC_SURNAMES | _NON_SURNAME_VOCABULARY
+    for fixture_name, text in fixtures.items():
+        unknown = set(token_re.findall(text)) - allowed
+        assert not unknown, f"{fixture_name} uses non-synthetic tokens: {unknown}"
+
+
+def test_parse_verifies_layout_before_reading_rows() -> None:
+    """A PROSE ``Surname, Given`` document refuses by the layout name.
+
+    Detection runs first, so the chronicle grammar can never re-bucket an
+    obituary that happens to carry a ``born`` word (the S02->S03 boundary).
+    """
+    prose_text = "\n".join(
+        [
+            "Testdorf Obituary Notes, 1950-1960",
+            "",
+            "Mustermann, Karl - born 12 Aug 1888 - died 3 Mar 1956",
+            "Weber, Johann - born 9 Aug 1831 - died 9 Aug 1931",
+            "Adler, Maria - born 1897, died 1916",
+        ]
+    )
+    with pytest.raises(ChronicleRefusal) as caught:
+        parse_chronicle_records(prose_text)
+    assert caught.value.reason == REFUSAL_CHRONICLE_LAYOUT
+    assert caught.value.reason == "chronicle-layout-unreadable"
