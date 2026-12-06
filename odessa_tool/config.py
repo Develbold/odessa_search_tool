@@ -135,6 +135,20 @@ class CrawlConfig:
     # unconditional and is NOT part of this rollback.
     derive_child_search_subjects: bool = True
 
+    # M088/S01 (FR-03): a searched person whose recorded ``Person.surnames``
+    # carries a non-primary surname (a ``geb.`` maiden or ``verh.`` married
+    # alternate) is searched again under that alternate as a terminal direct
+    # search subject at ``max_tree_search_depth``, exactly like an explicit
+    # ``--search-subject`` or recall seed -- its relatives are recorded at
+    # depth+1 and never re-enqueued. The derivation fires in ``run_crawl``
+    # after a searched person's hits are processed (where ``Person.surnames``
+    # is fully populated) and is compared on canonical surnames only, never
+    # by edit distance or fuzzy similarity (INV-02). Default-ON, so it needs
+    # a field rollback like ``--strategy bfs`` and
+    # ``--no-derive-child-search-subjects``: ``False`` restores the
+    # pre-feature byte-identical crawl.
+    alternate_surname_search: bool = True
+
     # Politeness
     request_delay_seconds: float = 1.0
     contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email
