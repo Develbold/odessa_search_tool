@@ -44,6 +44,38 @@ def test_write_gedcom_produces_valid_structure(tmp_path: Path):
     assert "1 CHAR UTF-8" in text
 
 
+def test_write_gedcom_stamps_tool_sha_when_provided(tmp_path: Path):
+    graph = _sample_graph()
+    out_path = tmp_path / "test.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5, tool_sha="0" * 40)
+
+    text = out_path.read_text(encoding="utf-8")
+    assert "2 _TOOL_SHA " + "0" * 40 in text
+    # It sits in the HEAD block, after the SOUR/NAME, before SUBM.
+    assert text.index("2 _TOOL_SHA") < text.index("1 SUBM @SUBM@")
+
+
+def test_write_gedcom_omits_tool_sha_by_default(tmp_path: Path):
+    """Default (tool_sha=None) emits no stamp, so the file stays byte-identical
+    to a pre-stamp export."""
+    graph = _sample_graph()
+    out_path = tmp_path / "test.ged"
+    write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
+
+    assert "_TOOL_SHA" not in out_path.read_text(encoding="utf-8")
+
+
+def test_write_gedcom_tool_sha_is_deterministic(tmp_path: Path):
+    """Same graph + same sha -> byte-identical files (no clock, no ordering)."""
+    graph = _sample_graph()
+    a = tmp_path / "a.ged"
+    b = tmp_path / "b.ged"
+    write_gedcom(graph, a, min_confidence_for_structural_fam=0.5, tool_sha="c" * 40)
+    write_gedcom(graph, b, min_confidence_for_structural_fam=0.5, tool_sha="c" * 40)
+
+    assert a.read_bytes() == b.read_bytes()
+
+
 def _sample_graph_with_provenance() -> PersonGraph:
     g = _sample_graph()
     # Add fact provenance to the first person so @S@ records are emitted
