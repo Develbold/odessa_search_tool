@@ -823,6 +823,8 @@ def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
         "--output-dir", args.output_dir,
         "--cache-dir", args.cache_dir,
     ]
+    if args.no_alternate_surname_search:
+        cmd.append("--no-alternate-surname-search")
     completed = subprocess.run(cmd, capture_output=True, text=True)
     if completed.returncode != 0:
         print(
@@ -890,6 +892,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
                         help="abort: fail loudly on the first cache miss (the honest "
                              "choice); empty404: complete degraded (never presented as clean)")
+    parser.add_argument("--no-alternate-surname-search", action="store_true",
+                        help="Replay with the M088/S01 alternate-surname search OFF "
+                             "(the crawl's rollback). A cache warmed by the "
+                             "pre-M088 crawl shape must use this to stay a "
+                             "zero-request replay.")
     parser.add_argument("--report", default=None,
                         help="Path for the gate report JSON (defaults to "
                              "<output-dir>/<base>_gate_report.json)")

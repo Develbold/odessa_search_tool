@@ -6314,6 +6314,54 @@ def run_crawl(
             logger.warning("Request budget reached (%d); ending crawl with partial results.", config.max_requests)
             break
 
+        # M088/S01 (FR-03): a searched person whose recorded surnames carry
+        # a non-primary alternate (a geb./verh. maiden or married name) is
+        # searched again under that alternate. This seam sits after the two
+        # budget-break checks above, so an alternate is never enqueued once
+        # the crawl is going to stop anyway. The derivation reads the SAME
+        # ``person`` the hit loop just mutated (self-alias surnames are
+        # merged in place inside process_search_hit), so ``surnames`` is
+        # complete here. Each alternate is enqueued at max_tree_search_depth
+        # exactly like an explicit --search-subject or recall seed: its own
+        # relatives are recorded at depth+1 and never pass the enqueue gate
+        # (the M085 terminal-subject contract), and the identity joins the
+        # run-scoped terminal set so the child-subject seam cannot extend it
+        # further. No depth guard: this is the subject's own name, not a
+        # relative, so it fires at max_tree_search_depth == 0 too.
+        if config.alternate_surname_search:
+            alternate_subjects = derive_alternate_surname_subjects(
+                person, variant_table,
+            )
+            queued_alternates = 0
+            skipped_alternates = 0
+            for alt_given, alt_surname in alternate_subjects:
+                alt_key = person_identity_key(alt_given, alt_surname, variant_table)
+                alt_identity = (alt_key.given, alt_key.surname)
+                if (
+                    alt_identity in visited_identities
+                    or alt_identity in terminal_subject_identities
+                ):
+                    # Already searched (the reverse-direction dedup: a
+                    # crawl seeded from the other surname has already run
+                    # this identity) or already queued as a terminal
+                    # subject.
+                    skipped_alternates += 1
+                    continue
+                queue.append(
+                    (alt_given, alt_surname, config.max_tree_search_depth)
+                )
+                terminal_subject_identities.add(alt_identity)
+                queued_alternates += 1
+            if alternate_subjects:
+                # Mirror of M085's "Derived child search subjects" line:
+                # counts only -- never a name, surname value or document
+                # text (INV-05).
+                logger.info(
+                    "Alternate surname search subjects: %d queued as terminal "
+                    "direct searches (%d skipped: already searched or duplicate).",
+                    queued_alternates, skipped_alternates,
+                )
+
     logger.info(
         "Crawl finished: %d people, %d relationships, %d requests used (%d served from cache).",
         len(list(graph.people())),

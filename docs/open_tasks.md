@@ -11845,6 +11845,32 @@ with publication deferred: no PR filed, no push, no remote mutation.
 This note is the single record of the disposition; the execution is never
 repeated and this record is never re-written (E11).
 
+### 94b. M081/S01: Zebt/Sept canonical direction and verdict durability (2026-12-05)
+
+The curated `["Zebt", "Sept"]` surname group was first landed with **Zebt**
+canonical. That changed `person_identity_key` for a reviewed Sept-spelling
+marriage in the reviewed corpus: the zero-request verdict gate
+reported `correct_total=4766`, `correct_found=4764`, `correct_lost=2`
+(both lost facts are `marriage_place`/`marriage_year` for the same reviewed
+couple, reason `person-absent`). The sidecar's legacy
+`stable_key` carries the old surname spelling, so the verdict migration
+cannot re-anchor it by content; the canonical direction itself is the
+binding.
+
+The group is now **`["Sept", "Zebt"]`** (D242): Sept is the spelling
+already present in the reviewed ground truth, so keeping it canonical
+preserves the reviewer's fact bindings while still folding both spellings
+into one identity -- the milestone's actual goal. Zebt-first was an
+arbitrary plan choice, not a data requirement. With the flip the verdict
+gate is green (4 passed, 721s) and the bounded full suite passes
+(5,079 passed, 2 skipped, 1 deselected, 2 xfailed).
+
+Operational note for any future surname-variant group: the canonical
+(first) spelling is part of the durable verdict key. Prefer the spelling
+already present in `tests/golden/ground_truth_baseline.json` and the
+reviewed sidecars, or run a deliberate verdict re-anchor before landing
+the group.
+
 ## 96. Backlog (bug): the legacy narrative PATTERNS scanner still attributes a chronicle row's relatives to the crawl subject (M082/S03, 2026-12-06)
 
 **The finding.** The CHRONICLE registry projection (M082/S03) is review-gated
@@ -11883,3 +11909,80 @@ the registry seam's zero-relationship-fact contract directly
 (`test_the_registry_projection_builds_no_parent_child_or_marriage_fact`,
 `test_the_relationship_fact_lists_stay_empty`) and documents this residual in
 the extraction-seam test's docstring. Fixtures are synthetic (INV-05).
+
+## 97. Closeout audit follow-ups from M082's review/security/tester pass (2026-12-06)
+
+**The finding.** The closeout validation was re-recorded after fresh
+review/security/tester audits; none blocked (verdicts APPROVE / LOW-risk),
+but four non-blocking items were deliberately left for follow-up rather than
+fixed mid-closeout:
+
+1. **The `chronicle-row-unreliable` drift guard is still behaviorally
+   unguarded.** The guard (`parsers_chronicle.py` ~line 727, `if not records:
+   raise ChronicleRefusal(REFUSAL_CHRONICLE_ROW)`) is reachable through a
+   measured path: `_CHRONICLE_ROW_RE` accepts digit-tainted name tokens
+   (`Anna2 Mustermann, born`) and clears the detector's 3-row floor, while
+   `_usable_given_first_name` rejects them, so detection-claims-but-no-records
+   is reachable and refuses by name. The only tests pin the constant string
+   and the adapter's mapping; no test feeds a real text that clears detection
+   yet yields zero records. (S02/S03 known limitation, re-measured at
+   closeout; the exact repro is a digit-tainted row plus clean sibling rows.)
+2. **INV-05's always-on audit is blind to given-first rows.**
+   `scripts/scan_personal_data.py` `extract_row_names` (lines ~469/~525) only
+   extracts sheet-label rows and register `SURNAME, Given` pairs; a given-first
+   chronicle row (`Anna Mustermann, born ...`) extracts zero names
+   (`extract_row_names(CHRONICLE_TEXT) == []`), so the four M082 files without
+   a per-file token guard (`test_non_bessarabian_chronicle.py`,
+   `test_crawl_chronicle_acceptance.py`,
+   `test_format_registry_integration.py`,
+   `test_non_bessarabian_format_registry.py`) rely on the operator watchlist
+   scan, which skips loudly when the watchlist is absent; only
+   `test_registers_chronicle.py`'s structural pool guard covers a given-first
+   shape today. Fixtures are synthetic now; the risk is a future real surname
+   re-entering a given-first row.
+3. **`parse_document`'s refusal docstring enumeration is stale.** It lists
+   ewz/gedlist/cem/spouse/renz/otherh/glueckbm and omits CHRONICLE (and the
+   other M071 satellites' vocabulary); pre-existing drift M082 extends rather
+   than introduces (odessa_tool/non_bessarabian.py ~line 834). Either extend
+   the list or replace it with a pointer to each module's refusal constants.
+4. **`CandidateFact.subject_name`'s docstring says "the person the crawl was
+   reading the document for", but for parent-child candidates every gated
+   projection (WAR/GLUECKBM/PROSE and now CHRONICLE) sets `subject_name` to
+   the parent (`odessa_tool/non_bessarabian.py` ~line 3438).** The S04 test
+   pins the parent-anchored convention, so the code is right and the
+   docstring is misleading (odessa_tool/candidate_facts.py ~line 193).
+
+**Why it matters.** 1 and 2 are the only paths by which a tracked fixture
+could carry a real given-first name without the always-on audit noticing (the
+watchlist scan is the second line of defense and is per-clone). 3 and 4 are
+documentation drift that costs the next parser milestone an hour each.
+
+**Where this is pinned / measured.** Tester audit of M082 closeout
+(2026-12-06): suite 208 passed on the six M082 test files, twice, byte-stable;
+INV-02/INV-03 guards confirmed present per file; census battery asserts
+CHRONICLE registered but has no per-format CHRONICLE candidate-yield counter
+test (fold into 1 when touched). Security audit: no I/O/network/shell/crypto
+surface added, regexes quantifier-bounded (no ReDoS), refusals fail-closed,
+INV-02/INV-03 hold, fixtures synthetic, log lines name-free (one pre-existing
+observation: the shared seam DEBUG line logs the document URL, which could
+embed a name in a path -- pre-existing convention, not M082).
+
+## 98. Operator verdict-gate replay cache is stale on this machine (M088/S01, 2026-12-06)
+
+`tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
+fails on the operator machine with one honest cache miss
+(`POST .../hsearch`) after 7153 cache hits. It reproduces with the working
+tree stashed at `a6ab215` (T01/T02 committed, T03 absent), so it is
+pre-existing operator-cache drift, not a T03 regression. The reviewed
+corpus and `odessa_results/` index are present; the warm `.odessa_cache`
+simply does not cover the replay.
+
+M088/S01's alternate-surname search is default-on, so the replay would
+otherwise append queries the pre-M088 cache cannot hold. The gate's replay
+argv therefore pins `--no-alternate-surname-search` (forwarded through
+`scripts/verdict_ground_truth_gate.py` -> `scripts/reexport_cache_only.py`),
+keeping the zero-request replay on the pre-feature traversal shape the
+golden baseline was measured on. Follow-up for the operator: re-warm the
+cache with the default-on crawl shape, then drop the pinned rollback so the
+gate exercises the feature, and only then decide whether the recorded
+`correct_found` floor rises.

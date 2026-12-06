@@ -289,6 +289,12 @@ def test_real_corpus_gate_pins_floor_and_baseline(tmp_path):
         "--max-tree-search-depth", str(_OPERATOR_TREE_DEPTH),
         "--max-generations", str(_OPERATOR_MAX_GENERATIONS),
         "--max-requests", str(_OPERATOR_MAX_REQUESTS),
+        # The warm cache was warmed by the pre-M088 crawl shape.  The
+        # alternate-surname search is default-on and appends search
+        # queries that cache does not hold, so the zero-request replay
+        # must pin the field rollback (R142) and reproduce exactly the
+        # pre-feature traversal the golden baseline was measured on.
+        "--no-alternate-surname-search",
         "--on-miss", "abort",
     ]
 
