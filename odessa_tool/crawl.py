@@ -5622,6 +5622,11 @@ SEARCH_OUTCOMES_SUFFIX = "_search_outcomes.json"
 # the search outcomes and the other post-run artefacts in --output-dir.
 FETCH_OUTCOMES_SUFFIX = "_fetch_outcomes.json"
 
+# The per-run terminal run-summary artefact's filename suffix: the CLI's
+# export stem plus this suffix, written next to the tier histogram, the
+# search outcomes and the fetch outcomes in --output-dir.
+RUN_SUMMARY_SUFFIX = "_run_summary.json"
+
 
 def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
     """Zero-filled tier histogram over ``TIER_ORDER``.
@@ -5753,6 +5758,41 @@ def write_fetch_outcomes(records: list[dict], path: Path) -> dict:
     caller can log the counts without re-reading.
     """
     payload = {"fetches": records}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def write_run_summary(summary: dict, path: Path) -> dict:
+    """Persist this run's terminal counts as JSON at ``path``.
+
+    The summary is the run's closing tally in one fixed-key-order,
+    counts-only document::
+
+        {"people", "relationships", "requests", "cache_served",
+         "budget", "categories"}
+
+    Every value is an integer.  ``people`` / ``relationships`` are the
+    finished graph's totals (the same numbers the terminal "Crawl finished:"
+    log line reports), ``requests`` / ``cache_served`` are the session's
+    request and cache-hit counters, ``budget`` is ``config.max_requests`` and
+    ``categories`` is the number of per-category search outcome records this
+    run produced.  No person name, birth/death value or row text is recorded
+    anywhere (INV-05-safe, so it is safe to leave on for every run).
+
+    Same contract as ``write_search_outcomes``: fixed key order,
+    deterministic bytes (re-running an unchanged crawl reproduces the file
+    byte-for-byte), parent directory created when absent, and the payload
+    returned so the caller can log the counts without re-reading.
+    """
+    payload = {
+        "people": summary["people"],
+        "relationships": summary["relationships"],
+        "requests": summary["requests"],
+        "cache_served": summary["cache_served"],
+        "budget": summary["budget"],
+        "categories": summary["categories"],
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
@@ -6451,6 +6491,48 @@ def run_crawl(
             "Fetch outcomes failed (%s: %s); continuing without them.",
             type(exc).__name__, exc,
         )
+    # M089/S03: persist the run's terminal counts next to the tier histogram,
+    # the search outcomes and the fetch outcomes.  Every count is already
+    # available at this late post-crawl-pass point -- the finished graph's
+    # people/relationships (built after every graph-mutating pass, so they
+    # match the terminal "Crawl finished:" line), the session's request and
+    # cache-hit counters, the configured budget and this run's per-category
+    # search outcome records.  Counts only -- integers under a single fixed
+    # key order, never a person, a value or row text -- so it is INV-05-safe
+    # to leave on for every run.  Same failure contract as the other
+    # diagnostics: a write error is one WARNING and never fails the crawl.
+    try:
+        run_summary_path = (
+            config.output_dir / f"{config.export_base_name}{RUN_SUMMARY_SUFFIX}"
+        )
+        run_summary = write_run_summary(
+            {
+                "people": len(list(graph.people())),
+                "relationships": len(list(graph.relationships())),
+                "requests": session.request_count,
+                "cache_served": session.cache_hit_count,
+                "budget": config.max_requests,
+                "categories": len(session.search_outcomes),
+            },
+            run_summary_path,
+        )
+        logger.info(
+            "Wrote run summary: %s (%d people, %d relationships, %d requests, "
+            "%d cache-served, budget %d, %d categories)",
+            run_summary_path,
+            run_summary["people"],
+            run_summary["relationships"],
+            run_summary["requests"],
+            run_summary["cache_served"],
+            run_summary["budget"],
+            run_summary["categories"],
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Run summary failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+
     # M065/S01/T04: one DEBUG line per run (per process) closing the funnel's
     # tally -- how many claims this run added versus how many write attempts
     # deduped onto a claim already recorded.  Counts only: no person, no
