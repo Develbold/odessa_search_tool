@@ -37,24 +37,29 @@ graph mutation -- so the review/projection seam owns every relationship claim
 blank"; no value is repaired and two spellings are never compared by
 similarity (INV-02).
 
-Wiring (S03 owns it)
---------------------
-Nothing here is wired into the crawl by this module.  The pieces, in order:
+Wiring (S03)
+------------
+The registry adapter now lives here and is consumed by ``non_bessarabian``:
+:func:`parse_chronicle_document` is the ``parse_*_document`` wrapper and
+:func:`records_as_parsed` the flat ``ParsedRecord`` conversion, so the pieces,
+in order, are now:
 
 1. **Detection claims a chronicle document ahead of the generic PROSE
-   fallback.**  ``non_bessarabian._detect_with_satellite_parsers`` must consult
+   fallback.**  ``non_bessarabian._detect_with_satellite_parsers`` consults
    :func:`detect_chronicle_layout` before its final ``return core``, so a
    document whose core classification would be ``PROSE``/``OTHERH``/``UNKNOWN``
    is claimed as ``CHRONICLE`` while a definitive register family is never
    re-bucketed (R118).
-2. **Register the parser.**  ``non_bessarabian.register_parser`` gets a
-   format-dispatching adapter that turns :func:`detect_chronicle_layout`'s
-   refusals into ``ParsingRefusal(reason)`` rows.  Until that happens a
-   detected-but-unparsed CHRONICLE document resolves to
-   ``no-parser-registered`` -- the designed intermediate state (MEM1209).
-3. **Bump ``non_bessarabian.PARSER_VERSION``.**  The parsed-document cache
-   keys on that value, so the bump is what lets the new detection ever see a
-   document cached under an earlier classification.
+2. **The parser is registered.**  ``non_bessarabian.register_parser`` owns a
+   format-dispatching adapter (:func:`parse_chronicle_document` through
+   :func:`records_as_parsed`) that turns this module's refusals into
+   ``ParsingRefusal(reason)`` rows, and the projection seam turns the flat
+   rows into a dated ``PersonFact`` plus review-gated candidate facts -- never
+   a graph edge (D208).
+3. **``non_bessarabian.PARSER_VERSION`` is bumped** alongside the
+   registration.  The parsed-document cache keys on that value, so the bump is
+   what lets the new detection ever see a document cached under an earlier
+   classification.
 
 Fail-closed refusals (document-deterministic, therefore cacheable):
 
@@ -82,6 +87,10 @@ logger = logging.getLogger("odessa")
 #: its own bucket value rather than importing the enum from
 #: ``non_bessarabian`` (which imports this module at wiring time).
 CHRONICLE_FORMAT = "CHRONICLE"
+
+#: The adapter/cache shape version.  Mirrors ``parsers_war.PARSER_VERSION``: the
+#: parsed-document cache keys on this value, so a shape change here must bump it.
+PARSER_VERSION = "1"
 
 #: The document does not state enough given-first ``born`` rows to be read.
 REFUSAL_CHRONICLE_LAYOUT = "chronicle-layout-unreadable"
@@ -251,6 +260,33 @@ class ChronicleRecord:
     persons: tuple[ChroniclePerson, ...] = ()
     edges: tuple[ChronicleEdge, ...] = ()
     notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ChronicleDocument:
+    """A parsed document: its records and cache-relevant provenance.
+
+    Mirrors :class:`odessa_tool.parsers_war.WarDocument`: ``records`` is empty
+    exactly when ``refusal_reason`` is set, so a half-emitted record set is
+    never observable.  ``header_line_index`` is the detector's first-row
+    position (provenance only; the URL never selects the layout).
+    """
+
+    records: tuple[ChronicleRecord, ...] = ()
+    refusal_reason: str | None = None
+    header_line_index: int | None = None
+    document_url: str = ""
+    parser_version: str = PARSER_VERSION
+
+    @property
+    def named_person_count(self) -> int:
+        """How many person mentions the document states (not distinct people)."""
+        return sum(len(record.persons) for record in self.records)
+
+    @property
+    def edge_count(self) -> int:
+        """How many relationship edges the document states after the gates."""
+        return sum(len(record.edges) for record in self.records)
 
 
 # ---------------------------------------------------------------------------
@@ -698,3 +734,149 @@ def parse_chronicle_records(text: str | None) -> tuple[ChronicleRecord, ...]:
         sum(len(record.edges) for record in records),
     )
     return tuple(records)
+
+
+# ---------------------------------------------------------------------------
+# The registry adapter (M082/S03/T01)
+# ---------------------------------------------------------------------------
+
+
+def parse_chronicle_document(
+    text: str | None, url: str = ""
+) -> ChronicleDocument:
+    """Detect and parse one village-chronicle document into persons and edges.
+
+    ``url`` is provenance only; it never selects a layout.  Every failure path
+    returns an empty record set with a named refusal:
+
+    * detection's own reasons (``empty-document``,
+      ``chronicle-layout-unreadable``, ``chronicle-layout-ambiguous``);
+    * the row grammar's reason (``chronicle-row-unreliable``);
+    * a parser that raises anything else is ``parser-error`` and contributes no
+      records -- a half-emitted record set is never trusted.
+    """
+    detection = detect_chronicle_layout(text)
+    if detection.format is None:
+        return ChronicleDocument(
+            records=(),
+            refusal_reason=detection.reason or REFUSAL_CHRONICLE_LAYOUT,
+            header_line_index=detection.header_line_index,
+            document_url=url,
+        )
+
+    try:
+        records = parse_chronicle_records(text)
+    except ChronicleRefusal as exc:
+        logger.debug(
+            "chronicle parser refused: url=%s reason=%s", url, exc.reason
+        )
+        return ChronicleDocument(
+            records=(),
+            refusal_reason=exc.reason,
+            header_line_index=detection.header_line_index,
+            document_url=url,
+        )
+    except Exception as exc:  # fail closed: a broken parser is a refusal
+        logger.warning(
+            "chronicle parser failed: url=%s error=%s",
+            url,
+            type(exc).__name__,
+        )
+        return ChronicleDocument(
+            records=(),
+            refusal_reason="parser-error",
+            header_line_index=detection.header_line_index,
+            document_url=url,
+        )
+
+    logger.debug(
+        "chronicle parsed: url=%s records=%d edges=%d",
+        url,
+        len(records),
+        sum(len(record.edges) for record in records),
+    )
+    return ChronicleDocument(
+        records=records,
+        refusal_reason=None,
+        header_line_index=detection.header_line_index,
+        document_url=url,
+    )
+
+
+def records_as_parsed(
+    document: ChronicleDocument,
+) -> tuple[ParsedRecord, ...]:
+    """The document's records in the format-neutral ``ParsedRecord`` shape.
+
+    The registry seam consumes ``non_bessarabian.ParsedRecord`` rows.  This is
+    a **records-only** conversion: it cannot express "this row is about a
+    couple", so the projection must be dispatched to the CHRONICLE branch of
+    ``non_bessarabian._project_records`` rather than the generic fact import
+    -- a ``kind="parent-child"``/``kind="marriage"`` row is a review
+    candidate, never a graph edge (D208).
+
+    Per :class:`ChronicleRecord` it emits:
+
+    * one anchor row (``role="person"``) carrying the row's own birth data and
+      sex; ``kind="birth"`` when it states a birth, else ``kind="person"``;
+    * one ``kind="parent-child"`` row per surviving parent edge -- the parent
+      is ``name``, the child is ``child``, and the child's stated birth travels
+      with the row;
+    * one ``kind="marriage"`` row for the surviving marriage edge -- the row
+      subject is ``name``, the spouse is ``spouse`` and the marriage year is
+      ``event_date``.
+
+    Every row keeps the record's ``row_index`` and verbatim ``raw_line`` so a
+    projection can cite the source line.
+    """
+    from .non_bessarabian import ParsedRecord
+
+    rows: list[ParsedRecord] = []
+    for record in document.records:
+        anchor = next(
+            (person for person in record.persons if person.role == "person"),
+            None,
+        )
+        if anchor is not None:
+            states_birth = bool(anchor.birth_date or anchor.birth_place)
+            rows.append(
+                ParsedRecord(
+                    row_index=record.row_index,
+                    raw_line=record.raw_line,
+                    role="person",
+                    kind="birth" if states_birth else "person",
+                    name=anchor.name,
+                    sex=anchor.sex,
+                    birth_date=anchor.birth_date,
+                    birth_place=anchor.birth_place,
+                )
+            )
+
+        for edge in record.edges:
+            if edge.kind == "parent-child":
+                rows.append(
+                    ParsedRecord(
+                        row_index=record.row_index,
+                        raw_line=record.raw_line,
+                        role="parent",
+                        kind="parent-child",
+                        name=edge.anchor,
+                        child=edge.relative,
+                        birth_date=edge.relative_birth_date,
+                        birth_place=edge.relative_birth_place,
+                    )
+                )
+            elif edge.kind == "marriage":
+                rows.append(
+                    ParsedRecord(
+                        row_index=record.row_index,
+                        raw_line=record.raw_line,
+                        role="spouse",
+                        kind="marriage",
+                        name=edge.anchor,
+                        spouse=edge.relative,
+                        event_date=edge.event_date,
+                    )
+                )
+
+    return tuple(rows)

@@ -21,17 +21,21 @@ import pytest
 from odessa_tool import parsers_chronicle as chronicle
 from odessa_tool.parsers_chronicle import (
     CHRONICLE_FORMAT,
+    PARSER_VERSION,
     REFUSAL_CHRONICLE_AMBIGUOUS,
     REFUSAL_CHRONICLE_LAYOUT,
     REFUSAL_CHRONICLE_ROW,
     ChronicleDetection,
+    ChronicleDocument,
     ChronicleEdge,
     ChroniclePerson,
     ChronicleRecord,
     ChronicleRefusal,
     detect_chronicle_layout,
     is_chronicle_document,
+    parse_chronicle_document,
     parse_chronicle_records,
+    records_as_parsed,
 )
 
 # ---------------------------------------------------------------------------
@@ -641,3 +645,160 @@ def test_parse_verifies_layout_before_reading_rows() -> None:
         parse_chronicle_records(prose_text)
     assert caught.value.reason == REFUSAL_CHRONICLE_LAYOUT
     assert caught.value.reason == "chronicle-layout-unreadable"
+
+
+# ---------------------------------------------------------------------------
+# The registry adapter (M082/S03/T01)
+# ---------------------------------------------------------------------------
+
+
+def test_document_adapter_is_importable_and_carries_provenance() -> None:
+    """The wrapper returns a frozen document with the detector's provenance."""
+    document = parse_chronicle_document(CHRONICLE_GRAMMAR_TEXT, "memory://c")
+    assert isinstance(document, ChronicleDocument)
+    assert document.refusal_reason is None
+    assert document.document_url == "memory://c"
+    assert document.parser_version == PARSER_VERSION == "1"
+    assert document.header_line_index == 2
+    assert document.records == parse_chronicle_records(CHRONICLE_GRAMMAR_TEXT)
+    with pytest.raises(Exception):
+        document.refusal_reason = "nope"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (None, "empty-document"),
+        ("   \n\t\n", "empty-document"),
+        (PROSE_OBITUARY_TEXT, REFUSAL_CHRONICLE_LAYOUT),
+        (TOO_FEW_ROWS_TEXT, REFUSAL_CHRONICLE_LAYOUT),
+        (MIXED_COMPILATION_TEXT, REFUSAL_CHRONICLE_AMBIGUOUS),
+    ],
+)
+def test_document_adapter_carries_detection_refusals(
+    text: str | None, reason: str
+) -> None:
+    """Every detection refusal becomes a named reason with no records."""
+    document = parse_chronicle_document(text)
+    assert document.refusal_reason == reason
+    assert document.records == ()
+
+
+def test_document_adapter_maps_a_row_refusal_and_emits_no_records() -> None:
+    """A grammar refusal becomes its own reason; never a half-read document."""
+    document = parse_chronicle_document(CHRONICLE_TEXT)
+
+    # Force the grammar to refuse after detection trusted the layout.
+    original = chronicle.parse_chronicle_records
+
+    def refusing(_text: str | None):
+        raise ChronicleRefusal(REFUSAL_CHRONICLE_ROW)
+
+    chronicle.parse_chronicle_records = refusing  # type: ignore[assignment]
+    try:
+        refused = parse_chronicle_document(CHRONICLE_TEXT)
+    finally:
+        chronicle.parse_chronicle_records = original  # type: ignore[assignment]
+
+    assert refused.refusal_reason == REFUSAL_CHRONICLE_ROW
+    assert refused.records == ()
+    assert document.refusal_reason is None
+
+
+def test_document_adapter_maps_an_unexpected_exception_to_parser_error() -> None:
+    """Anything that is not a named refusal fails closed as ``parser-error``."""
+    original = chronicle.parse_chronicle_records
+
+    def exploding(_text: str | None):
+        raise RuntimeError("boom")
+
+    chronicle.parse_chronicle_records = exploding  # type: ignore[assignment]
+    try:
+        document = parse_chronicle_document(CHRONICLE_TEXT)
+    finally:
+        chronicle.parse_chronicle_records = original  # type: ignore[assignment]
+
+    assert document.refusal_reason == "parser-error"
+    assert document.records == ()
+
+
+def test_records_as_parsed_emits_one_anchor_row_per_record() -> None:
+    """Each record's own birth/sex travels on exactly one anchor row."""
+    document = parse_chronicle_document(CHRONICLE_GRAMMAR_TEXT)
+    rows = records_as_parsed(document)
+
+    anchors = [row for row in rows if row.role == "person"]
+    assert len(anchors) == len(document.records) == 3
+
+    anna = next(row for row in anchors if row.name == "Anna Mustermann")
+    assert anna.kind == "birth"
+    assert anna.sex == "F"
+    assert anna.birth_date == "12 Oct 1888"
+    assert anna.birth_place == "Testdorf"
+    assert anna.row_index == 2
+    assert anna.raw_line.startswith("Anna Mustermann")
+
+
+def test_records_as_parsed_emits_a_parent_edge_row_per_kept_edge() -> None:
+    """One ``parent-child`` row per surviving edge, with the child's birth."""
+    document = parse_chronicle_document(CHRONICLE_GRAMMAR_TEXT)
+    rows = records_as_parsed(document)
+
+    parent_rows = [row for row in rows if row.kind == "parent-child"]
+    # 2 parents in row 0 + 1 in row 1 + 2 in row 2.
+    assert len(parent_rows) == 5
+    assert all(row.role == "parent" for row in parent_rows)
+
+    anna_parents = {
+        row.name for row in parent_rows if row.child == "Anna Mustermann"
+    }
+    assert anna_parents == {"Johann Mustermann", "Maria Weber"}
+    assert all(
+        row.birth_date == "12 Oct 1888" and row.birth_place == "Testdorf"
+        for row in parent_rows
+        if row.child == "Anna Mustermann"
+    )
+
+
+def test_records_as_parsed_emits_one_marriage_row_per_kept_edge() -> None:
+    """A surviving marriage row carries both endpoints and the stated year."""
+    document = parse_chronicle_document(CHRONICLE_GRAMMAR_TEXT)
+    rows = records_as_parsed(document)
+
+    marriage_rows = [row for row in rows if row.kind == "marriage"]
+    assert len(marriage_rows) == 2
+    assert all(row.role == "spouse" for row in marriage_rows)
+
+    anna_marriage = next(
+        row for row in marriage_rows if row.name == "Anna Mustermann"
+    )
+    assert anna_marriage.spouse == "Karl Adler"
+    assert anna_marriage.event_date == "1910"
+
+    maria_marriage = next(
+        row for row in marriage_rows if row.name == "Maria Weber"
+    )
+    assert maria_marriage.spouse == "Georg Kessler"
+    assert maria_marriage.event_date is None
+
+
+def test_records_as_parsed_keeps_one_row_per_claim_and_no_extras() -> None:
+    """The flat shape is exactly anchors + kept parent edges + kept marriages."""
+    document = parse_chronicle_document(CHRONICLE_GRAMMAR_TEXT)
+    rows = records_as_parsed(document)
+    assert len(rows) == 3 + 5 + 2
+    # Every row keeps its record's provenance; no row is invented.
+    for row in rows:
+        assert row.row_index in {record.row_index for record in document.records}
+        assert row.raw_line
+
+
+def test_records_as_parsed_marks_a_bare_name_row_as_person() -> None:
+    """A record that states no birth is ``kind="person"``, not ``birth``."""
+    document = parse_chronicle_document(NO_RELATION_TEXT)
+    rows = records_as_parsed(document)
+
+    bare = next(row for row in rows if row.name == "Maria Weber")
+    assert bare.kind == "person"
+    assert bare.birth_date is None
+    assert bare.birth_place is None
