@@ -296,6 +296,10 @@ def fetch_document(session: PoliteSession, url: str, logger: logging.Logger) -> 
     for reliable relative extraction). Returns None on any failure."""
     if not url:
         return None
+    # Read the accumulator once (R144 / FR-05); a session without telemetry
+    # -- e.g. scripts/audit_missing_people.py's bare _StubSession -- is
+    # tolerated, mirroring the search_outcomes getattr guard above.
+    outcomes = getattr(session, "fetch_outcomes", None)
     try:
         resp = session.get(url)
         resp.raise_for_status()
@@ -304,8 +308,17 @@ def fetch_document(session: PoliteSession, url: str, logger: logging.Logger) -> 
     except CacheMissError:
         raise
     except Exception as exc:
+        if outcomes is not None:
+            outcomes.append({
+                "url": url,
+                "outcome": "failed",
+                "error_kind": type(exc).__name__,
+            })
         logger.warning("    Failed to fetch document %s: %s", url, exc)
         return None
+
+    if outcomes is not None:
+        outcomes.append({"url": url, "outcome": "ok"})
 
     content_type = resp.headers.get("Content-Type", "")
     if "html" in content_type or resp.text.lstrip().startswith("<"):
