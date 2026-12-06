@@ -5617,6 +5617,11 @@ TIER_HISTOGRAM_SUFFIX = "_tier_histogram.json"
 # the other post-run artefacts in --output-dir.
 SEARCH_OUTCOMES_SUFFIX = "_search_outcomes.json"
 
+# The per-run per-document fetch outcome artefact's filename suffix: the
+# CLI's export stem plus this suffix, written next to the tier histogram,
+# the search outcomes and the other post-run artefacts in --output-dir.
+FETCH_OUTCOMES_SUFFIX = "_fetch_outcomes.json"
+
 
 def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
     """Zero-filled tier histogram over ``TIER_ORDER``.
@@ -5722,6 +5727,32 @@ def write_search_outcomes(records: list[dict], path: Path) -> dict:
     payload returned so the caller can log the counts without re-reading.
     """
     payload = {"categories": records}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def write_fetch_outcomes(records: list[dict], path: Path) -> dict:
+    """Persist this run's per-document fetch outcomes as JSON at ``path``.
+
+    ``records`` are the counts-only per-document records
+    ``site.fetch_document`` appends to ``session.fetch_outcomes``: one
+    ``{"url", "outcome"}`` entry with ``outcome == "ok"`` per successful
+    fetch, and one ``{"url", "outcome", "error_kind"}`` entry with
+    ``outcome == "failed"`` per fetch that raised, where ``error_kind`` is
+    the exception type name.  This artefact is the durable replacement for
+    hand-parsing the "Failed to fetch document" WARNING stream, and it makes
+    a failed fetch distinguishable from a document that was never linked.
+
+    No person text is recorded anywhere: a document URL, an outcome enum and
+    an exception type name only -- never an exception message or row text
+    (INV-05-safe, so it is safe to leave on for every run).  Same contract as
+    ``write_search_outcomes``: fixed key order, deterministic bytes
+    (re-running an unchanged crawl reproduces the file byte-for-byte),
+    parent directory created when absent, and the payload returned so the
+    caller can log the counts without re-reading.
+    """
+    payload = {"fetches": records}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
@@ -6386,6 +6417,38 @@ def run_crawl(
     except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
         logger.warning(
             "Search outcomes failed (%s: %s); continuing without them.",
+            type(exc).__name__, exc,
+        )
+
+    # M089/S02: persist the per-document fetch outcomes next to the tier
+    # histogram and the search outcomes.  Before this, a failed document
+    # fetch was only a "Failed to fetch document" WARNING line, which is
+    # indistinguishable from a document that was never linked.  Counts only
+    # -- document URL, an outcome enum and (on failure) an exception type
+    # name, never a person, a row or an exception message -- so it is
+    # INV-05-safe to leave on for every run.  Same failure contract as the
+    # other diagnostics: a write error is one WARNING and never fails the
+    # crawl.
+    try:
+        fetch_outcomes_path = (
+            config.output_dir / f"{config.export_base_name}{FETCH_OUTCOMES_SUFFIX}"
+        )
+        fetch_outcomes = write_fetch_outcomes(
+            session.fetch_outcomes, fetch_outcomes_path
+        )
+        fetches = fetch_outcomes["fetches"]
+        ok_count = sum(1 for record in fetches if record["outcome"] == "ok")
+        failed_count = sum(1 for record in fetches if record["outcome"] == "failed")
+        logger.info(
+            "Wrote fetch outcomes: %s (%d fetches: %d ok, %d failed)",
+            fetch_outcomes_path,
+            len(fetches),
+            ok_count,
+            failed_count,
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Fetch outcomes failed (%s: %s); continuing without them.",
             type(exc).__name__, exc,
         )
     # M065/S01/T04: one DEBUG line per run (per process) closing the funnel's
