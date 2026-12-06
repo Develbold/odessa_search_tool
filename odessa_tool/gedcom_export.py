@@ -386,6 +386,7 @@ def write_gedcom(
     submitter_name: str = "odessa_tool",
     only_person_ids: set[str] | None = None,
     root_id: str | None = None,
+    tool_sha: str | None = None,
 ) -> None:
     """Write ``graph`` to a GEDCOM file at ``path``.
 
@@ -409,7 +410,15 @@ def write_gedcom(
     is kept only when every member (husband/wife/children) is in the
     subset; by construction of connected_people this is equivalent to
     "any member is in the subset", since two people sharing a family
-    edge are always in the same connected component together."""
+    edge are always in the same connected component together.
+
+    ``tool_sha``, when given, is stamped as a ``2 _TOOL_SHA`` line in the
+    header so an export can be traced to the exact code that produced it
+    (see :func:`odessa_tool.version.tool_sha`). It is deterministic -- the
+    same commit yields the same bytes -- so it never disturbs the
+    byte-identical re-run invariant. ``None`` (the default) omits the stamp
+    entirely, keeping the file byte-identical to a pre-stamp export.
+    """
     kinship_map = kinship_of(graph, root_id) if root_id is not None else None
 
     people = sorted(graph.people(), key=lambda p: p.id)
@@ -577,6 +586,8 @@ def write_gedcom(
     lines.append("0 HEAD")
     lines.append("1 SOUR odessa_tool")
     lines.append("2 NAME odessa_tool")
+    if tool_sha is not None:
+        lines.append(f"2 _TOOL_SHA {tool_sha}")
     lines.append("1 SUBM @SUBM@")
     lines.append("1 GEDC")
     lines.append("2 VERS 5.5.1")

@@ -24,6 +24,7 @@ dev = ["pytest>=8.0", "python-gedcom>=1.0.0", "rich>=13", "ruff>=0.5"]
 
 [project.scripts]
 odessa-tool = "odessa_tool.cli:main"
+odessa-diff = "odessa_tool.gedcom_diff_cli:main"
 
 [tool.setuptools]
 packages = ["odessa_tool"]
