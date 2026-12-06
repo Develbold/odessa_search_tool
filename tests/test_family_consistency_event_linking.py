@@ -521,14 +521,14 @@ def test_marriage_year_projection_follows_a_merge():
     wife = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
     _edge(graph, keeper.id, wife.id, "spouse")
     _edge(graph, duplicate.id, wife.id, "spouse")
-    graph.record_marriage(duplicate.id, wife.id, "1850", None)
+    graph.record_marriage(duplicate.id, wife.id, "1870", None)
     # Prime the memo on the duplicate's union before the pass merges it.
-    assert graph._dated_marriage_years(duplicate.id) == [1850]
+    assert graph._dated_marriage_years(duplicate.id) == [1870]
 
     graph.reconcile_family_consistency(_VARIANTS, _LOG)
 
     assert duplicate.id not in {person.id for person in graph.people()}
-    assert graph._dated_marriage_years(keeper.id) == [1850]
+    assert graph._dated_marriage_years(keeper.id) == [1870]
 
 
 # ---------------------------------------------------------------------------

@@ -4179,7 +4179,8 @@ class PersonGraph:
         The fused-spouse defect (docs/open_tasks.md "Second instance of
         the same defect, more severe (a fused spouse)"): name-only
         identity matching (INV-02) merges two *different* same-named
-        people -- e.g. two Karl Lindemanns -- into one Person node, each
+        people -- e.g. two same-named people of different generations --
+        into one Person node, each
         with their own spouse of a different generation. The spouses'
         birth years sit more than CONFLICTING_YEAR_GAP_THRESHOLD apart,
         which is the only signal left once the people themselves have
@@ -4520,6 +4521,29 @@ class PersonGraph:
                 "is correct."
             )
         )
+        # The inherited vitals are the ORIGINAL's extracted facts, so the
+        # split identity must carry the statements that cite the documents
+        # which stated them -- not only the constructor's provenance-less
+        # copies. Without them the export shows the inherited values with no
+        # SOUR citation: a fact no reviewer can trace to the extracted
+        # text. Appending never moves the winner (it stays on the
+        # constructor's copy); the copied claims only add citations, and
+        # their stable ids are the originals' own (the claim is the same
+        # claim, M065).
+        if inherit_vitals:
+            for field_name in (
+                "sex", "birth_year", "birth_place",
+                "death_year", "death_place", "death_context",
+                "emigration_destination", "emigration_year",
+            ):
+                for statement in original.statements_for(field_name):
+                    if not statement.document_url:
+                        continue
+                    new_person._append_statement(
+                        field_name, statement.value,
+                        document_url=statement.document_url,
+                        evidence=statement.evidence,
+                    )
         self._people[new_id] = new_person
         self.g.add_node(new_id)
         # A split identity occupies the same tree slot as its original, so
@@ -5009,6 +5033,26 @@ class PersonGraph:
         # Last, so the notes describe the surviving identities rather than a
         # pair a later sub-pass went on to merge or move.
         self._note_withheld_duplicate_restatements(variant_table, log)
+        # The terminal plausibility withholds, deliberately AFTER the final
+        # merge: the duplicate merge (and its same-content re-run) can fuse
+        # two same-named nodes and recreate any of these impossible shapes
+        # -- a death-only fragment onto a birth-dated identity, a spouse
+        # edge between two people of one recorded sex, a marriage predating
+        # a spouse's birth, a parent-child pair sharing one content id.
+        # Every one of them is idempotent, so the early withhold (where one
+        # exists) and this re-check never double-record a change.
+        self._withhold_self_as_parent_child_edges(changes, log)
+        self._withhold_same_sex_spouse_edges(changes, log)
+        self._withhold_impossible_marriages(changes, log)
+        self._withhold_death_before_birth_deaths(changes, log)
+        # The chronological parent-child re-check also belongs in the
+        # terminal cluster: the final duplicate merge can move a
+        # birth-dated adult's edges onto a same-named infant identity (or
+        # fuse the child side), recreating a birth-year gap the mid-sequence
+        # run of the pass already judged. The pass is idempotent, so this
+        # call only ever withholds edges the merge created after its first
+        # run.
+        self._withhold_impossible_parent_child_edges(changes, log)
         return changes
 
     @staticmethod
@@ -5431,6 +5475,64 @@ class PersonGraph:
         ]
         return str(death.year)
 
+    def _withhold_death_before_birth(
+        self, person_id: str,
+        changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> bool:
+        """Withhold a stated death whose year precedes the person's stated
+        birth year (INV-03 shape: the fact is rejected, the person is kept).
+
+        The identity-resolution policy deliberately keeps the impossible
+        pair note-only (M047/S03, M070/S02), so it reaches the finished
+        graph; the death-relocation sub-pass calls this early so the later
+        sub-passes never reason from the impossible death, and the terminal
+        sweep calls it again after every merge (the duplicate merge can fuse
+        a death-only fragment back onto a birth-dated identity). No owner is
+        ever guessed (INV-02): a death before this person's birth belongs to
+        someone born earlier, and no recorded statement positively
+        identifies them. Returns True when a death was withheld.
+        """
+        person = self._people.get(person_id)
+        if person is None:
+            return False
+        if not _death_precedes_birth(person.death_year, person.birth_year):
+            return False
+        withdrawn_year = self._withhold_death_facts(person_id)
+        if withdrawn_year is None:  # defensive: the parse succeeded above
+            return False
+        note = (
+            "Family consistency pass withheld this person's stated "
+            f"death ({withdrawn_year}): the stated death year precedes "
+            "the person's stated birth year, so the death cannot be "
+            "this person's, and no same-named identity could be "
+            "positively identified as its owner -- verify against the "
+            "source documents."
+        )
+        if note not in person.notes:
+            person.notes.append(note)
+        self._record_consistency_change(
+            changes, logger,
+            action="withhold-death",
+            reason="death-before-birth",
+            person_id=person_id,
+            death_year=str(withdrawn_year),
+        )
+        return True
+
+    def _withhold_death_before_birth_deaths(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """The terminal re-check of the death-before-birth withhold, run
+        after every merge in the reconcile pass (the duplicate merge and its
+        final re-run can fuse a death-only same-named fragment onto a
+        birth-dated identity, recreating the impossible pair the early
+        sub-pass already withheld once). Idempotent: the survivor holds no
+        death-before-birth pair, so a second call finds nothing."""
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if person_id not in self._people:
+                continue
+            self._withhold_death_before_birth(person_id, changes, logger)
+
     def _relocate_impossible_family_death(
         self, variant_table: VariantTable,
         changes: list[FamilyConsistencyChange], logger: logging.Logger,
@@ -5505,6 +5607,19 @@ class PersonGraph:
             person = self._people[person_id]
             death = parse_date(person.death_year)
             if death is None:
+                continue
+            # A stated death year BEFORE the person's stated birth year is
+            # impossible for one life -- the strongest form of the borrowed
+            # death, and the one the identity resolution deliberately keeps
+            # note-only (M047/S03, M070/S02: when the death row's birth data
+            # agrees with the default, the impossibility stays a
+            # disagreement note instead of a split). Withheld here (INV-03
+            # shape: the fact is rejected, the person is kept) so the later
+            # sub-passes never reason from the impossible death. The shared
+            # helper also runs as the terminal sweep, because the duplicate
+            # merge can fuse a death-only fragment back onto a birth-dated
+            # identity after this pass has run.
+            if self._withhold_death_before_birth(person_id, changes, logger):
                 continue
             birth_year = _extract_year(person.birth_year)
             event_years = self._dated_family_event_years(person_id)
@@ -9217,6 +9332,200 @@ class PersonGraph:
                     birth_year=child.birth_year,
                     death_year=mother.death_year,
                 )
+
+    def _withhold_self_as_parent_child_edges(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a parent-child edge whose two sides share one content id.
+
+        A FAM whose parent and child carry the same ``person_stable_id``
+        (identical name key and canonicalized vital content) states one
+        person on both sides of a parent-child fact, and a person cannot be
+        their own parent. The crawl splits the dateless same-named child
+        onto its own node, but when no record states a distinguishing datum
+        the two nodes' content ids stay byte-identical, so the export still
+        renders a father and a child a consumer cannot tell apart (the
+        measured father-as-own-child shape).
+
+        This is a terminal pass (always run, no field rollback) exactly like
+        the grandmother gate: the contradiction is structural and stated,
+        not a repair choice. INV-03 shape: ``withhold_relationship`` removes
+        the edge, keeps both Person nodes, and notes the reason on both. A
+        parent and child whose content differs (the child states its own
+        birth data) are never touched. Idempotent: the survivor leaves no
+        same-content parent-child edge behind.
+        """
+        _, _, parents_by = self._family_index()
+        for child_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if child_id not in self._people:
+                continue
+            child = self._people[child_id]
+            child_content = self.person_stable_id(child)
+            for parent_id in sorted(
+                set(parents_by.get(child_id, ())),
+                key=lambda pid: int(pid[1:]),
+            ):
+                parent = self._people.get(parent_id)
+                if parent is None:
+                    continue
+                if self.person_stable_id(parent) != child_content:
+                    continue
+                reason = (
+                    "parent and child share the same recorded content "
+                    "(name and vital data) -- one person cannot be their own parent"
+                )
+                note = (
+                    "Family consistency pass withheld the parent-child edge to "
+                    f"{child.display_name()} from {parent.display_name()}: {reason} "
+                    "-- verify against the source documents."
+                )
+                removed = self.withhold_relationship(
+                    parent_id, child_id, "parent-child", note,
+                )
+                if removed:
+                    self._record_consistency_change(
+                        changes, logger,
+                        action="withhold-edge",
+                        reason="self-as-parent",
+                        person_id=child_id,
+                        related_ids=(parent_id,),
+                        birth_year=child.birth_year,
+                        death_year=parent.death_year,
+                    )
+
+    def _withhold_same_sex_spouse_edges(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a spouse edge between two people of the same recorded sex.
+
+        Sex is only ever set from an explicit row label (D-14), never guessed
+        from a name, so a spouse pair carrying the same recorded sex is a
+        mis-parsed source row or a wrongly merged same-named person --
+        exporting it would render a same-sex HUSB/WIFE FAM. The crawl-time
+        spouse guard cannot judge an edge a later document or a
+        family-consistency repair created, so this terminal pass re-checks
+        every spouse edge over the finished graph (always run, like the
+        grandmother gate). INV-03 shape: the spouse edge and any recorded
+        marriage between the pair are withheld, both people are kept, note
+        on both. A pair with unrecorded or opposite sex is untouched.
+        Idempotent: the survivor leaves no same-sex spouse edge behind.
+        """
+        for rel in list(self.relationships()):
+            if rel.type != "spouse":
+                continue
+            person_a = self._people.get(rel.person_a)
+            person_b = self._people.get(rel.person_b)
+            if (
+                person_a is None or person_b is None
+                or person_a.sex not in ("M", "F")
+                or person_b.sex != person_a.sex
+            ):
+                continue
+            reason = (
+                f"both spouses carry the same recorded sex ({person_a.sex}) "
+                "-- one of them is very likely a mis-parsed source row or a "
+                "wrongly merged same-named person"
+            )
+            note = (
+                "Family consistency pass withheld the spouse edge to "
+                f"{person_b.display_name()} from {person_a.display_name()}: "
+                f"{reason}. Verify against the source documents."
+            )
+            for person in (person_a, person_b):
+                if note not in person.notes:
+                    person.notes.append(note)
+            key = frozenset({person_a.id, person_b.id})
+            self._marriages.pop(key, None)
+            self._marriage_provenance.pop(key, None)
+            self._marriage_version += 1
+            self.withhold_relationship(
+                person_a.id, person_b.id, "spouse", note,
+            )
+            self._record_consistency_change(
+                changes, logger,
+                action="withhold-edge",
+                reason="same-sex-spouses",
+                person_id=person_a.id,
+                related_ids=(person_b.id,),
+                birth_year=person_a.birth_year,
+                death_year=person_b.death_year,
+            )
+
+    def _withhold_impossible_marriages(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a recorded marriage whose stated year precedes one
+        spouse's recorded birth year by more than the plausible minimum
+        marriage age.
+
+        The record-time marriage gate (``sanity.check_marriage``) can only
+        judge a union whose spouses already carry birth data when the
+        marriage row is applied; a husband's birth year often arrives later,
+        from a different document, and then the recorded union silently
+        stays impossible -- the measured marriage register shape, where a
+        same-named groom born in 1906 kept the 1892 marriage of a different
+        same-named man. This terminal pass re-runs the arithmetic over the
+        finished graph: a union whose stated year falls before
+        ``birth + MIN_MARRIAGE_AGE_YEARS`` for either spouse cannot be that
+        spouse's, so both the marriage record and the spouse edge are
+        withheld (INV-03 shape: the facts are rejected, both people are
+        kept) with a reviewable note on both -- never a guess about which
+        same-named person the union really belongs to (INV-02).
+
+        A union whose spouses state no birth year, or whose age at marriage
+        is plausible, is untouched. Idempotent: the survivor leaves no
+        impossible marriage behind.
+        """
+        for person_a, person_b, year, _place, _sources in self.recorded_marriages():
+            marriage_year = _extract_year(year)
+            if marriage_year is None:
+                continue
+            for person_id, other_id in ((person_a, person_b), (person_b, person_a)):
+                person = self._people.get(person_id)
+                if person is None:
+                    continue
+                birth_year = _extract_year(person.birth_year)
+                if birth_year is None:
+                    continue
+                if marriage_year >= birth_year + MIN_MARRIAGE_AGE_YEARS:
+                    continue
+                other = self._people.get(other_id)
+                reason = (
+                    f"the stated marriage year {marriage_year} precedes "
+                    f"{person.display_name()}'s recorded birth year "
+                    f"{birth_year} by more than the plausible minimum "
+                    f"marriage age ({MIN_MARRIAGE_AGE_YEARS}y), so the union "
+                    "cannot be this person's"
+                )
+                note = (
+                    "Family consistency pass withheld the recorded marriage "
+                    f"(year {marriage_year}) between {person.display_name()} and "
+                    f"{other.display_name() if other else other_id}: {reason} -- "
+                    "verify which same-named person the union belongs to "
+                    "against the source documents."
+                )
+                for recipient in (person, other):
+                    if recipient is not None and note not in recipient.notes:
+                        recipient.notes.append(note)
+                key = frozenset({person_id, other_id})
+                self._marriages.pop(key, None)
+                self._marriage_provenance.pop(key, None)
+                # The marriage-year projection is memoized on this counter
+                # (M073/S02); a removal is a store mutation like any other.
+                self._marriage_version += 1
+                self.withhold_relationship(
+                    person_id, other_id, "spouse", note,
+                )
+                self._record_consistency_change(
+                    changes, logger,
+                    action="withhold-marriage",
+                    reason="marriage-before-birth",
+                    person_id=person_id,
+                    related_ids=(other_id,),
+                    birth_year=person.birth_year,
+                    death_year=other.death_year if other else None,
+                )
+                break
 
     def _withhold_impossible_parent_child_edges(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,

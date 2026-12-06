@@ -1,0 +1,97 @@
+#!/bin/sh
+# INV-05 commit-message gate: refuse a commit whose MESSAGE carries
+# watchlisted personal data or a generated personal-relative name.
+#
+# The pre-commit hook scans the staged TREE; this hook scans the MESSAGE --
+# the one surface the tree gate can never see (commit messages were the
+# surface a real name re-entered through). Same K002 policy as pre-commit:
+# a checkout with no operator lists skips LOUDLY instead of blocking, and
+# inside a `.gsd-worktrees/<id>` checkout the lists are resolved from the
+# parent clone (MEM015: uncommitted single-copy operator state).
+#
+# Comment lines (# ...) and the scissors-cutoff diff section are stripped
+# before scanning: git drops both when it saves the message, so scanning
+# them would refuse commits for text that is never recorded.
+set -u
+
+message_file=$1
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || repo_root=$(pwd)
+cd "$repo_root" || exit 1
+
+hook_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || hook_dir="$repo_root/.githooks"
+scanner="$hook_dir/../scripts/scan_personal_data.py"
+
+clean=$(mktemp) || exit 1
+trap 'rm -f "$clean"' EXIT
+sed -e '/^[[:space:]]*#/d' \
+    -e '/^[[:space:]]*------------------------ >8 ------------------------$/,$d' \
+    "$message_file" > "$clean" || exit 1
+
+# -- Rule 1: watchlist scan of the message text ------------------------------
+
+watchlist="$repo_root/personal_data_watchlist.txt"
+watchlist_origin="this checkout"
+if [ ! -f "$watchlist" ]; then
+    case "$repo_root" in
+        */.gsd-worktrees/*)
+            parent_root=$(CDPATH= cd -- "$repo_root/../.." 2>/dev/null && pwd) || parent_root=""
+            if [ -n "$parent_root" ] && [ -f "$parent_root/personal_data_watchlist.txt" ]; then
+                watchlist="$parent_root/personal_data_watchlist.txt"
+                watchlist_origin="parent clone"
+            fi
+            ;;
+    esac
+fi
+
+if [ ! -f "$watchlist" ]; then
+    printf '%s\n' \
+        "commit-msg: SKIPPED (loud) INV-05 message scan -- no watchlist at $watchlist." \
+        "Fresh clones carry no operator watchlist; on the machine that owns one, its absence is the failure signal." >&2
+else
+    if scan_output=$(python3 "$scanner" --text-file "$clean" --watchlist "$watchlist" 2>&1); then
+        printf '%s\n' "commit-msg: INV-05 message scan clean (watchlist: $watchlist_origin)." >&2
+    else
+        printf '%s\n' "$scan_output" >&2
+        printf '%s\n' \
+            "commit-msg: BLOCKED by INV-05 -- the commit message carries watchlisted personal data." \
+            "Rewrite the message, do not weaken the guard." >&2
+        exit 1
+    fi
+fi
+
+# -- Rule 2: exact given+family relatives gate on the message text ------------
+
+relatives="$repo_root/personal_relatives.txt"
+relatives_origin="this checkout"
+if [ ! -f "$relatives" ]; then
+    case "$repo_root" in
+        */.gsd-worktrees/*)
+            parent_root=$(CDPATH= cd -- "$repo_root/../.." 2>/dev/null && pwd) || parent_root=""
+            if [ -n "$parent_root" ] && [ -f "$parent_root/personal_relatives.txt" ]; then
+                relatives="$parent_root/personal_relatives.txt"
+                relatives_origin="parent clone"
+            fi
+            ;;
+    esac
+fi
+
+if [ ! -f "$relatives" ]; then
+    printf '%s\n' \
+        "commit-msg: SKIPPED (loud) INV-05 relatives message gate -- no list at $relatives." \
+        "Run scripts/generate_relative_names.py on the machine that owns the operator review export." >&2
+    exit 0
+fi
+
+if relatives_output=$(python3 "$scanner" \
+    --full-names --names-file "$relatives" --scope text --text-file "$clean" --strict \
+    --full-names-only --suppress-committed-lexicon 2>&1); then
+    printf '%s\n' "commit-msg: INV-05 relatives message gate clean (list: $relatives_origin)." >&2
+    exit 0
+fi
+
+printf '%s\n' "$relatives_output" >&2
+printf '%s\n' \
+    "commit-msg: BLOCKED by INV-05 -- the commit message matches a generated personal-relative name." \
+    "Rewrite the message; do not weaken the guard." >&2
+exit 1

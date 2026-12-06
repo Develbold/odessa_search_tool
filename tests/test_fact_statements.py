@@ -1071,8 +1071,11 @@ def test_identity_merge_debug_line_reports_appended_and_deduped_counts(caplog):
 def test_split_copies_inherited_vitals_as_source_less_statements():
     """Property: a split partitions the documented provenance.  The
     original keeps every documented claim; the split inherits the winner
-    VALUES as source-less copies (its own documents state the person the two
-    identities are distinguished by, not this one)."""
+    VALUES and carries the citing statements behind them (so its exported
+    vitals stay traceable to the extracted text, exactly like the copied
+    ``fact_provenance`` the review surface already shows). The
+    constructor's provenance-less copy of each inherited value remains the
+    winner."""
     graph = PersonGraph()
     original = graph.get_or_create_person("Anna", "Weber", _VARIANTS, 0)
     context = DeathContext("World War II", "killed", "1940")
@@ -1104,9 +1107,13 @@ def test_split_copies_inherited_vitals_as_source_less_statements():
         assert split.winner_statement(field_name) is not None
     assert {
         statement.document_url for statement in split.statements.values()
-    } == {""}, (
-        "a split identity's inherited vitals are source-less copies: the "
-        "original documents state the person the split is distinguished from"
+    } == {""} | {
+        sources[field_name].document_url for field_name in claims
+    }, (
+        "a split identity's inherited vitals carry the citing statements of "
+        "the identity they were copied from -- the constructor's "
+        "provenance-less copy remains beside them, and the documented "
+        "claims stay on the original (partitioned, not duplicated)"
     )
     assert _claim_multiset(original) == before, (
         "the split partitions the documented provenance: every documented "
