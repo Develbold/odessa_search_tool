@@ -259,7 +259,10 @@ class ChronicleRecord:
 
 #: The year a stated date carries.  Four digits with no adjacent digit;
 #: 1400-2099 covers every year the corpus prints (mirrors ``parsers_war``).
-_YEAR_RE = re.compile(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)")
+#: The outer capture group stays group 1 so ``_year_text`` can read it and the
+#: marriage grammar can embed the same pattern under its own named group.
+_YEAR = r"(?<!\d)((?:1[4-9]\d\d|20\d\d))(?!\d)"
+_YEAR_RE = re.compile(_YEAR)
 
 #: A leading date in the ``born`` clause: a day+month+year, a month+year, or
 #: a bare year.  The month vocabulary is shared with the sanity layer
@@ -383,3 +386,315 @@ def _parse_born_clause(
 
     relation_rest = text.lstrip(" \t,;").strip()
     return birth_date, birth_place, relation_rest
+
+
+# ---------------------------------------------------------------------------
+# The narrative-row grammar
+# ---------------------------------------------------------------------------
+
+#: A given-first chronicle name: one to three capitalized tokens with no
+#: comma between them.  Greedy up to three, but a following ``and``/``in``
+#: starts a lowercase token so the match stops at the name.
+_CHRONICLE_NAME = rf"{_NAME_TOKEN}(?:\s+{_NAME_TOKEN}){{0,2}}"
+
+#: A parentage clause: ``son of X`` / ``daughter of X and Y``.  The relation
+#: word states the row anchor's own sex; each named parent is a person, and
+#: the clause proposes one parent-child edge per usable name.
+_PARENTAGE_RE = re.compile(
+    rf"\b(?P<word>(?i:son)|(?i:daughter))\s+(?i:of)\s+"
+    rf"(?P<parent1>{_CHRONICLE_NAME})"
+    rf"(?:\s+(?i:and)\s+(?P<parent2>{_CHRONICLE_NAME}))?"
+)
+
+#: A marriage clause: ``married Z`` with an optional ``in YYYY``.  The
+#: direction-free edge is anchored on the row's own subject.
+_MARRIAGE_RE = re.compile(
+    rf"\b(?i:married)\s+(?P<spouse>{_CHRONICLE_NAME})"
+    rf"(?:\s+(?i:in)\s+(?P<year>{_YEAR}))?"
+)
+
+
+def _person_for_gate(
+    name: str,
+    index: int,
+    *,
+    birth_date: str | None = None,
+    birth_place: str | None = None,
+    sex: str | None = None,
+):
+    """A throwaway ``Person`` node for the chronological gates.
+
+    The gate helpers take ``Person`` objects, but a parser must not mint a
+    graph node: this node exists only for the duration of one check and is
+    never handed to a ``PersonGraph``.  ``id`` is positional and therefore
+    local -- it never reaches an export or a candidate id.
+    """
+    from .models import Person
+
+    given, surname = _split_name(name)
+    return Person(
+        id=f"chronicle-gate-{index}",
+        primary_given=given,
+        primary_surname=surname,
+        sex=sex,
+        birth_year=_year_text(birth_date),
+        birth_place=birth_place,
+    )
+
+
+def _gate_parent_child(edge: ChronicleEdge, index: int) -> str | None:
+    """The INV-03 rejection reason for one parent-child edge, or ``None``.
+
+    The self-edge rule fires first: a row whose two cells resolve to one
+    identity states no relationship a reviewer could accept.  Then the same
+    chronological check the crawl uses, which only fires when both sides'
+    years are known -- absence of evidence is never treated as evidence of a
+    bad edge.
+    """
+    from .sanity import check_parent_child
+
+    parent_identity = _identity_of(edge.anchor)
+    child_identity = _identity_of(edge.relative)
+    if parent_identity is not None and parent_identity == child_identity:
+        return "chronicle-parent-child-endpoints-are-one-identity"
+
+    parent = _person_for_gate(
+        edge.anchor,
+        index,
+        birth_date=edge.anchor_birth_date,
+        birth_place=edge.anchor_birth_place,
+        sex=edge.anchor_sex,
+    )
+    child = _person_for_gate(
+        edge.relative,
+        index + 1,
+        birth_date=edge.relative_birth_date,
+        birth_place=edge.relative_birth_place,
+        sex=edge.relative_sex,
+    )
+    violation = check_parent_child(parent, child)
+    if violation is None:
+        return None
+    return f"chronicle-parent-child-chronology: {violation.reason}"
+
+
+def _gate_marriage(edge: ChronicleEdge, index: int) -> str | None:
+    """The INV-03 rejection reason for one marriage edge, or ``None``.
+
+    Same shape as the parent-child gate: one identity on both sides states no
+    marriage, then ``sanity.check_spouse_sex`` and ``sanity.check_marriage``
+    run against the data the row states.  A couple whose row states no
+    marriage year passes ``check_marriage`` by construction -- ``None`` is
+    "not read", not "implausible".
+    """
+    from .sanity import check_marriage, check_spouse_sex
+
+    anchor_identity = _identity_of(edge.anchor)
+    relative_identity = _identity_of(edge.relative)
+    if anchor_identity is not None and anchor_identity == relative_identity:
+        return "chronicle-marriage-endpoints-are-one-identity"
+
+    anchor = _person_for_gate(
+        edge.anchor,
+        index,
+        birth_date=edge.anchor_birth_date,
+        birth_place=edge.anchor_birth_place,
+        sex=edge.anchor_sex,
+    )
+    relative = _person_for_gate(
+        edge.relative,
+        index + 1,
+        birth_date=edge.relative_birth_date,
+        birth_place=edge.relative_birth_place,
+        sex=edge.relative_sex,
+    )
+    violation = check_spouse_sex(anchor, relative)
+    if violation is not None:
+        return f"chronicle-marriage-sex: {violation.reason}"
+    violation = check_marriage(anchor, relative, _year_text(edge.event_date))
+    if violation is not None:
+        return f"chronicle-marriage-chronology: {violation.reason}"
+    return None
+
+
+def _apply_gates(
+    edges: tuple[ChronicleEdge, ...], row_index: int
+) -> tuple[tuple[ChronicleEdge, ...], tuple[str, ...]]:
+    """Run every proposed edge through the INV-03 gates.
+
+    Returns the surviving edges and one name-free code per rejected edge.  A
+    rejection never removes a person: the caller keeps ``persons`` verbatim,
+    which is INV-03's "a failed check rejects the edge, never the person".
+    """
+    kept: list[ChronicleEdge] = []
+    notes: list[str] = []
+    for offset, edge in enumerate(edges):
+        index = row_index * 10 + offset
+        if edge.kind == "parent-child":
+            reason = _gate_parent_child(edge, index)
+        elif edge.kind == "marriage":
+            reason = _gate_marriage(edge, index)
+        else:  # pragma: no cover - the parser only builds the two kinds
+            reason = f"chronicle-unknown-edge-kind: {edge.kind}"
+        if reason is None:
+            kept.append(edge)
+        else:
+            notes.append(reason)
+    return tuple(kept), tuple(notes)
+
+
+def parse_chronicle_records(text: str | None) -> tuple[ChronicleRecord, ...]:
+    """Read a village-chronicle narrative index into persons-and-edges records.
+
+    Each record is one line whose anchor is a **given-first** full name (no
+    comma between the name tokens) followed by ``, born``.  The ``born``
+    clause states the anchor's birth date/place and may carry two relation
+    phrases:
+
+    * ``son of``/``daughter of X`` (optionally ``and Y``) -> one parent-child
+      edge per usable named parent, anchored on the parent with the anchor's
+      stated birth data on the child side; the relation word states the
+      anchor's sex (``son`` -> ``M``, ``daughter`` -> ``F``);
+    * ``married Z`` (optionally ``in YYYY``) -> one direction-free marriage
+      edge anchored on the subject, carrying the stated marriage year.
+
+    Every named person stays in :attr:`ChronicleRecord.persons` (deduped by
+    casefold name); every proposed edge runs through the INV-03 gates, so a
+    rejected edge is dropped and recorded as a name-free note while the
+    person stays.
+
+    Detection runs **first** (the S02->S03 boundary): a text the detector
+    does not classify as CHRONICLE refuses with the detector's own reason
+    (``chronicle-layout-unreadable`` or ``chronicle-layout-ambiguous``), so a
+    PROSE obituary is never re-bucketed here.  Detection also guarantees the
+    row floor; an empty record set therefore means the parser and detector
+    have drifted and refuses with ``chronicle-row-unreliable`` rather than
+    emitting a half-read document.
+    """
+    detection = detect_chronicle_layout(text)
+    if detection.format is None:
+        raise ChronicleRefusal(detection.reason or REFUSAL_CHRONICLE_LAYOUT)
+
+    records: list[ChronicleRecord] = []
+    for index, line in enumerate(text.splitlines()):
+        match = _CHRONICLE_ROW_RE.match(line)
+        if match is None:
+            continue
+        anchor_name = _clean_cell(match.group("name"))
+        if not _usable_given_first_name(anchor_name):
+            continue
+
+        birth_date, birth_place, relation_rest = _parse_born_clause(
+            line[match.end():]
+        )
+
+        anchor_sex: str | None = None
+        parent_names: list[str] = []
+        spouse_name: str | None = None
+        marriage_year: str | None = None
+
+        parentage = _PARENTAGE_RE.search(relation_rest)
+        if parentage is not None:
+            anchor_sex = "M" if parentage.group("word").lower() == "son" else "F"
+            for group in ("parent1", "parent2"):
+                parent_name = _clean_cell(parentage.group(group) or "")
+                if parent_name and _usable_given_first_name(parent_name):
+                    parent_names.append(parent_name)
+
+        marriage = _MARRIAGE_RE.search(relation_rest)
+        if marriage is not None:
+            candidate = _clean_cell(marriage.group("spouse") or "")
+            if candidate and _usable_given_first_name(candidate):
+                spouse_name = candidate
+                marriage_year = marriage.group("year") or None
+
+        persons: list[ChroniclePerson] = []
+        seen_names: set[str] = set()
+
+        def add_person(
+            name: str,
+            role: str,
+            sex: str | None = None,
+            stated_birth_date: str | None = None,
+            stated_birth_place: str | None = None,
+        ) -> None:
+            key = name.casefold()
+            if key in seen_names:
+                return
+            seen_names.add(key)
+            persons.append(
+                ChroniclePerson(
+                    name=name,
+                    role=role,
+                    sex=sex,
+                    birth_date=stated_birth_date,
+                    birth_place=stated_birth_place,
+                )
+            )
+
+        add_person(anchor_name, "person", anchor_sex, birth_date, birth_place)
+        for parent_name in parent_names:
+            add_person(parent_name, "parent")
+        if spouse_name is not None:
+            add_person(spouse_name, "spouse")
+
+        proposed_edges: list[ChronicleEdge] = []
+        for parent_name in parent_names:
+            proposed_edges.append(
+                ChronicleEdge(
+                    kind="parent-child",
+                    role="parent",
+                    anchor=parent_name,
+                    relative=anchor_name,
+                    relative_birth_date=birth_date,
+                    relative_birth_place=birth_place,
+                    relative_sex=anchor_sex,
+                )
+            )
+        if spouse_name is not None:
+            proposed_edges.append(
+                ChronicleEdge(
+                    kind="marriage",
+                    role="spouse",
+                    anchor=anchor_name,
+                    relative=spouse_name,
+                    anchor_birth_date=birth_date,
+                    anchor_birth_place=birth_place,
+                    anchor_sex=anchor_sex,
+                    event_date=marriage_year,
+                )
+            )
+
+        edges, notes = _apply_gates(tuple(proposed_edges), index)
+        proposed_kinds = {edge.kind for edge in proposed_edges}
+        kind = (
+            "parent-child"
+            if "parent-child" in proposed_kinds
+            else "marriage"
+            if "marriage" in proposed_kinds
+            else "birth"
+            if birth_date or birth_place
+            else "person"
+        )
+        records.append(
+            ChronicleRecord(
+                row_index=index,
+                raw_line=line.rstrip(),
+                kind=kind,
+                persons=tuple(persons),
+                edges=edges,
+                notes=notes,
+            )
+        )
+
+    if not records:
+        raise ChronicleRefusal(REFUSAL_CHRONICLE_ROW)
+    # Per-document observability, names never included: the counts say how
+    # much the grammar read; the verbatim rows stay in the document for a
+    # human.
+    logger.debug(
+        "chronicle: %d record(s), %d edge(s) kept",
+        len(records),
+        sum(len(record.edges) for record in records),
+    )
+    return tuple(records)

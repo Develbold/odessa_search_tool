@@ -31,6 +31,7 @@ from odessa_tool.parsers_chronicle import (
     ChronicleRefusal,
     detect_chronicle_layout,
     is_chronicle_document,
+    parse_chronicle_records,
 )
 
 # ---------------------------------------------------------------------------
@@ -83,6 +84,34 @@ MIXED_COMPILATION_TEXT = "\n".join(
         "Anna Mustermann, born 12 Oct 1888 in Testdorf, son of Johann Mustermann",
         "Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler",
         "Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber",
+    ]
+)
+
+#: The narrative grammar fixture (M082/S02/T02): one row states two parents
+#: and a marriage with a year, one states a single parent, one states two
+#: parents and a marriage with **no** year.  Three rows clears the detector's
+#: floor.  Synthetic names/places only (INV-05).
+CHRONICLE_GRAMMAR_TEXT = "\n".join(
+    [
+        "Testdorf village chronicle, 1880-1920",
+        "",
+        "Anna Mustermann, born 12 Oct 1888 in Testdorf, daughter of Johann "
+        "Mustermann and Maria Weber, married Karl Adler in 1910",
+        "Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler",
+        "Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber "
+        "and Anna Vogt, married Georg Kessler",
+    ]
+)
+
+#: A chronicle whose rows state no relationship at all: the first states a
+#: birth, the last states a name only.
+NO_RELATION_TEXT = "\n".join(
+    [
+        "Testdorf village chronicle, 1880-1920",
+        "",
+        "Anna Mustermann, born 12 Oct 1888 in Testdorf",
+        "Johann Adler, born 3 Mar 1890",
+        "Maria Weber, born",
     ]
 )
 
@@ -294,3 +323,102 @@ def test_parse_born_clause_never_invents_a_date_or_place() -> None:
         "son of Johann Mustermann",
     )
     assert chronicle._parse_born_clause("") == (None, None, "")
+
+
+# ---------------------------------------------------------------------------
+# The narrative-row grammar and parse contract (M082/S02/T02)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_reads_birth_parents_and_marriage() -> None:
+    """One row yields the anchor's birth, two parent edges and a marriage."""
+    records = parse_chronicle_records(CHRONICLE_GRAMMAR_TEXT)
+    assert len(records) == 3
+
+    record = records[0]
+    assert record.kind == "parent-child"
+
+    anchor = next(person for person in record.persons if person.role == "person")
+    assert anchor.name == "Anna Mustermann"
+    assert anchor.sex == "F"
+    assert anchor.birth_date == "12 Oct 1888"
+    assert anchor.birth_place == "Testdorf"
+
+    parent_edges = [edge for edge in record.edges if edge.kind == "parent-child"]
+    assert {edge.anchor for edge in parent_edges} == {
+        "Johann Mustermann",
+        "Maria Weber",
+    }
+    assert all(edge.relative == "Anna Mustermann" for edge in parent_edges)
+    assert all(
+        edge.relative_birth_date == "12 Oct 1888" for edge in parent_edges
+    )
+    assert all(edge.relative_birth_place == "Testdorf" for edge in parent_edges)
+    assert all(edge.relative_sex == "F" for edge in parent_edges)
+
+    marriage_edges = [edge for edge in record.edges if edge.kind == "marriage"]
+    assert len(marriage_edges) == 1
+    marriage = marriage_edges[0]
+    assert marriage.anchor == "Anna Mustermann"
+    assert marriage.relative == "Karl Adler"
+    assert marriage.event_date == "1910"
+    assert marriage.anchor_birth_date == "12 Oct 1888"
+
+    roles = {person.name: person.role for person in record.persons}
+    assert roles == {
+        "Anna Mustermann": "person",
+        "Johann Mustermann": "parent",
+        "Maria Weber": "parent",
+        "Karl Adler": "spouse",
+    }
+
+
+def test_parse_single_parent_row_yields_one_edge_and_keeps_both_people() -> None:
+    """``son of X`` states one parent edge; both people stay in the record."""
+    records = parse_chronicle_records(CHRONICLE_GRAMMAR_TEXT)
+    record = next(
+        item for item in records if item.raw_line.startswith("Johann Adler")
+    )
+    assert record.kind == "parent-child"
+    assert len(record.edges) == 1
+    edge = record.edges[0]
+    assert edge.kind == "parent-child"
+    assert edge.anchor == "Georg Adler"
+    assert edge.relative == "Johann Adler"
+    assert edge.relative_sex == "M"
+    assert {person.name for person in record.persons} == {
+        "Johann Adler",
+        "Georg Adler",
+    }
+
+
+def test_parse_marriage_year_may_be_absent() -> None:
+    """``married Z`` with no ``in YYYY`` keeps the edge and ``event_date=None``."""
+    records = parse_chronicle_records(CHRONICLE_GRAMMAR_TEXT)
+    record = next(
+        item for item in records if item.raw_line.startswith("Maria Weber")
+    )
+    marriage_edges = [edge for edge in record.edges if edge.kind == "marriage"]
+    assert len(marriage_edges) == 1
+    assert marriage_edges[0].relative == "Georg Kessler"
+    assert marriage_edges[0].event_date is None
+
+
+def test_parse_row_without_relations_is_a_birth_or_a_person() -> None:
+    """A row stating a birth is ``birth``; a bare name is ``person``."""
+    records = parse_chronicle_records(NO_RELATION_TEXT)
+    assert len(records) == 3
+    assert records[0].kind == "birth"
+    assert records[0].edges == ()
+    assert records[0].persons[0].birth_place == "Testdorf"
+    assert records[1].kind == "birth"
+    assert records[1].persons[0].birth_place is None
+    assert records[2].kind == "person"
+    assert records[2].persons[0].birth_date is None
+
+
+def test_parse_refuses_non_chronicle_text_by_name() -> None:
+    """A PROSE obituary is never re-bucketed: detection refuses first."""
+    with pytest.raises(ChronicleRefusal) as caught:
+        parse_chronicle_records(PROSE_OBITUARY_TEXT)
+    assert caught.value.reason == REFUSAL_CHRONICLE_LAYOUT
