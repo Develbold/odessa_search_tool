@@ -654,15 +654,18 @@ def test_inv_03_a_rejected_edge_on_the_phase2_path_keeps_the_person(monkeypatch)
 # committed .py that deliberately imports a banned library reads as wrong
 # code someone Mueller later "fix".
 
-# Exactly the two modules on the identity path, resolved the way
-# tests/conftest.py resolves FIXTURES_DIR. Explicit and not derived
-# transitively from first-party imports -- the crawl is interconnected
-# enough that a transitive closure would sweep in most of the package,
-# which is the whole-package denylist D-02/D-03 rejected. Extending the
-# identity path must be a visible edit to this list.
+# The modules on the identity path, resolved the way tests/conftest.py
+# resolves FIXTURES_DIR. Explicit and not derived transitively from
+# first-party imports -- the crawl is interconnected enough that a
+# transitive closure would sweep in most of the package, which is the
+# whole-package denylist D-02/D-03 rejected. Extending the identity path
+# must be a visible edit to this list.
 _IDENTITY_PATH_MODULES: list[Path] = [
     Path(__file__).parent.parent / "odessa_tool" / "normalization.py",
     Path(__file__).parent.parent / "odessa_tool" / "graph.py",
+    # M088/S01 alternate-surname derivation gate (derive_alternate_surname_subjects)
+    # compares surnames exact-string only via person_identity_key.
+    Path(__file__).parent.parent / "odessa_tool" / "crawl.py",
 ]
 
 # The six library names D-02 names as fuzzy/edit-distance matchers.
