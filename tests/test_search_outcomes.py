@@ -439,8 +439,23 @@ def test_crawl_writes_outcomes_next_to_the_tier_histogram(tmp_path, monkeypatch,
     ), messages
 
 
+def _graph_shape(graph) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """The graph as observable, order-insensitive structure (no ids)."""
+    people = sorted(person.display_name() for person in graph.people())
+    relationships = sorted(
+        (rel.type, rel.person_a, rel.person_b) for rel in graph.relationships()
+    )
+    return people, relationships
+
+
 def test_writer_failure_warns_and_never_fails_the_crawl(tmp_path, monkeypatch, caplog):
     _install_transport(monkeypatch)
+
+    # A control run with the writer intact: the failure run below must return
+    # exactly this graph (people AND relationships) -- a diagnostic artefact
+    # can never change what the graph sees.
+    control = crawl.run_crawl(_crawl_config(tmp_path / "control"), _CRAWL_LOG)
+    caplog.clear()
 
     def boom(records, path):
         raise OSError("deliberate write failure")
@@ -448,7 +463,7 @@ def test_writer_failure_warns_and_never_fails_the_crawl(tmp_path, monkeypatch, c
     monkeypatch.setattr(crawl, "write_search_outcomes", boom)
 
     with caplog.at_level(logging.INFO, logger=_CRAWL_LOG.name):
-        graph = crawl.run_crawl(_crawl_config(tmp_path), _CRAWL_LOG)
+        graph = crawl.run_crawl(_crawl_config(tmp_path / "failed"), _CRAWL_LOG)
 
     warnings = [
         record.getMessage()
@@ -463,11 +478,14 @@ def test_writer_failure_warns_and_never_fails_the_crawl(tmp_path, monkeypatch, c
     # Non-fatal: the crawl still returns the full graph (the same graph the
     # tier histogram describes), and no partial artefact is left behind.
     histogram = json.loads(
-        (tmp_path / "results" / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}")
+        (tmp_path / "failed" / "results" / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}")
         .read_text(encoding="utf-8")
     )
     assert len(list(graph.people())) == histogram["graph_people"] == 2
-    assert not (tmp_path / "results" / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}").exists()
+    assert _graph_shape(graph) == _graph_shape(control)
+    assert not (
+        tmp_path / "failed" / "results" / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    ).exists()
 
 
 def test_writer_tolerates_an_empty_record_list(tmp_path):
@@ -476,3 +494,150 @@ def test_writer_tolerates_an_empty_record_list(tmp_path):
 
     assert payload == {"categories": []}
     assert json.loads(path.read_text(encoding="utf-8")) == {"categories": []}
+
+
+# ----------------------------------------------------------------------
+# End-to-end acceptance: the REAL search_all_categories through run_crawl
+# ----------------------------------------------------------------------
+
+#: Three categories so one person's search can prove all three outcomes.
+_CRAWL_FORM_CONFIG = {
+    "action_url": "https://example.invalid/search.cgi",
+    "method": "get",
+    "query_field_name": "query",
+    "category_field_name": "db",
+    "category_map": {
+        "Bessarabian Collection": "bess",
+        "Bibliography": "bib",
+        "Odessa Gazette": "gaz",
+    },
+}
+
+_ACCEPTANCE_DOC_URL = "https://example.invalid/acceptance.txt"
+
+
+def _acceptance_run_search(session, form_config, name, category_display, category_value, logger):
+    """Simulate the three per-category states through the real caller.
+
+    ``search_all_categories`` (real, unpatched) snapshots
+    ``session.search_error_kinds`` per category, so appending here is what its
+    error branch would do -- the real ``run_search`` does exactly this.
+    """
+    if category_display == "Bessarabian Collection":
+        return [SearchHit(document_url=_ACCEPTANCE_DOC_URL, snippet="")]
+    if category_display == "Bibliography":
+        if session.search_error_kinds is not None:
+            session.search_error_kinds.append("ConnectionReset")
+        return []
+    return []  # Odessa Gazette: genuinely nothing
+
+
+def _install_real_search(monkeypatch) -> None:
+    """Stub only the seams around the real search path.
+
+    ``crawl.search_all_categories`` is deliberately NOT stubbed: this is the
+    end-to-end acceptance path through the real orchestrator, the real
+    ``site.search_all_categories`` and the real ``PoliteSession``.
+    """
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: _CRAWL_FORM_CONFIG)
+    monkeypatch.setattr(crawl, "fetch_document", lambda session, url, logger: "")
+    monkeypatch.setattr(site, "run_search", _acceptance_run_search)
+
+
+def test_real_search_path_persists_empty_error_and_kept_through_run_crawl(
+    tmp_path, monkeypatch
+):
+    _install_real_search(monkeypatch)
+
+    graph = crawl.run_crawl(_crawl_config(tmp_path), _CRAWL_LOG)
+
+    output_dir = tmp_path / "results"
+    outcomes_path = output_dir / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    histogram_path = output_dir / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}"
+    assert outcomes_path.is_file()
+    assert histogram_path.is_file()
+    assert outcomes_path.parent == histogram_path.parent
+
+    payload = json.loads(outcomes_path.read_text(encoding="utf-8"))
+    assert list(payload) == ["categories"]
+    records = payload["categories"]
+    # One person searched, one record per category in form-map order.
+    assert len(records) == 3, records
+    assert [record["outcome"] for record in records] == ["kept", "error", "empty"]
+    assert [record["category"] for record in records] == [
+        "Bessarabian Collection", "Bibliography", "Odessa Gazette",
+    ]
+
+    kept, error, empty = records
+    # The kept category: three orders returned the same document, deduped to
+    # one surviving hit (hits counts raw, kept counts survivors).
+    assert (kept["orders_attempted"], kept["hits"], kept["kept"]) == (3, 3, 1)
+    assert (empty["orders_attempted"], empty["hits"], empty["kept"]) == (3, 0, 0)
+    # The errored category is distinguishable from the empty one.
+    assert (error["orders_attempted"], error["hits"], error["kept"]) == (3, 0, 0)
+
+    # The hit carried no row text, so the graph holds only the root person.
+    assert len(list(graph.people())) == 1
+
+    # INV-05: the artefact is counts only -- no searched name, no row text.
+    serialized = outcomes_path.read_text(encoding="utf-8")
+    for forbidden in ("Otto", "Weber", "ConnectionReset"):
+        assert forbidden not in serialized
+
+
+def test_telemetry_write_leaves_the_graph_byte_identical(tmp_path, monkeypatch):
+    """Writing the artefact (or not) changes nothing the graph sees, and the
+    tier histogram agrees with the returned graph."""
+    _install_real_search(monkeypatch)
+    control = crawl.run_crawl(_crawl_config(tmp_path / "with-artefact"), _CRAWL_LOG)
+
+    # A run whose writer is a no-op: same transport, same real search path.
+    monkeypatch.setattr(
+        crawl, "write_search_outcomes",
+        lambda records, path: {"categories": records},
+    )
+    without_artefact = crawl.run_crawl(_crawl_config(tmp_path / "without-artefact"), _CRAWL_LOG)
+
+    assert _graph_shape(control) == _graph_shape(without_artefact)
+
+    histogram = json.loads(
+        (
+            tmp_path / "with-artefact" / "results"
+            / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}"
+        ).read_text(encoding="utf-8")
+    )
+    assert histogram["graph_people"] == len(list(control.people()))
+    assert sum(histogram["graph_tiers"].values()) == histogram["graph_people"]
+    assert not (
+        tmp_path / "without-artefact" / "results"
+        / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    ).exists()
+
+
+def test_telemetry_recording_is_a_pure_observer(tmp_path, monkeypatch):
+    """A session that discards every telemetry append still produces the
+    same graph, and an honestly empty artefact (no fabricated counts)."""
+    _install_real_search(monkeypatch)
+    control = crawl.run_crawl(_crawl_config(tmp_path / "recording"), _CRAWL_LOG)
+
+    class _DiscardList(list):
+        def append(self, item):  # recording is deliberately a no-op
+            pass
+
+    class _NoTelemetrySession(crawl.PoliteSession):
+        def __init__(self, config, logger):
+            super().__init__(config, logger)
+            self.search_outcomes = _DiscardList()
+            self.search_error_kinds = _DiscardList()
+
+    monkeypatch.setattr(crawl, "PoliteSession", _NoTelemetrySession)
+    silent = crawl.run_crawl(_crawl_config(tmp_path / "silent"), _CRAWL_LOG)
+
+    assert _graph_shape(control) == _graph_shape(silent)
+    silent_payload = json.loads(
+        (
+            tmp_path / "silent" / "results"
+            / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+        ).read_text(encoding="utf-8")
+    )
+    assert silent_payload == {"categories": []}
