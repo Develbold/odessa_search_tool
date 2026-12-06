@@ -155,6 +155,18 @@ Adler, Karl - 1 Jan 1892 - 5 May 1965
 Vogt, Christian - 3 Mar 1894 - 6 Jun 1970, sp. Kessler, Anna
 """
 
+# --- CHRONICLE: the given-first ``born`` narrative index --------------------
+
+CHRONICLE_URL = "https://example.invalid/chronicle/link/testchronicle.txt"
+CHRONICLE_TEXT = """\
+Testdorf village chronicle, 1880-1920 (T. Example)
+
+Anna Mustermann, born 12 Oct 1888 in Testdorf, son of Johann Mustermann and Maria Weber
+Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler and Anna Kessler
+Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber and Anna Vogt
+Georg Kessler, born 21 Jan 1897 in Alt Arcis, son of Friedrich Kessler and Maria Rehberg
+"""
+
 # --- OTHERH/kobbess: the two-line husband/wife index ------------------------
 
 KOBBESS_URL = "https://example.invalid/bess/koblenz/link/testkob.txt"
@@ -218,6 +230,7 @@ KOBBESS_TEXT = "\n".join(
         (DocumentFormat.WAR, WAR_BIRTH_TEXT),
         (DocumentFormat.SHIP, SHIP_TEXT),
         (DocumentFormat.PROSE, PROSE_TEXT),
+        (DocumentFormat.CHRONICLE, CHRONICLE_TEXT),
         (DocumentFormat.OTHERH, KOBBESS_TEXT),
     ],
 )
@@ -299,6 +312,38 @@ def test_kobbess_is_claimed_over_the_missing_roles_refusal():
     assert core.format is DocumentFormat.UNKNOWN
     assert core.reason == REFUSAL_MISSING_ROLES
     assert nb.detect_document_format(KOBBESS_TEXT) is DocumentFormat.OTHERH
+
+
+def test_chronicle_claims_ahead_of_the_prose_fallback():
+    """The core reads a chronicle compilation as PROSE (narrative text with no
+    table); the given-first ``born`` row signature is stronger evidence and
+    claims it as CHRONICLE."""
+    assert nb._detect_registry_core_details(CHRONICLE_TEXT).format is (
+        DocumentFormat.PROSE
+    )
+    detection = nb.detect_document_format_details(CHRONICLE_TEXT)
+    assert detection.format is DocumentFormat.CHRONICLE
+    assert detection.reason is None
+    # The claimed header index is the first given-first ``born`` row, not the
+    # title line the scan skips.
+    index = detection.header_line_index
+    assert index is not None
+    assert CHRONICLE_TEXT.splitlines()[index].startswith("Anna Mustermann, born")
+
+
+def test_prose_obituary_stays_prose():
+    """A ``Surname, Given`` obituary is not re-bucketed by the chronicle
+    consult: the given-first anchor never matches it."""
+    assert nb.detect_document_format(PROSE_TEXT) is DocumentFormat.PROSE
+
+
+def test_chronicle_refuses_by_name_when_no_parser_registered():
+    """S01 is detection only: a claimed CHRONICLE document has no parser yet
+    and resolves to the designed ``no-parser-registered`` refusal (MEM1209)."""
+    parsed = nb.parse_document(CHRONICLE_TEXT, CHRONICLE_URL)
+    assert parsed.format is DocumentFormat.CHRONICLE
+    assert parsed.records == ()
+    assert parsed.refusal_reason == "no-parser-registered"
 
 
 # ---------------------------------------------------------------------------

@@ -251,6 +251,7 @@ class DocumentFormat(str, Enum):
     LAND = "LAND"
     WAR = "WAR"
     SHIP = "SHIP"
+    CHRONICLE = "CHRONICLE"
     UNKNOWN = "UNKNOWN"
 
 
@@ -675,6 +676,19 @@ _SHIP_OVERRIDABLE_CORE = frozenset(
     }
 )
 
+#: Core classifications a chronicle document currently falls into.  A
+#: village-chronicle compilation is narrative text with no table, so the core
+#: reads it as ``PROSE`` (or ``OTHERH``/``UNKNOWN`` at its edges); a
+#: definitive register family keeps its stronger header evidence and is never
+#: re-bucketed (R118).
+_CHRONICLE_OVERRIDABLE_CORE = frozenset(
+    {
+        DocumentFormat.PROSE,
+        DocumentFormat.OTHERH,
+        DocumentFormat.UNKNOWN,
+    }
+)
+
 
 def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
     """Core detection plus the M071 parser modules' content signatures.
@@ -694,9 +708,16 @@ def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
     3. **WAR**, marker-gated on the document's own collection words, before the
        register role-pair rules (a War marriage index is SPOUSE-shaped and a
        War birth index REG-FM-shaped).
-    4. **LAND**, whose parcel header (Twp + Rge + Section + a name column) is
+    4. **CHRONICLE**, the village-chronicle narrative index whose rows are
+       given-first ``Given Surname, born ...``.  It claims ahead of the core's
+       generic ``PROSE`` fallback (the core has no comma-anchored row to read
+       here), but only when the core landed in ``PROSE``/``OTHERH``/``UNKNOWN``
+       -- never over a definitive register family (R118).  Detection only: no
+       parser is registered, so the document resolves to
+       ``no-parser-registered`` until S03 wires one.
+    5. **LAND**, whose parcel header (Twp + Rge + Section + a name column) is
        what the registry refuses today as ``conflicting-headers``.
-    5. **kobbess**, the OTHERH layout whose husband header names one half of the
+    6. **kobbess**, the OTHERH layout whose husband header names one half of the
        role pair and is therefore refused as ``missing-roles`` today.
 
     Everything else keeps the core answer unchanged.
@@ -723,6 +744,17 @@ def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
     if war_detection.layout is not None:
         return FormatDetection(
             DocumentFormat.WAR, war_detection.header_line_index
+        )
+
+    from . import parsers_chronicle as chronicle
+
+    chronicle_detection = chronicle.detect_chronicle_layout(text)
+    if (
+        chronicle_detection.format is not None
+        and core.format in _CHRONICLE_OVERRIDABLE_CORE
+    ):
+        return FormatDetection(
+            DocumentFormat.CHRONICLE, chronicle_detection.header_line_index
         )
 
     from . import parsers_prose_spouse_land as psl
