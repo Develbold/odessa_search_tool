@@ -410,6 +410,65 @@ def test_surname_harvest_guard_rollback_is_documented():
 
 
 # ---------------------------------------------------------------------------
+# --no-derive-child-search-subjects (M085/S03/T01, R127): the config-level
+# derive_child_search_subjects flag already defaults True and its feature-off
+# behaviour is pinned elsewhere; the only remaining surface is the CLI opt-out.
+# A rollback flag that never reaches CrawlConfig fails silently, so the wiring
+# is pinned end-to-end here.
+# ---------------------------------------------------------------------------
+
+
+def test_derive_child_search_subjects_is_on_by_default():
+    assert _parse().derive_child_search_subjects is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).derive_child_search_subjects is True
+
+
+def test_no_derive_child_search_subjects_parses_off():
+    assert _parse("--no-derive-child-search-subjects").derive_child_search_subjects is False
+
+
+def test_positive_derive_child_search_subjects_form_is_rejected(capsys):
+    # Only the rollback switch exists; a positive opt-in form must be an
+    # unrecognized argument (exit 2), never a silently accepted no-op.
+    with pytest.raises(SystemExit) as excinfo:
+        _parse("--derive-child-search-subjects")
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+def test_derive_child_search_subjects_rollback_is_documented():
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-derive-child-search-subjects`")
+    )
+    assert "pre-M085 crawl exactly" in row
+
+
+def test_no_derive_child_search_subjects_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-derive-child-search-subjects", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].derive_child_search_subjects is False
+
+
+# ---------------------------------------------------------------------------
 # --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
 # is the default, bfs and direct-first are selectable, the value reaches
 # CrawlConfig.search_strategy, and an invalid value is rejected before the
