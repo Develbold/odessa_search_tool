@@ -171,6 +171,17 @@ Mustermann, Anna   1 Jan 1905  1905   Testdorf   Johann
 Mueller, Johann    2 Feb 1906  1906   Testdorf   Karl
 """
 
+#: The CHRONICLE narrative index (M082/S01): a title line plus three
+#: given-first ``Given Surname, born ...`` rows.  The floor is three rows,
+#: the same all-or-nothing evidence every other parser demands.
+CHRONICLE_TEXT = """\
+Testdorf village chronicle, 1880-1920
+
+Anna Mustermann, born 12 Oct 1888 in Testdorf, son of Johann Mustermann and Maria Weber
+Johann Adler, born 3 Mar 1890 in Alt Arcis, son of Georg Adler and Anna Kessler
+Maria Weber, born 7 Jul 1894 in Testdorf, daughter of Karl Weber and Anna Vogt
+"""
+
 
 ALL_RECOGNISED_FIXTURES = [
     (DocumentFormat.REG_FM, REG_FM_TEXT),
@@ -183,6 +194,7 @@ ALL_RECOGNISED_FIXTURES = [
     (DocumentFormat.RENZ, RENZ_TEXT),
     (DocumentFormat.OTHERH, OTHERH_TEXT),
     (DocumentFormat.PROSE, PROSE_TEXT),
+    (DocumentFormat.CHRONICLE, CHRONICLE_TEXT),
 ]
 
 #: The recognised families that still have no registered parser.  EWZ left
@@ -191,7 +203,8 @@ ALL_RECOGNISED_FIXTURES = [
 #: registered (M054/S03), SPOUSE when its candidate-only parser was registered
 #: (M055/S02), RENZ when its couple-row parser was registered (M055/S03) and
 #: OTHERH when the glueckbm parent-and-couple parser was registered
-#: (M055/S04) and PROSE when the narrative-row parser was wired (M071/S06):
+#: (M055/S04), PROSE when the narrative-row parser was wired (M071/S06) and
+#: CHRONICLE when the village-chronicle parser was registered (M082/S03):
 #: the detection fixtures still cover them while the no-parser tests cannot.
 UNPARSED_FIXTURES = [
     (fmt, text)
@@ -205,6 +218,7 @@ UNPARSED_FIXTURES = [
         DocumentFormat.RENZ,
         DocumentFormat.OTHERH,
         DocumentFormat.PROSE,
+        DocumentFormat.CHRONICLE,
     )
 ]
 
@@ -466,8 +480,9 @@ def test_registered_parser_is_dispatched(monkeypatch):
     assert parsed.format is DocumentFormat.REG_FM
     assert parsed.records == records
     assert parsed.refusal_reason is None
-    # EWZ, GEDLIST, CEM, SPOUSE, RENZ, OTHERH, PROSE, LAND, WAR and SHIP are
-    # registered at import; the monkeypatched REG_FM parser joins them.
+    # EWZ, GEDLIST, CEM, SPOUSE, RENZ, OTHERH, PROSE, LAND, WAR, SHIP and
+    # CHRONICLE are registered at import; the monkeypatched REG_FM parser
+    # joins them.
     assert nb.registered_formats() == (
         DocumentFormat.REG_FM,
         DocumentFormat.EWZ,
@@ -480,6 +495,7 @@ def test_registered_parser_is_dispatched(monkeypatch):
         DocumentFormat.LAND,
         DocumentFormat.WAR,
         DocumentFormat.SHIP,
+        DocumentFormat.CHRONICLE,
     )
 
 
@@ -489,7 +505,8 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
     assert DocumentFormat.REG_FM in nb.registered_formats()
     nb.unregister_parser(DocumentFormat.REG_FM)
     # EWZ's, GEDLIST's, CEM's, SPOUSE's, RENZ's, OTHERH's, PROSE's, LAND's,
-    # WAR's and SHIP's import-time registrations are the only ones left.
+    # WAR's, SHIP's and CHRONICLE's import-time registrations are the only
+    # ones left.
     assert nb.registered_formats() == (
         DocumentFormat.EWZ,
         DocumentFormat.GEDLIST,
@@ -501,6 +518,7 @@ def test_register_and_unregister_parser_are_the_public_switch(monkeypatch):
         DocumentFormat.LAND,
         DocumentFormat.WAR,
         DocumentFormat.SHIP,
+        DocumentFormat.CHRONICLE,
     )
 
 

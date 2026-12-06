@@ -337,13 +337,16 @@ def test_prose_obituary_stays_prose():
     assert nb.detect_document_format(PROSE_TEXT) is DocumentFormat.PROSE
 
 
-def test_chronicle_refuses_by_name_when_no_parser_registered():
-    """S01 is detection only: a claimed CHRONICLE document has no parser yet
-    and resolves to the designed ``no-parser-registered`` refusal (MEM1209)."""
+def test_chronicle_is_registered_and_parses_without_refusal():
+    """S01 was detection only; S03 wires the parser, so a claimed CHRONICLE
+    document now yields flat records instead of the intermediate
+    ``no-parser-registered`` refusal (MEM1209)."""
+    assert DocumentFormat.CHRONICLE in nb.registered_formats()
     parsed = nb.parse_document(CHRONICLE_TEXT, CHRONICLE_URL)
     assert parsed.format is DocumentFormat.CHRONICLE
-    assert parsed.records == ()
-    assert parsed.refusal_reason == "no-parser-registered"
+    assert parsed.refusal_reason is None
+    assert parsed.records
+    assert all(record.raw_line for record in parsed.records)
 
 
 # ---------------------------------------------------------------------------
