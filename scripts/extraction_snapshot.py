@@ -70,9 +70,20 @@ def snapshot_extraction(
     ``parent_sex``/``parent_cell_origin`` above -- they are always dropped
     from the snapshot: they must not churn the byte-stable extraction
     contract the two original fixture entries are pinned on.
+
+    ``ExtractionResult.child_terminal_subjects`` (M085/S01) is the same
+    kind of crawl ROUTING metadata: the (given, derived family surname)
+    pairs the crawl enqueues as terminal search subjects. They never reach
+    an export, so the collection is always dropped from the snapshot; the
+    byte-stable extraction contract stays exactly the exported facts it
+    has always pinned.
     """
     result = extract_relatives(document_text, subject_given, subject_surname, document_url)
     payload = asdict(result)
+    # M085/S01: derived child search subjects are crawl routing metadata,
+    # never an extraction/export fact -- dropped unconditionally so no
+    # pre-M085 golden entry churns.
+    payload.pop("child_terminal_subjects", None)
     for fact in payload.get("person_facts", []):
         if fact.get("death_context") is None:
             fact.pop("death_context", None)
