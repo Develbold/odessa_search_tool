@@ -18,12 +18,23 @@ Keying:
   field change on one stable family rather than one family vanishing and
   another appearing.
 
+Identity resolution is **per file**: ``HUSB``/``WIFE``/``CHIL`` xrefs resolve
+through the xref map of the file the record came from. Merging the two files'
+maps would resolve a renumbered before side through the after file's
+identities and report handle noise (e.g. a spouse swap) as content change.
+For the same reason ``HUSB``/``WIFE`` are excluded from FAM field deltas --
+they define the key, so a shared key names the same two people, and a
+differing handle is renumbering, never a content change.
+
 ``_SID``/``_TOOL_SHA``/``FAMC``/``FAMS`` are ignored in field deltas
   (renumbering or version markers; family structure is the FAM diff's job).
 Event tags (``BIRT``/``DEAT``/``EMIG``/...) are compared as presence flags, so
   a person gaining a ``DEAT`` line reads as "DEAT added", not an empty-string
-  text change. FAM members (``HUSB``/``WIFE``/``CHIL``) are reported by name,
-  not raw xref.
+  text change. Remaining FAM members (``CHIL``) are reported by name, not raw
+  xref.
+Parsing is strict: :func:`parse_gedcom` raises :class:`GedcomParseError` on a
+  line outside the grammar. A failing line is never silently skipped, because
+  a silently dropped line would read as a spurious removal in a diff.
 """
 
 from __future__ import annotations
@@ -39,6 +50,20 @@ _EVENT_TAGS = frozenset({"BIRT", "DEAT", "EMIG", "CHR", "BURI", "MARR", "DIV"})
 #: producing version; ``FAMC``/``FAMS`` are family pointers that renumber and
 #: whose content is the FAM diff's job.
 _IGNORED_FIELDS = frozenset({"_SID", "_TOOL_SHA", "FAMC", "FAMS"})
+
+#: The FAM field deltas that are pure xref-slot noise. ``HUSB`` and ``WIFE``
+#: define the parent-pair key, so a shared key names the same two people and
+#: a differing handle is renumbering, never a content change.
+_FAM_KEY_TAGS = frozenset({"HUSB", "WIFE"})
+
+
+class GedcomParseError(ValueError):
+    """A line outside GEDCOM's grammar, from :func:`parse_gedcom`.
+
+    Raised rather than silently skipped: a dropped line would read as a
+    spurious removal in a diff. Command-line callers catch it and report it
+    as a usage/IO error instead of an unhandled traceback.
+    """
 
 
 @dataclass
@@ -75,14 +100,24 @@ class GedcomDiff:
 
 
 def parse_gedcom(text: str) -> list[Record]:
-    """Parse a GEDCOM file into level-0 records (sub-records as tag->values)."""
+    """Parse a GEDCOM file into level-0 records (sub-records as tag->values).
+
+    Raises :class:`GedcomParseError` on a line outside the grammar -- a level
+    token that is not an integer, a bare level token with no tag, or a
+    sub-line arriving before any level-0 record.
+    """
     records: list[Record] = []
     cur: Record | None = None
     for raw in text.splitlines():
         if not raw.strip():
             continue
         parts = raw.split(" ", 2)
-        level = int(parts[0])
+        try:
+            level = int(parts[0])
+        except ValueError as exc:
+            raise GedcomParseError(f"level is not an integer, in line {raw!r}") from exc
+        if len(parts) < 2:
+            raise GedcomParseError(f"no tag, in line {raw!r}")
         if level == 0:
             if len(parts) >= 3 and parts[1].startswith("@"):
                 xref, tag = parts[1], parts[2]
@@ -91,6 +126,8 @@ def parse_gedcom(text: str) -> list[Record]:
             cur = Record(xref, tag)
             records.append(cur)
         else:
+            if cur is None:
+                raise GedcomParseError(f"line before any level-0 record: {raw!r}")
             tag = parts[1]
             value = parts[2] if len(parts) > 2 else ""
             cur.fields.setdefault(tag, []).append(value)
@@ -127,11 +164,20 @@ def _indi_key(rec: Record, duplicate_stids: set[str]) -> str:
 def _field_delta(
     before: Record,
     after: Record,
-    resolve: object = None,
+    resolve_before=None,
+    resolve_after=None,
+    ignore_tags: frozenset = frozenset(),
 ) -> list[FieldChange]:
+    """Field-level changes between two same-key records.
+
+    ``resolve_before``/``resolve_after`` map a field value to its display
+    form (family members: handle -> name). They are applied per file: the two
+    exports use their own xref maps, so a renumbered before side never
+    resolves through the after file's identities.
+    """
     changes: list[FieldChange] = []
     for tag in sorted(set(before.fields) | set(after.fields)):
-        if tag in _IGNORED_FIELDS:
+        if tag in _IGNORED_FIELDS or tag in ignore_tags:
             continue
         if tag in _EVENT_TAGS:
             b_present = tag in before.fields
@@ -145,9 +191,10 @@ def _field_delta(
         else:
             bv = before.fields.get(tag)
             av = after.fields.get(tag)
-            if resolve is not None:
-                bv = [resolve(v) for v in bv] if bv is not None else None
-                av = [resolve(v) for v in av] if av is not None else None
+            if resolve_before is not None and bv is not None:
+                bv = [resolve_before(v) for v in bv]
+            if resolve_after is not None and av is not None:
+                av = [resolve_after(v) for v in av]
             if bv != av:
                 changes.append(FieldChange(tag, bv, av))
     return changes
@@ -156,7 +203,9 @@ def _field_delta(
 def _diff_records(
     before: dict[str, Record],
     after: dict[str, Record],
-    resolve: object = None,
+    resolve_before=None,
+    resolve_after=None,
+    ignore_tags: frozenset = frozenset(),
 ) -> list[RecordChange]:
     changes: list[RecordChange] = []
     for key in sorted(set(before) - set(after)):
@@ -166,7 +215,10 @@ def _diff_records(
         rec = after[key]
         changes.append(RecordChange(key, "added", _display_name(rec) or key))
     for key in sorted(set(before) & set(after)):
-        delta = _field_delta(before[key], after[key], resolve)
+        delta = _field_delta(
+            before[key], after[key],
+            resolve_before, resolve_after, ignore_tags,
+        )
         if delta:
             rec = after[key]
             changes.append(RecordChange(key, "changed", _display_name(rec) or key, delta))
@@ -183,12 +235,31 @@ def diff_gedcom(before_text: str, after_text: str) -> GedcomDiff:
     before = parse_gedcom(before_text)
     after = parse_gedcom(after_text)
 
-    xref_name = {
+    # Per-file identity maps: the same handle can denote different people in
+    # each file once renumbering happens, so a shared map would resolve the
+    # before side through the after file's identities and turn handle noise
+    # into reported content changes.
+    xref_name_b = {
         rec.xref: _display_name(rec)
-        for rec in before + after
+        for rec in before
         if rec.tag == "INDI" and rec.xref
     }
-    stid_of = {rec.xref: _stid(rec) for rec in before + after}
+    xref_name_a = {
+        rec.xref: _display_name(rec)
+        for rec in after
+        if rec.tag == "INDI" and rec.xref
+    }
+    stid_of_b = {
+        rec.xref: _stid(rec) for rec in before
+        if rec.tag == "INDI" and rec.xref and _stid(rec)
+    }
+    stid_of_a = {
+        rec.xref: _stid(rec) for rec in after
+        if rec.tag == "INDI" and rec.xref and _stid(rec)
+    }
+    # ``_STID`` is content-derived, so one _STID means one identity across
+    # both files; the map is safe to share. Before is read first so a removed
+    # family labels with the name its own file gave.
     stid_name: dict[str, str] = {}
     for rec in before + after:
         if rec.tag == "INDI" and _stid(rec) and _stid(rec) not in stid_name:
@@ -206,7 +277,7 @@ def diff_gedcom(before_text: str, after_text: str) -> GedcomDiff:
     fams_b = [r for r in before if r.tag == "FAM"]
     fams_a = [r for r in after if r.tag == "FAM"]
 
-    def fam_key(rec: Record) -> tuple[str, ...]:
+    def fam_key(rec: Record, stid_of: dict[str, str]) -> tuple[str, ...]:
         parents = []
         for tag in ("HUSB", "WIFE"):
             for xref in rec.fields.get(tag, []):
@@ -217,9 +288,11 @@ def diff_gedcom(before_text: str, after_text: str) -> GedcomDiff:
         return " & ".join(stid_name.get(s, s) for s in key)
 
     fams = _diff_records(
-        {fam_key(r): r for r in fams_b},
-        {fam_key(r): r for r in fams_a},
-        resolve=lambda x: xref_name.get(x, x),
+        {fam_key(r, stid_of_b): r for r in fams_b},
+        {fam_key(r, stid_of_a): r for r in fams_a},
+        resolve_before=lambda v: xref_name_b.get(v, v),
+        resolve_after=lambda v: xref_name_a.get(v, v),
+        ignore_tags=_FAM_KEY_TAGS,
     )
     # _diff_records used the raw FAM xref/empty as label; replace with the
     # parent-pair names (FAM records have no NAME of their own).

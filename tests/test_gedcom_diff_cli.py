@@ -3,7 +3,8 @@
 The diff module has its own unit tests (tests/test_gedcom_diff.py); these pin
 the *command-line surface* -- the human report, the ``--json`` shape, the
 ``--unified`` fallback, and the documented exit codes (0 default / 1 on
-``--exit-code`` with differences / 2 on IO error) -- via the installed entry
+``--exit-code`` with differences / 2 on IO error or malformed input) -- via
+the installed entry
 point module ``odessa_tool.gedcom_diff_cli``. Fixtures are hand-written with
 synthetic names (INV-05).
 """
@@ -87,6 +88,23 @@ def test_exit_code_flag_returns_zero_when_identical(tmp_path):
     same = tmp_path / "same.ged"
     same.write_text(_BEFORE, encoding="utf-8")
     assert main(["--exit-code", str(same), str(same)]) == 0
+
+
+def test_malformed_input_exits_two_not_a_traceback(tmp_path, capsys):
+    """A file outside GEDCOM's grammar is a usage/IO error (exit 2), never an
+    unhandled exception -- whose exit 1 would read as 'differences exist'
+    under --exit-code."""
+    malformed = tmp_path / "bad.ged"
+    malformed.write_text("1 NAME Anna /Weber/\n", encoding="utf-8")
+    other = tmp_path / "ok.ged"
+    other.write_text(_BEFORE, encoding="utf-8")
+
+    code = main([str(malformed), str(other)])
+    err = capsys.readouterr().err
+
+    assert code == 2
+    assert "malformed GEDCOM input" in err
+    assert "before any level-0 record" in err
 
 
 def test_missing_file_exits_two(tmp_path):

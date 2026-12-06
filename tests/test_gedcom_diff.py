@@ -4,13 +4,23 @@ These tests pin the behaviours that make a semantic diff worth having over a
 plain text diff: renumbering of the file-internal ``_SID``/``P<n>`` handles is
 ignored, event tags are compared as flags, families are anchored by parent
 pair (so "a child was added" is one change, not a vanish+appear), and FAM
-members are reported by name rather than raw xref. All names are synthetic
-(INV-05).
+members are reported by name rather than raw xref. Identity resolution is
+per file: a handle renumbered between two exports must never resolve through
+the *other* export's identity map. Malformed input raises
+:class:`~odessa_tool.gedcom_diff.GedcomParseError` instead of a traceback.
+
+All names are synthetic (INV-05).
 """
 
 from __future__ import annotations
 
-from odessa_tool.gedcom_diff import diff_gedcom, parse_gedcom
+import pytest
+
+from odessa_tool.gedcom_diff import (
+    GedcomParseError,
+    diff_gedcom,
+    parse_gedcom,
+)
 
 _BEFORE = """\
 0 HEAD
@@ -145,6 +155,113 @@ def test_no_changes_is_empty() -> None:
     result = diff_gedcom(_BEFORE, _BEFORE)
     assert result.indis == []
     assert result.fams == []
+
+
+def test_xref_slot_renumbering_is_not_reported_as_change() -> None:
+    """Same husband, wife, family and roles; only the ``@I..@`` handles
+    differ between the files. A merged xref map resolved the before side
+    through the after file's identities and read this as a HUSB/WIFE swap."""
+    before = """\
+0 HEAD
+1 SOUR odessa_tool
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Karl /Stumpp/
+1 _STID karl
+0 @I2@ INDI
+1 NAME Anna /Weber/
+1 _STID anna
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+0 TRLR
+"""
+    after = """\
+0 HEAD
+1 SOUR odessa_tool
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Anna /Weber/
+1 _STID anna
+0 @I2@ INDI
+1 NAME Karl /Stumpp/
+1 _STID karl
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+0 TRLR
+"""
+    result = diff_gedcom(before, after)
+    assert result.indis == []
+    assert result.fams == []
+
+
+def test_family_member_names_resolve_through_the_own_file() -> None:
+    """Johann takes over Anna's old ``@I3@`` handle in the later file. The
+    before side must still resolve ``@I3@`` through its own map (Anna), and
+    ``HUSB``/``WIFE`` handle noise must never appear as a field delta."""
+    before = _BEFORE
+    after = """\
+0 HEAD
+1 SOUR odessa_tool
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Karl /Stumpp/
+1 _STID stumpp_karl
+1 _SID P1
+0 @I2@ INDI
+1 NAME Maria /Stumpp/
+1 _STID stumpp_maria
+1 _SID P3
+0 @I3@ INDI
+1 NAME Johann /Stumpp/
+1 _STID stumpp_johann
+1 _SID P4
+0 @I4@ INDI
+1 NAME Anna /Stumpp/
+1 _STID stumpp_anna
+1 _SID P2
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I4@
+1 CHIL @I3@
+0 TRLR
+"""
+    result = diff_gedcom(before, after)
+
+    child_change = next(
+        f for c in result.fams for f in c.fields if f.tag == "CHIL"
+    )
+    # Resolved per file: before's @I3@ is Anna (not Johann).
+    assert child_change.before == ["Anna Stumpp"]
+    assert set(child_change.after) == {"Anna Stumpp", "Johann Stumpp"}
+    for change in result.fams:
+        assert all(f.tag not in ("HUSB", "WIFE") for f in change.fields), (
+            "HUSB/WIFE deltas on a shared parent-pair key are handle noise"
+        )
+
+
+def test_line_before_any_record_is_reported_as_malformed() -> None:
+    """A sub-line with no record behind it must raise, never crash."""
+    with pytest.raises(GedcomParseError):
+        parse_gedcom("1 NAME Karl /Stumpp/\n")
+
+
+def test_bare_level_token_is_reported_as_malformed() -> None:
+    with pytest.raises(GedcomParseError):
+        parse_gedcom("0\n")
+    with pytest.raises(GedcomParseError):
+        parse_gedcom("1\n")
+
+
+def test_non_integer_level_is_reported_as_malformed() -> None:
+    with pytest.raises(GedcomParseError):
+        parse_gedcom("X NAME Karl /Stumpp/\n")
 
 
 def test_duplicate_stid_is_disambiguated_by_sid() -> None:

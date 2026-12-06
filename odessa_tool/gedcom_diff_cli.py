@@ -18,7 +18,8 @@ Exit codes:
   exits 0 so it can't trip a shell script by accident);
 * ``1`` -- differences exist *and* ``--exit-code`` was passed (the
   ``git diff --exit-code`` convention);
-* ``2`` -- usage or IO error (a path that cannot be read).
+* ``2`` -- usage or IO error (a path that cannot be read, or a GEDCOM file
+  outside the grammar).
 
 INV-05: this module embeds no personal data; GEDCOM paths arrive only as
 runtime arguments, and the diff reports names that are already in those files.
@@ -33,7 +34,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .gedcom_diff import GedcomDiff, diff_gedcom
+from .gedcom_diff import GedcomDiff, GedcomParseError, diff_gedcom
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -130,7 +131,15 @@ def main(argv: list[str] | None = None) -> int:
         )))
         has_changes = before_text != after_text
     else:
-        diff = diff_gedcom(before_text, after_text)
+        try:
+            diff = diff_gedcom(before_text, after_text)
+        except GedcomParseError as exc:
+            # A malformed file is a caller-error, not a diff finding: report
+            # it in the usage/IO class (exit 2). An unhandled traceback would
+            # exit 1 -- indistinguishable from "differences exist" when the
+            # caller passes --exit-code.
+            print(f"malformed GEDCOM input: {exc}", file=sys.stderr)
+            return 2
         has_changes = bool(diff.indis or diff.fams)
         if args.json:
             print(json.dumps(_to_dict(diff), indent=2, ensure_ascii=True))
