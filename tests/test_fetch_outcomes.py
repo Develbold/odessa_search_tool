@@ -372,3 +372,182 @@ def test_crawl_with_no_fetches_writes_an_honestly_empty_artefact(
         tmp_path / "results" / f"Weber_Otto{crawl.FETCH_OUTCOMES_SUFFIX}"
     )
     assert json.loads(fetch_path.read_text(encoding="utf-8")) == {"fetches": []}
+
+
+# ----------------------------------------------------------------------
+# End to end: REAL run_crawl + REAL site.fetch_document, stubbed transport
+# ----------------------------------------------------------------------
+#
+# Unlike the crawl-wiring battery above (which stubs crawl.fetch_document),
+# these tests keep the real fetch seam and stub only the transport
+# (PoliteSession.get) plus form discovery / category search.  That is the
+# only path that proves the record is produced by the code the live crawl
+# actually runs and reaches the artefact unchanged.
+
+from odessa_tool.graph_export import export_graphml
+from odessa_tool.http_client import PoliteSession
+
+_OK_URL = "https://example.invalid/otto_family.txt"
+_FAIL_URL = "https://example.invalid/karl_family.txt"
+_FAIL_MESSAGE = "secret transport detail that must never be recorded"
+
+# The root document names Karl on a children: row, so the ordinary crawl
+# queues him; his own search then surfaces the failing document.  All
+# names are synthetic (INV-05).
+_ROOT_TEXT_E2E = (
+    "husband:   Weber           Otto             1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna             1 Jan 1902 Arzis\n"
+    "children:                  Karl             1 Jan 1925 Arzis\n"
+)
+
+
+class _E2EResponse:
+    def __init__(self, text: str = ""):
+        self.status_code = 200
+        self.text = text
+        self.url = _OK_URL
+        self.headers = {"Content-Type": "text/plain"}
+
+    def raise_for_status(self) -> None:
+        pass
+
+
+def _install_real_fetch_transport(monkeypatch) -> None:
+    """Stub form discovery and search; leave ``crawl.fetch_document`` (the
+    real ``site.fetch_document``) running over a stubbed session GET."""
+
+    def discover_form(session, logger):
+        return {}
+
+    def search_all_categories(
+        session, form_config, given, surname, logger,
+        village_filter, max_hits, state=None,
+    ):
+        if (given, surname) == ("Otto", "Weber"):
+            return [SearchHit(document_url=_OK_URL, snippet="")]
+        if (given, surname) == ("Karl", "Weber"):
+            return [SearchHit(document_url=_FAIL_URL, snippet="")]
+        return []
+
+    def fake_get(self, url, **kwargs):
+        if url == _OK_URL:
+            return _E2EResponse(_ROOT_TEXT_E2E)
+        if url == _FAIL_URL:
+            raise ConnectionError(_FAIL_MESSAGE)
+        raise AssertionError(f"unexpected live request: {url}")
+
+    monkeypatch.setattr(crawl, "discover_form", discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", search_all_categories)
+    monkeypatch.setattr(PoliteSession, "get", fake_get)
+
+
+def _exported_graph_bytes(graph, path) -> bytes:
+    export_graphml(graph, path)
+    return path.read_bytes()
+
+
+def test_real_fetch_path_records_ok_and_failed_end_to_end(
+    tmp_path, monkeypatch, caplog
+):
+    _install_real_fetch_transport(monkeypatch)
+
+    with caplog.at_level(logging.INFO, logger=_CRAWL_LOG.name):
+        graph = crawl.run_crawl(_crawl_config(tmp_path), _CRAWL_LOG)
+
+    output_dir = tmp_path / "results"
+    fetch_path = output_dir / f"Weber_Otto{crawl.FETCH_OUTCOMES_SUFFIX}"
+    histogram_path = output_dir / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}"
+    search_path = output_dir / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+
+    assert fetch_path.is_file()
+    assert fetch_path.parent == histogram_path.parent == search_path.parent
+    assert histogram_path.is_file() and search_path.is_file()
+
+    payload = json.loads(fetch_path.read_text(encoding="utf-8"))
+    assert payload["fetches"] == [
+        {"url": _OK_URL, "outcome": "ok"},
+        {"url": _FAIL_URL, "outcome": "failed", "error_kind": "ConnectionError"},
+    ]
+
+    # The failed fetch did not stop the crawl: both root and child exist and
+    # the tier histogram agrees with the returned graph.
+    people = sorted(person.display_name() for person in graph.people())
+    assert people == ["Anna Mueller", "Karl Weber", "Otto Weber"]
+    histogram = json.loads(histogram_path.read_text(encoding="utf-8"))
+    assert histogram["graph_people"] == len(list(graph.people()))
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        message.startswith("Wrote fetch outcomes:")
+        and str(fetch_path) in message
+        and "(2 fetches: 1 ok, 1 failed)" in message
+        for message in messages
+    ), messages
+
+    # INV-05: URL + outcome enum + exception type name only.  No person
+    # text and no exception message reaches the artefact.
+    serialized = fetch_path.read_text(encoding="utf-8")
+    for forbidden in ("Otto", "Weber", "Anna", "Karl", _FAIL_MESSAGE):
+        assert forbidden not in serialized, forbidden
+
+
+def test_real_fetch_telemetry_write_leaves_the_graph_byte_identical(
+    tmp_path, monkeypatch
+):
+    _install_real_fetch_transport(monkeypatch)
+    control = crawl.run_crawl(_crawl_config(tmp_path / "with-artefact"), _CRAWL_LOG)
+
+    # A run whose fetch-outcomes writer is a no-op: same real transport and
+    # the same real fetch seam, only the diagnostic artefact is suppressed.
+    monkeypatch.setattr(
+        crawl, "write_fetch_outcomes",
+        lambda records, path: {"fetches": records},
+    )
+    without_artefact = crawl.run_crawl(
+        _crawl_config(tmp_path / "without-artefact"), _CRAWL_LOG
+    )
+
+    control_bytes = _exported_graph_bytes(
+        control, tmp_path / "control.graphml"
+    )
+    silent_bytes = _exported_graph_bytes(
+        without_artefact, tmp_path / "silent.graphml"
+    )
+    assert control_bytes == silent_bytes
+
+    assert not (
+        tmp_path / "without-artefact" / "results"
+        / f"Weber_Otto{crawl.FETCH_OUTCOMES_SUFFIX}"
+    ).exists()
+
+
+def test_real_fetch_recording_is_a_pure_observer(tmp_path, monkeypatch):
+    """A session that discards every fetch-outcome append still produces the
+    same graph, and an honestly empty artefact -- no fabricated counts."""
+    _install_real_fetch_transport(monkeypatch)
+    control = crawl.run_crawl(_crawl_config(tmp_path / "recording"), _CRAWL_LOG)
+
+    class _DiscardList(list):
+        def append(self, item):  # recording is deliberately a no-op
+            pass
+
+    class _NoFetchTelemetrySession(PoliteSession):
+        def __init__(self, config, logger):
+            super().__init__(config, logger)
+            self.fetch_outcomes = _DiscardList()
+
+    monkeypatch.setattr(crawl, "PoliteSession", _NoFetchTelemetrySession)
+    silent = crawl.run_crawl(_crawl_config(tmp_path / "silent"), _CRAWL_LOG)
+
+    assert (
+        _exported_graph_bytes(control, tmp_path / "control.graphml")
+        == _exported_graph_bytes(silent, tmp_path / "silent.graphml")
+    )
+
+    silent_payload = json.loads(
+        (
+            tmp_path / "silent" / "results"
+            / f"Weber_Otto{crawl.FETCH_OUTCOMES_SUFFIX}"
+        ).read_text(encoding="utf-8")
+    )
+    assert silent_payload == {"fetches": []}
