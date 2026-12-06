@@ -12,11 +12,12 @@ lets the error case be recognised without storing any message text.
 
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
 
-from odessa_tool import site
+from odessa_tool import crawl, site
 from odessa_tool.config import CrawlConfig
 from odessa_tool.http_client import CacheMissError, RequestBudgetExceeded
 from odessa_tool.models import SearchHit
@@ -248,3 +249,230 @@ def test_a_session_without_the_accumulators_is_tolerated(monkeypatch):
         _Bare(), _FORM_CONFIG, "Karl", "Stumpp",
         logging.getLogger("test_search_outcomes"), [], 20,
     ) == []
+
+
+# ----------------------------------------------------------------------
+# crawl.write_search_outcomes: the persisted artefact's contract
+# ----------------------------------------------------------------------
+
+
+def _records() -> list[dict]:
+    return [
+        {
+            "category": "Bessarabian Collection",
+            "orders_attempted": 3,
+            "hits": 4,
+            "kept": 2,
+            "outcome": "kept",
+        },
+        {
+            "category": "Bibliography",
+            "orders_attempted": 2,
+            "hits": 0,
+            "kept": 0,
+            "outcome": "empty",
+        },
+        {
+            "category": "Odessa Gazette",
+            "orders_attempted": 3,
+            "hits": 1,
+            "kept": 0,
+            "outcome": "error",
+        },
+    ]
+
+
+def _write(tmp_path):
+    path = tmp_path / "fresh-output" / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    payload = crawl.write_search_outcomes(_records(), path)
+    return payload, path
+
+
+def test_writer_suffix_is_the_documented_name():
+    assert crawl.SEARCH_OUTCOMES_SUFFIX == "_search_outcomes.json"
+
+
+def test_writer_creates_the_parent_directory(tmp_path):
+    _, path = _write(tmp_path)
+    assert path.is_file()
+    assert path.parent == tmp_path / "fresh-output"
+
+
+def test_writer_has_fixed_top_level_key_order_and_trailing_newline(tmp_path):
+    _, path = _write(tmp_path)
+    raw = path.read_bytes()
+    assert list(json.loads(raw)) == ["categories"]
+    assert raw.endswith(b"\n")
+
+
+def test_writer_is_byte_identical_across_two_writes(tmp_path):
+    _, first = _write(tmp_path / "a")
+    _, second = _write(tmp_path / "b")
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_writer_returns_the_payload_it_wrote(tmp_path):
+    payload, path = _write(tmp_path)
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert payload == on_disk
+    assert payload["categories"] == _records()
+
+
+def test_writer_shape_is_counts_only(tmp_path):
+    """Category strings, integer counts and an outcome enum only: no person
+    name, hit title, snippet or row text anywhere (INV-05-safe)."""
+    _, path = _write(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    allowed = {"category", "orders_attempted", "hits", "kept", "outcome"}
+
+    for record in payload["categories"]:
+        assert set(record) == allowed
+        assert isinstance(record["category"], str)
+        for key in ("orders_attempted", "hits", "kept"):
+            assert isinstance(record[key], int)
+        assert record["outcome"] in {"kept", "empty", "error"}
+
+
+# ----------------------------------------------------------------------
+# Crawl wiring: written next to the tier histogram, never fatal
+# ----------------------------------------------------------------------
+
+_ROOT_DOC_URL = "https://example.invalid/otto_family.txt"
+_ROOT_TEXT = (
+    "husband:   Weber           Otto             1 Jan 1900 Arzis\n"
+    "wife:      Mueller         Anna             1 Jan 1902 Arzis\n"
+)
+_CHILD_DOC_URL = "https://example.invalid/karl_family.txt"
+_CHILD_TEXT = (
+    "husband:   Weber           Karl             1 Jan 1925 Arzis\n"
+    "wife:      Kessler         Lydia            1 Jan 1927 Arzis\n"
+)
+
+_CRAWL_LOG = logging.getLogger("test_search_outcomes_crawl")
+
+
+class _Transport:
+    """Stub transport for crawl-level wiring tests.
+
+    ``search_all_categories`` is stubbed (T02 exercises the writer wiring);
+    the stub records one counts-only outcome per searched person on the real
+    session, exactly as ``site.search_all_categories`` would.
+    """
+
+    def __init__(self) -> None:
+        self.searches: list[tuple[str, str]] = []
+
+    def discover_form(self, session, logger):
+        return {}
+
+    def search_all_categories(
+        self, session, form_config, given, surname, logger,
+        village_filter, max_hits, state=None,
+    ):
+        self.searches.append((given, surname))
+        session.search_outcomes.append({
+            "category": "Bessarabian Collection",
+            "orders_attempted": 3,
+            "hits": 1,
+            "kept": 1,
+            "outcome": "kept",
+        })
+        if (given, surname) == ("Otto", "Weber"):
+            return [SearchHit(document_url=_ROOT_DOC_URL, snippet=_ROOT_TEXT)]
+        if (given, surname) == ("Karl", "Weber"):
+            return [SearchHit(document_url=_CHILD_DOC_URL, snippet=_CHILD_TEXT)]
+        return []
+
+    def fetch_document(self, session, url, logger):
+        return {_ROOT_DOC_URL: _ROOT_TEXT, _CHILD_DOC_URL: _CHILD_TEXT}.get(url, "")
+
+
+def _install_transport(monkeypatch) -> _Transport:
+    transport = _Transport()
+    monkeypatch.setattr(crawl, "discover_form", transport.discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", transport.search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", transport.fetch_document)
+    return transport
+
+
+def _crawl_config(tmp_path):
+    return CrawlConfig(
+        given_name="Otto",
+        surname="Weber",
+        max_tree_search_depth=2,
+        max_requests=50,
+        contact="test@example.invalid",
+        output_dir=tmp_path / "results",
+        cache_dir=tmp_path / "cache",
+        use_cache=False,
+    )
+
+
+def test_crawl_writes_outcomes_next_to_the_tier_histogram(tmp_path, monkeypatch, caplog):
+    transport = _install_transport(monkeypatch)
+
+    with caplog.at_level(logging.INFO, logger=_CRAWL_LOG.name):
+        crawl.run_crawl(_crawl_config(tmp_path), _CRAWL_LOG)
+
+    output_dir = tmp_path / "results"
+    outcomes_path = output_dir / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    histogram_path = output_dir / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}"
+    assert outcomes_path.is_file()
+    assert histogram_path.is_file()
+    assert outcomes_path.parent == histogram_path.parent
+
+    payload = json.loads(outcomes_path.read_text(encoding="utf-8"))
+    assert list(payload) == ["categories"]
+    # One record per person actually searched, all classifying as kept.
+    assert len(payload["categories"]) == len(transport.searches)
+    assert [record["outcome"] for record in payload["categories"]] == [
+        "kept"
+    ] * len(transport.searches)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        message.startswith("Wrote search outcomes:")
+        and str(outcomes_path) in message
+        and f"{len(transport.searches)} category searches" in message
+        and "kept" in message
+        for message in messages
+    ), messages
+
+
+def test_writer_failure_warns_and_never_fails_the_crawl(tmp_path, monkeypatch, caplog):
+    _install_transport(monkeypatch)
+
+    def boom(records, path):
+        raise OSError("deliberate write failure")
+
+    monkeypatch.setattr(crawl, "write_search_outcomes", boom)
+
+    with caplog.at_level(logging.INFO, logger=_CRAWL_LOG.name):
+        graph = crawl.run_crawl(_crawl_config(tmp_path), _CRAWL_LOG)
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.getMessage().startswith("Search outcomes failed")
+    ]
+    assert len(warnings) == 1, warnings
+    assert "OSError" in warnings[0]
+    assert "deliberate write failure" in warnings[0]
+
+    # Non-fatal: the crawl still returns the full graph (the same graph the
+    # tier histogram describes), and no partial artefact is left behind.
+    histogram = json.loads(
+        (tmp_path / "results" / f"Weber_Otto{crawl.TIER_HISTOGRAM_SUFFIX}")
+        .read_text(encoding="utf-8")
+    )
+    assert len(list(graph.people())) == histogram["graph_people"] == 2
+    assert not (tmp_path / "results" / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}").exists()
+
+
+def test_writer_tolerates_an_empty_record_list(tmp_path):
+    path = tmp_path / "empty" / f"Weber_Otto{crawl.SEARCH_OUTCOMES_SUFFIX}"
+    payload = crawl.write_search_outcomes([], path)
+
+    assert payload == {"categories": []}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"categories": []}

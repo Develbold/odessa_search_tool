@@ -5612,6 +5612,11 @@ def _log_kinship_census(
 # (the kinship census/graph files, the review index).
 TIER_HISTOGRAM_SUFFIX = "_tier_histogram.json"
 
+# The per-run per-category search outcome artefact's filename suffix: the
+# CLI's export stem plus this suffix, written next to the tier histogram and
+# the other post-run artefacts in --output-dir.
+SEARCH_OUTCOMES_SUFFIX = "_search_outcomes.json"
+
 
 def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
     """Zero-filled tier histogram over ``TIER_ORDER``.
@@ -5693,6 +5698,30 @@ def write_tier_histogram(
         "graph_people": sum(1 for _ in graph.people()),
         "graph_tiers": tier_histogram(graph),
     }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def write_search_outcomes(records: list[dict], path: Path) -> dict:
+    """Persist this run's per-category search outcomes as JSON at ``path``.
+
+    ``records`` are the counts-only per-category records
+    ``site.search_all_categories`` appends to ``session.search_outcomes``:
+    one ``{category, orders_attempted, hits, kept, outcome}`` entry per
+    searched category, with ``outcome`` one of ``kept`` / ``empty`` /
+    ``error``.  This artefact is the durable replacement for hand-parsing the
+    per-order WARNING/INFO log stream when a category silently yielded zero
+    hits or died on a request error.
+
+    No person text is recorded anywhere: a category display name, integer
+    counts and an outcome enum only (INV-05-safe, so it is safe to leave on
+    for every run).  Same contract as ``write_tier_histogram``: fixed key
+    order, deterministic bytes (re-running an unchanged crawl reproduces the
+    file byte-for-byte), parent directory created when absent, and the
+    payload returned so the caller can log the counts without re-reading.
+    """
+    payload = {"categories": records}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
@@ -6326,6 +6355,37 @@ def run_crawl(
     except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
         logger.warning(
             "Tier histogram failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+
+    # M089/S01: persist the per-category search outcomes next to the tier
+    # histogram.  Before this, a category that yielded nothing was only
+    # visible by hand-parsing the per-order WARNING/INFO stream, and a
+    # category whose orders all died on request errors was indistinguishable
+    # from a genuinely empty one.  Counts only -- category display name,
+    # integer counts and an outcome enum, never a person or row text -- so it
+    # is INV-05-safe to leave on for every run.  Same failure contract as the
+    # tier histogram: a write error is one WARNING and never fails the crawl.
+    try:
+        outcomes_path = (
+            config.output_dir / f"{config.export_base_name}{SEARCH_OUTCOMES_SUFFIX}"
+        )
+        outcomes = write_search_outcomes(session.search_outcomes, outcomes_path)
+        records = outcomes["categories"]
+        by_outcome = {"kept": 0, "empty": 0, "error": 0}
+        for record in records:
+            by_outcome[record["outcome"]] = by_outcome.get(record["outcome"], 0) + 1
+        logger.info(
+            "Wrote search outcomes: %s (%d category searches: %d kept, %d empty, %d error)",
+            outcomes_path,
+            len(records),
+            by_outcome["kept"],
+            by_outcome["empty"],
+            by_outcome["error"],
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Search outcomes failed (%s: %s); continuing without them.",
             type(exc).__name__, exc,
         )
     # M065/S01/T04: one DEBUG line per run (per process) closing the funnel's
