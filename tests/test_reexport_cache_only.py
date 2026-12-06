@@ -161,6 +161,30 @@ def test_search_subject_is_forwarded_to_the_cli(monkeypatch, tmp_path):
     assert "Falk, Karl" in argv
 
 
+def test_derive_child_search_subjects_rollback_reaches_the_cli(monkeypatch, tmp_path):
+    """--no-derive-child-search-subjects (M085) is the FR-02 field rollback:
+    a cache warmed by the pre-M085 crawl shape holds no query for a derived
+    surname-less child, so the replay must be able to pin the rollback and
+    stay zero-request."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    rc = _reexport.main(_runner_args(
+        tmp_path, "--no-derive-child-search-subjects"))
+    assert rc == 0
+    assert "--no-derive-child-search-subjects" in captured["argv"]
+
+
+def test_derive_child_search_subjects_rollback_absent_by_default(
+    monkeypatch, tmp_path,
+):
+    """The default replay runs the derivation ON, exactly like a plain crawl:
+    the rollback is forwarded only when the caller asks for it."""
+    captured: dict[str, list[str]] = {}
+    monkeypatch.setattr(_reexport.cli, "main", _capturing_cli_main(captured))
+    assert _reexport.main(_runner_args(tmp_path)) == 0
+    assert "--no-derive-child-search-subjects" not in captured["argv"]
+
+
 def test_gedcom_export_all_is_forwarded_to_the_cli(monkeypatch, tmp_path):
     """The acceptance census reads the blood-spouse-parents closure GEDCOM,
     which only the CLI's --gedcom-export-all opt-in writes: the runner must
