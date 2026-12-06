@@ -118,6 +118,20 @@ class CrawlConfig:
     # Empty by default: no subjects means byte-identical behaviour.
     search_subjects: tuple[tuple[str, str], ...] = ()
 
+    # M085/S01 (FR-02): derive a surname-less family-sheet child's own
+    # (given, family surname) name pair and enqueue it as a terminal direct
+    # search subject. A bare child row names no surname, so the family sheet
+    # is the only place the pair can be derived; the child is then searched
+    # for its own facts exactly like an explicit subject or recall seed
+    # (enqueued at max_tree_search_depth, relatives recorded at depth+1 and
+    # never re-enqueued). The derivation is subject-relative and
+    # placeholder-guarded (INV-01/D-14), and a within-reach child already
+    # enqueued at depth+1 is skipped so its descendants still expand (D264).
+    # Default-ON, so it needs a field rollback like ``--strategy bfs`` and
+    # ``--no-fetch-documents``: ``False`` restores the pre-feature
+    # byte-identical crawl.
+    derive_child_search_subjects: bool = True
+
     # Politeness
     request_delay_seconds: float = 1.0
     contact: str = ""  # required at the CLI layer; never auto-filled from the operator's own email
