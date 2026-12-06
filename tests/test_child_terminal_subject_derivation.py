@@ -106,6 +106,41 @@ def test_placeholder_child_name_is_withheld():
     assert result.child_terminal_subjects == [("Karl", "Weber")]
 
 
+def test_widow_sheet_derives_children_from_the_wifes_surname():
+    """A wife-only sheet (no husband row at all) has no husband surname to
+    fall back to, so each surname-less child inherits the wife's surname --
+    the widow/single-mother case the recovery rule exists for."""
+    document = (
+        "wife:      Mueller         Anna             1 Jan 1902 Arzis\n"
+        "children:                  Karl             1 Jan 1925 Arzis\n"
+        "                          Gustav           5 Jun 1927 Arzis\n"
+    )
+    result = extract_relatives(document, "Anna", "Mueller", _URL)
+    assert result.child_terminal_subjects == [
+        ("Karl", "Mueller"),
+        ("Gustav", "Mueller"),
+    ]
+
+
+def test_missing_husband_placeholder_does_not_shadow_the_wifes_surname():
+    """A husband row present with a placeholder surname states no family
+    name; it must not shadow the real surname the wife's row states, or the
+    children would be withheld (the missing-husband case)."""
+    document = (
+        "husband:   ___             Otto             1900 Arzis\n"
+        "wife:      Mueller         Anna             1 Jan 1902 Arzis\n"
+        "children:                  Karl             1 Jan 1925 Arzis\n"
+        "                          Gustav           5 Jun 1927 Arzis\n"
+    )
+    # Search the wife so the sheet is subject-relative; the husband's
+    # placeholder surname is what the old bare ``or`` would have inherited.
+    result = extract_relatives(document, "Anna", "Mueller", _URL)
+    assert result.child_terminal_subjects == [
+        ("Karl", "Mueller"),
+        ("Gustav", "Mueller"),
+    ]
+
+
 def test_missing_family_surname_is_withheld():
     """When neither spouse states a surname, no derived pair can be built
     (the guard never fabricates one)."""

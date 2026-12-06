@@ -1849,6 +1849,24 @@ def _resolve_spouse_death_overrides(
     return overrides
 
 
+def _first_stated_surname(*surnames: str | None) -> str | None:
+    """First surname cell that actually states a name (D-14, INV-03).
+
+    A placeholder cell (``___``, ``_NOT_A_NAME``) is a truthy string but
+    states no name, so a bare ``or`` chain would let it shadow the other
+    spouse's real surname -- the "missing-husband" family sheet (a
+    placeholder husband row beside a named wife) would then withhold every
+    surname-less child instead of recovering the family name the wife's row
+    states. Order is caller-supplied (husband first, then wife), so the
+    historical preference is preserved whenever the husband does state a
+    surname.
+    """
+    for surname in surnames:
+        if surname and not _is_placeholder(surname):
+            return surname
+    return None
+
+
 def _family_sheet_candidates(
     document_text: str, subject_given: str, subject_surname: str, document_url: str
 ) -> FamilySheetResult:
@@ -1934,7 +1952,9 @@ def _family_sheet_candidates(
         # husband's row is absent/unknown (e.g. a widow or single-mother
         # family sheet), rather than only ever falling back to the
         # husband's.
-        family_surname = sheet.husband.surname or sheet.wife.surname
+        family_surname = _first_stated_surname(
+            sheet.husband.surname, sheet.wife.surname,
+        )
 
         # Name-independent source anchors for partially-named rows (the
         # reopening condition recorded in docs/open_tasks.md section 12).
@@ -2249,7 +2269,10 @@ def _family_sheet_candidates(
                     break
         elif is_child:
             for _c in sheet.couples:
-                _c_sur = (_c.husband.surname if _c.husband else None) or (_c.wives[0].surname if _c.wives else None)
+                _c_sur = _first_stated_surname(
+                    _c.husband.surname if _c.husband else None,
+                    _c.wives[0].surname if _c.wives else None,
+                )
                 if _c_sur and normalize_name(_c_sur) == normalize_name(subject_surname):
                     if any(normalize_name(ch.given or "") == normalize_name(subject_given) for ch in _c.children):
                         subject_couple = _c
@@ -2267,11 +2290,10 @@ def _family_sheet_candidates(
         # carry no surname column) inherit the right family name and
         # _collision_suffix_for detects collisions within the right scope.
         if subject_couple:
-            family_surname = (
-                (subject_couple.husband.surname if subject_couple.husband else None)
-                or (subject_couple.wives[0].surname if subject_couple.wives else None)
-                or family_surname
-            )
+            family_surname = _first_stated_surname(
+                subject_couple.husband.surname if subject_couple.husband else None,
+                subject_couple.wives[0].surname if subject_couple.wives else None,
+            ) or family_surname
 
         if is_husband or is_wife or is_child or is_grandparent:
             # Couple-scoped helpers — default to sheet-level fields for sheets
