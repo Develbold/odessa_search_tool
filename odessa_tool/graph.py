@@ -228,6 +228,26 @@ def _extract_year(text: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _death_year_is_contested(person: "Person") -> bool:
+    """True when a person's own statements record two or more DISTINCT death
+    years (M081/S02).
+
+    Two documents can state different death years for one identity -- the
+    Neu Arcis father carries both 1864 and 1973 -- and the merge keeps one
+    of them as the derived ``death_year`` (the winner) while both remain
+    as ``death_year`` statements (INV-02: never a silent merge). Any
+    chronological check that reads only the winner then rests on which
+    value happened to win, so the post-crawl withhold pass must decline to
+    act on it. Missing or unparseable values are silence, not a contest.
+    """
+    years = {
+        year
+        for statement in person.statements_for("death_year")
+        if (year := _extract_year(statement.value_text())) is not None
+    }
+    return len(years) >= 2
+
+
 def _canonical_identity_suffix(value: str | None) -> str | None:
     """The identity index's one canonical form for an identity suffix.
 
@@ -9095,7 +9115,14 @@ class PersonGraph:
         inside ``MAX_CHILD_EVENT_LINK_YEARS``, the parent pair agrees, and
         exactly one death identity matches. Two death identities with
         different years, or an ambiguous match, stay separate -- the R099
-        two-distinct-death-events signal is never overridden here."""
+        two-distinct-death-events signal is never overridden here.
+
+        M081/S02: a death in the SAME calendar year as the birth links too,
+        but only when its day-resolution figure is on or after the birth's.
+        An infant who died days after birth (b. 25 Feb / d. 27 Feb of one
+        year) is one person; a death recorded earlier in the same year than
+        the birth is a lifespan data error, not a merge, so it stays two
+        nodes (INV-02: exact date comparison only, never a guess)."""
         for group_ids in self._identity_groups(variant_table):
             present = [pid for pid in group_ids if pid in self._people]
             births = [
@@ -9121,7 +9148,19 @@ class PersonGraph:
                     death = parse_date(self._people[death_id].death_year)
                     if death is None:
                         continue
-                    if not (birth.year < death.year <= birth.year + MAX_CHILD_EVENT_LINK_YEARS):
+                    if birth.year == death.year:
+                        # Same-year infant: the day-level guard rejects a
+                        # death recorded before the birth (death-before-
+                        # birth is a data error, never a merge).
+                        same_year = (
+                            death.approx_day_number() >= birth.approx_day_number()
+                        )
+                    else:
+                        same_year = False
+                    if not (
+                        same_year
+                        or birth.year < death.year <= birth.year + MAX_CHILD_EVENT_LINK_YEARS
+                    ):
                         continue
                     if set(self.parents_of(birth_id)) != set(self.parents_of(death_id)):
                         continue
@@ -9547,7 +9586,15 @@ class PersonGraph:
         the parent of both this child and that family
         (``_child_predates_parent_family``). The edge is rejected, both people
         kept -- the Michael shape, where a 1926 death row attached a b.1799
-        adult as the son of a woman whose children were born in the 1880s."""
+        adult as the son of a woman whose children were born in the 1880s.
+
+        M081/S02 narrows the death-versus-birth arm: when the parent's own
+        statements record two or more DISTINCT death years, the derived
+        ``death_year`` is whichever contested value won the merge, so the
+        edge is not rejected on it (``_death_year_is_contested``). Missing
+        or disagreeing data is not a contradiction -- the same silence rule
+        the grandmother gate follows. The birth-gap arms and a self-edge are
+        unaffected: their arithmetic does not rest on the death winner."""
         seen: set[tuple[str, str]] = set()
         # One index build for the whole pass: withhold_relationship bumps the
         # topology counter, so asking per edge would rebuild it per removal.
@@ -9567,6 +9614,17 @@ class PersonGraph:
             if violation is not None:
                 reason = violation.reason
                 reason_code = "parent-death-before-child-birth"
+                if (
+                    parent_id != child_id
+                    and "before child's birth" in reason
+                    and _death_year_is_contested(parent)
+                ):
+                    # The arithmetic rests on whichever contested death year
+                    # won the merge, so rejecting the edge on it would make
+                    # the export depend on that arbitrary winner. Missing/
+                    # disagreeing data is not a contradiction (INV-03's
+                    # silence rule); the edge and both people survive.
+                    continue
             elif parent_id == child_id:
                 reason = "person is their own parent"
                 reason_code = "parent-death-before-child-birth"

@@ -273,6 +273,73 @@ def test_two_distinct_death_events_for_one_name_remain_separate():
     assert _changes(changes, "merge-identity") == []
 
 
+def test_same_year_infant_birth_and_death_link_into_one_node():
+    """M081/S02: an infant who died days after birth in the SAME calendar
+    year is one person -- the pre-S02 strict ``birth.year < death.year``
+    window left the two records as separate nodes."""
+    graph = PersonGraph()
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    mother = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    birth = _person(
+        graph, "Katharina", "Kienholz",
+        birth_year="25 Feb 1871", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Katharina", "Kienholz", suffix="1871",
+        death_year="27 Feb 1871", death_place="Neu Arcis",
+    )
+    for parent in (father, mother):
+        _edge(graph, parent.id, birth.id, "parent-child")
+        _edge(graph, parent.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    katharinas = [
+        person for person in graph.people()
+        if person.primary_given == "Katharina"
+    ]
+    assert len(katharinas) == 1, [
+        (person.id, person.birth_year, person.death_year)
+        for person in katharinas
+    ]
+    linked = katharinas[0]
+    assert linked.birth_year == "25 Feb 1871"
+    assert linked.death_year == "27 Feb 1871"
+    assert _changes(changes, "merge-identity")[0].reason == "child-birth-death-linked"
+
+
+def test_same_year_death_before_birth_does_not_link():
+    """A death recorded earlier in the same calendar year than the birth is
+    a lifespan data error, not a merge: the two nodes stay separate and no
+    ``child-birth-death-linked`` change is emitted."""
+    graph = PersonGraph()
+    father = _person(graph, "Peter", "Kienholz", suffix="1844", sex="M")
+    mother = _person(graph, "Rosine", "Quellmoor", suffix="wife", sex="F")
+    birth = _person(
+        graph, "Katharina", "Kienholz",
+        birth_year="25 Feb 1871", birth_place="Neu Arcis",
+    )
+    death = _person(
+        graph, "Katharina", "Kienholz", suffix="1871",
+        death_year="20 Feb 1871", death_place="Neu Arcis",
+    )
+    for parent in (father, mother):
+        _edge(graph, parent.id, birth.id, "parent-child")
+        _edge(graph, parent.id, death.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    katharinas = [
+        person for person in graph.people()
+        if person.primary_given == "Katharina"
+    ]
+    assert len(katharinas) == 2, [
+        (person.id, person.birth_year, person.death_year)
+        for person in katharinas
+    ]
+    assert _changes(changes, "merge-identity") == []
+
+
 # ---------------------------------------------------------------------------
 # 5. A parent death before the child's birth rejects the edge, not the person
 # ---------------------------------------------------------------------------
@@ -300,6 +367,153 @@ def test_parent_death_before_child_birth_withholds_edge_and_keeps_people(caplog)
         note.startswith("Family consistency pass withheld the parent-child edge")
         for note in child.notes
     )
+
+
+def test_contested_parent_death_keeps_the_child_edge():
+    """M081/S02: when the parent's own statements record two distinct death
+    years (1864 and 1973), the derived winner is an arbitrary choice and no
+    edge is rejected on it -- both people and the edge survive, and the
+    disagreement stays visible rather than being merged (INV-02/INV-03)."""
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+        death_year="28 Dec 1864", death_place="Neu Arcis",
+    )
+    # A second, distinct stated death year for the same identity: the
+    # plurality policy keeps the first as the derived value but records both
+    # statements and the disagreement note.
+    graph.merge_person_attrs(parent.id, death_year="1973")
+    parent = next(p for p in graph.people() if p.id == parent.id)
+    child = _person(
+        graph, "Christiana", "Kienholz", birth_year="23 Jun 1879",
+    )
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert _has_edge(graph, parent.id, child.id, "parent-child")
+    assert parent.id in {person.id for person in graph.people()}
+    assert child.id in {person.id for person in graph.people()}
+    assert not any(
+        change.action == "withhold-edge"
+        and change.reason == "parent-death-before-child-birth"
+        for change in changes
+    )
+    years = sorted(
+        statement.value for statement in parent.statements_for("death_year")
+    )
+    assert years == ["1973", "28 Dec 1864"], years
+    assert parent.death_year == "28 Dec 1864"
+    assert any(
+        note.startswith("Sources disagree on death year") for note in parent.notes
+    )
+
+
+def test_uncontested_early_death_still_withholds_edge():
+    """The contested-death guard narrows the withhold pass, it does not
+    disable it: a single, uncontested death that precedes the child's birth
+    still rejects the edge (INV-03) and records the existing ledger reason."""
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+        death_year="28 Dec 1864", death_place="Neu Arcis",
+    )
+    child = _person(
+        graph, "Christiana", "Kienholz", birth_year="23 Jun 1879",
+    )
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert parent.id in {person.id for person in graph.people()}
+    assert child.id in {person.id for person in graph.people()}
+    withheld = [
+        change for change in _changes(changes, "withhold-edge")
+        if change.reason == "parent-death-before-child-birth"
+    ]
+    assert len(withheld) == 1
+    assert withheld[0].person_id == child.id
+    assert parent.id in withheld[0].related_ids
+    assert any(
+        note.startswith("Family consistency pass withheld the parent-child edge")
+        for note in child.notes
+    )
+    assert any(
+        note.startswith("Family consistency pass withheld the parent-child edge")
+        for note in parent.notes
+    )
+
+
+def test_contested_death_does_not_suppress_the_birth_gap_arm():
+    """The guard is narrow: it suppresses only the parent-died-before-child-
+    birth arm. A contested death year on an edge that also states an
+    impossible birth gap still withholds -- the gap arithmetic does not
+    depend on which death value won."""
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Peter", "Kienholz", suffix="1800",
+        birth_year="15 May 1800", birth_place="Neu Arcis", sex="M",
+        death_year="1901", death_place="Neu Arcis",
+    )
+    graph.merge_person_attrs(parent.id, death_year="1973")
+    parent = next(p for p in graph.people() if p.id == parent.id)
+    child = _person(
+        graph, "Christiana", "Kienholz", birth_year="23 Jun 1900",
+    )
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    withheld = [
+        change for change in _changes(changes, "withhold-edge")
+        if change.reason == "parent-death-before-child-birth"
+    ]
+    assert len(withheld) == 1
+    assert withheld[0].person_id == child.id
+    assert parent.id in {person.id for person in graph.people()}
+    assert child.id in {person.id for person in graph.people()}
+
+
+def test_contested_death_suppression_keeps_the_ledger_name_free(caplog):
+    """The guard SUPPRESSES a withhold, so it emits no correction line --
+    matching the grandmother gate's 'missing data is not a contradiction'
+    silence. Anything the pass does log stays ids/years only (INV-05)."""
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Peter", "Kienholz", suffix="1844",
+        birth_year="15 May 1844", birth_place="Neu Arcis", sex="M",
+        death_year="28 Dec 1864", death_place="Neu Arcis",
+    )
+    graph.merge_person_attrs(parent.id, death_year="1973")
+    parent = next(p for p in graph.people() if p.id == parent.id)
+    child = _person(
+        graph, "Christiana", "Kienholz", birth_year="23 Jun 1879",
+    )
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not any(
+        change.reason == "parent-death-before-child-birth" for change in changes
+    )
+    ledger = [
+        record.getMessage()
+        for record in caplog.records
+        if "[family-consistency]" in record.getMessage()
+    ]
+    assert not any(
+        "reason=parent-death-before-child-birth" in line for line in ledger
+    )
+    for line in ledger:
+        assert "Peter" not in line and "Kienholz" not in line
+        assert "Christiana" not in line
+        assert "Neu Arcis" not in line and "http" not in line.lower()
+
 
 
 # ---------------------------------------------------------------------------
