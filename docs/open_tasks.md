@@ -11844,3 +11844,68 @@ and the live-signoff checklist item -- are PREPARED at the v0.4.0 tag
 with publication deferred: no PR filed, no push, no remote mutation.
 This note is the single record of the disposition; the execution is never
 repeated and this record is never re-written (E11).
+
+### 94b. M081/S01: Zebt/Sept canonical direction and verdict durability (2026-12-05)
+
+The curated `["Zebt", "Sept"]` surname group was first landed with **Zebt**
+canonical. That changed `person_identity_key` for a reviewed Sept-spelling
+marriage in the reviewed corpus: the zero-request verdict gate
+reported `correct_total=4766`, `correct_found=4764`, `correct_lost=2`
+(both lost facts are `marriage_place`/`marriage_year` for the same reviewed
+couple, reason `person-absent`). The sidecar's legacy
+`stable_key` carries the old surname spelling, so the verdict migration
+cannot re-anchor it by content; the canonical direction itself is the
+binding.
+
+The group is now **`["Sept", "Zebt"]`** (D242): Sept is the spelling
+already present in the reviewed ground truth, so keeping it canonical
+preserves the reviewer's fact bindings while still folding both spellings
+into one identity -- the milestone's actual goal. Zebt-first was an
+arbitrary plan choice, not a data requirement. With the flip the verdict
+gate is green (4 passed, 721s) and the bounded full suite passes
+(5,079 passed, 2 skipped, 1 deselected, 2 xfailed).
+
+Operational note for any future surname-variant group: the canonical
+(first) spelling is part of the durable verdict key. Prefer the spelling
+already present in `tests/golden/ground_truth_baseline.json` and the
+reviewed sidecars, or run a deliberate verdict re-anchor before landing
+the group.
+
+## 96. Backlog (bug): the legacy narrative PATTERNS scanner still attributes a chronicle row's relatives to the crawl subject (M082/S03, 2026-12-06)
+
+**The finding.** The CHRONICLE registry projection (M082/S03) is review-gated
+by construction: `_project_chronicle_records` emits the subject's own dated
+`PersonFact` plus `CandidateFact` rows and never a `ParentChildFact` or
+`MarriageFact` (D208). But `extraction.extract_relatives` also runs its
+pre-existing narrative `PATTERNS` scanner over *any* document text before the
+non-Bessarabian seam, and a chronicle row's relation clause (`, daughter of X
+and Y, married Z`) matches those patterns. Read for a subject in row *n*, the
+scanner can therefore emit `RelationCandidate` rows naming people from row
+*n+1* -- e.g. the next row's father as the subject's parent -- and
+`crawl.process_search_hit` resolves them into graph nodes and edges. Measured
+on a three-row synthetic chronicle (three rows, seven stated edges): the
+registry projection produced 1 person fact + 3 candidates and zero
+relationship facts, while the PATTERNS path produced 4 candidates (3
+parent-child, 1 spouse) and the engine graph held 5 people.
+
+**Why it is not a CHRONICLE regression.** The behaviour predates the
+milestone: the document shape classified as core `PROSE` before S01, and
+`_is_psl_prose_layout` (the D053 withholding gate) returns False for both the
+old and the new classification because the chronicle anchor is given-first
+`, born`, not PSL's `Surname, Given`. So the scanner behaved identically on
+this text before CHRONICLE detection existed.
+
+**Why it matters anyway.** D053's stated defect class -- "a phrase in the row
+is a statement about that row's anchor, not about the crawl subject" -- is
+exactly this case, and a chronicle compilation is now a recognised format
+whose whole contract is subject-relative. The fix belongs in the D053
+withholding set (teach `_is_psl_prose_layout`/the prose-layout gate that a
+CHRONICLE document's rows each open with their own anchor), not in the
+registry projection, and it must be measured against the operator floor
+because it can drop pre-existing edges.
+
+**Where this is pinned.** `tests/test_non_bessarabian_chronicle.py` asserts
+the registry seam's zero-relationship-fact contract directly
+(`test_the_registry_projection_builds_no_parent_child_or_marriage_fact`,
+`test_the_relationship_fact_lists_stay_empty`) and documents this residual in
+the extraction-seam test's docstring. Fixtures are synthetic (INV-05).

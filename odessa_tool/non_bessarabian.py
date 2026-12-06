@@ -127,8 +127,12 @@ logger = logging.getLogger("odessa")
 #: parser is replaced by the deeper one, and kobbess tables leave the
 #: ``missing-roles`` refusal for ``OTHERH``.  Every document in those families
 #: carries an old classification in a warm cache, so the bump is what lets
-#: the new detection and parsers see them.
-PARSER_VERSION = "4"
+#: 5 -- M082/S03 registers the CHRONICLE narrative-index parser.  Detection
+#: already claimed those documents as ``CHRONICLE`` under version 4 (S01), but
+#: no parser existed, so each one carries a cacheable ``no-parser-registered``
+#: refusal in a warm cache.  The bump is what lets the parser (and its
+#: projection) ever see them.
+PARSER_VERSION = "5"
 
 #: How far into a document the column header is looked for.
 _HEADER_SCAN_LINES = 60
@@ -712,9 +716,10 @@ def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
        given-first ``Given Surname, born ...``.  It claims ahead of the core's
        generic ``PROSE`` fallback (the core has no comma-anchored row to read
        here), but only when the core landed in ``PROSE``/``OTHERH``/``UNKNOWN``
-       -- never over a definitive register family (R118).  Detection only: no
-       parser is registered, so the document resolves to
-       ``no-parser-registered`` until S03 wires one.
+       -- never over a definitive register family (R118).  M082/S03 registers
+       its parser (:func:`_parse_chronicle_records`), so a claimed document is
+       read into review-gated records instead of refusing
+       ``no-parser-registered``.
     5. **LAND**, whose parcel header (Twp + Rge + Section + a name column) is
        what the registry refuses today as ``conflicting-headers``.
     6. **kobbess**, the OTHERH layout whose husband header names one half of the
@@ -1096,6 +1101,25 @@ def _parse_war_records(text: str) -> Iterable[ParsedRecord]:
     if document.refusal_reason:
         _raise_parsing_refusal(document.document_url, document.refusal_reason)
     return _war_records_as_parsed(document)
+
+
+def _parse_chronicle_records(text: str) -> Iterable[ParsedRecord]:
+    """Read a CHRONICLE narrative index through ``parsers_chronicle``.
+
+    The module's own ``parse_chronicle_document`` / ``records_as_parsed``
+    already carry everything the projection reads (the anchor's own birth,
+    each kept parent edge with the child's birth, the marriage year), so the
+    adapter only translates a named refusal into the registry's own.  The
+    projection is review-gated: ``_project_records`` dispatches CHRONICLE to
+    :func:`_project_chronicle_records` before importing any fact type, so a
+    registered parser cannot create a graph edge (D208).
+    """
+    from .parsers_chronicle import parse_chronicle_document, records_as_parsed
+
+    document = parse_chronicle_document(text)
+    if document.refusal_reason:
+        _raise_parsing_refusal(document.document_url, document.refusal_reason)
+    return records_as_parsed(document)
 
 
 
@@ -3317,6 +3341,138 @@ def _project_prose_records(
         )
 
 
+def _project_chronicle_records(
+    parsed: ParsedDocument,
+    subject_given: str,
+    subject_surname: str,
+    result: NonBessarabianResult,
+) -> None:
+    """Project CHRONICLE rows: a dated own-person fact, review candidates.
+
+    A chronicle row states its anchor's birth and may propose a parent-child
+    or a marriage edge.  The projection mirrors the WAR and PROSE gates
+    (D208):
+
+    * a ``kind="birth"``/``"person"`` row is about its own person, so a row
+      naming the subject yields their stated birth fact (the date/place the
+      row printed, plus the ``son``/``daughter`` word's sex);
+    * a ``kind="parent-child"`` row is anchored on the parent with the child
+      as the relative; it yields one parent-child candidate when either
+      endpoint is the subject and the two endpoints are distinct identities;
+    * a ``kind="marriage"`` row yields one direction-free marriage candidate
+      (sorted endpoints, the stated marriage year) when either endpoint is
+      the subject.
+
+    A row that names neither endpoint as the subject emits nothing, and no
+    branch builds a ``ParentChildFact`` or a ``MarriageFact`` -- a chronicle
+    relationship is a review claim until an accepted decision is applied,
+    never a pre-review graph edge.  Dedupe keys match the other review-gated
+    projections: candidates on their content-derived id, person facts on
+    their own natural key.
+    """
+    from .extraction import PersonFact
+
+    want = _identity(subject_given, subject_surname)
+    seen_person: set[tuple] = set()
+    seen_candidate: set[str] = set()
+
+    def keep(candidate: CandidateFact) -> None:
+        candidate_id = candidate_stable_id(candidate)
+        if candidate_id in seen_candidate:
+            return
+        seen_candidate.add(candidate_id)
+        result.candidates.append(candidate)
+
+    for record in parsed.records:
+        if record.kind in ("birth", "person") and record.name:
+            given, surname = _split_full_name(record.name)
+            if _identity(given, surname) != want:
+                continue
+            birth_year = _year_of(record.birth_date)
+            fact_key = (
+                record.name,
+                birth_year,
+                record.birth_place,
+                record.sex,
+            )
+            if fact_key in seen_person:
+                continue
+            seen_person.add(fact_key)
+            evidence = {
+                name: record.raw_line
+                for name, value in (
+                    ("birth_year", birth_year),
+                    ("birth_place", record.birth_place),
+                    ("sex", record.sex),
+                )
+                if value
+            }
+            result.person_facts.append(
+                PersonFact(
+                    record.name,
+                    birth_year,
+                    record.birth_place,
+                    None,
+                    None,
+                    record.sex,
+                    None,
+                    True,
+                    document_url=parsed.document_url,
+                    evidence=evidence,
+                )
+            )
+            continue
+
+        if record.kind == "parent-child" and record.name and record.child:
+            parent_identity = _identity(*_split_full_name(record.name))
+            child_identity = _identity(*_split_full_name(record.child))
+            if parent_identity == child_identity:
+                continue
+            if want not in (parent_identity, child_identity):
+                continue
+            keep(
+                CandidateFact(
+                    format=DocumentFormat.CHRONICLE.value,
+                    kind="parent-child",
+                    role="parent",
+                    subject_name=record.name,
+                    relative_name=record.child,
+                    document_url=parsed.document_url,
+                    row_index=record.row_index,
+                    evidence_snippet=record.raw_line,
+                    relative_birth_year=_candidate_year(record.birth_date),
+                    relative_birth_place=record.birth_place,
+                )
+            )
+            continue
+
+        if record.kind == "marriage" and record.name and record.spouse:
+            anchor_identity = _identity(*_split_full_name(record.name))
+            relative_identity = _identity(*_split_full_name(record.spouse))
+            if anchor_identity == relative_identity:
+                continue
+            if want not in (anchor_identity, relative_identity):
+                continue
+            first, second = sorted(
+                (record.name, record.spouse),
+                key=lambda name: (name.casefold(), name),
+            )
+            keep(
+                CandidateFact(
+                    format=DocumentFormat.CHRONICLE.value,
+                    kind="marriage",
+                    role="spouse",
+                    subject_name=first,
+                    relative_name=second,
+                    document_url=parsed.document_url,
+                    row_index=record.row_index,
+                    evidence_snippet=record.raw_line,
+                    marriage_year=_candidate_year(record.event_date),
+                )
+            )
+            continue
+
+
 def _project_records(
     parsed: ParsedDocument,
     subject_given: str,
@@ -3331,19 +3487,20 @@ def _project_records(
     them; replaying every other row as if it were the subject would attribute
     strangers' dates to the subject.
 
-    SPOUSE, RENZ, OTHERH, WAR and PROSE are gated out before any fact is
-    built.  Their records carry a ``spouse`` cell and (for glueckbm and the
-    War birth index) parent cells, so the generic branches below would emit a
-    ``MarriageFact`` and ``ParentChildFact`` rows -- relationship edges the
-    crawl would store before any human reviewed them.  Those formats are
-    therefore projected into review candidates only (see
-    :func:`_project_spouse_candidates`, :func:`_project_renz_candidates`,
+    SPOUSE, RENZ, OTHERH, WAR, PROSE and CHRONICLE are gated out before any
+    fact is built.  Their records carry a ``spouse`` cell and (for glueckbm,
+    the War birth index and a chronicle row) parent cells, so the generic
+    branches below would emit a ``MarriageFact`` and ``ParentChildFact`` rows
+    -- relationship edges the crawl would store before any human reviewed
+    them.  Those formats are therefore projected into review candidates only
+    (see :func:`_project_spouse_candidates`, :func:`_project_renz_candidates`,
     :func:`_project_glueckbm_candidates` plus
-    :func:`_project_kobbess_person_facts`, :func:`_project_war_records` and
-    :func:`_project_prose_records`); the format's contract is that nothing
-    reaches the graph until an accepted decision is applied.  EWZ, GEDLIST,
-    CEM, SHIP and LAND fall through to the fact projection unchanged -- none of
-    them states a relationship the parser reads.
+    :func:`_project_kobbess_person_facts`, :func:`_project_war_records`,
+    :func:`_project_prose_records` and :func:`_project_chronicle_records`);
+    the format's contract is that nothing reaches the graph until an accepted
+    decision is applied.  EWZ, GEDLIST, CEM, SHIP and LAND fall through to the
+    fact projection unchanged -- none of them states a relationship the parser
+    reads.
 
     Dedup keys are the fact's own natural key, so a parser that repeats a row
     (or a cache replay) cannot double-emit.  No surname is inferred on this
@@ -3352,6 +3509,16 @@ def _project_records(
     code (the glueckbm child band does, in
     :func:`_glueckbm_child_name`).
     """
+    if parsed.format is DocumentFormat.CHRONICLE:
+        # The chronicle grammar states an own-person birth plus parent-child
+        # and marriage claims.  It is behind the review gate exactly like WAR
+        # and PROSE: a dated person fact for the subject's own row, candidates
+        # for the relationships, never a graph edge (D208).
+        _project_chronicle_records(
+            parsed, subject_given, subject_surname, result
+        )
+        return
+
     if parsed.format is DocumentFormat.SPOUSE:
         _project_spouse_candidates(
             parsed, subject_given, subject_surname, result
@@ -3531,9 +3698,11 @@ def project_parsed_document(
     equivalent to passing all of them for a subject whose identity those
     records carry.
 
-    A SPOUSE, RENZ or OTHERH document yields ``result.candidates`` and no
-    fact lists: those formats are behind the review gate, and the projection
-    never turns them into an edge.
+    A SPOUSE, RENZ, OTHERH, WAR, PROSE or CHRONICLE document yields
+    ``result.candidates`` and no fact lists: those formats are behind the
+    review gate, and the projection never turns them into an edge.  A
+    CHRONICLE row is the one exception that also yields a person fact -- the
+    subject's own dated birth, which is not a relationship.
     """
     result = NonBessarabianResult(
         format=parsed.format,
@@ -3560,14 +3729,18 @@ def non_bessarabian_candidates(
     """Facts (and review candidates) about the subject from a document.
 
     The EWZ resettlement index, the GEDLIST sigil list, the CEM cemetery
-    listing, the SPOUSE household index, the RENZ village family list and the
-    glueckbm parent-and-couple index are the formats with a registered
-    parser; every other recognised format refuses with
+    listing, the SPOUSE household index, the RENZ village family list, the
+    glueckbm parent-and-couple index, the WAR records family, the PROSE
+    narrative rows and the CHRONICLE village-chronicle index are the formats
+    with a registered parser; every other recognised format refuses with
     ``no-parser-registered`` and contributes nothing.  EWZ, GEDLIST and CEM
     emit subject-relative person facts; SPOUSE, RENZ and OTHERH emit **review
-    candidates only** -- no person fact and no relationship edge -- so
-    registering them changes the parsed-document cache and the per-document
-    DEBUG line but not the graph.
+    candidates only** -- no person fact and no relationship edge; WAR and
+    PROSE emit a subject's own person fact plus review candidates for the
+    relationships; CHRONICLE emits the subject's dated birth fact plus review
+    candidates for the stated relationships.  None of them emits a graph
+    relationship edge, so registering them changes the parsed-document cache
+    and the per-document DEBUG line but not the graph.
 
     ``candidate_store`` is the S01
     :class:`~odessa_tool.candidate_facts.CandidateStore` that persists review
@@ -3717,3 +3890,12 @@ register_parser(DocumentFormat.WAR, _parse_war_records)
 #: a sectioned arrival list or a frame-grouped name list.  None states a
 #: relationship, so the generic person-fact projection is safe.
 register_parser(DocumentFormat.SHIP, _parse_gedlist_ship_records)
+
+#: CHRONICLE is the M082 village-chronicle narrative index (S01 detection, S03
+#: parser).  A row states its anchor's own birth and may propose a
+#: parent-child or a marriage edge, so the format is behind the review gate:
+#: ``_project_records`` dispatches it to ``_project_chronicle_records`` before
+#: importing any fact type, which yields the subject's dated person fact plus
+#: ``CandidateFact`` rows and never a ``ParentChildFact``/``MarriageFact``.
+#: Registration alone therefore cannot create an edge (D208).
+register_parser(DocumentFormat.CHRONICLE, _parse_chronicle_records)
