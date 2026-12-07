@@ -739,6 +739,38 @@ def test_deferred_claim_is_restored_after_the_death_is_withdrawn():
     assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
 
 
+def test_deferred_claim_survives_a_contested_death_without_retraction():
+    """M081/S02's rule composes with the restore: when the parent's death is
+    contested (two distinct stated years) there is nothing to retract, but a
+    contested value is not a contradiction either, so the refused edge is
+    still restored and no chronological withhold fires."""
+    graph = PersonGraph()
+    parent = _sourced_person(
+        graph, "Peter", "Kienholz",
+        documents={"death_year": _DOC_DEATH},
+        birth_year="15 May 1844", death_year="28 Dec 1864",
+    )
+    graph.merge_person_attrs(
+        parent.id,
+        fact_sources={"death_year": _source(_DOC_A)},
+        death_year="1973",
+    )
+    parent = graph.get_person(parent.id)
+    child, note = _deferred_child_claim(
+        graph, parent, "Gottlieb", _DOC_B, "1 Jan 1869",
+    )
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert len(parent.statements_for("death_year")) == 2
+    assert _has_edge(graph, parent.id, child.id, "parent-child")
+    assert note not in child.notes
+    assert len(_changes(changes, "restore-edge")) == 1
+    assert not _changes(changes, "withhold-edge")
+    assert not _changes(changes, "withhold-death")
+    assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
+
+
 def test_deferred_claim_stays_refused_when_the_death_survives():
     """The restore asks the same chronology question on the final graph: an
     uncontested death the children do not contradict still rejects the edge,
