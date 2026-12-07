@@ -182,8 +182,8 @@ BASELINE = {
         "e6_name_birth": 25, "e6_duplicate_stid": 10,
     },
     "d4df2f7c1d91": {
-        "e2": 5, "e3": 1, "e4": 4, "e5": 19,
-        "e6_name_birth": 11, "e6_duplicate_stid": 4,
+        "e2": 5, "e3": 1, "e4": 2, "e5": 19,
+        "e6_name_birth": 10, "e6_duplicate_stid": 3,
     },
 }
 PROFILE_AUTO = "auto"
