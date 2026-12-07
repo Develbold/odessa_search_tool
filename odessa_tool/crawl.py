@@ -867,6 +867,77 @@ def _person_identity_key(person: Person, variant_table: VariantTable) -> tuple[s
     return key.given, key.surname
 
 
+# M088/S01 (FR-03): the conservative per-person bound on how many alternate
+# surnames a single searched person may derive as terminal direct search
+# subjects. One is enough for the primary two-surname case (a woman recorded
+# under both her maiden and married name) and for the two-direction
+# acceptance in S02; a larger bound multiplies the `geb.`/`verh.` harvest's
+# fan-out (the S01 high risk) without a measured need. Raise only with
+# measured justification.
+MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON = 1
+
+
+def derive_alternate_surname_subjects(
+    person: Person, variant_table: VariantTable,
+) -> list[tuple[str, str]]:
+    """Derive a searched person's alternate-surname terminal subjects.
+
+    ``Person.surnames`` is populated by extraction's ``geb.``/``verh.``
+    ``self_alias`` harvest and merged in ``process_search_hit``; a surname
+    in that set that is NOT the person's own primary surname is an
+    alternate convention (a maiden name recorded beside a married name, or
+    the reverse) and is a searchable signal for the same person. This pure
+    function turns it into bounded, deduped ``(given, alternate_surname)``
+    pairs; the crawl (T03) enqueues each at ``max_tree_search_depth``.
+
+    Deterministic by construction: the set is iterated ``sorted`` and the
+    output is capped at ``MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON``, so
+    the byte-identical rollback test can compare ordered sequences.
+
+    Skips, each exact-string only (INV-02 -- no edit distance, no fuzzy
+    comparison anywhere):
+
+    * a derived key missing either name part (D-08: a one-part name can
+      neither resolve nor be searched). A person with an empty
+      ``primary_given`` therefore yields ``[]`` -- every derived key is
+      non-matchable.
+    * a surname whose canonical (variant-folded) form equals the canonical
+      form of the person's own primary surname: a spelling variant of the
+      person's own name is not an alternate convention, and searching it
+      would duplicate the primary search.
+    * a canonical surname already emitted: two spellings of one alternate
+      surname yield exactly one subject.
+
+    The raw source spelling is emitted (``(primary_given, surname)``), not
+    the canonical form -- the search phrase uses the spelling the record
+    states, while identity/dedup compares canonically.
+    """
+    given = person.primary_given
+    primary_canonical_surname = person_identity_key(
+        given, person.primary_surname, variant_table,
+    ).surname
+    emitted_canonical_surnames: set[str] = set()
+    subjects: list[tuple[str, str]] = []
+    for surname in sorted(person.surnames):
+        key = person_identity_key(given, surname, variant_table)
+        if not key.is_matchable:
+            # D-08: a key missing either part can be neither re-resolved nor
+            # searched by name (an empty primary_given lands here too).
+            continue
+        if key.surname == primary_canonical_surname:
+            # A spelling variant of the person's own surname is not an
+            # alternate convention; the primary search already covers it.
+            continue
+        if key.surname in emitted_canonical_surnames:
+            # Two spellings of one alternate surname are one subject.
+            continue
+        emitted_canonical_surnames.add(key.surname)
+        subjects.append((given, surname))
+        if len(subjects) >= MAX_ALTERNATE_SURNAME_SUBJECTS_PER_PERSON:
+            break
+    return subjects
+
+
 def _recorded_couple_partners(graph: PersonGraph, person_id: str) -> list[Person]:
     """Every person the graph already records as this person's couple
     partner: spouse edges plus recorded marriages (M050/S04 T04).
@@ -6242,6 +6313,54 @@ def run_crawl(
         if session.request_count >= config.max_requests:
             logger.warning("Request budget reached (%d); ending crawl with partial results.", config.max_requests)
             break
+
+        # M088/S01 (FR-03): a searched person whose recorded surnames carry
+        # a non-primary alternate (a geb./verh. maiden or married name) is
+        # searched again under that alternate. This seam sits after the two
+        # budget-break checks above, so an alternate is never enqueued once
+        # the crawl is going to stop anyway. The derivation reads the SAME
+        # ``person`` the hit loop just mutated (self-alias surnames are
+        # merged in place inside process_search_hit), so ``surnames`` is
+        # complete here. Each alternate is enqueued at max_tree_search_depth
+        # exactly like an explicit --search-subject or recall seed: its own
+        # relatives are recorded at depth+1 and never pass the enqueue gate
+        # (the M085 terminal-subject contract), and the identity joins the
+        # run-scoped terminal set so the child-subject seam cannot extend it
+        # further. No depth guard: this is the subject's own name, not a
+        # relative, so it fires at max_tree_search_depth == 0 too.
+        if config.alternate_surname_search:
+            alternate_subjects = derive_alternate_surname_subjects(
+                person, variant_table,
+            )
+            queued_alternates = 0
+            skipped_alternates = 0
+            for alt_given, alt_surname in alternate_subjects:
+                alt_key = person_identity_key(alt_given, alt_surname, variant_table)
+                alt_identity = (alt_key.given, alt_key.surname)
+                if (
+                    alt_identity in visited_identities
+                    or alt_identity in terminal_subject_identities
+                ):
+                    # Already searched (the reverse-direction dedup: a
+                    # crawl seeded from the other surname has already run
+                    # this identity) or already queued as a terminal
+                    # subject.
+                    skipped_alternates += 1
+                    continue
+                queue.append(
+                    (alt_given, alt_surname, config.max_tree_search_depth)
+                )
+                terminal_subject_identities.add(alt_identity)
+                queued_alternates += 1
+            if alternate_subjects:
+                # Mirror of M085's "Derived child search subjects" line:
+                # counts only -- never a name, surname value or document
+                # text (INV-05).
+                logger.info(
+                    "Alternate surname search subjects: %d queued as terminal "
+                    "direct searches (%d skipped: already searched or duplicate).",
+                    queued_alternates, skipped_alternates,
+                )
 
     logger.info(
         "Crawl finished: %d people, %d relationships, %d requests used (%d served from cache).",

@@ -11845,41 +11845,49 @@ with publication deferred: no PR filed, no push, no remote mutation.
 This note is the single record of the disposition; the execution is never
 repeated and this record is never re-written (E11).
 
-## 96. Backlog (bug): the legacy narrative PATTERNS scanner still attributes a chronicle row's relatives to the crawl subject (M082/S03, 2026-12-06)
+## 98. The verdict-gate replay was missing the M085 rollback pin, not a stale cache (M088/S01 + M085, 2026-12-07)
 
-**The finding.** The CHRONICLE registry projection (M082/S03) is review-gated
-by construction: `_project_chronicle_records` emits the subject's own dated
-`PersonFact` plus `CandidateFact` rows and never a `ParentChildFact` or
-`MarriageFact` (D208). But `extraction.extract_relatives` also runs its
-pre-existing narrative `PATTERNS` scanner over *any* document text before the
-non-Bessarabian seam, and a chronicle row's relation clause (`, daughter of X
-and Y, married Z`) matches those patterns. Read for a subject in row *n*, the
-scanner can therefore emit `RelationCandidate` rows naming people from row
-*n+1* -- e.g. the next row's father as the subject's parent -- and
-`crawl.process_search_hit` resolves them into graph nodes and edges. Measured
-on a three-row synthetic chronicle (three rows, seven stated edges): the
-registry projection produced 1 person fact + 3 candidates and zero
-relationship facts, while the PATTERNS path produced 4 candidates (3
-parent-child, 1 spouse) and the engine graph held 5 people.
+`tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
+failed on the operator machine with one honest cache miss
+(`POST .../hsearch`). The first write-up of this section blamed a stale
+operator cache. That was wrong: the reviewed corpus replay is fully covered
+once BOTH default-on search features are pinned back to the cached
+traversal shape. The gate pinned only the M088 alternate-surname rollback;
+the M085 surname-less child derivation (default-on, stacked underneath this
+milestone) was unpinned, and `scripts/verdict_ground_truth_gate.py` did not
+forward its flag at all.
 
-**Why it is not a CHRONICLE regression.** The behaviour predates the
-milestone: the document shape classified as core `PROSE` before S01, and
-`_is_psl_prose_layout` (the D053 withholding gate) returns False for both the
-old and the new classification because the chronicle anchor is given-first
-`, born`, not PSL's `Surname, Given`. So the scanner behaved identically on
-this text before CHRONICLE detection existed.
+Resolution (in this milestone's branch, because it is where the gate
+script gained its own rollback): `--no-derive-child-search-subjects` is
+forwarded through the gate to `scripts/reexport_cache_only.py` and pinned
+in the gate test next to `--no-alternate-surname-search`. Measured on the
+reviewed corpus with both pins: the zero-request replay completes
+(0 cache misses, 0 live requests) and the production gate path scores
+`correct_lost == 0` -- every reviewer-verified fact is still found by the
+current engine (5,296 of 5,296; recalls 15 of 15 found, 0 open work).
 
-**Why it matters anyway.** D053's stated defect class -- "a phrase in the row
-is a statement about that row's anchor, not about the crawl subject" -- is
-exactly this case, and a chronicle compilation is now a recognised format
-whose whole contract is subject-relative. The fix belongs in the D053
-withholding set (teach `_is_psl_prose_layout`/the prose-layout gate that a
-CHRONICLE document's rows each open with their own anchor), not in the
-registry projection, and it must be measured against the operator floor
-because it can drop pre-existing edges.
+Operational note for any future default-on search feature: the zero-request
+replay contract is a SET of pinned rollbacks, one per default-on behaviour
+that appends queries. A new feature must add its own forwarding flag and
+pin it in the gate test in the same milestone, or the operator floor goes
+red and someone will blame the cache. Re-warming the cache with live
+requests would have hidden this instead of fixing it.
 
-**Where this is pinned.** `tests/test_non_bessarabian_chronicle.py` asserts
-the registry seam's zero-relationship-fact contract directly
-(`test_the_registry_projection_builds_no_parent_child_or_marriage_fact`,
-`test_the_relationship_fact_lists_stay_empty`) and documents this residual in
-the extraction-seam test's docstring. Fixtures are synthetic (INV-05).
+
+`tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
+fails on the operator machine with one honest cache miss
+(`POST .../hsearch`) after 7153 cache hits. It reproduces with the working
+tree stashed at `a6ab215` (T01/T02 committed, T03 absent), so it is
+pre-existing operator-cache drift, not a T03 regression. The reviewed
+corpus and `odessa_results/` index are present; the warm `.odessa_cache`
+simply does not cover the replay.
+
+M088/S01's alternate-surname search is default-on, so the replay would
+otherwise append queries the pre-M088 cache cannot hold. The gate's replay
+argv therefore pins `--no-alternate-surname-search` (forwarded through
+`scripts/verdict_ground_truth_gate.py` -> `scripts/reexport_cache_only.py`),
+keeping the zero-request replay on the pre-feature traversal shape the
+golden baseline was measured on. Follow-up for the operator: re-warm the
+cache with the default-on crawl shape, then drop the pinned rollback so the
+gate exercises the feature, and only then decide whether the recorded
+`correct_found` floor rises.

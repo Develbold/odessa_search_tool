@@ -326,6 +326,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "whose husband surname cell is a placeholder derives the wife's surname "
              "either way",
     )
+    parser.add_argument(
+        "--no-alternate-surname-search", action="store_false",
+        dest="alternate_surname_search", default=True,
+        help="Do not search a person's recorded alternate surname(s) as terminal direct "
+             "subjects (default: search). A searched person's recorded geb. (maiden) or "
+             "verh. (married) alternate surname is searched again for its own facts exactly "
+             "like an explicit --search-subject or recall seed -- its relatives are never "
+             "enqueued, so the run's traversal is otherwise unchanged. Names are compared "
+             "exactly (canonical spelling), never by similarity. Turning this off restores "
+             "the pre-M088 crawl exactly",
+    )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
     parser.add_argument("--contact", help="Contact info to identify yourself in the User-Agent (e.g. an email address); required for crawl runs")
@@ -739,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
         max_docs_per_person=args.max_docs_per_person,
         search_subjects=tuple(args.search_subject or ()),
         derive_child_search_subjects=args.derive_child_search_subjects,
+        alternate_surname_search=args.alternate_surname_search,
         categories=args.categories,
         proximity_search=args.proximity_search,
         village_filter=args.village_filter,

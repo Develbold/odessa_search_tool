@@ -475,6 +475,64 @@ def test_no_derive_child_search_subjects_reaches_the_crawl_config(tmp_path, monk
 
 
 # ---------------------------------------------------------------------------
+# --no-alternate-surname-search (M088/S01/T02, R142): the config-level
+# alternate_surname_search flag defaults True; the only remaining surface is
+# the CLI opt-out. A rollback flag that never reaches CrawlConfig fails
+# silently, so the wiring is pinned end-to-end here.
+# ---------------------------------------------------------------------------
+
+
+def test_alternate_surname_search_is_on_by_default():
+    assert _parse().alternate_surname_search is True
+    assert CrawlConfig(
+        given_name="Otto", surname="Brenner",
+    ).alternate_surname_search is True
+
+
+def test_no_alternate_surname_search_parses_off():
+    assert _parse("--no-alternate-surname-search").alternate_surname_search is False
+
+
+def test_positive_alternate_surname_search_form_is_rejected(capsys):
+    # Only the rollback switch exists; a positive opt-in form must be an
+    # unrecognized argument (exit 2), never a silently accepted no-op.
+    with pytest.raises(SystemExit) as excinfo:
+        _parse("--alternate-surname-search")
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+def test_alternate_surname_search_rollback_is_documented():
+    repo_root = Path(__file__).resolve().parent.parent
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    row = next(
+        line for line in readme.splitlines()
+        if line.lstrip().startswith("| `--no-alternate-surname-search`")
+    )
+    assert "pre-M088 crawl exactly" in row
+
+
+def test_no_alternate_surname_search_reaches_the_crawl_config(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_crawl(config, logger, state=None, document_texts=None, snippet_texts=None, inherited_document_urls=None):
+        captured["config"] = config
+        return PersonGraph()
+
+    monkeypatch.setattr(cli, "run_crawl", fake_run_crawl)
+    monkeypatch.setattr(cli, "confirm_robots_disclosure", lambda *a, **k: None)
+
+    exit_code = cli.main([
+        "--given", "Karl", "--surname", "Stumpp", "--contact", "you@example.invalid",
+        "--no-alternate-surname-search", "--output-dir", str(tmp_path),
+        "--formats", "csv", "--yes",
+    ])
+
+    assert exit_code == 0
+    assert captured["config"].alternate_surname_search is False
+
+
+# ---------------------------------------------------------------------------
 # --strategy wiring (M005 S02 T03, default flipped M027/S03): ancestors-first
 # is the default, bfs and direct-first are selectable, the value reaches
 # CrawlConfig.search_strategy, and an invalid value is rejected before the

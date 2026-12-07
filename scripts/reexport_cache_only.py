@@ -175,6 +175,16 @@ def _build_cli_argv(args: argparse.Namespace) -> list[str]:
         argv.append("--no-cross-document-row-merge")
     if args.no_source_less_mint_guard:
         argv.append("--no-source-less-mint-guard")
+    if args.no_alternate_surname_search:
+        # M088/S01: the alternate-surname search is default-on and appends
+        # queries a pre-M088 warm cache does not hold, so the zero-request
+        # replay pins its field rollback (R142).
+        argv.append("--no-alternate-surname-search")
+    if args.no_derive_child_search_subjects:
+        # M085/S02: the surname-less child terminal-subject derivation is
+        # default-on and appends the child's own-name queries, which a
+        # pre-M085 warm cache does not hold for the same reason.
+        argv.append("--no-derive-child-search-subjects")
     if args.gedcom_export_all:
         # The acceptance census reads <base>_blood_spouse_parents_closure.ged,
         # which the CLI only writes behind this opt-in. Forwarding the alias
@@ -285,6 +295,19 @@ def main(argv: list[str] | None = None) -> int:
                              "differs, so the pre-M064 minting behaviour is the "
                              "before half of an A/B measurement (the flag itself is "
                              "the crawl's --no-source-less-mint-guard rollback).")
+    parser.add_argument("--no-alternate-surname-search", action="store_true",
+                        help="Replay with the M088/S01 alternate-surname search OFF. "
+                             "Same corpus, same cache; the flag is the crawl's "
+                             "--no-alternate-surname-search rollback, so a replay "
+                             "against a cache warmed by the pre-M088 crawl shape "
+                             "stays zero-request.")
+    parser.add_argument("--no-derive-child-search-subjects", action="store_true",
+                        help="Replay with the M085/S02 surname-less child "
+                             "terminal-subject derivation OFF. Same corpus, same "
+                             "cache; the flag is the crawl's "
+                             "--no-derive-child-search-subjects rollback, so a replay "
+                             "against a cache warmed by the pre-M085 crawl shape "
+                             "stays zero-request.")
     parser.add_argument("--gedcom-export-all", action="store_true",
                         help="Forward --gedcom-export-all to the crawl so the replay writes "
                              "every opt-in GEDCOM scope (including "
