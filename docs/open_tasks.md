@@ -11986,3 +11986,80 @@ order-dependence acceptance: the death-first order ends in the same graph as
 the edge-first order, and the restore is on the name-free ledger),
 `tests/test_m081_acceptance_census.py` (digest-keyed auto selection,
 cluster ceilings, `children_off_couple_fam`).
+
+## 100. M081 family-fragment acceptance (2026-12-06)
+
+**What was measured.** In the 2026-12-04 closures the target couple was
+rendered as four FAMs — the stated marriage, a split-off daughter, an
+inferred marriage pairing the father with his own mother, and a duplicate
+marriage under the alternate surname spelling — plus a duplicate child
+given-name-variant node. S01 (mother-cell surname fold + grandmother-as-mother
+withhold), S02 (birth-death child linking + contested-death edge survival)
+and S03 (cache-replayed re-export) collapse it. The two real research
+surnames appear only as the sanctioned one-literal-per-line form used by the
+S01/S02 acceptance tests:
+
+```
+_SURNAME_A = "Zebt"
+_SURNAME_B = "Sept"
+```
+
+Everything else here is ids, years and counts.
+
+**Cluster assertion** on the repaired replay closures
+(`odessa_results/M081_closure_replay/`, regenerated 2026-12-07 through the
+post-S01/S02 engine):
+
+| cluster fact | corpus A (637 INDI / 202 FAM, `corpus_id 53621d352da2`) | corpus B (524 INDI / 165 FAM, `corpus_id d4df2f7c1d91`) |
+|---|---|---|
+| mother nodes | 1 `@I2@` b.1842 (both spellings folded, "Also seen as") | 1 `@I143@` b.1842 |
+| father nodes | 1 `@I603@` b.1844 (of 3 husbands) | 1 `@I142@` b.1844 (of 1) |
+| {father,mother} FAMs | 1 `@F5@` | 1 `@F80@` |
+| children on that FAM | 10 of 12 (2 off, documented residue, ceiling 2) | 3 of 3 (0 off) |
+| inferred spouse-pair FAMs | 0 | 0 |
+| duplicate child given-name-variant groups | 0 | 0 |
+
+The pre-repair corpus A closure carried the fragmentation as `@F5@` (the
+stated marriage, 1 child, father b.1844/d.1864), a husbandless mother FAM
+`@F38@` (9 children) and three one-child mother FAMs
+`@F37@`/`@F39@`/`@F40@` — 11 of 12 children off the couple FAM. The repair
+moves 10 of 12 onto `@F5@`; the remaining 2 are the same-name-candidate
+residue, not the four-FAM shape.
+
+**E1–E6 before/after** (baseline = the 2026-12-04 table in
+`docs/export-consistency-findings.md`; after = the M081 replay census):
+
+| class | corpus A base → after | corpus B base → after |
+|---|---|---|
+| E1 remark-shaped names | 0 → 0 | 0 → 0 |
+| E2 death-before-birth | 0 → 2 | 4 → 5 |
+| E3 wife-slot but SEX=M | 0 → 0 | 0 → 1 |
+| E4 parent-child gap <= 0 | 0 → 0 | 0 → 2 |
+| E5 max FAMS | 4 → 8 | 17 → 19 |
+| E6 duplicate name+birth groups | 1 → 25 | 12 → 10 |
+| E6 identical-_STID splits | 0 → 10 | 5 → 3 |
+
+E1 is 0 in both. E3 and E4 are 0 on the affected corpus A closure; corpus B's
+E3=1/E4=2 is not a regression because the archived 2026-12-04 corpus B GEDCOM
+itself measures E3=1/E4=4 under the same counters (the older table's zeros
+predate the tightened definitions), so the replay sits at or below its own
+baseline. The E2/E5/E6 absolute counts rise because the repair restores
+withheld edges (corpus A 209 → 637 INDI), so the census gates them against
+per-subject post-M081 ceilings keyed by the export's subject digest
+(`corpus_id`), not the 2026-12-04 absolute numbers; none exceeded its
+measured ceiling.
+
+**Replay provenance.** `scripts/reexport_cache_only.py` re-ran both closures
+with zero live requests (a raising transport sentinel makes one structurally
+impossible). Corpus A: 11,538 cache hits / 0 misses; corpus B: 13,643 / 0;
+both `report_*.json` carry `exit: 0` / `live_requests: 0` / 0 search-log
+live-request lines, and both closure GEDCOMs pass `validate_gedcom`. **Both
+replays are CLEAN, not degraded** — no miss was served, so the degraded
+`--on-miss empty404` branch was never exercised.
+
+**Instrument.** `scripts/m081_acceptance_census.py --export-dir <dir>` is the
+read-only, name-free acceptance census (ids/years/counts only). It re-reads
+`report_<base>.json` to classify CLEAN/DEGRADED/FAILED, asserts the one-FAM
+cluster and every E-class gate, prints the full counts either way, and exits
+0 only when all hold. Pinned offline by
+`tests/test_m081_acceptance_census.py`.
