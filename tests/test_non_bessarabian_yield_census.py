@@ -400,6 +400,7 @@ def test_formats_without_a_parser_are_reported_separately(tmp_path):
     assert report["unparsed_formats"] == {}
     assert report["corpus"]["registered_formats"] == [
         "CEM",
+        "CHRONICLE",
         "EWZ",
         "GEDLIST",
         "LAND",
@@ -603,6 +604,7 @@ def test_missing_candidate_store_is_an_empty_sample_not_an_error(tmp_path):
     # No relationship document in this corpus: nothing to gate.
     assert precision["inapplicable_formats"] == [
         "CEM",
+        "CHRONICLE",
         "EWZ",
         "GEDLIST",
         "LAND",
