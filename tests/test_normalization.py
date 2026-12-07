@@ -532,8 +532,8 @@ def test_umlaut_transliteration_surname_pair_is_one_identity():
 # committed text.
 # ---------------------------------------------------------------------------
 
-_MOTHER_SURNAME_A = "Zebt"
-_MOTHER_SURNAME_B = "Sept"
+_MOTHER_SURNAME_A = "Sept"
+_MOTHER_SURNAME_B = "Zebt"
 
 
 def test_mother_cell_surname_pair_is_one_identity():

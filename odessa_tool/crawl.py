@@ -4386,21 +4386,7 @@ def process_search_hit(
                     )
                     violation = None
 
-        if violation is not None:
-            logger.warning(
-                "[depth %d] Not linking %s as parent of %s: %s",
-                depth, parent_person.display_name(), child_person.display_name(), violation.reason,
-            )
-            graph.merge_person_attrs(
-                child_person.id,
-                notes=[
-                    f"Not linked as parent-child to {parent_person.display_name()}: {violation.reason} "
-                    f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
-                ],
-            )
-            continue
-
-        graph.add_relationship(Relationship(
+        relationship = Relationship(
             type="parent-child",
             person_a=parent_person.id,
             person_b=child_person.id,
@@ -4423,7 +4409,45 @@ def process_search_hit(
                 pcf.parent_birth_year, pcf.parent_birth_place,
                 variant_table,
             ),
-        ))
+        )
+        if violation is not None and child_person.id in graph.children_of(
+            parent_person.id,
+        ):
+            # The same pair is already linked from other evidence, so this
+            # row states nothing new to refuse. Writing the refusal note here
+            # would claim an edge is missing that the graph holds, and the
+            # deferred-claim path would re-add a duplicate edge for a pair
+            # that was never refused.
+            logger.info(
+                "[depth %d] %s is already linked as parent of %s; not "
+                "re-applying this row's chronology check (%s).",
+                depth, parent_person.display_name(),
+                child_person.display_name(), violation.reason,
+            )
+            continue
+        if violation is not None:
+            logger.warning(
+                "[depth %d] Not linking %s as parent of %s: %s",
+                depth, parent_person.display_name(), child_person.display_name(), violation.reason,
+            )
+            refusal_note = (
+                f"Not linked as parent-child to {parent_person.display_name()}: {violation.reason} "
+                f"(pattern family_sheet_parent_child_fact, source {pcf.document_url})"
+            )
+            graph.merge_person_attrs(
+                child_person.id,
+                notes=[refusal_note],
+            )
+            if "before child's birth" in violation.reason:
+                # M081/S03: this refusal rests on the parent's currently
+                # recorded death, and a later document can prove that death
+                # false. Keep the exact claim (endpoints + this row's
+                # evidence) so the post-crawl retraction can re-add it
+                # without re-deriving an identity from a display name.
+                graph.defer_parent_child_claim(relationship, refusal_note)
+            continue
+
+        graph.add_relationship(relationship)
 
         for side_index, (key, key_given, key_surname, key_id, is_parent_cell) in enumerate((
             (parent_key, parent_given, parent_surname, parent_person.id, pcf.parent_cell_only),
