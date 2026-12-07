@@ -1593,6 +1593,15 @@ class FamilySheetResult:
     marriages: list["MarriageFact"] = field(default_factory=list)
     parent_child_facts: list["ParentChildFact"] = field(default_factory=list)
     sibling_facts: list["SiblingFact"] = field(default_factory=list)
+    # Raw (given, derived family surname) pairs for every surname-less
+    # child row of the subject's own couple (M085/S01 FR-02). Children
+    # rows carry no surname column, so their own name is the given plus
+    # the family's surname; this is the pair the crawl enqueues as a
+    # terminal search subject. Emitted raw -- the crawl canonically
+    # dedupes via ``person_identity_key`` -- and withheld entirely when
+    # either part is missing/placeholder (D-14, INV-03: never guess a
+    # name).
+    child_terminal_subjects: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -1840,6 +1849,24 @@ def _resolve_spouse_death_overrides(
     return overrides
 
 
+def _first_stated_surname(*surnames: str | None) -> str | None:
+    """First surname cell that actually states a name (D-14, INV-03).
+
+    A placeholder cell (``___``, ``_NOT_A_NAME``) is a truthy string but
+    states no name, so a bare ``or`` chain would let it shadow the other
+    spouse's real surname -- the "missing-husband" family sheet (a
+    placeholder husband row beside a named wife) would then withhold every
+    surname-less child instead of recovering the family name the wife's row
+    states. Order is caller-supplied (husband first, then wife), so the
+    historical preference is preserved whenever the husband does state a
+    surname.
+    """
+    for surname in surnames:
+        if surname and not _is_placeholder(surname):
+            return surname
+    return None
+
+
 def _family_sheet_candidates(
     document_text: str, subject_given: str, subject_surname: str, document_url: str
 ) -> FamilySheetResult:
@@ -1925,7 +1952,9 @@ def _family_sheet_candidates(
         # husband's row is absent/unknown (e.g. a widow or single-mother
         # family sheet), rather than only ever falling back to the
         # husband's.
-        family_surname = sheet.husband.surname or sheet.wife.surname
+        family_surname = _first_stated_surname(
+            sheet.husband.surname, sheet.wife.surname,
+        )
 
         # Name-independent source anchors for partially-named rows (the
         # reopening condition recorded in docs/open_tasks.md section 12).
@@ -2240,7 +2269,10 @@ def _family_sheet_candidates(
                     break
         elif is_child:
             for _c in sheet.couples:
-                _c_sur = (_c.husband.surname if _c.husband else None) or (_c.wives[0].surname if _c.wives else None)
+                _c_sur = _first_stated_surname(
+                    _c.husband.surname if _c.husband else None,
+                    _c.wives[0].surname if _c.wives else None,
+                )
                 if _c_sur and normalize_name(_c_sur) == normalize_name(subject_surname):
                     if any(normalize_name(ch.given or "") == normalize_name(subject_given) for ch in _c.children):
                         subject_couple = _c
@@ -2258,11 +2290,10 @@ def _family_sheet_candidates(
         # carry no surname column) inherit the right family name and
         # _collision_suffix_for detects collisions within the right scope.
         if subject_couple:
-            family_surname = (
-                (subject_couple.husband.surname if subject_couple.husband else None)
-                or (subject_couple.wives[0].surname if subject_couple.wives else None)
-                or family_surname
-            )
+            family_surname = _first_stated_surname(
+                subject_couple.husband.surname if subject_couple.husband else None,
+                subject_couple.wives[0].surname if subject_couple.wives else None,
+            ) or family_surname
 
         if is_husband or is_wife or is_child or is_grandparent:
             # Couple-scoped helpers — default to sheet-level fields for sheets
@@ -2277,6 +2308,20 @@ def _family_sheet_candidates(
             _sc_wf: _PersonRow | None = subject_couple.wife_father if subject_couple else sheet.wife_father
             _sc_wm: _PersonRow | None = subject_couple.wife_mother if subject_couple else sheet.wife_mother
             _sc_wife: _PersonRow | None = _sc_wives[0] if _sc_wives else None
+
+            # M085/S01 FR-02: each surname-less child of this sheet's own
+            # (subject-relative) couple is a terminal search subject of
+            # their own. Children rows are parsed with
+            # ``has_surname_column=False``, so their own surname is always
+            # None and the family surname is the derived one. The
+            # ``full_name`` guard withholds a pair whose given name or
+            # derived surname is missing/placeholder (D-14, INV-03).
+            for _terminal_child in _sc_children:
+                if _terminal_child.full_name(family_surname) is None:
+                    continue
+                result.child_terminal_subjects.append(
+                    (_terminal_child.given, family_surname)
+                )
 
             # M047/S02: resolve every child row's couple-summary death
             # remark on this sheet against its husband/wife rows before
@@ -2873,6 +2918,11 @@ class ExtractionResult:
     marriages: list[MarriageFact] = field(default_factory=list)
     parent_child_facts: list[ParentChildFact] = field(default_factory=list)
     sibling_facts: list[SiblingFact] = field(default_factory=list)
+    # M085/S01 FR-02: surname-less family-sheet children as their own
+    # (given, derived family surname) terminal search subjects. Filled
+    # from the family-sheet seam only; a name-mentions-only snippet
+    # clears it (a snippet cannot reliably derive a surname).
+    child_terminal_subjects: list[tuple[str, str]] = field(default_factory=list)
 
 
 @lru_cache(maxsize=1024)
@@ -3461,6 +3511,10 @@ def extract_relatives(
 
     result.marriages.extend(sheet_result.marriages)
     result.parent_child_facts.extend(sheet_result.parent_child_facts)
+    # M085/S01 FR-02: the sheet seam's surname-less child (given, derived
+    # surname) pairs join the result here. Raw pairs only -- the crawl
+    # canonicalises and dedupes them.
+    result.child_terminal_subjects.extend(sheet_result.child_terminal_subjects)
     # M029/T03: fold sibling facts with a dedup guard. A multi-block
     # document can emit the same child pair from two family-sheet blocks
     # (e.g. the same couple transcribed twice in one compilation), and a
@@ -3574,6 +3628,10 @@ def extract_relatives(
         result.marriages.clear()
         result.parent_child_facts.clear()
         result.sibling_facts.clear()
+        # M085/S01: derived child search subjects are routing metadata, not
+        # a relationship row -- cleared with the collections above, but not
+        # added to the withheld relationship-row count.
+        result.child_terminal_subjects.clear()
         _log.debug(
             "snippet relationship gate: name mentions only, withheld %d "
             "relationship row(s) (shape=snippet, person facts kept): %s",

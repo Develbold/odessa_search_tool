@@ -312,6 +312,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "enqueued, so the run's traversal is unchanged. The person may already be in the "
              "graph; unlike a recall seed this list is never suppressed for being already known",
     )
+    parser.add_argument(
+        "--no-derive-child-search-subjects", action="store_false",
+        dest="derive_child_search_subjects", default=True,
+        help="Do not derive a surname-less family-sheet child's own name pair and "
+             "search it as a terminal direct subject (default: derive). A bare child "
+             "row names no surname, so the family sheet is the only place the pair can "
+             "be derived; the child is then searched for its own facts exactly like an "
+             "explicit --search-subject or recall seed. The derivation is subject-relative "
+             "and placeholder-guarded. Turning this off skips the derived searches; the "
+             "one pre-existing change this milestone also carries -- placeholder-aware "
+             "family-surname recovery in extraction -- stays unconditional, so a sheet "
+             "whose husband surname cell is a placeholder derives the wife's surname "
+             "either way",
+    )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
     parser.add_argument("--contact", help="Contact info to identify yourself in the User-Agent (e.g. an email address); required for crawl runs")
@@ -724,6 +738,7 @@ def main(argv: list[str] | None = None) -> int:
         request_delay_seconds=args.delay,
         max_docs_per_person=args.max_docs_per_person,
         search_subjects=tuple(args.search_subject or ()),
+        derive_child_search_subjects=args.derive_child_search_subjects,
         categories=args.categories,
         proximity_search=args.proximity_search,
         village_filter=args.village_filter,

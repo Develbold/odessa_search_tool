@@ -2925,6 +2925,7 @@ def process_search_hit(
     logger: logging.Logger,
     queue: "deque[tuple[str, str, int]] | SearchQueue | None" = None,
     visited_identities: set[tuple[str, str]] | None = None,
+    terminal_subject_identities: set[tuple[str, str]] | None = None,
     snippet_only: bool = False,
 ) -> None:
     """Process one search hit: the per-(subject, document) engine unit --
@@ -2958,7 +2959,16 @@ def process_search_hit(
     mentions only (see ``extraction.extract_relatives``), so the person
     still appears while the relatives, parent-child, marriage and sibling
     loops below all see empty lists and mint no edge. Default False keeps
-    every full-text and replay caller byte-identical."""
+    every full-text and replay caller byte-identical.
+
+    ``terminal_subject_identities`` (M085/S01) is the run-scoped set of
+    canonical identities that were enqueued as terminal direct search
+    subjects (recall seeds, explicit ``search_subjects`` and derived
+    surname-less children). Their own search runs, but it is a leaf in the
+    search tree: nothing derived from this hit may extend it further. A
+    queue-carrying caller passes the live set; the queue-less replay and
+    the seam tests leave it None, which keeps their behavior unchanged
+    (the derivation is only reachable when ``queue`` is not None)."""
     # The parsed-document cache lives under the response-cache root and is
     # disabled exactly when the response cache is (--no-cache, or an inert
     # cache_dir). A queue-less caller is the offline replay: it passes
@@ -3646,6 +3656,20 @@ def process_search_hit(
     corroborated_mother_cells = _corroborated_mother_cells(
         extraction.parent_child_facts, variant_table,
     )
+    # M085/S01 (FR-02): canonical identities of the CHILD sides this
+    # document actually enqueued at depth+1. The derived-subject block after
+    # this loop consults it: a within-reach child is already being searched
+    # by the ordinary walk, and re-enqueuing it at terminal depth would
+    # suppress its own descendants' search (D264).
+    enqueued_children: set[tuple[str, str]] = set()
+    # Every child identity whose parent-child edge THIS document actually
+    # recorded -- i.e. one that reached the final enqueue tuple below. A
+    # child whose edge was withheld or rejected never reaches that tuple;
+    # its row did not establish the relationship, so deriving a search name
+    # from it would be a guess (INV-02) and would walk a person the engine
+    # just declined to link (INV-03). Derivation therefore requires positive
+    # linkage from this hit.
+    linked_children: set[tuple[str, str]] = set()
     for pcf in extraction.parent_child_facts:
         # A partially-named side (exactly one usable name part) carries its
         # explicit parts from extraction; the display name alone loses the
@@ -4330,11 +4354,13 @@ def process_search_hit(
             ),
         ))
 
-        for key, key_given, key_surname, key_id, is_parent_cell in (
+        for side_index, (key, key_given, key_surname, key_id, is_parent_cell) in enumerate((
             (parent_key, parent_given, parent_surname, parent_person.id, pcf.parent_cell_only),
             (child_key, child_given, child_surname, child_person.id, False),
-        ):
+        )):
             key_identity = (key.given, key.surname)
+            if side_index == 1:
+                linked_children.add(key_identity)
             if queue is not None and not _identity_gate_allows(key):
                 # M071/S05/T03: a partially-named side is anchored by its
                 # source row (T01) and keeps its person + edge, but its
@@ -4358,6 +4384,89 @@ def process_search_hit(
                 and key_identity not in visited_identities
             ):
                 queue.append((key_given, key_surname, depth + 1))
+                if side_index == 1:
+                    # The child side (index 1) is the only one a derived
+                    # terminal subject must avoid re-enqueueing; a normal
+                    # parent is index 0, and is_parent_cell does not
+                    # distinguish them (it is False for both).
+                    enqueued_children.add(key_identity)
+
+    # M085/S01 (FR-02): surname-less family-sheet children as terminal direct
+    # search subjects. Extraction derived each child's (given, family
+    # surname) pair subject-relative and placeholder-guarded; this is the one
+    # seam that turns a pair into a real search. The contract is the explicit
+    # subject / recall seed's: enqueued at max_tree_search_depth, so the
+    # child's own relatives are recorded at depth+1 and never pass the
+    # enqueue gate -- the child is searched, their descendants are not.
+    # No hop or generation gate applies (that gating belongs to the
+    # ordinary relationship walk). The only filters are the name-key gate,
+    # the already-searched / already-enqueued skip, the positive-linkage
+    # requirement (a refused edge is not a search subject), and the
+    # root-only depth-0 mode. A terminal subject's own hit derives nothing
+    # further, so the terminal contract stays a leaf even when that
+    # subject's document names children of its own.
+    if (
+        config is not None
+        and queue is not None
+        and config.derive_child_search_subjects
+        and config.max_tree_search_depth > 0
+        and extraction.child_terminal_subjects
+        and not (
+            terminal_subject_identities is not None
+            and identity in terminal_subject_identities
+        )
+    ):
+        derived_subjects: list[tuple[str, str]] = []
+        derived_identities: set[tuple[str, str]] = set()
+        skipped_derived = 0
+        for derived_given, derived_surname in extraction.child_terminal_subjects:
+            derived_key = person_identity_key(
+                derived_given, derived_surname, variant_table,
+            )
+            if not _identity_gate_allows(derived_key):
+                # A partially-named row cannot be re-resolved or searched by
+                # name (D-08); it keeps its person but is never enqueued.
+                skipped_derived += 1
+                continue
+            derived_identity = (derived_key.given, derived_key.surname)
+            if (
+                derived_identity in derived_identities
+                or (
+                    visited_identities is not None
+                    and derived_identity in visited_identities
+                )
+                or (
+                    terminal_subject_identities is not None
+                    and derived_identity in terminal_subject_identities
+                )
+                or derived_identity in enqueued_children
+                or derived_identity not in linked_children
+            ):
+                # Already searched, already queued by this hit, or already
+                # enqueued at depth+1 by the ordinary walk -- the last case
+                # is D264: terminal depth would suppress the child's own
+                # descendants, so keep the ordinary expansion.
+                skipped_derived += 1
+                continue
+            derived_identities.add(derived_identity)
+            derived_subjects.append((derived_given, derived_surname))
+        for derived_given, derived_surname in derived_subjects:
+            queue.append(
+                (derived_given, derived_surname, config.max_tree_search_depth)
+            )
+            if terminal_subject_identities is not None:
+                derived_key = person_identity_key(
+                    derived_given, derived_surname, variant_table,
+                )
+                terminal_subject_identities.add(
+                    (derived_key.given, derived_key.surname)
+                )
+        logger.info(
+            "Derived child search subjects: %d queued as terminal direct "
+            "searches (%d skipped: duplicate, already reached, unlinked, or "
+            "non-matchable).",
+            len(derived_subjects), skipped_derived,
+        )
 
     # Husband x wife marriages pulled off a family sheet, handled
     # here -- before the relatives loop below -- so the spouse
@@ -5807,6 +5916,14 @@ def run_crawl(
     recall_seeds, seed_stats = _recall_search_subjects(config, variant_table, logger)
 
     visited_identities: set[tuple[str, str]] = set()
+    # M085/S01: canonical identities enqueued as terminal direct search
+    # subjects. A terminal subject is searched for its own facts, but the
+    # hit is a leaf: process_search_hit must not derive further child
+    # subjects from it (otherwise a derived child's own sheet would enqueue
+    # its children, breaking the terminal contract). Populated below with
+    # recall seeds, explicit search subjects, and every derived child the
+    # seam enqueues.
+    terminal_subject_identities: set[tuple[str, str]] = set()
     # Full text of every document fetched so far, keyed by URL. Family-
     # sheet extraction is subject-relative -- _family_sheet_candidates
     # only emits from sheets where the *current* subject is the husband,
@@ -5860,6 +5977,8 @@ def run_crawl(
 
     queue: SearchQueue = SearchQueue(graph, config.search_strategy, resolve=_resolve_person_id)
     queue.append((config.given_name, config.surname, 0))
+    root_key = person_identity_key(config.given_name, config.surname, variant_table)
+    root_identity = (root_key.given, root_key.surname)
     for seed_given, seed_surname in recall_seeds:
         # D090: review recalls seed as a terminal direct subject at the max
         # tree-search depth.  The seed is searched for its own facts like the
@@ -5869,6 +5988,13 @@ def run_crawl(
         # metadata; relationships are built from documents as always
         # (INV-01/INV-03), never fabricated.
         queue.append((seed_given, seed_surname, config.max_tree_search_depth))
+        seed_key = person_identity_key(seed_given, seed_surname, variant_table)
+        seed_identity = (seed_key.given, seed_key.surname)
+        # A seed that duplicates the root must not turn the ROOT into a
+        # terminal leaf: the root is the one hit whose derivation the
+        # feature exists for.
+        if seed_identity != root_identity:
+            terminal_subject_identities.add(seed_identity)
 
     if config.search_subjects:
         # F2 (docs/open_tasks.md section 55): explicit terminal direct
@@ -5896,6 +6022,8 @@ def run_crawl(
             explicit_subjects.append((subject_given, subject_surname))
         for subject_given, subject_surname in explicit_subjects:
             queue.append((subject_given, subject_surname, config.max_tree_search_depth))
+            subject_key = person_identity_key(subject_given, subject_surname, variant_table)
+            terminal_subject_identities.add((subject_key.given, subject_key.surname))
         logger.info(
             "Explicit search subjects: %d queued as terminal direct searches "
             "(%d duplicate(s) skipped).",
@@ -6100,6 +6228,7 @@ def run_crawl(
                 graph, person, given, surname, text, hit.document_url, depth,
                 config, variant_table, logger, queue=queue,
                 visited_identities=visited_identities,
+                terminal_subject_identities=terminal_subject_identities,
                 # M078/S02: a hit whose processed text stayed the snippet
                 # (fetching off, the fetch returned nothing, or the
                 # per-person document cap was reached) may contribute the
