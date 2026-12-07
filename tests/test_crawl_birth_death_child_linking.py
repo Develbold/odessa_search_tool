@@ -69,8 +69,12 @@ _ORIGIN_PLACE = "Arzis"
 
 _URL_SHEET_BIRTHS = "https://example.invalid/bd-family-sheet.txt"
 _URL_SHEET_DEATH_1864 = "https://example.invalid/bd-family-sheet-1864.txt"
+_URL_SHEET_LATE_CHILD = "https://example.invalid/bd-family-sheet-late-child.txt"
 _URL_SHEET_DEATH_1973 = "https://example.invalid/bd-family-sheet-1973.txt"
 _URL_BIRTH = "https://example.invalid/bd-birth-register.txt"
+_URL_BIRTH_KATHARINA = "https://example.invalid/bd-birth-register-1871.txt"
+_URL_BIRTH_JOHANN = "https://example.invalid/bd-birth-register-1874.txt"
+_URL_BIRTH_CHRISTIANA = "https://example.invalid/bd-birth-register-1879.txt"
 _URL_DEATH = "https://example.invalid/bd-death-register.txt"
 
 # The reviewed REG-FM geometry (tests/test_registers.py's layout). The rows
@@ -100,7 +104,7 @@ def _family_sheet_births() -> str:
     """The couple's sheet without any death year: the father, the mother
     under spelling A (the curated Zebt/Sept fold's other spelling), and the
     couple's three children with their birth dates. This is the document
-    that records every child's parent edges before the father's early death
+    that records every child's parent edge before the father's early death
     is known. Built at runtime so no row-shaped literal carries a real
     surname (INV-05)."""
     return (
@@ -115,12 +119,56 @@ def _family_sheet_births() -> str:
     )
 
 
-def _family_sheet_with_death(year: str, wife_spelling: str) -> str:
+def _early_family_sheet_names() -> str:
+    """The couple's sheet as read before the father's death is known, naming
+    only the two children whose parent edges it records.
+
+    The rows carry no birth dates, so the children's own register pages stay
+    their birth statements. Christiana is deliberately absent: she is first
+    named by a sheet read after the death, which is the claim the crawl-time
+    gate refuses."""
+    return (
+        "Family Sheet\n"
+        "\n"
+        f"husband:  {_FAMILY_SURNAME}    {_FATHER_GIVEN}     1 Jan 1844 {_ORIGIN_PLACE}\n"
+        f"wife:     {_SURNAME_A}    {_MOTHER_GIVEN_SHEET}    1 Jan 1845 {_ORIGIN_PLACE}"
+        f"   m. 1864 in {_PLACE}\n"
+        f"children:              {_KATHARINA}\n"
+        f"                       {_JOHANN}\n"
+    )
+
+
+def _family_sheet_late_child() -> str:
+    """The couple's sheet as read after the father's death: it first names
+    Christiana, with the birth that arrives after the death, so the
+    crawl-time gate refuses her father edge on partial data."""
+    return (
+        "Family Sheet\n"
+        "\n"
+        f"husband:  {_FAMILY_SURNAME}    {_FATHER_GIVEN}     1 Jan 1844 {_ORIGIN_PLACE}\n"
+        f"wife:     {_SURNAME_A}    {_MOTHER_GIVEN_SHEET}    1 Jan 1845 {_ORIGIN_PLACE}"
+        f"   m. 1864 in {_PLACE}\n"
+        f"children:              {_CHRISTIANA}  23 Jun 1879 {_PLACE}\n"
+    )
+
+
+def _family_sheet_with_death(
+    year: str, wife_spelling: str, *, child_birth_date: str | None = "22 Jan 1874",
+) -> str:
     """A later transcription of the same sheet that adds one stated death
     year to the father's row. The subject (Johann) is a child row, so this
     sheet is relevant to his visit; its father fact lands after the child
     edges already recorded. Two of these -- one per contested year -- model
-    the sources disagreeing about the father's death."""
+    the sources disagreeing about the father's death.
+
+    ``child_birth_date`` is None for the order-dependence scenario, where the
+    sheet must not pre-empt the child's own register page as the birth
+    statement."""
+    child_row = (
+        f"children:              {_JOHANN}  {child_birth_date} {_PLACE}\n"
+        if child_birth_date else
+        f"children:              {_JOHANN}\n"
+    )
     return (
         "Family Sheet\n"
         "\n"
@@ -128,7 +176,7 @@ def _family_sheet_with_death(year: str, wife_spelling: str) -> str:
         f"    d. {year} in {_PLACE}\n"
         f"wife:     {wife_spelling}    {_MOTHER_GIVEN_SHEET}    1 Jan 1845 {_ORIGIN_PLACE}"
         f"   m. 1864 in {_PLACE}\n"
-        f"children:              {_JOHANN}  22 Jan 1874 {_PLACE}\n"
+        f"{child_row}"
     )
 
 
@@ -161,6 +209,50 @@ def _birth_register() -> str:
     )
 
 
+_REGISTER_NOISE_ROWS = [
+    _reg_row("Dornfeld, Lydia", "18 Oct", f"1863 {_PLACE}", "Friedrich", "Dornfeld, Christine", pge="17"),
+    _reg_row("Tannberg, Alexander", "9 Dec", f"1864 {_ORIGIN_PLACE}", "Georg", "Kienholz, Katharina", pge="18"),
+    _reg_row("Weber, Otto", "2 Mar", f"1864 {_ORIGIN_PLACE}", "Friedrich", "Mueller, Christina", pge="19"),
+    _reg_row("Kessler, Magdalene", "15 Jul", f"1860 {_ORIGIN_PLACE}", "Friedrich", "Weber, Christina", pge="18"),
+    _reg_row("Dornbrunn, Jakob", "28 Dec", f"1866 {_ORIGIN_PLACE}", "Adam", "Quellmoor, Eva", pge="109"),
+]
+
+
+def _single_child_birth_register(
+    given: str, day_month: str, year: str, pge: str,
+) -> str:
+    """One child's own birth-register page.
+
+    The page carries the target row plus enough unrelated rows for the
+    parser's minimum data-row count, so each child's birth is recorded by a
+    document of its own. That is what lets
+    ``_retract_death_contradicted_by_family`` see two independent birth
+    documents for the family, exactly as the real corpus records them."""
+    return _register(
+        f"Neu Arcis Birth Records, {year} (R. Vennhaus)",
+        [
+            _reg_row(
+                f"{_FAMILY_SURNAME}, {given}", day_month,
+                f"{year} {_PLACE}", _FATHER_GIVEN,
+                f"{_SURNAME_B}, {_MOTHER_GIVEN_REGISTER}", pge=pge,
+            ),
+            *_REGISTER_NOISE_ROWS,
+        ],
+    )
+
+
+def _birth_register_katharina() -> str:
+    return _single_child_birth_register(_KATHARINA, "25 Feb", "1871", "14")
+
+
+def _birth_register_johann() -> str:
+    return _single_child_birth_register(_JOHANN, "22 Jan", "1874", "21")
+
+
+def _birth_register_christiana() -> str:
+    return _single_child_birth_register(_CHRISTIANA, "23 Jun", "1879", "22")
+
+
 def _death_register() -> str:
     """The same-year infant death rows, with the same parent cells as the
     birth register. Its when-blob is a DEATH date, so each row states no
@@ -186,7 +278,7 @@ def _death_register() -> str:
     )
 
 
-def _run_crawl(monkeypatch, tmp_path, caplog):
+def _run_crawl(monkeypatch, tmp_path, caplog, *, early_death: bool = False):
     """Drive the real orchestrator through the stubbed-transport seam.
 
     Arrival order is what makes the acceptance meaningful:
@@ -201,13 +293,31 @@ def _run_crawl(monkeypatch, tmp_path, caplog):
        child edge exists before the early 1864 death is known;
     4. Christiana is searched last and adds nothing new.
 
+    ``early_death`` changes the ancestor's document order for the
+    order-dependence test: the first sheet (no death yet) records Katharina's
+    and Johann's father edges, the father's death register row then lands,
+    and a later sheet first names Christiana with her birth. The crawl-time
+    gate refuses Christiana's father edge on partial data; only the
+    post-crawl retraction, fed by the deferred claim, can restore it.
+    Katharina's and Johann's birth statements come from their own register
+    pages, two distinct documents -- the evidence the retraction needs.
+
     The register parser emits only the searched subject's rows (INV-01), so
     each child's death row is read on that child's own visit."""
     documents = {
-        _URL_SHEET_BIRTHS: _family_sheet_births(),
-        _URL_SHEET_DEATH_1864: _family_sheet_with_death("1864", _SURNAME_A),
+        _URL_SHEET_BIRTHS: (
+            _early_family_sheet_names() if early_death else _family_sheet_births()
+        ),
+        _URL_SHEET_DEATH_1864: _family_sheet_with_death(
+            "1864", _SURNAME_A,
+            child_birth_date=None if early_death else "22 Jan 1874",
+        ),
         _URL_SHEET_DEATH_1973: _family_sheet_with_death("1973", _SURNAME_B),
+        _URL_SHEET_LATE_CHILD: _family_sheet_late_child(),
         _URL_BIRTH: _birth_register(),
+        _URL_BIRTH_KATHARINA: _birth_register_katharina(),
+        _URL_BIRTH_JOHANN: _birth_register_johann(),
+        _URL_BIRTH_CHRISTIANA: _birth_register_christiana(),
         _URL_DEATH: _death_register(),
     }
 
@@ -218,15 +328,42 @@ def _run_crawl(monkeypatch, tmp_path, caplog):
         session, form_config, given, surname, logger, village_filter, max_hits, state=None,
     ):
         if (given, surname) == (_KATHARINA, _FAMILY_SURNAME):
+            birth_url = _URL_BIRTH_KATHARINA if early_death else _URL_BIRTH
             return [
-                SearchHit(document_url=_URL_BIRTH, snippet=documents[_URL_BIRTH]),
+                SearchHit(document_url=birth_url, snippet=documents[birth_url]),
                 SearchHit(document_url=_URL_DEATH, snippet=documents[_URL_DEATH]),
             ]
         if (given, surname) == (_FATHER_GIVEN, _FAMILY_SURNAME):
+            if early_death:
+                # Edges first, then the death, then a child first named with
+                # her birth -- the order that refuses her edge on partial
+                # data.
+                return [
+                    SearchHit(document_url=_URL_SHEET_BIRTHS, snippet=documents[_URL_SHEET_BIRTHS]),
+                    SearchHit(
+                        document_url=_URL_SHEET_DEATH_1864,
+                        snippet=documents[_URL_SHEET_DEATH_1864],
+                    ),
+                    SearchHit(
+                        document_url=_URL_SHEET_LATE_CHILD,
+                        snippet=documents[_URL_SHEET_LATE_CHILD],
+                    ),
+                ]
             return [
                 SearchHit(document_url=_URL_SHEET_BIRTHS, snippet=documents[_URL_SHEET_BIRTHS]),
             ]
         if (given, surname) == (_JOHANN, _FAMILY_SURNAME):
+            if early_death:
+                # His birth page supplies the second independently
+                # documented child; a second sheet stating 1973 would make
+                # the death contested, not the lone false death this
+                # scenario needs.
+                return [
+                    SearchHit(
+                        document_url=_URL_BIRTH_JOHANN,
+                        snippet=documents[_URL_BIRTH_JOHANN],
+                    ),
+                ]
             return [
                 SearchHit(document_url=_URL_BIRTH, snippet=documents[_URL_BIRTH]),
                 SearchHit(document_url=_URL_DEATH, snippet=documents[_URL_DEATH]),
@@ -397,4 +534,86 @@ def test_one_marriage_fam_with_linked_infants_and_contested_death_child(
     ), ledger
 
     # --- Idempotent: a second pass finds nothing left to correct.
+    assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
+
+
+def test_death_recorded_before_later_children_still_links_every_child(
+    monkeypatch, tmp_path, caplog,
+):
+    """The same family, with the father's lone death arriving BEFORE the
+    ancestor sheet states the younger children's parent edges.
+
+    The crawl-time gate sees an early death and refuses those edges on
+    partial data; the post-crawl retraction proves the death false from the
+    children the record itself states. The deferred claims keep that
+    evidence available, so the final graph is identical to the arrival order
+    where every edge preceded the death -- the order-independence the
+    milestone promises."""
+    graph = _run_crawl(monkeypatch, tmp_path, caplog, early_death=True)
+
+    father = _one_person(graph, _FATHER_GIVEN, _FAMILY_SURNAME)
+    mother_key = person_identity_key(_MOTHER_GIVEN_SHEET, _SURNAME_A, _VARIANTS)
+    mothers = [
+        person for person in graph.people()
+        if person_identity_key(
+            person.primary_given, person.primary_surname, _VARIANTS,
+        ) == mother_key
+    ]
+    assert len(mothers) == 1, [
+        (person.id, person.display_name()) for person in mothers
+    ]
+    mother = mothers[0]
+
+    # The lone 1864 death is retracted: two independently documented children
+    # are dated well after it, so it cannot be the father's.
+    assert father.death_year is None, father.death_year
+    assert father.statements_for("death_year") == []
+    assert any(
+        "withheld this person's stated death" in note for note in father.notes
+    ), father.notes
+
+    # Every child carries the stated couple as parents, in this arrival order
+    # exactly as in the order where all edges preceded the death.
+    for given in (_KATHARINA, _JOHANN, _CHRISTIANA):
+        child = _one_person(graph, given, _FAMILY_SURNAME)
+        assert _parent_ids(graph, child) == {father.id, mother.id}, (
+            given, _parent_ids(graph, child)
+        )
+
+    # One marriage FAM carries all three children.
+    marriage_fams = [
+        fam for fam in graph.families()
+        if _fam_parent_ids(fam) == {father.id, mother.id}
+    ]
+    assert len(marriage_fams) == 1, [
+        (fam.id, sorted(_fam_parent_ids(fam)), fam.child_ids)
+        for fam in graph.families()
+    ]
+    assert set(marriage_fams[0].child_ids) == {
+        _one_person(graph, _KATHARINA, _FAMILY_SURNAME).id,
+        _one_person(graph, _JOHANN, _FAMILY_SURNAME).id,
+        _one_person(graph, _CHRISTIANA, _FAMILY_SURNAME).id,
+    }, marriage_fams[0].child_ids
+
+    # The retraction is on the name-free ledger; the chronological withhold
+    # never fires because the false death is gone before it runs. The refused
+    # child edge is restored from its deferred claim (not guessed back from
+    # the name-only note), and the restore is on the same ledger.
+    ledger = _ledger(caplog, "[family-consistency]")
+    _assert_ledger_is_name_free(ledger)
+    assert any(
+        "action=withhold-death" in line
+        and "reason=contradicted-by-dated-children" in line
+        for line in ledger
+    ), ledger
+    assert any(
+        "action=restore-edge" in line
+        and "reason=deferred-parent-death" in line
+        for line in ledger
+    ), ledger
+    assert not any(
+        "reason=parent-death-before-child-birth" in line for line in ledger
+    ), ledger
+
+    # Idempotent: the deferred claims are consumed by the first pass.
     assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []

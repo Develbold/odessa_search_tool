@@ -22,12 +22,35 @@ from __future__ import annotations
 import logging
 
 from odessa_tool.graph import PersonGraph, Relationship
-from odessa_tool.models import Evidence
+from odessa_tool.models import Evidence, FactSource
 from odessa_tool.normalization import load_variant_table
 
 _VARIANTS = load_variant_table()
 _LOG = logging.getLogger("test_family_consistency_event_linking")
 _URL = "https://example.invalid/synthetic-family.txt"
+_DOC_A = "https://example.invalid/synthetic-birth-a.txt"
+_DOC_B = "https://example.invalid/synthetic-birth-b.txt"
+_DOC_C = "https://example.invalid/synthetic-birth-c.txt"
+_DOC_DEATH = "https://example.invalid/synthetic-death.txt"
+
+
+def _source(document_url: str) -> FactSource:
+    return FactSource(document_url=document_url, evidence_text="synthetic row")
+
+
+def _sourced_person(graph: PersonGraph, given: str, surname: str, documents, **facts):
+    """A person whose facts cite the given document URLs.
+
+    The statement-retracting pass reads each fact's winning document, so a
+    test that asserts the "across independent documents" condition must
+    attach the URL to the winning statement (the constructor's keyword path
+    creates a source-less statement that would win an equal later value)."""
+    person = _person(graph, given, surname)
+    fact_sources = {
+        field: _source(url) for field, url in documents.items()
+    }
+    graph.merge_person_attrs(person.id, fact_sources=fact_sources, **facts)
+    return graph.get_person(person.id)
 
 
 def _person(
@@ -514,6 +537,265 @@ def test_contested_death_suppression_keeps_the_ledger_name_free(caplog):
         assert "Christiana" not in line
         assert "Neu Arcis" not in line and "http" not in line.lower()
 
+
+# ---------------------------------------------------------------------------
+# 5b. A lone death contradicted by the person's own dated family (M081/S03)
+# ---------------------------------------------------------------------------
+
+def _family_with_one_death(graph: PersonGraph, child_docs: list[str]):
+    """The measured shape: one stated death, N dated children, one document
+    each. ``child_docs`` maps a child to the document its birth came from, so
+    the caller controls the independence condition."""
+    child_given_names = ["Gottlieb", "Wilhelm", "Friedrich", "Johann"]
+    parent = _sourced_person(
+        graph, "Peter", "Kienholz",
+        documents={"death_year": _DOC_DEATH},
+        birth_year="15 May 1844", death_year="28 Dec 1864",
+    )
+    children = []
+    for index, document_url in enumerate(child_docs):
+        child = _person(graph, child_given_names[index], "Kienholz")
+        graph.merge_person_attrs(
+            child.id,
+            fact_sources={"birth_year": _source(document_url)},
+            birth_year=f"1 Jan {1866 + index * 3}",
+        )
+        _edge(graph, parent.id, child.id, "parent-child")
+        children.append(graph.get_person(child.id))
+    return parent, children
+
+
+def test_lone_death_contradicted_by_dated_children_across_documents_is_withdrawn():
+    """A single stated death that several dated children -- each restated by a
+    different document -- prove false is withheld, and the children keep their
+    edges to the parent (INV-03 rejects the fact, not the people).
+
+    The measured corpus shape: one death row says the father died in 1864,
+    while nine children born 1865-1881 cite the birth registers that make that
+    death impossible for this identity."""
+    graph = PersonGraph()
+    parent, children = _family_with_one_death(graph, [_DOC_A, _DOC_B, _DOC_C])
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert parent.death_year is None
+    assert parent.statements_for("death_year") == []
+    for child in children:
+        assert _has_edge(graph, parent.id, child.id, "parent-child")
+    withdrawn = _changes(changes, "withhold-death")
+    assert len(withdrawn) == 1
+    assert withdrawn[0].reason == "contradicted-by-dated-children"
+    assert withdrawn[0].person_id == parent.id
+    assert not _changes(changes, "withhold-edge")
+    assert any(
+        "stated death" in note and "1864" in note for note in parent.notes
+    )
+
+
+def test_single_dated_child_does_not_withdraw_the_death():
+    """One child born after the death is a date error, not a contradiction:
+    the existing INV-03 edge withhold still applies and the death stays."""
+    graph = PersonGraph()
+    parent, children = _family_with_one_death(graph, [_DOC_A])
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert parent.death_year == "28 Dec 1864"
+    assert not _has_edge(graph, parent.id, children[0].id, "parent-child")
+    assert not _changes(changes, "withhold-death")
+    assert _changes(changes, "withhold-edge")
+
+
+def test_children_from_one_document_do_not_withdraw_the_death():
+    """Two children are still one document's claim; the death wins the
+    contradiction until independent documents agree the father lived."""
+    graph = PersonGraph()
+    parent, children = _family_with_one_death(graph, [_DOC_A, _DOC_A])
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert parent.death_year == "28 Dec 1864"
+    for child in children:
+        assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert not _changes(changes, "withhold-death")
+
+
+def test_corroborated_death_is_not_withdrawn():
+    """Two documents stating the same death corroborate it; dated children
+    cannot outvote a machine-verified death by count alone."""
+    graph = PersonGraph()
+    parent = _sourced_person(
+        graph, "Peter", "Kienholz",
+        documents={"death_year": _DOC_DEATH},
+        birth_year="15 May 1844", death_year="28 Dec 1864",
+    )
+    graph.merge_person_attrs(
+        parent.id,
+        fact_sources={"death_year": _source(_DOC_A)},
+        death_year="28 Dec 1864",
+    )
+    parent = graph.get_person(parent.id)
+    assert len(parent.statements_for("death_year")) == 2
+
+    child = _person(graph, "Gottlieb", "Kienholz")
+    graph.merge_person_attrs(
+        child.id,
+        fact_sources={"birth_year": _source(_DOC_B)},
+        birth_year="1 Jan 1866",
+    )
+    child = graph.get_person(child.id)
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert parent.death_year == "28 Dec 1864"
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert not _changes(changes, "withhold-death")
+
+
+def test_death_withdrawal_is_order_independent():
+    """The decision is a fact about the final graph, not about which edge the
+    pass happened to visit first: reversing the children's arrival order
+    produces the same death withdrawal and the same surviving edges."""
+    graphs = []
+    for order in ([_DOC_A, _DOC_B, _DOC_C], [_DOC_C, _DOC_B, _DOC_A]):
+        graph = PersonGraph()
+        parent, children = _family_with_one_death(graph, order)
+        graphs.append((graph, parent, children))
+
+    for graph, parent, children in graphs:
+        changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+        assert parent.death_year is None
+        assert len(_changes(changes, "withhold-death")) == 1
+        for child in children:
+            assert _has_edge(graph, parent.id, child.id, "parent-child")
+
+
+def _deferred_child_claim(
+    graph: PersonGraph, parent, given: str,
+    document_url: str, birth_year: str,
+):
+    """Record one refused parent-child claim exactly as the crawl does when
+    the parent's then-recorded death precedes the child's birth.
+
+    The child carries the birth statement and the INV-03 refusal note; the
+    exact edge (endpoints, document, evidence) goes into the deferred store,
+    so the post-crawl pass can reconsider it without re-deriving an identity
+    from the display name."""
+    child = _sourced_person(
+        graph, given, "Kienholz",
+        documents={"birth_year": document_url}, birth_year=birth_year,
+    )
+    note = (
+        f"Not linked as parent-child to {parent.display_name()}: parent died "
+        "5y before child's birth (max plausible posthumous birth: 1y) "
+        f"(pattern family_sheet_parent_child_fact, source {document_url})"
+    )
+    graph.merge_person_attrs(child.id, notes=[note])
+    graph.defer_parent_child_claim(
+        Relationship(
+            type="parent-child",
+            person_a=parent.id,
+            person_b=child.id,
+            confidence=0.85,
+            evidence=Evidence(
+                document_url=document_url,
+                search_name="synthetic row",
+                category="",
+                snippet_text="synthetic row",
+                pattern_name="family_sheet_parent_child_fact",
+            ),
+        ),
+        note,
+    )
+    return child, note
+
+
+def test_deferred_claim_is_restored_after_the_death_is_withdrawn():
+    """M081/S03: a child edge the crawl refused only because the parent's
+    then-recorded death preceded the birth is re-added once the retraction
+    removes that death -- the order-dependence fix -- and the INV-03 refusal
+    note goes with it."""
+    graph = PersonGraph()
+    # Two independently documented children are the evidence that proves the
+    # death false; the refused child is the claim the restore re-adds.
+    parent, children = _family_with_one_death(graph, [_DOC_A, _DOC_B])
+    child, note = _deferred_child_claim(
+        graph, parent, "Friedrich", _DOC_C, "1 Jan 1872",
+    )
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert parent.death_year is None
+    for recorded in (*children, child):
+        assert _has_edge(graph, parent.id, recorded.id, "parent-child")
+    assert note not in child.notes
+    restored = _changes(changes, "restore-edge")
+    assert len(restored) == 1
+    assert restored[0].reason == "deferred-parent-death"
+    assert restored[0].person_id == child.id
+    assert restored[0].related_ids == (parent.id,)
+    # Consumed: a second pass has nothing left to restore.
+    assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
+
+
+def test_deferred_claim_stays_refused_when_the_death_survives():
+    """The restore asks the same chronology question on the final graph: an
+    uncontested death the children do not contradict still rejects the edge,
+    and the INV-03 note stays on the child."""
+    graph = PersonGraph()
+    parent = _sourced_person(
+        graph, "Peter", "Kienholz",
+        documents={"death_year": _DOC_DEATH},
+        birth_year="15 May 1844", death_year="28 Dec 1864",
+    )
+    # A second document restating the same year corroborates the death, so
+    # the retraction must not fire and nothing can make the edge admissible.
+    graph.merge_person_attrs(
+        parent.id,
+        fact_sources={"death_year": _source(_DOC_A)},
+        death_year="28 Dec 1864",
+    )
+    parent = graph.get_person(parent.id)
+    child, note = _deferred_child_claim(
+        graph, parent, "Gottlieb", _DOC_B, "1 Jan 1869",
+    )
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert parent.death_year == "28 Dec 1864"
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert note in child.notes
+    assert not _changes(changes, "restore-edge")
+    assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
+
+
+def test_deferred_claim_stays_refused_when_the_child_already_has_two_parents():
+    """A death-order question is not a licence to overrule the structural
+    gate: when the child already carries two distinct parents, restoring the
+    refused third edge is still refused, the note stays, and the claim is
+    consumed."""
+    graph = PersonGraph()
+    parent, children = _family_with_one_death(graph, [_DOC_A, _DOC_B])
+    child, note = _deferred_child_claim(
+        graph, parent, "Friedrich", _DOC_C, "1 Jan 1872",
+    )
+    # Two other recorded parents fill the child's parent slots.
+    first = _person(graph, "Adam", "Kienholz")
+    second = _person(graph, "Eva", "Kienholz")
+    _edge(graph, first.id, child.id, "parent-child")
+    _edge(graph, second.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    # The death is withdrawn from the independently documented children...
+    assert parent.death_year is None
+    assert len(_changes(changes, "withhold-death")) == 1
+    # ...but this edge is not one of them: three parents stay rejected.
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert note in child.notes
+    assert not _changes(changes, "restore-edge")
+    assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
 
 
 # ---------------------------------------------------------------------------

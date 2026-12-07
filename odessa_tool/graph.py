@@ -49,6 +49,7 @@ from .sanity import (
     MAX_FATHER_CHILD_GAP_YEARS,
     MAX_LIFESPAN_YEARS,
     MAX_MOTHER_CHILD_GAP_YEARS,
+    MAX_POSTHUMOUS_BIRTH_YEARS,
     MIN_MARRIAGE_AGE_YEARS,
     MIN_PARENT_CHILD_GAP_YEARS,
     check_parent_child,
@@ -215,6 +216,25 @@ class FamilyConsistencyChange:
     related_ids: tuple[str, ...] = ()
     birth_year: str | None = None
     death_year: str | None = None
+
+
+@dataclass(frozen=True)
+class DeferredParentChildClaim:
+    """A stated parent-child edge the crawl refused because the parent's
+    currently recorded death precedes the child's birth (M081/S03).
+
+    The crawl-time refusal is order-dependent: the same family read in
+    another order records the edge before the death is known, and a later
+    document can prove the death false. Keeping the exact edge (both endpoint
+    ids, the row's own evidence and statement) lets the post-crawl retraction
+    reconsider it without re-deriving an identity from a display name. The
+    ``note`` is the INV-03 explanation written on the child at refusal time,
+    removed again when the edge is restored. This is crawl-session state on
+    the graph, consumed by one ``reconcile_family_consistency`` call and never
+    exported.
+    """
+    relationship: Relationship
+    note: str
 
 _YEAR_RE = re.compile(r"(\d{3,4})")
 
@@ -1113,6 +1133,13 @@ class PersonGraph:
         self._marriage_version: int = 0
         self._marriage_years_version: int | None = None
         self._marriage_years_by_person: dict[str, list[int | None]] = {}
+        # M081/S03: parent-child claims the crawl refused only because the
+        # parent's currently recorded death precedes the child's birth. The
+        # refusal depends on document order, so the exact edge is kept here
+        # for the post-crawl retraction to reconsider once every stated
+        # child is known. Consumed by reconcile_family_consistency; never
+        # consulted by a lineage/kinship/export projection.
+        self._deferred_parent_child_claims: list[DeferredParentChildClaim] = []
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -3635,6 +3662,33 @@ class PersonGraph:
         """
         return self._marriages.get(frozenset({person_a_id, person_b_id}))
 
+    def defer_parent_child_claim(self, rel: Relationship, note: str) -> None:
+        """Keep a parent-child claim refused only on the parent's currently
+        recorded death (M081/S03).
+
+        ``reconcile_family_consistency`` consumes these claims after
+        ``_retract_death_contradicted_by_family``: a retracted (or contested)
+        death makes the edge admissible again, and the exact edge is
+        re-added. Deduped on the edge's own evidence identity so re-reading
+        one document cannot stack copies.
+        """
+        if rel.type != "parent-child" or rel.person_a == rel.person_b:
+            return
+        key = (
+            rel.person_a, rel.person_b,
+            rel.evidence.document_url, rel.evidence.pattern_name,
+        )
+        for claim in self._deferred_parent_child_claims:
+            existing = claim.relationship
+            if (
+                existing.person_a, existing.person_b,
+                existing.evidence.document_url, existing.evidence.pattern_name,
+            ) == key:
+                return
+        self._deferred_parent_child_claims.append(
+            DeferredParentChildClaim(relationship=rel, note=note)
+        )
+
     def add_relationship(self, rel: Relationship) -> None:
         if self.relationship_from_evidence(
             rel.person_a, rel.person_b, rel.type,
@@ -5030,6 +5084,19 @@ class PersonGraph:
             # pre-M076/S02 behaviour the rollback restores is exactly the
             # same-sex FAM export slotting with its review note.
             self._withhold_same_sex_parent_edges(changes, log)
+        # M081/S03: a lone death that the person's own dated children prove
+        # false is the wrong side of the contradiction. Withhold the death
+        # fact and keep the child edges, BEFORE the chronological pass rejects
+        # those edges on the very death that cannot be right. Runs after every
+        # duplicate merge so the children (and their birth documents) are the
+        # consolidated identities, and reads the final graph so the decision
+        # does not depend on document or edge order.
+        self._retract_death_contradicted_by_family(changes, log)
+        # M081/S03 terminal half of the same repair: a parent-child claim the
+        # crawl refused only on the (now retracted or contested) death is
+        # restored before the chronological pass, whose birth/death
+        # arithmetic then never rejects it.
+        self._restore_deferred_parent_child_claims(changes, log)
         # M081/S01: document-order-independent grandmother gate. Deliberately
         # after every duplicate merge (so the father's recorded parents are
         # consolidated) and before the chronological withhold, which then
@@ -7257,6 +7324,35 @@ class PersonGraph:
             # M073/S02: the unions now name the keeper, so the marriage-year
             # projection keyed on the old endpoint is stale.
             self._marriage_version += 1
+
+        # M081/S03: a deferred parent-child claim holds the same endpoint ids
+        # the moved edges use, so it follows the merge the same way -- a
+        # claim naming the survivor would otherwise be dropped with the
+        # duplicate node.
+        if self._deferred_parent_child_claims:
+            self._deferred_parent_child_claims = [
+                replace(
+                    claim,
+                    relationship=replace(
+                        claim.relationship,
+                        person_a=(
+                            keeper_id
+                            if claim.relationship.person_a == duplicate_id
+                            else claim.relationship.person_a
+                        ),
+                        person_b=(
+                            keeper_id
+                            if claim.relationship.person_b == duplicate_id
+                            else claim.relationship.person_b
+                        ),
+                    ),
+                )
+                if duplicate_id in (
+                    claim.relationship.person_a, claim.relationship.person_b,
+                )
+                else claim
+                for claim in self._deferred_parent_child_claims
+            ]
 
         # Remove the duplicate's edges and node before re-adding moved edges,
         # so a new edge cannot be confused with one of its own old copies.
@@ -9565,6 +9661,164 @@ class PersonGraph:
                     death_year=other.death_year if other else None,
                 )
                 break
+
+    def _retract_death_contradicted_by_family(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a lone stated death that the person's own dated children
+        prove false (M081/S03).
+
+        The measured corpus shape: one death-register row states the
+        father's death in 1864, while nine children born 1865-1881 cite the
+        birth registers that name him as their father. ``check_parent_child``
+        then rejects each child edge ("parent died N years before child's
+        birth"), which fragments the family: the children export on a
+        husbandless FAM and the stated marriage on another -- and the edge
+        withhold acts on the wrong side of the contradiction, because the
+        DEATH is the fact that cannot be true.
+
+        The check is deliberately narrow, so an ordinary misassigned child or
+        a single mistyped date still takes the existing edge withhold:
+
+        * the death is ONE statement -- a second document restating the same
+          year corroborates it, and a number of children cannot outvote a
+          corroborated death (matching ``_death_year_is_contested``'s
+          silence-not-contradiction rule);
+        * at least TWO children are dated beyond the one-year posthumous
+          allowance, and each edge is otherwise chronologically plausible
+          (the only ``check_parent_child`` failure is the death arm, never a
+          birth gap);
+        * those children's winning birth statements cite at least TWO
+          distinct documents, none of them the death's own document -- the
+          contradiction is independently corroborated rather than one
+          register disagreeing with itself.
+
+        When it fires, the death facts are withheld
+        (``_withhold_death_facts``, the same INV-03 shape: reject the fact,
+        keep the person) and the edges stay. Deterministic and
+        order-independent: it reads the final graph, iterates ids in numeric
+        order, and each parent is judged from its own children, so no earlier
+        withhold in the same pass can flip the decision."""
+        _, children_by, _ = self._family_index()
+        posthumous = MAX_POSTHUMOUS_BIRTH_YEARS
+        for parent_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            if parent_id not in self._people:
+                continue
+            parent = self._people[parent_id]
+            death = parse_date(parent.death_year)
+            if death is None:
+                continue
+            death_statements = parent.statements_for("death_year")
+            if len(death_statements) != 1:
+                continue
+            death_document = death_statements[0].document_url
+            contradicting: list[tuple[str, str]] = []
+            child_ids = set(children_by.get(parent_id, ()))
+            for child_id in sorted(
+                child_ids,
+                key=lambda pid: int(pid[1:]),
+            ):
+                child = self._people.get(child_id)
+                if child is None:
+                    continue
+                violation = check_parent_child(parent, child)
+                if (
+                    violation is None
+                    or "before child's birth" not in violation.reason
+                ):
+                    continue
+                child_birth = parse_date(child.birth_year)
+                if (
+                    child_birth is None
+                    or child_birth.year - death.year <= posthumous
+                ):
+                    continue
+                winner = child.winner_statement("birth_year")
+                if winner is None or not winner.document_url:
+                    continue
+                contradicting.append((child_id, winner.document_url))
+            if len(contradicting) < 2:
+                continue
+            independent = {
+                url for _, url in contradicting if url != death_document
+            }
+            if len(independent) < 2:
+                continue
+            withheld_year = self._withhold_death_facts(parent_id)
+            if withheld_year is None:  # defensive: the parse above succeeded
+                continue
+            note = (
+                "Family consistency pass withheld this person's stated death "
+                f"({withheld_year}): {len(contradicting)} dated children are "
+                "each recorded by a different document after that year, so "
+                "the death cannot be this person's -- verify against the "
+                "source documents."
+            )
+            if note not in parent.notes:
+                parent.notes.append(note)
+            self._record_consistency_change(
+                changes, logger,
+                action="withhold-death",
+                reason="contradicted-by-dated-children",
+                person_id=parent_id,
+                related_ids=tuple(child_id for child_id, _ in contradicting),
+                birth_year=parent.birth_year,
+                death_year=withheld_year,
+            )
+
+    def _restore_deferred_parent_child_claims(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Re-add a parent-child claim the crawl refused on the parent's
+        now-retracted (or contested) death (M081/S03).
+
+        The crawl gate refuses an edge as soon as the parent's currently
+        recorded death precedes the child's birth, so the answer depends on
+        document order. This pass asks the same question once, on the final
+        graph, after ``_retract_death_contradicted_by_family`` has removed a
+        lone death that the person's own dated children prove false, and
+        after the S02 contested-death rule has decided that a
+        multiply-stated death is not a contradiction. An edge whose parent
+        still carries an uncontested early death stays refused, with its
+        INV-03 note; a structurally impossible edge (a cycle, a third
+        parent) stays refused too, because that is not a death-order
+        question.
+
+        Claims are consumed whether restored or not, so a second reconcile
+        call finds none and returns ``[]``."""
+        if not self._deferred_parent_child_claims:
+            return
+        claims = self._deferred_parent_child_claims
+        self._deferred_parent_child_claims = []
+        for claim in claims:
+            rel = claim.relationship
+            parent = self._people.get(rel.person_a)
+            child = self._people.get(rel.person_b)
+            if parent is None or child is None or parent is child:
+                continue
+            violation = check_parent_child(parent, child)
+            if violation is not None:
+                if not (
+                    "before child's birth" in violation.reason
+                    and _death_year_is_contested(parent)
+                ):
+                    continue
+            structural = self.check_structural_integrity(
+                rel.person_a, rel.person_b, "parent-child",
+            )
+            if structural is not None:
+                continue
+            self.add_relationship(rel)
+            if claim.note in child.notes:
+                child.notes.remove(claim.note)
+            self._record_consistency_change(
+                changes, logger,
+                action="restore-edge",
+                reason="deferred-parent-death",
+                person_id=rel.person_b,
+                related_ids=(rel.person_a,),
+                birth_year=child.birth_year,
+            )
 
     def _withhold_impossible_parent_child_edges(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
