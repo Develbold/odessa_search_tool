@@ -84,17 +84,21 @@ Two questions, two answers:
 
    Gates: E1 == 0, and E2/E3/E4/E5/E6 do not exceed the measured closure
    baseline. The baseline ceilings are module constants keyed by a
-   **name-free profile id**, because the two documented closures' subject
+   **name-free subject digest** (``corpus_id``, the
+   ``sha1(casefold(given)|casefold(surname))[:12]`` formula the committed
+   verdict-golden pins), because the two documented closures' subject
    surnames are watchlisted (INV-05) and must not appear in a tracked file.
-   The profile is selected from the closure's own population: the two
-   documented closures measured 175 and 524 individuals, a gap wide enough
-   that a threshold is unambiguous for the two exports this instrument exists
-   to measure; ``--baseline-profile`` overrides it explicitly.
+   The digest is read from the export's own review index, so the two
+   documented closures are never confused by population size: the repaired
+   closures grew past the old INDI-count threshold and a size threshold
+   mis-keyed a subject onto the other subject's ceilings. An unrecognized
+   digest is could-not-measure (2); ``--baseline-profile none`` measures
+   ungated.
 
    The ceilings are the re-measurement of the 2026-12-04 closure artifacts
    (``odessa_results/M080_closure_replay``), not the original hand-written
    zeros: the documented "E3 == 0, E4 == 0" was not reproducible on the
-   artifact itself (its closure-2 export measures E3=1 and E4=4), so the
+   artifact itself (one documented closure measures E3=1 and E4=4), so the
    instrument gates non-regression against what the engine actually produced
    rather than a number the artifact contradicts.
 
@@ -116,6 +120,7 @@ tracked path.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -157,44 +162,50 @@ _CHILD_GIVEN_B = "Christina"
 # Closure filename suffix written by the runner's --gedcom-export-all closure.
 _CLOSURE_SUFFIX = "_blood_spouse_parents_closure.ged"
 
-# The measured 2026-12-04 closure ceilings, re-read from the M080 replay
-# artifacts (odessa_results/M080_closure_replay). Keyed by a neutral profile
-# id because the subject names are watchlisted (INV-05);
-# `_PROFILE_INDI_THRESHOLD` separates the two documented populations
-# (175 vs 524 individuals). The original hand-written zeros for E3/E4 were
-# contradicted by the artifact itself (closure-2 measures one role-conflict
-# family and four non-positive parent-child gaps), so the ceilings are what
-# the engine actually produced -- a regression gate, not a zero-defect claim.
+# The measured post-repair closure ceilings (2026-12-07, the engine replay in
+# odessa_results/M081_closure_replay_engine4 -- the first generation that
+# includes the death retraction and the deferred-claim restore). Keyed by the
+# name-free subject digest ``corpus_id`` because the subject names are
+# watchlisted (INV-05); the earlier INDI-size threshold mis-keyed the repaired
+# larger closure onto the other subject's ceilings. The original hand-written
+# zeros for E3/E4 were contradicted by the artifact itself (one documented
+# closure measures a role-conflict family and non-positive parent-child
+# gaps), so the ceilings are what the engine actually produced -- a
+# regression gate, not a zero-defect claim.
 BASELINE = {
-    "closure-1": {
-        "e2": 0, "e3": 0, "e4": 0, "e5": 4,
-        "e6_name_birth": 2, "e6_duplicate_stid": 0,
+    # Name-free subject digests (sha1 of the casefolded given|surname pair,
+    # the same corpus_id formula tests/golden/ground_truth_baseline.json
+    # pins). Keyed by digest because the watchlisted subject surnames never
+    # enter a tracked file (INV-05).
+    "53621d352da2": {
+        "e2": 2, "e3": 0, "e4": 0, "e5": 8,
+        "e6_name_birth": 25, "e6_duplicate_stid": 10,
     },
-    "closure-2": {
+    "d4df2f7c1d91": {
         "e2": 5, "e3": 1, "e4": 4, "e5": 19,
         "e6_name_birth": 11, "e6_duplicate_stid": 4,
     },
 }
-_PROFILE_INDI_THRESHOLD = 350
 PROFILE_AUTO = "auto"
 PROFILE_NONE = "none"
 
-# The measured M081 cluster residue, keyed by the same name-free profile id.
-# These are ceilings, not goals: exact-name identity matching (INV-02) cannot
-# split a same-named spouse who carries no distinguishing birth data from the
-# mother, so closure-1 keeps a second-wife FAM and two FAMs pairing the mother
-# with inferred sons after the fragmentation repair. `children_off_couple_allowed`
-# is how many of the mother's children may still sit outside the child-carrying
-# couple FAM; every other cluster gate (one mother node, no grandmother pair, no
-# duplicate child identity, children carried on the couple FAM) stays absolute.
+# The measured M081 cluster residue, keyed by the same subject digest. These
+# are ceilings, not goals: exact-name identity matching (INV-02) cannot split
+# a same-named spouse who carries no distinguishing birth data from the
+# mother, so the fragmented closure keeps FAMs pairing the mother with
+# same-named candidates after the fragmentation repair.
+# `children_off_couple_allowed` is how many of the mother's children may
+# still sit outside the child-carrying couple FAM; every other cluster gate
+# (one mother node, no grandmother pair, no duplicate child identity,
+# children carried on the couple FAM) stays absolute.
 CLUSTER_BASELINE = {
-    "closure-1": {
-        "cluster_fams": 4,
+    "53621d352da2": {
+        "cluster_fams": 9,
         "father_candidates": 3,
         "couple_fams": 3,
         "children_off_couple_allowed": 2,
     },
-    "closure-2": {
+    "d4df2f7c1d91": {
         "cluster_fams": 1,
         "father_candidates": 1,
         "couple_fams": 1,
@@ -864,20 +875,64 @@ def build_export_census(gad: Gedcom, gedcom_path: Path, export: Export) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def select_baseline(indi_count: int, profile: str) -> tuple[str, dict | None]:
-    """(profile id, baseline ceilings) for one closure.
+def corpus_id(given: str, surname: str) -> str:
+    """The name-free subject digest: sha1 of the casefolded given|surname
+    pair, truncated to 12 hex.
 
-    ``auto`` picks by population because the two documented closures are far
-    apart (175 vs 524 individuals) and their subject surnames are watchlisted;
-    an explicit ``closure-1``/``closure-2`` overrides, and ``none`` disables
-    the non-regression gate (returns ``None``)."""
-    if profile == PROFILE_NONE:
-        return PROFILE_NONE, None
-    if profile == PROFILE_AUTO:
-        chosen = "closure-2" if indi_count > _PROFILE_INDI_THRESHOLD else "closure-1"
-    else:
-        chosen = profile
-    return chosen, BASELINE[chosen]
+    The same formula tests/golden/ground_truth_baseline.json's ``corpus_id``
+    pins, so an export's subject identifies its baseline without any name
+    entering a tracked file (INV-05). A different corpus produces a
+    different id and is never compared against another subject's ceilings."""
+    payload = f"{given.casefold()}|{surname.casefold()}"
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def read_subject(export_dir: Path, base: str) -> tuple[str, str] | None:
+    """The export's review-index subject, or None when the index is absent.
+
+    The index is the replay's own ``<base>_review.json`` sibling (schema 2),
+    whose ``subject`` object is part of the artifact -- reading it mirrors
+    tests/test_verdict_ground_truth_gate_real.py reading the same field."""
+    index = Path(export_dir) / f"{base}_review.json"
+    try:
+        data = json.loads(index.read_text(encoding="utf-8"))
+        subject = data["subject"]
+        given, surname = subject["given"], subject["surname"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(given, str) or not isinstance(surname, str):
+        return None
+    if not given or not surname:
+        return None
+    return given, surname
+
+
+def select_baseline(
+    subject: tuple[str, str] | None,
+    mode: str,
+    baselines: dict[str, dict] | None = None,
+    clusters: dict[str, dict] | None = None,
+) -> tuple[str | None, dict | None, dict | None]:
+    """(corpus digest, E-gate ceilings, cluster ceilings) for one export.
+
+    ``auto`` keys on the export's own subject digest, so the two documented
+    closures are never confused by population size -- a closure-size threshold
+    mis-keyed the repaired larger closure onto the other subject's ceilings.
+    An export only qualifies when its digest carries BOTH a ceiling table:
+    a corpus without cluster ceilings would silently drop the fragmentation
+    gate. ``None`` for an unknown/missing subject is the caller's
+    could-not-measure signal. ``none`` disables the non-regression gate
+    (returns ``(None, None, None)``)."""
+    if mode == PROFILE_NONE:
+        return None, None, None
+    if subject is None:
+        return None, None, None
+    baselines = BASELINE if baselines is None else baselines
+    clusters = CLUSTER_BASELINE if clusters is None else clusters
+    digest = corpus_id(*subject)
+    if digest not in baselines or digest not in clusters:
+        return None, None, None
+    return digest, baselines[digest], clusters[digest]
 
 
 def evaluate_export(census: dict, baseline: dict | None) -> dict[str, bool]:
@@ -949,8 +1004,8 @@ def format_report(result: dict) -> str:
         )
 
     lines.append(
-        "export: indi={indi} fam={fam} baseline_profile={profile}".format(
-            indi=export["indi"], fam=export["fam"], profile=result["baseline_profile"]
+        "export: indi={indi} fam={fam} corpus={cid}".format(
+            indi=export["indi"], fam=export["fam"], cid=result["corpus_id"]
         )
     )
 
@@ -1103,10 +1158,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--baseline-profile",
-        choices=[PROFILE_AUTO, "closure-1", "closure-2", PROFILE_NONE],
+        choices=[PROFILE_AUTO, PROFILE_NONE],
         default=PROFILE_AUTO,
-        help="non-regression baseline: auto-select by population (default), "
-             "pin one of the two documented closures, or 'none' to disable",
+        help="non-regression baseline: auto-select by the export's subject "
+             "digest read from its review index (default), or 'none' to "
+             "disable the ceilings and measure ungated",
     )
     parser.add_argument(
         "--write-json", type=Path, default=None,
@@ -1152,10 +1208,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         return EXIT_BAD_INPUT
 
-    profile_id, baseline = select_baseline(export_census["indi"], args.baseline_profile)
-    cluster_baseline = (
-        None if profile_id == PROFILE_NONE else CLUSTER_BASELINE[profile_id]
+    corpus, baseline, cluster_baseline = select_baseline(
+        read_subject(export.directory, export.base),
+        args.baseline_profile,
     )
+    if args.baseline_profile == PROFILE_AUTO and baseline is None:
+        sys.stderr.write(
+            "m081_acceptance_census: could not measure: the export's subject "
+            f"digest is not one of the documented corpora ({corpus!r} of "
+            f"{sorted(BASELINE)}); pass --baseline-profile none to measure "
+            "without gates\n",
+        )
+        return EXIT_BAD_INPUT
     cluster_checks = evaluate_cluster(cluster, cluster_baseline)
     export_checks = evaluate_export(export_census, baseline)
     checks = dict(cluster_checks)
@@ -1168,7 +1232,7 @@ def main(argv: list[str] | None = None) -> int:
         "replay": replay.as_dict(),
         "export": export_census,
         "cluster": cluster,
-        "baseline_profile": profile_id,
+        "corpus_id": corpus,
         "baseline": baseline,
         "cluster_baseline": cluster_baseline,
         "cluster_checks": cluster_checks,

@@ -25,8 +25,10 @@ never needed and no real name enters a fixture. Every export is written to
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -207,6 +209,48 @@ def _write_export(directory: Path, gedcom_text: str, report: dict | None) -> Pat
             json.dumps(report), encoding="utf-8"
         )
     return directory
+
+
+# A synthetic pool subject (Rosina/Steynmark live in the fixtures above) whose
+# digest is NOT one of the committed corpora: main-level tests patch the
+# baseline tables onto this digest, so the auto-selection wiring runs without
+# any real subject name in a tracked file.
+_SYNTH_SUBJECT = (_MOTHER_GIVEN, _MOTHER_SURNAME_A)
+_SYNTH_DIGEST = hashlib.sha1(
+    f"{_MOTHER_GIVEN.casefold()}|{_MOTHER_SURNAME_A.casefold()}".encode()
+).hexdigest()[:12]
+
+
+def _with_review_index(directory: Path) -> Path:
+    """Write the review index a real replay export carries, naming the
+    synthetic subject."""
+    (directory / "Base_review.json").write_text(
+        json.dumps({
+            "schema_version": 2,
+            "subject": {"given": _SYNTH_SUBJECT[0], "surname": _SYNTH_SUBJECT[1]},
+        }),
+        encoding="utf-8",
+    )
+    return directory
+
+
+def _patch_documented_digests(
+    monkeypatch, baseline: dict | None = None, cluster: dict | None = None,
+) -> None:
+    """Point the module's committed tables at the synthetic subject digest,
+    so an auto-selected main() run exercises real wiring name-free."""
+    monkeypatch.setattr(MODULE, "BASELINE", {
+        **MODULE.BASELINE, _SYNTH_DIGEST: baseline or {
+            "e2": 0, "e3": 0, "e4": 0, "e5": 4,
+            "e6_name_birth": 2, "e6_duplicate_stid": 0,
+        },
+    })
+    monkeypatch.setattr(MODULE, "CLUSTER_BASELINE", {
+        **MODULE.CLUSTER_BASELINE, _SYNTH_DIGEST: cluster or {
+            "cluster_fams": 1, "father_candidates": 1,
+            "couple_fams": 1, "children_off_couple_allowed": 0,
+        },
+    })
 
 
 _CLEAN_REPORT = {
@@ -408,13 +452,16 @@ def test_cluster_baseline_does_not_relax_the_absolute_structural_gates(tmp_path)
 
 
 def test_cluster_baseline_ships_both_profiles_with_the_ceiling_keys():
-    for profile in ("closure-1", "closure-2"):
-        assert set(MODULE.CLUSTER_BASELINE[profile]) == {
+    for digest in MODULE.CLUSTER_BASELINE:
+        assert set(MODULE.CLUSTER_BASELINE[digest]) == {
             "cluster_fams",
             "father_candidates",
             "couple_fams",
             "children_off_couple_allowed",
         }
+    # A 12-hex digest only -- a name-bearing key would carry personal data
+    # (INV-05).
+    assert re.fullmatch(r"[0-9a-f]{12}", next(iter(MODULE.CLUSTER_BASELINE)))
 
 
 # ---------------------------------------------------------------------------
@@ -650,11 +697,12 @@ def test_main_degraded_replay_does_not_apply_gates(tmp_path, capsys, monkeypatch
 
 def test_main_live_request_fails(tmp_path, capsys, monkeypatch):
     _patch_cluster(monkeypatch)
-    directory = _write_export(
+    directory = _with_review_index(_write_export(
         tmp_path / "export",
         _cluster_gedcom(),
         {**_CLEAN_REPORT, "live_requests": 1},
-    )
+    ))
+    _patch_documented_digests(monkeypatch)
     rc = MODULE.main(["--export-dir", str(directory)])
     assert rc == MODULE.EXIT_GATE_FAILED
 
@@ -699,16 +747,33 @@ def test_main_json_mode_is_machine_readable(tmp_path, capsys, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_baseline_auto_selects_by_population():
-    assert MODULE.select_baseline(175, MODULE.PROFILE_AUTO)[0] == "closure-1"
-    assert MODULE.select_baseline(524, MODULE.PROFILE_AUTO)[0] == "closure-2"
+def test_baseline_auto_selects_by_subject_digest():
+    baselines = {_SYNTH_DIGEST: {"e1": 0}}
+    clusters = {_SYNTH_DIGEST: {"cluster_fams": 1}}
+
+    digest, baseline, cluster = MODULE.select_baseline(
+        None, MODULE.PROFILE_AUTO, baselines, clusters,
+    )
+    assert (digest, baseline, cluster) == (None, None, None)
+
+    digest, baseline, cluster = MODULE.select_baseline(
+        _SYNTH_SUBJECT, MODULE.PROFILE_AUTO, baselines, clusters,
+    )
+    assert digest == _SYNTH_DIGEST
+    assert baseline == {"e1": 0}
+    assert cluster == {"cluster_fams": 1}
 
 
-def test_baseline_override_and_none():
-    assert MODULE.select_baseline(524, "closure-1")[0] == "closure-1"
-    profile, baseline = MODULE.select_baseline(524, MODULE.PROFILE_NONE)
-    assert profile == MODULE.PROFILE_NONE
-    assert baseline is None
+def test_baseline_auto_is_none_for_an_undocumented_subject():
+    assert MODULE.select_baseline(
+        _SYNTH_SUBJECT, MODULE.PROFILE_AUTO, {}, {_SYNTH_DIGEST: {}},
+    ) == (None, None, None)
+
+
+def test_baseline_none_mode_disables_ceilings():
+    assert MODULE.select_baseline(
+        _SYNTH_SUBJECT, MODULE.PROFILE_NONE, {_SYNTH_DIGEST: {"e1": 0}}, {},
+    ) == (None, None, None)
 
 
 def test_e6_over_baseline_fails_export_gate():
@@ -721,14 +786,22 @@ def test_e6_over_baseline_fails_export_gate():
         "e6_name_birth": {"count": 3},
         "e6_duplicate_stid": 0,
     }
-    checks = MODULE.evaluate_export(census, MODULE.BASELINE["closure-1"])
+    ceilings = {
+        "e2": 0, "e3": 0, "e4": 0, "e5": 4,
+        "e6_name_birth": 2, "e6_duplicate_stid": 0,
+    }
+    checks = MODULE.evaluate_export(census, ceilings)
     assert checks["e6_name_birth_within_baseline"] is False
     assert checks["e1_zero"] is True
 
 
 def test_e3_and_e4_are_non_regression_ceilings_not_zero_gates():
-    """The measured artifact carries E3/E4 cases; the closure-2 profile must
+    """The measured artifact carries E3/E4 cases; a profile's own ceilings
     tolerate exactly its own count and reject one more."""
+    ceilings = {
+        "e2": 5, "e3": 1, "e4": 4, "e5": 19,
+        "e6_name_birth": 11, "e6_duplicate_stid": 4,
+    }
     census = {
         "e1": {"count": 0},
         "e2": {"count": 5},
@@ -738,15 +811,26 @@ def test_e3_and_e4_are_non_regression_ceilings_not_zero_gates():
         "e6_name_birth": {"count": 11},
         "e6_duplicate_stid": 4,
     }
-    checks = MODULE.evaluate_export(census, MODULE.BASELINE["closure-2"])
+    checks = MODULE.evaluate_export(census, ceilings)
     assert all(checks.values()), checks
     assert "e3_zero" not in checks and "e4_zero" not in checks
 
     census["e3"]["count"] = 2
     census["e4"]["count"] = 5
-    checks = MODULE.evaluate_export(census, MODULE.BASELINE["closure-2"])
+    checks = MODULE.evaluate_export(census, ceilings)
     assert checks["e3_within_baseline"] is False
     assert checks["e4_within_baseline"] is False
+
+
+def test_documented_baselines_are_digest_keyed_pairs():
+    """The committed table keys are name-free 12-hex digests, and every
+    digest's E-gate ceilings have a matching cluster-ceiling entry -- an
+    auto-selected corpus without cluster ceilings would silently drop the
+    fragmentation gate."""
+    assert MODULE.BASELINE and MODULE.CLUSTER_BASELINE
+    assert set(MODULE.BASELINE) == set(MODULE.CLUSTER_BASELINE)
+    for digest in MODULE.BASELINE:
+        assert re.fullmatch(r"[0-9a-f]{12}", digest)
 
 
 def test_baseline_none_skips_non_regression_gates():
