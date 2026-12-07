@@ -11911,6 +11911,63 @@ the registry seam's zero-relationship-fact contract directly
 `test_the_relationship_fact_lists_stay_empty`) and documents this residual in
 the extraction-seam test's docstring. Fixtures are synthetic (INV-05).
 
+## 97. Closeout audit follow-ups from M082's review/security/tester pass (2026-12-06)
+
+**The finding.** The closeout validation was re-recorded after fresh
+review/security/tester audits; none blocked (verdicts APPROVE / LOW-risk),
+but four non-blocking items were deliberately left for follow-up rather than
+fixed mid-closeout:
+
+1. **The `chronicle-row-unreliable` drift guard is still behaviorally
+   unguarded.** The guard (`parsers_chronicle.py` ~line 727, `if not records:
+   raise ChronicleRefusal(REFUSAL_CHRONICLE_ROW)`) is reachable through a
+   measured path: `_CHRONICLE_ROW_RE` accepts digit-tainted name tokens
+   (`Anna2 Mustermann, born`) and clears the detector's 3-row floor, while
+   `_usable_given_first_name` rejects them, so detection-claims-but-no-records
+   is reachable and refuses by name. The only tests pin the constant string
+   and the adapter's mapping; no test feeds a real text that clears detection
+   yet yields zero records. (S02/S03 known limitation, re-measured at
+   closeout; the exact repro is a digit-tainted row plus clean sibling rows.)
+2. **INV-05's always-on audit is blind to given-first rows.**
+   `scripts/scan_personal_data.py` `extract_row_names` (lines ~469/~525) only
+   extracts sheet-label rows and register `SURNAME, Given` pairs; a given-first
+   chronicle row (`Anna Mustermann, born ...`) extracts zero names
+   (`extract_row_names(CHRONICLE_TEXT) == []`), so the four M082 files without
+   a per-file token guard (`test_non_bessarabian_chronicle.py`,
+   `test_crawl_chronicle_acceptance.py`,
+   `test_format_registry_integration.py`,
+   `test_non_bessarabian_format_registry.py`) rely on the operator watchlist
+   scan, which skips loudly when the watchlist is absent; only
+   `test_registers_chronicle.py`'s structural pool guard covers a given-first
+   shape today. Fixtures are synthetic now; the risk is a future real surname
+   re-entering a given-first row.
+3. **`parse_document`'s refusal docstring enumeration is stale.** It lists
+   ewz/gedlist/cem/spouse/renz/otherh/glueckbm and omits CHRONICLE (and the
+   other M071 satellites' vocabulary); pre-existing drift M082 extends rather
+   than introduces (odessa_tool/non_bessarabian.py ~line 834). Either extend
+   the list or replace it with a pointer to each module's refusal constants.
+4. **`CandidateFact.subject_name`'s docstring says "the person the crawl was
+   reading the document for", but for parent-child candidates every gated
+   projection (WAR/GLUECKBM/PROSE and now CHRONICLE) sets `subject_name` to
+   the parent (`odessa_tool/non_bessarabian.py` ~line 3438).** The S04 test
+   pins the parent-anchored convention, so the code is right and the
+   docstring is misleading (odessa_tool/candidate_facts.py ~line 193).
+
+**Why it matters.** 1 and 2 are the only paths by which a tracked fixture
+could carry a real given-first name without the always-on audit noticing (the
+watchlist scan is the second line of defense and is per-clone). 3 and 4 are
+documentation drift that costs the next parser milestone an hour each.
+
+**Where this is pinned / measured.** Tester audit of M082 closeout
+(2026-12-06): suite 208 passed on the six M082 test files, twice, byte-stable;
+INV-02/INV-03 guards confirmed present per file; census battery asserts
+CHRONICLE registered but has no per-format CHRONICLE candidate-yield counter
+test (fold into 1 when touched). Security audit: no I/O/network/shell/crypto
+surface added, regexes quantifier-bounded (no ReDoS), refusals fail-closed,
+INV-02/INV-03 hold, fixtures synthetic, log lines name-free (one pre-existing
+observation: the shared seam DEBUG line logs the document URL, which could
+embed a name in a path -- pre-existing convention, not M082).
+
 ## 98. The verdict-gate replay was missing the M085 rollback pin, not a stale cache (M088/S01 + M085, 2026-12-07)
 
 `tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
