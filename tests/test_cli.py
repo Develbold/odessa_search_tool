@@ -445,7 +445,13 @@ def test_derive_child_search_subjects_rollback_is_documented():
         line for line in readme.splitlines()
         if line.lstrip().startswith("| `--no-derive-child-search-subjects`")
     )
-    assert "pre-M085 crawl exactly" in row
+    # The rollback skips the derived searches; the placeholder-aware
+    # family-surname recovery is deliberately unconditional (a placeholder
+    # husband surname must never shadow the wife's stated one), so the row
+    # must NOT claim a byte-identical pre-M085 restore.
+    assert "skips the derived searches" in row
+    assert "unconditional" in row
+    assert "pre-M085 crawl exactly" not in row
 
 
 def test_no_derive_child_search_subjects_reaches_the_crawl_config(tmp_path, monkeypatch):

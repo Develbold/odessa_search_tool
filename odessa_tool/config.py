@@ -128,8 +128,11 @@ class CrawlConfig:
     # placeholder-guarded (INV-01/D-14), and a within-reach child already
     # enqueued at depth+1 is skipped so its descendants still expand (D264).
     # Default-ON, so it needs a field rollback like ``--strategy bfs`` and
-    # ``--no-fetch-documents``: ``False`` restores the pre-feature
-    # byte-identical crawl.
+    # ``--no-fetch-documents``. ``False`` skips the derived searches; the one
+    # pre-existing change the milestone also carries -- placeholder-aware
+    # family-surname recovery in extraction (a placeholder husband surname
+    # cell no longer shadows the wife's stated surname) -- stays
+    # unconditional and is NOT part of this rollback.
     derive_child_search_subjects: bool = True
 
     # Politeness

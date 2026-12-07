@@ -317,7 +317,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "row names no surname, so the family sheet is the only place the pair can "
              "be derived; the child is then searched for its own facts exactly like an "
              "explicit --search-subject or recall seed. The derivation is subject-relative "
-             "and placeholder-guarded. Turning this off restores the pre-M085 crawl exactly",
+             "and placeholder-guarded. Turning this off skips the derived searches; the "
+             "one pre-existing change this milestone also carries -- placeholder-aware "
+             "family-surname recovery in extraction -- stays unconditional, so a sheet "
+             "whose husband surname cell is a placeholder derives the wife's surname "
+             "either way",
     )
     parser.add_argument("--village-filter", action="append", default=[], help="Only keep hits mentioning this place (repeatable)")
     parser.add_argument("--output-dir", type=Path, default=Path("odessa_results"), help="Directory for output files")
