@@ -184,7 +184,13 @@ def _cluster_gedcom(
         )
         records.append(_fam("@F2@", wife="@I7@", children=("@I5@",)))
     if two_fams:
-        records.append(_fam("@F3@", wife="@I4@", children=("@I6@",)))
+        records += [
+            _indi(
+                "@I12@", f"{_CHILD_B_GIVEN} /{_FATHER_SURNAME}/", birth=1878,
+                famc=("@F3@",),
+            ),
+            _fam("@F3@", wife="@I4@", children=("@I12@",)),
+        ]
     if inferred:
         records.append(_fam("@F4@", husb="@I1@", wife="@I2@"))
     if residual:
@@ -247,8 +253,7 @@ def _patch_documented_digests(
     })
     monkeypatch.setattr(MODULE, "CLUSTER_BASELINE", {
         **MODULE.CLUSTER_BASELINE, _SYNTH_DIGEST: cluster or {
-            "cluster_fams": 1, "father_candidates": 1,
-            "couple_fams": 1, "children_off_couple_allowed": 0,
+            "children_off_couple_allowed": 0,
         },
     })
 
@@ -297,7 +302,7 @@ def test_folded_one_fam_cluster_passes_every_gate(tmp_path):
     assert all(MODULE.evaluate_cluster(cluster).values())
 
 
-def test_split_mother_fails_single_node_and_single_fam(tmp_path):
+def test_split_mother_fails_single_node(tmp_path):
     directory = _write_export(
         tmp_path / "export", _cluster_gedcom(split=True), _CLEAN_REPORT
     )
@@ -306,10 +311,14 @@ def test_split_mother_fails_single_node_and_single_fam(tmp_path):
 
     assert cluster["mother_nodes"] == 2
     assert checks["mother_single_node"] is False
-    assert checks["cluster_single_fam"] is False
+    # The one-FAM contract is about the {father, mother} pair, so the second
+    # mother node does not manufacture a second couple FAM.
+    assert cluster["father_candidates"] == 1
+    assert cluster["couple_fams"] == 1
+    assert checks["couple_fam_unique"] is True
 
 
-def test_two_fams_for_one_mother_fails_single_fam(tmp_path):
+def test_extra_mother_fam_leaves_a_child_off_the_couple_fam(tmp_path):
     directory = _write_export(
         tmp_path / "export", _cluster_gedcom(two_fams=True), _CLEAN_REPORT
     )
@@ -317,9 +326,12 @@ def test_two_fams_for_one_mother_fails_single_fam(tmp_path):
     checks = MODULE.evaluate_cluster(cluster)
 
     assert cluster["mother_nodes"] == 1
+    assert cluster["father_candidates"] == 1
+    assert cluster["couple_fams"] == 1
     assert cluster["cluster_fams"] == 2
-    assert checks["mother_single_node"] is True
-    assert checks["cluster_single_fam"] is False
+    assert checks["couple_fam_unique"] is True
+    assert cluster["children_off_couple_fam"] == 1
+    assert checks["children_carried_by_couple_fam"] is False
 
 
 def test_inferred_son_mother_fam_fails(tmp_path):
@@ -381,20 +393,19 @@ def test_duplicate_named_variant_child_fails(tmp_path):
 
 
 def test_children_on_couple_fam_counts_the_child_carrying_fam(tmp_path):
-    """The fragmentation metric must survive the documented INV-02 residue.
-
-    A same-named spouse with no distinguishing birth data cannot be split from
-    the mother without similarity matching, so a closure can carry more than
-    one couple FAM after the repair. What the milestone measures is *where the
-    mother's children live*, so the child-carrying FAM is the measurement --
-    not "the only FAM, or nothing", which read 0 both before and after the
-    repair on the measured closure."""
+    """The father is the mother's ``Peter`` husband, so the residue does not
+    turn into extra couple FAMs: exactly one FAM pairs Peter with the mother,
+    and the two children of the mother's other marriages are the measured
+    off-FAM residue."""
     directory = _write_export(
         tmp_path / "export", _cluster_gedcom(residual=True), _CLEAN_REPORT
     )
     cluster = _cluster(directory)
 
-    assert cluster["couple_fams"] == 3
+    assert cluster["mother_husbands"] == 3
+    assert cluster["father_candidates"] == 1
+    assert cluster["father_id"] == "@I1@"
+    assert cluster["couple_fams"] == 1
     assert cluster["couple_fam_id"] == "@F1@"
     assert cluster["couple_fam_children"] == 2
     assert cluster["children_total"] == 4
@@ -407,28 +418,19 @@ def test_cluster_baseline_ceilings_gate_the_documented_residue(tmp_path):
         tmp_path / "export", _cluster_gedcom(residual=True), _CLEAN_REPORT
     )
     cluster = _cluster(directory)
-    baseline = {
-        "cluster_fams": 3,
-        "father_candidates": 3,
-        "couple_fams": 3,
-        "children_off_couple_allowed": 2,
-    }
+    baseline = {"children_off_couple_allowed": 2}
 
     checks = MODULE.evaluate_cluster(cluster, baseline)
     assert all(checks.values()), checks
-    for strict in ("cluster_single_fam", "father_unique", "couple_fam_unique"):
-        assert strict not in checks
+    # The structural gates stay absolute under a residue ceiling.
+    for strict in ("father_unique", "couple_fam_unique"):
+        assert checks[strict] is True
 
     worse = dict(cluster)
-    worse["cluster_fams"] = 4
-    worse["father_candidates"] = 4
-    worse["couple_fams"] = 4
     worse["children_off_couple_fam"] = 3
     checks = MODULE.evaluate_cluster(worse, baseline)
-    assert checks["cluster_fams_within_baseline"] is False
-    assert checks["father_candidates_within_baseline"] is False
-    assert checks["couple_fams_within_baseline"] is False
     assert checks["children_carried_by_couple_fam"] is False
+    assert checks["father_unique"] is True
 
 
 def test_cluster_baseline_does_not_relax_the_absolute_structural_gates(tmp_path):
@@ -440,12 +442,7 @@ def test_cluster_baseline_does_not_relax_the_absolute_structural_gates(tmp_path)
         _CLEAN_REPORT,
     )
     cluster = _cluster(directory)
-    baseline = {
-        "cluster_fams": 3,
-        "father_candidates": 3,
-        "couple_fams": 3,
-        "children_off_couple_allowed": 2,
-    }
+    baseline = {"children_off_couple_allowed": 2}
     checks = MODULE.evaluate_cluster(cluster, baseline)
     assert checks["no_inferred_spouse_pair"] is False
     assert checks["mother_single_node"] is True
@@ -454,9 +451,6 @@ def test_cluster_baseline_does_not_relax_the_absolute_structural_gates(tmp_path)
 def test_cluster_baseline_ships_both_profiles_with_the_ceiling_keys():
     for digest in MODULE.CLUSTER_BASELINE:
         assert set(MODULE.CLUSTER_BASELINE[digest]) == {
-            "cluster_fams",
-            "father_candidates",
-            "couple_fams",
             "children_off_couple_allowed",
         }
     # A 12-hex digest only -- a name-bearing key would carry personal data
@@ -714,6 +708,23 @@ def test_main_missing_closure_is_bad_input(tmp_path):
     assert rc == MODULE.EXIT_BAD_INPUT
 
 
+def test_main_unexpected_failure_is_could_not_measure(tmp_path, capsys, monkeypatch):
+    """An instrument crash must not masquerade as a measured red."""
+    directory = _write_export(tmp_path / "export", _cluster_gedcom(), _CLEAN_REPORT)
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("synthetic instrument bug")
+
+    monkeypatch.setattr(MODULE, "build_cluster_census", _boom)
+    rc = MODULE.main(
+        ["--export-dir", str(directory), "--baseline-profile", MODULE.PROFILE_NONE]
+    )
+    captured = capsys.readouterr()
+    assert rc == MODULE.EXIT_BAD_INPUT
+    assert "could not measure" in captured.err
+    assert "synthetic instrument bug" in captured.err
+
+
 def test_main_reports_no_person_name(tmp_path, capsys, monkeypatch):
     _patch_cluster(monkeypatch)
     directory = _write_export(tmp_path / "export", _cluster_gedcom(), _CLEAN_REPORT)
@@ -738,7 +749,8 @@ def test_main_json_mode_is_machine_readable(tmp_path, capsys, monkeypatch):
     assert rc == MODULE.EXIT_CLEAN
     assert payload["replay"]["verdict"] == MODULE.CLEAN
     assert payload["cluster"]["mother_nodes"] == 1
-    assert payload["cluster_checks"]["cluster_single_fam"] is True
+    assert payload["cluster_checks"]["father_unique"] is True
+    assert payload["cluster_checks"]["couple_fam_unique"] is True
     assert "_export_dir" not in json.dumps(payload)
 
 

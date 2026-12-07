@@ -35,8 +35,13 @@ Two questions, two answers:
    ``tests/test_crawl_zebt_sept_mother_resolution.py`` uses); the two spellings
    are folded through the curated ``surname_groups`` table, so a split under
    the second spelling shows up as two mother nodes rather than one. The
-   father is the HUSB of the family whose WIFE carries the mother's surname
-   (never a hardcoded family surname). The gates:
+   father is the mother's husband whose given name is the plan's ``Peter``
+   (``_FATHER_GIVEN``); the family surname is never hardcoded. Identifying
+   the father by given name is what lets the census assert the milestone's
+   actual claim -- exactly ONE ``{father, mother}`` FAM -- even on a closure
+   where the mother's records name other husbands too; taking *every* husband
+   of the mother as a father candidate turned that claim into a three-FAM
+   ceiling and hid which FAM is the stated marriage. The gates:
 
    * ``mother_single_node``        -- exactly one INDI resolves to the mother's
                                       canonical surname (both spellings folded);
@@ -44,9 +49,19 @@ Two questions, two answers:
                                       variant note naming both spellings (the
                                       plan's assertion; both documented
                                       closures carry it);
-   * ``couple_fam_has_children``  -- the child-carrying couple FAM carries at
-                                      least one CHIL (the fragmentation symptom
-                                      is *where the children live*);
+   * ``father_unique``            -- exactly one of the mother's husbands is a
+                                      ``Peter`` (a split Peter is a real
+                                      defect signal, never a ceiling);
+   * ``couple_fam_unique``        -- exactly one FAM pairs that father with the
+                                      mother (the milestone's one-FAM claim);
+   * ``couple_fam_has_children``  -- that FAM carries at least one CHIL (the
+                                      fragmentation symptom is *where the
+                                      children live*);
+   * ``children_carried_by_couple_fam`` -- the mother's children left outside
+                                      the ``{father, mother}`` FAM are within
+                                      the measured INV-02 residue
+                                      (``children_off_couple_allowed``, 0 when
+                                      no baseline is selected);
    * ``no_inferred_spouse_pair``  -- no FAM pairs a father with that father's
                                       own mother (the grandmother-as-mother
                                       refused edge; INV-03 keeps both nodes);
@@ -54,16 +69,11 @@ Two questions, two answers:
                                       one identity (canonical given name +
                                       birth year) but stay split across nodes.
 
-   Without a baseline the strict one-FAM contract also holds
-   (``father_unique``, ``couple_fam_unique``, ``cluster_single_fam``). With the
-   measured baseline those three become non-regression ceilings
-   (``cluster_fams_within_baseline``, ``father_candidates_within_baseline``,
-   ``couple_fams_within_baseline``) plus
-   ``children_carried_by_couple_fam`` (the mother's children left outside the
-   child-carrying FAM, capped at the documented residue). The residue exists
-   because exact-name identity matching (INV-02) cannot split a same-named
-   spouse with no distinguishing birth data from the mother; the structural
-   gates above stay absolute so a ceiling never excuses a refused edge.
+   The structural gates are absolute; only the children-left-off residue is a
+   baseline ceiling, because exact-name identity matching (INV-02) cannot
+   split a same-named spouse with no distinguishing birth data from the
+   mother. A ceiling never excuses a refused edge, a split mother, a split
+   father, or a second ``{father, mother}`` FAM.
 
    E1-E6 count the export classes on the closure (the population the
    2026-12-04 baseline measured -- ``docs/export-consistency-findings.md``
@@ -103,8 +113,10 @@ Two questions, two answers:
    rather than a number the artifact contradicts.
 
 Exit codes: 0 CLEAN provenance and every gate holds; 1 CLEAN provenance and a
-gate failed; 2 bad input (missing/ambiguous export, unreadable provenance) or
-could-not-measure; 3 DEGRADED provenance (counts printed, gates reported but
+gate failed, or FAILED provenance (the counts are printed with
+``checks_applied=false reason=replay-failed`` but are not evidence); 2 bad
+input (missing/ambiguous export, unreadable GEDCOM/CSV, unknown subject digest)
+or could-not-measure; 3 DEGRADED provenance (counts printed, gates reported but
 not applied). An unexpected internal exception is reported as could-not-measure
 (2), never as a measured red -- the M040/S02 wrapper convention.
 
@@ -159,19 +171,37 @@ _MOTHER_GIVEN_B = "Rosina"
 _CHILD_GIVEN_A = "Christiana"
 _CHILD_GIVEN_B = "Christina"
 
+# The father's given name -- the plan's father in the Neu Arcis cluster. A
+# given name is not an identifier on its own (the D-17 triage call 2 that lets
+# the other given-name samples live above), and the family *surname* is never
+# hardcoded. Pinning the father by given name is what makes the milestone's
+# "one FAM for {father, mother}" assertion absolute: with every husband of the
+# mother treated as a father candidate, the check had to be relaxed to a
+# three-FAM ceiling and stopped naming the stated marriage at all.
+_FATHER_GIVEN = "Peter"
+
 # Closure filename suffix written by the runner's --gedcom-export-all closure.
 _CLOSURE_SUFFIX = "_blood_spouse_parents_closure.ged"
 
 # The measured post-repair closure ceilings (2026-12-07, the engine replay in
 # odessa_results/M081_closure_replay_engine4 -- the first generation that
-# includes the death retraction and the deferred-claim restore). Keyed by the
-# name-free subject digest ``corpus_id`` because the subject names are
-# watchlisted (INV-05); the earlier INDI-size threshold mis-keyed the repaired
-# larger closure onto the other subject's ceilings. The original hand-written
-# zeros for E3/E4 were contradicted by the artifact itself (one documented
-# closure measures a role-conflict family and non-positive parent-child
-# gaps), so the ceilings are what the engine actually produced -- a
-# regression gate, not a zero-defect claim.
+# includes the death retraction and the deferred-claim restore; the canonical
+# re-run in odessa_results/M081_closure_replay reproduces every number here).
+# Keyed by the name-free subject digest ``corpus_id`` because the subject names
+# are watchlisted (INV-05); the earlier INDI-size threshold mis-keyed the
+# repaired larger closure onto the other subject's ceilings. The original
+# hand-written zeros for E3/E4 were contradicted by the artifact itself (one
+# documented closure measures a role-conflict family and non-positive
+# parent-child gaps), so the ceilings are what the engine actually produced --
+# a regression gate, not a zero-defect claim.
+#
+# Replay shape matters: these ceilings describe the closure produced with the
+# documented zero-request flag set (--no-alternate-surname-search
+# --no-derive-child-search-subjects --gedcom-export-all; docs/open_tasks.md
+# section 99). A replay of the same warm cache WITHOUT the two search-shape
+# rollbacks reproduces the pre-repair fragmentation (202 INDI, the couple FAM
+# carrying one child), and the census rejects it -- correctly, because that
+# closure does not carry the M081 fix.
 BASELINE = {
     # Name-free subject digests (sha1 of the casefolded given|surname pair,
     # the same corpus_id formula tests/golden/ground_truth_baseline.json
@@ -189,26 +219,17 @@ BASELINE = {
 PROFILE_AUTO = "auto"
 PROFILE_NONE = "none"
 
-# The measured M081 cluster residue, keyed by the same subject digest. These
-# are ceilings, not goals: exact-name identity matching (INV-02) cannot split
-# a same-named spouse who carries no distinguishing birth data from the
-# mother, so the fragmented closure keeps FAMs pairing the mother with
-# same-named candidates after the fragmentation repair.
-# `children_off_couple_allowed` is how many of the mother's children may
-# still sit outside the child-carrying couple FAM; every other cluster gate
-# (one mother node, no grandmother pair, no duplicate child identity,
-# children carried on the couple FAM) stays absolute.
+# The measured M081 cluster residue, keyed by the same subject digest. The
+# only cluster quantity that is a ceiling rather than an absolute gate:
+# exact-name identity matching (INV-02) cannot distinguish a spouse the
+# records give no birth data for from another marriage, so the mother's
+# extra marriage FAMs keep their children. 0 means the strict contract (only
+# the ``{Peter, mother}`` FAM carries children).
 CLUSTER_BASELINE = {
     "53621d352da2": {
-        "cluster_fams": 9,
-        "father_candidates": 3,
-        "couple_fams": 3,
         "children_off_couple_allowed": 2,
     },
     "d4df2f7c1d91": {
-        "cluster_fams": 1,
-        "father_candidates": 1,
-        "couple_fams": 1,
         "children_off_couple_allowed": 0,
     },
 }
@@ -475,13 +496,24 @@ def _has_also_seen(record, surname_a: str, surname_b: str) -> bool:
     return False
 
 
-def _fathers_of_mother(gad: Gedcom, mother_nodes: set[str]) -> set[str]:
-    fathers: set[str] = set()
+def _husbands_of_mother(gad: Gedcom, mother_nodes: set[str]) -> set[str]:
+    """Every HUSB on a FAM whose WIFE is one of the mother nodes.
+
+    This is the superset the father is selected from: on the measured closure
+    the mother's records also name husbands who are not the father, so the
+    raw set is reported (``mother_husbands``) but never treated as the
+    father-candidate set."""
+    husbands: set[str] = set()
     for fam in gad.fams.values():
         wives = set(_values(fam, "WIFE"))
         if wives & mother_nodes:
-            fathers.update(_values(fam, "HUSB"))
-    return fathers
+            husbands.update(_values(fam, "HUSB"))
+    return husbands
+
+
+def _given_name(record) -> str:
+    given, _, _ = _split_name(_first(record, "NAME"))
+    return given
 
 
 def _own_mother(gad: Gedcom, person_id: str) -> set[str]:
@@ -501,6 +533,7 @@ def build_cluster_census(
     mother_given_b: str = _MOTHER_GIVEN_B,
     child_given_a: str = _CHILD_GIVEN_A,
     child_given_b: str = _CHILD_GIVEN_B,
+    father_given: str = _FATHER_GIVEN,
 ) -> dict:
     """Counts and gate inputs for the Neu Arcis cluster.
 
@@ -525,7 +558,14 @@ def build_cluster_census(
         xref for xref, record in gad.indis.items()
         if _is_mother_node(record, canonical)
     }
-    fathers = _fathers_of_mother(gad, mother_nodes)
+    mother_husbands = _husbands_of_mother(gad, mother_nodes)
+    father_given_canonical = _canonical_given(father_given)
+    fathers = {
+        person_id for person_id in mother_husbands
+        if person_id in gad.indis
+        and _canonical_given(_given_name(gad.indis[person_id]))
+        == father_given_canonical
+    }
 
     couple_fams: list[str] = []
     mother_fams: list[str] = []
@@ -632,6 +672,12 @@ def build_cluster_census(
             if mother_record else False
         ),
         "father_candidates": len(fathers),
+        "father_given_in_variant": any(
+            _canonical_given(_given_name(gad.indis[person_id]))
+            == father_given_canonical
+            for person_id in fathers
+        ),
+        "mother_husbands": len(mother_husbands),
         "father_id": next(iter(fathers)) if len(fathers) == 1 else None,
         "father_ids": sorted(fathers),
         "father_birth_year": (
@@ -661,36 +707,30 @@ def evaluate_cluster(
 ) -> dict[str, bool]:
     """The cluster gates, keyed by stable names.
 
-    Without a baseline the strict contract holds: one mother node, one couple
-    FAM, one cluster FAM. With the measured baseline the fragmentation counters
-    become non-regression ceilings against the documented INV-02 residue, while
-    the structural gates stay absolute -- a ceiling never excuses two mother
-    nodes, a grandmother-as-mother FAM, or a duplicate child identity."""
+    The structural gates are always absolute -- one mother node, one ``Peter``
+    husband, exactly one ``{father, mother}`` FAM, that FAM carrying at least
+    one child, no grandmother-as-mother FAM, no duplicate child identity. The
+    only baseline-relative gate is how many of the mother's children may sit
+    off the ``{father, mother}`` FAM (the documented INV-02 residue); with no
+    baseline the contract is strict (0 off). A residue ceiling never relaxes
+    the structural gates."""
     checks = {
         "mother_single_node": cluster["mother_nodes"] == 1,
         "mother_also_seen": cluster["mother_also_seen"],
+        "father_unique": cluster["father_candidates"] == 1,
+        "couple_fam_unique": cluster["couple_fams"] == 1,
         "couple_fam_has_children": cluster["couple_fam_children"] >= 1,
         "no_inferred_spouse_pair": cluster["inferred_spouse_pair_fams"] == 0,
         "no_duplicate_given_variant": cluster["duplicate_child_groups"] == 0,
     }
-    if cluster_baseline is None:
-        checks["father_unique"] = cluster["father_candidates"] == 1
-        checks["couple_fam_unique"] = cluster["couple_fams"] == 1
-        checks["cluster_single_fam"] = cluster["cluster_fams"] == 1
-    else:
-        checks["cluster_fams_within_baseline"] = (
-            cluster["cluster_fams"] <= cluster_baseline["cluster_fams"]
-        )
-        checks["father_candidates_within_baseline"] = (
-            cluster["father_candidates"] <= cluster_baseline["father_candidates"]
-        )
-        checks["couple_fams_within_baseline"] = (
-            cluster["couple_fams"] <= cluster_baseline["couple_fams"]
-        )
-        checks["children_carried_by_couple_fam"] = (
-            cluster["children_off_couple_fam"]
-            <= cluster_baseline["children_off_couple_allowed"]
-        )
+    children_off_allowed = (
+        cluster_baseline["children_off_couple_allowed"]
+        if cluster_baseline is not None
+        else 0
+    )
+    checks["children_carried_by_couple_fam"] = (
+        cluster["children_off_couple_fam"] <= children_off_allowed
+    )
     return checks
 
 
@@ -1021,11 +1061,12 @@ def format_report(result: dict) -> str:
     )
     lines.append(
         "cluster: father_candidates={fc} father_id={fid} father_birth={fby} "
-        "father_ids={fids}".format(
+        "father_ids={fids} mother_husbands={mh}".format(
             fc=cluster["father_candidates"],
             fid=cluster["father_id"] or "none",
             fby=cluster["father_birth_year"],
             fids=_ids(cluster["father_ids"]),
+            mh=cluster["mother_husbands"],
         )
     )
     lines.append(
@@ -1055,14 +1096,12 @@ def format_report(result: dict) -> str:
     if result["cluster_baseline"] is not None:
         cluster_baseline = result["cluster_baseline"]
         lines.append(
-            "cluster ceilings: cluster_fams<={clf} father_candidates<={fc} "
-            "couple_fams<={cf} children_off_couple_allowed<={coff}".format(
-                clf=cluster_baseline["cluster_fams"],
-                fc=cluster_baseline["father_candidates"],
-                cf=cluster_baseline["couple_fams"],
+            "cluster ceilings: children_off_couple_allowed<={coff}".format(
                 coff=cluster_baseline["children_off_couple_allowed"],
             )
         )
+    else:
+        lines.append("cluster ceilings: children_off_couple_allowed<=0")
 
     e1, e2, e3, e4 = export["e1"], export["e2"], export["e3"], export["e4"]
     e5, e6n = export["e5"], export["e6_name_birth"]
@@ -1171,7 +1210,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def _run(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -1273,6 +1312,23 @@ def main(argv: list[str] | None = None) -> int:
     if verdict == DEGRADED:
         return EXIT_DEGRADED
     return EXIT_CLEAN if result["all_checks_true"] else EXIT_GATE_FAILED
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the census, turning an unexpected failure into could-not-measure.
+
+    A crash in the instrument itself is never reported as a measured red: the
+    M040/S02 wrapper convention keeps "the export failed a gate" distinguishable
+    from "the census could not read the export".
+    """
+    try:
+        return _run(argv)
+    except Exception as exc:  # noqa: BLE001 - deliberate wrapper
+        sys.stderr.write(
+            f"m081_acceptance_census: could not measure: "
+            f"{type(exc).__name__}: {exc}\n"
+        )
+        return EXIT_BAD_INPUT
 
 
 if __name__ == "__main__":

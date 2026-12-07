@@ -11943,7 +11943,7 @@ refusal note would claim an edge the graph holds). INV-03 shape everywhere:
 a failed check rejects the edge or the fact, never the person.
 
 **Measured before/after on the M081 replay corpus A** (202 INDI -> 637 INDI
-closure; sizes changed because edges, not the threshold):
+closure; sizes changed because the repair adds edges, not the threshold):
 
 | closure FAM | before (engine1, 202 INDI) | after (engine4, 637 INDI) |
 |---|---|---|
@@ -11970,9 +11970,10 @@ baselines on the export's own subject digest (`corpus_id`, the committed
 verdict-golden formula) instead of an INDI threshold - the repaired closure
 grew past the old threshold and was mis-keyed onto the other subject's
 ceilings; ceilings are the engine4 replay's own measurements. Both replay
-censuses hold every gate exit 0 with CLEAN provenance:
-`odessa_results/M081_closure_replay_engine4/{freimark,lindemann}`
-(0 cache misses, 0 live requests, `validate_gedcom` exit 0). Replay flags
+censuses hold every gate exit 0 with CLEAN provenance (the engine4 replay's
+per-subject export directories under `odessa_results/M081_closure_replay_engine4/`,
+one closure + review index + report each; 0 cache misses, 0 live requests,
+`validate_gedcom` exit 0). Replay flags
 pinned to the zero-request shape: `--max-tree-search-depth 1
 --max-generations 5 --max-requests 5000 --no-alternate-surname-search
 --no-derive-child-search-subjects --gedcom-export-all`.
