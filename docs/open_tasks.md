@@ -11900,3 +11900,88 @@ already present in `tests/golden/ground_truth_baseline.json` and the
 reviewed sidecars, or run a deliberate verdict re-anchor before landing
 the group.
 
+## 99. M081 family-fragment acceptance: the death-side retract, the deferred-claim restore, and the measured cluster before/after (2026-12-07)
+
+**The measured defect.** One father's lone 1864 death row contradicts his own
+dated children: nine children born 1865-1881 name him in the birth registers.
+On the original crawl order the gate withheld those children's edges against
+that death (`withhold-edge reason=parent-death-before-child-birth`) and the
+family fragmented: the children exported on a husbandless FAM carrying 9
+children while the stated marriage FAM carried 1 (INV-03 was rejecting the
+edge, but the death was the fact that cannot be true).
+
+**S01 - the death retract** (`_retract_death_contradicted_by_family`,
+post-crawl, always-run): a LONE stated death (exactly one statement; a second
+document restating the same year corroborates it) is withheld when at least
+two children are dated beyond the one-year posthumous allowance, each edge's
+only failure is the death arm, and the children's winning birth statements
+cite at least two distinct documents other than the death's own.
+Inv-03 shape: the death facts + provenance + tally are withheld, the person
+and edges stay, one explanatory note on the person. Measured on the corpus
+replay: 3 deaths withheld (`P9` stated 1864, `P75` stated 1906, `P211`
+stated 1861 - ledger lines with the contradicting children listed).
+
+**S03 - the deferred-claim restore** (the terminal half, order-independence):
+the crawl refuses a parent edge the moment the parent's then-recorded death
+contradicts the child's birth, so a family read death-first loses the later
+children's edges even after the death is retracted. Those claims are now
+stored exactly as stated (`DeferredParentChildClaim`: endpoints, the row's
+own evidence + parent statement, the refusal note) and re-appraised by
+`_restore_deferred_parent_child_claims` after the retract, on the final
+graph: re-check `check_parent_child` + `check_structural_integrity`,
+re-add a qualifying edge, remove the refusal note, ledger
+`action=restore-edge reason=deferred-parent-death`. An uncontested early
+death still refuses; a contested death (M081/S02) still restores without
+retraction; a third-parent/graph-cycle edge stays refused; claims a merge
+re-points follow the merge; second reconcile returns `[]`. The retraction
+itself still counts recorded edges only (deferred claims are not evidence),
+which keeps the pre-M060/S06 `reattach_death_before_family=False` rollback
+byte-identical to its acceptance shape
+(`tests/test_death_before_family_reattachment.py`). A row whose pair is
+already linked from other evidence is no longer refused a second time (the
+refusal note would claim an edge the graph holds). INV-03 shape everywhere:
+a failed check rejects the edge or the fact, never the person.
+
+**Measured before/after on the M081 replay corpus A** (202 INDI -> 637 INDI
+closure; sizes changed because edges, not the threshold):
+
+| closure FAM | before (engine1, 202 INDI) | after (engine4, 637 INDI) |
+|---|---|---|
+| couple FAM | `@F5@` father `@I202@` b.1844/d.**1864**, 1 child (b.1864) | `@F5@` father `@I603@` b.1844/no death, 10 children (b.1864-1881) |
+| husbandless mother FAM | `@F38@`, 9 children | gone |
+| mother one-child FAMs | `@F37@`+`@F39@`+`@F40@` | `@F99@`(`@I542@`)+`@F100@`(`@I311@`), 1 child each |
+| father candidates | 3 | 3 |
+| mother's children off the couple FAM | 11 of 12 | 2 of 12 |
+| ledger | withhold-edge only | 3 withhold-death, 19 restore-edge |
+
+Closure sizes by generation: 228 INDI (death recorded, edges withheld) ->
+636 (death retracted, recorded edges survive) -> 637 (deferred claims
+restored).
+
+**Remaining INV-02 residue (documented, not fixed):** the two off-couple
+children sit on FAMs whose husbands are same-named candidates
+(`@I542@` b.1835/d.1918 with five FAMs, `@I311@` dateless) - exact-name
+identity matching cannot split a same-named spouse with no distinguishing
+birth data; and that same `@I542@` holds a second candidate's own
+multi-wife surface (`@F110@`-`@F113@`, `@F24@`) inside the cluster census.
+
+**Census / provenance.** `scripts/m081_acceptance_census.py` now keys its
+baselines on the export's own subject digest (`corpus_id`, the committed
+verdict-golden formula) instead of an INDI threshold - the repaired closure
+grew past the old threshold and was mis-keyed onto the other subject's
+ceilings; ceilings are the engine4 replay's own measurements. Both replay
+censuses hold every gate exit 0 with CLEAN provenance:
+`odessa_results/M081_closure_replay_engine4/{freimark,lindemann}`
+(0 cache misses, 0 live requests, `validate_gedcom` exit 0). Replay flags
+pinned to the zero-request shape: `--max-tree-search-depth 1
+--max-generations 5 --max-requests 5000 --no-alternate-surname-search
+--no-derive-child-search-subjects --gedcom-export-all`.
+
+**Pinned by:** `tests/test_family_consistency_event_linking.py` (retract
+battery 5.8 + deferred-claim battery: restore after retract, contested-death
+restore composition, uncontested-death refusal, third-parent refusal,
+idempotency), `tests/test_crawl_birth_death_child_linking.py` (crawl-level
+order-dependence acceptance: the death-first order ends in the same graph as
+the edge-first order, and the restore is on the name-free ledger),
+`tests/test_m081_acceptance_census.py` (digest-keyed auto selection,
+cluster ceilings, `children_off_couple_fam`).
