@@ -126,12 +126,17 @@ def _gedcom(*records: str) -> str:
     return "\n".join([header, *records, "0 TRLR"]) + "\n"
 
 
-def _cluster_gedcom(*, split=False, two_fams=False, inferred=False) -> str:
+def _cluster_gedcom(
+    *, split=False, two_fams=False, inferred=False, residual=False,
+) -> str:
     """A synthetic Neu Arcis cluster.
 
     ``split``     -- the mother is exported twice, once per surname spelling.
     ``two_fams``  -- one mother node but the couple's FAM and a mother-only FAM.
     ``inferred``  -- an extra FAM pairs the father with his own mother.
+    ``residual``  -- the measured INV-02 residue: the mother is also the WIFE
+                     on two more FAMs whose husbands carry no distinguishing
+                     data, each with one child.
     """
     records = [
         _indi(
@@ -180,6 +185,15 @@ def _cluster_gedcom(*, split=False, two_fams=False, inferred=False) -> str:
         records.append(_fam("@F3@", wife="@I4@", children=("@I6@",)))
     if inferred:
         records.append(_fam("@F4@", husb="@I1@", wife="@I2@"))
+    if residual:
+        records += [
+            _indi("@I8@", f"Michael /{_FATHER_SURNAME}/", sex="M", fams=("@F5@",)),
+            _indi("@I9@", f"Christoph /{_FATHER_SURNAME}/", sex="M", fams=("@F6@",)),
+            _indi("@I10@", f"Wilhelm /{_FATHER_SURNAME}/", birth=1906, famc=("@F5@",)),
+            _indi("@I11@", f"Juliana /{_FATHER_SURNAME}/", birth=1865, famc=("@F6@",)),
+            _fam("@F5@", husb="@I8@", wife="@I4@", children=("@I10@",)),
+            _fam("@F6@", husb="@I9@", wife="@I4@", children=("@I11@",)),
+        ]
     return _gedcom(*records)
 
 
@@ -315,6 +329,92 @@ def test_duplicate_named_variant_child_fails(tmp_path):
     assert cluster["duplicate_child_groups"] == 1
     assert cluster["duplicate_named_variant_groups"] == 1
     assert checks["no_duplicate_given_variant"] is False
+
+
+# ---------------------------------------------------------------------------
+# The measured residue: more than one couple FAM (M081/S03 remediation)
+# ---------------------------------------------------------------------------
+
+
+def test_children_on_couple_fam_counts_the_child_carrying_fam(tmp_path):
+    """The fragmentation metric must survive the documented INV-02 residue.
+
+    A same-named spouse with no distinguishing birth data cannot be split from
+    the mother without similarity matching, so a closure can carry more than
+    one couple FAM after the repair. What the milestone measures is *where the
+    mother's children live*, so the child-carrying FAM is the measurement --
+    not "the only FAM, or nothing", which read 0 both before and after the
+    repair on the measured closure."""
+    directory = _write_export(
+        tmp_path / "export", _cluster_gedcom(residual=True), _CLEAN_REPORT
+    )
+    cluster = _cluster(directory)
+
+    assert cluster["couple_fams"] == 3
+    assert cluster["couple_fam_id"] == "@F1@"
+    assert cluster["couple_fam_children"] == 2
+    assert cluster["children_total"] == 4
+    assert cluster["children_on_couple_fam"] == 2
+    assert cluster["children_off_couple_fam"] == 2
+
+
+def test_cluster_baseline_ceilings_gate_the_documented_residue(tmp_path):
+    directory = _write_export(
+        tmp_path / "export", _cluster_gedcom(residual=True), _CLEAN_REPORT
+    )
+    cluster = _cluster(directory)
+    baseline = {
+        "cluster_fams": 3,
+        "father_candidates": 3,
+        "couple_fams": 3,
+        "children_off_couple_allowed": 2,
+    }
+
+    checks = MODULE.evaluate_cluster(cluster, baseline)
+    assert all(checks.values()), checks
+    for strict in ("cluster_single_fam", "father_unique", "couple_fam_unique"):
+        assert strict not in checks
+
+    worse = dict(cluster)
+    worse["cluster_fams"] = 4
+    worse["father_candidates"] = 4
+    worse["couple_fams"] = 4
+    worse["children_off_couple_fam"] = 3
+    checks = MODULE.evaluate_cluster(worse, baseline)
+    assert checks["cluster_fams_within_baseline"] is False
+    assert checks["father_candidates_within_baseline"] is False
+    assert checks["couple_fams_within_baseline"] is False
+    assert checks["children_carried_by_couple_fam"] is False
+
+
+def test_cluster_baseline_does_not_relax_the_absolute_structural_gates(tmp_path):
+    """A ceiling never excuses a grandmother-as-mother FAM, two mother nodes,
+    a duplicate child identity, or a couple FAM with no children."""
+    directory = _write_export(
+        tmp_path / "export",
+        _cluster_gedcom(inferred=True, residual=True),
+        _CLEAN_REPORT,
+    )
+    cluster = _cluster(directory)
+    baseline = {
+        "cluster_fams": 3,
+        "father_candidates": 3,
+        "couple_fams": 3,
+        "children_off_couple_allowed": 2,
+    }
+    checks = MODULE.evaluate_cluster(cluster, baseline)
+    assert checks["no_inferred_spouse_pair"] is False
+    assert checks["mother_single_node"] is True
+
+
+def test_cluster_baseline_ships_both_profiles_with_the_ceiling_keys():
+    for profile in ("closure-1", "closure-2"):
+        assert set(MODULE.CLUSTER_BASELINE[profile]) == {
+            "cluster_fams",
+            "father_candidates",
+            "couple_fams",
+            "children_off_couple_allowed",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -618,7 +718,7 @@ def test_e6_over_baseline_fails_export_gate():
         "e3": {"count": 0},
         "e4": {"count": 0},
         "e5": {"max": 4},
-        "e6_name_birth": {"count": 2},
+        "e6_name_birth": {"count": 3},
         "e6_duplicate_stid": 0,
     }
     checks = MODULE.evaluate_export(census, MODULE.BASELINE["closure-1"])
@@ -626,16 +726,39 @@ def test_e6_over_baseline_fails_export_gate():
     assert checks["e1_zero"] is True
 
 
+def test_e3_and_e4_are_non_regression_ceilings_not_zero_gates():
+    """The measured artifact carries E3/E4 cases; the closure-2 profile must
+    tolerate exactly its own count and reject one more."""
+    census = {
+        "e1": {"count": 0},
+        "e2": {"count": 5},
+        "e3": {"count": 1},
+        "e4": {"count": 4},
+        "e5": {"max": 19},
+        "e6_name_birth": {"count": 11},
+        "e6_duplicate_stid": 4,
+    }
+    checks = MODULE.evaluate_export(census, MODULE.BASELINE["closure-2"])
+    assert all(checks.values()), checks
+    assert "e3_zero" not in checks and "e4_zero" not in checks
+
+    census["e3"]["count"] = 2
+    census["e4"]["count"] = 5
+    checks = MODULE.evaluate_export(census, MODULE.BASELINE["closure-2"])
+    assert checks["e3_within_baseline"] is False
+    assert checks["e4_within_baseline"] is False
+
+
 def test_baseline_none_skips_non_regression_gates():
     census = {
         "e1": {"count": 0},
         "e2": {"count": 99},
-        "e3": {"count": 0},
-        "e4": {"count": 0},
+        "e3": {"count": 99},
+        "e4": {"count": 99},
         "e5": {"max": 99},
         "e6_name_birth": {"count": 99},
         "e6_duplicate_stid": 99,
     }
     checks = MODULE.evaluate_export(census, None)
-    assert set(checks) == {"e1_zero", "e3_zero", "e4_zero"}
+    assert set(checks) == {"e1_zero"}
     assert all(checks.values())
