@@ -5713,6 +5713,19 @@ def write_tier_histogram(
     return payload
 
 
+def _write_counts_json(payload: dict, path: Path) -> dict:
+    """Write one counts-only payload as fixed-indent JSON at ``path``.
+
+    The shared body of the three outcome writers: deterministic bytes
+    (re-running an unchanged crawl reproduces the file byte-for-byte), the
+    parent directory created when absent, a trailing newline, and the payload
+    returned so the caller can log the counts without re-reading.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
 def write_search_outcomes(records: list[dict], path: Path) -> dict:
     """Persist this run's per-category search outcomes as JSON at ``path``.
 
@@ -5731,10 +5744,7 @@ def write_search_outcomes(records: list[dict], path: Path) -> dict:
     file byte-for-byte), parent directory created when absent, and the
     payload returned so the caller can log the counts without re-reading.
     """
-    payload = {"categories": records}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    return payload
+    return _write_counts_json({"categories": records}, path)
 
 
 def write_fetch_outcomes(records: list[dict], path: Path) -> dict:
@@ -5757,10 +5767,7 @@ def write_fetch_outcomes(records: list[dict], path: Path) -> dict:
     parent directory created when absent, and the payload returned so the
     caller can log the counts without re-reading.
     """
-    payload = {"fetches": records}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    return payload
+    return _write_counts_json({"fetches": records}, path)
 
 
 def write_run_summary(summary: dict, path: Path) -> dict:
@@ -5773,11 +5780,14 @@ def write_run_summary(summary: dict, path: Path) -> dict:
          "budget", "categories"}
 
     Every value is an integer.  ``people`` / ``relationships`` are the
-    finished graph's totals (the same numbers the terminal "Crawl finished:"
-    log line reports), ``requests`` / ``cache_served`` are the session's
-    request and cache-hit counters, ``budget`` is ``config.max_requests`` and
-    ``categories`` is the number of per-category search outcome records this
-    run produced.  No person name, birth/death value or row text is recorded
+    graph's totals AFTER the post-crawl family-consistency pass -- written
+    later than the terminal "Crawl finished:" log line, which reports the
+    graph before that pass merges, withholds and restores, so the two
+    totals may legitimately differ (the summary is the final graph; the
+    earlier line is pre-reconcile).  ``requests`` / ``cache_served`` are
+    the session's request and cache-hit counters, ``budget`` is
+    ``config.max_requests`` and ``categories`` is the number of
+    per-category search outcome records this run produced.  No person name, birth/death value or row text is recorded
     anywhere (INV-05-safe, so it is safe to leave on for every run).
 
     Same contract as ``write_search_outcomes``: fixed key order,
@@ -5785,17 +5795,17 @@ def write_run_summary(summary: dict, path: Path) -> dict:
     byte-for-byte), parent directory created when absent, and the payload
     returned so the caller can log the counts without re-reading.
     """
-    payload = {
-        "people": summary["people"],
-        "relationships": summary["relationships"],
-        "requests": summary["requests"],
-        "cache_served": summary["cache_served"],
-        "budget": summary["budget"],
-        "categories": summary["categories"],
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    return payload
+    return _write_counts_json(
+        {
+            "people": summary["people"],
+            "relationships": summary["relationships"],
+            "requests": summary["requests"],
+            "cache_served": summary["cache_served"],
+            "budget": summary["budget"],
+            "categories": summary["categories"],
+        },
+        path,
+    )
 
 
 def run_crawl(

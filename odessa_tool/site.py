@@ -131,8 +131,12 @@ def run_search(
     except Exception as exc:  # network/HTTP errors shouldn't kill the whole crawl
         logger.warning("    Request failed for %r / %s: %s", name, category_display, exc)
         # Record the failure kind (never the message -- it may quote the
-        # query) so the per-category outcome can distinguish "every order
-        # errored" from "the category genuinely has no hits" (R143).
+        # query) so the per-category outcome can distinguish "an order
+        # errored" from "the category genuinely has no hits": any errored
+        # order marks the category "error" even when other orders returned
+        # hits (pinned by test_an_errored_order_records_error_even_when_
+        # other_orders_hit), so a kept>0 "error" record is readable from
+        # its own kept/hits counts.
         error_kinds = getattr(session, "search_error_kinds", None)
         if error_kinds is not None:
             error_kinds.append(type(exc).__name__)
