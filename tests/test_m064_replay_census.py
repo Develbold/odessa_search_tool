@@ -1164,6 +1164,7 @@ def test_runner_forwards_the_m064_mint_guard_rollback():
         no_concurrent_union_father_split=False, search_subject=[],
         no_cross_document_row_merge=False, no_source_less_mint_guard=True,
         no_alternate_surname_search=False,
+        no_derive_child_search_subjects=False,
         gedcom_export_all=False,
     )
     argv = runner._build_cli_argv(args)

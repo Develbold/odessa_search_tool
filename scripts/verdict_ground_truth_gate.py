@@ -825,6 +825,8 @@ def run_replay(args: argparse.Namespace) -> tuple[Path, int]:
     ]
     if args.no_alternate_surname_search:
         cmd.append("--no-alternate-surname-search")
+    if args.no_derive_child_search_subjects:
+        cmd.append("--no-derive-child-search-subjects")
     completed = subprocess.run(cmd, capture_output=True, text=True)
     if completed.returncode != 0:
         print(
@@ -896,6 +898,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Replay with the M088/S01 alternate-surname search OFF "
                              "(the crawl's rollback). A cache warmed by the "
                              "pre-M088 crawl shape must use this to stay a "
+                             "zero-request replay.")
+    parser.add_argument("--no-derive-child-search-subjects", action="store_true",
+                        help="Replay with the M085/S02 surname-less child "
+                             "terminal-subject derivation OFF (the crawl's "
+                             "rollback). A cache warmed by the pre-M085 crawl "
+                             "shape must use this alongside "
+                             "--no-alternate-surname-search to stay a "
                              "zero-request replay.")
     parser.add_argument("--report", default=None,
                         help="Path for the gate report JSON (defaults to "

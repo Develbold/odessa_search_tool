@@ -11845,7 +11845,34 @@ with publication deferred: no PR filed, no push, no remote mutation.
 This note is the single record of the disposition; the execution is never
 repeated and this record is never re-written (E11).
 
-## 98. Operator verdict-gate replay cache is stale on this machine (M088/S01, 2026-12-06)
+## 98. The verdict-gate replay was missing the M085 rollback pin, not a stale cache (M088/S01 + M085, 2026-12-07)
+
+`tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
+failed on the operator machine with one honest cache miss
+(`POST .../hsearch`). The first write-up of this section blamed a stale
+operator cache. That was wrong: the reviewed corpus replay is fully covered
+once BOTH default-on search features are pinned back to the cached
+traversal shape. The gate pinned only the M088 alternate-surname rollback;
+the M085 surname-less child derivation (default-on, stacked underneath this
+milestone) was unpinned, and `scripts/verdict_ground_truth_gate.py` did not
+forward its flag at all.
+
+Resolution (in this milestone's branch, because it is where the gate
+script gained its own rollback): `--no-derive-child-search-subjects` is
+forwarded through the gate to `scripts/reexport_cache_only.py` and pinned
+in the gate test next to `--no-alternate-surname-search`. Measured on the
+reviewed corpus with both pins: the zero-request replay completes
+(0 cache misses, 0 live requests) and the production gate path scores
+`correct_lost == 0` -- every reviewer-verified fact is still found by the
+current engine (5,296 of 5,296; recalls 15 of 15 found, 0 open work).
+
+Operational note for any future default-on search feature: the zero-request
+replay contract is a SET of pinned rollbacks, one per default-on behaviour
+that appends queries. A new feature must add its own forwarding flag and
+pin it in the gate test in the same milestone, or the operator floor goes
+red and someone will blame the cache. Re-warming the cache with live
+requests would have hidden this instead of fixing it.
+
 
 `tests/test_verdict_ground_truth_gate_real.py::test_real_corpus_gate_pins_floor_and_baseline`
 fails on the operator machine with one honest cache miss
