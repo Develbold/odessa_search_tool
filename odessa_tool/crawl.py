@@ -5792,6 +5792,21 @@ def _log_kinship_census(
 # (the kinship census/graph files, the review index).
 TIER_HISTOGRAM_SUFFIX = "_tier_histogram.json"
 
+# The per-run per-category search outcome artefact's filename suffix: the
+# CLI's export stem plus this suffix, written next to the tier histogram and
+# the other post-run artefacts in --output-dir.
+SEARCH_OUTCOMES_SUFFIX = "_search_outcomes.json"
+
+# The per-run per-document fetch outcome artefact's filename suffix: the
+# CLI's export stem plus this suffix, written next to the tier histogram,
+# the search outcomes and the other post-run artefacts in --output-dir.
+FETCH_OUTCOMES_SUFFIX = "_fetch_outcomes.json"
+
+# The per-run terminal run-summary artefact's filename suffix: the CLI's
+# export stem plus this suffix, written next to the tier histogram, the
+# search outcomes and the fetch outcomes in --output-dir.
+RUN_SUMMARY_SUFFIX = "_run_summary.json"
+
 
 def _tier_counts(tiers: Iterable[str]) -> dict[str, int]:
     """Zero-filled tier histogram over ``TIER_ORDER``.
@@ -5876,6 +5891,101 @@ def write_tier_histogram(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
+
+
+def _write_counts_json(payload: dict, path: Path) -> dict:
+    """Write one counts-only payload as fixed-indent JSON at ``path``.
+
+    The shared body of the three outcome writers: deterministic bytes
+    (re-running an unchanged crawl reproduces the file byte-for-byte), the
+    parent directory created when absent, a trailing newline, and the payload
+    returned so the caller can log the counts without re-reading.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def write_search_outcomes(records: list[dict], path: Path) -> dict:
+    """Persist this run's per-category search outcomes as JSON at ``path``.
+
+    ``records`` are the counts-only per-category records
+    ``site.search_all_categories`` appends to ``session.search_outcomes``:
+    one ``{category, orders_attempted, hits, kept, outcome}`` entry per
+    searched category, with ``outcome`` one of ``kept`` / ``empty`` /
+    ``error``.  This artefact is the durable replacement for hand-parsing the
+    per-order WARNING/INFO log stream when a category silently yielded zero
+    hits or died on a request error.
+
+    No person text is recorded anywhere: a category display name, integer
+    counts and an outcome enum only (INV-05-safe, so it is safe to leave on
+    for every run).  Same contract as ``write_tier_histogram``: fixed key
+    order, deterministic bytes (re-running an unchanged crawl reproduces the
+    file byte-for-byte), parent directory created when absent, and the
+    payload returned so the caller can log the counts without re-reading.
+    """
+    return _write_counts_json({"categories": records}, path)
+
+
+def write_fetch_outcomes(records: list[dict], path: Path) -> dict:
+    """Persist this run's per-document fetch outcomes as JSON at ``path``.
+
+    ``records`` are the counts-only per-document records
+    ``site.fetch_document`` appends to ``session.fetch_outcomes``: one
+    ``{"url", "outcome"}`` entry with ``outcome == "ok"`` per successful
+    fetch, and one ``{"url", "outcome", "error_kind"}`` entry with
+    ``outcome == "failed"`` per fetch that raised, where ``error_kind`` is
+    the exception type name.  This artefact is the durable replacement for
+    hand-parsing the "Failed to fetch document" WARNING stream, and it makes
+    a failed fetch distinguishable from a document that was never linked.
+
+    No person text is recorded anywhere: a document URL, an outcome enum and
+    an exception type name only -- never an exception message or row text
+    (INV-05-safe, so it is safe to leave on for every run).  Same contract as
+    ``write_search_outcomes``: fixed key order, deterministic bytes
+    (re-running an unchanged crawl reproduces the file byte-for-byte),
+    parent directory created when absent, and the payload returned so the
+    caller can log the counts without re-reading.
+    """
+    return _write_counts_json({"fetches": records}, path)
+
+
+def write_run_summary(summary: dict, path: Path) -> dict:
+    """Persist this run's terminal counts as JSON at ``path``.
+
+    The summary is the run's closing tally in one fixed-key-order,
+    counts-only document::
+
+        {"people", "relationships", "requests", "cache_served",
+         "budget", "categories"}
+
+    Every value is an integer.  ``people`` / ``relationships`` are the
+    graph's totals AFTER the post-crawl family-consistency pass -- written
+    later than the terminal "Crawl finished:" log line, which reports the
+    graph before that pass merges, withholds and restores, so the two
+    totals may legitimately differ (the summary is the final graph; the
+    earlier line is pre-reconcile).  ``requests`` / ``cache_served`` are
+    the session's request and cache-hit counters, ``budget`` is
+    ``config.max_requests`` and ``categories`` is the number of
+    per-category search outcome records this run produced.  No person name, birth/death value or row text is recorded
+    anywhere (INV-05-safe, so it is safe to leave on for every run).
+
+    Same contract as ``write_search_outcomes``: fixed key order,
+    deterministic bytes (re-running an unchanged crawl reproduces the file
+    byte-for-byte), parent directory created when absent, and the payload
+    returned so the caller can log the counts without re-reading.
+    """
+    return _write_counts_json(
+        {
+            "people": summary["people"],
+            "relationships": summary["relationships"],
+            "requests": summary["requests"],
+            "cache_served": summary["cache_served"],
+            "budget": summary["budget"],
+            "categories": summary["categories"],
+        },
+        path,
+    )
 
 
 def run_crawl(
@@ -6576,6 +6686,111 @@ def run_crawl(
             "Tier histogram failed (%s: %s); continuing without it.",
             type(exc).__name__, exc,
         )
+
+    # M089/S01: persist the per-category search outcomes next to the tier
+    # histogram.  Before this, a category that yielded nothing was only
+    # visible by hand-parsing the per-order WARNING/INFO stream, and a
+    # category whose orders all died on request errors was indistinguishable
+    # from a genuinely empty one.  Counts only -- category display name,
+    # integer counts and an outcome enum, never a person or row text -- so it
+    # is INV-05-safe to leave on for every run.  Same failure contract as the
+    # tier histogram: a write error is one WARNING and never fails the crawl.
+    try:
+        outcomes_path = (
+            config.output_dir / f"{config.export_base_name}{SEARCH_OUTCOMES_SUFFIX}"
+        )
+        outcomes = write_search_outcomes(session.search_outcomes, outcomes_path)
+        records = outcomes["categories"]
+        by_outcome = {"kept": 0, "empty": 0, "error": 0}
+        for record in records:
+            by_outcome[record["outcome"]] = by_outcome.get(record["outcome"], 0) + 1
+        logger.info(
+            "Wrote search outcomes: %s (%d category searches: %d kept, %d empty, %d error)",
+            outcomes_path,
+            len(records),
+            by_outcome["kept"],
+            by_outcome["empty"],
+            by_outcome["error"],
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Search outcomes failed (%s: %s); continuing without them.",
+            type(exc).__name__, exc,
+        )
+
+    # M089/S02: persist the per-document fetch outcomes next to the tier
+    # histogram and the search outcomes.  Before this, a failed document
+    # fetch was only a "Failed to fetch document" WARNING line, which is
+    # indistinguishable from a document that was never linked.  Counts only
+    # -- document URL, an outcome enum and (on failure) an exception type
+    # name, never a person, a row or an exception message -- so it is
+    # INV-05-safe to leave on for every run.  Same failure contract as the
+    # other diagnostics: a write error is one WARNING and never fails the
+    # crawl.
+    try:
+        fetch_outcomes_path = (
+            config.output_dir / f"{config.export_base_name}{FETCH_OUTCOMES_SUFFIX}"
+        )
+        fetch_outcomes = write_fetch_outcomes(
+            session.fetch_outcomes, fetch_outcomes_path
+        )
+        fetches = fetch_outcomes["fetches"]
+        ok_count = sum(1 for record in fetches if record["outcome"] == "ok")
+        failed_count = sum(1 for record in fetches if record["outcome"] == "failed")
+        logger.info(
+            "Wrote fetch outcomes: %s (%d fetches: %d ok, %d failed)",
+            fetch_outcomes_path,
+            len(fetches),
+            ok_count,
+            failed_count,
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Fetch outcomes failed (%s: %s); continuing without them.",
+            type(exc).__name__, exc,
+        )
+    # M089/S03: persist the run's terminal counts next to the tier histogram,
+    # the search outcomes and the fetch outcomes.  Every count is already
+    # available at this late post-crawl-pass point -- the finished graph's
+    # people/relationships (built after every graph-mutating pass, so they
+    # match the terminal "Crawl finished:" line), the session's request and
+    # cache-hit counters, the configured budget and this run's per-category
+    # search outcome records.  Counts only -- integers under a single fixed
+    # key order, never a person, a value or row text -- so it is INV-05-safe
+    # to leave on for every run.  Same failure contract as the other
+    # diagnostics: a write error is one WARNING and never fails the crawl.
+    try:
+        run_summary_path = (
+            config.output_dir / f"{config.export_base_name}{RUN_SUMMARY_SUFFIX}"
+        )
+        run_summary = write_run_summary(
+            {
+                "people": len(list(graph.people())),
+                "relationships": len(list(graph.relationships())),
+                "requests": session.request_count,
+                "cache_served": session.cache_hit_count,
+                "budget": config.max_requests,
+                "categories": len(session.search_outcomes),
+            },
+            run_summary_path,
+        )
+        logger.info(
+            "Wrote run summary: %s (%d people, %d relationships, %d requests, "
+            "%d cache-served, budget %d, %d categories)",
+            run_summary_path,
+            run_summary["people"],
+            run_summary["relationships"],
+            run_summary["requests"],
+            run_summary["cache_served"],
+            run_summary["budget"],
+            run_summary["categories"],
+        )
+    except Exception as exc:  # noqa: BLE001 -- diagnostic artefact only, never fatal
+        logger.warning(
+            "Run summary failed (%s: %s); continuing without it.",
+            type(exc).__name__, exc,
+        )
+
     # M065/S01/T04: one DEBUG line per run (per process) closing the funnel's
     # tally -- how many claims this run added versus how many write attempts
     # deduped onto a claim already recorded.  Counts only: no person, no

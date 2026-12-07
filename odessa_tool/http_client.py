@@ -105,6 +105,25 @@ class PoliteSession:
         self.logger = logger
         self.request_count = 0
         self.cache_hit_count = 0
+        # Per-run per-category search telemetry (R143 / FR-04):
+        # ``search_outcomes`` receives one counts-only record per category
+        # searched (see site.search_all_categories) and
+        # ``search_error_kinds`` receives the exception type name for every
+        # swallowed per-request network/HTTP failure, so a category whose
+        # orders all failed is distinguishable from a genuinely empty one.
+        # Both leave the session only as data; no person text is recorded.
+        self.search_outcomes: list[dict] = []
+        self.search_error_kinds: list[str] = []
+        # Per-document fetch telemetry (R144 / FR-05): ``fetch_outcomes``
+        # receives one counts-only record per document fetch attempted by
+        # ``site.fetch_document``, so a failed fetch (otherwise only a
+        # WARNING and a None return) is distinguishable from a document
+        # that was never linked.  Record shape is
+        # ``{"url", "outcome"}`` on success and
+        # ``{"url", "outcome", "error_kind"}`` on failure.  INV-05: the
+        # URL, an outcome enum ("ok"/"failed") and the exception type
+        # name only -- never any person text or exception message.
+        self.fetch_outcomes: list[dict] = []
         self._last_request_at: float | None = None
         # Optional provenance for the request record written into cache
         # entries: producers (site.py's search path, crawl.py's document

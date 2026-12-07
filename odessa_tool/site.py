@@ -130,6 +130,16 @@ def run_search(
         raise
     except Exception as exc:  # network/HTTP errors shouldn't kill the whole crawl
         logger.warning("    Request failed for %r / %s: %s", name, category_display, exc)
+        # Record the failure kind (never the message -- it may quote the
+        # query) so the per-category outcome can distinguish "an order
+        # errored" from "the category genuinely has no hits": any errored
+        # order marks the category "error" even when other orders returned
+        # hits (pinned by test_an_errored_order_records_error_even_when_
+        # other_orders_hit), so a kept>0 "error" record is readable from
+        # its own kept/hits counts.
+        error_kinds = getattr(session, "search_error_kinds", None)
+        if error_kinds is not None:
+            error_kinds.append(type(exc).__name__)
         return []
     finally:
         session.search_context = None
@@ -249,14 +259,19 @@ def search_all_categories(
         # made at the call site (see PROXIMITY_SEARCH_WINDOW).
         queries.append(f"{given} w/{PROXIMITY_SEARCH_WINDOW} {surname}")
     all_hits: list[SearchHit] = []
+    outcomes = getattr(session, "search_outcomes", None)
+    error_kinds = getattr(session, "search_error_kinds", None)
     categories = select_categories(form_config["category_map"], session.config.categories, logger)
     for index, (category_display, category_value) in enumerate(categories.items(), start=1):
         if state is not None:
             state.phase = Phase("searching", index, len(categories), category_display)
+        before = len(error_kinds) if error_kinds is not None else 0
         seen_doc_urls: set[str] = set()
         kept: list[SearchHit] = []
+        total_hits = 0
         for name in queries:
             hits = run_search(session, form_config, name, category_display, category_value, logger)
+            total_hits += len(hits)
             for hit in hits:
                 dedup_key = hit.document_url or f"{hit.title}|{hit.snippet[:200]}"
                 if dedup_key in seen_doc_urls:
@@ -264,6 +279,18 @@ def search_all_categories(
                 seen_doc_urls.add(dedup_key)
                 if passes_village_filter(hit, village_filter):
                     kept.append(hit)
+        if outcomes is not None:
+            category_errors = error_kinds[before:] if error_kinds is not None else []
+            outcome = "error" if category_errors else ("kept" if kept else "empty")
+            # Counts-only record: category display name, integer counts and
+            # an outcome enum -- no search name, title, snippet or row text.
+            outcomes.append({
+                "category": category_display,
+                "orders_attempted": len(queries),
+                "hits": total_hits,
+                "kept": len(kept),
+                "outcome": outcome,
+            })
         all_hits.extend(kept[:max_hits_per_category])
     return all_hits
 
@@ -273,6 +300,10 @@ def fetch_document(session: PoliteSession, url: str, logger: logging.Logger) -> 
     for reliable relative extraction). Returns None on any failure."""
     if not url:
         return None
+    # Read the accumulator once (R144 / FR-05); a session without telemetry
+    # -- e.g. scripts/audit_missing_people.py's bare _StubSession -- is
+    # tolerated, mirroring the search_outcomes getattr guard above.
+    outcomes = getattr(session, "fetch_outcomes", None)
     try:
         resp = session.get(url)
         resp.raise_for_status()
@@ -281,8 +312,17 @@ def fetch_document(session: PoliteSession, url: str, logger: logging.Logger) -> 
     except CacheMissError:
         raise
     except Exception as exc:
+        if outcomes is not None:
+            outcomes.append({
+                "url": url,
+                "outcome": "failed",
+                "error_kind": type(exc).__name__,
+            })
         logger.warning("    Failed to fetch document %s: %s", url, exc)
         return None
+
+    if outcomes is not None:
+        outcomes.append({"url": url, "outcome": "ok"})
 
     content_type = resp.headers.get("Content-Type", "")
     if "html" in content_type or resp.text.lstrip().startswith("<"):
