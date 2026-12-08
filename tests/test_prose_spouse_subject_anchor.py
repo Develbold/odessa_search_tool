@@ -3,16 +3,15 @@
 Root cause (extraction.py, the ``_context_windows`` prose loop): the prose
 spouse patterns (``en_married``, ``en_wife_of``, ``en_husband_of``, and their
 German siblings) pair the CRAWL SUBJECT with whatever name follows the phrase,
-inside a window that merely MENTIONS the subject anywhere. The fact-vs-proof
-audit of the Lydia Freimark closure GEDCOM surfaced two minted couples whose
-own quoted sentences never tie the two people together:
+inside a window that merely MENTIONS the subject anywhere. A fact-vs-proof
+audit of a closure GEDCOM surfaced two minted couples whose own quoted
+sentences never tie the two people together -- reproduced below synthetically:
 
-* "Fred married Eva Margaretha Emma Tilgner in 1894" -- the sentence's
-  subject is Fred (of the source document's own family), not the crawl
-  subject it got paired with;
-* "first wife of Jakob Johann Gall: Maria Woellhaf" -- the sentence states
-  its own couple; the crawl subject was only an incidental mention in the
-  same register block.
+* "Fred married Eva ... in 1894" -- the sentence's subject is Fred (of the
+  source document's own family), not the crawl subject it got paired with;
+* "first wife of <husband>: <wife>" -- the sentence states its own couple;
+  the crawl subject was only an incidental mention in the same register
+  block.
 
 The guard: a prose spouse candidate is withheld unless the subject's own
 name (given or surname, as a stand-alone token) appears within a short
