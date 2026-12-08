@@ -1,8 +1,8 @@
 """The tool-version stamp: the git SHA of the checkout that produced a run.
 
-The GEDCOM writer stamps this as a ``2 _TOOL_SHA`` header line so an export
-can always be traced back to the exact code that made it. Resolved at
-runtime from git (the normal dev-repo workflow); falls back to the declared
+The GEDCOM writer stamps this as a ``1 NOTE`` header line (``tool-sha <sha>``)
+so an export can always be traced back to the exact code that made it. Resolved
+at runtime from git (the normal dev-repo workflow); falls back to the declared
 package version when there is no git checkout (e.g. after ``pip install``).
 """
 

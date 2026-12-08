@@ -120,7 +120,7 @@ def test_cli_stamps_the_header_with_the_tool_sha(tmp_path, monkeypatch):
     assert _run(tmp_path) == 0
 
     text = (tmp_path / _FULL_NAME).read_text(encoding="utf-8")
-    assert f"2 _TOOL_SHA {tool_sha()}" in text
+    assert f"1 NOTE tool-sha {tool_sha()}" in text
     # The snapshot filename carries the same sha (shortened to 12 chars).
     snaps = _snapshots(tmp_path)
     assert any(tool_sha()[:12] in p.name for p in snaps)

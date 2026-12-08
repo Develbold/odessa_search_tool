@@ -548,7 +548,7 @@ def _history_snapshot_name(stem: str, timestamp: str, tool_sha: str) -> str:
 def _write_history_snapshot(output_dir: Path, source: Path, snapshot_name: str) -> Path:
     """Copy a just-written GEDCOM into ``<output_dir>/history/``.
 
-    The copy is byte-for-byte, so it inherits the ``_TOOL_SHA`` header stamp
+    The copy is byte-for-byte, so it inherits the ``tool-sha`` header note
     the source already carries. Returns the snapshot path.
     """
     history_dir = output_dir / "history"
