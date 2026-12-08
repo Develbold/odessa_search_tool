@@ -4,6 +4,15 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
+## Unreleased
+
+### Fixed
+
+- **Gramps import warning.** The producing-code stamp moved from a custom
+  `2 _TOOL_SHA <git-sha>` header tag to a standard `1 NOTE tool-sha <git-sha>`
+  header note, so Gramps no longer reports "Line ignored as not understood"
+  on import. In-file traceability (the exact git SHA) is unchanged.
+
 ## 0.5.0 — 2026-12-07
 
 ### Added

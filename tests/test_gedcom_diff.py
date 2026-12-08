@@ -25,7 +25,7 @@ from odessa_tool.gedcom_diff import (
 _BEFORE = """\
 0 HEAD
 1 SOUR odessa_tool
-2 _TOOL_SHA aaaa
+1 NOTE tool-sha aaaa
 1 GEDC
 2 VERS 5.5.1
 1 CHAR UTF-8
@@ -57,7 +57,7 @@ _BEFORE = """\
 _AFTER = """\
 0 HEAD
 1 SOUR odessa_tool
-2 _TOOL_SHA bbbb
+1 NOTE tool-sha bbbb
 1 GEDC
 2 VERS 5.5.1
 1 CHAR UTF-8
@@ -129,10 +129,10 @@ def test_field_changes_are_reported() -> None:
                for f in anna.fields)
 
 
-def test_sid_and_tool_sha_are_not_reported_as_changes() -> None:
+def test_sid_is_not_reported_as_a_change() -> None:
     result = diff_gedcom(_BEFORE, _AFTER)
     for change in result.indis:
-        assert all(f.tag not in ("_SID", "_TOOL_SHA") for f in change.fields)
+        assert all(f.tag != "_SID" for f in change.fields)
 
 
 def test_family_is_anchored_by_parent_pair() -> None:

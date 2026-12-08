@@ -332,11 +332,13 @@ python3 scripts/validate_gedcom.py odessa_results/<base>*.ged
 
 ### Diffing and versioning exports
 
-Every GEDCOM this tool writes carries a `2 _TOOL_SHA <full-git-sha>` header
-line identifying the exact code that produced it, so an export can always be
-traced back to its version. The stamp is deterministic -- the run's wall
-clock is deliberately *not* written into the file -- so a re-run of the same
-checkout stays byte-identical. The run date lives in the *filename* instead:
+Every GEDCOM this tool writes carries a `1 NOTE tool-sha <full-git-sha>`
+header line identifying the exact code that produced it, so an export can
+always be traced back to its version. The stamp is a standard GEDCOM `NOTE`
+rather than a custom tag, so Gramps imports the file without a "Line ignored
+as not understood" warning. It is deterministic -- the run's wall clock is
+deliberately *not* written into the file -- so a re-run of the same checkout
+stays byte-identical. The run date lives in the *filename* instead:
 each written GEDCOM is also copied into `<output-dir>/history/` as
 `<stem>_<YYYY-MM-DD-HHMM>_<sha12>.ged`, so successive runs accumulate a
 dated, sha-tagged history of every export scope (full, linked, and whichever

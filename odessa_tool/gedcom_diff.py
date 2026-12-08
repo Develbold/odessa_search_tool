@@ -26,8 +26,10 @@ For the same reason ``HUSB``/``WIFE`` are excluded from FAM field deltas --
 they define the key, so a shared key names the same two people, and a
 differing handle is renumbering, never a content change.
 
-``_SID``/``_TOOL_SHA``/``FAMC``/``FAMS`` are ignored in field deltas
-  (renumbering or version markers; family structure is the FAM diff's job).
+``_SID``/``FAMC``/``FAMS`` are ignored in field deltas
+  (renumbering; family structure is the FAM diff's job). The producing-code
+  stamp is a ``1 NOTE`` in the HEAD record, which is never diffed, so it
+  needs no ignore rule.
 Event tags (``BIRT``/``DEAT``/``EMIG``/...) are compared as presence flags, so
   a person gaining a ``DEAT`` line reads as "DEAT added", not an empty-string
   text change. Remaining FAM members (``CHIL``) are reported by name, not raw
@@ -46,10 +48,9 @@ from dataclasses import dataclass, field
 _EVENT_TAGS = frozenset({"BIRT", "DEAT", "EMIG", "CHR", "BURI", "MARR", "DIV"})
 
 #: Fields that legitimately differ between two versions and are not real
-#: content changes. ``_SID`` renumbers every re-crawl; ``_TOOL_SHA`` is the
-#: producing version; ``FAMC``/``FAMS`` are family pointers that renumber and
-#: whose content is the FAM diff's job.
-_IGNORED_FIELDS = frozenset({"_SID", "_TOOL_SHA", "FAMC", "FAMS"})
+#: content changes. ``_SID`` renumbers every re-crawl; ``FAMC``/``FAMS`` are
+#: family pointers that renumber and whose content is the FAM diff's job.
+_IGNORED_FIELDS = frozenset({"_SID", "FAMC", "FAMS"})
 
 #: The FAM field deltas that are pure xref-slot noise. ``HUSB`` and ``WIFE``
 #: define the parent-pair key, so a shared key names the same two people and

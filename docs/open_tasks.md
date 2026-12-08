@@ -12182,8 +12182,9 @@ switches; every default-on behaviour keeps its named rollback.
 
 ### 101.1 — What the release carries
 
-- **Added.** Every written GEDCOM carries a `2 _TOOL_SHA <git-sha>`
-  header and is copied into `<output-dir>/history/` under a dated,
+- **Added.** Every written GEDCOM carries a `1 NOTE tool-sha <git-sha>`
+  header (a standard `NOTE`, not a custom tag, so Gramps imports it
+  warning-free) and is copied into `<output-dir>/history/` under a dated,
   sha-tagged filename; `odessa-diff` (console command;
   `scripts/gedcom_diff.py` is the same from a checkout) diffs two
   exports semantically, keyed by stable `_STID` and parent-pair FAM

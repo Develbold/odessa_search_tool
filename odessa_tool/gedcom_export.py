@@ -412,12 +412,15 @@ def write_gedcom(
     "any member is in the subset", since two people sharing a family
     edge are always in the same connected component together.
 
-    ``tool_sha``, when given, is stamped as a ``2 _TOOL_SHA`` line in the
-    header so an export can be traced to the exact code that produced it
-    (see :func:`odessa_tool.version.tool_sha`). It is deterministic -- the
-    same commit yields the same bytes -- so it never disturbs the
-    byte-identical re-run invariant. ``None`` (the default) omits the stamp
-    entirely, keeping the file byte-identical to a pre-stamp export.
+    ``tool_sha``, when given, is stamped as a ``1 NOTE`` line (``tool-sha
+    <sha>``) in the header so an export can be traced to the exact code that
+    produced it (see :func:`odessa_tool.version.tool_sha`). The note is a
+    standard GEDCOM ``NOTE`` rather than a custom ``_``-prefixed tag, so
+    Gramps imports it without a "Line ignored as not understood" warning.
+    It is deterministic -- the same commit yields the same bytes -- so it
+    never disturbs the byte-identical re-run invariant. ``None`` (the
+    default) omits the stamp entirely, keeping the file byte-identical to a
+    pre-stamp export.
     """
     kinship_map = kinship_of(graph, root_id) if root_id is not None else None
 
@@ -587,7 +590,7 @@ def write_gedcom(
     lines.append("1 SOUR odessa_tool")
     lines.append("2 NAME odessa_tool")
     if tool_sha is not None:
-        lines.append(f"2 _TOOL_SHA {tool_sha}")
+        lines.append(f"1 NOTE tool-sha {tool_sha}")
     lines.append("1 SUBM @SUBM@")
     lines.append("1 GEDC")
     lines.append("2 VERS 5.5.1")

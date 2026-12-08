@@ -50,9 +50,9 @@ def test_write_gedcom_stamps_tool_sha_when_provided(tmp_path: Path):
     write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5, tool_sha="0" * 40)
 
     text = out_path.read_text(encoding="utf-8")
-    assert "2 _TOOL_SHA " + "0" * 40 in text
+    assert "1 NOTE tool-sha " + "0" * 40 in text
     # It sits in the HEAD block, after the SOUR/NAME, before SUBM.
-    assert text.index("2 _TOOL_SHA") < text.index("1 SUBM @SUBM@")
+    assert text.index("1 NOTE tool-sha") < text.index("1 SUBM @SUBM@")
 
 
 def test_write_gedcom_omits_tool_sha_by_default(tmp_path: Path):
@@ -62,7 +62,7 @@ def test_write_gedcom_omits_tool_sha_by_default(tmp_path: Path):
     out_path = tmp_path / "test.ged"
     write_gedcom(graph, out_path, min_confidence_for_structural_fam=0.5)
 
-    assert "_TOOL_SHA" not in out_path.read_text(encoding="utf-8")
+    assert "tool-sha" not in out_path.read_text(encoding="utf-8")
 
 
 def test_write_gedcom_tool_sha_is_deterministic(tmp_path: Path):
