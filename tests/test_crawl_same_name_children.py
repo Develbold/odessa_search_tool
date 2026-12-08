@@ -387,3 +387,162 @@ def test_dateless_same_name_split_emits_a_name_free_debug_line(monkeypatch, capl
     assert f"child_suffix=distinct-from-{parent.id}" in line
     for token in _SYNTHETIC_NAME_TOKENS + (_DATELESS_CHILD_URL,):
         assert token not in line, f"the split ledger line leaked {token!r}: {line!r}"
+
+
+# ---------------------------------------------------------------------------
+# The default identity under the child's name can be an UNRELATED
+# same-named person from an earlier document. In that shape the child's
+# stated birth place conflicts with the default and the mother-side fact can
+# route the child to a place-suffixed node while the father-side fact mints
+# ``distinct-from-{father}``. Both parent facts must converge on the same
+# distinct child, and the sibling clique must follow it.
+#
+# INV-05: every name is synthetic (the existing Quellenfeld/Moosbeck/
+# Lichtental/Kleebrunn pool); no real personal data.
+# ---------------------------------------------------------------------------
+
+_UNRELATED_DEFAULT_URL = "https://example.invalid/unrelated-default-sheet.txt"
+_UNRELATED_DEFAULT_DOC = (
+    "husband:   Quellenfeld    August             1 Jan 1930 Kleebrunn\n"
+    "wife:      Winteraue      Christina          1 Jan 1932 Kleebrunn\n"
+)
+
+_DATELESS_COPARENT_URL = "https://example.invalid/dateless-coparent-sheet.txt"
+_DATELESS_COPARENT_DOC = (
+    "husband:   Quellenfeld    August             9 Nov 1841 Lichtental            "
+    "m. 12 Nov 1864 in Lichtental, d. 1908 in Lichtental\n"
+    "wife:      Moosbeck       Rosina             22 Nov 1844 Lichtental            "
+    "d. 1926 in Lichtental\n"
+    "children:  Christian                           Lichtental            "
+    "m. Christina Winteraue\n"
+    "                           August                        Lichtental\n"
+    "father:    Quellenfeld    Gottlieb           10 Apr 1792 Kleebrunn             "
+    "d. in Lichtental\n"
+    "mother:    Winteraue      Maria Juliana      10 Apr 1806 Stetten               "
+    "d. in Lichtental\n"
+)
+
+
+def _run_dateless_coparent_with_unrelated_default(monkeypatch):
+    def fake_search_all_categories(
+        session, form_config, given, surname, logger, village_filter, max_hits, state=None,
+    ):
+        if (given, surname) == ("August", "Quellenfeld"):
+            return [
+                SearchHit(document_url=_UNRELATED_DEFAULT_URL, snippet=""),
+                SearchHit(document_url=_DATELESS_COPARENT_URL, snippet=""),
+            ]
+        return []
+
+    def fake_fetch_document(session, url, logger):
+        if url == _UNRELATED_DEFAULT_URL:
+            return _UNRELATED_DEFAULT_DOC
+        if url == _DATELESS_COPARENT_URL:
+            return _DATELESS_COPARENT_DOC
+        return ""
+
+    monkeypatch.setattr(crawl, "discover_form", lambda session, logger: {})
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search_all_categories)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
+
+    config = CrawlConfig(
+        given_name="August",
+        surname="Quellenfeld",
+        max_tree_search_depth=1,
+        max_requests=50,
+        contact="test@example.invalid",
+        use_cache=False,
+        cache_dir=None,
+    )
+    return crawl.run_crawl(config, _LOG)
+
+
+def _augusts(graph):
+    return [
+        p for p in graph.people()
+        if p.primary_given == "August" and p.primary_surname == "Quellenfeld"
+    ]
+
+
+def test_dateless_same_named_child_converges_when_default_is_unrelated(monkeypatch):
+    """The default August is a 1930 Kleebrunn person; the family sheet's
+    father is 1841 Lichtental and lists a dateless August. The child must be
+    ONE distinct node carrying both parent edges and the sibling clique --
+    never a father-only node plus a mother/sibling-only node."""
+    graph = _run_dateless_coparent_with_unrelated_default(monkeypatch)
+
+    aug = _augusts(graph)
+    father = next((p for p in aug if p.birth_year == "9 Nov 1841"), None)
+    assert father is not None, f"the family-sheet father is missing: {[(p.id, p.birth_year, p.birth_place) for p in aug]}"
+    mother = next(
+        p for p in graph.people()
+        if p.primary_given == "Rosina" and p.primary_surname == "Moosbeck"
+    )
+    unrelated_default = next(
+        (p for p in aug if p.birth_year == "1 Jan 1930"), None,
+    )
+    assert unrelated_default is not None, (
+        "the unrelated default August must exist from the first document: "
+        f"{[(p.id, p.birth_year, p.birth_place) for p in aug]}"
+    )
+
+    parent_child = [
+        (rel.person_a, rel.person_b)
+        for rel in graph.relationships() if rel.type == "parent-child"
+    ]
+    children_of_father = {b for a, b in parent_child if a == father.id}
+    children_of_mother = {b for a, b in parent_child if a == mother.id}
+    same_named_children = {
+        p.id for p in aug
+        if p.id in children_of_father and p.id != father.id
+    }
+
+    assert len(same_named_children) == 1, (
+        "the dateless same-named child must be exactly one identity, got "
+        f"{[(p.id, p.primary_given, p.primary_surname, p.birth_year, p.birth_place) for p in graph.people() if p.primary_given == 'August']} "
+        f"father={children_of_father} mother={children_of_mother}"
+    )
+    child = graph.get_person(next(iter(same_named_children)))
+    assert child.id != father.id
+    assert child.id != unrelated_default.id
+    assert child in [graph.get_person(i) for i in children_of_mother], (
+        "the mother edge must land on the same same-named child identity, "
+        f"father={children_of_father} mother={children_of_mother}"
+    )
+    assert child.birth_year is None, (
+        "the dateless child must not inherit any parent's birth year, got "
+        f"{child.birth_year!r}"
+    )
+    assert child.death_year is None and child.death_place is None
+    assert child.birth_place == "Lichtental", (
+        "the child row's own stated place is legitimate data and must be kept, "
+        f"got {child.birth_place!r}"
+    )
+
+    # The sibling clique must use the same child node, not a second
+    # place-suffixed August.
+    christian = next(
+        p for p in graph.people()
+        if p.primary_given == "Christian" and p.primary_surname == "Quellenfeld"
+    )
+    sibling_ids = {
+        rel.person_b for rel in graph.relationships()
+        if rel.type == "sibling" and rel.person_a == christian.id
+    } | {
+        rel.person_a for rel in graph.relationships()
+        if rel.type == "sibling" and rel.person_b == christian.id
+    }
+    assert child.id in sibling_ids, (
+        "the dateless same-named child must carry the sibling edge, got "
+        f"christian siblings={sorted(sibling_ids)} child={child.id}"
+    )
+
+    # No second dateless August left behind.
+    dateless_augusts = [
+        p for p in aug
+        if p.birth_year is None and p.death_year is None
+    ]
+    assert len(dateless_augusts) == 1, (
+        "the crawl must not leave a second dateless August identity, got "
+        f"{[(p.id, p.birth_place) for p in dateless_augusts]}"
+    )
