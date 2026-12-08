@@ -1,8 +1,65 @@
 # Changelog
 
 Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
-records are in `docs/open_tasks.md` §90–§91; §92–§93 hold the M077 and
-proximity-search detail.
+records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
+milestone detail.
+
+## 0.5.0 — 2026-12-07
+
+### Added
+
+- **Export history and semantic diff.** Every GEDCOM carries a
+  `2 _TOOL_SHA <git-sha>` header naming the exact code that produced it,
+  and each written export is also copied into `<output-dir>/history/`
+  under a dated, sha-tagged filename. `odessa-diff before.ged after.ged`
+  diffs two exports semantically — individuals keyed by their stable
+  `_STID`, families by their parent pair — so id/position renumbering is
+  ignored and only real additions, removals and field changes surface.
+  `--json`, `--unified` and `--exit-code` support scripts.
+- **Chronicle parsing.** Village-chronicle narrative compilations are
+  content-sniffed (`CHRONICLE`) and parsed into dated subject facts and
+  parent-child/marriage candidate facts behind the review gate — a
+  chronicle's prose still mints no graph edge by itself.
+- **Surname-less child search.** A bare child row on a family sheet has
+  its (given, family-surname) pair derived — placeholder-aware — and the
+  child is searched for its own facts as a terminal direct subject
+  (default on). `--no-derive-child-search-subjects` restores the old shape.
+- **Married-name search.** A searched person's recorded `geb.`/`verh.`
+  surname is searched again as a terminal direct subject (default on).
+  `--no-alternate-surname-search` restores the old shape.
+- **Machine-readable telemetry.** Every run writes three counts-only JSON
+  artifacts beside the export: `<base>_search_outcomes.json`
+  (per-category kept/empty/error), `<base>_fetch_outcomes.json`
+  (per-document ok/failed) and `<base>_run_summary.json` (people,
+  relationships, requests, cache-served, budget). A write failure is one
+  WARNING and never fails the crawl.
+
+### Fixed
+
+- **Family fragmentation.** A parent's recorded death that family
+  evidence contradicts is retracted, and the parent-child claims deferred
+  on it are restored, so a register family no longer fragments into
+  single-parent pieces.
+- **Identity split precision.** A same-named pair stating at least two of
+  birth year/place and death year/place now keys a composite identity
+  split, rejoined only on exact agreement; a dateless same-named child no
+  longer rides its father's birth year and death.
+- **Prose-spouse gate.** Cemetery/history-list rows and search hits
+  processed on their snippet alone no longer mint spouse edges from
+  subject-relative prose.
+- **Married-name canonical.** A same-surname married-name variant group
+  re-keys to the one canonical spelling, so re-crawls preserve identity
+  and review-verdict bindings.
+
+### Changed
+
+- **INV-05 gate.** The pre-commit gate also scans commit messages, and
+  exact full-name matching now tolerates plural forms.
+
+### Verification
+
+- Full offline suite from the release commit: 5406 passed, 2 skipped,
+  2 xfailed.
 
 ## 0.4.0 — 2026-12-02
 
