@@ -66,6 +66,14 @@ def test_sofievca_resolves_to_sofiewka_only():
     assert _canonicals("Sofievca") == {"Sofiewka"}
 
 
+def test_sofiewka_returns_only_its_own_row():
+    # The Sophiewka/Sofiefka spelling pair was reverted to a separate group
+    # by the §102 evidence pass; the stale table row that spelled its cell
+    # "Sofiewka" must not leak through the lookup (review finding, PR #27).
+    assert _canonicals("Sofiewka") == {"Sofiewka"}
+    assert _canonicals("Sophiefka") == {"Sophiefka"}
+
+
 def test_sofievka_resolves_to_sofiental_only():
     # Sofiental's current Russian name literally is Софиевка/Sofievka (its
     # documented gloss) -- the lookup must return Sofiental and never the
@@ -85,8 +93,23 @@ def test_the_two_sofie_colonies_never_return_each_other():
 
 def test_curated_spellings_fall_back_through_canonical_place():
     # "Altposttal" is a pre-merge spelling row's canonical in the doc; the
-    # curated group's surviving canonical row is appended alongside it.
-    assert _canonicals("Altposttal") == {"Altposttal", "Alt Posttal"}
+    # surviving canonical row comes FIRST, followed by the historical row.
+    found = [row["canonical"] for row in vnl.lookup("Altposttal")]
+    assert found == ["Alt Posttal", "Altposttal"]
+
+
+def test_documentation_tokens_never_match():
+    # "unclear" and "n/a" are cell states, not names: a curator querying a
+    # word that appears as a value marker gets no false table dump.
+    assert vnl.lookup("unclear") == ()
+    assert vnl.lookup("n/a") == ()
+    assert vnl.lookup("unclear (defunct)") == ()
+
+
+def test_the_corrected_verdict_rows_match_only_themselves():
+    # The three rows rewritten by the PR #27 review: no cross-village leaks.
+    assert _canonicals("Elinow Bereske") == {"Elinow Bereske"}
+    assert _canonicals("Neu Dubitsche") == {"Neu Dubitsch"}
 
 
 def test_an_unknown_place_returns_no_rows():
@@ -95,11 +118,12 @@ def test_an_unknown_place_returns_no_rows():
     assert vnl.lookup("Sofjenka") == ()
 
 
-def test_cli_exit_contract():
+def test_cli_exit_contract(capsys):
     assert vnl.main(["NoSuchPlatsdorf"]) == 1
     assert vnl.main(["Naslavcea"]) == 0
     # multiple queries: a single miss fails the whole run
     assert vnl.main(["Naslavcea", "NoSuchPlatsdorf"]) == 1
+    capsys.readouterr()  # keep the CLI output out of the test log
 
 
 def test_cli_json_output_is_the_rows(capsys):

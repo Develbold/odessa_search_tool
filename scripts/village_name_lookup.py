@@ -13,13 +13,17 @@ form of the row's canonical, one of its documented German spellings, or any
 name candidate extracted from its language cells (parenthetical Latin glosses,
 slash-separated renames, and common noise prefixes such as ``ex-``/``later``/
 ``aka`` are each a candidate; narrative phrases inside cells like ``name kept
-in RO-era use`` are simply never queried). Latin diacritics fold like the
-repo's ``normalize_name`` does for Latin spellings (``Fère`` matches
-``Fere``); non-Latin scripts are compared on their casefolded Unicode form --
-notice ``normalize_name`` itself strips non-Latin scripts entirely, so it
-cannot be used for the multilingual columns. Curated place-group spellings
-that the doc's display columns do not repeat (``Altposttal``, ...) fall back
-to ``canonical_place`` and resolve to their row by canonical.
+in RO-era use`` are simply never queried). Documentation-state tokens
+(``unclear``, ``n/a``, ...) are deliberately NOT matchable -- otherwise a
+query like ``unclear`` would return the whole unresolved tail of the table.
+Latin diacritics fold like the repo's ``normalize_name`` does for Latin
+spellings (``Fère`` matches ``Fere``); non-Latin scripts are compared on their
+casefolded Unicode form -- notice ``normalize_name`` itself strips non-Latin
+scripts entirely, so it cannot be used for the multilingual columns. Curated
+place-group spellings that the doc's display columns do not repeat
+(``Altposttal``, ...) fall back to ``canonical_place`` and resolve to their
+row by canonical, which is returned FIRST (the surviving group a curator
+selects, before any historical pre-merge spelling row).
 
 The German name is the stored/exported naming (first spelling = displayed
 canonical); a ``--preferred-village-name-language`` flag is the §103 backlog
@@ -42,6 +46,22 @@ from pathlib import Path
 
 DOC_PATH = Path(__file__).resolve().parent.parent / "docs" / "village_names_review.md"
 
+#: Running this file as a script puts scripts/ on sys.path, not the checkout
+#: root odessa_tool lives in; add the root before importing the package. The
+#: helper is a checkout tool (the doc it reads is not packaged), so this is
+#: the honest import path.
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from odessa_tool.normalization import canonical_place  # noqa: E402
+
+#: Cell values that document a state, not a name ("unclear", "n/a", ...);
+#: they are never matchable, or a query like "unclear" would return the
+#: entire unresolved tail of the table. Single-character fragments (the
+#: "n"/"a" that "n/a" splits into) are noise for the same reason.
+_NOISE_VALUES = frozenset({"unclear", "n/a", "na", "none", "—", "-", ""})
+
 #: Leading noise prefixes a name candidate may carry inside a cell; stripping
 #: them is a length-neutral exact-string operation, not fuzzy matching.
 _NOISE_PREFIXES = ("ex-", "ex ", "aka ", "later ", "now ", "today ", "the ", "from ")
@@ -59,8 +79,10 @@ def _strip_diacritics(value: str) -> str:
 
 def _keys(value: str) -> tuple[str, ...]:
     """The exact-string keys one form matches on: casefolded Unicode, and the
-    diacritic-folded Latin projection."""
+    diacritic-folded Latin projection. Documentation tokens carry no keys."""
     collapsed = " ".join(value.split()).casefold()
+    if collapsed in _NOISE_VALUES or len(collapsed) < 2:
+        return ()
     folded = " ".join(_strip_diacritics(value).split()).casefold()
     keys = [k for k in (collapsed, folded) if k]
     # normalize_name-style treatment for pure-Latin forms: punctuation is
@@ -82,7 +104,9 @@ def _candidates(cell: str) -> list[str]:
     out: list[str] = []
     for seg in segments:
         token = seg.strip(" \t,.")
-        if not token:
+        if not token or len(token) < 2:
+            continue
+        if token.casefold() in _NOISE_VALUES:
             continue
         out.append(token)
         lowered = token.casefold()
@@ -127,29 +151,22 @@ def load_rows(path: Path = DOC_PATH) -> tuple[dict[str, str], ...]:
 
 
 def lookup(name: str, path: Path = DOC_PATH) -> tuple[dict[str, str], ...]:
-    """Every row the name matches, German-first by construction. Exact-string
-    only: no row is returned on a near-miss."""
+    """Every row the name matches, curated-canonical first. Exact-string only:
+    no row is returned on a near-miss, and documentation tokens carry no rows."""
     query_keys = set(_keys(name))
     rows = load_rows(path)
     direct = tuple(row for row in rows if query_keys & _row_keys(row))
     # Curated-group spellings the doc's display columns do not repeat fall
-    # back to the place-group canonical (e.g. "Altposttal" -> "Alt Posttal");
-    # the canonical's own row is appended when the direct hit came from a
-    # pre-merge spelling row, so the surviving group's row always shows.
-    # The repo root joins sys.path first: running this file as a script puts
-    # scripts/ on sys.path, not the checkout root odessa_tool lives in.
-    repo_root = str(Path(__file__).resolve().parent.parent)
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
-    from odessa_tool.normalization import canonical_place
-
+    # back to the place-group canonical (e.g. "Altposttal" -> "Alt Posttal").
+    # The canonical's row is returned FIRST: it is the surviving group a
+    # curator selects, while a pre-merge spelling row is historical record.
     canonical = canonical_place(name)
-    extra: tuple[dict[str, str], ...] = ()
     if canonical and canonical != " ".join(name.split()):
         canon_keys = set(_keys(canonical))
         canon_rows = tuple(row for row in rows if canon_keys & _row_keys(row))
         extra = tuple(row for row in canon_rows if row not in direct)
-    return direct + extra
+        return extra + direct
+    return direct
 
 
 def _render(row: dict[str, str]) -> str:
