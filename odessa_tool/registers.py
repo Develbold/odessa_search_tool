@@ -2391,7 +2391,7 @@ def register_candidates(
                 marriage_year=row.marriage_year,
                 marriage_place=row.marriage_place,
                 document_url=document_url,
-                evidence_snippet=row.raw[:400],
+                evidence_snippet=row.raw,
             ))
         return result
 
@@ -2441,7 +2441,7 @@ def register_candidates(
                 # provenance and rides separately (evidence_note), so the
                 # explorer and every snippet consumer can match the row
                 # verbatim against what was stored.
-                evidence = row.raw[:400]
+                evidence = row.raw
                 evidence_note = (
                     "(father's surname inferred from the family surname)"
                     if inferred else ""
@@ -2610,7 +2610,7 @@ def register_candidates(
             # provenance and rides separately (evidence_note), so the
             # explorer and every snippet consumer can match the row
             # verbatim against what was stored.
-            evidence = row.raw[:400]
+            evidence = row.raw
             evidence_note = (
                 "(father's surname inferred from the family surname)"
                 if inferred and len(row.father.split()) == 1 else ""
@@ -2941,7 +2941,7 @@ def register_candidates(
                     role="subject-is-sibling",
                     confidence=0.85,
                     pattern_name="register_sibling",
-                    evidence_snippet=row.raw[:400],
+                    evidence_snippet=row.raw,
                     document_url=document_url,
                     birth_year=row.birth_year,
                     birth_place=row.birth_place,
@@ -3019,7 +3019,7 @@ def register_candidates(
                 role="subject-is-spouse",
                 confidence=0.85,
                 pattern_name="register_spouse",
-                evidence_snippet=child_row.raw[:400],
+                evidence_snippet=child_row.raw,
                 document_url=document_url,
                 register_child_birth_year=child_row.birth_year,
                 parent_match_mode=parent_match_mode,
@@ -3090,7 +3090,7 @@ def register_candidates(
             role="subject-is-parent-list",
             confidence=0.85,
             pattern_name="register_child",
-            evidence_snippet=child_row.raw[:400],
+            evidence_snippet=child_row.raw,
             document_url=document_url,
             birth_year=child_row.birth_year,
             birth_place=child_row.birth_place,

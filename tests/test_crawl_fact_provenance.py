@@ -182,7 +182,10 @@ def test_pcf_only_birth_data_carries_the_block_snippet_citation(monkeypatch):
     # fact's block snippet.
     assert georg.birth_year == "12 Jun 1825"
     src = georg.fact_provenance["birth_year"]
-    assert src == FactSource(_SHEET_URL, "\n".join(_BLOCK1)[:400])
+    # The citation quotes the whole family-sheet block (R-snip, no cap): the
+    # block is the snippet's own natural bound, and the grandparent row sits
+    # beyond any truncated prefix of it.
+    assert src == FactSource(_SHEET_URL, "\n".join(_BLOCK1))
 
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage
