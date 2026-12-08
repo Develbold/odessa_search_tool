@@ -365,3 +365,81 @@ def test_gedcom_each_indi_carries_the_stable_id_custom_tag(tmp_path: Path):
     assert len(indis) == len(graph.people())
     for indi in indis:
         assert any(c.get_tag() == "_STID" for c in indi.get_child_elements())
+
+
+# ---------------------------------------------------------------------------
+# R006 guard pair: the other two review-flag notes that family_groups()
+# attaches to FAM records must also reach the written .ged, so a refactor
+# of the note plumbing cannot silently drop the flags while the facts sail
+# through. Same shape as the unknown-sex seam test above; the wording
+# asserts are the D-11 distinguishability contract.
+# ---------------------------------------------------------------------------
+
+def _inferred_grouping_graph() -> PersonGraph:
+    g = PersonGraph()
+    # two parents, no spouse edge anywhere -- the family grouping is
+    # inferred from the shared child alone
+    a = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Christine", "Krieger", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, child.id, 0.9, _ev("u1")))
+    g.add_relationship(Relationship("parent-child", b.id, child.id, 0.9, _ev("u2")))
+    g.merge_person_attrs(a.id, sex="M")
+    g.merge_person_attrs(b.id, sex="F")
+    return g
+
+
+def test_gedcom_inferred_grouping_writes_review_note_on_fam_record(tmp_path: Path):
+    graph = _inferred_grouping_graph()
+    out = tmp_path / "inferred.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
+
+    parser = Parser()
+    parser.parse_file(str(out), strict=False)
+    root = parser.get_root_child_elements()
+    fams = [e for e in root if e.get_tag() == "FAM"]
+    assert len(fams) == 1
+
+    def _full_note_texts(fam_elem) -> list[str]:
+        # _add_text writes long values as CONT/CONC continuation records;
+        # python-gedcom's get_value() only returns the first chunk
+        texts = []
+        for child in fam_elem.get_child_elements():
+            if child.get_tag() != "NOTE":
+                continue
+            parts = [child.get_value() or ""]
+            for sub in child.get_child_elements():
+                if sub.get_tag() == "CONT":
+                    parts.append("\n" + (sub.get_value() or ""))
+                elif sub.get_tag() == "CONC":
+                    parts.append(sub.get_value() or "")
+            texts.append("".join(parts))
+        return texts
+
+    notes = _full_note_texts(fams[0])
+    assert any("inferred family grouping" in n for n in notes), notes
+
+
+def _both_same_recorded_sex_graph() -> PersonGraph:
+    g = PersonGraph()
+    a = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    b = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Otto", "Weber", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", a.id, child.id, 0.9, _ev("u1")))
+    g.add_relationship(Relationship("parent-child", b.id, child.id, 0.9, _ev("u2")))
+    g.merge_person_attrs(a.id, sex="M")
+    g.merge_person_attrs(b.id, sex="M")
+    return g
+
+
+def test_gedcom_both_same_recorded_sex_pair_writes_review_note_on_fam_record(tmp_path: Path):
+    graph = _both_same_recorded_sex_graph()
+    out = tmp_path / "same_sex.ged"
+    write_gedcom(graph, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+
+    # the note reaches the written .ged with its D-11 wording
+    assert "same recorded sex" in text
+    assert "Both recorded parents have the same recorded sex" in text
+    # and it is NOT the other note's wording (D-11 distinguishability)
+    assert "Neither recorded parent" not in text
