@@ -248,24 +248,49 @@ def _extract_year(text: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _death_year_is_contested(person: "Person") -> bool:
-    """True when a person's own statements record two or more DISTINCT death
-    years (M081/S02).
+def _stated_death_years(person: "Person") -> set[int]:
+    """The distinct death years the person's own statements record.
 
-    Two documents can state different death years for one identity -- the
-    Neu Arcis father carries both 1864 and 1973 -- and the merge keeps one
-    of them as the derived ``death_year`` (the winner) while both remain
-    as ``death_year`` statements (INV-02: never a silent merge). Any
-    chronological check that reads only the winner then rests on which
-    value happened to win, so the post-crawl withhold pass must decline to
-    act on it. Missing or unparseable values are silence, not a contest.
+    Unparseable or missing values are silence and contribute nothing -- the
+    same silence-not-contradiction rule every chronological check follows.
     """
-    years = {
+    return {
         year
         for statement in person.statements_for("death_year")
         if (year := _extract_year(statement.value_text())) is not None
     }
-    return len(years) >= 2
+
+
+def _contested_death_could_spare_child(parent: "Person", child: "Person") -> bool:
+    """Whether the parent's contested death years leave a reading under
+    which ``child`` is not posthumous (M081/S02 refinement).
+
+    Two documents can state different death years for one identity -- the
+    Neu Arcis father carries both 1864 and 1973 -- and the merge keeps one of
+    them as the derived ``death_year`` (the winner) while both remain as
+    ``death_year`` statements (INV-02: never a silent merge). A chronological
+    check that reads only the winner then rests on which value happened to
+    win, so the post-crawl withhold pass must decline to act on the winner
+    alone. But that excuse is only real when the contest could flip the
+    verdict -- when at least one stated death year sits within the posthumous
+    allowance of the child's birth. When EVERY stated death year precedes
+    the child's birth by more than ``MAX_POSTHUMOUS_BIRTH_YEARS``, the child
+    is impossible under every reading and the contest is irrelevant, so the
+    edge is withheld like an uncontested early death.
+
+    Returns False when the death is not contested or the child states no
+    birth year (silence, not a contradiction), so callers fall through to
+    the ordinary chronological check.
+    """
+    child_birth = parse_date(child.birth_year)
+    if child_birth is None:
+        return False
+    years = _stated_death_years(parent)
+    if len(years) < 2:
+        return False
+    return any(
+        child_birth.year - year <= MAX_POSTHUMOUS_BIRTH_YEARS for year in years
+    )
 
 
 def _canonical_identity_suffix(value: str | None) -> str | None:
@@ -9682,7 +9707,7 @@ class PersonGraph:
 
         * the death is ONE statement -- a second document restating the same
           year corroborates it, and a number of children cannot outvote a
-          corroborated death (matching ``_death_year_is_contested``'s
+          corroborated death (matching ``_stated_death_years``'s
           silence-not-contradiction rule);
         * at least TWO children are dated beyond the one-year posthumous
           allowance, and each edge is otherwise chronologically plausible
@@ -9800,7 +9825,7 @@ class PersonGraph:
             if violation is not None:
                 if not (
                     "before child's birth" in violation.reason
-                    and _death_year_is_contested(parent)
+                    and _contested_death_could_spare_child(parent, child)
                 ):
                     continue
             structural = self.check_structural_integrity(
@@ -9845,8 +9870,12 @@ class PersonGraph:
         M081/S02 narrows the death-versus-birth arm: when the parent's own
         statements record two or more DISTINCT death years, the derived
         ``death_year`` is whichever contested value won the merge, so the
-        edge is not rejected on it (``_death_year_is_contested``). Missing
-        or disagreeing data is not a contradiction -- the same silence rule
+        edge is not rejected on it unless every stated death year precedes
+        the child's birth (``_contested_death_could_spare_child``). A
+        contest that cannot flip the verdict is not a contest for this
+        child: an edge whose parent's every stated death year is too early
+        is withheld exactly like an uncontested early death. Missing or
+        disagreeing data is not a contradiction -- the same silence rule
         the grandmother gate follows. The birth-gap arms and a self-edge are
         unaffected: their arithmetic does not rest on the death winner."""
         seen: set[tuple[str, str]] = set()
@@ -9871,13 +9900,16 @@ class PersonGraph:
                 if (
                     parent_id != child_id
                     and "before child's birth" in reason
-                    and _death_year_is_contested(parent)
+                    and _contested_death_could_spare_child(parent, child)
                 ):
                     # The arithmetic rests on whichever contested death year
                     # won the merge, so rejecting the edge on it would make
-                    # the export depend on that arbitrary winner. Missing/
-                    # disagreeing data is not a contradiction (INV-03's
-                    # silence rule); the edge and both people survive.
+                    # the export depend on that arbitrary winner. The guard
+                    # only declines when the contest could actually flip the
+                    # verdict -- at least one stated death year leaves the
+                    # child non-posthumous. When every stated year precedes
+                    # the child's birth, the edge is impossible under every
+                    # reading and is withheld like an uncontested early death.
                     continue
             elif parent_id == child_id:
                 reason = "person is their own parent"

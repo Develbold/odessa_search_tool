@@ -12,6 +12,13 @@ milestone detail.
   `2 _TOOL_SHA <git-sha>` header tag to a standard `1 NOTE tool-sha <git-sha>`
   header note, so Gramps no longer reports "Line ignored as not understood"
   on import. In-file traceability (the exact git SHA) is unchanged.
+- **Posthumous children with a contested death.** A parent whose documents
+  record two different death years is kept attached to a child born after
+  the later of the two only when at least one stated death year could make
+  the child plausible. When every stated death year precedes the child's
+  birth, the parent-child edge is now withheld (the person and child stay),
+  so the export no longer shows a person with children born years after
+  their death.
 
 ## 0.5.0 — 2026-12-07
 
