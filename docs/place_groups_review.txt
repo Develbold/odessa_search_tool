@@ -36,14 +36,24 @@
 # Arcis and Neu Arzis, yet are different villages -- which is why this needs a
 # human and not a threshold.
 #
-# 373 groups, 20,444 records rescued.
+# 359 groups, 20,444 records rescued. (2026-12-08: eight §102 cross-link merges applied
+# and one evidence-driven resplit (Sophiefka out of Sofiewka) -- eleven lines joined into
+# survivors, one restored; the rescue total is unchanged because the merged groups'
+# records were already counted. Uniqueness/qualifier exceptions per §102: Neu/Alt
+# Dubitsch(e) both real; Elinow vs Elinow Bereske kept separate.)
+# ERA RENAMES (rule amendment, 2026-12-08, §102): a place's post-rename spellings -- Soviet
+# renames, 1924 official forms, 2024 Ukrainian decommunization names -- join the group as
+# members when documented, beside the transcription variants. Verified example: Alt-Posttal
+# was renamed Малоярославец-II in the Soviet era, so the corpus spellings "Malojaroslawetz II"
+# (and Wittenberg's "Malojaroslawetz I") are era names, not transcription variants. The
+# transcription-only assumption does not hold for era names; cite the rename when adding one.
 
 Neu Arcis, Neu Arzis, Neuarzis, Neuarcis   # +1833
 Gnadental, Gnadenthal, Gnadonthal, Gnadentahl   # +1128  vowel: gnadental~gnadonthal, gnadenthal~gnadonthal  # S02 tahl sweep
 Alt Arcis, Alt Arzis, Altarcis, Altarzis   # +1088
-Kloestitz, Klostitz   # +901
+Kloestitz, Klostitz, Kloestiz, Klostiz   # +904 # operator-approved §102 merge (2026-12-08): +3 Kloestiz
 Lichtental, Lichtenthal, Lichtentahl   # +835  # S02 tahl sweep
-Alt Posttal, Alt Postal, Alt Posstal, Alt Posttahl, Alt Postahl, Alt Posstahl   # +729  # S02 tahl sweep
+Alt Posttal, Alt Postal, Alt Posstal, Alt Posttahl, Alt Postahl, Alt Posstahl, Posttal, Postthal, Postal, Posttahl, Postahl, Altposttal, Altpostal, Altposttahl, Altpostahl, Malojaroslawetz II, Malojaroslawetz   # +975  # S02 tahl sweep # operator-approved §102 merge (2026-12-08): +148 Posttal, +11 Altposttal, +87 Malojaroslawetz II
 Hoffnungstal, Hoffnungsthal, Hoffnungstahl   # +719  # S02 tahl sweep
 Friedenstal, Friedensthal, Friedensthahl, Friedenstahl   # +670  # S02 T01 tal-to-tahl sweep re-touches this pair idempotently -- it must not duplicate the entry  # S02 tahl sweep
 Teplitz, Toeplitz   # +563  vowel: teplitz~toeplitz
@@ -55,11 +65,10 @@ Blumental, Blumenthal, Blumanthal, Blumentahl   # +337  vowel: blumanthal~blumen
 Glueckstal, Glucksthal, Gluckstal, Gleucksthal, Gluecksthal, Glueckstahl, Gluckstahl   # +202  vowel: gleucksthal~gluckstal, gleucksthal~glucksthal, gleucksthal~glueckstal ...  # S02 tahl sweep
 Schabolat, Schabalatt, Schabolatt, Schabalat, Schobalatt   # +197  vowel: schabalatt~schabolat, schabalatt~schabolatt, schabalatt~schobalatt ...
 Seimental, Seimenthal, Seimentahl   # +197  # S02 tahl sweep
-Wittenberg, Wittenburg, Wittenbergi   # +184  vowel: wittenberg~wittenbergi, wittenberg~wittenburg
+Wittenberg, Wittenburg, Wittenbergi, Malojaroslawetz I   # +184  vowel: wittenberg~wittenbergi, wittenberg~wittenburg # operator-approved §102 merge (2026-12-08): Malojaroslawetz I joined (I = Malul Mare, the Soviet rename of Wittenberg)
 Antonowka, Antonuwka, Antoniewka, Antoniuwka, Antoniowka   # +184  vowel: antoniewka~antoniowka, antoniewka~antoniuwka, antoniowka~antoniuwka ...
 Scholtoia, Scholtoi, Scholtoe   # +165  vowel: scholtoe~scholtoi, scholtoi~scholtoia
 Jakobstal, Jakobsthal, Jacobstal, Jacobsthal, Jakobstahl, Jacobstahl   # +164  # S02 tahl sweep
-Posttal, Postthal, Postal, Posttahl, Postahl   # +148  # S02 tahl sweep
 Wolwachowka, Walwachowka, Wolwochowka, Wolwachuwka, Walwachowko, Wolwochuwka   # +143  vowel: walwachowka~walwachowko, walwachowka~wolwachowka, wolwachowka~wolwachuwka ...
 Josephine, Josephiene, Josefine, Josephin, Josephienne, Josefin   # +136  vowel: josefin~josefine, josephiene~josephine, josephienne~josephine ...
 Fuerstenfeld, Fuerstenfeld I, Fuerstenfeld II   # +135
@@ -72,16 +81,16 @@ Kischinew, Kischenew, Kischinow   # +102  vowel: kischenew~kischinew, kischinew~
 Murawa, Murawi, Muerawa, Mirawa, Morawa, Marawi   # +101  vowel: marawi~murawi, mirawa~morawa, mirawa~murawa ...
 ###altarcis, altarzis   # +98
 Arzis, Arcis   # +97
-Rischkanowka, Reschkanowka, Raeschkanowka   # +97  vowel: raeschkanowka~reschkanowka, raeschkanowka~rischkanowka, reschkanowka~rischkanowka
+Rischkanowka, Reschkanowka, Raeschkanowka, Raschkani, Raeschkani, Reschkani, Rischkani, Rischkanofka, Reschkanofka   # +115  vowel: raeschkanowka~reschkanowka, raeschkanowka~rischkanowka, reschkanowka~rischkanowka # operator-approved §102 merge (2026-12-08): +15 Raschkani, +3 Rischkanofka
 Neu Posttal, Neu Postal, Neu Posttahl, Neu Postahl   # +94  # S02 tahl sweep
 Gruntal, Grunthal, Gruenthal, Gruntahl   # +93  # S02 tahl sweep
 Dubrowka, Dabrowka, Dubruwka, Dabruwka, Dobruwka   # +88  vowel: dabrowka~dabruwka, dabrowka~dubrowka, dabruwka~dobruwka ...
 Wysoki, Wysoka, Wysokie, Wysocki, Wysockie   # +88  vowel: wysockie~wysoki, wysocki~wysockie, wysocki~wysokie ...
-Malojaroslawetz II, Malojaroslawetz I, Malojaroslawetz   # +87
 Helenowka, Helenuwka   # +87  vowel: helenowka~helenuwka
 Fedorowka, Federowka, Federuwka, Feoderowka, Feodorawka, Feodorowka   # +81  vowel: federowka~federuwka, federowka~fedorowka, federowka~feoderowka ...
 Korntal, Korntal I, Korntal II, Korntahl, Korntahl I, Korntahl II   # +76  # S02 tahl sweep
-Sofiewka, Sophiewka, Saphiuwka, Sophiuwka   # +68  vowel: saphiuwka~sophiuwka, sophiewka~sophiuwka
+Sofiewka, Sophiewka, Saphiuwka, Sophiuwka   # +68  vowel: saphiuwka~sophiuwka, sophiewka~sophiuwka  # §102 evidence pass (2026-12-08): the Sophiefka/Sofiefka join reverted -- unproven as this village
+Sophiefka, Sofiefka   # +7  # §102 (2026-12-08): evidence pass found NO positive Bessarabian tie; web attestations are a Volhynian (Lutsk-district) settlement; kept separate pending a corpus-record check
 ### neuarzis, neuarcis   # +68
 Dombrow, Dombrowa, Dombrowo, Dembrowo, Dambrow   # +68  vowel: dambrow~dombrow, dembrowo~dombrowo, dombrowa~dombrowo ...
 Elisabethpol, Elisabetpol   # +62
@@ -99,7 +108,7 @@ Tarnowole, Tarnowola, Tarnewole, Tarnwole   # +48  vowel: tarnewole~tarnowole, t
 Heimtal Parish, Heimthal Parish, Heimtahl Parish   # +46  # S02 tahl sweep
 Krasnaja Retschka, Krassnaja Retschka, Krasnaja Ritschka   # +44  vowel: krasnaja retschka~krasnaja ritschka, krasnaja ritschka~krassnaja retschka
 Tomaschew, Tomaschuw, Tomaschewo, Tomaschow   # +44  vowel: tomaschew~tomaschewo, tomaschew~tomaschow, tomaschew~tomaschuw ...
-Slabotka, Slobotka   # +42  vowel: slabotka~slobotka
+Slabotka, Slobotka, Mischuna, Mischona, Mischone, Mintschuna, Mintschune   # +56  vowel: slabotka~slobotka # operator-approved §102 merge (2026-12-08): +9 Mischuna, +5 Mintschuna
 Mariendorf, Mariandorf   # +42  vowel: mariandorf~mariendorf
 Furstendorf, Fuerstendorf, Furstindorf   # +42  vowel: fuerstendorf~furstindorf, furstendorf~furstindorf
 Fachrie, Fachria   # +41  vowel: fachria~fachrie
@@ -136,7 +145,7 @@ Wandawola, Wandawolla, Wandawole   # +25  vowel: wandawola~wandawole, wandawole~
 Nikolaewka, Nicolaewka, Nicolaowka   # +24  vowel: nicolaewka~nicolaowka, nicolaowka~nikolaewka
 Karolinchen, Carolinchen   # +24
 Wasilowka, Wassilowka, Wasilewka, Wasolowka   # +24  vowel: wasilewka~wasilowka, wasilewka~wassilowka, wasilowka~wasolowka ...
-Brischtsche I, Brischtsche II   # +23
+Brischtsche I, Brischtsche II, Brischtsche, Brischtscha, Britsche, Britscha, Bristscha, Bristsche, Bryszcze L, Bryszcze LL   # +63 # operator-approved §102 merge (2026-12-08): +12 Brischtsche, +14 Britsche, +8 Bristscha, +6 Bryszcze L -- unnumbered spellings most plausibly Bryszcze I; different: Dubno/Mlynow Brischi (spelling family Bryszche/Bryshchi, never Britsche*/Bristscha*)
 Elinow, Ellinow, Linnow   # +23  vowel: elinow~linnow
 Akkermann, Akkerman, Ackermann   # +22
 Anielowka, Anieluwka, Anilowka   # +22  vowel: anielowka~anieluwka, anielowka~anilowka
@@ -167,11 +176,10 @@ Holosna, Helesna, Holesna   # +16  vowel: helesna~holesna, holesna~holosna
 Proganow, Praganow   # +16  vowel: praganow~proganow
 Huschtscha, Huschtsche   # +16  vowel: huschtscha~huschtsche
 Kalinow, Kallinow   # +16
-Raschkani, Raeschkani, Reschkani, Rischkani   # +15  vowel: raeschkani~reschkani, raeschkani~rischkani, raschkani~reschkani ...
 Alexandrowka, Alexandruwka, Alexanderowka   # +15  vowel: alexanderowka~alexandrowka, alexandrowka~alexandruwka
 Alexandrofka, Alexandrufka   # +15  vowel: alexandrofka~alexandrufka
 Janowka, Januwka   # +15  vowel: janowka~januwka
-Karolow, Karalow   # +15  vowel: karalow~karolow
+Karolow, Karalow, Karlinow, Karolinow, Carolinow   # +22  vowel weak-link resolved by §102 (2026-12-08): karalow~karolow judged one village # operator-approved §102 merge (2026-12-08): +7 Karlinow
 Beresdawez, Beresdowez   # +15  vowel: beresdawez~beresdowez
 Oleskewitsch, Oleskowitsch   # +15  vowel: oleskewitsch~oleskowitsch
 Dennewitz, Denniwitz, Denewitz   # +14  vowel: denewitz~denniwitz, dennewitz~denniwitz
@@ -180,7 +188,6 @@ Neu Viktorowka, Neu Victorowka   # +14
 Olganowka, Olganuwka   # +14  vowel: olganowka~olganuwka
 Oleschkewitsch, Oleschkowitsch, Oleschkiwitsch   # +14  vowel: oleschkewitsch~oleschkiwitsch, oleschkewitsch~oleschkowitsch, oleschkiwitsch~oleschkowitsch
 Emilin, Emilien   # +14  vowel: emilien~emilin
-Britsche, Britscha   # +14  vowel: britscha~britsche
 Sarighiol, Sarghiol, Sarighol   # +13  vowel: sarghiol~sarighiol, sarighiol~sarighol
 Annette, Annetta   # +13  vowel: annetta~annette
 Schoendorf, Schondorf   # +13
@@ -195,7 +202,6 @@ Tschimischli, Tschmischli, Tschimischlia   # +12  vowel: tschimischli~tschimisch
 Segensthal, Segenstal, Segenstahl   # +12  # S02 tahl sweep
 Roschischtsche, Roschischtsch   # +12  vowel: roschischtsch~roschischtsche
 Elisabethine, Elisabethin, Elisabetin   # +12  vowel: elisabethine~elisabetin, elisabethin~elisabethine
-Brischtsche, Brischtscha   # +12  vowel: brischtscha~brischtsche
 Karlinowka, Carolinowka, Karolinuwka, Karolinowka   # +12  vowel: carolinowka~karlinowka, carolinowka~karolinuwka, karlinowka~karolinowka ...
 Annovka, Anovka   # +11
 Marievka, Mariovka, Marievca   # +11  vowel: marievka~mariovka
@@ -203,7 +209,6 @@ Woltkuhle, Benderi   # +11  vowel: Woltkuhle~benderi
 Cogealac, Kogealak, Kogealac   # +11
 Alexandrow, Alexandrowa, Alexandrew   # +11  vowel: alexandrew~alexandrow, alexandrow~alexandrowa
 Annapol, Anapol, Annapoll   # +11
-Altposttal, Altpostal, Altposttahl, Altpostahl   # +11  # S02 tahl sweep
 Bronislaw, Brunislaw   # +11  vowel: bronislaw~brunislaw
 Neu Teplitz, Neu Toeplitz   # +10  vowel: neu teplitz~neu toeplitz
 Nikolajpol, Nicolajpol   # +10
@@ -217,7 +222,6 @@ Missowka, Misowka   # +9
 Neu Josefsdorf, Neu Josephsdorf   # +9
 Tekirghiol, Tekerghiol, Thekirghiol   # +9  vowel: tekerghiol~tekirghiol, tekerghiol~thekirghiol
 Kotscholak, Kotschelak   # +9  vowel: kotschelak~kotscholak
-Mischuna, Mischona, Mischone   # +9  vowel: mischona~mischone, mischona~mischuna
 Kolatschofka, Kolotschofka, Kalatschofka   # +9  vowel: kalatschofka~kolatschofka, kolatschofka~kolotschofka
 Sapust, Sapusta   # +9  vowel: sapust~sapusta
 Raditsch, Ruditsch   # +9  vowel: raditsch~ruditsch
@@ -248,7 +252,6 @@ Sitschinek, Sitschinck   # +8  vowel: sitschinck~sitschinek
 Koniaki, Konaki, Koniakie   # +8  vowel: konaki~koniaki, koniaki~koniakie
 Dobro, Dobra   # +8  vowel: dobra~dobro
 Dombowka, Dembowka, Dembuwka   # +8  vowel: dembowka~dembuwka, dembowka~dombowka
-Bristscha, Bristsche   # +8  vowel: bristscha~bristsche
 Mariewka, Mariuwka, Mariowka   # +7  vowel: mariewka~mariowka, mariewka~mariuwka, mariowka~mariuwka
 Baimaklia, Bamaklia   # +7  vowel: baimaklia~bamaklia
 Hannowka, Hanowka   # +7
@@ -258,13 +261,11 @@ Ciucurowa, Ciucorowa   # +7  vowel: ciucorowa~ciucurowa
 Kodschalak, Kodscholak   # +7  vowel: kodschalak~kodscholak
 Prussia, Preussia   # +7  vowel: preussia~prussia
 Tschukurowa, Tschukurowo   # +7  vowel: tschukurowa~tschukurowo
-Sophiefka, Sofiefka   # +7
 Neumanowka, Neumannowka   # +7
 Mietschislawo, Mitschislawo, Mietschislaw   # +7  vowel: mietschislawo~mitschislawo, mietschislaw~mietschislawo
 Tradolisch, Tradoliscche   # +7  vowel: tradoliscche~tradolisch
 Rudno, Rudna   # +7  vowel: rudna~rudno
 Piaskow, Pieskow   # +7  vowel: piaskow~pieskow
-Karlinow, Karolinow, Carolinow   # +7  vowel: carolinow~karlinow, karlinow~karolinow
 Mariendorf I, Mariendorf II   # +7
 Marzelindorf, Marcelindorf   # +7
 Nebojuwka, Nebajuwka   # +7  vowel: nebajuwka~nebojuwka
@@ -280,18 +281,16 @@ Ostrowka, Ostruwka   # +6  vowel: ostrowka~ostruwka
 Swobodarka, Swobodarke   # +6  vowel: swobodarka~swobodarke
 Franzdorf, Frankdorf   # +6
 Anatolia, Annatalia, Anatolie   # +6  vowel: anatolia~anatolie, anatolia~annatalia
-Bryszcze L, Bryszcze LL   # +6
 Grabina, Grabna   # +6  vowel: grabina~grabna
 Schaduri, Schadura   # +6  vowel: schadura~schaduri
 Czerniachow, Czernachow   # +6  vowel: czernachow~czerniachow
 Sapust Uschitz, Sapust Aschitz   # +6  vowel: sapust aschitz~sapust uschitz
 Wischnijakowka, Wischnjakowka   # +6  vowel: wischnijakowka~wischnjakowka
 Emilianow, Emilanow   # +6  vowel: emilanow~emilianow
-Poscharek, Pascharek   # +6  vowel: pascharek~poscharek
+Poscharek, Pascharek, Posharek, Pasharek   # +9  vowel: pascharek~poscharek # operator-approved §102 merge (2026-12-08): +3 Posharek
 Tarnapol, Tarnopol   # +6  vowel: tarnapol~tarnopol
 Victorufka, Viktorufka   # +6
 Derophiefka, Derophiofka   # +6  vowel: derophiefka~derophiofka
-Mintschuna, Mintschune   # +5  vowel: mintschuna~mintschune
 America, Amerika   # +5
 Krim, Krimm   # +5
 Karolin, Karoline   # +5  vowel: karolin~karoline
@@ -369,7 +368,6 @@ Freudenfeld, Freidenfeld   # +3  vowel: freidenfeld~freudenfeld
 Freudental, Freudenthal, Freudentahl   # +3  # S02 tahl sweep
 Bajusch, Baijusch   # +3  vowel: baijusch~bajusch
 Principera Elena, Prinzipera Elena   # +3
-Rischkanofka, Reschkanofka   # +3  vowel: reschkanofka~rischkanofka
 Katlebuk, Katlebuck   # +3
 Mansir, Mansier   # +3  vowel: mansier~mansir
 Konstantza, Constantza   # +3
@@ -377,7 +375,6 @@ Carali, Karali   # +3
 Rumania, Romania   # +3  vowel: romania~rumania
 Kalfa, Calfa   # +3
 Palas Mare, Pallas Mare   # +3
-Kloestiz, Klostiz   # +3
 Neu Duruitori, Neu Durutori   # +3  vowel: neu duruitori~neu durutori
 Neu Kantomir, Neu Kantemir   # +3  vowel: neu kantemir~neu kantomir
 Mandreschti, Maendreschte   # +3  vowel: maendreschte~mandreschti
@@ -407,7 +404,6 @@ Roshanuz, Roshanez   # +3  vowel: roshanez~roshanuz
 Marianufka, Marianofka   # +3  vowel: marianofka~marianufka
 Uschytz, Uschyetz   # +3  vowel: uschyetz~uschytz
 Chopnio, Chopnia   # +3  vowel: chopnia~chopnio
-Posharek, Pasharek   # +3  vowel: pasharek~posharek
 Krucho, Krucha   # +3  vowel: krucha~krucho
 Vennhagen Vennhagen, Vennhagen Reichenburg   # +3  vowel: Vennhagen Vennhagen~Vennhagen reichenburg
 Tschibeni, Tschibenni   # +3
