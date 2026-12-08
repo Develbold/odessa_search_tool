@@ -14,6 +14,24 @@ def _ev(url="u1", pattern="p"):
     return Evidence(document_url=url, search_name="", category="", snippet_text="evidence text", pattern_name=pattern)
 
 
+def _full_note_text(note_elem) -> str:
+    # _add_text writes long values as CONT/CONC continuation records;
+    # python-gedcom's get_value() only returns the first chunk.
+    parts = [note_elem.get_value() or ""]
+    for child in note_elem.get_child_elements():
+        if child.get_tag() == "CONT":
+            parts.append("\n" + (child.get_value() or ""))
+        elif child.get_tag() == "CONC":
+            parts.append(child.get_value() or "")
+    return "".join(parts)
+
+
+def _fam_note_texts(fam_elem) -> list[str]:
+    return [
+        _full_note_text(c) for c in fam_elem.get_child_elements() if c.get_tag() == "NOTE"
+    ]
+
+
 def _sample_graph() -> PersonGraph:
     g = PersonGraph()
     father = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
@@ -215,20 +233,7 @@ def test_gedcom_both_unknown_sex_pair_writes_review_note_on_fam_record(tmp_path:
     fams = [e for e in root if e.get_tag() == "FAM"]
     assert len(fams) == 1
 
-    def _full_note_text(note_elem) -> str:
-        # _add_text writes long values as CONT/CONC continuation records;
-        # python-gedcom's get_value() only returns the first chunk
-        parts = [note_elem.get_value() or ""]
-        for child in note_elem.get_child_elements():
-            if child.get_tag() == "CONT":
-                parts.append("\n" + (child.get_value() or ""))
-            elif child.get_tag() == "CONC":
-                parts.append(child.get_value() or "")
-        return "".join(parts)
-
-    note_texts = [
-        _full_note_text(c) for c in fams[0].get_child_elements() if c.get_tag() == "NOTE"
-    ]
+    note_texts = _fam_note_texts(fams[0])
     assert any("Neither recorded parent has a recorded sex" in n for n in note_texts)
 
 
@@ -400,23 +405,7 @@ def test_gedcom_inferred_grouping_writes_review_note_on_fam_record(tmp_path: Pat
     fams = [e for e in root if e.get_tag() == "FAM"]
     assert len(fams) == 1
 
-    def _full_note_texts(fam_elem) -> list[str]:
-        # _add_text writes long values as CONT/CONC continuation records;
-        # python-gedcom's get_value() only returns the first chunk
-        texts = []
-        for child in fam_elem.get_child_elements():
-            if child.get_tag() != "NOTE":
-                continue
-            parts = [child.get_value() or ""]
-            for sub in child.get_child_elements():
-                if sub.get_tag() == "CONT":
-                    parts.append("\n" + (sub.get_value() or ""))
-                elif sub.get_tag() == "CONC":
-                    parts.append(sub.get_value() or "")
-            texts.append("".join(parts))
-        return texts
-
-    notes = _full_note_texts(fams[0])
+    notes = _fam_note_texts(fams[0])
     assert any("inferred family grouping" in n for n in notes), notes
 
 
