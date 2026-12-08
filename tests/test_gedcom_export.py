@@ -406,3 +406,52 @@ def test_gedcom_sex_without_linked_statement_writes_visibility_note(tmp_path: Pa
     text2 = out2.read_text(encoding="utf-8")
     assert 'Sex stated as M. Source: ' in text2
     assert "Sex recorded without a linked source row" not in text2
+
+
+def test_gedcom_sex_source_less_winner_suppresses_conflicting_citation(tmp_path: Path):
+    # The mixed store: a document-backed statement lost when identity
+    # surgery overwrote the winner with a provenance-less scalar (the sex
+    # property setter). The exported 1 SEX follows the source-less winner,
+    # so a linked citation of a DIFFERENT value would contradict it and is
+    # suppressed; the gap note flags the surviving value's missing source.
+    g = PersonGraph()
+    someone = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", someone.id, child.id, 0.9, _ev("u1")))
+    g.merge_person_attrs(
+        someone.id,
+        sex="F",
+        fact_sources={"sex": FactSource(_ev("u9").document_url, "F stated")},
+    )
+    someone.sex = "M"
+    out = tmp_path / "sex_conflict.ged"
+    write_gedcom(g, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+
+    assert "1 SEX M" in text
+    assert "Sex recorded without a linked source row" in text
+    # the conflicting linked citation (F) is gone, not presented beside M
+    assert "Sex stated as F" not in text
+
+
+def test_gedcom_sex_source_less_winner_keeps_a_matching_citation(tmp_path: Path):
+    # A source-less winner whose value a document still corroborates keeps
+    # that same-value citation beside the gap note.
+    g = PersonGraph()
+    someone = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    g.add_relationship(Relationship("parent-child", someone.id, child.id, 0.9, _ev("u1")))
+    g.merge_person_attrs(
+        someone.id,
+        sex="M",
+        fact_sources={"sex": FactSource(_ev("u9").document_url, "M stated")},
+    )
+    # overwrite with a same-valued source-less winner
+    someone.sex = "M"
+    out = tmp_path / "sex_same_value.ged"
+    write_gedcom(g, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+
+    assert "1 SEX M" in text
+    assert 'Sex stated as M. Source: ' in text
+    assert "Sex recorded without a linked source row" in text
