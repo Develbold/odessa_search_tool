@@ -286,6 +286,23 @@ def _sex_provenance_note_lines(person: Person) -> list[str]:
             note_lines.append(
                 f'Sex stated as {value}. Source: {url} -- "{evidence_text}"'
             )
+    # The exported 1 SEX line follows the winning statement. When that
+    # winner states no document (a value carried onto the record by the
+    # provenance-less scalar merge -- e.g. identity surgery copying a
+    # derived scalar), the SEX exports with its provenance silently
+    # absent. Say so, the way every honest-gap writer in this exporter
+    # does: keep the fact, never fabricate a citation, point the
+    # reviewer at the gap.
+    winner_id = person.winner.get("sex")
+    winner = person._statement_by_id.get(winner_id) if winner_id else None
+    if (
+        winner is not None
+        and not winner.document_url
+        and str(winner.value or "").strip()
+    ):
+        note_lines.append(
+            "Sex recorded without a linked source row -- verify against the source documents."
+        )
     return note_lines
 
 

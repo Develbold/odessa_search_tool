@@ -365,3 +365,44 @@ def test_gedcom_each_indi_carries_the_stable_id_custom_tag(tmp_path: Path):
     assert len(indis) == len(graph.people())
     for indi in indis:
         assert any(c.get_tag() == "_STID" for c in indi.get_child_elements())
+
+
+# ---------------------------------------------------------------------------
+# Sex provenance: a SEX value whose winning statement carries no document
+# (merged across identity surgery via the provenance-less scalar path)
+# must not export as a bare 1 SEX with its provenance silently absent --
+# the same visible-gap discipline the note writers use elsewhere.
+# ---------------------------------------------------------------------------
+
+def test_gedcom_sex_without_linked_statement_writes_visibility_note(tmp_path: Path):
+    g = PersonGraph()
+    someone = g.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    child = g.get_or_create_person("Karl", "Stumpp", VARIANTS, 1)
+    # No fact_sources: the value lands on the provenance-less scalar path
+    # (models.py _assign_scalar), exactly the shape identity-surgery merges
+    # produce when they copy a derived scalar without stating a document.
+    g.merge_person_attrs(someone.id, sex="M")
+    g.add_relationship(Relationship("parent-child", someone.id, child.id, 0.9, _ev("u1")))
+    out = tmp_path / "sex_no_source.ged"
+    write_gedcom(g, out, min_confidence_for_structural_fam=0.5)
+    text = out.read_text(encoding="utf-8")
+
+    assert "1 SEX M" in text
+    assert "Sex recorded without a linked source row" in text
+    # the linked path's wording (and no fabricated citation) is absent
+    assert "Sex stated as" not in text
+
+    # the healthy path is untouched: a sex merged WITH a fact source keeps
+    # its "Sex stated as ..." note and gains no gap note
+    g2 = PersonGraph()
+    sourced = g2.get_or_create_person("Friedrich", "Stumpp", VARIANTS, 0)
+    g2.merge_person_attrs(
+        sourced.id,
+        sex="M",
+        fact_sources={"sex": FactSource(_ev("u9").document_url, "M stated")},
+    )
+    out2 = tmp_path / "sex_with_source.ged"
+    write_gedcom(g2, out2, min_confidence_for_structural_fam=0.5)
+    text2 = out2.read_text(encoding="utf-8")
+    assert 'Sex stated as M. Source: ' in text2
+    assert "Sex recorded without a linked source row" not in text2
