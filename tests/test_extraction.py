@@ -621,14 +621,17 @@ def test_a_columnar_register_row_wife_of_prose_mints_no_spouse_candidate():
 
 def test_prose_spouse_patterns_still_bind_outside_columnar_registers():
     """The gate is scoped to columnar-register documents: the same wife-of
-    prose on a narrative document still yields the spouse candidate."""
+    prose on a narrative document still yields the spouse candidate -- for
+    the phrase's own sentence. The second sentence names Berta as the wife,
+    so its couple is Berta's, not the subject's (the anchor guard keeps the
+    incidental sister mention from minting a second spouse edge)."""
     text = (
         "Anna Mueller, wife of Otto Weber, was born 1 Jan 1902 in Arzis.\n"
         "Her sister Berta, wife of Jakob Bergmann, lived nearby."
     )
     result = extract_relatives(text, "Anna", "Mueller", "https://example.invalid/prose.txt")
     wife_of = [c for c in result.relatives if c.pattern_name == "en_wife_of"]
-    assert {c.raw_name for c in wife_of} == {"Otto Weber", "Jakob Bergmann"}
+    assert {c.raw_name for c in wife_of} == {"Otto Weber"}
 
 
 def test_the_family_sheet_and_register_paths_are_unaffected_on_a_register_class_document():
@@ -776,7 +779,8 @@ def test_prose_layout_family_history_married_row_mints_no_en_married_candidate()
 def test_prose_layout_gate_still_binds_outside_prose_layout_documents():
     """The gate is scoped to the PROSE layout: the same subject-relative
     'wife of' prose on a non-PROSE narrative document still yields the
-    spouse candidate."""
+    spouse candidate for the sentence that names the subject (and no
+    couple for the sibling sentence that names Berta instead)."""
     text = (
         "Anna Mueller, wife of Otto Weber, was born 1 Jan 1902 in Arzis.\n"
         "Her sister Berta, wife of Jakob Bergmann, lived nearby."
@@ -786,7 +790,7 @@ def test_prose_layout_gate_still_binds_outside_prose_layout_documents():
     result = extract_relatives(text, "Anna", "Mueller", "https://example.invalid/prose.txt")
 
     wife_of = [c for c in result.relatives if c.pattern_name == "en_wife_of"]
-    assert {c.raw_name for c in wife_of} == {"Otto Weber", "Jakob Bergmann"}
+    assert {c.raw_name for c in wife_of} == {"Otto Weber"}
 
 
 def test_no_field_can_be_written_onto_a_shared_family_sheet_row_the_frozen_row_guard():

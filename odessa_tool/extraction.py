@@ -2808,6 +2808,86 @@ _PROSE_SPOUSE_PATTERNS = frozenset({
     "en_wife_of", "en_husband_of", "en_married", "de_ehefrau", "de_ehemann",
 })
 
+#: How far back a prose couple phrase may look for the subject's own name
+#: before the phrase (the naming window). Two to three sentences of a typed
+#: family book; beyond that the phrase's grammatical subject is unprovable.
+_PROSE_SPOUSE_ANCHOR_CHARS = 240
+
+#: Trailing connector words stripped before reading the phrase's pre-verb
+#: slot ("Fred married Eva" vs "; and (he) married Eva" vs "who married").
+_PREVERB_CONNECTORS = frozenset({
+    "and", "or", "he", "she", "er", "sie", "diese", "then", "later",
+    "who", "der", "die", "das", "welcher", "welche",
+})
+
+_PROVERB_TAIL_CHARS = 40
+
+
+def _prose_preverb_names_someone_else(
+    window: str, phrase_start: int, subject_given: str, subject_surname: str,
+) -> str:
+    """The capitalized name immediately before a prose couple phrase, when
+    that name is NOT the crawl subject ("" when the slot is empty, a
+    pronoun, or the subject itself).
+
+    The phrase's own grammatical subject is better evidence than any
+    char-radius: "Fred married Eva ..." states FRED's couple even when the
+    subject is mentioned close by. A pronoun ("He married ...") leaves the
+    question open for the anchor window to answer.
+    """
+    tail = window[max(0, phrase_start - _PROVERB_TAIL_CHARS):phrase_start]
+    if not tail:
+        return ""
+    stripped = tail.rstrip()
+    tokens = re.findall(r"[A-Za-zÄÖÜäöü'-]+", stripped)
+    while tokens and re.sub(r"'", "", tokens[-1]).lower() in _PREVERB_CONNECTORS:
+        tokens.pop()
+    if not tokens:
+        return ""
+    candidate = tokens[-1]
+    if not re.match(r"^[A-ZÄÖÜ]", candidate):
+        return ""
+    folded = ul_zone_text(candidate).strip("'")
+    for token in (subject_given, subject_surname):
+        if token and ul_zone_text(token) == folded:
+            return ""
+    return candidate
+
+
+def _names_subject_before_phrase(
+    window: str, phrase_start: int, subject_given: str, subject_surname: str,
+) -> bool:
+    """Whether the window's text names the subject just before a prose
+    couple phrase (the subject anchor of the EXTR-02 follow-up guard).
+
+    A stand-alone token match of the given name or the surname inside the
+    naming window. Case-insensitive, word-boundary anchored so a surname
+    token inside an unrelated word ("Will" inside "Willow") is not an
+    anchor."""
+    zone = window[max(0, phrase_start - _PROSE_SPOUSE_ANCHOR_CHARS):phrase_start]
+    if not zone:
+        return False
+    for token in (subject_given, subject_surname):
+        if not token:
+            continue
+        token_norm = ul_zone_text(token)
+        if not token_norm:
+            continue
+        if re.search(
+            r"(?<![A-Za-zÄÖÜäöü])" + re.escape(token_norm) + r"(?![A-Za-zÄÖÜäöü])",
+            ul_zone_text(zone),
+        ):
+            return True
+    return False
+
+
+def ul_zone_text(zone: str) -> str:
+    """The anchor zone lowercased with umlauts folded, the same folding
+    normalize_name applies for German spellings."""
+    return (zone.lower()
+            .replace("ä", "a").replace("ö", "o").replace("ü", "u")
+            .replace("ß", "ss"))
+
 _MAX_NAME_WORDS = 5
 _MAX_NAME_LEN = 60
 _NOT_A_NAME = {"no entry", "unknown", "n/a", "none", "?"}
@@ -3354,6 +3434,27 @@ def extract_relatives(
                         # D053: withheld before emission -- the candidate
                         # never enters the list, so no person is minted
                         # from it and no spouse edge can arise.
+                        withheld_spouse_candidates += 1
+                        continue
+                    if pattern.name in _PROSE_SPOUSE_PATTERNS and (
+                        _prose_preverb_names_someone_else(
+                            window, match.start(), subject_given, subject_surname,
+                        )
+                        or not _names_subject_before_phrase(
+                            window, match.start(),
+                            subject_given, subject_surname,
+                        )
+                    ):
+                        # EXTR-02 follow-up (the measured F24/F37 defect): a
+                        # prose couple phrase pairs the subject with the
+                        # matched name only when the sentence's own text
+                        # names the subject. "He married X" prose whose
+                        # referent the window never names is unprovable
+                        # (D053's honest-absence rule), and a phrase whose
+                        # pre-verb slot carries someone else's name states
+                        # THAT person's couple, not the subject's. The
+                        # block's incidental mention of the subject
+                        # elsewhere is not an anchor.
                         withheld_spouse_candidates += 1
                         continue
                     dedup_key = (pattern.name, normalize_name(one_name), document_url)
