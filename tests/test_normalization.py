@@ -559,3 +559,66 @@ def test_mother_cell_surname_pair_does_not_merge_different_given_names():
     key_friedrich = person_identity_key("Friedrich", _MOTHER_SURNAME_A, table)
     key_wilhelm = person_identity_key("Wilhelm", _MOTHER_SURNAME_B, table)
     assert key_friedrich != key_wilhelm
+
+
+# ---------------------------------------------------------------------------
+# The local, gitignored variant-table override. The operator's real family
+# surname spellings (which INV-05 forbids from tracked history) are merged
+# onto the shipped table at load time from a repo-root file (or an explicit
+# ODESSA_VARIANTS_OVERRIDE path). These tests exercise the MECHANISM with a
+# synthetic surname pair -- never a real family name -- so the tracked suite
+# stays free of personal data.
+# ---------------------------------------------------------------------------
+
+_LOCAL_SURNAME_A = "Examplemann"
+_LOCAL_SURNAME_B = "Exampleman"
+
+
+def _shipped_path() -> Path:
+    return resources.files("odessa_tool") / "data" / "name_variants.json"
+
+
+def test_local_override_merges_an_additional_surname_group(tmp_path: Path):
+    local = tmp_path / "variants.local.json"
+    local.write_text(
+        json.dumps({"surname_groups": [[_LOCAL_SURNAME_A, _LOCAL_SURNAME_B]]}),
+        encoding="utf-8",
+    )
+    table = load_variant_table(path=_shipped_path(), local_path=local)
+
+    norm_a = normalize_name(_LOCAL_SURNAME_A)
+    norm_b = normalize_name(_LOCAL_SURNAME_B)
+    # The local group's canonical (first) entry wins for both spellings.
+    assert table.resolve_surname(norm_a) == norm_a
+    assert table.resolve_surname(norm_b) == norm_a
+    # The shipped groups still resolve unchanged.
+    assert table.resolve_surname(normalize_name("Sept")) == normalize_name("Sept")
+    assert table.resolve_surname(normalize_name("Zebt")) == normalize_name("Sept")
+    # A local spelling that redefines a shipped spelling would override it,
+    # but here the shipped surname map is untouched for unrelated names.
+    assert table.resolve_surname(normalize_name("Stumpp")) == normalize_name("Stumpp")
+
+
+def test_local_override_is_optional_when_file_is_absent(tmp_path: Path):
+    table = load_variant_table(path=_shipped_path(), local_path=tmp_path / "nope.json")
+    # The synthetic pair is not in the shipped table, so each spelling is its own.
+    assert table.resolve_surname(normalize_name(_LOCAL_SURNAME_A)) == normalize_name(_LOCAL_SURNAME_A)
+    assert table.resolve_surname(normalize_name(_LOCAL_SURNAME_B)) == normalize_name(_LOCAL_SURNAME_B)
+
+
+def test_local_override_is_discovered_from_env(tmp_path: Path, monkeypatch):
+    local = tmp_path / "variants.local.json"
+    local.write_text(
+        json.dumps({"surname_groups": [[_LOCAL_SURNAME_A, _LOCAL_SURNAME_B]]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ODESSA_VARIANTS_OVERRIDE", str(local))
+    table = load_variant_table(path=_shipped_path())
+    assert table.resolve_surname(normalize_name(_LOCAL_SURNAME_B)) == normalize_name(_LOCAL_SURNAME_A)
+
+
+def test_local_override_env_missing_file_is_silently_absent(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ODESSA_VARIANTS_OVERRIDE", str(tmp_path / "does-not-exist.json"))
+    table = load_variant_table(path=_shipped_path())
+    # No error, and no synthetic merge happens.
+    assert table.resolve_surname(normalize_name(_LOCAL_SURNAME_A)) == normalize_name(_LOCAL_SURNAME_A)

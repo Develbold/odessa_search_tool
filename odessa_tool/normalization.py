@@ -11,6 +11,7 @@ human reviewer can merge by hand in Gramps).
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -19,6 +20,35 @@ from importlib import resources
 from pathlib import Path
 
 _DEFAULT_VARIANTS_PATH = resources.files("odessa_tool") / "data" / "name_variants.json"
+
+#: The optional, gitignored local variant-table override. The operator's real
+#: family surname spellings (which INV-05 forbids from tracked history) are
+#: merged onto the shipped table at load time from this file.
+_LOCAL_VARIANTS_FILENAME = ".odessa_variants.local.json"
+#: Env var naming an explicit local override path; takes precedence over the
+#: repo-root convention when both are present.
+_LOCAL_VARIANTS_ENV = "ODESSA_VARIANTS_OVERRIDE"
+
+
+def _discover_local_variants_path() -> Path | None:
+    """The local variant-override file to merge, or ``None`` when absent.
+
+    Resolution order: the ``ODESSA_VARIANTS_OVERRIDE`` env var (an explicit
+    path), else the first ``.odessa_variants.local.json`` found walking up
+    from the current directory (the repo-root convention shared with
+    ``personal_data_watchlist.txt``). A configured path that does not exist
+    is treated as absent -- never an error -- so a checkout without a local
+    file behaves exactly like a stock install.
+    """
+    env = os.environ.get(_LOCAL_VARIANTS_ENV)
+    if env:
+        candidate = Path(env).expanduser()
+        return candidate if candidate.is_file() else None
+    for base in (Path.cwd(), *Path.cwd().parents):
+        candidate = base / _LOCAL_VARIANTS_FILENAME
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 @lru_cache(maxsize=2_000_000)
@@ -126,10 +156,33 @@ class VariantTable:
         return self.place_map.get(normalized, normalized)
 
 
-def load_variant_table(path: Path | None = None) -> VariantTable:
+def load_variant_table(
+    path: Path | None = None,
+    local_path: Path | None = None,
+) -> VariantTable:
+    """Load the shipped variant table, merged with an optional local override.
+
+    ``path`` names the shipped table (defaults to the packaged JSON).
+    ``local_path`` names a gitignored operator file whose ``surname_groups``,
+    ``given_name_groups`` and ``place_groups`` are appended to the shipped
+    groups -- so a personal surname spelling (which INV-05 forbids from
+    tracked history) can still be merged at load time. When ``local_path`` is
+    ``None`` the file is discovered via :func:`_discover_local_variants_path`;
+    pass an explicit path (or a ``Path`` to a non-existent file is treated as
+    absent) to bypass discovery. A local group redefining a shipped spelling
+    wins, because its entries are flattened after the shipped entries.
+    """
     source_path = path or _DEFAULT_VARIANTS_PATH
     with open(source_path, encoding="utf-8") as f:
         data = json.load(f)
+    if local_path is None:
+        local_path = _discover_local_variants_path()
+    if local_path is not None and Path(local_path).is_file():
+        with open(local_path, encoding="utf-8") as f:
+            extra = json.load(f)
+        for key in ("surname_groups", "given_name_groups", "place_groups"):
+            data.setdefault(key, [])
+            data[key] = data[key] + extra.get(key, [])
     return VariantTable(
         surname_map=_flatten_groups(data.get("surname_groups", [])),
         given_name_map=_flatten_groups(data.get("given_name_groups", [])),

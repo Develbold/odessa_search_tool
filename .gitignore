@@ -44,6 +44,10 @@ open_problem.md
 # INV-05 exact given+family relatives list generated from the operator review
 # export; uncommitted operator state, never tracked.
 /personal_relatives.txt
+# INV-05 local variant-table override: the operator's real family surname
+# spellings (e.g. a personal surname that must not enter tracked history) are
+# merged onto odessa_tool/data/name_variants.json at load; never tracked.
+/.odessa_variants.local.json
 verification-fixtures.json
 .gsd/
 *_review_verdicts.jsonl
