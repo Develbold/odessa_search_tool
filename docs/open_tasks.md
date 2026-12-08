@@ -12260,8 +12260,8 @@ applied merge REVERTED.** The follow-up research reached a decisive
 verdict (DIFFERENT-VILLAGES): GRHS carries two separate village records
 (Sofiental: Akkerman district, founded by Liebental colonists, Russian
 name Stawrowa; Sofiewka: Kahul district, f.1892, parish Albota,
-"purchased the land from the estate owner of Aswadurow" — Kern
-*Homeland Book* p. 51); the Bessarabiendeutscher Verein index carries
+"purchased the land from the estate owner of Aswadurow" — *Homeland Book*
+p. 51); the Bessarabiendeutscher Verein index carries
 two distinct entries (Sofiental 1863, 343 Germans in 1940; Sofiewka
 1892, Sofieni/Sofievca, 759 Germans in 1940); de.wikipedia places
 Sofiental at 46°2′57″N 30°17′22″E (Bilhorod-Dnistrovskyi raion,
