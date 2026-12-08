@@ -74,7 +74,7 @@
 | Helenowka | Helenuwka | Геленовка (Helenowka) | Ileanca | n/a (modern Moldova) | n/a | — | M | 1895 colony, Bender/Manzyr; ro jud-name Ileanca; destroyed, N of Ucrainca |
 | Fedorowka | Federowka / Federuwka / Feoderowka / Feodorawka / Feodorowka | Федоровка (Fedorovka) | n/a (Poland) | Федорівка (Fedorivka) | Fedorówka | Crimea colony | L | generic; grsl: several Fedorowkas (Volhynia/Crimea); homonymous |
 | Korntal | Korntal I / Korntal II / Korntahl / Korntahl I / Korntahl II | Кантемир I/II (Kantemir I/II) | unclear | n/a (destroyed near Пасічне) | n/a | — | M | grsl: Korntal I/II aka Cantemir I/II (Eigenfeld parish, 1886/1929); wik de/layher: destroyed nr Pasichne (Sarata r-n) |
-| Sofiewka | Sophiewka / Saphiuwka / Sophiuwka | Софьевка (Sofjevka) | unclear | n/a (modern Moldova) | n/a | — | M | Bessarabian colony f.1892, Kahul distr. (grhc); today Sofievca, Taraclia (dkc); other same-named villages exist |
+| Sofiewka | Sophiewka / Saphiuwka / Sophiuwka | Софьевка (Sofjevka) | Sofievca / Sofieni (1938 RO form; §102 cluster-7 pass) | n/a (modern Moldova) | n/a | — | M | Bessarabian colony f.1892, Kahul distr. (grhc); today Sofievca, Taraclia (dkc); other same-named villages exist |
 | Dombrow | Dombrowa / Dombrowo / Dembrowo / Dambrow | Домброва (Dombrova) | n/a (Volhynia; interwar Polish state) | unclear (several Kols; one = Dibrova) | Dąbrowa | Volhynian colony | M | grsl+sggee: several Dombrowa Kols in Lutsk Co.; GRSL anchor lost, one maps to Dibrova |
 | Elisabethpol | Elisabetpol | Elisabetpol (Latin) | n/a (interwar Poland, Wołyń) | unclear | unclear | Crimea colony | M | Volhynia, Włodzimierz-Woł. parish (sggee); not Ganja city; doczz also Crimea namesakes |
 | Sernik | Serniki / Sarnik / Sernick | unclear | unclear | unclear | unclear | Volhynian colony | L | no match in Bessarabian (grhs) or Volhynian (stumpp/lück) lists; unresolved |
@@ -250,7 +250,7 @@
 | Kodschalak | Kodscholak | Коджалак (Kodschalak; colony Zindler) | n/a (Crimea, never RO) | Красноармейское (Krasnoarmiiske; Razdolnensky, Crimea) | n/a | Crimea colony | M | dies: Коджалак (Kochalak/Zindler), Yevpatoria u., Agai vol., f.1888; 1940 Krasnoarmeyskoye |
 | Prussia | Preussia | Пруссия (Prussiya) | Prusia | Пруссія (Prussiya) | Prusy | region/origin label | M | region/emigration-origin label, not a village |
 | Tschukurowa | Tschukurowo | n/a (Dobruja, never in Russian Empire) | Ciucurova | n/a (modern Romania) | n/a | Dobruja colony | M | grsl: Dobruja colony (Tulcea); modern Ciucurova |
-| Sophiefka | Sofiefka | Sofiewka (Latin; 1892) | unclear | unclear | n/a | — | M | BESS Kahul dist. (grhs/grhc); bought from Aswadurow estate; today-name undocum. |
+| Sophiefka | Sofiefka | unclear | unclear | unclear | n/a | — | M | Spellings attested outside Bessarabia (a Lutsk-district settlement per the Jewish Encyclopedia, §102 cluster-7); NO positive tie to the f.1892 Sofiewka colony — the evidence pass reverted that join; kept separate pending a corpus-record check |
 | Neumanowka | Neumannowka | Неумановка (Neumanowka) | n/a (Volhynia, never Romanian state territory) | unclear | n/a | Volhynian colony | M | stumpp 1939: Neumanowka, Heimthal parish |
 | Mietschislawo | Mitschislawo / Mietschislaw | Мечиславов (Mechislavov) | n/a (Poland) | Мечиславів (Mieczyslawow) | Mieczysławów | Volhynian colony | L | grsl: Mietschislawow (Volyn); also Mietschislaw-Boratin → Vesele |
 | Tradolisch | Tradoliscche | unclear | unclear | unclear | unclear | — | L | unresolved: not in wahl/dies/GRSL/jg |
@@ -387,11 +387,11 @@
 | Romanow L | Romanow LL | unclear | n/a (Poland) | unclear | Romanów L | — | L | letter-suffix hamlet; grsl only documents Romanow II; unresolved |
 | Ekatherinow | Ekatharinow | Катериновка/Катариновка (Katerinowka) | n/a (never Romanian state) | Катеринівка (Katernivka, Zhytomyr r-n) | n/a | Volhynian colony | M | dies+wahl: Katarinowka, Zhyt. u., Trojanov vol., Teteriv river near Zhytomir |
 | Berditschef | Berditscheff | Бердичев (Berdichev) | n/a (never in Romania) | Бердичів (Berdychev) | Berdyczów | region/origin label | H | town, Zhytomyr obl.; not a village |
-| Elinow Bereske | Ellinow Bereske | unclear | n/a (Volhynia; interwar Polish state) | unclear | Elinow | Volhynian colony | L | sggee+wolhynien-forum: colony near Beresk(e), Lutsk Co.; likely Elinow with locality suffix |
+| Elinow Bereske | Ellinow Bereske | unclear | n/a (Volhynia; interwar Polish state) | unclear | unclear | Volhynian colony | L | Distinct settlement per §102 cluster-8: Helenów-Beresk (Kirchspiel Tortschin; 1906 Ortsverzeichnis "Kolonie Elenow, Wolost Kisielin, Ujesd Wladimir-Wolhynsk"; Lück C3 east of Kisielin; Bundesarchiv lists "Helenow Horochow" separately) — NOT Elinow/Ewelinow |
 | Wachowka | Wachuwka | unclear | unclear | unclear | unclear | — | L | no grh/doczz match (only gut 'Wachoi') |
 | Olganufka | Olganofka | Ольгановка (Olganowka) | n/a (Volhynia, never Romanian state territory) | unclear | Olganówka | Volhynian colony | M | sggee parish hist.: Olganowka in Roshischtsche parish from 1862 |
 | Dombrow Lokatsch | Dombrowo Lokatsch | unclear | n/a (Poland) | unclear | unclear | Volhynian colony | L | cf. grsl Łokacze = Lokachi (Volyn); colony spelling unresolved |
-| Neu Dubitsch | Neu Dubitsche | Дубище (Dubishche; Ger. Alt-Dubitsch) | n/a (never Romanian state) | Дубище (Dubishche, Rozhyshche area) | Dubiszcze | — | L | dies: Старое Дубище (Alt-Dubishche), Lutsk u., Rozhishchensk vol., f.1856; corpus spells 'Neu-' — caveat |
+| Neu Dubitsch | Neu Dubitsche | unclear | n/a (never Romanian state) | unclear (Dubiszcze Nowe, Rozhyshche area) | unclear | — | L | Both colonies real per §102 cluster-9: Dubiszcze Nowe / Neu Dubischtsche Kol. (1921 gromada list, 48 res.; SGGEE 50°55′11″ 25°18′48″) vs Dubiszcze Stare (44; 50°55′27″ 25°19′01″) ~1 km apart — the Neu- qualifier is CORRECT (Diesendorf's Stare entry is the sister colony) |
 | Magasin | Mogasin | Магазин (Magazin) | n/a (Volhynia—Poland) | Магазин (Mahazyn) | Magazyn | Volhynian colony | L | transliteration |
 | Niemier | Niemer | Немир (Nemyr) | n/a (Volhynia; interwar Polish state) | Немир (Nemyr) | Niemir | Volhynian colony | M | sggee: Nemir/Niemir/Nemyr, Lutsk Co.; modern Nemyr (Volyn) |
 | Chorochorin | Chorachorin | Хорохорин (Khorokhorin) | n/a (interwar Poland, Wołyń) | Хорохорин (Khorokhoryn) | Chorochoryn (recd.) | Volhynian colony | M | Volhynia, Torczyn/Lutsk r. (wikidata/ru.wiki/geoview); also 'Chorochoryn' |
@@ -414,10 +414,15 @@
 Cross-link candidates observed during research (each cluster resolved to the same village
 independently; the reviewed file carries them as separate groups today):
 
-**STATUS 2026-12-08:** clusters 1–6 (both halves of 7) are APPLIED to
-`docs/place_groups_review.txt` and the synced `place_groups` in `name_variants.json`
-per §102 — 363 groups now; the rows below are the historical finding record.
-Clusters 7–11 (conditionals) remain SPLIT pending the evidence pass.
+**STATUS 2026-12-08 (final):** all eleven clusters resolved per §102 — eight
+merges and the era-rename mappings are APPLIED to `docs/place_groups_review.txt`
+and the synced `place_groups` in `name_variants.json` (373 -> 359 groups; PR #27
+later ungrouped the ambiguous bare `Malojaroslawetz` spelling), and the
+anti-merge verdicts stand (Sofiental ≠ Sofiewka, confirmed; Elinow Bereske,
+Dubitsch qualifiers, Karolin/Karlinowka). The rows below are the research-time
+finding record — FROZEN as of 2026-12-08 (PR #27 review); the applied state
+lives in the two data files and §102. Rows whose verdict changed during the
+evidence pass carry their final disposition in the notes.
 
 1. **Posttal (+148) = Alt Posttal (+729) = Altposttal (+11) = Malojaroslawetz II (+87)** — Alt-Posttal, f.1823, Akkerman; ru Малоярославец-II (Soviet), now Ярославове (uk, 2024 rename), ro Malu Mic. Evidence: grhc, grsl, jg (1924 "Malo Iaroslavet II"), doczz/Stumpp, bessab.de.
 2. **Wittenberg (+184) = Malojaroslawetz I (+87, I-half)** — Maloyaroslavets I / ro Malul Mare / now Прикордонне (Tarutyne). Evidence: grhc, jg, wik.

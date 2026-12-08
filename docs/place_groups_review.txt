@@ -53,7 +53,7 @@ Gnadental, Gnadenthal, Gnadonthal, Gnadentahl   # +1128  vowel: gnadental~gnadon
 Alt Arcis, Alt Arzis, Altarcis, Altarzis   # +1088
 Kloestitz, Klostitz, Kloestiz, Klostiz   # +904 # operator-approved §102 merge (2026-12-08): +3 Kloestiz
 Lichtental, Lichtenthal, Lichtentahl   # +835  # S02 tahl sweep
-Alt Posttal, Alt Postal, Alt Posstal, Alt Posttahl, Alt Postahl, Alt Posstahl, Posttal, Postthal, Postal, Posttahl, Postahl, Altposttal, Altpostal, Altposttahl, Altpostahl, Malojaroslawetz II, Malojaroslawetz   # +975  # S02 tahl sweep # operator-approved §102 merge (2026-12-08): +148 Posttal, +11 Altposttal, +87 Malojaroslawetz II
+Alt Posttal, Alt Postal, Alt Posstal, Alt Posttahl, Alt Postahl, Alt Posstahl, Posttal, Postthal, Postal, Posttahl, Postahl, Altposttal, Altpostal, Altposttahl, Altpostahl, Malojaroslawetz II   # +975  # S02 tahl sweep # operator-approved §102 merge (2026-12-08): +148 Posttal, +11 Altposttal, +87 Malojaroslawetz II # PR #27 refinement (2026-12-08): bare "Malojaroslawetz" ungrouped -- ambiguous between the two colonies' renames (II = this colony's, I = Wittenberg's); it matches only itself (a duplicate is better than a false merge, INV-02)
 Hoffnungstal, Hoffnungsthal, Hoffnungstahl   # +719  # S02 tahl sweep
 Friedenstal, Friedensthal, Friedensthahl, Friedenstahl   # +670  # S02 T01 tal-to-tahl sweep re-touches this pair idempotently -- it must not duplicate the entry  # S02 tahl sweep
 Teplitz, Toeplitz   # +563  vowel: teplitz~toeplitz

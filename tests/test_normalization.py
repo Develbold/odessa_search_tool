@@ -196,6 +196,25 @@ def test_normalize_place_merges_friedenstal_friedensthahl():
     assert normalize_place("Friedensthal") == normalize_place("Friedensthahl")
 
 
+def test_normalize_place_maps_era_renames_to_their_colonies():
+    # Malojaroslawetz I / II are the Soviet renames of two distinct colonies:
+    # I = Wittenberg (Malul Mare), II = Alt-Posttal (Malu Mic). The bare
+    # spelling is ambiguous between the two colonies and stays ungrouped, so
+    # it matches only itself -- a duplicate is better than a false merge
+    # (INV-02; PR #27 refinement on the §102 merges).
+    assert normalize_place("Malojaroslawetz II") == normalize_place("Alt Posttal")
+    assert normalize_place("Malojaroslawetz I") == normalize_place("Wittenberg")
+    assert normalize_place("Malojaroslawetz") != normalize_place("Alt Posttal")
+    assert normalize_place("Malojaroslawetz") != normalize_place("Wittenberg")
+
+
+def test_normalize_place_keeps_malojaroslawetz_colonies_apart():
+    # Malojaroslawetz I and II are distinct colonies renamed from two distinct
+    # German colonies; the place discriminator must never fuse them.
+    assert normalize_place("Malojaroslawetz I") != normalize_place("Malojaroslawetz II")
+    assert normalize_place("Alt Posttal") != normalize_place("Wittenberg")
+
+
 def test_normalize_place_keeps_different_villages_apart():
     # A differing Alt/Neu qualifier is a different village however close
     # the spelling -- these groups are curated for exactly this reason.

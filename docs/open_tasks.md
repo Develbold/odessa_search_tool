@@ -12343,3 +12343,39 @@ Karlinow/Karolinow/Carolinow (+22). Karolin and Karlinowka stay
 separate (provably different colonies). Group count after all
 dispositions: **359**.
 
+**PR #27 refinement (2026-12-08).** On top of the applied dispositions,
+the ambiguous bare spelling `Malojaroslawetz` is **ungrouped** (PR #27,
+operator-approved): it could be either colony's Soviet rename, and
+silently attributing it to Alt-Posttal was exactly the false-merge PR
+#27 warns about. Final mapping: `Malojaroslawetz II` = Alt Posttal,
+`Malojaroslawetz I` = Wittenberg, bare `Malojaroslawetz` matches only
+itself — a duplicate is better than a false merge (INV-02). The era
+renames keep their directional group membership, now pinned by
+regression tests (`test_normalize_place_maps_era_renames_to_their_colonies`).
+Group count unchanged at **359**.
+
+## 103. Backlog (feature): a --preferred-village-name-language flag for the village-name resolver (2026-12-08)
+
+**The finding.** `scripts/village_name_lookup.py` resolves any known
+German/Russian/Romanian/Ukrainian/Polish spelling against the
+multilingual village table `docs/village_names_review.md` and selects
+the German name (the stored/exported naming). The table already
+carries every language form, but nothing lets the operator choose a
+different preferred language for display, filter terms, or the
+eventual export naming.
+
+**Ask.** A default-on German, operator-overridable switch
+`--preferred-village-name-language {german,russian,romanian,ukrainian,polish}`
+on the CLI, with the usual named rollback semantics ("German is the
+default"): it selects the column the resolver returns as the preferred
+name. Selection is exact-name lookup only — never fuzzy (INV-02); the
+German name stays the stored/exported naming until a later decision
+changes the export contract.
+
+**Dependency.** A machine-readable village-name table (e.g.
+`odessa_tool/data/village_names.json`) generated from
+`docs/village_names_review.md`, with a drift test guarding the pair
+exactly like `docs/place_groups_review.txt` <-> `name_variants.json`.
+The lookup helper is the first consumer; the flag is the reason to
+package the data.
+
