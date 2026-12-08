@@ -1946,7 +1946,7 @@ def _family_sheet_candidates(
     for block_index, (block_lines, sheet) in enumerate(parsed_sheets):
         if sheet is None:
             continue
-        snippet = "\n".join(block_lines)[:400]
+        snippet = "\n".join(block_lines)
         # Children's rows carry no surname column of their own (inherited
         # from the family) -- fall back to the wife's surname when the
         # husband's row is absent/unknown (e.g. a widow or single-mother
@@ -3367,7 +3367,7 @@ def extract_relatives(
                             role=pattern.role,
                             confidence=pattern.confidence,
                             pattern_name=pattern.name,
-                            evidence_snippet=window[:400],
+                            evidence_snippet=window,
                             document_url=document_url,
                         )
                     )

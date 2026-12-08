@@ -3617,7 +3617,7 @@ def _project_records(
                         parent_name,
                         record.name,
                         url,
-                        record.raw_line[:400],
+                        record.raw_line,
                         child_birth_year=child_birth_year,
                         child_birth_place=record.birth_place,
                         co_parent_name=other_parent or None,
@@ -3645,7 +3645,7 @@ def _project_records(
                             record.name,
                             record.child,
                             url,
-                            record.raw_line[:400],
+                            record.raw_line,
                             child_birth_year=_year_of(record.birth_date),
                             child_birth_place=record.birth_place,
                             parent_cell_only=True,
@@ -3676,7 +3676,7 @@ def _project_records(
                             marriage_year=year,
                             marriage_place=record.event_place,
                             document_url=url,
-                            evidence_snippet=record.raw_line[:400],
+                            evidence_snippet=record.raw_line,
                         )
                     )
 
