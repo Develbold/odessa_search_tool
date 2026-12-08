@@ -2815,6 +2815,8 @@ _PROSE_SPOUSE_ANCHOR_CHARS = 240
 
 #: Trailing connector words stripped before reading the phrase's pre-verb
 #: slot ("Fred married Eva" vs "; and (he) married Eva" vs "who married").
+#: Pronouns stay in the set so "He married" strips to an empty slot, which
+#: the anchor rule below reads as a pronoun-led phrase.
 _PREVERB_CONNECTORS = frozenset({
     "and", "or", "he", "she", "er", "sie", "diese", "then", "later",
     "who", "der", "die", "das", "welcher", "welche",
@@ -2822,60 +2824,80 @@ _PREVERB_CONNECTORS = frozenset({
 
 _PROVERB_TAIL_CHARS = 40
 
+#: A sentence boundary: sentence-ending punctuation, whitespace (newline
+#: included), and the next character starting a quotation, bracket, or
+#: capital. "b. 16 Dec" leaves the boundary unset because the next
+#: character is a digit.
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?…][ \t\n]+(?=[\"'A-ZÄÖÜ(])")
 
-def _prose_preverb_names_someone_else(
-    window: str, phrase_start: int, subject_given: str, subject_surname: str,
-) -> str:
-    """The capitalized name immediately before a prose couple phrase, when
-    that name is NOT the crawl subject ("" when the slot is empty, a
-    pronoun, or the subject itself).
 
-    The phrase's own grammatical subject is better evidence than any
-    char-radius: "Fred married Eva ..." states FRED's couple even when the
-    subject is mentioned close by. A pronoun ("He married ...") leaves the
-    question open for the anchor window to answer.
-    """
-    tail = window[max(0, phrase_start - _PROVERB_TAIL_CHARS):phrase_start]
-    if not tail:
-        return ""
-    stripped = tail.rstrip()
-    tokens = re.findall(r"[A-Za-zÄÖÜäöü'-]+", stripped)
+def _preverb_tokens(raw_tail: str) -> tuple[str, ...]:
+    """The words before a phrase with trailing connectors stripped, in the
+    text's own casing for the capitalization check."""
+    tokens = re.findall(r"[A-Za-zÄÖÜäöü'-]+", raw_tail.rstrip())
     while tokens and re.sub(r"'", "", tokens[-1]).lower() in _PREVERB_CONNECTORS:
         tokens.pop()
-    if not tokens:
-        return ""
-    candidate = tokens[-1]
-    if not re.match(r"^[A-ZÄÖÜ]", candidate):
-        return ""
-    folded = ul_zone_text(candidate).strip("'")
-    for token in (subject_given, subject_surname):
-        if token and ul_zone_text(token) == folded:
-            return ""
-    return candidate
+    return tokens
 
 
-def _names_subject_before_phrase(
+def _prose_spouse_anchored(
     window: str, phrase_start: int, subject_given: str, subject_surname: str,
 ) -> bool:
-    """Whether the window's text names the subject just before a prose
-    couple phrase (the subject anchor of the EXTR-02 follow-up guard).
+    """Whether a prose couple phrase may pair the subject with its matched
+    name -- the EXTR-02 follow-up guard, three rules:
 
-    A stand-alone token match of the given name or the surname inside the
-    naming window. Case-insensitive, word-boundary anchored so a surname
-    token inside an unrelated word ("Will" inside "Willow") is not an
-    anchor."""
+    1. The phrase's pre-verb slot naming someone else is dispositive:
+       "Fred married Eva ..." states Fred's couple, whatever the paragraph
+       mentions elsewhere. Only on a plain-sentence slot; a remarks COLUMN
+       whose slot is table residue (dates, register numbers, column gaps)
+       has no grammatical slot and falls to the anchor rules.
+    2. The subject named anywhere in the phrase's own sentence (never
+       crossing a sentence boundary): the anchor.
+    3. A pronoun-led phrase ("He married ...", the slot strips to nothing)
+       whose IMMEDIATELY PRECEDING sentence names the subject: the running
+       subject of a short narrative is exactly what the pronoun refers to.
+
+    Anything else withholds: prose whose subject the sentence never states
+    is unprovable (D053's honest-absence discipline).
+    """
     zone = window[max(0, phrase_start - _PROSE_SPOUSE_ANCHOR_CHARS):phrase_start]
     if not zone:
         return False
-    for token in (subject_given, subject_surname):
-        if not token:
-            continue
-        token_norm = ul_zone_text(token)
-        if not token_norm:
-            continue
+    tail = window[max(0, phrase_start - _PROVERB_TAIL_CHARS):phrase_start]
+    # rule 1 -- only on a plain-sentence slot
+    if not re.search(r"\d|\s{2,}|/", tail):
+        preverb = _preverb_tokens(tail)
+        if preverb and re.match(r"^[A-ZÄÖÜ]", preverb[-1]):
+            folded = ul_zone_text(preverb[-1]).strip("'")
+            if all(ul_zone_text(t) != folded
+                   for t in (subject_given, subject_surname) if t):
+                return False
+    boundaries = list(_SENTENCE_BOUNDARY_RE.finditer(zone))
+    same_sentence_zone = zone[boundaries[-1].end():] if boundaries else zone
+    subject_keys = [
+        ul_zone_text(t).strip("'") for t in (subject_given, subject_surname)
+        if t
+    ]
+    folded_zone = ul_zone_text(same_sentence_zone)
+    for key in subject_keys:
         if re.search(
-            r"(?<![A-Za-zÄÖÜäöü])" + re.escape(token_norm) + r"(?![A-Za-zÄÖÜäöü])",
-            ul_zone_text(zone),
+            r"(?<![a-z0-9])" + re.escape(key) + r"(?![a-z0-9])", folded_zone
+        ):
+            return True
+    # rule 3 -- pronoun-led phrase: the slot strips clean, so the phrase's
+    # sentence names nobody; the immediately preceding sentence carries the
+    # referent.
+    if not boundaries:
+        return False
+    stripped = _preverb_tokens(same_sentence_zone)
+    if stripped:
+        return False
+    prev_zone = zone[boundaries[-2].end():boundaries[-1].start()] \
+        if len(boundaries) >= 2 else zone[:boundaries[-1].start()]
+    folded_prev = ul_zone_text(prev_zone)
+    for key in subject_keys:
+        if re.search(
+            r"(?<![a-z0-9])" + re.escape(key) + r"(?![a-z0-9])", folded_prev
         ):
             return True
     return False
@@ -3436,23 +3458,20 @@ def extract_relatives(
                         # from it and no spouse edge can arise.
                         withheld_spouse_candidates += 1
                         continue
-                    if pattern.name in _PROSE_SPOUSE_PATTERNS and (
-                        _prose_preverb_names_someone_else(
-                            window, match.start(), subject_given, subject_surname,
-                        )
-                        or not _names_subject_before_phrase(
-                            window, match.start(),
-                            subject_given, subject_surname,
-                        )
-                    ):
+                    if pattern.name in _PROSE_SPOUSE_PATTERNS \
+                            and not _prose_spouse_anchored(
+                                window, match.start(),
+                                subject_given, subject_surname,
+                            ):
                         # EXTR-02 follow-up (the measured F24/F37 defect): a
                         # prose couple phrase pairs the subject with the
                         # matched name only when the sentence's own text
-                        # names the subject. "He married X" prose whose
-                        # referent the window never names is unprovable
-                        # (D053's honest-absence rule), and a phrase whose
-                        # pre-verb slot carries someone else's name states
-                        # THAT person's couple, not the subject's. The
+                        # binds them -- the subject named in the phrase's
+                        # sentence, a pronoun-led phrase whose referent the
+                        # immediately preceding sentence names, and no
+                        # someone else's name in the pre-verb slot. Prose
+                        # whose subject the sentence never states is
+                        # unprovable (D053's honest-absence rule); the
                         # block's incidental mention of the subject
                         # elsewhere is not an anchor.
                         withheld_spouse_candidates += 1
