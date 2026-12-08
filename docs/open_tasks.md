@@ -12159,3 +12159,59 @@ read-only, name-free acceptance census (ids/years/counts only). It re-reads
 cluster and every E-class gate, prints the full counts either way, and exits
 0 only when all hold. Pinned offline by
 `tests/test_m081_acceptance_census.py`.
+
+## 101. Release v0.5.0 (2026-12-07)
+
+The third published release, carrying seven milestones — M078
+(spouse-edge prose-spouse gate), M080 (identity disambiguation), M081
+(register family fragmentation repair, accepted in §100), M082 (the
+CHRONICLE chronic parser), M085 (surname-less child terminal-subject
+derivation), M088 (married-name search semantics) and M089
+(machine-readable crawl telemetry) — plus the GEDCOM export-history and
+semantic-diff tool. The package version moves to 0.5.0
+(`pyproject.toml` and `odessa_tool/__init__.py`). The release commit is
+gated by the full offline suite — 5406 passed / 2 skipped / 2 xfailed in
+13:18 — and the release is
+tagged `v0.5.0` and pushed upstream on the operator's consent. The
+user-facing record is `CHANGELOG.md` under 0.5.0; milestone detail lives
+in §§94a–§100, the M085/M088 rollback flags and the M089 telemetry
+artifacts are documented in the README, and the `odessa-diff`/history
+snapshot semantics in the README's "Diffing and versioning exports"
+section. No CLI flag is added beyond the two documented rollback
+switches; every default-on behaviour keeps its named rollback.
+
+### 101.1 — What the release carries
+
+- **Added.** Every written GEDCOM carries a `2 _TOOL_SHA <git-sha>`
+  header and is copied into `<output-dir>/history/` under a dated,
+  sha-tagged filename; `odessa-diff` (console command;
+  `scripts/gedcom_diff.py` is the same from a checkout) diffs two
+  exports semantically, keyed by stable `_STID` and parent-pair FAM
+  anchoring, ignoring renumbering. CHRONICLE narrative village
+  compilations are content-sniffed and parsed into dated subject facts
+  and parent-child/marriage candidate facts behind the review gate, with
+  the §96 legacy-scanner residual still open. A bare child row's
+  (given, family-surname) pair is derived and the child searched as a
+  terminal direct subject (M085, default on). A searched person's
+  recorded `geb.`/`verh.` surname is searched again as a terminal direct
+  subject (M088, default on). Three counts-only JSON artifacts are
+  written beside the export on every run (M089):
+  `<base>_search_outcomes.json`, `<base>_fetch_outcomes.json` and
+  `<base>_run_summary.json`; a write failure is one WARNING.
+- **Fixed.** The M081 family-fragment repair: a contested death is
+  retracted and the parent-child claims deferred on it restored after
+  the crawl (acceptance in §100). The M080 composite identity split key
+  (exact rejoin on every stated datum) and the self-as-parent split for
+  a dateless same-named child riding its father's identity (§94a). The
+  M078 prose-spouse withhold: search hits processed on their snippet
+  alone and PROSE-layout list rows mint no spouse edge. A same-surname
+  married-name variant group re-keys to one canonical spelling so
+  re-crawls preserve verdict bindings.
+- **Changed.** The INV-05 pre-commit gate also scans commit messages,
+  and its exact full-name matching tolerates plural forms (unigrams and
+  bigrams).
+
+Deliberately out of the user-facing record: the §98 verdict-gate replay
+pin (review tooling), test/docs commits, open residuals (§96 backlog,
+§94 deferred classes) — they are not user-facing behaviour.
+
