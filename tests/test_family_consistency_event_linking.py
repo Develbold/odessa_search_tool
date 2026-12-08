@@ -501,6 +501,46 @@ def test_contested_death_does_not_suppress_the_birth_gap_arm():
     assert child.id in {person.id for person in graph.people()}
 
 
+def test_contested_death_both_years_before_child_withholds_edge():
+    """A contest that cannot flip the verdict is not a contest for this
+    child: when BOTH stated death years precede the child's birth, the child
+    is impossible under every reading, so the edge is withheld exactly like
+    an uncontested early death (M081/S02 refinement)."""
+    graph = PersonGraph()
+    parent = _person(
+        graph, "Peter", "Kienholz", suffix="1876",
+        birth_year="22 Feb 1876", birth_place="Neu Arcis", sex="M",
+        death_year="27 Sep 1934", death_place="Neu Arcis",
+    )
+    graph.merge_person_attrs(parent.id, death_year="9 Jan 1925")
+    parent = next(p for p in graph.people() if p.id == parent.id)
+    child = _person(
+        graph, "Michael", "Kienholz", birth_year="21 Jun 1938",
+    )
+    _edge(graph, parent.id, child.id, "parent-child")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert parent.id in {person.id for person in graph.people()}
+    assert child.id in {person.id for person in graph.people()}
+    withheld = [
+        change for change in _changes(changes, "withhold-edge")
+        if change.reason == "parent-death-before-child-birth"
+    ]
+    assert len(withheld) == 1
+    assert withheld[0].person_id == child.id
+    assert parent.id in withheld[0].related_ids
+    # Both contested years survive (INV-02), but no longer excuse the edge.
+    assert sorted(
+        statement.value for statement in parent.statements_for("death_year")
+    ) == ["27 Sep 1934", "9 Jan 1925"]
+    assert any(
+        note.startswith("Family consistency pass withheld the parent-child edge")
+        for note in child.notes
+    )
+
+
 def test_contested_death_suppression_keeps_the_ledger_name_free(caplog):
     """The guard SUPPRESSES a withhold, so it emits no correction line --
     matching the grandmother gate's 'missing data is not a contradiction'
@@ -796,6 +836,35 @@ def test_deferred_claim_stays_refused_when_the_death_survives():
     changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
 
     assert parent.death_year == "28 Dec 1864"
+    assert not _has_edge(graph, parent.id, child.id, "parent-child")
+    assert note in child.notes
+    assert not _changes(changes, "restore-edge")
+    assert graph.reconcile_family_consistency(_VARIANTS, _LOG) == []
+
+
+def test_deferred_claim_stays_refused_when_every_contested_death_precedes_it():
+    """The restore's contested-death excuse is only real when a contest could
+    flip the verdict: a parent whose two stated death years BOTH precede the
+    child is still refused, exactly like an uncontested early death."""
+    graph = PersonGraph()
+    parent = _sourced_person(
+        graph, "Peter", "Kienholz",
+        documents={"death_year": _DOC_DEATH},
+        birth_year="22 Feb 1876", death_year="27 Sep 1934",
+    )
+    graph.merge_person_attrs(
+        parent.id,
+        fact_sources={"death_year": _source(_DOC_A)},
+        death_year="9 Jan 1925",
+    )
+    parent = graph.get_person(parent.id)
+    child, note = _deferred_child_claim(
+        graph, parent, "Michael", _DOC_B, "21 Jun 1938",
+    )
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert len(parent.statements_for("death_year")) == 2
     assert not _has_edge(graph, parent.id, child.id, "parent-child")
     assert note in child.notes
     assert not _changes(changes, "restore-edge")
