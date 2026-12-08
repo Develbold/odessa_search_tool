@@ -215,6 +215,14 @@ def test_normalize_place_keeps_malojaroslawetz_colonies_apart():
     assert normalize_place("Alt Posttal") != normalize_place("Wittenberg")
 
 
+def test_normalize_place_merges_naslawtscha_naslautscha():
+    # The Naslautscha household's place is spelled with a "w" in at least one
+    # Koblenz sheet; without the pair the same village split into two place
+    # identities, which split same-named people apart.
+    assert normalize_place("Naslawtscha") == normalize_place("Naslautscha")
+    assert normalize_place("Naslawtscha") == normalize_place("Naslautsche")
+
+
 def test_normalize_place_keeps_different_villages_apart():
     # A differing Alt/Neu qualifier is a different village however close
     # the spelling -- these groups are curated for exactly this reason.
