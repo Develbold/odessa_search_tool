@@ -294,7 +294,7 @@ Derophiefka, Derophiofka   # +6  vowel: derophiefka~derophiofka
 America, Amerika   # +5
 Krim, Krimm   # +5
 Karolin, Karoline   # +5  vowel: karolin~karoline
-Naslautscha, Naslautsche   # +5  vowel: naslautscha~naslautsche
+Naslautscha, Naslautsche, Naslawtscha   # +5  vowel: naslautscha~naslautsche; w-form: naslawtscha
 Sekureni, Sikureni   # +5  vowel: sekureni~sikureni
 Konstanza, Constanza   # +5
 Moldovia, Moldavia   # +5  vowel: moldavia~moldovia
