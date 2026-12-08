@@ -270,11 +270,25 @@ def _sex_provenance_note_lines(person: Person) -> list[str]:
     """
     note_lines: list[str] = []
     seen: list[tuple[str, str, str]] = []
+    # The exported 1 SEX line follows the winning statement. When that
+    # winner carries no linked source (the provenance-less scalar path --
+    # the sex property setter, which identity surgery uses to copy a
+    # derived scalar), a linked statement of a DIFFERENT value would
+    # contradict the exported line, so only same-value citations are kept;
+    # the gap note below then flags the missing source for the value that
+    # actually survives.
+    winner = person.winner_statement("sex")
+    winner_value = winner.value_text() if winner is not None else None
+    winner_source_less = (
+        winner is not None and not winner.document_url and bool(winner_value)
+    )
     for statement in person.statements_for("sex"):
         url = statement.document_url
         if not url:
             continue
         value = statement.value_text()
+        if winner_source_less and value != winner_value:
+            continue
         evidence_texts = [
             source.evidence_text for source in statement.evidence
         ] or [""]
@@ -286,6 +300,13 @@ def _sex_provenance_note_lines(person: Person) -> list[str]:
             note_lines.append(
                 f'Sex stated as {value}. Source: {url} -- "{evidence_text}"'
             )
+    if winner_source_less:
+        # The exported 1 SEX has no linked source to cite. Say so, the way
+        # every honest-gap writer in this exporter does: keep the fact,
+        # never fabricate a citation, point the reviewer at the gap.
+        note_lines.append(
+            "Sex recorded without a linked source row -- verify against the source documents."
+        )
     return note_lines
 
 
