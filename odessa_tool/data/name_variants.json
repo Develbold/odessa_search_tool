@@ -144,7 +144,7 @@
       "Magdalene"
     ]
   ],
-  "_place_comment": "place_groups works the same way, for place names: birth place is an identity discriminator, and the Koblenz family sheets and the vital registers spell the same Bessarabian village differently (Arzis vs Arcis), which used to split one person into two. Reviewed by hand from docs/place_groups_review.txt; spellings are in their reviewed display casing (Title Case, Roman-numeral suffixes upper) and the first spelling is the stored/exported naming, while identity matching normalises case and punctuation first. A differing Alt/Neu/Woltstift/Klein/Ober/Unter qualifier means a different village however similar the spelling, so this list cannot be generated from a similarity threshold.",
+  "_place_comment": "place_groups works the same way, for place names: birth place is an identity discriminator, and the Koblenz family sheets and the vital registers spell the same Bessarabian village differently (Arzis vs Arcis), which used to split one person into two. Reviewed by hand from docs/place_groups_review.txt; spellings are in their reviewed display casing (Title Case, Roman-numeral suffixes upper) and the first spelling is the stored/exported naming, while identity matching normalises case and punctuation first. A differing Alt/Neu/Woltstift/Klein/Ober/Unter qualifier means a different village however similar the spelling, so this list cannot be generated from a similarity threshold. Era renames join a group as members when documented (Alt-Posttal's Soviet rename appears in records as Malojaroslawetz II, Wittenberg's as Malojaroslawetz I); the review file notes whether a member is a post-rename era name rather than a transcription variant.",
   "place_groups": [
     [
       "Neu Arcis",
@@ -166,7 +166,9 @@
     ],
     [
       "Kloestitz",
-      "Klostitz"
+      "Klostitz",
+      "Kloestiz",
+      "Klostiz"
     ],
     [
       "Lichtental",
@@ -179,7 +181,17 @@
       "Alt Posstal",
       "Alt Posttahl",
       "Alt Postahl",
-      "Alt Posstahl"
+      "Alt Posstahl",
+      "Posttal",
+      "Postthal",
+      "Postal",
+      "Posttahl",
+      "Postahl",
+      "Altposttal",
+      "Altpostal",
+      "Altposttahl",
+      "Altpostahl",
+      "Malojaroslawetz II"
     ],
     [
       "Hoffnungstal",
@@ -247,7 +259,8 @@
     [
       "Wittenberg",
       "Wittenburg",
-      "Wittenbergi"
+      "Wittenbergi",
+      "Malojaroslawetz I"
     ],
     [
       "Antonowka",
@@ -268,13 +281,6 @@
       "Jacobsthal",
       "Jakobstahl",
       "Jacobstahl"
-    ],
-    [
-      "Posttal",
-      "Postthal",
-      "Postal",
-      "Posttahl",
-      "Postahl"
     ],
     [
       "Wolwachowka",
@@ -347,7 +353,13 @@
     [
       "Rischkanowka",
       "Reschkanowka",
-      "Raeschkanowka"
+      "Raeschkanowka",
+      "Raschkani",
+      "Raeschkani",
+      "Reschkani",
+      "Rischkani",
+      "Rischkanofka",
+      "Reschkanofka"
     ],
     [
       "Neu Posttal",
@@ -376,11 +388,6 @@
       "Wysockie"
     ],
     [
-      "Malojaroslawetz II",
-      "Malojaroslawetz I",
-      "Malojaroslawetz"
-    ],
-    [
       "Helenowka",
       "Helenuwka"
     ],
@@ -405,6 +412,10 @@
       "Sophiewka",
       "Saphiuwka",
       "Sophiuwka"
+    ],
+    [
+      "Sophiefka",
+      "Sofiefka"
     ],
     [
       "Dombrow",
@@ -496,7 +507,12 @@
     ],
     [
       "Slabotka",
-      "Slobotka"
+      "Slobotka",
+      "Mischuna",
+      "Mischona",
+      "Mischone",
+      "Mintschuna",
+      "Mintschune"
     ],
     [
       "Mariendorf",
@@ -675,7 +691,15 @@
     ],
     [
       "Brischtsche I",
-      "Brischtsche II"
+      "Brischtsche II",
+      "Brischtsche",
+      "Brischtscha",
+      "Britsche",
+      "Britscha",
+      "Bristscha",
+      "Bristsche",
+      "Bryszcze L",
+      "Bryszcze LL"
     ],
     [
       "Elinow",
@@ -812,12 +836,6 @@
       "Kallinow"
     ],
     [
-      "Raschkani",
-      "Raeschkani",
-      "Reschkani",
-      "Rischkani"
-    ],
-    [
       "Alexandrowka",
       "Alexandruwka",
       "Alexanderowka"
@@ -832,7 +850,10 @@
     ],
     [
       "Karolow",
-      "Karalow"
+      "Karalow",
+      "Karlinow",
+      "Karolinow",
+      "Carolinow"
     ],
     [
       "Beresdawez",
@@ -867,10 +888,6 @@
     [
       "Emilin",
       "Emilien"
-    ],
-    [
-      "Britsche",
-      "Britscha"
     ],
     [
       "Sarighiol",
@@ -936,10 +953,6 @@
       "Elisabetin"
     ],
     [
-      "Brischtsche",
-      "Brischtscha"
-    ],
-    [
       "Karlinowka",
       "Carolinowka",
       "Karolinuwka",
@@ -972,12 +985,6 @@
       "Annapol",
       "Anapol",
       "Annapoll"
-    ],
-    [
-      "Altposttal",
-      "Altpostal",
-      "Altposttahl",
-      "Altpostahl"
     ],
     [
       "Bronislaw",
@@ -1034,11 +1041,6 @@
     [
       "Kotscholak",
       "Kotschelak"
-    ],
-    [
-      "Mischuna",
-      "Mischona",
-      "Mischone"
     ],
     [
       "Kolatschofka",
@@ -1169,10 +1171,6 @@
       "Dembuwka"
     ],
     [
-      "Bristscha",
-      "Bristsche"
-    ],
-    [
       "Mariewka",
       "Mariuwka",
       "Mariowka"
@@ -1210,10 +1208,6 @@
       "Tschukurowo"
     ],
     [
-      "Sophiefka",
-      "Sofiefka"
-    ],
-    [
       "Neumanowka",
       "Neumannowka"
     ],
@@ -1233,11 +1227,6 @@
     [
       "Piaskow",
       "Pieskow"
-    ],
-    [
-      "Karlinow",
-      "Karolinow",
-      "Carolinow"
     ],
     [
       "Mariendorf I",
@@ -1305,10 +1294,6 @@
       "Anatolie"
     ],
     [
-      "Bryszcze L",
-      "Bryszcze LL"
-    ],
-    [
       "Grabina",
       "Grabna"
     ],
@@ -1334,7 +1319,9 @@
     ],
     [
       "Poscharek",
-      "Pascharek"
+      "Pascharek",
+      "Posharek",
+      "Pasharek"
     ],
     [
       "Tarnapol",
@@ -1347,10 +1334,6 @@
     [
       "Derophiefka",
       "Derophiofka"
-    ],
-    [
-      "Mintschuna",
-      "Mintschune"
     ],
     [
       "America",
@@ -1366,7 +1349,8 @@
     ],
     [
       "Naslautscha",
-      "Naslautsche"
+      "Naslautsche",
+      "Naslawtscha"
     ],
     [
       "Sekureni",
@@ -1667,10 +1651,6 @@
       "Prinzipera Elena"
     ],
     [
-      "Rischkanofka",
-      "Reschkanofka"
-    ],
-    [
       "Katlebuk",
       "Katlebuck"
     ],
@@ -1697,10 +1677,6 @@
     [
       "Palas Mare",
       "Pallas Mare"
-    ],
-    [
-      "Kloestiz",
-      "Klostiz"
     ],
     [
       "Neu Duruitori",
@@ -1817,10 +1793,6 @@
     [
       "Chopnio",
       "Chopnia"
-    ],
-    [
-      "Posharek",
-      "Pasharek"
     ],
     [
       "Krucho",

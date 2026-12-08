@@ -12216,3 +12216,166 @@ Deliberately out of the user-facing record: the §98 verdict-gate replay
 pin (review tooling), test/docs commits, open residuals (§96 backlog,
 §94 deferred classes) — they are not user-facing behaviour.
 
+## 102. Backlog (finding): place-group cross-link candidates from the 2026-12-08 multilingual village-name research (2026-12-08)
+
+**The finding.** A per-village research pass over all 373 approved
+place-spelling groups (`docs/place_groups_review.txt` canonicals) —
+one row per group carrying the German transcriptions, the imperial-era
+Russian / interwar-Romanian / modern-Ukrainian / Polish names, source
+citations and an H/M/L confidence grade — is delivered as
+`docs/village_names_review.md` (81.5 KB, 373/373 rows resolved, no
+person names, INV-05-safe; untracked until the operator decides to
+commit it). Eleven clusters emerged where **multiple approved groups
+resolved to the same historical village**, which is the exact defect
+class the review file exists to repair (its header rationale: when the
+Koblenz sheets and the registers spell one person's village
+differently, the person splits into two nodes — the same split happens
+across groups, just less visibly).
+
+**Measured rescue arithmetic (dominated by cluster 1).** An earlier
+conversational estimate ("~1,500+") was wrong; the measured sum is:
+
+* Confident (H evidence, two independent sources per row): **291
+  records stopped being stranded** — Posttal(+148) + Altposttal(+11) +
+  Malojaroslawetz II(+87) folded into Alt Posttal(+729) = 246;
+  Mischuna(+9) + Mintschuna(+5) into Slabotka(+42) = 14;
+  Raschkani(+15) + Rischkanofka(+3) into Rischkanowka(+97) = 18;
+  Kloestiz(+3) into Kloestitz(+901); Posharek(+3) into Poscharek(+6);
+  Sophiefka(+7) into Sofiewka(+68) = 291.
+* Conditional on weaker evidence: Elinow Bereske(+3), Neu Dubitsch(+3),
+  the Brisk-spelling family Britsche(+14)/Bristscha(+8)/
+  Brischtsche(+12)/Bryszcje L(+6), Karolinow(+7) — ceiling ~344.
+
+**Anti-merge finding (important).** `Sofiental`(+450) and
+`Sofiewka`(+68) look like the same village via the GRHC master table
+("Sofiental → Sofiewka/Carpenko"), but the researched villages differ:
+Sofiental f.1862 Bolhrad (= Sofiyivka) vs Sofiewka f.1892 Kahul (= Sofievca,
+Taraclia). Do **not** merge them on current evidence; the +68 group
+pairs with `Sophiefka`(+7), not with Sofiental. Birth place is an
+identity discriminator (INV-02's neighbourhood): a wrong merge here
+would fuse two real villages and every person recorded against them.
+
+**Cluster-7 evidence pass (2026-12-08) — anti-merge CONFIRMED; one
+applied merge REVERTED.** The follow-up research reached a decisive
+verdict (DIFFERENT-VILLAGES): GRHS carries two separate village records
+(Sofiental: Akkerman district, founded by Liebental colonists, Russian
+name Stawrowa; Sofiewka: Kahul district, f.1892, parish Albota,
+"purchased the land from the estate owner of Aswadurow" — Kern
+*Homeland Book* p. 51); the Bessarabiendeutscher Verein index carries
+two distinct entries (Sofiental 1863, 343 Germans in 1940; Sofiewka
+1892, Sofieni/Sofievca, 759 Germans in 1940); de.wikipedia places
+Sofiental at 46°2′57″N 30°17′22″E (Bilhorod-Dnistrovskyi raion,
+f.1863 "auf Anordnung der Gräfin Sofia Demidow" — Berthold Mayer,
+*Sofiental 1863–1940*, 1973) while ro.wikipedia/en.wiki place Sofievca
+in Taraclia, Moldova (1892, Albota parish) — roughly 130 km apart.
+The **Sofiental → Carpenko/Sofiewka row in the NDSU GRHC master table
+is itself the wrong mapping** (its own rows keep the two apart), so
+that table's alternate-name field must not be propagated. Additionally,
+the Sophiefka(+7)-into-Sofiewka(+68) join that this section earlier
+counted as confident was **REVERTED**: the evidence pass found no
+positive Bessarabian tie for the spellings "Sophiefka/Sofiefka" — web
+attestations belong to places outside Bessarabia (notably a
+Lutsk-district settlement per the Jewish Encyclopedia), and the corpus
+carries Volhynian records, so the pair stays split pending a
+corpus-record check of the +7 rows' documents. Group count after the
+revert: **364**.
+
+**The nine confident clusters and how to verify.** Pick each up cold
+with the evidence chains in the review doc's "Cross-link candidates"
+section; primary sources to confirm are the NDSU GRHC master table,
+GRSL village pages, the JewishGen Bessarabia Geographical Dictionary
+(1924 official-form rows), D. Wahl's village lists, the Diesendorf
+Ortslexikon, and bessarabien.de's colony register edits. The edit
+procedure is the review file's own "HOW TO EDIT" header (merge two
+groups = join the two lines; re-run the +N rescue count after). The
+strongest cluster also fixes a related defect: the +87 group's
+canonical (`Malojaroslawetz II`) is a **Soviet-era spelling** of
+Alt-Posttal, i.e. the corpus already carried a Russian-language
+spelling as a separate group — the review file's transcription-only
+assumption does not hold for post-rename spellings, which is worth a
+rule note in the review file's header when this is worked.
+
+**Where this is pinned.** `docs/village_names_review.md` — the 373-row
+table (per-row sources and confidence) and its trailing
+"Cross-link candidates" section carrying the eleven clusters with the
+full evidence chains. This section records only the measured summary
+and the anti-merge finding.
+
+**Disposition (2026-12-08, operator-approved).** The seven confident
+merges are APPLIED: `place_groups_review.txt` and the synced
+`place_groups` in `name_variants.json` now carry 363 groups (ten lines
+absorbed; rescue totals re-summed per line; the sync gate's three
+invariants verified with the real `normalize_name`). The era-rename
+rule amendment is in both files' comments. The five conditional
+clusters (7–11) stay SPLIT pending the evidence pass recorded below.
+
+**Evidence pass results (2026-12-08, three research agents).** Cluster
+7: RESOLVED — anti-merge CONFIRMED (Sofiental f.1863 Akkerman/Bilhorod
+vs Sofiewka f.1892 Kahul/Taraclia; GRHC's "Carpenko/Sofiewka" alternate
+field is the wrong mapping), and the Sophiefka(+7) join was REVERTED
+(no positive Bessarabian evidence; web attestations are a
+Lutsk-district settlement) — 364 groups after the revert. Cluster 8:
+KEEP-SEPARATE — "Elinow Bereske" is Helenów-Beresk (Kirchspiel
+Tortschin, Horochów/Vladimir-Wolhynsk), a different settlement from the
+bare Elinow spelling (which on its variant set is best matched to the
+Ewelinow/Pryvitne, Dubno colony) and from the Torczyn-area Helenów;
+three distinct places, no merge. Cluster 9: BOTH-QUALIFIERS-REAL — the
+1921 Polish gromada list carries Dubiszcze Nowe (48) and Dubiszcze
+Stare (44) in one gmina and the SGGEE coordinates sit ~1 km apart; the
+corpus "Neu-" spelling is correct as it stands. **Clusters 10–11
+evidence pass (same day, same pass).** Cluster 10: Britsche and
+Bristscha are the SAME village as the Brischtsche/Bryszcze complex —
+no reference index carries an independent Britsche*/Bristscha* colony
+and the church-register cross-reference "Brischtische s. Bryszcze
+(I, II), Kniahininek, Łuck" shows the drift already in clerk practice;
+caveat: a tiny Dubno/Młynów Брищі exists under a different spelling
+family. Cluster 11: Karolow and Karlinow are one colony (Diesendorf's
+КАРОЛИНОВ = Каролино-Дерман, Novograd-Volynsk/Kurnen, today
+Червоноселка; Stumpp's index has exactly one "Karolinow, Kirchspiel
+Shitomir" and neither other form), while Karolin and Karlinowka are
+provably different colonies. Both verdicts
+reached the same bar as the seven applied merges, and on the operator's
+approval they were **APPLIED (2026-12-08)**: Brischtsche I now carries
+the whole Bryshche complex (+63: +12 Brischtsche, +14 Britsche, +8
+Bristscha, +6 Bryszcze L; unnumbered spellings most plausibly Bryszcze
+I, caveat recorded on the line), and Karolow carries
+Karlinow/Karolinow/Carolinow (+22). Karolin and Karlinowka stay
+separate (provably different colonies). Group count after all
+dispositions: **359**.
+
+**PR #27 refinement (2026-12-08).** On top of the applied dispositions,
+the ambiguous bare spelling `Malojaroslawetz` is **ungrouped** (PR #27,
+operator-approved): it could be either colony's Soviet rename, and
+silently attributing it to Alt-Posttal was exactly the false-merge PR
+#27 warns about. Final mapping: `Malojaroslawetz II` = Alt Posttal,
+`Malojaroslawetz I` = Wittenberg, bare `Malojaroslawetz` matches only
+itself — a duplicate is better than a false merge (INV-02). The era
+renames keep their directional group membership, now pinned by
+regression tests (`test_normalize_place_maps_era_renames_to_their_colonies`).
+Group count unchanged at **359**.
+
+## 103. Backlog (feature): a --preferred-village-name-language flag for the village-name resolver (2026-12-08)
+
+**The finding.** `scripts/village_name_lookup.py` resolves any known
+German/Russian/Romanian/Ukrainian/Polish spelling against the
+multilingual village table `docs/village_names_review.md` and selects
+the German name (the stored/exported naming). The table already
+carries every language form, but nothing lets the operator choose a
+different preferred language for display, filter terms, or the
+eventual export naming.
+
+**Ask.** A default-on German, operator-overridable switch
+`--preferred-village-name-language {german,russian,romanian,ukrainian,polish}`
+on the CLI, with the usual named rollback semantics ("German is the
+default"): it selects the column the resolver returns as the preferred
+name. Selection is exact-name lookup only — never fuzzy (INV-02); the
+German name stays the stored/exported naming until a later decision
+changes the export contract.
+
+**Dependency.** A machine-readable village-name table (e.g.
+`odessa_tool/data/village_names.json`) generated from
+`docs/village_names_review.md`, with a drift test guarding the pair
+exactly like `docs/place_groups_review.txt` <-> `name_variants.json`.
+The lookup helper is the first consumer; the flag is the reason to
+package the data.
+
