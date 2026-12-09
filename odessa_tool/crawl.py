@@ -4534,6 +4534,15 @@ def process_search_hit(
                     )
                     violation = None
 
+        # Fix 2/A': record the row's labelled parent-cell sex for the Person
+        # the edge attaches to; reconcile applies it after the shift repair,
+        # only where the parent is still unsexed.
+        if parent_person is not None and pcf.parent_sex in ("M", "F"):
+            graph.record_parent_cell_sex(
+                parent_person.id, pcf.parent_sex,
+                FactSource(pcf.document_url, pcf.evidence_snippet),
+            )
+
         relationship = Relationship(
             type="parent-child",
             person_a=parent_person.id,
