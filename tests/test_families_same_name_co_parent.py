@@ -67,3 +67,24 @@ def test_differently_named_co_parents_still_form_a_couple():
     assert fam.husb_id is not None
     assert fam.wife_id is not None
     assert not any("same canonical name" in note for note in fam.notes)
+
+
+def test_variant_spelled_same_named_co_parents_do_not_form_a_couple():
+    # The guard must use the identity machinery's curated variant groups
+    # (person_identity_key), not byte-exact spelling: "Rosine" and "Rosina"
+    # are one canonical name, so a split pair carrying the two spellings is
+    # the same single-person shape, not a couple.
+    graph = PersonGraph()
+    parent_a = graph.get_or_create_person("Rosine", "Steinmark", _VARIANTS, 0)
+    parent_b = graph.get_or_create_person(
+        "Rosina", "Steinmark", _VARIANTS, 1, identity_suffix="1851",
+    )
+    child = graph.get_or_create_person("Alide", "Steinmark", _VARIANTS, 2)
+    ev = _ev()
+    graph.add_relationship(Relationship("parent-child", parent_a.id, child.id, 0.9, ev))
+    graph.add_relationship(Relationship("parent-child", parent_b.id, child.id, 0.9, ev))
+
+    fam = _parents_fam(graph, child.id)
+    assert fam.husb_id == parent_a.id
+    assert fam.wife_id is None
+    assert any("same canonical name" in note for note in fam.notes)

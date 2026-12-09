@@ -3832,7 +3832,7 @@ class PersonGraph:
                 a, b = sorted(parent_ids)
                 sex_a = self._people[a].sex
                 sex_b = self._people[b].sex
-                if _same_identity_name(self._people[a], self._people[b], None):
+                if _same_identity_name(self._people[a], self._people[b], _shipped_variant_table()):
                     # Two co-parents that resolve to ONE canonical name are
                     # almost certainly a single person the identity machinery
                     # split (INV-02, e.g. a birth-data disagreement), not a
