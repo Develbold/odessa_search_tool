@@ -4,7 +4,7 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
-## Unreleased
+## 0.5.1 — 2026-12-09
 
 ### Fixed
 
@@ -19,6 +19,32 @@ milestone detail.
   birth, the parent-child edge is now withheld (the person and child stay),
   so the export no longer shows a person with children born years after
   their death.
+- **Same-name co-parent pair.** A child whose two recorded co-parents are a
+  same-named identity split is no longer exported as a couple with the same
+  name in both slots; one parent is kept and the shape is flagged with a
+  review note.
+- **Dateless same-named child.** A dateless same-named child converges onto
+  one identity across both of a record's parent facts, so a record's stated
+  couple no longer splits across two child nodes.
+- **Unsexed co-parents.** A parent's labelled cell sex is applied after the
+  parent-cell shift repair and its source carried through to the export, so
+  two unsexed co-parents no longer render an arbitrary HUSB/WIFE pair.
+- **GEDCOM SEX provenance.** A sex value with no linked source now says so,
+  and conflicting sex citations are suppressed.
+- **Prose spouse extraction.** A prose couple phrase is held to its own
+  sentence, and a family-sheet fact's evidence quotes the whole block it was
+  parsed from.
+
+### Added
+
+- **Local variant-table override.** A gitignored `.odessa_variants.local.json`
+  merges operator-specific surname variants at load without entering tracked
+  history.
+
+### Verification
+
+- Full offline suite from the release commit: 5447 passed, 2 skipped,
+  2 xfailed.
 
 ## 0.5.0 — 2026-12-07
 
