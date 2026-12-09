@@ -35,7 +35,10 @@ partially-named rows (one name cell usable) never take context.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -3100,6 +3103,553 @@ def _scan_blocks(
         lines,
         tuple(normalize_name(line) for line in lines),
     )
+
+
+# ---------------------------------------------------------------------------
+# Persistent extraction cache (M090/S03)
+# ---------------------------------------------------------------------------
+#
+# The two subject-independent extraction artifacts -- the per-document scan
+# blocks (``_scan_blocks``) and the parsed family-group sheets
+# (``_parsed_family_sheets``) -- are per-process ``@lru_cache`` memos, so a
+# fresh process recomputes them from the cached response text on every run.
+# This section persists them across runs beside ``non_bessarabian``'s
+# ``parsed_documents`` cache, keyed on
+# ``(document_url, EXTRACTION_CACHE_VERSION, sha256(document_text))``.
+#
+# Everything here is additive and unwired: T02/T03 wire the read/write side
+# into the two memo functions. The serialization surface is isolated so it
+# can be unit-tested before any consumer depends on it.
+
+#: Subdirectory of the response-cache root holding extraction artifacts. It
+#: is a sibling of ``non_bessarabian.PARSED_CACHE_DIRNAME``
+#: (``parsed_documents``), never a replacement for it: this cache only ever
+#: reads and writes ``<cache_dir>/extraction_cache/<identity>__<artifact>.json``.
+EXTRACTION_CACHE_DIRNAME = "extraction_cache"
+
+#: On-disk entry schema. A different value is a corrupt/foreign entry, not a
+#: migration: the cache is a pure optimisation and is rebuilt from source.
+EXTRACTION_CACHE_SCHEMA = 1
+
+#: Semantic invalidation key for the persisted artifacts. Bump it whenever
+#: family-sheet parsing, scan-block normalization, or the serialization
+#: semantics below change what the artifacts contain -- a bump makes every
+#: prior entry a miss by construction, with no invalidation pass needed.
+#: Deliberately NOT ``non_bessarabian.PARSER_VERSION``: that scopes
+#: document-FORMAT classification (a different concern), and importing it
+#: here would create an import cycle (``non_bessarabian`` imports this
+#: module).
+EXTRACTION_CACHE_VERSION = "1"
+
+#: Process-lifetime counters for the DISK layer only. The in-process
+#: ``@lru_cache`` layer is a separate concern, measured by the existing
+#: collapse-factor probes, so these never double-count it.
+_EXTRACTION_CACHE_STATS = {"hit": 0, "miss": 0, "corrupt": 0}
+
+
+def extraction_cache_stats() -> dict[str, int]:
+    """A copy of the disk-layer counters, for tests and diagnostics."""
+    return dict(_EXTRACTION_CACHE_STATS)
+
+
+def reset_extraction_cache_stats() -> None:
+    """Zero the disk-layer counters (they are process-lifetime)."""
+    for name in _EXTRACTION_CACHE_STATS:
+        _EXTRACTION_CACHE_STATS[name] = 0
+
+
+def _content_sha256(text: str | None) -> str:
+    """The sha256 of the document's utf-8 bytes, as the cache key sees them."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
+def _extraction_cache_identity_key(document_url: str, source_sha256: str) -> str:
+    """The on-disk filename stem: sha256 of the canonical identity tuple.
+
+    Any of the three identity components changing yields a different key, so
+    a version bump, an edited document or a different URL is simply not found
+    -- invalidation needs no bookkeeping.
+    """
+    payload = json.dumps(
+        {
+            "document_url": document_url or "",
+            "extraction_cache_version": EXTRACTION_CACHE_VERSION,
+            "source_sha256": source_sha256,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _extraction_cache_entry_path(
+    base: Path | str, identity_key: str, artifact_name: str
+) -> Path:
+    """One artifact's on-disk path under ``base`` (the response-cache root)."""
+    return (
+        Path(base)
+        / EXTRACTION_CACHE_DIRNAME
+        / f"{identity_key}__{artifact_name}.json"
+    )
+
+
+# -- strict serializers -----------------------------------------------------
+#
+# The same rejection discipline as ``non_bessarabian._record_from_dict``:
+# unknown keys, wrong types and malformed containers all raise ``ValueError``
+# rather than being silently dropped or coerced. A cache entry this layer
+# refuses is a miss, never a half-record in the export.
+
+_DEATH_CONTEXT_FIELDS = ("war", "kind", "year")
+
+#: The ``_PersonRow`` fields whose value is ``str | None``. The set is
+#: explicit rather than derived from ``dataclasses.fields`` so a newly added
+#: field cannot slip through unserialized: the serialization tests assert
+#: this table covers the dataclass exactly.
+_PERSON_ROW_STR_FIELDS = (
+    "given",
+    "surname",
+    "birth_year",
+    "birth_place",
+    "death_year",
+    "death_place",
+    "sex",
+    "marriage_year",
+    "marriage_place",
+    "death_context_remark",
+    "raw",
+    "spouse_remark_name",
+    "spouse_death_year",
+    "spouse_death_place",
+    "marriage_remark_name",
+    "emigration_destination",
+    "emigration_year",
+)
+
+#: The ``_PersonRow`` fields whose value is a plain ``bool``.
+_PERSON_ROW_BOOL_FIELDS = (
+    "emigration_suppressed_birth_place",
+    "name_cell_blanked",
+)
+
+_PERSON_ROW_FIELDS = _PERSON_ROW_STR_FIELDS + ("death_context",) + _PERSON_ROW_BOOL_FIELDS
+
+_COUPLE_FIELDS = (
+    "husband",
+    "extra_husbands",
+    "wives",
+    "children",
+    "husband_father",
+    "husband_mother",
+    "wife_father",
+    "wife_mother",
+    "unreconcilable_pairs",
+)
+
+_FAMILY_SHEET_FIELDS = (
+    "husbands",
+    "wives",
+    "children",
+    "husband_father",
+    "husband_mother",
+    "wife_father",
+    "wife_mother",
+    "extra_grandparents",
+    "couples",
+)
+
+_SCAN_BLOCK_FIELDS = (
+    "paragraphs_raw",
+    "paragraphs_normalized",
+    "lines_stripped",
+    "lines_normalized",
+)
+
+
+def _require_cache_object(data: object, *, what: str) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError(f"{what} is not an object")
+    return data
+
+
+def _reject_unknown_cache_fields(
+    data: dict, allowed: tuple[str, ...], *, what: str
+) -> None:
+    """Reject keys the writer did not produce (a rename would drop data)."""
+    unknown = set(data) - set(allowed)
+    if unknown:
+        raise ValueError(f"{what} has unknown fields: {sorted(unknown)}")
+
+
+def _optional_cache_str(value: object, *, what: str) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{what} is not a string")
+    return value
+
+
+def _required_cache_bool(value: object, *, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{what} is not a boolean")
+    return value
+
+
+def _death_context_to_dict(context: DeathContext) -> dict:
+    return {
+        "war": context.war,
+        "kind": context.kind,
+        "year": context.year,
+    }
+
+
+def _death_context_from_dict(data: object) -> DeathContext:
+    payload = _require_cache_object(data, what="death_context")
+    _reject_unknown_cache_fields(
+        payload, _DEATH_CONTEXT_FIELDS, what="death_context"
+    )
+    war = payload.get("war")
+    if not isinstance(war, str):
+        raise ValueError("death_context war is not a string")
+    kind = payload.get("kind")
+    if not isinstance(kind, str):
+        raise ValueError("death_context kind is not a string")
+    year = _optional_cache_str(payload.get("year"), what="death_context year")
+    return DeathContext(war=war, kind=kind, year=year)
+
+
+def _person_row_to_dict(row: _PersonRow) -> dict:
+    payload: dict[str, object] = {
+        name: getattr(row, name) for name in _PERSON_ROW_STR_FIELDS
+    }
+    context = row.death_context
+    payload["death_context"] = (
+        None if context is None else _death_context_to_dict(context)
+    )
+    for name in _PERSON_ROW_BOOL_FIELDS:
+        payload[name] = getattr(row, name)
+    return payload
+
+
+def _person_row_from_dict(data: object) -> _PersonRow:
+    payload = _require_cache_object(data, what="person row")
+    _reject_unknown_cache_fields(payload, _PERSON_ROW_FIELDS, what="person row")
+    values: dict[str, object] = {
+        name: _optional_cache_str(payload.get(name), what=f"person row {name}")
+        for name in _PERSON_ROW_STR_FIELDS
+    }
+    raw_context = payload.get("death_context")
+    values["death_context"] = (
+        None if raw_context is None else _death_context_from_dict(raw_context)
+    )
+    for name in _PERSON_ROW_BOOL_FIELDS:
+        values[name] = _required_cache_bool(
+            payload.get(name, False), what=f"person row {name}"
+        )
+    return _PersonRow(**values)
+
+
+def _optional_person_row_to_dict(row: _PersonRow | None) -> dict | None:
+    return None if row is None else _person_row_to_dict(row)
+
+
+def _optional_person_row_from_dict(data: object) -> _PersonRow | None:
+    return None if data is None else _person_row_from_dict(data)
+
+
+def _person_row_list_to_dict(rows: list[_PersonRow]) -> list[dict]:
+    return [_person_row_to_dict(row) for row in rows]
+
+
+def _person_row_list_from_dict(data: object, *, what: str) -> list[_PersonRow]:
+    if not isinstance(data, list):
+        raise ValueError(f"{what} is not a list")
+    return [_person_row_from_dict(row) for row in data]
+
+
+def _couple_to_dict(couple: _Couple) -> dict:
+    return {
+        "husband": _optional_person_row_to_dict(couple.husband),
+        "extra_husbands": _person_row_list_to_dict(couple.extra_husbands),
+        "wives": _person_row_list_to_dict(couple.wives),
+        "children": _person_row_list_to_dict(couple.children),
+        "husband_father": _optional_person_row_to_dict(couple.husband_father),
+        "husband_mother": _optional_person_row_to_dict(couple.husband_mother),
+        "wife_father": _optional_person_row_to_dict(couple.wife_father),
+        "wife_mother": _optional_person_row_to_dict(couple.wife_mother),
+        "unreconcilable_pairs": [
+            [_optional_person_row_to_dict(father), _optional_person_row_to_dict(mother)]
+            for father, mother in couple.unreconcilable_pairs
+        ],
+    }
+
+
+def _couple_from_dict(data: object) -> _Couple:
+    payload = _require_cache_object(data, what="couple")
+    _reject_unknown_cache_fields(payload, _COUPLE_FIELDS, what="couple")
+    pairs_payload = payload.get("unreconcilable_pairs")
+    if not isinstance(pairs_payload, list):
+        raise ValueError("couple unreconcilable_pairs is not a list")
+    pairs: list[tuple[_PersonRow | None, _PersonRow | None]] = []
+    for entry in pairs_payload:
+        if not isinstance(entry, list):
+            raise ValueError("couple unreconcilable_pairs entry is not a list")
+        if len(entry) != 2:
+            raise ValueError(
+                "couple unreconcilable_pairs entry is not a [father, mother] pair"
+            )
+        pairs.append(
+            (
+                _optional_person_row_from_dict(entry[0]),
+                _optional_person_row_from_dict(entry[1]),
+            )
+        )
+    return _Couple(
+        husband=_optional_person_row_from_dict(payload.get("husband")),
+        extra_husbands=_person_row_list_from_dict(
+            payload.get("extra_husbands"), what="couple extra_husbands"
+        ),
+        wives=_person_row_list_from_dict(
+            payload.get("wives"), what="couple wives"
+        ),
+        children=_person_row_list_from_dict(
+            payload.get("children"), what="couple children"
+        ),
+        husband_father=_optional_person_row_from_dict(
+            payload.get("husband_father")
+        ),
+        husband_mother=_optional_person_row_from_dict(
+            payload.get("husband_mother")
+        ),
+        wife_father=_optional_person_row_from_dict(payload.get("wife_father")),
+        wife_mother=_optional_person_row_from_dict(payload.get("wife_mother")),
+        unreconcilable_pairs=pairs,
+    )
+
+
+def _family_sheet_to_dict(sheet: _FamilySheet) -> dict:
+    return {
+        "husbands": _person_row_list_to_dict(sheet.husbands),
+        "wives": _person_row_list_to_dict(sheet.wives),
+        "children": _person_row_list_to_dict(sheet.children),
+        "husband_father": _optional_person_row_to_dict(sheet.husband_father),
+        "husband_mother": _optional_person_row_to_dict(sheet.husband_mother),
+        "wife_father": _optional_person_row_to_dict(sheet.wife_father),
+        "wife_mother": _optional_person_row_to_dict(sheet.wife_mother),
+        "extra_grandparents": _person_row_list_to_dict(sheet.extra_grandparents),
+        "couples": [_couple_to_dict(couple) for couple in sheet.couples],
+    }
+
+
+def _family_sheet_from_dict(data: object) -> _FamilySheet:
+    payload = _require_cache_object(data, what="family sheet")
+    _reject_unknown_cache_fields(
+        payload, _FAMILY_SHEET_FIELDS, what="family sheet"
+    )
+    couples_payload = payload.get("couples")
+    if not isinstance(couples_payload, list):
+        raise ValueError("family sheet couples is not a list")
+    return _FamilySheet(
+        husbands=_person_row_list_from_dict(
+            payload.get("husbands"), what="family sheet husbands"
+        ),
+        wives=_person_row_list_from_dict(
+            payload.get("wives"), what="family sheet wives"
+        ),
+        children=_person_row_list_from_dict(
+            payload.get("children"), what="family sheet children"
+        ),
+        husband_father=_optional_person_row_from_dict(
+            payload.get("husband_father")
+        ),
+        husband_mother=_optional_person_row_from_dict(
+            payload.get("husband_mother")
+        ),
+        wife_father=_optional_person_row_from_dict(payload.get("wife_father")),
+        wife_mother=_optional_person_row_from_dict(payload.get("wife_mother")),
+        extra_grandparents=_person_row_list_from_dict(
+            payload.get("extra_grandparents"),
+            what="family sheet extra_grandparents",
+        ),
+        couples=[_couple_from_dict(couple) for couple in couples_payload],
+    )
+
+
+def _scan_blocks_to_dict(
+    blocks: tuple[
+        tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]
+    ],
+) -> dict:
+    """The four index-aligned scan-block tuples as JSON-ready lists."""
+    return {
+        name: list(values) for name, values in zip(_SCAN_BLOCK_FIELDS, blocks)
+    }
+
+
+def _scan_blocks_from_dict(
+    data: object,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    payload = _require_cache_object(data, what="scan_blocks")
+    _reject_unknown_cache_fields(payload, _SCAN_BLOCK_FIELDS, what="scan_blocks")
+    blocks: list[tuple[str, ...]] = []
+    for name in _SCAN_BLOCK_FIELDS:
+        values = payload.get(name)
+        if not isinstance(values, list):
+            raise ValueError(f"scan_blocks {name} is not a list")
+        for value in values:
+            if not isinstance(value, str):
+                raise ValueError(f"scan_blocks {name} contains a non-string")
+        blocks.append(tuple(values))
+    return (blocks[0], blocks[1], blocks[2], blocks[3])
+
+
+def _parsed_family_sheets_to_dict(
+    parsed: tuple[tuple[tuple[str, ...], _FamilySheet | None], ...],
+) -> list:
+    """The per-block ``[block_lines, sheet|None]`` entries, in block order."""
+    return [
+        [list(block_lines), None if sheet is None else _family_sheet_to_dict(sheet)]
+        for block_lines, sheet in parsed
+    ]
+
+
+def _parsed_family_sheets_from_dict(
+    data: object,
+) -> tuple[tuple[tuple[str, ...], _FamilySheet | None], ...]:
+    if not isinstance(data, list):
+        raise ValueError("parsed_family_sheets is not a list")
+    entries: list[tuple[tuple[str, ...], _FamilySheet | None]] = []
+    for entry in data:
+        if not isinstance(entry, list):
+            raise ValueError("parsed_family_sheets entry is not a list")
+        if len(entry) != 2:
+            raise ValueError(
+                "parsed_family_sheets entry is not a [block_lines, sheet] pair"
+            )
+        block_lines, sheet_payload = entry
+        if not isinstance(block_lines, list):
+            raise ValueError("parsed_family_sheets entry lines is not a list")
+        for line in block_lines:
+            if not isinstance(line, str):
+                raise ValueError(
+                    "parsed_family_sheets entry lines contains a non-string"
+                )
+        sheet = (
+            None
+            if sheet_payload is None
+            else _family_sheet_from_dict(sheet_payload)
+        )
+        entries.append((tuple(block_lines), sheet))
+    return tuple(entries)
+
+
+# -- disk layer -------------------------------------------------------------
+
+
+def _ensure_extraction_cache_directory(path: Path) -> None:
+    """Create ``path``, healing a broken symlink (mirrors ``cache_store``)."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        if path.is_symlink():
+            path.unlink()
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            raise
+
+
+def _read_extraction_entry(
+    base: Path | str,
+    identity_key: str,
+    artifact_name: str,
+    *,
+    expected_url: str,
+    expected_sha: str,
+) -> object | None:
+    """One persisted artifact payload, or ``None`` for a miss.
+
+    A missing file is an ordinary miss. Anything unreadable, unparseable or
+    not matching the requested identity (schema, content hash, URL, artifact
+    name) is reported once (path + reason only, never document content),
+    counted under ``corrupt`` and treated exactly like a miss -- a bad entry
+    can never crash a crawl or inject a half-artifact into the export.
+
+    Returns the raw JSON payload under ``artifact_name``; the caller runs it
+    through the matching ``_*_from_dict`` serializer, so the serializer's
+    strictness is what decides whether a payload is usable.
+    """
+    path = _extraction_cache_entry_path(base, identity_key, artifact_name)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        _EXTRACTION_CACHE_STATS["miss"] += 1
+        return None
+    except OSError as exc:
+        _EXTRACTION_CACHE_STATS["corrupt"] += 1
+        _log.warning(
+            "extraction cache unreadable (ignored): path=%s error=%s",
+            path,
+            type(exc).__name__,
+        )
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("cache entry is not an object")
+        unknown = set(data) - {
+            "schema",
+            "source_sha256",
+            "document_url",
+            artifact_name,
+        }
+        if unknown:
+            raise ValueError(f"cache entry has unknown fields: {sorted(unknown)}")
+        if data.get("schema") != EXTRACTION_CACHE_SCHEMA:
+            raise ValueError("cache entry schema mismatch")
+        if data.get("source_sha256") != expected_sha:
+            raise ValueError("cache entry content hash mismatch")
+        if (data.get("document_url") or "") != (expected_url or ""):
+            raise ValueError("cache entry url mismatch")
+        if artifact_name not in data:
+            raise ValueError(f"cache entry has no {artifact_name} payload")
+    except ValueError as exc:
+        _EXTRACTION_CACHE_STATS["corrupt"] += 1
+        _log.warning(
+            "extraction cache corrupt (ignored): path=%s reason=%s", path, exc
+        )
+        return None
+    _EXTRACTION_CACHE_STATS["hit"] += 1
+    return data[artifact_name]
+
+
+def _write_extraction_entry(
+    base: Path | str,
+    identity_key: str,
+    artifact_name: str,
+    payload: object,
+    *,
+    document_url: str,
+    source_sha256: str,
+) -> None:
+    """Atomically replace one artifact entry; a failure is a warning, never
+    an error. The entry carries its own provenance so a file copied into
+    another key's slot is still refused on read."""
+    path = _extraction_cache_entry_path(base, identity_key, artifact_name)
+    try:
+        _ensure_extraction_cache_directory(path.parent)
+        entry = {
+            "schema": EXTRACTION_CACHE_SCHEMA,
+            "source_sha256": source_sha256,
+            "document_url": document_url or "",
+            artifact_name: payload,
+        }
+        serialized = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+        tmp_path = path.with_name(path.name + ".tmp")
+        tmp_path.write_text(serialized, encoding="utf-8")
+        os.replace(tmp_path, path)
+    except (OSError, TypeError, ValueError) as exc:
+        _log.warning(
+            "extraction cache write failed (ignored): path=%s error=%s",
+            path,
+            type(exc).__name__,
+        )
 
 
 def _context_windows(document_text: str, subject_given: str, subject_surname: str) -> list[str]:
