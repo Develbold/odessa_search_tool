@@ -1172,10 +1172,12 @@ class PersonGraph:
         # reconcile_family_consistency AFTER the parent-cell shift repair
         # (sub-pass 5c), only where the parent is still unsexed -- so it can
         # never re-introduce a shifted cell's wrong label nor guess a sex the
-        # repair deliberately left ambiguous. Consumed by
+        # repair deliberately left ambiguous. The claim carries the row's
+        # FactSource so the applied sex keeps its citation (R015/R016)
+        # rather than exporting as a source-less value. Consumed by
         # reconcile_family_consistency; never consulted by a
         # lineage/kinship/export projection.
-        self._parent_cell_sex_claims: list[tuple[str, str]] = []
+        self._parent_cell_sex_claims: list[tuple[str, str, FactSource]] = []
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -2760,16 +2762,20 @@ class PersonGraph:
             return None
         return candidates[0][0]
 
-    def record_parent_cell_sex(self, parent_id: str, sex: str) -> None:
-        """Record the labelled column's sex for one parent (D-14), to be
-        applied by ``reconcile_family_consistency`` after the parent-cell
-        shift repair (sub-pass 5c). The crawl calls this for every
-        parent-child fact whose row states the parent's sex; the apply pass
-        fills only a still-unsexed parent, so a cell the repair already
-        re-attributed -- or deliberately left ambiguous -- is never
-        overwritten."""
+    def record_parent_cell_sex(
+        self, parent_id: str, sex: str, fact_source: FactSource,
+    ) -> None:
+        """Record the labelled column's sex for one parent (D-14) with the
+        row it came from, to be applied by ``reconcile_family_consistency``
+        after the parent-cell shift repair (sub-pass 5c). The crawl calls
+        this for every parent-child fact whose row states the parent's sex;
+        the apply pass fills only a still-unsexed parent, so a cell the
+        repair already re-attributed -- or deliberately left ambiguous -- is
+        never overwritten. The fact source rides along so the applied sex
+        keeps its citation (R015/R016) instead of exporting as a
+        source-less value."""
         if sex in ("M", "F"):
-            self._parent_cell_sex_claims.append((parent_id, sex))
+            self._parent_cell_sex_claims.append((parent_id, sex, fact_source))
 
     def withhold_relationship(
         self, person_a_id: str, person_b_id: str, rel_type: str, note: str,
@@ -9335,11 +9341,13 @@ class PersonGraph:
         consumed here, so a second reconcile call finds none."""
         claims = self._parent_cell_sex_claims
         self._parent_cell_sex_claims = []
-        for parent_id, sex in claims:
+        for parent_id, sex, fact_source in claims:
             parent = self._people.get(parent_id)
             if parent is None or parent.sex is not None:
                 continue
-            self.merge_person_attrs(parent_id, sex=sex)
+            self.merge_person_attrs(
+                parent_id, sex=sex, fact_sources={"sex": fact_source},
+            )
             self._record_consistency_change(
                 changes, logger,
                 action="apply-parent-cell-sex",

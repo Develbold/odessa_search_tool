@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 
 from odessa_tool.graph import PersonGraph
-from odessa_tool.models import Evidence, Relationship
+from odessa_tool.models import Evidence, FactSource, Relationship
 from odessa_tool.normalization import load_variant_table
 
 _VARIANTS = load_variant_table()
@@ -34,6 +34,10 @@ def _evidence():
         pattern_name="family_sheet_parent_child_fact",
         note="",
     )
+
+
+def _fact_source(evidence_text: str = "the parent-cell row") -> FactSource:
+    return FactSource(_DOC, evidence_text)
 
 
 def _parent_child(graph: PersonGraph, parent_name, child_name):
@@ -54,7 +58,7 @@ def test_parent_cell_sex_is_applied_to_an_unsexed_parent():
     parent, _child = _parent_child(graph, ("Otto", "Brenner"), ("Anna", "Brenner"))
     assert graph.get_person(parent.id).sex is None
 
-    graph.record_parent_cell_sex(parent.id, "M")
+    graph.record_parent_cell_sex(parent.id, "M", _fact_source())
     graph.reconcile_family_consistency(_VARIANTS, _LOG)
 
     assert graph.get_person(parent.id).sex == "M"
@@ -67,7 +71,7 @@ def test_parent_cell_sex_does_not_overwrite_an_existing_sex():
     # stated) must win; the late claim fills only a gap, never overwrites.
     graph.get_person(parent.id).sex = "F"
 
-    graph.record_parent_cell_sex(parent.id, "M")
+    graph.record_parent_cell_sex(parent.id, "M", _fact_source())
     graph.reconcile_family_consistency(_VARIANTS, _LOG)
 
     assert graph.get_person(parent.id).sex == "F"
@@ -76,10 +80,24 @@ def test_parent_cell_sex_does_not_overwrite_an_existing_sex():
 def test_parent_cell_sex_claims_are_consumed():
     graph = PersonGraph()
     parent, _child = _parent_child(graph, ("Otto", "Brenner"), ("Anna", "Brenner"))
-    graph.record_parent_cell_sex(parent.id, "M")
+    graph.record_parent_cell_sex(parent.id, "M", _fact_source())
     graph.reconcile_family_consistency(_VARIANTS, _LOG)
     assert graph._parent_cell_sex_claims == []
 
     # A second reconcile finds no claim, so it stays idempotent.
     graph.reconcile_family_consistency(_VARIANTS, _LOG)
     assert graph.get_person(parent.id).sex == "M"
+
+
+def test_parent_cell_sex_carries_its_source():
+    # The applied sex must keep the document and matched row it came from,
+    # so the export cites the source instead of flagging a source-less gap.
+    graph = PersonGraph()
+    parent, _child = _parent_child(graph, ("Otto", "Brenner"), ("Anna", "Brenner"))
+    graph.record_parent_cell_sex(parent.id, "M", _fact_source("husband: Otto Brenner 1841"))
+    graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    winner = graph.get_person(parent.id).winner_statement("sex")
+    assert winner is not None
+    assert winner.document_url == _DOC
+    assert winner.evidence and winner.evidence[0].evidence_text == "husband: Otto Brenner 1841"

@@ -4390,7 +4390,10 @@ def process_search_hit(
         # the edge attaches to; reconcile applies it after the shift repair,
         # only where the parent is still unsexed.
         if parent_person is not None and pcf.parent_sex in ("M", "F"):
-            graph.record_parent_cell_sex(parent_person.id, pcf.parent_sex)
+            graph.record_parent_cell_sex(
+                parent_person.id, pcf.parent_sex,
+                FactSource(pcf.document_url, pcf.evidence_snippet),
+            )
 
         relationship = Relationship(
             type="parent-child",
