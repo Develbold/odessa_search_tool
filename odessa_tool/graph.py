@@ -3832,7 +3832,26 @@ class PersonGraph:
                 a, b = sorted(parent_ids)
                 sex_a = self._people[a].sex
                 sex_b = self._people[b].sex
-                if sex_a and sex_a == sex_b:
+                if _same_identity_name(self._people[a], self._people[b], _shipped_variant_table()):
+                    # Two co-parents that resolve to ONE canonical name are
+                    # almost certainly a single person the identity machinery
+                    # split (INV-02, e.g. a birth-data disagreement), not a
+                    # couple. Grouping them as HUSB+WIFE would export "X
+                    # married to X" -- a union no source states. GEDCOM offers
+                    # exactly one HUSB and one WIFE slot, so keep only the
+                    # lower-id parent in a parent slot; the other Person and
+                    # its parent-child edge stay in the graph (a FAM is a
+                    # projection), and the name-free note points a reviewer at
+                    # the split. This branch sits first so the same-sex / no-sex
+                    # keep-and-flag shapes below are untouched.
+                    group.husb_id, group.wife_id = a, None
+                    group.notes.append(
+                        "Both recorded parents resolve to the same canonical name -- almost "
+                        "certainly one person split into two identities (INV-02), not a "
+                        "couple. Only one parent is written to this FAM; verify the split "
+                        "against the source documents."
+                    )
+                elif sex_a and sex_a == sex_b:
                     # Two parents carrying the *same* recorded sex can't be
                     # ordinary extraction noise: sex is only ever set from an
                     # explicit husband:/wife:/father:/mother: row label on a
