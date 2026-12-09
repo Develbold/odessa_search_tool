@@ -1165,6 +1165,17 @@ class PersonGraph:
         # child is known. Consumed by reconcile_family_consistency; never
         # consulted by a lineage/kinship/export projection.
         self._deferred_parent_child_claims: list[DeferredParentChildClaim] = []
+        # Fix 2/A': parent-cell sex claims recorded by the crawl's parent-
+        # child loop. A register/family-sheet row labels the parent's sex via
+        # its column (D-14), but that statement can be lost when the parent
+        # identity is split off after it merged. The claim is applied by
+        # reconcile_family_consistency AFTER the parent-cell shift repair
+        # (sub-pass 5c), only where the parent is still unsexed -- so it can
+        # never re-introduce a shifted cell's wrong label nor guess a sex the
+        # repair deliberately left ambiguous. Consumed by
+        # reconcile_family_consistency; never consulted by a
+        # lineage/kinship/export projection.
+        self._parent_cell_sex_claims: list[tuple[str, str]] = []
         # lineage()'s per-version reachability sets, built lazily by
         # _rebuild_lineage_sets when _lineage_sets_version falls behind
         # _topology_version (two pcg traversals + one component walk per
@@ -2748,6 +2759,17 @@ class PersonGraph:
         if len(candidates) != 1:
             return None
         return candidates[0][0]
+
+    def record_parent_cell_sex(self, parent_id: str, sex: str) -> None:
+        """Record the labelled column's sex for one parent (D-14), to be
+        applied by ``reconcile_family_consistency`` after the parent-cell
+        shift repair (sub-pass 5c). The crawl calls this for every
+        parent-child fact whose row states the parent's sex; the apply pass
+        fills only a still-unsexed parent, so a cell the repair already
+        re-attributed -- or deliberately left ambiguous -- is never
+        overwritten."""
+        if sex in ("M", "F"):
+            self._parent_cell_sex_claims.append((parent_id, sex))
 
     def withhold_relationship(
         self, person_a_id: str, person_b_id: str, rel_type: str, note: str,
@@ -5101,6 +5123,12 @@ class PersonGraph:
         if reattach_death_before_family:
             self._reattach_death_before_family_edges(variant_table, changes, log)
         self._link_child_birth_death_records(variant_table, changes, log)
+        # Fix 2/A': fill any still-unsexed parent from its recorded cell
+        # label, after the shift repair (5c) and before the same-sex guard so
+        # the guard can judge the pair instead of leaving two unsexed
+        # co-parents in an arbitrary HUSB/WIFE slot. Consumes the crawl's
+        # parent-cell sex claims.
+        self._apply_parent_cell_sexes(changes, log)
         if reattribute_shifted_parent_cells:
             # 5c's terminal step: a same-sex parent pair that survived the
             # shifted-cell repair is a real conflict, so its later edge is
@@ -9292,6 +9320,34 @@ class PersonGraph:
                 self._merge_identity(
                     birth_id, death_id, "child-birth-death-linked", changes, logger,
                 )
+
+    def _apply_parent_cell_sexes(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Apply each recorded parent-cell sex to its parent Person, filling
+        only a still-unsexed parent (Fix 2/A'). Runs AFTER the parent-cell
+        shift repair (sub-pass 5c): a cell the repair re-attributed already
+        carries its corrected sex and is skipped, and a parent the repair
+        deliberately left unsexed is skipped too because this only fills a
+        gap, never overwrites or guesses. The same-sex co-parent guard that
+        follows can then judge a pair that was previously two unsexed
+        parents (the arbitrary HUSB/WIFE shape). Idempotent: claims are
+        consumed here, so a second reconcile call finds none."""
+        claims = self._parent_cell_sex_claims
+        self._parent_cell_sex_claims = []
+        for parent_id, sex in claims:
+            parent = self._people.get(parent_id)
+            if parent is None or parent.sex is not None:
+                continue
+            self.merge_person_attrs(parent_id, sex=sex)
+            self._record_consistency_change(
+                changes, logger,
+                action="apply-parent-cell-sex",
+                reason="apply-parent-cell-sex",
+                person_id=parent_id,
+                birth_year=parent.birth_year,
+                death_year=parent.death_year,
+            )
 
     def _withhold_same_sex_parent_edges(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
