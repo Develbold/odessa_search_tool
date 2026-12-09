@@ -45,6 +45,7 @@ from .normalization import (
     PersonKey,
     VariantTable,
     load_variant_table,
+    normalize_name,
     normalize_place,
     person_identity_key,
 )
@@ -2983,6 +2984,83 @@ def apply_accepted_candidates(
     return result
 
 
+def _dateless_same_name_child_parent_suffix(
+    graph: PersonGraph,
+    child_given: str,
+    child_surname: str,
+    variant_table: VariantTable,
+    parent_person: Person | None,
+    co_parent_person: Person | None,
+    child_birth_year: str | None,
+) -> str | None:
+    """Return the ``distinct-from-{parent}`` suffix for a dateless child
+    whose canonical name is the same as one of the record's two parents.
+
+    A family sheet states each child under both parents. When the graph's
+    default identity under the child's name is an unrelated same-named
+    person from another document, the child's own stated birth place can
+    route one parent-side fact to a place-suffixed node while the other
+    side resolves the child onto its same-named parent and mints
+    ``distinct-from-{parent}``. Both facts must mint the SAME suffix or
+    the child is exported twice with one parent each.
+
+    The parent cells are the only evidence used: the record states the
+    parent-child fact, and the child's canonical name equals a parent's
+    canonical name. A child with a stated birth year is never claimed --
+    its normal birth-data suffix is the stronger routing signal. A
+    place is deliberately not a disambiguator (M080/S03). When both
+    parent cells are same-named (rare), prefer the father (sex M) so
+    both facts pick one anchor; zero or several male candidates leave
+    the existing behaviour untouched.
+    """
+    if child_birth_year is not None:
+        return None
+    candidates: list[tuple[Person, str]] = []
+    for candidate in (parent_person, co_parent_person):
+        if candidate is None:
+            continue
+        suffix = graph.resolve_degenerate_same_name_child_suffix(
+            candidate.id, child_given, child_surname, variant_table,
+        )
+        if suffix is None:
+            continue
+        if all(existing.id != candidate.id for existing, _ in candidates):
+            candidates.append((candidate, suffix))
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0][1]
+    fathers = [(person, suffix) for person, suffix in candidates if person.sex == "M"]
+    if len(fathers) == 1:
+        return fathers[0][1]
+    return None
+
+
+def _family_sheet_parent_pair_key(pcf) -> tuple:
+    """Symmetric document-local key for a family sheet's two parent cells.
+
+    The two facts of one sheet state the same couple with the parent and
+    co-parent cells swapped. Keying on the SET of (canonical name, stated
+    birth year, stated birth place) makes both facts hit one cache entry,
+    so the second fact reuses the parent nodes the first resolved instead
+    of minting a duplicate same-named parent (the P3/P9 shape) and then
+    keying the child's distinct-from suffix to a different parent id.
+    """
+    entries: list[tuple[str, str, str]] = []
+    for name, year, place in (
+        (pcf.parent_name, pcf.parent_birth_year, pcf.parent_birth_place),
+        (pcf.co_parent_name, pcf.co_parent_birth_year, pcf.co_parent_birth_place),
+    ):
+        if not name:
+            continue
+        entries.append((
+            normalize_name(name),
+            year or "",
+            normalize_place(place) if place else "",
+        ))
+    return (pcf.document_url, tuple(sorted(entries)))
+
+
 def process_search_hit(
     graph: PersonGraph,
     person: Person,
@@ -3741,6 +3819,21 @@ def process_search_hit(
     # just declined to link (INV-03). Derivation therefore requires positive
     # linkage from this hit.
     linked_children: set[tuple[str, str]] = set()
+    # A dateless same-named child of a parent is minted once, under
+    # distinct-from-{parent}; record that suffix so the sibling loop below
+    # resolves the same child instead of minting a second place-suffixed
+    # identity. A second, different suffix for the same name marks the
+    # document's use ambiguous, and the sibling loop keeps its historic
+    # resolution.
+    dateless_same_name_child_suffixes: dict[
+        tuple[str, str], tuple[str, str | None] | None
+    ] = {}
+    # The two facts of one family sheet state the same couple with the
+    # parent/co-parent cells swapped. Reuse the first fact's resolved
+    # parent nodes for the second so a same-named parent duplicated by an
+    # unrelated fact (the grandparent rows) cannot key the child's
+    # distinct-from suffix to two different parent ids.
+    resolved_parent_pairs: dict[tuple, dict[str, Person]] = {}
     for pcf in extraction.parent_child_facts:
         # A partially-named side (exactly one usable name part) carries its
         # explicit parts from extraction; the display name alone loses the
@@ -3966,6 +4059,29 @@ def process_search_hit(
             father_identities = ()
             father_cell_label = ""
 
+        if (
+            mother_cell_side is None
+            and mother_withhold_reason is None
+            and father_withhold_reason is None
+        ):
+            pair_key = _family_sheet_parent_pair_key(pcf)
+            cached_pair = resolved_parent_pairs.get(pair_key)
+            if cached_pair is not None:
+                cached_parent = cached_pair.get(normalize_name(pcf.parent_name))
+                if cached_parent is not None:
+                    parent_person = cached_parent
+                if pcf.co_parent_name:
+                    cached_co_parent = cached_pair.get(
+                        normalize_name(pcf.co_parent_name)
+                    )
+                    if cached_co_parent is not None:
+                        co_parent_person = cached_co_parent
+            if parent_person is not None and co_parent_person is not None:
+                resolved_parent_pairs[pair_key] = {
+                    normalize_name(pcf.parent_name): parent_person,
+                    normalize_name(pcf.co_parent_name or ""): co_parent_person,
+                }
+
         fact_parent_pair_ids: tuple[str, ...] | None = None
         if (
             co_parent_person is not None
@@ -4011,6 +4127,38 @@ def process_search_hit(
                 else None
             )
         )
+        # Both parent-side facts of one family sheet must mint the SAME
+        # child identity. The normal child suffix above can route one side
+        # to its stated birth place (when the graph's default identity under
+        # the name is an unrelated same-named person) while the other side
+        # resolves the child onto its same-named parent. The parent-cell
+        # name equality plus a dateless child row is the record's own
+        # structural evidence that the child is a distinct same-named
+        # person; anchor both facts on the father/co-parent's
+        # ``distinct-from-{id}`` suffix. An extraction-supplied suffix is a
+        # stronger document-local signal and is never overridden.
+        if (
+            pcf_extraction_suffix is None
+            and mother_withhold_reason is None
+            and father_withhold_reason is None
+        ):
+            degenerate_suffix = _dateless_same_name_child_parent_suffix(
+                graph, child_given, child_surname, variant_table,
+                parent_person, co_parent_person, child_birth_year,
+            )
+            if degenerate_suffix is not None:
+                child_identity_suffix = degenerate_suffix
+                dateless_key = (
+                    normalize_name(child_given), normalize_name(child_surname),
+                )
+                dateless_entry = (
+                    degenerate_suffix,
+                    normalize_place(child_birth_place) if child_birth_place else None,
+                )
+                if dateless_key not in dateless_same_name_child_suffixes:
+                    dateless_same_name_child_suffixes[dateless_key] = dateless_entry
+                elif dateless_same_name_child_suffixes[dateless_key] != dateless_entry:
+                    dateless_same_name_child_suffixes[dateless_key] = None
         # M070/S04: the "child" side can itself be the subject's recorded
         # spouse (the wife's own parents listed on the husband's sheet);
         # reconcile before minting so a second spelling does not duplicate
@@ -5158,6 +5306,21 @@ def process_search_hit(
     # also lists as siblings -- the structural check below then rejects
     # the sibling edge as contradictory, preserving the original
     # spouse-before-sibling order.
+    def _dateless_sibling_suffix(
+        given: str, surname: str, birth_year: str | None, birth_place: str | None,
+    ) -> str | None:
+        if birth_year is not None:
+            return None
+        entry = dateless_same_name_child_suffixes.get(
+            (normalize_name(given), normalize_name(surname))
+        )
+        if entry is None:
+            return None
+        suffix, place = entry
+        if birth_place and place and normalize_place(birth_place) != place:
+            return None
+        return suffix
+
     for sf in extraction.sibling_facts:
         a_given, a_surname = split_full_name(sf.sibling_a_name)
         b_given, b_surname = split_full_name(sf.sibling_b_name)
@@ -5178,6 +5341,9 @@ def process_search_hit(
                     sf.sibling_a_birth_year, sf.sibling_a_birth_place,
                     sf.sibling_a_identity_suffix,
                 )
+                or _dateless_sibling_suffix(
+                    a_given, a_surname, a_birth_year, a_birth_place,
+                )
                 or graph.resolve_identity_suffix(
                     a_given, a_surname, variant_table, a_birth_year, a_birth_place,
                     # M064/S03: the same source-less mint guard, sibling side.
@@ -5192,6 +5358,9 @@ def process_search_hit(
                     b_given, b_surname, variant_table,
                     sf.sibling_b_birth_year, sf.sibling_b_birth_place,
                     sf.sibling_b_identity_suffix,
+                )
+                or _dateless_sibling_suffix(
+                    b_given, b_surname, b_birth_year, b_birth_place,
                 )
                 or graph.resolve_identity_suffix(
                     b_given, b_surname, variant_table, b_birth_year, b_birth_place,

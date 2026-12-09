@@ -12260,8 +12260,8 @@ applied merge REVERTED.** The follow-up research reached a decisive
 verdict (DIFFERENT-VILLAGES): GRHS carries two separate village records
 (Sofiental: Akkerman district, founded by Liebental colonists, Russian
 name Stawrowa; Sofiewka: Kahul district, f.1892, parish Albota,
-"purchased the land from the estate owner of Aswadurow" — Kern
-*Homeland Book* p. 51); the Bessarabiendeutscher Verein index carries
+"purchased the land from the estate owner of Aswadurow" — *Homeland Book*
+p. 51); the Bessarabiendeutscher Verein index carries
 two distinct entries (Sofiental 1863, 343 Germans in 1940; Sofiewka
 1892, Sofieni/Sofievca, 759 Germans in 1940); de.wikipedia places
 Sofiental at 46°2′57″N 30°17′22″E (Bilhorod-Dnistrovskyi raion,
@@ -12379,3 +12379,73 @@ exactly like `docs/place_groups_review.txt` <-> `name_variants.json`.
 The lookup helper is the first consumer; the flag is the reason to
 package the data.
 
+
+## 104. Backlog (fix): post-crawl repair for complementary single-parent halves of one dateless same-named child (2026-12-08)
+
+**The finding.** The creation-time fix on
+`fix/dateless-same-name-child-coparent` (commit `8a60500`) makes both
+parent-side facts of a family sheet mint the same
+`distinct-from-{parent}` identity for a dateless child whose canonical
+name matches a parent, including when the default identity under the
+child's name is an unrelated same-named person from another document.
+It also routes the sibling clique to that same child. That closes the
+root cause for future crawls.
+
+The post-crawl safety net was deliberately **not** implemented: a graph
+already exported by an older engine can still carry the old shape — two
+nodes with the same content stable id (`_STID`), one carrying only the
+father edge and one carrying only the mother edge (plus the sibling
+edges), both dateless and place-only. The existing reconciliation pass
+cannot merge them:
+
+- sub-pass 4 (`_duplicate_merge_allowed`) requires the two nodes' parent
+  pairs to agree, and one has father-only while the other has
+  mother-only;
+- sub-pass 5b (same-`_STID` parent-edge re-derivation) requires a shared
+  recorded **spouse** and one node carrying **two** parent cells; these
+  are child nodes with no spouse and one parent each.
+
+**Ask.** Extend the same-`_STID` repair (or add a new sub-pass) to join
+the two complementary halves into one child carrying both parent edges,
+without re-crawling. The join may copy the missing parent edge and then
+let the ordinary duplicate merge collapse the pair, or merge directly;
+reuse the existing edge/provenance/statement machinery rather than
+writing a parallel one.
+
+**Guards (all required; a wrong merge is worse than a duplicate,
+INV-02).**
+
+- same `_STID`; one node with exactly a father edge, one with exactly a
+  mother edge; no direct edge between the pair;
+- the two parents must be a **recorded couple** (or the same family
+  sheet's stated co-parents), not merely two people who share a child;
+- the source family must state **exactly one** child of that name — the
+  M050/S02 infant + later same-named-child shape must never be merged;
+- neither node carries independent facts (birth/death/sex/occupation)
+  that the other does not state; a place-only identity is the intended
+  shape;
+- zero or several candidate pairs leave the split for a human
+  (INV-02/INV-03);
+- the edge copy must carry the source row's parent statement and
+  evidence, and any topology mutation must bump D085's
+  `topology_version`;
+- idempotent: after the join the parent sets agree, so a re-run is a
+  no-op.
+
+**Why deferred.** The root-cause fix makes this unnecessary for new
+crawls; the repair adds a second identity/merge path that must be kept
+in sync with the crawl-time gate, and its wrong-merge risk is higher
+than the creation-time fix. It needs a corpus replay and golden-count
+review before it is safe to turn on.
+
+**Where.** `PersonGraph.reconcile_family_consistency` (sub-pass 5b and
+the duplicate-merge ordering), `_rederive_missing_parent_edges`,
+`_duplicate_merge_allowed`, and the existing same-`_STID` tests under
+`tests/test_same_name_duplicate_rejoin.py` / `tests/test_crawl_same_name_children.py`.
+
+**Verification.** A graph-level test with a synthetic father-only +
+mother-only same-`_STID` pair asserts one child with both parents; a
+paired test with two genuinely different same-named children of one
+couple asserts they stay split; a corpus replay compares
+individual/family counts and the same-`_STID` duplicate census before
+and after.
