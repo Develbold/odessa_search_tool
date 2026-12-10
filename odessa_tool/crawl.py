@@ -4343,7 +4343,11 @@ def process_search_hit(
             parent_person.id,
             birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
             fact_sources={
-                f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+                f: FactSource(
+                    pcf.document_url,
+                    pcf.parent_evidence_text or pcf.evidence_snippet,
+                    note=pcf.evidence_note,
+                )
                 for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
             } or None,
         )
@@ -4446,7 +4450,11 @@ def process_search_hit(
                         parent_person.id,
                         birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
                         fact_sources={
-                            f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+                            f: FactSource(
+                                pcf.document_url,
+                                pcf.parent_evidence_text or pcf.evidence_snippet,
+                                note=pcf.evidence_note,
+                            )
                             for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
                         } or None,
                     )

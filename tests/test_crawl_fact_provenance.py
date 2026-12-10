@@ -2,7 +2,8 @@
 ``run_crawl`` over a synthetic family-group sheet and a synthetic REG-FM
 register leaves every winning vital fact on the Person carrying its
 document URL and its matched source text (row text where a row is
-isolable, the block snippet where the pcf path is the only source).
+isolable -- including a parent cell's own row -- and the block snippet
+only where no isolated row exists).
 
 Stub protocol of tests/test_crawl_family_linking.py /
 test_crawl_register_sex.py; every name is invented (INV-05)."""
@@ -42,6 +43,7 @@ _OTTO_HUSBAND_ROW = _BLOCK2[0]
 _ANNA_ROW = _BLOCK2[1]
 _HANS_ROW = _BLOCK2[2]
 _KATHARINA_ROW = _BLOCK1[1]
+_GEORG_ROW = _BLOCK1[4]
 
 # Synthetic REG-FM register (the reviewed synthetic shape of
 # tests/test_registers.py): the subject's row states his birth a day
@@ -173,19 +175,18 @@ def test_register_mother_sex_keeps_the_family_sheet_row_it_agrees_with(monkeypat
     assert katharina.fact_provenance["birth_year"] == FactSource(_SHEET_URL, _KATHARINA_ROW)
 
 
-def test_pcf_only_birth_data_carries_the_block_snippet_citation(monkeypatch):
+def test_pcf_only_birth_data_cites_the_parent_cells_own_row(monkeypatch):
     graph = _run_crawl(monkeypatch)
     georg = _by_given(graph, "Georg")
     # Georg is named only as a father: row (an ordinal-1 grandparent) --
     # no PersonFact is emitted for him, so his birth data reaches the
-    # graph solely through the parent_child_facts merge, citing that
-    # fact's block snippet.
+    # graph solely through the parent_child_facts merge. The fact now
+    # carries the parent cell's OWN row and cites it (R015), so the birth
+    # year is not attributed to the whole block whose headline is a
+    # different person.
     assert georg.birth_year == "12 Jun 1825"
     src = georg.fact_provenance["birth_year"]
-    # The citation quotes the whole family-sheet block (R-snip, no cap): the
-    # block is the snippet's own natural bound, and the grandparent row sits
-    # beyond any truncated prefix of it.
-    assert src == FactSource(_SHEET_URL, "\n".join(_BLOCK1))
+    assert src == FactSource(_SHEET_URL, _GEORG_ROW)
 
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage

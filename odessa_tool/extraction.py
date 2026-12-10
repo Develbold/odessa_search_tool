@@ -1671,6 +1671,14 @@ class ParentChildFact:
     # the same document to have resolved (and correctly remembered) it.
     parent_birth_year: str | None = None
     parent_birth_place: str | None = None
+    # The parent cell's OWN raw line (the isolated row), cited for the
+    # parent's birth data instead of the whole-block snippet. The fact's
+    # evidence_snippet is the family-sheet block (headline = the husband
+    # row); for the PARENT side the isolated row is the honest granularity
+    # (R015), so the crawl cites this when present. Empty when the builder
+    # had no isolated row (e.g. a register column already cites its row via
+    # the snippet).
+    parent_evidence_text: str = ""
     child_birth_year: str | None = None
     child_birth_place: str | None = None
     # D074 record-context birth data, identity-resolution ONLY, per side:
@@ -2397,6 +2405,7 @@ def _family_sheet_candidates(
                             ParentChildFact(
                                 parent_name, child_name, document_url, snippet, child_suffix,
                                 parent_birth_year=parent_row.birth_year, parent_birth_place=parent_row.birth_place,
+                                parent_evidence_text=parent_row.raw or "",
                                 child_birth_year=child.birth_year, child_birth_place=child.birth_place,
                                 parent_context_birth_year=parent_ctx_year, parent_context_birth_place=parent_ctx_place,
                                 child_context_birth_year=child_ctx_year, child_context_birth_place=child_ctx_place,
@@ -2501,6 +2510,7 @@ def _family_sheet_candidates(
                     ParentChildFact(
                         grandparent_name, child_name, document_url, snippet,
                         parent_birth_year=grandparent.birth_year, parent_birth_place=grandparent.birth_place,
+                        parent_evidence_text=grandparent.raw or "",
                         child_birth_year=child_row.birth_year, child_birth_place=child_row.birth_place,
                         parent_context_birth_year=gp_ctx_year, parent_context_birth_place=gp_ctx_place,
                         child_context_birth_year=child_ctx_year, child_context_birth_place=child_ctx_place,
