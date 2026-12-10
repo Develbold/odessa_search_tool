@@ -42,8 +42,11 @@ _OTTO_CHILD_ROW = _BLOCK1[2]
 _OTTO_HUSBAND_ROW = _BLOCK2[0]
 _ANNA_ROW = _BLOCK2[1]
 _HANS_ROW = _BLOCK2[2]
+_FRIEDRICH_ROW = _BLOCK1[0]
 _KATHARINA_ROW = _BLOCK1[1]
+_EMMA_ROW = _BLOCK1[3]
 _GEORG_ROW = _BLOCK1[4]
+_DOROTHEA_ROW = _BLOCK1[5]
 
 # Synthetic REG-FM register (the reviewed synthetic shape of
 # tests/test_registers.py): the subject's row states his birth a day
@@ -187,6 +190,31 @@ def test_pcf_only_birth_data_cites_the_parent_cells_own_row(monkeypatch):
     assert georg.birth_year == "12 Jun 1825"
     src = georg.fact_provenance["birth_year"]
     assert src == FactSource(_SHEET_URL, _GEORG_ROW)
+
+
+def _birth_evidence_rows(person, field: str):
+    """Every text cited for a person's ``field``: the evidence rows of all
+    of its statements, the winning claim's and every losing one's."""
+    return {
+        source.evidence_text
+        for statement in person.statements_for(field)
+        for source in statement.evidence
+    }
+
+
+def test_child_side_birth_data_cites_the_childs_own_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    # Friedrich is the parent on two ordinary facts and the child on the
+    # two grandparent facts (his own father:/mother: rows). Every merge of
+    # his birth data cites his husband row, so his statement carries that
+    # row and never the whole block his sheet was parsed from.
+    friedrich = _by_given(graph, "Friedrich")
+    assert _birth_evidence_rows(friedrich, "birth_year") == {_FRIEDRICH_ROW}
+    assert _birth_evidence_rows(friedrich, "birth_place") == {_FRIEDRICH_ROW}
+    # Hans is the child on both facts of his parents' sheet.
+    hans = _by_given(graph, "Hans")
+    assert _birth_evidence_rows(hans, "birth_year") == {_HANS_ROW}
+    assert _birth_evidence_rows(hans, "birth_place") == {_HANS_ROW}
 
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage

@@ -4351,7 +4351,11 @@ def process_search_hit(
             for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
         } or None
         child_birth_sources = {
-            f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+            f: FactSource(
+                pcf.document_url,
+                pcf.child_evidence_text or pcf.evidence_snippet,
+                note=pcf.evidence_note,
+            )
             for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
         } or None
         graph.merge_person_attrs(
