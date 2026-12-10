@@ -73,15 +73,17 @@ _HITS = [
 ]
 
 
-def _run_crawl(monkeypatch) -> PersonGraph:
+def _run_crawl(
+    monkeypatch, given: str = "Otto", surname: str = "Brenner", hits: list = _HITS,
+) -> PersonGraph:
     def fake_discover_form(session, logger):
         return {}
 
     def fake_search_all_categories(
-        session, form_config, given, surname, logger, village_filter, max_hits, state=None
+        session, form_config, g, s, logger, village_filter, max_hits, state=None
     ):
-        if (given, surname) == ("Otto", "Brenner"):
-            return list(_HITS)
+        if (g, s) == (given, surname):
+            return list(hits)
         return []
 
     def fake_fetch_document(session, url, logger):
@@ -92,8 +94,8 @@ def _run_crawl(monkeypatch) -> PersonGraph:
     monkeypatch.setattr(crawl, "fetch_document", fake_fetch_document)
 
     config = CrawlConfig(
-        given_name="Otto",
-        surname="Brenner",
+        given_name=given,
+        surname=surname,
         max_tree_search_depth=1,
         max_requests=50,
         contact="test@example.invalid",
@@ -259,6 +261,79 @@ def test_family_sheet_relative_birth_data_cites_the_relatives_own_row(monkeypatc
     anna = _by_given(graph, "Anna")
     assert _birth_evidence_rows(anna, "birth_year") == {_ANNA_ROW}
     assert _birth_evidence_rows(anna, "birth_place") == {_ANNA_ROW}
+
+
+def test_parent_cell_sex_cites_the_parent_cells_own_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    # Georg and Dorothea are named only by their father:/mother: rows, so
+    # each one's sex is stated by the label of that row. The citation
+    # quotes that row, not the whole block, which begins with another
+    # person's row.
+    georg = _by_given(graph, "Georg")
+    assert georg.sex == "M"
+    assert georg.fact_provenance["sex"] == FactSource(_SHEET_URL, _GEORG_ROW)
+    dorothea = _by_given(graph, "Dorothea")
+    assert dorothea.sex == "F"
+    assert dorothea.fact_provenance["sex"] == FactSource(_SHEET_URL, _DOROTHEA_ROW)
+
+
+def _crawl_with_parent_child_facts(monkeypatch, facts):
+    """Run the crawl with extraction replaced by fixed parent-child facts.
+
+    No PersonFact precedes the facts, so each side's own citation is
+    observed directly instead of behind a PersonFact that states the same
+    data first.
+    """
+    from odessa_tool.extraction import ExtractionResult
+
+    def fake_extract(document_text, subject_given, subject_surname, document_url, **kwargs):
+        return ExtractionResult(parent_child_facts=list(facts))
+
+    monkeypatch.setattr(crawl, "extract_relatives", fake_extract)
+    return _run_crawl(monkeypatch, hits=[_HITS[1]])
+
+
+def test_each_side_cites_the_row_it_carries(monkeypatch):
+    from odessa_tool.extraction import ParentChildFact
+
+    # Otto is the subject and Hans his child on the sheet of _BLOCK2. The
+    # fact's snippet is that whole block; each side carries its own row.
+    graph = _crawl_with_parent_child_facts(monkeypatch, [ParentChildFact(
+        "Otto Brenner", "Hans Brenner", _SHEET_URL, "\n".join(_BLOCK2),
+        parent_birth_year="1902", parent_birth_place="Friedenstal",
+        parent_evidence_text=_OTTO_HUSBAND_ROW,
+        child_birth_year="1930", child_birth_place="Friedenstal",
+        child_evidence_text=_HANS_ROW,
+    )])
+    assert _by_given(graph, "Otto").fact_provenance == {
+        "birth_year": FactSource(_SHEET_URL, _OTTO_HUSBAND_ROW),
+        "birth_place": FactSource(_SHEET_URL, _OTTO_HUSBAND_ROW),
+    }
+    assert _by_given(graph, "Hans").fact_provenance == {
+        "birth_year": FactSource(_SHEET_URL, _HANS_ROW),
+        "birth_place": FactSource(_SHEET_URL, _HANS_ROW),
+    }
+
+
+def test_each_side_cites_the_record_row_when_it_carries_no_row(monkeypatch):
+    from odessa_tool.extraction import ParentChildFact
+
+    # A register fact names the parent in a column of the child's own row
+    # and carries no isolated row for either side. Each side then cites
+    # that record row: the child for its birth data, the parent for the
+    # sex its column states.
+    pauline_row = _REG_DOC.splitlines()[5]
+    graph = _crawl_with_parent_child_facts(monkeypatch, [ParentChildFact(
+        "Friedrich Steinmark", "Pauline Steinmark", _REG_URL, pauline_row,
+        child_birth_year="25 Oct 1909",
+        parent_sex="M", parent_cell_only=True, parent_cell_origin="register",
+    )])
+    assert _by_given(graph, "Pauline").fact_provenance["birth_year"] == FactSource(
+        _REG_URL, pauline_row,
+    )
+    father = _by_given(graph, "Friedrich")
+    assert father.sex == "M"
+    assert father.fact_provenance["sex"] == FactSource(_REG_URL, pauline_row)
 
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage

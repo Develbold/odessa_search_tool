@@ -4353,13 +4353,15 @@ def process_search_hit(
         # fact's snippet otherwise. Each side's sources are built once
         # per fact and reused by every merge of it below, so an identity
         # the edge is re-routed to is cited exactly like the first one.
+        parent_source_text = pcf.parent_evidence_text or pcf.evidence_snippet
+        child_source_text = pcf.child_evidence_text or pcf.evidence_snippet
         parent_birth_sources = _birth_sources(
             pcf.document_url, pcf.parent_birth_year, pcf.parent_birth_place,
-            pcf.parent_evidence_text or pcf.evidence_snippet, pcf.evidence_note,
+            parent_source_text, pcf.evidence_note,
         )
         child_birth_sources = _birth_sources(
             pcf.document_url, pcf.child_birth_year, pcf.child_birth_place,
-            pcf.child_evidence_text or pcf.evidence_snippet, pcf.evidence_note,
+            child_source_text, pcf.evidence_note,
         )
         graph.merge_person_attrs(
             parent_person.id,
@@ -4546,11 +4548,14 @@ def process_search_hit(
 
         # Fix 2/A': record the row's labelled parent-cell sex for the Person
         # the edge attaches to; reconcile applies it after the shift repair,
-        # only where the parent is still unsexed.
+        # only where the parent is still unsexed. The claim cites the
+        # parent's own text, whose label (husband:/wife:/father:/mother: on
+        # a sheet row, a Father/Mother column on a register row) states
+        # the sex.
         if parent_person is not None and pcf.parent_sex in ("M", "F"):
             graph.record_parent_cell_sex(
                 parent_person.id, pcf.parent_sex,
-                FactSource(pcf.document_url, pcf.evidence_snippet),
+                FactSource(pcf.document_url, parent_source_text),
             )
 
         relationship = Relationship(
