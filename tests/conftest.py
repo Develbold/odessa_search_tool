@@ -35,6 +35,7 @@ def clear_memos():
     extraction._parsed_family_sheets.cache_clear()
     extraction._record_context_birth_data.cache_clear()
     extraction._scan_blocks.cache_clear()
+    extraction.reset_extraction_cache_stats()
     yield
     normalize_name.cache_clear()
     registers._parse_rows.cache_clear()
@@ -49,3 +50,4 @@ def clear_memos():
     extraction._parsed_family_sheets.cache_clear()
     extraction._record_context_birth_data.cache_clear()
     extraction._scan_blocks.cache_clear()
+    extraction.reset_extraction_cache_stats()
