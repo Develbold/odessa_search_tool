@@ -12463,3 +12463,150 @@ uncached query forms: the warm cache holds one name order per
 (name, category), while the current engine issues both exact orders plus
 the proximity form, a warm-cache shape difference recorded here so a
 future full replay is not mistaken for a bug. Counts only; no names.
+
+## 106. M091/S01 measured record: the register parent-pair scatter reproduces on a warm-cache full-crawl replay (2026-12-10)
+
+`scripts/report_identity_defects.py` counter 19
+(`parent_pair_scatter_pairs`, added in M091/S01 T01) counts the shape
+section 104 asks to repair: two exported identities that share one
+non-empty content stable id, one carrying only a register father edge and
+the other only a register mother edge, with both parent-child edges citing
+the same non-empty `document_url` -- the record's couple distributed
+across two nodes instead of one.
+
+**The replay.** `scripts/reexport_cache_only.py` re-ran the full crawl for
+this milestone's pinned review subject under its cache-only sentinel
+session (a live request is structurally impossible), tree-search depth 2,
+5 generations up, request budget 5,000, `--on-miss empty404` and
+`--report-json` into a fresh gitignored export directory
+(`odessa_results/M091_replay`; the subject arrives only as runtime
+arguments and the export directory is gitignored -- INV-05). Provenance
+from the run's own report JSON:
+
+| field | value |
+| --- | --- |
+| `cache_hits` | 22764 |
+| `cache_misses` | 5049 |
+| `misses_served` | 5049 |
+| `live_requests` | 0 |
+| `search_log_live_request_lines` | 0 |
+| `degraded` | true |
+| `aborted` | false |
+
+So the replay is complete-but-degraded: every budget-consuming request was
+a cache miss answered by the 404-like empty response, never a live fetch.
+The run's search log records 22,764 `(cached)` lines and zero
+`GET  #N`/`POST #N` live-request lines, which is the zero-live-request
+confirmation read from the log rather than asserted.
+
+**Why the misses.** The warm `.odessa_cache` holds 61,453 cached POST
+search entries covering 3,988 distinct searched names, and their
+`sstring` query shapes are 38,774 plain two-token queries and 22,679
+proximity (`w/175`) queries -- the current engine's two exact name orders
+plus the proximity form (section 105). The replay's crawl reached names
+the warm cache never searched (the crawl's search order depends on the
+graph it has already discovered, so a fresh replay walks a partially
+different name set), and each miss costs a budget slot exactly as a live
+request would. The budget therefore ran out mid-queue -- the log's
+`Request budget exhausted while searching for ...; finishing this
+person's search before stopping` -- at 5,048 used requests and an export
+of 11,075 people / 30,239 relationships, rather than the warm run's full
+shape. This is the documented `--on-miss empty404` trade-off, not a
+countermeasure failure: the degraded flag is produced by the runner, and
+the export is never presented above as a clean replay.
+
+**The scatter, measured in that degraded export** (`python
+scripts/report_identity_defects.py --export-dir odessa_results/M091_replay`,
+exit 0):
+
+```
+parent_pair_scatter_pairs 25 of 256 pairs
+parent_pair_scatter_refusals: stable_id_empty=0 direct_edge=0 both_parents_one_node=96 non_complementary=130 different_document=5
+```
+
+The counted pairs' stable-id digests (sha1 prefix, 12 hex chars, sorted;
+the report's `parent_pair_scatter_digests:` line verbatim):
+
+```
+02c5bc5b8f50 2cd77197ac84 3aba634ddbb9 3c53cf9b4c97 4528fbd991c6
+455becc4d83f 536dcfd650df 57af4363a6f1 6351e5baffeb 683e7e6c05bf
+7cbca396309d 89b76607fd4c 8c56c652e510 8ddeb14da3ff a4e13bcde218
+af752a7018fb c7c748024879 c7dbb52dd7a2 cd742ba3891f d5163af0b6de
+dc5e08af55f5 ddb46a5d63bc ddba6b9e6dcf eef776140b94 fe0f4d6994b3
+```
+
+Fifteen of these 25 digests also appear among the 44 distinct digests the
+same counter reports on the operator's earlier stored export of the same
+corpus (45 counted pairs there, over 44 distinct stable ids) -- the
+scatter is the same defect shape in both exports, not a replay artifact,
+and the replay reproduces a subset rather than the whole because its
+degraded export is smaller.
+
+**What this buys.** Section 104's post-crawl repair now has a repeatable,
+name-free reproduction: a warm-cache replay of the pinned review export
+plus counter 19's count, refusal split and stable-id digest set. The
+repair's acceptance test is exactly these numbers (a full export must go
+from 25+ counted pairs to zero, with the
+`both_parents_one_node`/`non_complementary`/`different_document` refusals
+unchanged), which is what M091/S02-S03 build on. Counts and digests only;
+no names, places, urls or document text.
+
+## 107. M091/S01 traced record: the diverging child-resolution site is the per-fact single-parent call (2026-12-10)
+
+Section 106 pins the scatter's reproduction; this section pins **where a
+record's parent couple stops being a pair** on its way into the graph, so
+M091/S02-S03 can change one site instead of guessing. Everything below is
+code shape and counts -- no name, place, url or document text (INV-05).
+
+**The fact path.** `registers.register_candidates` emits two
+`ParentChildFact` objects per parsed register row, one father-side and one
+mother-side, and each fact carries the row's `co_parent_name` (the
+opposite column), `parent_sex` (`"M"` / `"F"`), `parent_cell_only` and
+`parent_cell_origin="register"`. Two register layouts do this from a
+per-row two-element loop (REG-FM's separate Father/Mother columns and
+REG-P's packed Parents column), so every parsed row yields both halves of
+the couple as separate facts. `tests/test_m091_resolution_site.py` pins
+both loops (loop count, one father side + one mother side, both parent
+sexes stated, `co_parent_name` on each emitted fact) from source, not
+line numbers.
+
+**The divergence.** `crawl.process_search_hit` calls
+`PersonGraph.resolve_child_identity_suffix_for_parent_conflict` at three
+sites, and only one of them knows the fact's parent pair:
+
+| call site (shape) | `parent_pair_ids` | `parent_pair_statements` | role |
+| --- | --- | --- | --- |
+| family-sheet child suffix | absent | absent | per-fact, single parent id |
+| primary child-identity-suffix computation | absent | absent | per-fact, single parent id |
+| third-parent-rejection split | **passed** | **passed** | pair-aware |
+
+The primary child-suffix computation resolves each father-side and each
+mother-side fact *independently*, passing only `parent_person.id` for the
+fact currently being processed. The record's pair is assembled
+(`fact_parent_pair_ids`, `fact_parent_pair_statements`) but reachable only
+at the third-parent-rejection split, which runs after a structural gate
+has already flagged a violation. So two facts of one row can take
+different identity-suffix decisions -- one routed onto the default
+identity that already holds the father-side parent, the other minting or
+reusing a different identity for the mother side -- which is exactly the
+exported shape counter 19 reports (two identities, one stable id, one
+father edge on A and one mother edge on B, same document).
+
+**Pinned by.** `tests/test_m091_resolution_site.py` (8 tests: 4 source
+pins plus 4 negative-shape guards; AST / `inspect` based, no line
+numbers): the resolver still accepts
+`parent_pair_ids` / `parent_pair_statements`; `crawl.py` has at least one
+pair-aware and at least one single-parent call site; the sole pair-aware
+site is under the `third_parent_rejection` guard (so it is not the primary
+computation); `registers.register_candidates` emits both a father and a
+mother fact per row with `co_parent_name`. Measured shape at pin time:
+3 resolver call sites (1 pair-aware, 2 single-parent), 2 per-row register
+parent loops.
+
+**S02/S03 target.** Make the record's parent pair available to the primary
+child-identity-suffix computation -- either by feeding
+`fact_parent_pair_ids` / `fact_parent_pair_statements` into both per-fact
+resolver calls, or by resolving the row's two facts once as a pair and
+sharing one suffix -- then prove it against section 106's acceptance
+numbers (25+ counted pairs to zero, with the refusal buckets unchanged).
+Counts and identifiers only; no names, places, urls or document text.
