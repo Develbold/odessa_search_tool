@@ -131,12 +131,17 @@ def snapshot_extraction(
             if not fact.get(field_name):
                 fact.pop(field_name, None)
     for candidate in payload.get("relatives", []):
+        # The relative's own row follows the same additive optional
+        # contract: omitted while empty, so every candidate whose snippet
+        # already states its data keeps its exact bytes.
         for field_name in (
             "identity_suffix", "identity_source",
             "parent_match_mode", "co_parent_name",
         ):
             if candidate.get(field_name) is None:
                 candidate.pop(field_name, None)
+        if not candidate.get("birth_evidence_text"):
+            candidate.pop("birth_evidence_text", None)
         # M070/S04: ``alternate_names`` and ``reconciliation_only`` are
         # additive optional fields on the established contract -- a
         # children-row marriage remark states its extra spellings and its

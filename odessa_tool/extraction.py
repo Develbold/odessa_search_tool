@@ -2214,6 +2214,7 @@ def _family_sheet_candidates(
             birth_year: str | None = None, birth_place: str | None = None,
             alternate_names: tuple[str, ...] = (),
             reconciliation_only: bool = False,
+            birth_row: _PersonRow | None = None,
         ) -> None:
             if not raw_name or not _looks_like_name(raw_name):
                 return
@@ -2238,6 +2239,7 @@ def _family_sheet_candidates(
                     document_url=document_url,
                     birth_year=birth_year,
                     birth_place=birth_place,
+                    birth_evidence_text=(birth_row.raw or "") if birth_row is not None else "",
                     context_birth_year=context_birth_year,
                     context_birth_place=context_birth_place,
                     alternate_names=alternate_names,
@@ -2631,6 +2633,7 @@ def _family_sheet_candidates(
                         add(
                             w_row.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
                             birth_year=w_row.birth_year, birth_place=w_row.birth_place,
+                            birth_row=w_row,
                         )
                 # Wives from other couples: emit as named persons only (no spouse edge).
                 if subject_couple:
@@ -2670,6 +2673,7 @@ def _family_sheet_candidates(
                     add(
                         _emit_husband.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
                         birth_year=_emit_husband.birth_year, birth_place=_emit_husband.birth_place,
+                        birth_row=_emit_husband,
                     )
                 # Husbands from other couples: emit as named persons only (no spouse edge).
                 if subject_couple:
@@ -2683,6 +2687,7 @@ def _family_sheet_candidates(
                             add(
                                 h_row.full_name(), "subject-is-spouse", "spouse", "family_sheet_spouse",
                                 birth_year=h_row.birth_year, birth_place=h_row.birth_place,
+                                birth_row=h_row,
                             )
                 for child in _sc_children:
                     fact(child, family_surname, _collision_suffix_for(child))
@@ -2744,6 +2749,7 @@ def _family_sheet_candidates(
                                 _sheet_spouse_row.birth_place
                                 if _sheet_spouse_row is not None else None
                             ),
+                            birth_row=_sheet_spouse_row,
                             alternate_names=tuple(
                                 f"{given} {surname}"
                                 for given, surname in _all_spellings[1:]
@@ -2794,6 +2800,7 @@ def _family_sheet_candidates(
                             add(
                                 spouse.full_name(), "subject-is-spouse", "spouse", "family_sheet_grandparent_spouse",
                                 birth_year=spouse.birth_year, birth_place=spouse.birth_place,
+                                birth_row=spouse,
                             )
                         # The subject couple's husband's, wife's, and children's own
                         # birth/death facts aren't reachable any other way when this

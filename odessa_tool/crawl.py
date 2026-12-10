@@ -5132,7 +5132,8 @@ def process_search_hit(
                 birth_year=candidate.birth_year, birth_place=candidate.birth_place,
                 fact_sources=_birth_sources(
                     candidate.document_url, candidate.birth_year,
-                    candidate.birth_place, candidate.evidence_snippet,
+                    candidate.birth_place,
+                    candidate.birth_evidence_text or candidate.evidence_snippet,
                 ),
             )
         # M042/S05 spouse consistency: two spouses whose recorded

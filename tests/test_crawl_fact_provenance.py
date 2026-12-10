@@ -250,6 +250,16 @@ def test_sibling_fact_carries_each_siblings_own_row():
         fact.sibling_b_name: fact.sibling_b_evidence_text,
     } == {"Otto Brenner": _OTTO_CHILD_ROW, "Emma Brenner": _EMMA_ROW}
 
+
+def test_family_sheet_relative_birth_data_cites_the_relatives_own_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    # Anna is named on her own wife row and again as Otto's spouse
+    # candidate, which carries her row's birth data. The candidate cites
+    # her wife row, so her statement carries that row once.
+    anna = _by_given(graph, "Anna")
+    assert _birth_evidence_rows(anna, "birth_year") == {_ANNA_ROW}
+    assert _birth_evidence_rows(anna, "birth_place") == {_ANNA_ROW}
+
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage
 # remark states the year and place must leave both fields' FactSource on
