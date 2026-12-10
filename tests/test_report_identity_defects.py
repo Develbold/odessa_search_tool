@@ -4197,3 +4197,341 @@ def test_open_tasks_counter_16_record_passes_the_operator_watchlist_when_present
         "the counter-16 record hits the INV-05 watchlist "
         f"({len(hits)} hit(s)); keep it name-free"
     )
+
+
+# ---------------------------------------------------------------------------
+# Register parent-pair scatter counter (M091/S01). Two same-content-id child
+# nodes where one carries only the register father edge and the other only the
+# register mother edge, both edges from the same document: the record's couple
+# distributed across two identities. Fixtures are SYNTHETIC_POOL names only
+# (INV-05); urls are synthetic strings.
+# ---------------------------------------------------------------------------
+
+_SCATTER_FATHER_NAME = "Jakob Kessler"
+_SCATTER_MOTHER_NAME = "Anna Vogt"
+
+
+def _scatter_fixture(**overrides):
+    """Two same-identity child nodes plus the register couple.
+
+    Defaults make the COUNTED shape: child ``S1`` states only the father cell,
+    child ``S2`` only the mother cell, both share one content stable id, and
+    their parent-child edges carry one document url. Each keyword override
+    isolates one refusal or one boundary.
+    """
+    values = {
+        "stable_left": "stable-sid-1",
+        "stable_right": "stable-sid-1",
+        "left_father": _SCATTER_FATHER_NAME,
+        "left_mother": "",
+        "right_father": "",
+        "right_mother": _SCATTER_MOTHER_NAME,
+        "left_url": "https://example.test/register-1",
+        "right_url": "https://example.test/register-1",
+        "left_parent_edges": 1,
+        "right_parent_edges": 1,
+        "direct_edge": None,
+    }
+    values.update(overrides)
+    left = _person("S1", "Marta", "Kessler", "1884")
+    left.update(
+        stable_id=values["stable_left"],
+        father=values["left_father"],
+        mother=values["left_mother"],
+    )
+    right = _person("S2", "Marta", "Kessler", "1884")
+    right.update(
+        stable_id=values["stable_right"],
+        father=values["right_father"],
+        mother=values["right_mother"],
+    )
+    people = [
+        left,
+        right,
+        _person("F1", "Jakob", "Kessler", "1855", sex="M"),
+        _person("M1", "Anna", "Vogt", "1858", sex="F"),
+        # A second sheet-side father: the vision's mixed parent set, where the
+        # father-side node can carry more than one edge from other documents.
+        _person("F2", "Wilhelm", "Keller", "1852", sex="M"),
+    ]
+    relationships: list[dict[str, str]] = []
+    for index in range(values["left_parent_edges"]):
+        parent = "F1" if index == 0 else "F2"
+        relationships.append(
+            _edge(parent, "parent-child", "S1", document_url=values["left_url"])
+        )
+    for _index in range(values["right_parent_edges"]):
+        relationships.append(
+            _edge("M1", "parent-child", "S2", document_url=values["right_url"])
+        )
+    if values["direct_edge"]:
+        relationships.append(_edge("S1", values["direct_edge"], "S2"))
+    return people, relationships
+
+
+def test_parent_pair_scatter_counts_a_split_register_couple():
+    """The positive shape: complementary single-parent cells, no direct edge,
+    one shared document url."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 1
+    assert result.parent_pair_scatter_population == 1
+    assert result.parent_pair_scatter_refusals == {}
+    expected_digest = __import__("hashlib").sha1(
+        b"stable-sid-1"
+    ).hexdigest()[: mod._SCATTER_DIGEST_CHARS]
+    assert result.parent_pair_scatter_digests == (expected_digest,)
+
+
+def test_parent_pair_scatter_counts_a_father_side_with_two_edges():
+    """A mixed parent set (register father plus sheet father) still counts when
+    the mother-side edge comes from the same document as ONE father edge."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(left_parent_edges=2)
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 1
+    assert result.parent_pair_scatter_refusals == {}
+
+
+def test_parent_pair_scatter_refuses_an_export_without_content_ids():
+    """No stable_id column means the shared-identity population cannot be
+    established; the pair is refused, not silently ignored."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(stable_left="", stable_right="")
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_population == 1
+    assert result.parent_pair_scatter_refusals == {
+        mod.REFUSE_PPS_STABLE_ID_EMPTY: 1,
+    }
+
+
+def test_parent_pair_scatter_refuses_an_already_joined_pair():
+    """A direct edge between the two ids means the split is not an export
+    shape this counter measures (the counter-7/16 refusal)."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(direct_edge="sibling")
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_refusals == {mod.REFUSE_DIRECT_EDGE: 1}
+
+
+def test_parent_pair_scatter_refuses_edges_from_different_documents():
+    """Complementary cells whose edges cite different records are not one
+    register row's couple."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(
+        left_url="https://example.test/register-1",
+        right_url="https://example.test/register-2",
+    )
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_refusals == {
+        mod.REFUSE_PPS_DIFFERENT_DOCUMENT: 1,
+    }
+
+
+def test_parent_pair_scatter_refuses_blank_document_urls():
+    """Two blank urls are not shared evidence: an unknown document cannot
+    prove the pair is one record."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(left_url="", right_url="")
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_refusals == {
+        mod.REFUSE_PPS_NON_COMPLEMENTARY: 1,
+    }
+
+
+def test_parent_pair_scatter_refuses_both_couples_on_each_node():
+    """When each node states both parents, the couple is on the nodes rather
+    than distributed across them."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(
+        left_mother=_SCATTER_MOTHER_NAME,
+        right_father=_SCATTER_FATHER_NAME,
+    )
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_refusals == {
+        mod.REFUSE_PPS_BOTH_PARENTS_ONE_NODE: 1,
+    }
+
+
+def test_parent_pair_scatter_refuses_non_complementary_cells():
+    """Two father-only nodes (or two mother-only nodes) are not a split couple."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(right_mother="", right_father=_SCATTER_FATHER_NAME)
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_refusals == {
+        mod.REFUSE_PPS_NON_COMPLEMENTARY: 1,
+    }
+
+
+def test_parent_pair_scatter_refuses_a_stated_cell_with_no_edge():
+    """A stated parent cell with no parent-child edge is not the evidenced
+    complementary shape, so it is non-complementary rather than a document
+    mismatch."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture(left_parent_edges=0)
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_refusals == {
+        mod.REFUSE_PPS_NON_COMPLEMENTARY: 1,
+    }
+
+
+def test_parent_pair_scatter_population_requires_a_parent_cell():
+    """A same-identity pair with no parent cells has no couple to distribute
+    and is outside this counter's population."""
+    mod = _load_script()
+    people = [
+        _person("N1", "Marta", "Kessler", "1884", stable_id="stable-n"),
+        _person("N2", "Marta", "Kessler", "1884", stable_id="stable-n"),
+    ]
+    result = mod.census(people, [])
+    assert result.parent_pair_scatter_pairs == 0
+    assert result.parent_pair_scatter_population == 0
+    assert result.parent_pair_scatter_refusals == {}
+
+
+def test_parent_pair_scatter_buckets_partition_the_population_and_reconcile():
+    """Six pairs, one per bucket: the counted pair plus the five refusals
+    equals the printed population, and the report prints the fixed lines."""
+    mod = _load_script()
+    people: list[dict[str, str]] = []
+    relationships: list[dict[str, str]] = []
+
+    def add_pair(
+        suffix, stable, left_cells, right_cells, left_url, right_url, direct=None
+    ):
+        left = _person(f"L{suffix}", "Marta", "Kessler", "1884")
+        left.update(stable_id=stable, father=left_cells[0], mother=left_cells[1])
+        right = _person(f"R{suffix}", "Marta", "Kessler", "1884")
+        right.update(stable_id=stable, father=right_cells[0], mother=right_cells[1])
+        people.extend([left, right])
+        if left_url is not None:
+            relationships.append(
+                _edge(f"PF{suffix}", "parent-child", left["id"], document_url=left_url)
+            )
+            people.append(_person(f"PF{suffix}", "Jakob", "Kessler", "1855"))
+        if right_url is not None:
+            relationships.append(
+                _edge(f"PM{suffix}", "parent-child", right["id"], document_url=right_url)
+            )
+            people.append(_person(f"PM{suffix}", "Anna", "Vogt", "1858"))
+        if direct:
+            relationships.append(_edge(left["id"], direct, right["id"]))
+
+    # counted
+    add_pair("C", "stable-c", (_SCATTER_FATHER_NAME, ""), ("", _SCATTER_MOTHER_NAME), "d1", "d1")
+    # stable_id_empty
+    add_pair("E", "", (_SCATTER_FATHER_NAME, ""), ("", _SCATTER_MOTHER_NAME), "d1", "d1")
+    # direct_edge
+    add_pair("D", "stable-d", (_SCATTER_FATHER_NAME, ""), ("", _SCATTER_MOTHER_NAME), "d1", "d1", "sibling")
+    # both_parents_one_node
+    add_pair(
+        "B", "stable-b",
+        (_SCATTER_FATHER_NAME, _SCATTER_MOTHER_NAME),
+        (_SCATTER_FATHER_NAME, _SCATTER_MOTHER_NAME), "d1", "d1",
+    )
+    # different_document
+    add_pair("X", "stable-x", (_SCATTER_FATHER_NAME, ""), ("", _SCATTER_MOTHER_NAME), "d1", "d2")
+    # non_complementary
+    add_pair("N", "stable-n", (_SCATTER_FATHER_NAME, ""), (_SCATTER_FATHER_NAME, ""), "d1", "d1")
+
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_pairs == 1
+    refusals = result.parent_pair_scatter_refusals
+    assert refusals == {
+        mod.REFUSE_PPS_STABLE_ID_EMPTY: 1,
+        mod.REFUSE_DIRECT_EDGE: 1,
+        mod.REFUSE_PPS_BOTH_PARENTS_ONE_NODE: 1,
+        mod.REFUSE_PPS_DIFFERENT_DOCUMENT: 1,
+        mod.REFUSE_PPS_NON_COMPLEMENTARY: 1,
+    }
+    measured = result.parent_pair_scatter_pairs + sum(refusals.values())
+    assert measured == result.parent_pair_scatter_population == 6
+
+    output = mod.format_report(result)
+    assert "parent_pair_scatter_pairs 1 of 6 pairs" in output
+    assert _counter(output, "parent_pair_scatter_refusals") == (
+        "stable_id_empty=1 direct_edge=1 both_parents_one_node=1 "
+        "non_complementary=1 different_document=1"
+    )
+    digests = _counter(output, "parent_pair_scatter_digests")
+    assert len(digests.split()) == 1
+
+
+def test_parent_pair_scatter_report_is_name_free_and_carries_a_digest(
+    tmp_path, capsys
+):
+    """INV-05: no name, id, url, document text or path is printed; the counted
+    pair is reported as a stable-id digest only."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    people_path, relationships_path, _ = _write_export(
+        tmp_path, people, relationships
+    )
+    assert mod.main([
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+    ]) == 0
+    output = capsys.readouterr().out
+    for leaked in (
+        "Marta", "Kessler", "Vogt", "Jakob", "Anna", "Wilhelm", "Keller",
+        "S1", "S2", "F1", "M1", "F2", "stable-sid-1",
+        "example.test", "register-1", str(tmp_path),
+    ):
+        assert leaked not in output, f"INV-05: the report leaked {leaked!r}"
+    assert "parent_pair_scatter_pairs 1 of 1 pairs" in output
+    import hashlib
+
+    digest = hashlib.sha1(b"stable-sid-1").hexdigest()[:12]
+    assert _counter(output, "parent_pair_scatter_digests") == digest
+
+
+def test_parent_pair_scatter_report_is_byte_identical_across_two_runs(
+    tmp_path, capsys
+):
+    """Determinism: the group, member and digest iteration orders must not
+    reach stdout."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    people_path, relationships_path, _ = _write_export(
+        tmp_path, people, relationships
+    )
+    argv = [
+        "--people", str(people_path),
+        "--relationships", str(relationships_path),
+    ]
+    assert mod.main(argv) == 0
+    first = capsys.readouterr().out
+    assert mod.main(argv) == 0
+    assert capsys.readouterr().out == first
+
+
+def test_parent_pair_scatter_counts_are_independent_of_csv_row_order():
+    """The counters must not depend on the order the export wrote its rows."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    forward = mod.census(people, relationships)
+    backward = mod.census(list(reversed(people)), list(reversed(relationships)))
+    assert forward.parent_pair_scatter_pairs == backward.parent_pair_scatter_pairs
+    assert (
+        forward.parent_pair_scatter_digests == backward.parent_pair_scatter_digests
+    )
+    assert (
+        forward.parent_pair_scatter_refusals == backward.parent_pair_scatter_refusals
+    )
+
+
+def test_docstring_records_counter_19():
+    """The counter belongs to the module's numbered census and the dated
+    baseline table, following the counter-16 pattern."""
+    docstring = _load_script().__doc__ or ""
+    assert "19. ``parent_pair_scatter_pairs``" in docstring
+    assert "| parent_pair_scatter_pairs" in docstring
+    assert "M091/S01" in docstring
