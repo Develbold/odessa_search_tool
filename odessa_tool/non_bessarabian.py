@@ -94,6 +94,7 @@ from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
@@ -533,6 +534,7 @@ def _header_signature(
     return complete, ambiguous, missing
 
 
+@lru_cache(maxsize=1024)
 def _detect_registry_core_details(text: str | None) -> FormatDetection:
     """The register-family / bucket detection this module has always done.
 
@@ -542,6 +544,14 @@ def _detect_registry_core_details(text: str | None) -> FormatDetection:
     asks the registry for its SPOUSE / PROSE classification, so the wrapper
     must be able to answer with the core alone (see
     ``_SATELLITE_DETECTION_IN_PROGRESS``).
+
+    Memoized on the document text only (D-01/D-02, never the URL): the crawl
+    hands back the identical string object on every re-read, so the large key
+    is hashed once, and the cache is bounded at the same 1024 as the sibling
+    parse memos (D-06).  The re-entry guard does *not* live here -- it lives
+    in the unmemoized wrapper :func:`detect_document_format_details`, which is
+    impure (it reads the ``_SATELLITE_DETECTION_IN_PROGRESS`` ContextVar) and
+    must keep routing nested calls to this core-only answer.
     """
     if not text or not text.strip():
         return FormatDetection(
@@ -694,6 +704,7 @@ _CHRONICLE_OVERRIDABLE_CORE = frozenset(
 )
 
 
+@lru_cache(maxsize=1024)
 def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
     """Core detection plus the M071 parser modules' content signatures.
 
@@ -726,6 +737,14 @@ def _detect_with_satellite_parsers(text: str | None) -> FormatDetection:
        role pair and is therefore refused as ``missing-roles`` today.
 
     Everything else keeps the core answer unchanged.
+
+    Memoized on the document text only (D-01/D-02, never the URL), bounded at
+    1024 like the sibling parse memos (D-06).  The crawl reaches this chain
+    through two independent memoized paths (the non-Bessarabian seam and the
+    PROSE gate), and this memo collapses both to one detection per distinct
+    document.  It is safe to memoize because it is pure: the re-entry guard
+    lives in the unmemoized wrapper :func:`detect_document_format_details`,
+    which never enters this function while a satellite consult is in flight.
     """
     core = _detect_registry_core_details(text)
     if core.format is DocumentFormat.EWZ:

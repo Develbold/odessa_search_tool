@@ -12449,3 +12449,17 @@ paired test with two genuinely different same-named children of one
 couple asserts they stay split; a corpus replay compares
 individual/family counts and the same-`_STID` duplicate census before
 and after.
+
+## 105. M090/S01 measured record: format-detection memo collapse on the warm cache (2026-12-09)
+
+`scripts/measure_detection_memo.py` replays a bounded cache-only crawl
+in-process (no live request is structurally possible) and reads the two
+new detection memos' `cache_info()` before exit. On the warm
+`.odessa_cache`, a depth-1 replay measured 1,125 satellite-chain misses
+(distinct detections) against 770 hits (redundant subject-document
+detections collapsed), a 1.68x collapse; the registry-core memo measured
+1,125 misses and 1,039 hits, 1.92x. The replay's search gate skips 16
+uncached query forms: the warm cache holds one name order per
+(name, category), while the current engine issues both exact orders plus
+the proximity form, a warm-cache shape difference recorded here so a
+future full replay is not mistaken for a bug. Counts only; no names.
