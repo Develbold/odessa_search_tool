@@ -4336,28 +4336,33 @@ def process_search_hit(
         # though it was right there. The child's own facts are
         # already merged by the person_facts loop above, but doing
         # it again here is harmless (same values, no new conflict).
-        # Both merges cite this fact's document and block snippet
-        # (D030: the pcf path carries no isolated row) per supplied
-        # field (R016).
+        # Each merge cites this fact's document per supplied field
+        # (R016). A side cites its own isolated row where the builder
+        # supplied one (D030: the row where a row is isolable) and the
+        # fact's snippet otherwise. Each side's sources are built once
+        # per fact and reused by every merge of it below, so an identity
+        # the edge is re-routed to is cited exactly like the first one.
+        parent_birth_sources = {
+            f: FactSource(
+                pcf.document_url,
+                pcf.parent_evidence_text or pcf.evidence_snippet,
+                note=pcf.evidence_note,
+            )
+            for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
+        } or None
+        child_birth_sources = {
+            f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
+            for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
+        } or None
         graph.merge_person_attrs(
             parent_person.id,
             birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
-            fact_sources={
-                f: FactSource(
-                    pcf.document_url,
-                    pcf.parent_evidence_text or pcf.evidence_snippet,
-                    note=pcf.evidence_note,
-                )
-                for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
-            } or None,
+            fact_sources=parent_birth_sources,
         )
         graph.merge_person_attrs(
             child_person.id,
             birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
-            fact_sources={
-                f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
-            } or None,
+            fact_sources=child_birth_sources,
         )
         # M042/S04: new birth data on either side may make an edge recorded
         # from an earlier dateless document impossible -- withhold it.
@@ -4449,14 +4454,7 @@ def process_search_hit(
                     graph.merge_person_attrs(
                         parent_person.id,
                         birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
-                        fact_sources={
-                            f: FactSource(
-                                pcf.document_url,
-                                pcf.parent_evidence_text or pcf.evidence_snippet,
-                                note=pcf.evidence_note,
-                            )
-                            for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
-                        } or None,
+                        fact_sources=parent_birth_sources,
                     )
                     if fact_parent_pair_ids is not None:
                         fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
@@ -4514,10 +4512,7 @@ def process_search_hit(
                 graph.merge_person_attrs(
                     split_child.id,
                     birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
-                    fact_sources={
-                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                        for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
-                    } or None,
+                    fact_sources=child_birth_sources,
                 )
                 split_violation = sanity.check_parent_child(parent_person, split_child)
                 if split_violation is None:
@@ -4900,9 +4895,8 @@ def process_search_hit(
             person_a.id, person_b.id, mf.marriage_year, mf.marriage_place,
             # Provenance (R016/R031): the marriage year/place cite
             # the MarriageFact's own document and the block snippet
-            # it was parsed from -- the same shape as the
-            # parent_child_facts merges above (D030: a marriage is a
-            # pair of rows, so the block is the honest granularity).
+            # it was parsed from (D030: a marriage is a pair of rows,
+            # so the block is the honest granularity).
             fact_sources={
                 f: FactSource(mf.document_url, mf.evidence_snippet)
                 for f in ("marriage_year", "marriage_place") if getattr(mf, f)

@@ -245,8 +245,8 @@ def test_marriage_provenance_carries_url_and_block_snippet(monkeypatch):
     names = {graph.get_person(pid).display_name() for pid in (a_id, b_id)}
     assert names == {"Otto Brenner", "Anna Weber"}, f"wrong couple recorded: {names}"
     # Both fields cite the MarriageFact's own document and the block
-    # snippet it was parsed from -- the same shape as the
-    # parent_child_facts merges.
+    # snippet it was parsed from: a marriage is stated by a pair of rows,
+    # so no single row states it.
     assert prov == {
         "marriage_year": FactSource(_MARRIAGE_SHEET_URL, "\n".join(_MARRIAGE_BLOCK)[:400]),
         "marriage_place": FactSource(_MARRIAGE_SHEET_URL, "\n".join(_MARRIAGE_BLOCK)[:400]),
