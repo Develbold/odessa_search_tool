@@ -3285,7 +3285,7 @@ def process_search_hit(
             )
         identity_suffix = pf_extraction_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
-            pf.death_year, pf.death_place,
+            pf.death_year, pf.death_place, pf.death_context,
             # M064/S03: a fact built without provenance (empty document_url)
             # states a datapoint nothing in the record evidences; the graph's
             # source-less mint guard withholds the competing identity such a
