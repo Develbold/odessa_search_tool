@@ -12672,3 +12672,80 @@ S03). The acceptance target for the slice is therefore NOT met by S02
 alone: the before/after is 25 -> 22, and a further site (or the record's
 pair arriving on that path) is required to reach zero. Counts and digests
 only; no names, places, urls or document text.
+
+## 109. M091/S02 traced record: counter 19 is a pcf surface, and only 4 of its pairs are register-backed (2026-12-10)
+
+Section 108 left the S02 residual at 22 of 270 counted pairs with no
+diagnosis. This section pins what those 22 actually are, with a new
+instrument rather than an inference, and changes the milestone's
+acceptance reading. Counts, class names and digests only (INV-05).
+
+**The instrument.** `scripts/report_identity_defects.py` counter 20,
+`parent_pair_scatter_register_pairs`, is the register-backed SPLIT of
+counter 19. Counter 19 classifies a pair from the export CSV alone and
+therefore cannot say which parser produced an edge: every parent-child
+fact routed through `crawl.process_search_hit` stamps
+`pattern_name="family_sheet_parent_child_fact"`, whether the fact came
+from a register parent cell or from a family sheet. Counter 20 reads the
+pair's shared document out of the `<base>_review_documents` store that
+sits beside the export and asks the crawl's own class detector,
+`registers.is_columnar_register` (D053), plus the three row parsers
+(REG-FM `_parse_rows`, MARR `_parse_marr_rows`, REG-P
+`_parse_reg_p_rows`). Only a document that passes the class test AND
+yields a row is `register_table`, the one class counted as
+register-backed: without a parsed row, no register parent-cell fact can
+exist, so a zero is a proof and not an assumption. The other classes are
+`register_table_no_rows`, `no_register_table`, `document_absent` and
+`no_document_store`; the full histogram always prints, so a zero is
+explained. A header-based test would be wrong here: REG-P packs both
+parents into one `Parents` column and carries no Father/Mother header,
+so the header scan calls a REG-P register a non-register.
+
+**Before/after on the two M091 replays** (same export dirs as sections
+106 and 108):
+
+| measure | S01 baseline | S02 |
+| --- | --- | --- |
+| `parent_pair_scatter_pairs` | 25 of 256 | 22 of 270 |
+| `parent_pair_scatter_register_pairs` | **4 of 25** | **4 of 22** |
+| document classes | `register_table=4 no_register_table=21` | `register_table=4 no_register_table=18` |
+| register-backed digests | `3c53cf9b4c97 455becc4d83f 6351e5baffeb 7cbca396309d` | identical |
+
+So the S02 pair-atomic work moved three **non-register** pairs out of the
+counted set and changed **no register-backed pair at all**: the four
+register-backed digests are byte-identical before and after. The
+slice's zero target was measured on a population that is 82% family-sheet
+documents, which is why S02 could not reach it.
+
+**Which site each residual belongs to.** An instrumented cache-only
+replay (a temporary monkeypatch around `PersonGraph.add_relationship` and
+the resolver, ids hashed, no names logged; the export it produced reads
+identically -- 22 of 270, 4 register-backed) recorded every resolver
+call with its caller site:
+
+| resolver site | calls | returned a suffix |
+| --- | --- | --- |
+| `process_search_hit:3339` -- family-sheet child suffix (single-parent) | 22,050 | 271 |
+| `process_search_hit:4177` -- primary child-identity site (pair-aware since S02) | 17,973 | 2,056 |
+| `process_search_hit:4536` -- third-parent-rejection split (pair-aware) | 1,840 | 1,035 |
+
+Complete-pair calls at the primary site split as
+`gap=False recorded=2 statements=2` -> 6,438 merges, `gap=True recorded=2`
+-> 1,681 splits / 717 merges, and 65 calls where the **id pair is complete
+but the statement pair is not**, which fall to the node-id/name-keyed
+suffix instead of the statement digest. That last group, plus rows T02
+exempted on the generation-correcting path and rows whose co-parent cell
+never resolved into the pair, is where a row's two facts can still reach
+two different suffix vocabularies -- the live residual mechanism. A pure
+graph-state-drift reading is weaker: all 22 counted pairs have identical
+names, birth years and birth places on both nodes.
+
+**Acceptance reading from here.** Counter 19 stays as it is (its
+population and refusals are pinned and unchanged, and the new tests assert
+counter 20 is a split, not a rescore). The register surface S02 owns is
+`parent_pair_scatter_register_pairs`, and it did not improve -- the
+remaining work is four register-backed pairs plus a decision about whether
+counter 19's family-sheet majority is a separate defect. S03's acceptance
+should be stated against the split, with `3c53cf9b4c97 455becc4d83f
+6351e5baffeb 7cbca396309d` as the register target and the
+`no_register_table` majority recorded as its own open surface.

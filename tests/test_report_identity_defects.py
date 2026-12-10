@@ -4535,3 +4535,138 @@ def test_docstring_records_counter_19():
     assert "19. ``parent_pair_scatter_pairs``" in docstring
     assert "| parent_pair_scatter_pairs" in docstring
     assert "M091/S01" in docstring
+# --- appended tests -------------------------------------------------------
+# Counter 20: the register-backed split of counter 19. Counter 19 reads the
+# export CSV only, and every pcf edge -- register cell or family sheet --
+# carries the same pattern label, so the split reads the pair's shared
+# document out of the review documents store and asks the crawl's own
+# columnar-register class detector (D053). Fixtures stay SYNTHETIC_POOL.
+
+_REGISTER_TABLE_TEXT = (
+    Path(__file__).parent / "fixtures" / "document_reg_p_register.txt"
+).read_text(encoding="utf-8")
+# Class detector yes, row parser no: a columnar header with no data row under
+# it, so no register parent-cell fact can exist in the document.
+_REGISTER_HEADER_ONLY_TEXT = (
+    "Testcolumnar\n"
+    "\n"
+    "Last, First                   Date   Year Place         Parents                   Film/It   Pge\n"
+)
+
+
+def _store_reader(texts):
+    """A document reader over an in-memory url -> text map (no filesystem)."""
+    return lambda url: texts.get(url)
+
+
+def test_parent_pair_scatter_splits_a_register_backed_pair():
+    """A counted pair whose shared document the register class detector reads
+    rows from is register-backed -- the only class S02's pair-atomic work can
+    reach."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    reader = _store_reader({"https://example.test/register-1": _REGISTER_TABLE_TEXT})
+    result = mod.census(people, relationships, document_text=reader)
+    assert result.parent_pair_scatter_pairs == 1
+    assert result.parent_pair_scatter_register_pairs == 1
+    assert result.parent_pair_scatter_document_classes == {
+        mod.DOCUMENT_CLASS_REGISTER_TABLE: 1,
+    }
+
+
+def test_parent_pair_scatter_does_not_call_a_sheet_a_register():
+    """A family-sheet document is not register-backed even though its edges
+    carry the same pcf pattern label counter 19 sees."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    reader = _store_reader({
+        "https://example.test/register-1": "Family sheet\nMarta, daughter of Jakob Kessler\n",
+    })
+    result = mod.census(people, relationships, document_text=reader)
+    assert result.parent_pair_scatter_pairs == 1
+    assert result.parent_pair_scatter_register_pairs == 0
+    assert result.parent_pair_scatter_document_classes == {
+        mod.DOCUMENT_CLASS_NO_REGISTER_TABLE: 1,
+    }
+
+
+def test_parent_pair_scatter_reports_a_register_document_with_no_rows():
+    """Class detector yes, parser no: the row parser refused the document, so
+    no register parent-cell fact can exist and the pair is not register-backed
+    -- but the class is reported separately so a zero is explained."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    reader = _store_reader({
+        "https://example.test/register-1": _REGISTER_HEADER_ONLY_TEXT,
+    })
+    result = mod.census(people, relationships, document_text=reader)
+    assert result.parent_pair_scatter_register_pairs == 0
+    assert result.parent_pair_scatter_document_classes == {
+        mod.DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS: 1,
+    }
+
+
+def test_parent_pair_scatter_reports_no_document_store():
+    """Without a documents store nothing can be classified; the census says so
+    instead of implying 'no register rows'."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    result = mod.census(people, relationships)
+    assert result.parent_pair_scatter_register_pairs == 0
+    assert result.parent_pair_scatter_document_classes == {
+        mod.DOCUMENT_CLASS_NO_DOCUMENT_STORE: 1,
+    }
+
+
+def test_parent_pair_scatter_reports_a_document_store_miss():
+    """A store that lacks the cited url degrades one pair's class, not the
+    census."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    result = mod.census(people, relationships, document_text=_store_reader({}))
+    assert result.parent_pair_scatter_register_pairs == 0
+    assert result.parent_pair_scatter_document_classes == {
+        mod.DOCUMENT_CLASS_DOCUMENT_ABSENT: 1,
+    }
+
+
+def test_parent_pair_scatter_split_prints_every_class():
+    """The report always prints the register split and the full class
+    histogram, so a zero register count is explained rather than asserted."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    reader = _store_reader({"https://example.test/register-1": _REGISTER_TABLE_TEXT})
+    text = mod.format_report(
+        mod.census(people, relationships, document_text=reader)
+    )
+    assert "parent_pair_scatter_register_pairs 1 of 1 counted pairs" in text
+    for cls in mod.PARENT_PAIR_DOCUMENT_CLASSES:
+        assert f"{cls}=" in text
+
+
+def test_parent_pair_scatter_split_does_not_change_counter_19():
+    """Counter 20 is a split, not a rescore: counter 19's count, refusals and
+    digests are identical with and without a documents store."""
+    mod = _load_script()
+    people, relationships = _scatter_fixture()
+    reader = _store_reader({"https://example.test/register-1": _REGISTER_TABLE_TEXT})
+    without = mod.census(people, relationships)
+    with_store = mod.census(people, relationships, document_text=reader)
+    assert (
+        without.parent_pair_scatter_pairs,
+        without.parent_pair_scatter_population,
+        without.parent_pair_scatter_refusals,
+        without.parent_pair_scatter_digests,
+    ) == (
+        with_store.parent_pair_scatter_pairs,
+        with_store.parent_pair_scatter_population,
+        with_store.parent_pair_scatter_refusals,
+        with_store.parent_pair_scatter_digests,
+    )
+
+
+def test_docstring_records_counter_20():
+    """The split belongs to the module's numbered census, like counter 19."""
+    docstring = _load_script().__doc__ or ""
+    assert "20. ``parent_pair_scatter_register_pairs``" in docstring
+    assert "is_columnar_register" in docstring

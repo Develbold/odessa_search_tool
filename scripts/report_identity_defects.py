@@ -505,6 +505,43 @@ Register parent-pair scatter counter (M091/S01)
     text (INV-05). The counter is deterministic: groups, members and digests
     are all sorted.
 
+20. ``parent_pair_scatter_register_pairs`` -- the register-backed SPLIT of
+    counter 19, added in M091/S02 after a measured replay showed counter 19's
+    population is not register-sourced at all. Counter 19 classifies a pair
+    from the export CSV alone, so it cannot tell which parser produced the
+    edges: every parent-child fact routed through ``crawl.process_search_hit``
+    stamps ``pattern_name="family_sheet_parent_child_fact"`` whether the fact
+    came from a register parent cell or from a family sheet. The split
+    therefore reads the pair's shared document out of the review documents
+    store that sits beside the export and asks the register parser itself:
+
+    * ``register-table`` -- ``registers.is_columnar_register`` classifies the
+      document as a columnar vital-register table AND one of its three row
+      parsers (REG-FM, MARR, REG-P) yields at least one row, so register
+      parent-cell facts can exist in that document (the only class counted as
+      register-backed).  The class test is the crawl's own detector (D053),
+      not a Father/Mother header scan: REG-P's packed Parents column has no
+      such header and would otherwise be miscounted as a non-register
+      document;
+    * ``register-table-no-rows`` -- the class test says register table but no
+      row parses (the parser refused it);
+    * ``no-register-table`` -- the class test does not see a columnar
+      register table in the document;
+    * ``document-absent`` -- the store holds no entry for the cited url;
+    * ``no-document-store`` -- the export directory carries no
+      ``<base>_review_documents`` store, so nothing can be classified.
+
+    The test is an upper bound by construction: a document with no parsed
+    register row cannot have produced a register parent-cell fact, so a zero
+    here is proof that the counted pairs are not register scatter. A pair
+    cites several urls occasionally; the counter classifies the lexicographic
+    first of the shared urls so it stays deterministic. Printed as
+    ``parent_pair_scatter_register_pairs <register-backed> of <counted>
+    counted pairs`` followed by the fixed
+    ``parent_pair_scatter_document_classes:`` line, so the classes plus the
+    register count always explain a zero. Name-free: the classification reads
+    document text and emits only class names and counts.
+
 INV-05
 ------
 
@@ -620,6 +657,8 @@ import json
 import os
 import re
 import sys
+from typing import Callable
+
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -810,6 +849,27 @@ REFUSE_PPS_STABLE_ID_EMPTY = "stable_id_empty"
 REFUSE_PPS_BOTH_PARENTS_ONE_NODE = "both_parents_one_node"
 REFUSE_PPS_NON_COMPLEMENTARY = "non_complementary"
 REFUSE_PPS_DIFFERENT_DOCUMENT = "different_document"
+
+# The document classes counter 20 splits counter 19's counted pairs by
+# (M091/S02). Only ``register_table`` is register-backed: the register parser
+# reads a Father+Mother header AND at least one row from the pair's shared
+# document, which is the precondition for a register parent-cell fact to
+# exist. The others explain a zero without reading any document text out.
+DOCUMENT_CLASS_REGISTER_TABLE = "register_table"
+DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS = "register_table_no_rows"
+DOCUMENT_CLASS_NO_REGISTER_TABLE = "no_register_table"
+DOCUMENT_CLASS_DOCUMENT_ABSENT = "document_absent"
+DOCUMENT_CLASS_NO_DOCUMENT_STORE = "no_document_store"
+
+# Printed in this order so a zero register count is always accompanied by the
+# full histogram that explains it (deterministic, like every other bucket).
+PARENT_PAIR_DOCUMENT_CLASSES = (
+    DOCUMENT_CLASS_REGISTER_TABLE,
+    DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS,
+    DOCUMENT_CLASS_NO_REGISTER_TABLE,
+    DOCUMENT_CLASS_DOCUMENT_ABSENT,
+    DOCUMENT_CLASS_NO_DOCUMENT_STORE,
+)
 
 # The refusal buckets the report prints, in precedence order. As with the
 # father/son counter every bucket prints even when zero, so the counted pairs
@@ -1034,6 +1094,13 @@ class Census:
     parent_pair_scatter_population: int = 0
     parent_pair_scatter_refusals: dict[str, int] = field(default_factory=dict)
     parent_pair_scatter_digests: tuple[str, ...] = ()
+    # M091/S02 split of counter 19: how many of the counted pairs sit on a
+    # document the register parser actually reads rows from, plus the class
+    # histogram that explains a zero. Document-class names only, no text.
+    parent_pair_scatter_register_pairs: int = 0
+    parent_pair_scatter_document_classes: dict[str, int] = field(
+        default_factory=dict
+    )
     # Pair ids for --list-contamination-candidates. Never rendered by
     # format_report: the default output stays name-free and id-free.
     split_fragment_pairs: tuple[tuple[str, str], ...] = ()
@@ -1315,6 +1382,46 @@ def _evidence_name_cell(evidence: str) -> tuple[str, str] | None:
     if len(surname.split()) > _NAME_CELL_WORD_LIMIT or len(given.split()) > 1:
         return None
     return surname.casefold(), given.casefold()
+
+
+def _load_document_text_reader(
+    index_dir: Path, base_name: str
+) -> Callable[[str], str | None] | None:
+    """A url -> stored document text reader, or ``None`` without a store.
+
+    Counter 20 classifies the counted scatter pairs' shared documents with the
+    register parser, and that needs the document text the export's review
+    documents store keeps beside the CSVs (one JSON per document, named by the
+    document url's sha1). Returns ``None`` when no store exists, which the
+    counter reports as ``no_document_store`` rather than as a silent zero --
+    the census must never imply "no register rows" when it simply could not
+    read a document. The reader itself returns ``None`` for a url the store
+    does not hold and never raises: a missing or unreadable entry degrades one
+    pair's class, not the census.
+    """
+    candidates = (
+        [index_dir / f"{base_name}_review_documents"] if base_name else []
+    )
+    candidates.extend(sorted(index_dir.glob("*_review_documents")))
+    store = next((path for path in candidates if path.is_dir()), None)
+    if store is None:
+        return None
+
+    def read(url: str) -> str | None:
+        digest = hashlib.sha1(url.encode("utf-8")).hexdigest()
+        path = store / f"{digest}.json"
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        text = payload.get("text")
+        return text if isinstance(text, str) and text else None
+
+    return read
 
 
 def _load_review_index(
@@ -3039,11 +3146,85 @@ def _parent_pair_scatter_bucket(
     return None
 
 
+def _parent_pair_document_class(
+    left: dict[str, str],
+    right: dict[str, str],
+    edges_by_child: dict[str, list[tuple[str, str]]],
+    document_text: Callable[[str], str | None] | None,
+) -> str:
+    """Counter 20's class for one counted pair's shared document.
+
+    Reads the pair's shared document text through ``document_text`` and asks
+    the register parser itself whether that document yields rows at all. Only
+    ``register_table`` is register-backed -- a document the parser reads a
+    Father+Mother header AND at least one row from, the precondition for a
+    register parent-cell fact to exist. The helper never returns text, a url
+    or a name: only one of the fixed class strings (INV-05).
+    """
+    if document_text is None:
+        return DOCUMENT_CLASS_NO_DOCUMENT_STORE
+    left_father, left_mother = _parent_pair_cells(left)
+    right_father, right_mother = _parent_pair_cells(right)
+    if left_father and not left_mother:
+        father_side, mother_side = left, right
+    elif right_father and not right_mother:
+        father_side, mother_side = right, left
+    else:
+        # Not the complementary shape; the caller only classifies counted
+        # pairs, so this is unreachable in practice and stays honest anyway.
+        father_side, mother_side = left, right
+    father_urls = {
+        url.strip()
+        for _parent_id, url in edges_by_child.get(father_side.get("id", ""), [])
+        if url.strip()
+    }
+    mother_urls = {
+        url.strip()
+        for _parent_id, url in edges_by_child.get(mother_side.get("id", ""), [])
+        if url.strip()
+    }
+    shared = sorted(father_urls & mother_urls)
+    text = document_text(shared[0]) if shared else None
+    if not text:
+        return DOCUMENT_CLASS_DOCUMENT_ABSENT
+    # Lazy import: the census keeps its package surface minimal, and the
+    # register parser is only needed when a documents store is supplied.
+    from odessa_tool import registers
+
+    # The crawl's own class detector (D053), not a header scan: REG-P packs
+    # both parents into one column and carries no Father+Mother header, so a
+    # header-based test would report a false "not a register".
+    if not registers.is_columnar_register(text):
+        return DOCUMENT_CLASS_NO_REGISTER_TABLE
+    # All three register layouts the crawl reads: REG-FM (Father/Mother
+    # columns), MARR (marriage rows) and REG-P (one packed Parents column).
+    # Testing REG-FM's row parser alone would call every REG-P document a
+    # header-less non-register.
+    if not (
+        registers._parse_rows(text)
+        or registers._parse_marr_rows(text)
+        or registers._parse_reg_p_rows(text)
+    ):
+        return DOCUMENT_CLASS_REGISTER_TABLE_NO_ROWS
+    return DOCUMENT_CLASS_REGISTER_TABLE
+
+
 def _parent_pair_scatter_pairs(
     people_rows: list[dict[str, str]],
     relationship_rows: list[dict[str, str]],
-) -> tuple[int, int, dict[str, int], tuple[str, ...]]:
-    """(counted pairs, population, refusal counts, counted-pair digests).
+    document_text: Callable[[str], str | None] | None = None,
+) -> tuple[
+    int, int, dict[str, int], tuple[str, ...], int, dict[str, int]
+]:
+    """(counted, population, refusals, digests, register-backed, classes).
+
+    The first four values are counter 19 exactly as it has always been
+    measured. The last two are counter 20's split: the number of counted
+    pairs whose shared document the register parser reads a row from, and the
+    document-class histogram that explains it (see the module docstring).
+    ``document_text`` maps a document url to its stored text; ``None`` means
+    the export carries no documents store, so nothing can be classified and
+    every counted pair lands in ``no-document-store``.
 
     The population is every unordered pair of distinct exported ids that (a)
     shares one non-empty content stable id -- ``stable_id``, the D150
@@ -3069,6 +3250,8 @@ def _parent_pair_scatter_pairs(
     counted = 0
     population = 0
     digests: set[str] = set()
+    register_backed = 0
+    document_classes: Counter[str] = Counter()
     direct_pairs = _direct_pairs(relationship_rows)
     edges_by_child = _parent_child_edges_by_child(relationship_rows)
 
@@ -3099,6 +3282,12 @@ def _parent_pair_scatter_pairs(
                 if bucket is None:
                     counted += 1
                     digests.add(_stable_id_digest(stable_id))
+                    document_class = _parent_pair_document_class(
+                        left, right, edges_by_child, document_text
+                    )
+                    document_classes[document_class] += 1
+                    if document_class == DOCUMENT_CLASS_REGISTER_TABLE:
+                        register_backed += 1
                 else:
                     refusals[bucket] += 1
 
@@ -3113,7 +3302,14 @@ def _parent_pair_scatter_pairs(
                 population += 1
                 refusals[REFUSE_PPS_STABLE_ID_EMPTY] += 1
 
-    return counted, population, dict(refusals), tuple(sorted(digests))
+    return (
+        counted,
+        population,
+        dict(refusals),
+        tuple(sorted(digests)),
+        register_backed,
+        dict(document_classes),
+    )
 
 
 def census(
@@ -3125,6 +3321,7 @@ def census(
     fact_evidence: dict[tuple[str, str], str] | None = None,
     review_warnings: dict[str, list[str]] | None = None,
     marriage_records: list[dict[str, str]] | None = None,
+    document_text: Callable[[str], str | None] | None = None,
 ) -> Census:
     parents = _parents_by_child(relationship_rows)
     sibling_pairs = _sibling_pairs(relationship_rows)
@@ -3216,7 +3413,11 @@ def census(
         scatter_population,
         scatter_refusals,
         scatter_digests,
-    ) = _parent_pair_scatter_pairs(people_rows, relationship_rows)
+        scatter_register_pairs,
+        scatter_document_classes,
+    ) = _parent_pair_scatter_pairs(
+        people_rows, relationship_rows, document_text,
+    )
     return Census(
         people_rows=len([r for r in people_rows if r.get("id")]),
         relationship_rows=len(
@@ -3282,6 +3483,8 @@ def census(
         parent_pair_scatter_population=scatter_population,
         parent_pair_scatter_refusals=scatter_refusals,
         parent_pair_scatter_digests=scatter_digests,
+        parent_pair_scatter_register_pairs=scatter_register_pairs,
+        parent_pair_scatter_document_classes=scatter_document_classes,
         split_fragment_pairs=tuple(sorted(split_pairs)),
         borrowed_fact_entries=tuple(sorted(set(borrowed_entries))),
         spouse_conflict_pairs=tuple(sorted(set(conflict_pairs))),
@@ -3419,6 +3622,20 @@ def format_report(result: Census, with_baseline: bool = False) -> str:
         ),
         "parent_pair_scatter_digests: "
         + " ".join(result.parent_pair_scatter_digests),
+        # M091/S02: the register-backed split of counter 19. Counter 19 reads
+        # the export CSV only and cannot tell which parser produced an edge
+        # (every pcf edge stamps the family-sheet pattern), so this line
+        # classifies the counted pairs' shared documents with the register
+        # parser. The class histogram always prints, so a zero register count
+        # is explained rather than asserted.
+        "parent_pair_scatter_register_pairs "
+        f"{result.parent_pair_scatter_register_pairs} of "
+        f"{result.parent_pair_scatter_pairs} counted pairs",
+        "parent_pair_scatter_document_classes: "
+        + " ".join(
+            f"{cls}={result.parent_pair_scatter_document_classes.get(cls, 0)}"
+            for cls in PARENT_PAIR_DOCUMENT_CLASSES
+        ),
         f"reference_baseline: {_BASELINE_LABEL} (numbers in the module docstring)",
     ]
     if with_baseline:
@@ -3753,6 +3970,7 @@ def main(argv: list[str] | None = None) -> int:
             people_path.parent, ""
         )
 
+    document_text = _load_document_text_reader(people_path.parent, "")
     result = census(
         people_rows,
         relationship_rows,
@@ -3762,6 +3980,7 @@ def main(argv: list[str] | None = None) -> int:
         fact_evidence=fact_evidence,
         review_warnings=review_warnings,
         marriage_records=marriage_records,
+        document_text=document_text,
     )
     sys.stdout.write(format_report(result, with_baseline=args.with_baseline))
     if args.list_contamination_candidates:
