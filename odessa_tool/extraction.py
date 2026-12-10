@@ -1779,6 +1779,11 @@ class SiblingFact:
     sibling_a_birth_place: str | None = None
     sibling_b_birth_year: str | None = None
     sibling_b_birth_place: str | None = None
+    # Each sibling's OWN raw line, cited for that sibling's birth data the
+    # way a parent-child fact cites each side's row (see
+    # ``ParentChildFact.parent_evidence_text``).
+    sibling_a_evidence_text: str = ""
+    sibling_b_evidence_text: str = ""
     # D074 record-context birth data, identity-resolution ONLY, per side
     # (same contract as ParentChildFact's context fields).
     sibling_a_context_birth_year: str | None = None
@@ -2471,6 +2476,8 @@ def _family_sheet_candidates(
                             sibling_b_identity_suffix=_suffix_b,
                             sibling_a_birth_year=_row_a.birth_year, sibling_a_birth_place=_row_a.birth_place,
                             sibling_b_birth_year=_row_b.birth_year, sibling_b_birth_place=_row_b.birth_place,
+                            sibling_a_evidence_text=_row_a.raw or "",
+                            sibling_b_evidence_text=_row_b.raw or "",
                             sibling_a_context_birth_year=_ctx_y_a, sibling_a_context_birth_place=_ctx_p_a,
                             sibling_b_context_birth_year=_ctx_y_b, sibling_b_context_birth_place=_ctx_p_b,
                         )

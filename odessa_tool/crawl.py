@@ -5421,7 +5421,7 @@ def process_search_hit(
             birth_year=sf.sibling_a_birth_year, birth_place=sf.sibling_a_birth_place,
             fact_sources=_birth_sources(
                 sf.document_url, sf.sibling_a_birth_year, sf.sibling_a_birth_place,
-                sf.evidence_snippet, sf.evidence_note,
+                sf.sibling_a_evidence_text or sf.evidence_snippet, sf.evidence_note,
             ),
         )
         graph.merge_person_attrs(
@@ -5429,7 +5429,7 @@ def process_search_hit(
             birth_year=sf.sibling_b_birth_year, birth_place=sf.sibling_b_birth_place,
             fact_sources=_birth_sources(
                 sf.document_url, sf.sibling_b_birth_year, sf.sibling_b_birth_place,
-                sf.evidence_snippet, sf.evidence_note,
+                sf.sibling_b_evidence_text or sf.evidence_snippet, sf.evidence_note,
             ),
         )
         _withhold_impossible_parent_child_edges(graph, sibling_a, sf.document_url, logger, depth)

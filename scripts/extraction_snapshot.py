@@ -123,6 +123,13 @@ def snapshot_extraction(
         # appears only on a fact that carries an isolated row.
         if not fact.get("child_evidence_text"):
             fact.pop("child_evidence_text", None)
+    for fact in payload.get("sibling_facts", []):
+        # Each sibling's own row follows the same additive optional
+        # contract: omitted while empty, so a fact whose snippet is already
+        # the row keeps its exact bytes.
+        for field_name in ("sibling_a_evidence_text", "sibling_b_evidence_text"):
+            if not fact.get(field_name):
+                fact.pop(field_name, None)
     for candidate in payload.get("relatives", []):
         for field_name in (
             "identity_suffix", "identity_source",

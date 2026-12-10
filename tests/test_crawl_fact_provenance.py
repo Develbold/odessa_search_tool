@@ -216,6 +216,40 @@ def test_child_side_birth_data_cites_the_childs_own_row(monkeypatch):
     assert _birth_evidence_rows(hans, "birth_year") == {_HANS_ROW}
     assert _birth_evidence_rows(hans, "birth_place") == {_HANS_ROW}
 
+
+def test_sibling_fact_birth_data_cites_each_siblings_own_row(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    # Otto and Emma are each other's sibling on Block 1, and each is also a
+    # child on their parents' facts. The sibling fact cites each one's own
+    # children row, so Emma's statement carries that row once.
+    emma = _by_given(graph, "Emma")
+    assert _birth_evidence_rows(emma, "birth_year") == {_EMMA_ROW}
+    assert _birth_evidence_rows(emma, "birth_place") == {_EMMA_ROW}
+    # Otto's sheet-stated year "1902" loses to the register's day-precise
+    # date. His statement for it cites the two rows that state it: his
+    # children row on his parents' sheet and his husband row on his own.
+    otto = _by_given(graph, "Otto")
+    sheet_claims = [
+        statement for statement in otto.statements_for("birth_year")
+        if statement.value_text() == "1902"
+    ]
+    assert len(sheet_claims) == 1
+    assert {
+        source.evidence_text
+        for statement in sheet_claims
+        for source in statement.evidence
+    } == {_OTTO_CHILD_ROW, _OTTO_HUSBAND_ROW}
+
+
+def test_sibling_fact_carries_each_siblings_own_row():
+    from odessa_tool.extraction import extract_relatives
+
+    (fact,) = extract_relatives(_SHEET_DOC, "Otto", "Brenner", _SHEET_URL).sibling_facts
+    assert {
+        fact.sibling_a_name: fact.sibling_a_evidence_text,
+        fact.sibling_b_name: fact.sibling_b_evidence_text,
+    } == {"Otto Brenner": _OTTO_CHILD_ROW, "Emma Brenner": _EMMA_ROW}
+
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage
 # remark states the year and place must leave both fields' FactSource on
