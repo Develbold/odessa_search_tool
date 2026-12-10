@@ -12610,3 +12610,65 @@ resolver calls, or by resolving the row's two facts once as a pair and
 sharing one suffix -- then prove it against section 106's acceptance
 numbers (25+ counted pairs to zero, with the refusal buckets unchanged).
 Counts and identifiers only; no names, places, urls or document text.
+
+## 108. M091/S02 measured record: the pair-atomic primary site moves the scatter 25 -> 22, not to zero (2026-12-10)
+
+S02 fed the register row's parent pair into the primary
+child-identity-suffix computation (section 107's middle table row) and made
+the resolver's entry gate pair-aware, so one row's father-side and
+mother-side facts reach the same pair-keyed decision when the pair is
+complete. This section records what that did to counter 19 on the same
+warm-cache replay as section 106. **It did not reach the acceptance target
+(0): the census still counts 22 pairs of 270.**
+
+**The replay.** Same shape as section 106 -- `scripts/reexport_cache_only.py`
+for the same pinned review subject, tree-search depth 2, 5 generations up,
+budget 5,000, `--on-miss empty404`, into a fresh gitignored export
+directory (`odessa_results/M091_replay_s02`; subject only as runtime args,
+INV-05), provenance via `--report-json`. Report JSON is byte-identical in
+its counters to section 106's run (same traversal, same cache):
+
+| field | value |
+| --- | --- |
+| `cache_hits` | 22764 |
+| `cache_misses` | 5049 |
+| `misses_served` | 5049 |
+| `live_requests` | 0 |
+| `search_log_live_request_lines` | 0 |
+| `degraded` | true |
+| `aborted` | false |
+
+Export shape: 11,114 people / 30,152 relationships (section 106's degraded
+export: 11,075 / 30,239), 5,048 budget slots used. Complete-but-degraded,
+never a clean replay.
+
+**Counter 19 before/after** (`scripts/report_identity_defects.py
+--export-dir odessa_results/M091_replay_s02`, exit 0):
+
+| measure | S01 baseline (section 106) | S02 (this run) |
+| --- | --- | --- |
+| `parent_pair_scatter_pairs` | 25 of 256 | **22 of 270** |
+| `both_parents_one_node` | 96 | 133 |
+| `non_complementary` | 130 | 111 |
+| `different_document` | 5 | 4 |
+| `stable_id_empty` / `direct_edge` | 0 / 0 | 0 / 0 |
+| people / relationships | 11,075 / 30,239 | 11,114 / 30,152 |
+
+Digest set diff against section 106 (sha1 prefixes, sorted): four baseline
+digests are gone (683e7e6c05bf, 89b76607fd4c, af752a7018fb, ddba6b9e6dcf),
+one new digest appears (ac76cf9b7dcc), and the other 21 carried over. So
+the primary-site pair contract repaired part of the surface and perturbed
+the rest -- the population itself moved (256 -> 270 pairs) because the
+export shape changed, so the buckets are not a strict subset/superset
+comparison.
+
+**Residual.** 22 counted pairs survive with exactly the shape the counter
+documents: one register father edge on one node, one register mother edge
+on a same-identity sibling node, both citing the same document. Section
+107's third call site -- the family-sheet child suffix in the
+`person_facts`/`children_parents` path -- is still single-parent and is the
+remaining pair-blind site; S02's scope deliberately left it (planned for
+S03). The acceptance target for the slice is therefore NOT met by S02
+alone: the before/after is 25 -> 22, and a further site (or the record's
+pair arriving on that path) is required to reach zero. Counts and digests
+only; no names, places, urls or document text.
