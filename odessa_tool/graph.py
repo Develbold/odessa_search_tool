@@ -2567,6 +2567,28 @@ class PersonGraph:
         on the parents' canonical names under the rollback. Either way
         repeat mentions rejoin the split and no recursive split can occur.
 
+        M091/S02 makes the ENTRY GATE pair-atomic.  The historic gate is
+        single-parent (``would_exceed_max_parents(existing_id, parent_id)``):
+        a register row emits two facts about ONE child -- a father-side fact
+        and a mother-side fact, each carrying the row's whole parent pair --
+        and the father-side fact's own ``parent_id`` is already a recorded
+        parent of the default identity, so the gate returned False and that
+        fact kept the default identity while the mother-side fact (whose
+        single parent was not recorded) split onto a pair-keyed identity.
+        The row's couple therefore landed on two same-named child nodes
+        (the ``parent_pair_scatter_pairs`` census, counter 19).  A COMPLETE
+        fact pair (>= ``MAX_PARENTS_PER_CHILD`` distinct ids) that differs
+        from the default identity's COMPLETE recorded parent set is itself
+        the evidence, so it falls through to the pair-keyed split below even
+        when the single ``parent_id`` is already recorded; an absent or
+        incomplete pair (fewer than two distinct ids) keeps the single-parent
+        gate and returns None, and so does a pair that names a parent set the
+        default identity has only partly recorded -- there the row is
+        completing the same child, not contradicting a completed couple.
+        Both halves of one row's pair thus resolve to the SAME suffix,
+        because both land on the pair/statement comparison that already keys
+        the split -- no new comparison vocabulary (INV-02).
+
         M068/S02 moves the pair comparison from node ids to parent
         STATEMENTS whenever both sides are complete: ``parent_pair_statements``
         is the record row's own reading of its two parent cells (canonical
@@ -2591,8 +2613,33 @@ class PersonGraph:
         existing_id = self._identity_index.get((key.given, key.surname, None))
         if existing_id is None:
             return None
+        # Only ids that are actual Person nodes can form a pair: an id this
+        # graph has never minted is not a resolved parent statement, so it
+        # must shrink the pair (absence of evidence) instead of raising at
+        # the name-key construction below.
+        fact_pair = frozenset(
+            pid for pid in (parent_pair_ids or ()) if pid in self._people
+        )
+        fact_statements = frozenset(parent_pair_statements or ())
         if not self.would_exceed_max_parents(existing_id, parent_id):
-            return None
+            # Pair-atomic gate (M091/S02): a complete stated pair that differs
+            # from the default identity's COMPLETE recorded parent set is the
+            # row's own evidence of a different family, even when the single
+            # parent id it is being resolved against happens to already be
+            # recorded.  Without this, one register row's father-side fact
+            # merges while its mother-side fact splits, scattering the couple.
+            # An absent or incomplete pair is not a pair, and a partly
+            # recorded identity is a child still missing a parent (the row
+            # completes it) rather than one contradicting a recorded couple:
+            # both keep the historic single-parent rejection exactly
+            # (absence of evidence, INV-02).
+            if len(fact_pair) < MAX_PARENTS_PER_CHILD:
+                return None
+            recorded_parents = self._recorded_parents(existing_id)
+            if len(recorded_parents) < MAX_PARENTS_PER_CHILD:
+                return None
+            if fact_pair == recorded_parents:
+                return None
         existing = self._people[existing_id]
         existing_year, new_year = _extract_year(existing.birth_year), _extract_year(birth_year)
         year_differs = existing_year is not None and new_year is not None and existing_year != new_year
@@ -2600,8 +2647,6 @@ class PersonGraph:
         new_place = normalize_place(birth_place) if birth_place else None
         place_differs = existing_place is not None and new_place is not None and existing_place != new_place
 
-        fact_pair = frozenset(parent_pair_ids or ())
-        fact_statements = frozenset(parent_pair_statements or ())
         recorded_statements = (
             self._recorded_parent_statements(existing_id)
             if self.parent_statement_identity_guard
