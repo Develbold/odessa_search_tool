@@ -2633,6 +2633,21 @@ def _note_withheld_candidate(
         )
 
 
+def _birth_sources(
+    document_url: str, birth_year: str | None, birth_place: str | None,
+    evidence_text: str, note: str = "",
+) -> dict[str, FactSource] | None:
+    """One cited source per birth field a record states for a person, each
+    quoting ``evidence_text``: the text that states that person's own data
+    (R015/R016). None when the record states neither field, so the merge
+    records no citation for a value it did not supply."""
+    return {
+        field: FactSource(document_url, evidence_text, note=note)
+        for field, value in (("birth_year", birth_year), ("birth_place", birth_place))
+        if value
+    } or None
+
+
 def _apply_one_candidate(
     graph: PersonGraph,
     row: dict,
@@ -2731,14 +2746,10 @@ def _apply_one_candidate(
             relative.id,
             birth_year=relative_view.birth_year,
             birth_place=relative_view.birth_place,
-            fact_sources={
-                field_name: FactSource(relative_view.document_url, relative_view.evidence_snippet)
-                for field_name, value in (
-                    ("birth_year", relative_view.birth_year),
-                    ("birth_place", relative_view.birth_place),
-                )
-                if value
-            } or None,
+            fact_sources=_birth_sources(
+                relative_view.document_url, relative_view.birth_year,
+                relative_view.birth_place, relative_view.evidence_snippet,
+            ),
         )
 
     if plan.relation_type == "spouse":
@@ -4336,24 +4347,31 @@ def process_search_hit(
         # though it was right there. The child's own facts are
         # already merged by the person_facts loop above, but doing
         # it again here is harmless (same values, no new conflict).
-        # Both merges cite this fact's document and block snippet
-        # (D030: the pcf path carries no isolated row) per supplied
-        # field (R016).
+        # Each merge cites this fact's document per supplied field
+        # (R016). A side cites its own isolated row where the builder
+        # supplied one (D030: the row where a row is isolable) and the
+        # fact's snippet otherwise. Each side's sources are built once
+        # per fact and reused by every merge of it below, so an identity
+        # the edge is re-routed to is cited exactly like the first one.
+        parent_source_text = pcf.parent_evidence_text or pcf.evidence_snippet
+        child_source_text = pcf.child_evidence_text or pcf.evidence_snippet
+        parent_birth_sources = _birth_sources(
+            pcf.document_url, pcf.parent_birth_year, pcf.parent_birth_place,
+            parent_source_text, pcf.evidence_note,
+        )
+        child_birth_sources = _birth_sources(
+            pcf.document_url, pcf.child_birth_year, pcf.child_birth_place,
+            child_source_text, pcf.evidence_note,
+        )
         graph.merge_person_attrs(
             parent_person.id,
             birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
-            fact_sources={
-                f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
-            } or None,
+            fact_sources=parent_birth_sources,
         )
         graph.merge_person_attrs(
             child_person.id,
             birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
-            fact_sources={
-                f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
-            } or None,
+            fact_sources=child_birth_sources,
         )
         # M042/S04: new birth data on either side may make an edge recorded
         # from an earlier dateless document impossible -- withhold it.
@@ -4445,10 +4463,7 @@ def process_search_hit(
                     graph.merge_person_attrs(
                         parent_person.id,
                         birth_year=pcf.parent_birth_year, birth_place=pcf.parent_birth_place,
-                        fact_sources={
-                            f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                            for f in ("birth_year", "birth_place") if getattr(pcf, f"parent_{f}")
-                        } or None,
+                        fact_sources=parent_birth_sources,
                     )
                     if fact_parent_pair_ids is not None:
                         fact_parent_pair_ids = tuple(sorted({parent_person.id, co_parent_person.id}))
@@ -4506,10 +4521,7 @@ def process_search_hit(
                 graph.merge_person_attrs(
                     split_child.id,
                     birth_year=pcf.child_birth_year, birth_place=pcf.child_birth_place,
-                    fact_sources={
-                        f: FactSource(pcf.document_url, pcf.evidence_snippet, note=pcf.evidence_note)
-                        for f in ("birth_year", "birth_place") if getattr(pcf, f"child_{f}")
-                    } or None,
+                    fact_sources=child_birth_sources,
                 )
                 split_violation = sanity.check_parent_child(parent_person, split_child)
                 if split_violation is None:
@@ -4536,11 +4548,14 @@ def process_search_hit(
 
         # Fix 2/A': record the row's labelled parent-cell sex for the Person
         # the edge attaches to; reconcile applies it after the shift repair,
-        # only where the parent is still unsexed.
+        # only where the parent is still unsexed. The claim cites the
+        # parent's own text, whose label (husband:/wife:/father:/mother: on
+        # a sheet row, a Father/Mother column on a register row) states
+        # the sex.
         if parent_person is not None and pcf.parent_sex in ("M", "F"):
             graph.record_parent_cell_sex(
                 parent_person.id, pcf.parent_sex,
-                FactSource(pcf.document_url, pcf.evidence_snippet),
+                FactSource(pcf.document_url, parent_source_text),
             )
 
         relationship = Relationship(
@@ -4892,9 +4907,8 @@ def process_search_hit(
             person_a.id, person_b.id, mf.marriage_year, mf.marriage_place,
             # Provenance (R016/R031): the marriage year/place cite
             # the MarriageFact's own document and the block snippet
-            # it was parsed from -- the same shape as the
-            # parent_child_facts merges above (D030: a marriage is a
-            # pair of rows, so the block is the honest granularity).
+            # it was parsed from (D030: a marriage is a pair of rows,
+            # so the block is the honest granularity).
             fact_sources={
                 f: FactSource(mf.document_url, mf.evidence_snippet)
                 for f in ("marriage_year", "marriage_place") if getattr(mf, f)
@@ -5121,10 +5135,11 @@ def process_search_hit(
             graph.merge_person_attrs(
                 relative.id,
                 birth_year=candidate.birth_year, birth_place=candidate.birth_place,
-                fact_sources={
-                    f: FactSource(candidate.document_url, candidate.evidence_snippet)
-                    for f in ("birth_year", "birth_place") if getattr(candidate, f)
-                } or None,
+                fact_sources=_birth_sources(
+                    candidate.document_url, candidate.birth_year,
+                    candidate.birth_place,
+                    candidate.birth_evidence_text or candidate.evidence_snippet,
+                ),
             )
         # M042/S05 spouse consistency: two spouses whose recorded
         # childbearing windows overlap are not one person's two marriages.
@@ -5410,18 +5425,18 @@ def process_search_hit(
         graph.merge_person_attrs(
             sibling_a.id,
             birth_year=sf.sibling_a_birth_year, birth_place=sf.sibling_a_birth_place,
-            fact_sources={
-                f: FactSource(sf.document_url, sf.evidence_snippet, note=sf.evidence_note)
-                for f in ("birth_year", "birth_place") if getattr(sf, f"sibling_a_{f}")
-            } or None,
+            fact_sources=_birth_sources(
+                sf.document_url, sf.sibling_a_birth_year, sf.sibling_a_birth_place,
+                sf.sibling_a_evidence_text or sf.evidence_snippet, sf.evidence_note,
+            ),
         )
         graph.merge_person_attrs(
             sibling_b.id,
             birth_year=sf.sibling_b_birth_year, birth_place=sf.sibling_b_birth_place,
-            fact_sources={
-                f: FactSource(sf.document_url, sf.evidence_snippet, note=sf.evidence_note)
-                for f in ("birth_year", "birth_place") if getattr(sf, f"sibling_b_{f}")
-            } or None,
+            fact_sources=_birth_sources(
+                sf.document_url, sf.sibling_b_birth_year, sf.sibling_b_birth_place,
+                sf.sibling_b_evidence_text or sf.evidence_snippet, sf.evidence_note,
+            ),
         )
         _withhold_impossible_parent_child_edges(graph, sibling_a, sf.document_url, logger, depth)
         _withhold_impossible_parent_child_edges(graph, sibling_b, sf.document_url, logger, depth)
