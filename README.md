@@ -1844,6 +1844,29 @@ either side) keep the M047/S03 reading: a death before birth on an
 otherwise-identical identity is a lifespan data error, one node with a
 reviewable note.
 
+A date-less `died` remark and a dated death are also two people when the
+parents differ (M091). A family-sheet child row that says only `died` (no
+date) is a terminal person -- died young, no recorded marriage -- while a
+dated death anchors a different lifecycle; the two records are disjoint, so
+no field-level conflict sees them. The resolver treats the date-less `died`
+as a death event that contradicts a dated death, splitting them -- but only
+when the fact's stated parents do **not** match the default's recorded
+parents (a matching parent pair is positive evidence of one person, the
+death-register shape). A birth-stating **parent** against a dated-death
+default that died within a child lifespan of that birth splits the same way,
+so the order the grandparent and children sheets arrive in no longer changes
+the answer. A disappearance (`missing`/`vermisst`) is not a death and never
+splits, and a shared birth datum still reads the pair as one person
+(M047/S03).
+
+A death whose full date equals a recorded marriage on the same person is a
+d./m. transcription error (M091): a person cannot die and marry on one day.
+When a dated child is born after that date, the marriage reading is
+corroborated and the death is withheld -- one name-free
+`withhold-death reason=same-date-as-marriage` DEBUG line. No child born
+after it, or a death restated by a second document, leaves the ambiguity for
+a human.
+
 Which person a document's relatives are attached to follows the same rule.
 The search queue knows only a name, so a visited subject resolves back to
 the *default* identity under that name; when the document's own subject row

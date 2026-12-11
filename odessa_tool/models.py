@@ -723,6 +723,15 @@ class RelationCandidate:
     # facts. None for prose-pattern matches, which never carry this.
     birth_year: str | None = None
     birth_place: str | None = None
+    # The row the named relative's own birth data was read from, where
+    # the source has one: a family-sheet husband:/wife: row, or the sheet
+    # row a child's marriage remark takes its spouse's data from. The
+    # crawl cites it for the relative's birth data (R015), because
+    # ``evidence_snippet`` is the whole block the mention was found in.
+    # Empty when ``evidence_snippet`` is itself the text that states the
+    # data (a register row, a prose window, a non-Bessarabian record
+    # line), which the crawl then cites.
+    birth_evidence_text: str = ""
     # D074 record-context birth data, identity-resolution ONLY: the birth
     # data stated for this canonical name elsewhere in the same record,
     # attached at emission when the mention's own row states none (own

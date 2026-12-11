@@ -333,3 +333,33 @@ def test_golden_file_serialization_shape_is_the_committed_convention():
     golden = json.loads(raw)
     expected = json.dumps(golden, indent="\t", ensure_ascii=False) + "\n"
     assert raw == expected, "golden file must stay on its committed serialization shape"
+
+
+def test_a_sides_own_row_is_omitted_while_empty_on_the_snapshot_contract():
+    """``ParentChildFact``'s two evidence-row fields follow the snapshot's
+    additive optional contract: omitted while empty, so every pre-existing
+    golden entry keeps its exact bytes. A register row IS its own snippet,
+    so its facts carry no side row (the crawl cites the snippet); a
+    family-sheet parent row is an isolated row the crawl cites, and the key
+    appears for it."""
+    register_text, register_url = _doc("synthetic_register_full")
+    register = json.loads(
+        snapshot_extraction(register_text, "Lydia", "Steinmark", register_url)
+    )
+    assert register["parent_child_facts"], "the register must carry facts for the check to bite"
+    for fact in register["parent_child_facts"]:
+        assert "parent_evidence_text" not in fact, fact
+        assert "child_evidence_text" not in fact, fact
+
+    sheet_text, sheet_url = _doc("synthetic_rehberg_two_sheets")
+    sheet = json.loads(
+        snapshot_extraction(sheet_text, "Rosine", "Baumann", sheet_url)
+    )
+    stated = [f for f in sheet["parent_child_facts"] if "parent_evidence_text" in f]
+    assert stated, "a family-sheet fact must carry the parent cell's own row"
+    assert all(
+        fact["parent_evidence_text"].startswith(
+            ("husband:", "wife:", "father:", "mother:")
+        )
+        for fact in stated
+    ), stated

@@ -116,13 +116,33 @@ def snapshot_extraction(
             "parent_identity_anchor", "child_identity_anchor",
         ):
             fact.pop(field_name, None)
+        # Each side's own row is an additive optional field on the
+        # ``death_context`` contract: omitted while empty, so every record
+        # whose snippet is already the row (a register row, a
+        # non-Bessarabian record line) keeps its exact bytes and the key
+        # appears only on a fact that carries an isolated row.
+        for field_name in ("parent_evidence_text", "child_evidence_text"):
+            if not fact.get(field_name):
+                fact.pop(field_name, None)
+    for fact in payload.get("sibling_facts", []):
+        # Each sibling's own row follows the same additive optional
+        # contract: omitted while empty, so a fact whose snippet is already
+        # the row keeps its exact bytes.
+        for field_name in ("sibling_a_evidence_text", "sibling_b_evidence_text"):
+            if not fact.get(field_name):
+                fact.pop(field_name, None)
     for candidate in payload.get("relatives", []):
+        # The relative's own row follows the same additive optional
+        # contract: omitted while empty, so every candidate whose snippet
+        # already states its data keeps its exact bytes.
         for field_name in (
             "identity_suffix", "identity_source",
             "parent_match_mode", "co_parent_name",
         ):
             if candidate.get(field_name) is None:
                 candidate.pop(field_name, None)
+        if not candidate.get("birth_evidence_text"):
+            candidate.pop("birth_evidence_text", None)
         # M070/S04: ``alternate_names`` and ``reconciliation_only`` are
         # additive optional fields on the established contract -- a
         # children-row marriage remark states its extra spellings and its

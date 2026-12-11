@@ -166,6 +166,64 @@ def test_fgs_birt_deat_sex_carry_provenance_and_round_trip(monkeypatch, tmp_path
     assert not dangling, f"Dangling xref pointers in GEDCOM: {dangling}"
 
 
+def _birt_citations(lines: list[str]) -> dict[tuple[str, str], list[str]]:
+    """Per person (given, surname): the text each BIRT citation quotes.
+
+    One entry per ``2 SOUR`` under the person's BIRT, its TEXT line with
+    CONT and CONC continuations joined the way GEDCOM defines them (CONT
+    starts a new line, CONC continues the same one)."""
+    citations: dict[tuple[str, str], list[str]] = {}
+    i = 0
+    while i < len(lines):
+        if not re.match(r"^0 @\w+@ INDI", lines[i]):
+            i += 1
+            continue
+        given, surname = None, None
+        quoted: list[str] = []
+        in_birt = False
+        i += 1
+        while i < len(lines) and not lines[i].startswith("0 "):
+            line = lines[i]
+            if line.startswith("1 NAME"):
+                given, _, surname = line[len("1 NAME "):].partition(" /")
+                surname = surname.rstrip("/")
+            elif line.startswith("1 "):
+                in_birt = line == "1 BIRT"
+            elif in_birt and line.startswith("2 SOUR"):
+                quoted.append("")
+            elif in_birt and quoted and line.startswith(("5 CONT", "5 CONC")):
+                joiner = "\n" if line.startswith("5 CONT") else ""
+                quoted[-1] += joiner + line[len("5 CONC "):]
+            elif in_birt and quoted and line.startswith("4 TEXT"):
+                quoted[-1] += line[len("4 TEXT "):]
+            i += 1
+        citations[(given, surname)] = quoted
+    return citations
+
+
+def test_each_birth_citation_quotes_the_persons_own_row(monkeypatch, tmp_path: Path):
+    """A family sheet states each person's birth on that person's own row,
+    and it is read as a person fact, as parent-child facts and as a
+    relative candidate. The husband's, the wife's and the child's BIRT each
+    carry exactly one citation, quoting that person's own row -- never a
+    second citation quoting the whole sheet, whose first line is someone
+    else's row."""
+    graph = _run_crawl_stubbed(
+        monkeypatch, "Wilhelm", "Gruneberg",
+        [SearchHit(document_url=_FGS_URL, snippet=_FGS_TEXT)],
+    )
+    out = tmp_path / "out.ged"
+    write_gedcom(graph, out)
+    citations = _birt_citations(out.read_text(encoding="utf-8").splitlines())
+
+    husband_row, wife_row, child_row = _FGS_TEXT.splitlines()
+    assert citations == {
+        ("Wilhelm", "Gruneberg"): [husband_row],
+        ("Anna", "Brauer"): [wife_row],
+        ("Heinrich", "Gruneberg"): [child_row],
+    }
+
+
 def test_register_birt_and_parent_sex_carry_provenance(monkeypatch, tmp_path: Path):
     """Register path: a register-row birth fact carries SOUR/PAGE/TEXT with
     the register row as evidence; a column-assigned parent SEX carries its
