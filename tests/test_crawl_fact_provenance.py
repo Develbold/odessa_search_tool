@@ -1,9 +1,13 @@
 """R015/R016 end to end through the real orchestrator: a stubbed-transport
 ``run_crawl`` over a synthetic family-group sheet and a synthetic REG-FM
 register leaves every winning vital fact on the Person carrying its
-document URL and its matched source text (row text where a row is
-isolable -- including a parent cell's own row -- and the block snippet
-only where no isolated row exists).
+document URL and its matched source text.
+
+On a family sheet that text is the row which states the fact: a person's
+own row for that person's birth and sex, whichever fact carried the data
+-- a person fact, either side of a parent-child fact, a sibling fact or a
+relative candidate. A register row is its own citation. The block snippet
+is cited only where a pair of rows states a fact (a marriage).
 
 Stub protocol of tests/test_crawl_family_linking.py /
 test_crawl_register_sex.py; every name is invented (INV-05)."""
@@ -334,6 +338,25 @@ def test_each_side_cites_the_record_row_when_it_carries_no_row(monkeypatch):
     father = _by_given(graph, "Friedrich")
     assert father.sex == "M"
     assert father.fact_provenance["sex"] == FactSource(_REG_URL, pauline_row)
+
+
+def test_every_birth_citation_is_one_row_of_a_document(monkeypatch):
+    graph = _run_crawl(monkeypatch)
+    # A document states a person's birth on that person's own row.
+    # Whichever path the value arrives by -- a person fact, either side of
+    # a parent-child fact, a sibling fact, a relative candidate -- its
+    # citation is that one row, never the multi-row block the fact was
+    # read in.
+    rows = set(_SHEET_DOC.splitlines()) | set(_REG_DOC.splitlines())
+    cited = {
+        source.evidence_text
+        for person in graph.people()
+        for field in ("birth_year", "birth_place")
+        for statement in person.statements_for(field)
+        for source in statement.evidence
+    }
+    assert cited
+    assert cited <= rows, cited - rows
 
 # ---------------------------------------------------------------------------
 # Marriage provenance (R031, M003/S01 T01): a family sheet whose marriage
