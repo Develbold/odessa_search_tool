@@ -12749,3 +12749,60 @@ counter 19's family-sheet majority is a separate defect. S03's acceptance
 should be stated against the split, with `3c53cf9b4c97 455becc4d83f
 6351e5baffeb 7cbca396309d` as the register target and the
 `no_register_table` majority recorded as its own open surface.
+
+## 110. M091/S02 measured record: the verdict-ground-truth gate is revalidated after the pair-atomic engine change (2026-12-11)
+
+S02's pair-atomic child-identity resolution (sections 108-109) is an engine
+traversal change, so the corpus-gated verdict-ground-truth gate had to be
+revalidated. On the pre-warm tree the gate red *before* any correctness
+count was evaluated: its zero-request replay reached one cache-uncovered
+request (a `POST` search, 9,697 cache hits, 1 miss, 0 live requests,
+`exit=1`, raising-sentinel session), so the floor/baseline contract was
+UNVERIFIED, not disproven. The uncovered request belonged to a single
+subject-level search (a depth-5 descendant) that the pair-atomic traversal
+now reaches and the warming run had never searched; the reviewed sidecar's
+15 live person recalls were already fully covered by the warm cache. This
+is the "at least one subject-level search" traversal delta the engine change
+introduced.
+
+**Warm step.** An operator-consented live crawl with the gate's exact pinned
+shape (tree-search depth 1, 5 generations up, budget 5,000,
+`--no-alternate-surname-search`, `--no-derive-child-search-subjects`,
+placeholder contact; subject only as runtime args) issued exactly **48 live
+requests** -- the 48 name orders (16 categories x 3 query forms) of that one
+subject -- with **11,425 cache hits**, no request failure, `exit=0`. The
+shared warm cache is the gitignored `.odessa_cache`; no tracked artifact
+changed.
+
+**Revalidated gate.** The replay then completed with zero live requests in
+its own search log (**0 live-request lines, 11,473 cache hits**) and the
+contract holds:
+
+| measure | value |
+| --- | --- |
+| `corpus_id` | `53621d352da2` (matches the golden) |
+| `correct_lost` (floor) | **0** |
+| `correct_found` | **6,996** (pinned floor 751) |
+| `correct_total` | 6,996 = found + lost + not-evaluable |
+| `recalls_found + recalls_open_work` | 15 + 0 = **15** = `recalls_total` |
+| `incorrect_reported` | 17 |
+| `warnings_correct` / `warnings_incorrect` | 104 / 24 |
+| `unknown_facts` | 68 (not pinned; review-sidecar drift) |
+
+The revalidated floor is therefore unchanged at `correct_lost == 0`, with
+the no-regression floor satisfied at 6,996 found.
+
+**Corpus growth is recorded, not re-baselined.** The reviewed sidecar now
+judges 6,996 correct facts and 15 live person recalls (2026-11-23 golden:
+751 correct, 13 recalls) under the same `corpus_id` -- the review-sidecar
+set has expanded since the golden was recorded, so the pinned 751 floor is
+now much weaker than the reviewed corpus. Raising
+`tests/golden/ground_truth_baseline.json` to 6,996 is a reviewed
+re-baseline step (the golden contract says never lower `correct_found`;
+raising is allowed only for a reviewed improvement). It is deliberately
+**not** done in S02: the measured movement is dominated by review-sidecar
+expansion, not by the pair-atomic engine change alone, and an autonomous
+baseline raise would freeze a corpus-review artifact the operator has not
+confirmed as final. The existing floor is green and unchanged; a future
+operator review should decide whether to pin the larger reviewed set.
+Counts and a digest only; no names, places, urls or document text.

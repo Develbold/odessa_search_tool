@@ -3903,6 +3903,15 @@ def process_search_hit(
             mother_cell_side = "co_parent"
         mother_withhold_code: str | None = None
         mother_withhold_reason: str | None = None
+        # M091/S03: a register row's co-parent cell can be POSITIVELY rejected
+        # by the couple-first rule (unreconciled spelling, grandmother, an
+        # impossible childbearing window).  The id pair already drops such a
+        # cell (``co_parent_person`` is None); the statement pair must drop it
+        # too, because the row's rejected reading is not this couple's stated
+        # family and must never drive a parent-pair split (the existing
+        # ``mother_withhold_reason``/``father_withhold_reason`` resolver gating
+        # encodes the same rule for the fact's own parent side).
+        co_parent_cell_withheld = False
         mother_person: Person | None = None
         father_withhold_code: str | None = None
         father_withhold_reason: str | None = None
@@ -4044,11 +4053,13 @@ def process_search_hit(
                 parent_person = mother_person
                 mother_withhold_code = mother_code
                 mother_withhold_reason = mother_reason
+                co_parent_cell_withheld = father_withhold_code is not None
             else:
                 # The father-side fact builds no mother edge; a withheld
                 # mother cell is simply not offered as a co-parent pair
                 # (never minted as a fresh identity from a bare spelling).
                 co_parent_person = mother_person if mother_code is None else None
+                co_parent_cell_withheld = mother_code is not None
                 if second_family_shape and father_withhold_reason is None:
                     # A distinct second family of the same-named father: the
                     # father cell cannot be honoured on its own either.
@@ -4101,7 +4112,13 @@ def process_search_hit(
         # computation -- so the primary resolver call sees the same complete
         # record contract as the third-parent-rejection split below.
         fact_parent_pair_statements = None
-        if pcf.co_parent_name:
+        if (
+            pcf.co_parent_name
+            and parent_person is not None
+            and not co_parent_cell_withheld
+            and mother_withhold_reason is None
+            and father_withhold_reason is None
+        ):
             co_parent_given, co_parent_surname = split_full_name(pcf.co_parent_name)
             pair_statements = tuple(
                 statement for statement in (
