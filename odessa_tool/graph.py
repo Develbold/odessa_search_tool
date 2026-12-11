@@ -23,6 +23,7 @@ import networkx as nx
 from . import person_identity
 from .models import (
     STATEMENT_FIELDS,
+    DeathContext,
     Evidence,
     FactSource,
     FactStatement,
@@ -520,6 +521,110 @@ def _distinct_dated_death_events(
     if new is None or existing is None:
         return False
     return new != existing
+
+
+def _date_less_died_vs_dated_death(
+    fact_death_context: DeathContext | None,
+    fact_death_year: str | None,
+    existing_death_context: DeathContext | None,
+    existing_death_year: str | None,
+) -> bool:
+    """Does one side state a date-less 'died' and the other a dated death?
+
+    A family-sheet child row that says only "died" (no date) is a terminal
+    person -- died young, no recorded marriage or descendants -- while a
+    dated death ("d. 1897 in Leipzig") anchors a different lifecycle. The
+    two records are DISJOINT (the child states a birth, the adult states a
+    dated death), so no field-level conflict can see them, and
+    ``_distinct_dated_death_events`` only fires on TWO dated deaths at
+    different years. Treating the date-less "died" as a death event that
+    contradicts a dated death closes that gap without touching
+    ``CONFLICTING_YEAR_GAP_THRESHOLD``.
+
+    Both directions are checked because the crawl may ingest either record
+    first. The signal is deliberately narrow: only ``kind == "died"`` (a
+    disappearance -- ``kind == "missing"`` -- is not a death and must not
+    split), only when the died remark states no year (a dated "died 1890"
+    is a dated death, handled elsewhere), and only when the other side
+    states a dated death. A dated death on one side and NO death signal on
+    the other is silence, never evidence (an identity whose death year
+    simply never made it into the graph must keep merging the fact).
+
+    The caller gates the split on no positive birth agreement, so a shared
+    birth datum still reads the pair as one person with a death-detail
+    disagreement (the M047/S03 shape)."""
+    fact_date_less_died = (
+        fact_death_context is not None
+        and fact_death_context.kind == "died"
+        and fact_death_context.year is None
+    )
+    existing_date_less_died = (
+        existing_death_context is not None
+        and existing_death_context.kind == "died"
+        and existing_death_context.year is None
+    )
+    fact_dated = _extract_year(fact_death_year) is not None
+    existing_dated = _extract_year(existing_death_year) is not None
+    return (fact_date_less_died and existing_dated) or (
+        existing_date_less_died and fact_dated
+    )
+
+
+def _birth_within_child_lifespan_of_death(
+    birth_value: str | None, death_value: str | None,
+) -> bool:
+    """Does a birth year and a dated death year sit within a child
+    lifespan (``birth < death <= birth + MAX_CHILD_EVENT_LINK_YEARS``)?
+    A person who died that young cannot be the adult (grandparent/mother)
+    the other record names, so the birth-stating fact and the dated-death
+    default are two people -- the same window ``_link_child_birth_death_records``
+    uses to merge them when the parents AGREE."""
+    birth = _extract_year(birth_value)
+    death = _extract_year(death_value)
+    if birth is None or death is None:
+        return False
+    return birth < death <= birth + MAX_CHILD_EVENT_LINK_YEARS
+
+
+
+def _fact_parents_agree_with_existing(
+    graph: PersonGraph, existing_id: str,
+    fact_parent_names: tuple[tuple[str, str], ...] | None,
+    variant_table: VariantTable,
+) -> bool:
+    """Do the fact's stated parent names match the existing identity's
+    recorded parents, both non-empty? A matching parent pair is positive
+    evidence the 'died' child and the dated-death record are one person
+    (the death-register shape the reviewer measured), so the died-vs-
+    dated-death split must not fire. Missing parents on either side is
+    silence, never agreement."""
+    if not fact_parent_names:
+        return False
+    existing_parent_ids = graph.parents_of(existing_id)
+    if not existing_parent_ids:
+        return False
+    fact_names = set()
+    for given, surname in fact_parent_names:
+        key = person_identity_key(
+            normalize_display_casing(given),
+            normalize_display_casing(surname),
+            variant_table,
+        )
+        if key.is_matchable:
+            fact_names.add((key.given, key.surname))
+    existing_names = set()
+    for pid in existing_parent_ids:
+        parent = graph._people.get(pid)
+        if parent is None:
+            continue
+        key = person_identity_key(
+            normalize_display_casing(parent.primary_given),
+            normalize_display_casing(parent.primary_surname),
+            variant_table,
+        )
+        if key.is_matchable:
+            existing_names.add((key.given, key.surname))
+    return bool(fact_names and existing_names and fact_names == existing_names)
 
 
 def _death_precedes_birth(death_value: str | None, birth_value: str | None) -> bool:
@@ -1461,6 +1566,9 @@ class PersonGraph:
         self, given: str, surname: str, variant_table: VariantTable,
         birth_year: str | None, birth_place: str | None,
         death_year: str | None = None, death_place: str | None = None,
+        death_context: DeathContext | None = None,
+        fact_parent_names: tuple[tuple[str, str], ...] | None = None,
+        fact_is_parent: bool = False,
         *, source_less: bool = False,
     ) -> str | None:
         """Would merging a fact with this birth_year/birth_place into the
@@ -1531,13 +1639,19 @@ class PersonGraph:
         graph restores the pre-M060 default routing exactly (the rollback
         switch, plumbed from ``CrawlConfig`` by ``crawl.run_crawl``).
 
-        Death data splits on exactly two signals. Death-before-birth is
+        Death data splits on three signals. Death-before-birth is
         physically impossible for one person (M032). Two distinct dated
         death events -- different years, when neither identity states a
         birth year -- are two people, the P240/P249 shape (R099,
         M050/S03): a death register is the identity's only dated anchor,
         so a second death record for the same name at a different year
-        cannot be the same person with a source error. A same-year
+        cannot be the same person with a source error. A date-less
+        "died" context on one side against a dated death on the other
+        (M091) is the third: the two records are DISJOINT (the child
+        states a birth, the adult states a dated death), so no field-level
+        conflict can see them -- gated on no positive birth agreement, so
+        a shared birth datum still reads the pair as one person (the
+        M047/S03 shape). A same-year
         day/month difference is one event reported twice and stays a
         note-level disagreement. When either identity is birth-anchored
         the M047/S03 policy still applies: name + birth data already
@@ -1711,6 +1825,28 @@ class PersonGraph:
             and existing.birth_year is None
             and _distinct_dated_death_events(death_year, existing.death_year)
         )
+        died_vs_dated_death_split = (
+            not birth_agrees_with_default
+            and not _fact_parents_agree_with_existing(
+                self, existing_id, fact_parent_names, variant_table,
+            )
+            and _date_less_died_vs_dated_death(
+                death_context, death_year, existing.death_context, existing.death_year,
+            )
+        )
+        # M091: a birth-stating PARENT (grandparent/mother) against a
+        # dated-death default that died within a child lifespan of that birth
+        # cannot be one person -- the parent is an adult, the default died
+        # young. This is the order-independence half: the grandparent sheet
+        # may arrive before the children sheet that mints the b.1885 identity.
+        parent_birth_vs_dated_death_split = (
+            not birth_agrees_with_default
+            and fact_is_parent
+            and not _fact_parents_agree_with_existing(
+                self, existing_id, fact_parent_names, variant_table,
+            )
+            and _birth_within_child_lifespan_of_death(birth_year, existing.death_year)
+        )
         conflicts_with_default = (
             (
                 death_before_birth
@@ -1720,6 +1856,8 @@ class PersonGraph:
                 )
             )
             or death_event_split
+            or died_vs_dated_death_split
+            or parent_birth_vs_dated_death_split
             or any(
                 new_value and existing_value
                 and _describe_conflict(field_name, existing_value, new_value)
@@ -5169,6 +5307,7 @@ class PersonGraph:
         # duplicate merge so the children (and their birth documents) are the
         # consolidated identities, and reads the final graph so the decision
         # does not depend on document or edge order.
+        self._retract_same_date_death_as_marriage(changes, log)
         self._retract_death_contradicted_by_family(changes, log)
         # M081/S03 terminal half of the same repair: a parent-child claim the
         # crawl refused only on the (now retracted or contested) death is
@@ -6532,7 +6671,12 @@ class PersonGraph:
     def _death_data_compatible(self, a_id: str, b_id: str) -> bool:
         """Two identities may be one person only when they do not state two
         different dated death events (the R099 split signal). A missing side
-        is compatible."""
+        is compatible.
+
+        M091 adds the date-less 'died' vs dated-death shape: a family-sheet
+        child who 'died' (no date) and a same-named adult with a dated death
+        are two people, the same signal the routing split uses -- the
+        duplicate merge must not re-fuse them."""
         a, b = self._people[a_id], self._people[b_id]
         if a.death_year and b.death_year and _distinct_dated_death_events(
             a.death_year, b.death_year
@@ -6541,6 +6685,10 @@ class PersonGraph:
         if a.death_place and b.death_place:
             if normalize_place(a.death_place) != normalize_place(b.death_place):
                 return False
+        if _date_less_died_vs_dated_death(
+            a.death_context, a.death_year, b.death_context, b.death_year,
+        ):
+            return False
         return True
 
     def _recorded_parent_statements_agree(self, a_id: str, b_id: str) -> bool:
@@ -9769,6 +9917,83 @@ class PersonGraph:
                     death_year=other.death_year if other else None,
                 )
                 break
+
+    def _child_born_after(self, person_id: str, year: int) -> bool:
+        """Does person have a dated child born after ``year``? Used by the
+        d./m. same-date retraction to corroborate the 'married' reading (the
+        person lived to have children after the marriage date)."""
+        for child_id in self.children_of(person_id):
+            child_birth = _extract_year(self._people[child_id].birth_year)
+            if child_birth is not None and child_birth > year:
+                return True
+        return False
+
+    def _retract_same_date_death_as_marriage(
+        self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
+    ) -> None:
+        """Withhold a death whose full date equals a recorded marriage date
+        on the same person (M091: the d./m. transcription error).
+
+        One grandparent row transcribed as "d. 7 Jan 1910" in one sheet and
+        "m. 7 Jan 1910" in another states the SAME date as both a death and a
+        marriage. A person cannot die and marry on one day, so one reading is a
+        transcription error, and the marriage is the reading the person's own
+        children corroborate (born after it). The death is withheld; the
+        deferred parent-child claims restore in the next sub-pass.
+
+        Narrow by construction: only a single-statement death whose FULL date
+        (year + month + day) equals a recorded marriage's full date. A
+        year-only (or year+month) overlap is ordinary source noise, never a
+        transcription error, and a death restated by a second document is a
+        corroborated fact this pass must not outvote (mirroring M081/S03)."""
+        marriage_years: dict[str, list[str]] = {}
+        for a_id, b_id, year, _place, _sources in self.recorded_marriages():
+            if year:
+                marriage_years.setdefault(a_id, []).append(year)
+                marriage_years.setdefault(b_id, []).append(year)
+        for person_id in sorted(self._people, key=lambda pid: int(pid[1:])):
+            person = self._people[person_id]
+            death = parse_date(person.death_year)
+            if death is None or death.day is None:
+                continue
+            if len(person.statements_for("death_year")) != 1:
+                continue
+            for marriage_year in marriage_years.get(person_id, ()):
+                marriage = parse_date(marriage_year)
+                if marriage is None or marriage.day is None:
+                    continue
+                if (
+                    death.year == marriage.year
+                    and death.month == marriage.month
+                    and death.day == marriage.day
+                ):
+                    # Only withhold when a dated child is born AFTER the
+                    # marriage date -- that corroborates the "married"
+                    # reading over the "died" one. No such child leaves the
+                    # d./m. same-date ambiguity for a human.
+                    if not self._child_born_after(person_id, marriage.year):
+                        continue
+                    withheld_year = self._withhold_death_facts(person_id)
+                    if withheld_year is None:
+                        continue
+                    note = (
+                        "Family consistency pass withheld this person's stated "
+                        f"death ({withheld_year}): the same full date is recorded "
+                        "as a marriage on this person, so the death is a d./m. "
+                        "transcription error -- verify against the source "
+                        "documents."
+                    )
+                    if note not in person.notes:
+                        person.notes.append(note)
+                    self._record_consistency_change(
+                        changes, logger,
+                        action="withhold-death",
+                        reason="same-date-as-marriage",
+                        person_id=person_id,
+                        related_ids=(),
+                        death_year=withheld_year,
+                    )
+                    break
 
     def _retract_death_contradicted_by_family(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,

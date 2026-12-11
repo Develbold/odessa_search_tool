@@ -89,12 +89,14 @@ def _diverging_resolver(monkeypatch):
     original = PersonGraph.resolve_identity_suffix
 
     def resolve(self, given, surname, variant_table, birth_year, birth_place,
-                death_year=None, death_place=None, *, source_less=False):
+                death_year=None, death_place=None, death_context=None,
+                fact_parent_names=None, fact_is_parent=False, *, source_less=False):
         if given.lower() == "elfriede" and surname.lower() == "quellenfeld":
             return "1914"
         return original(
             self, given, surname, variant_table, birth_year, birth_place,
-            death_year, death_place, source_less=source_less,
+            death_year, death_place, death_context, fact_parent_names,
+            fact_is_parent, source_less=source_less,
         )
 
     monkeypatch.setattr(PersonGraph, "resolve_identity_suffix", resolve)

@@ -3182,6 +3182,7 @@ def process_search_hit(
     children_parents: dict[
         tuple[str, str], list[tuple[str, str, str | None, str | None, str | None, str | None]]
     ] = {}
+    parents_with_children: set[tuple[str, str]] = set()
     for pcf in extraction.parent_child_facts:
         c_given, c_surname = (
             pcf.child_explicit_parts or split_full_name(pcf.child_name)
@@ -3190,6 +3191,7 @@ def process_search_hit(
             pcf.parent_explicit_parts or split_full_name(pcf.parent_name)
         )
         if c_given and c_surname and p_given and p_surname:
+            parents_with_children.add((p_given, p_surname))
             # D074: the parent side's identity resolution reads its own row
             # data when stated, else the record-context data extraction
             # attached for that canonical name -- identity routing only.
@@ -3296,7 +3298,14 @@ def process_search_hit(
             )
         identity_suffix = pf_extraction_suffix or graph.resolve_identity_suffix(
             fact_given, fact_surname, variant_table, pf_birth_year, pf_birth_place,
-            pf.death_year, pf.death_place,
+            pf.death_year, pf.death_place, pf.death_context,
+            tuple(
+                (p_given, p_surname)
+                for (p_given, p_surname, _pb, _pp, _cb, _cp) in children_parents.get(
+                    (fact_given, fact_surname), ()
+                )
+            ),
+            (fact_given, fact_surname) in parents_with_children,
             # M064/S03: a fact built without provenance (empty document_url)
             # states a datapoint nothing in the record evidences; the graph's
             # source-less mint guard withholds the competing identity such a

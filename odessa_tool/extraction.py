@@ -2770,9 +2770,10 @@ def _family_sheet_candidates(
                 # Mirrors the is_husband/is_wife branches: emit the matched
                 # grandparent's own fact plus their spouse (the other
                 # father:/mother: row on the same side) as a spouse candidate.
-                # No marriage_year/place is available for a grandparent couple
-                # in this format (only the husband/wife row's own "m." remark
-                # is parsed), so no MarriageFact here.
+                # The grandparent row's own "m." remark IS parsed (M091): a
+                # "father: Quellenfeld Georg ... m. 7 Jan 1910" row states the
+                # grandparent couple's marriage date, so emit a MarriageFact
+                # for the pair exactly like the husband/wife rows do.
                 if subject_couple:
                     _gp_pairs = [
                         (subject_couple.husband_father, subject_couple.husband_mother),
@@ -2802,6 +2803,22 @@ def _family_sheet_candidates(
                                 birth_year=spouse.birth_year, birth_place=spouse.birth_place,
                                 birth_row=spouse,
                             )
+                            # MarriageFact for the grandparent couple: the row's
+                            # own "m." remark (M091). Same shape as the
+                            # husband/wife emission, keyed off the matched
+                            # grandparent's own marriage remark.
+                            m_year = matched.marriage_year or spouse.marriage_year
+                            m_place = matched.marriage_place or spouse.marriage_place
+                            if m_year or m_place:
+                                result.marriages.append(MarriageFact(
+                                    matched.full_name(), spouse.full_name(),
+                                    m_year, m_place, document_url,
+                                    spouse_a_birth_year=matched.birth_year,
+                                    spouse_a_birth_place=matched.birth_place,
+                                    spouse_b_birth_year=spouse.birth_year,
+                                    spouse_b_birth_place=spouse.birth_place,
+                                    evidence_snippet=snippet,
+                                ))
                         # The subject couple's husband's, wife's, and children's own
                         # birth/death facts aren't reachable any other way when this
                         # sheet is only relevant via its grandparent row.
