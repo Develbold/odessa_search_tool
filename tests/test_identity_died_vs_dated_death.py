@@ -243,3 +243,16 @@ def test_mismatched_parents_do_not_suppress_the_split():
         "a parent-less dated-death identity is a different person from a "
         "parented 'died' child; the split must still fire"
     )
+
+
+def test_birth_agreement_gate_suppresses_split_without_the_mint_guard():
+    """The died-vs-dated-death split's own birth-agreement gate holds even
+    when the agreeing-fact mint guard is switched off."""
+    graph = PersonGraph(source_less_mint_guard=False)
+    _mention(graph, birth_year="1884", death_year="1897", death_place="Leipzig")
+
+    suffix = _resolve(graph, birth_year="1884", death_context=DIED)
+    assert suffix is None, (
+        "a shared birth datum reads the 'died' child and the dated death as one "
+        "person; the split must not fire even without the mint guard"
+    )

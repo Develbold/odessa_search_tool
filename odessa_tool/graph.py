@@ -586,24 +586,6 @@ def _birth_within_child_lifespan_of_death(
     return birth < death <= birth + MAX_CHILD_EVENT_LINK_YEARS
 
 
-def _person_alive_at_year(person: Person, year: int) -> bool:
-    """Does person positively state being alive at ``year`` (born before
-    it and not dead before it)? A missing birth year is silence, never
-    evidence of being alive; a stated death before ``year`` disqualifies.
-    A date-less death context ("died", no year) is a death at an unknown
-    time, so the person is not positively alive at any year. Used by the
-    death-before-marriage spouse reassignment to pick the same-named
-    identity that could have married at the recorded year."""
-    birth = _extract_year(person.birth_year)
-    if birth is None or birth >= year:
-        return False
-    death = _extract_year(person.death_year)
-    if death is not None and death < year:
-        return False
-    if person.death_context is not None:
-        return False
-    return True
-
 
 def _fact_parents_agree_with_existing(
     graph: PersonGraph, existing_id: str,
@@ -5264,11 +5246,6 @@ class PersonGraph:
         self._reconcile_children_with_mothers(changes, log)
         self._reassign_impossible_death_events(variant_table, changes, log)
         self._relocate_impossible_family_death(variant_table, changes, log)
-        # M091: re-point a recorded marriage whose endpoint died before it
-        # BEFORE the duplicate merge -- giving the alive same-named target its
-        # spouse edge (so it is not hollow) keeps sub-pass 4 from merging the
-        # target into the dead default.
-        self._reassign_death_before_marriage_spouse_edges(variant_table, changes, log)
         self._merge_duplicate_identities(
             variant_table, changes, log,
             residual_same_statement_merge=residual_same_statement_merge,
@@ -8149,118 +8126,6 @@ class PersonGraph:
                 birth_year=stated_year,
             )
 
-    def _reassign_death_before_marriage_spouse_edges(
-        self, variant_table: VariantTable,
-        changes: list[FamilyConsistencyChange], logger: logging.Logger,
-    ) -> None:
-        """Re-point a recorded marriage whose endpoint died before the
-        marriage, onto the same-named identity alive at the marriage (M091).
-
-        The grandparent-couple MarriageFact surfaces the marriage year, so a
-        death-before-marriage impossibility becomes visible to the pass: the
-        endpoint's dated death precedes the marriage it is recorded in, so it
-        cannot be that marriage partner. The birth-data reassignment above
-        cannot see this -- the endpoint states no birth year to contradict
-        the candidate's stated data -- but the death does.
-
-        This runs over RECORDED marriages, not edges: with the marriage year
-        known, the crawl's spouse gate already withholds the wrong edge, so
-        the marriage survives on the dead endpoint with no edge to move. The
-        pass therefore moves the marriage record and (re)establishes the
-        spouse edge on the target.
-
-        Re-attribute only when exactly one same-named identity is positively
-        alive at the marriage year (``_person_alive_at_year``: a stated birth
-        before the year and no stated death before it). Zero or several alive
-        identities leave the marriage for a human (INV-02). The endpoint must
-        state NO birth year: a birth-dated endpoint is the death-before-FAMILY
-        shape ``_reattach_death_before_family_edges`` owns, and this pass must
-        not race it. Idempotent: a moved marriage's endpoint now states no
-        death before the marriage."""
-        groups = self._identity_key_groups(variant_table)
-        for a_id, b_id, year, _place, sources in list(self.recorded_marriages()):
-            marriage_year = _extract_year(year)
-            if marriage_year is None:
-                continue
-            for endpoint_id, other_id in ((a_id, b_id), (b_id, a_id)):
-                person = self._people.get(endpoint_id)
-                if person is None:
-                    continue
-                if _extract_year(person.birth_year) is not None:
-                    continue
-                death_year = _extract_year(person.death_year)
-                if death_year is None or death_year >= marriage_year:
-                    continue
-                name_key = person_identity_key(
-                    normalize_display_casing(person.primary_given),
-                    normalize_display_casing(person.primary_surname),
-                    variant_table,
-                )
-                alive = [
-                    alt_id
-                    for alt_id in groups.get((name_key.given, name_key.surname), [])
-                    if alt_id != endpoint_id
-                    and alt_id != other_id
-                    and _person_alive_at_year(self._people[alt_id], marriage_year)
-                ]
-                if len(alive) != 1:
-                    continue
-                target_id = alive[0]
-                # Drop the wrong spouse edge (if the crawl admitted it) and
-                # move the recorded marriage onto the target endpoint.
-                edge_a, edge_b = _symmetric_endpoint_order(endpoint_id, other_id)
-                existing_evidence: Evidence | None = None
-                existing_confidence = 0.85
-                for edge_key, data in list(
-                    self.g.get_edge_data(edge_a, edge_b, default={}).items()
-                ):
-                    if data["rel"].type == "spouse":
-                        existing_evidence = data["rel"].evidence
-                        existing_confidence = data["rel"].confidence
-                        self.g.remove_edge(edge_a, edge_b, key=edge_key)
-                        self._topology_version += 1
-                self._move_stranded_marriage(endpoint_id, other_id, target_id)
-                # Re-establish the spouse edge on the target when it is not
-                # already there (the crawl withheld it from the dead endpoint).
-                new_a, new_b = _symmetric_endpoint_order(other_id, target_id)
-                if not any(
-                    data["rel"].type == "spouse"
-                    for data in self.g.get_edge_data(new_a, new_b, default={}).values()
-                ):
-                    if existing_evidence is not None:
-                        evidence = replace(
-                            existing_evidence, candidate_person_id=target_id,
-                        )
-                    else:
-                        doc_url = next(
-                            (s.document_url for s in sources.values() if s.document_url),
-                            "",
-                        )
-                        evidence = Evidence(
-                            document_url=doc_url,
-                            search_name="",
-                            category="",
-                            snippet_text="",
-                            pattern_name="family_sheet_grandparent_spouse",
-                            candidate_person_id=target_id,
-                        )
-                    self.add_relationship(Relationship(
-                        type="spouse",
-                        person_a=new_a,
-                        person_b=new_b,
-                        confidence=existing_confidence,
-                        evidence=evidence,
-                    ))
-                self._record_consistency_change(
-                    changes, logger,
-                    action="reassign-spouse",
-                    reason="death-before-marriage",
-                    person_id=target_id,
-                    related_ids=(endpoint_id, other_id),
-                    birth_year=str(marriage_year),
-                )
-                break
-
     def _parent_cell_name_key(
         self, parent_id: str, child_id: str, variant_table: VariantTable,
     ) -> tuple[str, str] | None:
@@ -10053,6 +9918,16 @@ class PersonGraph:
                 )
                 break
 
+    def _child_born_after(self, person_id: str, year: int) -> bool:
+        """Does person have a dated child born after ``year``? Used by the
+        d./m. same-date retraction to corroborate the 'married' reading (the
+        person lived to have children after the marriage date)."""
+        for child_id in self.children_of(person_id):
+            child_birth = _extract_year(self._people[child_id].birth_year)
+            if child_birth is not None and child_birth > year:
+                return True
+        return False
+
     def _retract_same_date_death_as_marriage(
         self, changes: list[FamilyConsistencyChange], logger: logging.Logger,
     ) -> None:
@@ -10092,6 +9967,12 @@ class PersonGraph:
                     and death.month == marriage.month
                     and death.day == marriage.day
                 ):
+                    # Only withhold when a dated child is born AFTER the
+                    # marriage date -- that corroborates the "married"
+                    # reading over the "died" one. No such child leaves the
+                    # d./m. same-date ambiguity for a human.
+                    if not self._child_born_after(person_id, marriage.year):
+                        continue
                     withheld_year = self._withhold_death_facts(person_id)
                     if withheld_year is None:
                         continue

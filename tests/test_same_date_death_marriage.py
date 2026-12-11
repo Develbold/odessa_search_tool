@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import logging
 
-from odessa_tool.graph import PersonGraph
-from odessa_tool.models import FactSource
+from odessa_tool.graph import PersonGraph, Relationship
+from odessa_tool.models import Evidence, FactSource
 from odessa_tool.normalization import load_variant_table
 
 _VARIANTS = load_variant_table()
@@ -51,11 +51,24 @@ def _withheld(changes):
     ]
 
 
+def _child(graph, parent_id, given, surname, birth_year):
+    child = _person(graph, given, surname, birth_year=birth_year)
+    graph.add_relationship(Relationship(
+        type="parent-child", person_a=parent_id, person_b=child.id,
+        confidence=0.85,
+        evidence=Evidence(document_url="https://example.invalid/p.txt",
+                          search_name="", category="", snippet_text="",
+                          pattern_name="pcf"),
+    ))
+    return child
+
+
 def test_same_full_date_death_and_marriage_withholds_the_death():
     graph = PersonGraph()
     person = _person(graph, "Karl", "Tannberg", death_year="7 Jan 1910", death_place="Kloestitz")
     spouse = _person(graph, "Maria", "Dornbrunn", birth_year="1885")
     graph.record_marriage(person.id, spouse.id, "7 Jan 1910", "Kloestitz")
+    _child(graph, person.id, "Anna", "Tannberg", "1912")
 
     changes = _run(graph)
 
@@ -66,6 +79,20 @@ def test_same_full_date_death_and_marriage_withholds_the_death():
     assert len(_withheld(changes)) == 1
     assert _withheld(changes)[0].person_id == person.id
     assert _withheld(changes)[0].death_year == "1910"
+
+
+def test_same_date_death_and_marriage_without_a_post_date_child_is_not_withheld():
+    """No child born after the date means the 'married' reading is not
+    corroborated; the d./m. ambiguity is left for a human."""
+    graph = PersonGraph()
+    person = _person(graph, "Karl", "Tannberg", death_year="7 Jan 1910", death_place="Kloestitz")
+    spouse = _person(graph, "Maria", "Dornbrunn", birth_year="1885")
+    graph.record_marriage(person.id, spouse.id, "7 Jan 1910", "Kloestitz")
+
+    changes = _run(graph)
+
+    assert graph.get_person(person.id).death_year == "7 Jan 1910"
+    assert _withheld(changes) == []
 
 
 def test_year_only_death_does_not_match_a_full_date_marriage():
@@ -113,3 +140,21 @@ def test_corroborated_death_is_not_withdrawn():
 
     assert graph.get_person(person.id).death_year == "7 Jan 1910"
     assert _withheld(changes) == []
+
+
+def test_reconcile_calls_the_same_date_retraction():
+    """The d./m. retraction is wired into the consistency pass, not just the
+    sub-pass (the call is what the reviewer flagged as untested)."""
+    graph = PersonGraph()
+    person = _person(graph, "Karl", "Tannberg", death_year="7 Jan 1910", death_place="Kloestitz")
+    spouse = _person(graph, "Maria", "Dornbrunn", birth_year="1885")
+    graph.record_marriage(person.id, spouse.id, "7 Jan 1910", "Kloestitz")
+    _child(graph, person.id, "Anna", "Tannberg", "1912")
+
+    changes = graph.reconcile_family_consistency(_VARIANTS, _LOG)
+
+    assert graph.get_person(person.id).death_year is None
+    assert any(
+        c.action == "withhold-death" and c.reason == "same-date-as-marriage"
+        for c in changes
+    )
