@@ -29,8 +29,8 @@ Every name is drawn from the committed synthetic pool (INV-05) --
 
 from __future__ import annotations
 
-from odessa_tool.graph import PersonGraph
-from odessa_tool.models import DeathContext, Person
+from odessa_tool.graph import PersonGraph, Relationship
+from odessa_tool.models import DeathContext, Evidence, Person
 from odessa_tool.normalization import load_variant_table
 
 VARIANTS = load_variant_table()
@@ -53,10 +53,12 @@ def _resolve(
     death_year: str | None = None,
     death_place: str | None = None,
     death_context: DeathContext | None = None,
+    fact_parent_names: tuple[tuple[str, str], ...] | None = None,
 ) -> str | None:
     return graph.resolve_identity_suffix(
         GIVEN, SURNAME, VARIANTS,
         birth_year, birth_place, death_year, death_place, death_context,
+        fact_parent_names,
     )
 
 
@@ -194,3 +196,50 @@ def test_dated_death_beside_no_death_signal_is_silence():
     second = _mention(graph, birth_year="1884")
     assert second.id == first.id
     assert len(_same_named(graph)) == 1
+
+
+def _add_parent(graph: PersonGraph, child_id: str, given: str, surname: str) -> Person:
+    parent = graph.get_or_create_person(given, surname, VARIANTS, 0)
+    graph.add_relationship(Relationship(
+        type="parent-child", person_a=parent.id, person_b=child_id,
+        confidence=0.85,
+        evidence=Evidence(
+            document_url="https://example.invalid/parent.txt",
+            search_name="", category="", snippet_text="", pattern_name="pcf",
+        ),
+    ))
+    return parent
+
+
+def test_same_parents_suppress_the_died_vs_dated_death_split():
+    """A 'died' child and a dated death that name the SAME parents are one
+    person (the death register merely dates the 'died' remark): no split."""
+    graph = _graph()
+    default = _mention(graph, death_year="1897", death_place="Leipzig")
+    _add_parent(graph, default.id, "Friedrich", "Quellenfeld")
+    _add_parent(graph, default.id, "Karoline", "Bergholz")
+
+    suffix = _resolve(
+        graph, birth_year="1884", death_context=DIED,
+        fact_parent_names=(("Friedrich", "Quellenfeld"), ("Karoline", "Bergholz")),
+    )
+    assert suffix is None, (
+        "matching parents on both records is positive evidence of one person; "
+        "the died-vs-dated-death split must not fire"
+    )
+
+
+def test_mismatched_parents_do_not_suppress_the_split():
+    """The dated-death identity has no recorded parents (a wife, not a
+    child), so the fact's parents are not an agreement signal -- split."""
+    graph = _graph()
+    _mention(graph, death_year="1897", death_place="Leipzig")
+
+    suffix = _resolve(
+        graph, birth_year="1884", death_context=DIED,
+        fact_parent_names=(("Friedrich", "Quellenfeld"), ("Karoline", "Bergholz")),
+    )
+    assert suffix == "1884", (
+        "a parent-less dated-death identity is a different person from a "
+        "parented 'died' child; the split must still fire"
+    )

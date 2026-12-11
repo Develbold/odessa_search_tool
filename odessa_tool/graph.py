@@ -570,6 +570,22 @@ def _date_less_died_vs_dated_death(
     )
 
 
+def _birth_within_child_lifespan_of_death(
+    birth_value: str | None, death_value: str | None,
+) -> bool:
+    """Does a birth year and a dated death year sit within a child
+    lifespan (``birth < death <= birth + MAX_CHILD_EVENT_LINK_YEARS``)?
+    A person who died that young cannot be the adult (grandparent/mother)
+    the other record names, so the birth-stating fact and the dated-death
+    default are two people -- the same window ``_link_child_birth_death_records``
+    uses to merge them when the parents AGREE."""
+    birth = _extract_year(birth_value)
+    death = _extract_year(death_value)
+    if birth is None or death is None:
+        return False
+    return birth < death <= birth + MAX_CHILD_EVENT_LINK_YEARS
+
+
 def _person_alive_at_year(person: Person, year: int) -> bool:
     """Does person positively state being alive at ``year`` (born before
     it and not dead before it)? A missing birth year is silence, never
@@ -587,6 +603,46 @@ def _person_alive_at_year(person: Person, year: int) -> bool:
     if person.death_context is not None:
         return False
     return True
+
+
+def _fact_parents_agree_with_existing(
+    graph: PersonGraph, existing_id: str,
+    fact_parent_names: tuple[tuple[str, str], ...] | None,
+    variant_table: VariantTable,
+) -> bool:
+    """Do the fact's stated parent names match the existing identity's
+    recorded parents, both non-empty? A matching parent pair is positive
+    evidence the 'died' child and the dated-death record are one person
+    (the death-register shape the reviewer measured), so the died-vs-
+    dated-death split must not fire. Missing parents on either side is
+    silence, never agreement."""
+    if not fact_parent_names:
+        return False
+    existing_parent_ids = graph.parents_of(existing_id)
+    if not existing_parent_ids:
+        return False
+    fact_names = set()
+    for given, surname in fact_parent_names:
+        key = person_identity_key(
+            normalize_display_casing(given),
+            normalize_display_casing(surname),
+            variant_table,
+        )
+        if key.is_matchable:
+            fact_names.add((key.given, key.surname))
+    existing_names = set()
+    for pid in existing_parent_ids:
+        parent = graph._people.get(pid)
+        if parent is None:
+            continue
+        key = person_identity_key(
+            normalize_display_casing(parent.primary_given),
+            normalize_display_casing(parent.primary_surname),
+            variant_table,
+        )
+        if key.is_matchable:
+            existing_names.add((key.given, key.surname))
+    return bool(fact_names and existing_names and fact_names == existing_names)
 
 
 def _death_precedes_birth(death_value: str | None, birth_value: str | None) -> bool:
@@ -1529,6 +1585,8 @@ class PersonGraph:
         birth_year: str | None, birth_place: str | None,
         death_year: str | None = None, death_place: str | None = None,
         death_context: DeathContext | None = None,
+        fact_parent_names: tuple[tuple[str, str], ...] | None = None,
+        fact_is_parent: bool = False,
         *, source_less: bool = False,
     ) -> str | None:
         """Would merging a fact with this birth_year/birth_place into the
@@ -1787,9 +1845,25 @@ class PersonGraph:
         )
         died_vs_dated_death_split = (
             not birth_agrees_with_default
+            and not _fact_parents_agree_with_existing(
+                self, existing_id, fact_parent_names, variant_table,
+            )
             and _date_less_died_vs_dated_death(
                 death_context, death_year, existing.death_context, existing.death_year,
             )
+        )
+        # M091: a birth-stating PARENT (grandparent/mother) against a
+        # dated-death default that died within a child lifespan of that birth
+        # cannot be one person -- the parent is an adult, the default died
+        # young. This is the order-independence half: the grandparent sheet
+        # may arrive before the children sheet that mints the b.1885 identity.
+        parent_birth_vs_dated_death_split = (
+            not birth_agrees_with_default
+            and fact_is_parent
+            and not _fact_parents_agree_with_existing(
+                self, existing_id, fact_parent_names, variant_table,
+            )
+            and _birth_within_child_lifespan_of_death(birth_year, existing.death_year)
         )
         conflicts_with_default = (
             (
@@ -1801,6 +1875,7 @@ class PersonGraph:
             )
             or death_event_split
             or died_vs_dated_death_split
+            or parent_birth_vs_dated_death_split
             or any(
                 new_value and existing_value
                 and _describe_conflict(field_name, existing_value, new_value)

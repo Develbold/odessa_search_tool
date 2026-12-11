@@ -177,3 +177,60 @@ def test_three_documents_leave_three_marias_and_the_spouse_on_the_right_one(monk
     )
     assert wife.id not in karl_spouses
     assert died_child.id not in karl_spouses
+
+
+def test_reverse_hit_order_still_yields_three_marias_and_the_edge(monkeypatch):
+    """The grandparent sheet arriving BEFORE the children sheet must still
+    produce three identities and Karl married to the b.1885 bride."""
+    def fake_discover_form(session, logger):
+        return {}
+
+    def fake_search(session, form_config, given, surname, logger, village_filter, max_hits, state=None):
+        if (given, surname) == ("Adam", "Tannenberg"):
+            return [SearchHit(document_url=_DOC_A_URL, snippet=_DOC_A)]
+        if (given, surname) == ("Maria", "Quellenfeld"):
+            return [
+                SearchHit(document_url=_DOC_C_URL, snippet=_DOC_C),
+                SearchHit(document_url=_DOC_B_URL, snippet=_DOC_B),
+            ]
+        return []
+
+    def fake_fetch(session, url, logger):
+        return {_DOC_A_URL: _DOC_A, _DOC_B_URL: _DOC_B, _DOC_C_URL: _DOC_C}.get(url, "")
+
+    monkeypatch.setattr(crawl, "discover_form", fake_discover_form)
+    monkeypatch.setattr(crawl, "search_all_categories", fake_search)
+    monkeypatch.setattr(crawl, "fetch_document", fake_fetch)
+
+    config = CrawlConfig(
+        given_name="Adam",
+        surname="Tannenberg",
+        max_tree_search_depth=3,
+        max_requests=50,
+        contact="test@example.invalid",
+    )
+    graph = crawl.run_crawl(config, _LOG)
+
+    marias = [
+        p for p in graph.people()
+        if p.primary_given == "Maria" and p.primary_surname == "Quellenfeld"
+    ]
+    bride = next(
+        p for p in marias
+        if p.birth_year == "30 Sep 1885" and p.death_year is None
+    )
+    wife = next(p for p in marias if p.death_year == "1897")
+    assert bride.id != wife.id, (
+        "the grandparent-first order must still keep the b.1885 bride apart "
+        "from the d.1897 wife"
+    )
+    karls = [
+        p for p in graph.people()
+        if p.primary_given == "Karl" and p.primary_surname == "Tannberg"
+    ]
+    assert len(karls) == 1
+    karl = karls[0]
+    assert bride.id in graph.spouses_of(karl.id), (
+        "Karl's spouse edge must be the b.1885 bride in either hit order"
+    )
+    assert wife.id not in graph.spouses_of(karl.id)
