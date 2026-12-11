@@ -116,13 +116,14 @@ def snapshot_extraction(
             "parent_identity_anchor", "child_identity_anchor",
         ):
             fact.pop(field_name, None)
-        # The child side's own row is an additive optional field on the
+        # Each side's own row is an additive optional field on the
         # ``death_context`` contract: omitted while empty, so every record
         # whose snippet is already the row (a register row, a
         # non-Bessarabian record line) keeps its exact bytes and the key
         # appears only on a fact that carries an isolated row.
-        if not fact.get("child_evidence_text"):
-            fact.pop("child_evidence_text", None)
+        for field_name in ("parent_evidence_text", "child_evidence_text"):
+            if not fact.get(field_name):
+                fact.pop(field_name, None)
     for fact in payload.get("sibling_facts", []):
         # Each sibling's own row follows the same additive optional
         # contract: omitted while empty, so a fact whose snippet is already
