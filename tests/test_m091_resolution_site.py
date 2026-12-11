@@ -28,20 +28,24 @@ what M091/S03 continues from, so they are pinned here from source (AST /
 * ``registers.register_candidates`` still emits both a father and a mother
   ParentChildFact per register row, each with ``co_parent_name``.
 
-Offline and synthetic only; the module reads the two source files and the
-resolver signature, no network, no corpus, no names (INV-05).
+Offline and synthetic only; the module parses the two source files, reads the
+resolver signature, and (for the crawl-level generation-correcting pin)
+drives ``crawl.process_search_hit`` over inline synthetic-pool register rows.
+No network, no corpus, no real names (INV-05).
 """
 
 from __future__ import annotations
 
 import ast
 import inspect
+import logging
 from pathlib import Path
 
 import pytest
 
 from odessa_tool import crawl, registers
-from odessa_tool.graph import PersonGraph
+from odessa_tool.graph import PersonGraph, Person
+from odessa_tool.normalization import load_variant_table
 
 _RESOLVER = "resolve_child_identity_suffix_for_parent_conflict"
 _REGISTER_ENTRY = "register_candidates"
@@ -329,18 +333,85 @@ def _assignment_guards(source: str, target_name: str) -> list[str]:
 
 def test_primary_pair_is_withheld_for_a_generation_correcting_row() -> None:
     """M091/S02 exception: a row whose mother cell picked the father's
-    generation (M050/S04) keeps the historic single-parent resolution at the
-    primary site, so its repair moves one child's edge instead of minting a
-    duplicate child."""
-    guards = _assignment_guards(
-        _CRAWL_SOURCE.read_text(encoding="utf-8"), "primary_parent_pair_ids"
+    generation (M050/S04) keeps the historic id-pair-withheld resolution at
+    the primary site, so its repair moves one child's edge instead of minting
+    a duplicate child.
+
+    M091/S03 splits the two halves of the pair contract: the RESOLVED-ID pair
+    stays withheld for a generation-correcting row, but the STATEMENT pair
+    (symmetric, name-derived) reaches the primary site so both facts of the
+    row converge on the identity the repair targets. The one exception is a
+    row that is actually repairing an existing wrong-generation attachment;
+    there the statement pair is withheld too, because splitting a completed
+    stale couple would duplicate the child instead of repairing it."""
+    source = _CRAWL_SOURCE.read_text(encoding="utf-8")
+    id_guards = _assignment_guards(source, "primary_parent_pair_ids")
+    statement_guards = _assignment_guards(
+        source, "primary_parent_pair_statements"
     )
 
-    assert guards, "no guarded assignment to primary_parent_pair_ids in crawl.py"
-    assert any("not father_generation_candidates" in test for test in guards), (
-        "the primary parent pair is not withheld for generation-correcting "
-        f"rows: {guards}"
+    assert id_guards, "no guarded assignment to primary_parent_pair_ids in crawl.py"
+    assert any("not father_generation_candidates" in test for test in id_guards), (
+        "the primary resolved-id pair is not withheld for generation-correcting "
+        f"rows: {id_guards}"
     )
+    # The statement pair must NOT be gated on the generation-correcting
+    # branch itself: its assignment is an unguarded conditional expression
+    # whose only withholding condition is the actual-repair predicate.
+    assert statement_guards == [], (
+        "the primary statement pair is gated by an enclosing if instead of the "
+        f"repair predicate: {statement_guards}"
+    )
+
+
+def test_statement_pair_is_withheld_only_for_an_actual_repair_row() -> None:
+    """The statement-pair assignment withholds on the stale-generation
+    predicate and otherwise passes the row's own statement pair."""
+    assignments = [
+        node
+        for node in ast.walk(ast.parse(_CRAWL_SOURCE.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "primary_parent_pair_statements"
+            for target in node.targets
+        )
+    ]
+
+    assert len(assignments) == 1, (
+        f"expected one assignment to primary_parent_pair_statements, got "
+        f"{len(assignments)}"
+    )
+    value = assignments[0].value
+    assert isinstance(value, ast.IfExp), (
+        "the statement pair must be a conditional expression on the repair "
+        "predicate, not a bare alias"
+    )
+    assert ast.unparse(value.body) == "None"
+    assert ast.unparse(value.orelse) == "fact_parent_pair_statements"
+    assert "corrects_stale_father_generation" in ast.unparse(value.test)
+
+
+def test_statement_pair_reaches_the_primary_site_for_a_generation_row() -> None:
+    """The primary resolver call is handed the statement pair variable, and
+    that variable is assigned outside the generation-correcting branch."""
+    tree = ast.parse(_CRAWL_SOURCE.read_text(encoding="utf-8"))
+    primary = [
+        (call, chain)
+        for call, chain in _call_contexts(tree)
+        if "parent_pair_statements" in _keyword_names(call)
+        and not _is_third_parent_guarded(chain)
+    ]
+
+    assert len(primary) == 1, (
+        f"expected one unguarded statement-aware primary site, got {len(primary)}"
+    )
+    call = primary[0][0]
+    keyword = {kw.arg: kw.value for kw in call.keywords}
+    assert isinstance(keyword["parent_pair_statements"], ast.Name), (
+        "the primary site must pass a named statement pair, not an inline value"
+    )
+    assert keyword["parent_pair_statements"].id == "primary_parent_pair_statements"
 
 
 def test_assignment_guard_scan_ignores_an_unguarded_assignment() -> None:
@@ -465,3 +536,207 @@ def test_loop_pin_rejects_a_loop_without_a_mother_side() -> None:
 def test_register_scan_fails_loudly_when_the_entry_function_is_absent() -> None:
     with pytest.raises(AssertionError, match=_REGISTER_ENTRY):
         _per_row_parent_child_loops("def something_else():\n    pass\n")
+
+
+# --- crawl-level generation-correcting pin ---------------------------------
+#
+# Two generations of one synthetic-pool name (INV-05 only: Mustermann /
+# Tannberg / Kessler / Rehberg). The register row states one child under the
+# YOUNGER couple's cells; the elder couple is the same-named father plus a
+# different wife. These fixtures drive the real engine seam so the contract
+# "both parent-side facts of one generation-correcting row land on one child
+# identity" is asserted at the graph level, not from source shape.
+
+_VARIANTS = load_variant_table()
+_LOG = logging.getLogger("test_m091_resolution_site")
+
+_REG_HEADER = (
+    "Last, First                   Date   Year Place         Father          "
+    "Mother                   Film/It   Pge"
+)
+
+
+def _reg_row(
+    name: str, day_month: str, year_place: str, father: str, mother: str,
+    film: str = "2766533/1", pge: str = "14",
+) -> str:
+    return (
+        f"{name:<30}{day_month:<7}{year_place:<19}{father:<16}"
+        f"{mother:<25}{film:<10}{pge}"
+    )
+
+
+def _register(title: str, rows: list[str]) -> str:
+    return "\n".join([title, "", _REG_HEADER, *rows]) + "\n"
+
+
+_SHEET_ELDER = (
+    "Family Sheet\n"
+    "\n"
+    "husband:  Mustermann  Peter     1 Jan 1809 Alt Arcis\n"
+    "wife:     Tannberg    Rosina    1 Jan 1810 Alt Arcis\n"
+    "children:             Gottlieb  1 Jan 1832 Alt Arcis\n"
+    "                      Magdalene 1 Jan 1836 Alt Arcis\n"
+    "                      Peter     15 May 1844 Alt Arcis\n"
+)
+_SHEET_YOUNGER = (
+    "Family Sheet\n"
+    "\n"
+    "husband:  Mustermann  Peter     15 May 1844 Alt Arcis\n"
+    "wife:     Kessler     Rosine    1 Jan 1832 Alt Arcis\n"
+    "children:             Christina 31 Aug 1866 Alt Arcis\n"
+    "                      Jakob     18 Jan 1870 Alt Arcis\n"
+)
+_URL_ELDER = "https://example.invalid/m091-elder-sheet.txt"
+_URL_YOUNGER = "https://example.invalid/m091-younger-sheet.txt"
+_URL_ROW_ONLY = "https://example.invalid/m091-generation-row-only.txt"
+_URL_REPAIR_FIRST = "https://example.invalid/m091-generation-stale-couple.txt"
+_URL_REPAIR_SECOND = "https://example.invalid/m091-generation-corrected-couple.txt"
+
+# Padding rows keep the REG-FM document columnar (the parser needs five data
+# rows) and name unrelated synthetic-pool families.
+_PADDING_ROWS = [
+    _reg_row("Rehberg, Lydia", "18 Oct", "1863 Alt Arcis", "Friedrich", "Rehberg, Christine", pge="15"),
+    _reg_row("Tannberg, Alexander", "9 Dec", "1864 Alt Arcis", "Georg", "Kienholz, Katharina", pge="16"),
+    _reg_row("Kessler, Otto", "2 Mar", "1864 Alt Arcis", "Friedrich", "Kessler, Christina", pge="17"),
+    _reg_row("Rehberg, Amalie", "14 Nov", "1865 Alt Arcis", "Friedrich", "Rehberg, Christina", pge="18"),
+]
+
+# A fresh generation-correcting row: two same-named fathers exist, so the
+# statement pair (not the resolved-id pair) must carry the row's couple to the
+# primary site for both facts.
+_ROW_ONLY_REGISTER = _register(
+    "Alt Arcis Birth Records, 1855-1865 (R. Vennhaus)",
+    [
+        _reg_row("Mustermann, Emil", "4 Feb", "1860 Alt Arcis", "Peter", "Kessler, Rosine"),
+        *_PADDING_ROWS,
+    ],
+)
+
+# A true repair row: the child is already attached to the ELDER couple with a
+# complete parent pair and identical child data, and this row names the
+# younger couple. The pair must move, not mint a second same-named child.
+_REPAIR_FIRST_REGISTER = _register(
+    "Alt Arcis Birth Records, 1855-1865 (R. Vennhaus)",
+    [
+        _reg_row("Mustermann, Gustav", "4 Feb", "1860 Alt Arcis", "Peter", "Tannberg, Rosina"),
+        *_PADDING_ROWS,
+    ],
+)
+_REPAIR_SECOND_REGISTER = _register(
+    "Alt Arcis Birth Records, 1855-1865 (R. Vennhaus)",
+    [
+        _reg_row("Mustermann, Gustav", "4 Feb", "1860 Alt Arcis", "Peter", "Kessler, Rosine"),
+        *_PADDING_ROWS,
+    ],
+)
+
+
+def _new_graph() -> PersonGraph:
+    return PersonGraph()
+
+
+def _subject(graph: PersonGraph, given: str, surname: str) -> Person:
+    return graph.get_or_create_person(given, surname, _VARIANTS, 0)
+
+
+def _hit(graph: PersonGraph, subject: Person, text: str, url: str) -> None:
+    crawl.process_search_hit(
+        graph, subject, subject.primary_given, subject.primary_surname,
+        text, url, 0, config=None,
+        variant_table=_VARIANTS, logger=_LOG, queue=None,
+    )
+
+
+def _two_generations() -> PersonGraph:
+    graph = _new_graph()
+    peter = _subject(graph, "Peter", "Mustermann")
+    _hit(graph, peter, _SHEET_ELDER, _URL_ELDER)
+    _hit(graph, peter, _SHEET_YOUNGER, _URL_YOUNGER)
+    return graph
+
+
+def _people_named(graph: PersonGraph, given: str, surname: str) -> list[Person]:
+    return [
+        person for person in graph.people()
+        if person.primary_given == given and person.primary_surname == surname
+    ]
+
+
+def _parent_names(graph: PersonGraph, child: Person) -> set[tuple[str, str, str | None]]:
+    return {
+        (
+            graph.get_person(pid).primary_given,
+            graph.get_person(pid).primary_surname,
+            graph.get_person(pid).birth_year,
+        )
+        for pid in graph.parents_of(child.id)
+    }
+
+
+def test_generation_correcting_row_carries_the_statement_pair_to_the_primary_site(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For a generation-correcting row the resolved-id pair stays withheld,
+    but the statement pair reaches the primary child-identity site, and both
+    facts of the row land on ONE child identity with the row's couple."""
+    graph = _two_generations()
+    calls: list[dict] = []
+    original = PersonGraph.resolve_child_identity_suffix_for_parent_conflict
+
+    def spy(self, *args, **kwargs):
+        calls.append(dict(kwargs))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        PersonGraph, "resolve_child_identity_suffix_for_parent_conflict", spy,
+    )
+    emil = _subject(graph, "Emil", "Mustermann")
+    _hit(graph, emil, _ROW_ONLY_REGISTER, _URL_ROW_ONLY)
+
+    statement_calls = [
+        call for call in calls
+        if call.get("parent_pair_ids") is None
+        and call.get("parent_pair_statements") is not None
+    ]
+    assert statement_calls, (
+        "a generation-correcting row must hand its statement pair to the "
+        "primary child-identity site"
+    )
+    assert len(statement_calls) >= 2, (
+        "both parent-side facts of the row must reach the primary site with "
+        f"the statement pair, got {len(statement_calls)}"
+    )
+
+    emils = _people_named(graph, "Emil", "Mustermann")
+    assert len(emils) == 1, "the row's two facts must not scatter the child"
+    parents = _parent_names(graph, emils[0])
+    assert ("Peter", "Mustermann", "15 May 1844") in parents
+    assert ("Rosine", "Kessler", "1 Jan 1832") in parents
+
+
+def test_a_repair_row_moves_the_couple_instead_of_minting_a_duplicate_child() -> None:
+    """A row correcting an earlier wrong-generation attachment keeps its
+    statement pair withheld at the primary site, so the completed stale
+    couple is repaired on one identity rather than split into two."""
+    graph = _two_generations()
+    gustav = _subject(graph, "Gustav", "Mustermann")
+    _hit(graph, gustav, _REPAIR_FIRST_REGISTER, _URL_REPAIR_FIRST)
+
+    stale = _people_named(graph, "Gustav", "Mustermann")
+    assert len(stale) == 1, "precondition: the stale couple completes one child"
+    assert ("Peter", "Mustermann", "1 Jan 1809") in _parent_names(graph, stale[0])
+    assert ("Rosina", "Tannberg", "1 Jan 1810") in _parent_names(graph, stale[0])
+
+    _hit(graph, gustav, _REPAIR_SECOND_REGISTER, _URL_REPAIR_SECOND)
+
+    gustavs = _people_named(graph, "Gustav", "Mustermann")
+    assert len(gustavs) == 1, (
+        "the repair must move the couple onto the existing child, never mint "
+        f"a duplicate same-named node (got {len(gustavs)})"
+    )
+    parents = _parent_names(graph, gustavs[0])
+    assert parents == {
+        ("Peter", "Mustermann", "15 May 1844"),
+        ("Rosine", "Kessler", "1 Jan 1832"),
+    }
