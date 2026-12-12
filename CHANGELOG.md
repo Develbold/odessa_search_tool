@@ -4,6 +4,17 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
+## 0.6.0 — 2026-12-12
+
+### Added
+
+- **Name statement facts.** A person's name now travels as its own cited fact:
+  `STATEMENT_FIELDS` gains `name` and `name_surname`, minted from the family-sheet
+  rows that already supply relative birth data. Each name carries a content-derived
+  stable id, deduplicates on `(field, value, document_url)`, and keeps its own
+  source quotation, so a relative's name is no longer only the display string of a
+  relation fact. Names whose citation lacks a document URL or quotation are dropped.
+
 ## 0.5.1 — 2026-12-09
 
 ### Fixed
