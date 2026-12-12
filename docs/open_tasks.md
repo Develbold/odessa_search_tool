@@ -13030,12 +13030,24 @@ line was written). This reproduces the pre-loop miss count measured in
 section 113's recipe lineage (5,049), so the December engine state did not
 drift the traversal before the loop started.
 
-**Warm round 1.** In progress at write time: 5,049 entries queued at the
-default 1.0 s delay; the warmer's 100-heal progress line reads
-`healed=100 already_cached=0 http_error=0 network_failed=0` after ~99 s, i.e.
-~1 request/second and roughly 85 minutes for the full round. The pass is a
-single resumable background process; an interrupted pass resumes from the
-cache for free and heals nothing twice.
+**Warm round 1.** Complete: `round1_warm.json` reads `misses_total=5049`,
+`healed=4848`, `already_cached=201`, `warmed_attempted=4848`, `http_error=0`,
+`network_failed=0`, `not_attempted=0`, `exit=0` -- every one of the 5,049
+recorded misses is now served from the cache, with no permanent miss. The
+pass ran at the default 1.0 s delay; it is a resumable background process and
+an interrupted pass resumes from the cache for free (the 201 already-cached
+entries are the resume path proven in the same round).
+
+**Round 2 (record replay, in flight).** Launched into a fresh
+gitignored `r2` dir with the same recipe as round 1 (`--on-miss empty404`,
+`--record-misses round2_misses.jsonl`, `--report-json round2_replay.json`).
+At 10 minutes of wall clock the run was still in its search phase and
+`round2_misses.jsonl` held **0** lines -- the healed round-1 cache covered
+every request reached so far. The run is a detached, resumable process;
+its report is the round-2 miss count the loop branches on. If it reports
+`misses_recorded=0`, the next step is the final certificate below; if it
+reports a nonzero count, warm `round2_misses.jsonl` at `--delay 1.0` and
+record round 3.
 
 **Rounds still owed (pick up here).**
 
