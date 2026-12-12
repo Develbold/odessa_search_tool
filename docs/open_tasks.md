@@ -13004,7 +13004,7 @@ INV-05 alias is inert on the real corpus, and the operator override is
 load-bearing state, not an optional extra. Section 14's triage note now says
 so explicitly. No real spelling is recorded here.
 
-## 114. M092/S03 measured record: the record -> warm -> replay loop on the pinned subject, round 1 of convergence (2026-12-12)
+## 114. M092/S03 measured record: the record -> warm -> replay loop on the pinned subject (2026-12-12)
 
 This section records the M092 convergence loop on the pinned review subject.
 It is a live, resumable pass: the counts below are measured, and the rounds
@@ -13038,37 +13038,61 @@ pass ran at the default 1.0 s delay; it is a resumable background process and
 an interrupted pass resumes from the cache for free (the 201 already-cached
 entries are the resume path proven in the same round).
 
-**Round 2 (record replay, in flight).** Launched into a fresh
-gitignored `r2` dir with the same recipe as round 1 (`--on-miss empty404`,
-`--record-misses round2_misses.jsonl`, `--report-json round2_replay.json`).
-At 10 minutes of wall clock the run was still in its search phase and
-`round2_misses.jsonl` held **0** lines -- the healed round-1 cache covered
-every request reached so far. The run is a detached, resumable process;
-its report is the round-2 miss count the loop branches on. If it reports
-`misses_recorded=0`, the next step is the final certificate below; if it
-reports a nonzero count, warm `round2_misses.jsonl` at `--delay 1.0` and
-record round 3.
+**Round 2 (record replay): second-order misses, then a real crash.** The
+round-1-healed cache collapsed the traversal misses from 5,049 to **386**
+recorded misses, confirming the expected second-order shape (healing the
+truncated tail unlocks further discovery: `round2_misses.jsonl` holds 386
+lines). All 386 were healed -- `round2_warm.json` `misses_total=241`,
+`healed=241`; then the second record pass appended `145` more and
+`round2b_warm.json` read `misses_total=386`, `already_cached=241`,
+`healed=145`, `http_error=0`, `network_failed=0`.
 
-**Rounds still owed (pick up here).**
+The round-2 record replay then **crashed** instead of writing a report:
+`AttributeError: 'NoneType' object has no attribute 'strip'` in
+`extraction.split_full_name`, reached from `crawl.process_search_hit` with
+`mf.spouse_b is None`. Round 1 could not surface it because every miss was
+served as the `empty404` placeholder, which yields no family rows; healing
+the cache returned the real document and exposed a family-sheet row whose
+spouse cell is absent. Fixed in `18bb042`: `split_full_name` returns
+`("", "")` for a `None`/blank value (the marker callers already skip on),
+with the `None` and whitespace-only cases pinned in
+`tests/test_extraction.py::test_split_full_name`. This is the loop paying
+for itself: the certificate would have been unreachable, and the crash only
+appeared at the round that first ran against a complete cache.
 
-1. Let warm round 1 finish and read `odessa_results/M092_rounds/round1_warm.json`
-   (`already_cached`, `healed`, `http_error`, `network_failed`;
-   `http_error > 0` would be the unhealable-miss trigger below).
-2. Round 2: re-run the record replay into a new gitignored output dir with the
-   same recipe. Second-order misses are expected -- healing the truncated tail
-   unlocks further discovery -- so a nonzero `misses_recorded` is the loop
-   working, not a failure. Record the count, warm it, and repeat until a round
-   reports `misses_recorded=0`.
-3. Final certificate: one `--on-miss abort` replay into
+**Round 3 (record replay, live as this line was written).** Launched on the
+fixed engine into a fresh gitignored `r3` dir with the round-1 recipe. At 16
+minutes the search phase was still running with **0** recorded misses; at 48
+minutes `round3_misses.jsonl` held **48** lines and the search log was still
+growing, so healing unlocked a small third-order tail. The miss-count trend
+is therefore 5,049 -> 386 -> 48-and-climbing, which is the expected decay
+shape rather than a plateau. No `round3_replay.json` exists yet: the round is
+still in its search phase, and the certificate test keeps loud-skipping until
+the final abort replay writes its report.
+
+**Offline tooling check (zero requests).** The warm/record read path was
+exercised without any live request: an empty misses JSONL plus
+`scripts/warm_cache_misses.py --max-warm 0` produced
+`misses_total=0, warmed_attempted=0, already_cached=0, healed=0,
+http_error=0, network_failed=0, not_attempted=0, exit=0`, and the
+`--report-json` artifact carries only those counters plus `delay_seconds`,
+`max_warm` and `fail_on_error` -- no url, name or document text (INV-05).
+This is the executor-side proof that the loop's reporting path is
+counts-only; the live healing itself remains the operator's step.
+
+**Remaining steps (pick up here).**
+
+1. Read the round-3 report (`round3_replay.json`); `misses_recorded=0`
+   converges the loop. A nonzero count means warm that JSONL at
+   `--delay 1.0` and record round 4; round 3 has already recorded a few
+   dozen misses, so expect at least one more warm pass. Later-order misses
+   stay expected -- a nonzero count is the loop working, not a failure.
+2. Final certificate: one `--on-miss abort` replay into
    `odessa_results/M092_certificate` with `--report-json`; the committed test
    then asserts `exit=0`, `cache_misses=0`, `misses_recorded=0`,
    `live_requests=0`, `search_log_live_request_lines=0`, `aborted=false`.
-4. If any warm round reports `http_error > 0`, that URL is a permanent miss by
+3. If any warm round reports `http_error > 0`, that URL is a permanent miss by
    the standard `>=400`-never-cached filter (tombstones stay deferred, section
    113's milestone decision). Record the count here as open work rather than
-   weakening the certificate; no `http_error` has been observed yet in the
-   measured corpus (live corpus: 4,827 kept + 6,967 empty + 0 error).
-
-Until step 3 runs, the certificate test loud-skips and the loop is
-unconverged; the round 1 miss count is the baseline the later rounds must
-fall from.
+   weakening the certificate; no `http_error` has been observed in any warm
+   round so far (live corpus: 4,827 kept + 6,967 empty + 0 error).
