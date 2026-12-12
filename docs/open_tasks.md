@@ -12806,3 +12806,153 @@ baseline raise would freeze a corpus-review artifact the operator has not
 confirmed as final. The existing floor is green and unchanged; a future
 operator review should decide whether to pin the larger reviewed set.
 Counts and a digest only; no names, places, urls or document text.
+
+## 111. M091/S03 measured record: the register-backed residual is still 4 after the statement-atomic pair gate and the primary-site statement pair (2026-12-11)
+
+S03's T01 made the resolver's pair-atomic entry gate statement-atomic (a
+complete stated pair splits even when the resolved-id pair is incomplete)
+and T02 let the row's statement pair reach the primary child-identity site
+for generation-correcting rows (withheld only for a true stale-generation
+repair). This section records what that did to counter 20
+(`parent_pair_scatter_register_pairs`) on the same warm-cache replay shape
+as sections 106, 108 and 109. **The slice's zero target is NOT met: the
+register-backed count is 4 of 31, unchanged from S01/S02.**
+
+**The replay.** `scripts/reexport_cache_only.py` for the same pinned review
+subject, tree-search depth 2, 5 generations up, budget 5,000,
+`--on-miss empty404`, into a fresh gitignored export directory
+(`odessa_results/M091_replay_s03`; subject only as runtime args, INV-05),
+provenance via `--report-json`. Report JSON (name-free):
+
+| field | value |
+| --- | --- |
+| `cache_hits` | 30015 |
+| `cache_misses` | 5049 |
+| `misses_served` | 5049 |
+| `live_requests` | 0 |
+| `search_log_live_request_lines` | 0 |
+| `degraded` | true |
+| `aborted` | false |
+| `exit` | 0 |
+
+The replay is complete-but-degraded (every miss served the 404-like empty
+response; a live request is structurally impossible under the sentinel
+session). Export shape: 14,471 people / 38,832 relationships on 5,048 used
+budget slots. The hit/traversal shape differs from S01/S02 (22,764 hits,
+11,075-11,114 people) -- the identity-resolution changes alter the graph,
+which changes the ancestors-first walk and therefore which cached
+documents are fetched -- so the counter-19 population moved with it
+(270 -> 363 pairs) and the bucket comparison is not a strict subset.
+
+**Counter 19/20 before/after** (`scripts/report_identity_defects.py
+--export-dir odessa_results/M091_replay_s03`, exit 0):
+
+| measure | S01 baseline (section 106) | S02 (section 108) | S03 (this run) |
+| --- | --- | --- | --- |
+| `parent_pair_scatter_pairs` | 25 of 256 | 22 of 270 | 31 of 363 |
+| `parent_pair_scatter_register_pairs` | **4 of 25** | **4 of 22** | **4 of 31** |
+| document classes | `register_table=4 no_register_table=21` | `register_table=4 no_register_table=18` | `register_table=4 no_register_table=27` |
+| `both_parents_one_node` | 96 | 133 | 190 |
+| `non_complementary` | 130 | 111 | 137 |
+| `different_document` | 5 | 4 | 4 |
+| `direct_edge` | 0 | 0 | 1 |
+| `stable_id_empty` | 0 | 0 | 0 |
+
+**Register-backed digests.** The four digests section 109 recorded were
+`3c53cf9b4c97 455becc4d83f 6351e5baffeb 7cbca396309d`. On the S03 replay
+`3c53cf9b4c97` is gone, but three survive verbatim:
+
+```
+455becc4d83f 6351e5baffeb 7cbca396309d
+```
+
+The count staying at 4 while one digest left and the population grew means
+at least one *new* register-backed pair replaced the retired one; the
+S03 export's digest line also carries `ac76cf9b7dcc` (first seen in S02).
+So the T01/T02 seams repaired some surface (one digest retired) but did not
+close the register-backed mechanism: 3 of the 4 recorded register targets
+are still distributed across two same-identity child nodes, one carrying
+only the register father edge and the other only the register mother edge,
+both citing the same register-table document.
+
+**Status and next step (blocking).** This is a rework blocker for S03, not a
+zero: the acceptance census must not be lowered. The remaining three
+register digests need the same id-hashed, name-free resolver-call
+instrumentation section 109 used (caller site + pair completeness +
+generation-correcting / withheld-cell flags per register-backed pair) to
+name the surviving mechanism before another engine change. Candidate
+mechanisms still consistent with the S03 code: a register row whose
+co-parent cell is positively withheld (`co_parent_cell_withheld`) so no
+statement pair is built; a true stale-generation repair row where T02
+deliberately withholds the statement pair at the primary site; and a row
+whose statement pair is incomplete (one matchable cell) so the gate falls
+back to the node-id comparison. The finding is left open for S03 replan;
+nothing here claims the scatter is closed. Counts, class names and digest
+prefixes only; no names, places, urls or document text.
+
+## 112. Same-name split fixed by two given-name variant groups; measured on the warm-cache replay (2026-12-11)
+
+A same-person split found while inspecting a family closure was traced to a
+gap in the curated given-name variant table, not to the M091 pair/statement
+work and not to the December upstream merge. This section records the fix
+and its measured effect. Given-name pairs only; no full personal names,
+places, urls or document text.
+
+**The split.** One household block lists a child as `Salome`, with the
+father but no per-child mother or sex; another block lists the same child
+(same day-level birth date and place) as `Salomea`, with both parents and
+sex F. `person_identity_key` resolves only identical normalized names or
+curated `given_name_groups`, and INV-02 forbids edit-distance matching, so
+the two spellings minted two Person nodes. `person_stable_id` is name key
+plus vitals, so the two nodes also carry different content stable ids --
+which is why the M091 scatter counters (keyed on shared stable id or a
+canonical name key) never saw them as one identity. The duplicate was
+identical in the S01, S02 and S03 replays, so it predates all of them.
+
+A second, adjacent split was a mother's given name: `Karoline` in one
+document, `Karolina` in another. The table already carries the same
+morphological pattern (`Elisabeth/Elisabetha`, `Rosine/Rosina`,
+`Sophie/Sophia`, `Juliana/Julianna`), so both gaps are omissions rather
+than a new policy.
+
+**The fix.** Added two reviewed groups to `odessa_tool/data/name_variants.json`
+`given_name_groups`: `["Salome", "Salomea"]` and
+`["Karoline", "Karolina"]`. Extended
+`tests/test_normalization.py::test_new_given_name_variant_pairs_merge` with
+both pairs and added two focused regression tests using the synthetic
+surname `Mustermann` (INV-05): the sheet/register spelling pair must resolve
+to one key with the first-listed canonical spelling.
+
+**Measured on a fresh warm-cache replay** (`scripts/reexport_cache_only.py`,
+tree-search depth 2, 5 generations up, budget 5,000, `--on-miss empty404`,
+`--report-json`, into the gitignored `odessa_results/M091_variant_replay`):
+exit=0, cache_hits=33197, cache_misses=5049, misses_served=5049,
+live_requests=0, search_log_live_request_lines=0, degraded=true,
+aborted=false. Export shape 16,725 people / 44,210 relationships, 5,048
+requests, 776 searched persons (the S03 replay: 14,471 / 38,832 / 711).
+
+| check | before (S03 export) | after (variant replay) |
+| --- | --- | --- |
+| the child identity | two nodes: one father-only/no sex/no mother, one both-parents/sex F | **one** node: father, mother, sex F, spouse edge, 10 Feb 1898 |
+| the mother identity pair | two nodes (`Karoline` / `Karolina`) | one node (canonical `Karoline`) |
+| `parent_pair_scatter_pairs` | 31 of 363 | 37 of 386 |
+| `parent_pair_scatter_register_pairs` | 4 of 31 | 4 of 37 |
+| `same_name_split_fragments` | 132 | 136 |
+| `name_birth_collisions` | 1,006 / 2,149 nodes | 825 / 1,790 nodes |
+| `hollow_duplicate_pairs` clean | 205 | 190 |
+
+The duplicate node is gone and the corrected identity now carries both
+parents, the sex and the marriage edge. The export did **not** shrink: the
+identity merge changes the graph, which changes the ancestors-first search
+set, so the replay reached more people (776 vs 711 searched) at the same
+request budget. This is the documented identity/search-set coupling (see
+the M054 A/B note in section 50), not a regression in the fix: the total is
+dominated by traversal drift, while the split itself is closed and the
+name+birth collision node count fell.
+
+**Test status.** Full offline suite: 5,665 passed, 2 skipped, 2 xfailed. The
+only three failures are the parked M091/S03 replay-census acceptance tests,
+which assert the still-unmet zero register-backed scatter (section 111);
+they are red before and after this data change and are the parked milestone's
+evidence, not a regression. The gate revalidation record remains owed as the
+next section when M091 is resumed.

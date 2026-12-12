@@ -142,6 +142,14 @@
     [
       "Magdalena",
       "Magdalene"
+    ],
+    [
+      "Salome",
+      "Salomea"
+    ],
+    [
+      "Karoline",
+      "Karolina"
     ]
   ],
   "_place_comment": "place_groups works the same way, for place names: birth place is an identity discriminator, and the Koblenz family sheets and the vital registers spell the same Bessarabian village differently (Arzis vs Arcis), which used to split one person into two. Reviewed by hand from docs/place_groups_review.txt; spellings are in their reviewed display casing (Title Case, Roman-numeral suffixes upper) and the first spelling is the stored/exported naming, while identity matching normalises case and punctuation first. A differing Alt/Neu/Woltstift/Klein/Ober/Unter qualifier means a different village however similar the spelling, so this list cannot be generated from a similarity threshold. Era renames join a group as members when documented (Alt-Posttal's Soviet rename appears in records as Malojaroslawetz II, Wittenberg's as Malojaroslawetz I); the review file notes whether a member is a post-rename era name rather than a transcription variant.",
