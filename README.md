@@ -1536,6 +1536,59 @@ odessa-tool cache invalidate --category "History Books"
 odessa-tool cache reconstruct --names-file my_names.txt
 ```
 
+#### Replay-cache verification: record, warm, replay
+
+A cache-only replay can never fetch: it records every miss and either stops
+(`--on-miss abort`, the default) or completes degraded (`--on-miss empty404`).
+`scripts/warm_cache_misses.py` is the other half: it reads that record and
+heals it through a real `PoliteSession`, so the next replay is all hits. The
+protocol is three steps, with the first two repeated until a round records
+nothing:
+
+1. **Record.** Run the replay with `--record-misses PATH` (and, for a round
+   meant to continue, `--on-miss empty404`; `--on-miss abort` records the miss
+   it stops on too). `--report-json` writes the same name-free provenance as
+   data:
+
+   ```bash
+   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
+     --contact <contact> --output-dir odessa_results --cache-dir .odessa_cache \
+     --on-miss empty404 --record-misses odessa_results/misses.jsonl \
+     --report-json odessa_results/replay.json
+   ```
+
+2. **Warm.** Feed that JSONL to the warmer. It replays each recorded
+   `method`/`url`/`params`/`data` through the real polite session, so the
+   cache key, the write path and the delay/User-Agent/retry stack are the
+   crawl's own -- never reimplemented. An entry already in the cache is
+   skipped for free (a re-run heals nothing; an interrupted pass resumes
+   where it stopped), and `--max-warm` caps new fetches only:
+
+   ```bash
+   python scripts/warm_cache_misses.py --misses odessa_results/misses.jsonl \
+     --contact <contact> --cache-dir .odessa_cache --delay 1.0 \
+     --max-warm 500 --report-json odessa_results/warm.json
+   ```
+
+   The round report is counts only: `already_cached`, `healed`, `http_error`,
+   `network_failed`. `>=400` answers are reported as `http_error` and are
+   never written to the cache -- the standard filter, so such a URL can never
+   heal and stays a miss; `--fail-on-error` makes the warmer exit non-zero on
+   it or on a transport failure.
+
+3. **Replay.** Re-run step 1 without `--record-misses` and check
+   `misses_recorded=0`; repeat record/warm while it is not. Finish with a
+   default `--on-miss abort` replay as the certificate: exit 0, zero live
+   requests, zero misses.
+
+**Consent and pacing.** Warming is a user-consented, agent-executed live
+step: after the operator consents, the agent runs the whole pass. It is a
+one-time cost for the pinned subject -- roughly 5-8k requests at 1s pacing --
+and the contact string arrives only as a runtime argument, never as tracked data.
+Second-order misses are expected: a healed search response can unlock
+documents the degraded replay never saw, so several rounds are normal. The
+misses JSONL and both report files are gitignored operator state.
+
 **Caveats.** Entries written before the request-record format carry no
 searched name or category, so they appear in an unfiltered `cache list`
 (by URL only) but match no `--name` or `--category` filter. Run
@@ -2431,6 +2484,12 @@ For manual/live verification runs beyond that one automated test, see
 deceased, historically notable Bessarabian Germans (sourced from
 Wikipedia) to try with the CLI yourself. Living people are deliberately
 excluded, and this list is not wired into the automated test suite.
+
+The zero-live replay used to verify engine changes is certified with the
+record -> warm -> replay protocol described under **Replay-cache verification:
+record, warm, replay** in [The response cache](#the-response-cache) above; its
+final `--on-miss abort` replay is the certificate that the warm cache covers
+the traversal.
 
 ## Development
 

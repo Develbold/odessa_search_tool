@@ -23,13 +23,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
 import pytest
 import requests
 
-from odessa_tool import cache_store
+from odessa_tool import cache_store, crawl
 from odessa_tool.config import CrawlConfig
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -544,3 +545,260 @@ def test_summary_line_is_name_free_and_carries_the_counts():
     for expected in ("already_cached=1", "healed=2", "http_error=3",
                      "network_failed=4", "misses_total=11", "exit=0"):
         assert expected in line
+
+
+# ----------------------------------------------------------------------
+# M092/S02 T02: record -> warm -> replay, end to end through both CLIs
+# ----------------------------------------------------------------------
+
+_FORM = {
+    "action_url": "https://example.invalid/hsearch",
+    "method": "post",
+    "query_field_name": "sstring",
+    "category_field_name": "CATEGORY",
+    "category_map": {"Bessarabian Collection": "bessarabian"},
+}
+_DOC_URL = "https://example.invalid/docs/warm_round_trip.txt"
+_RESULTS_PAGE = (
+    "<html><body>\n"
+    f'<h3>File: <a href="{_DOC_URL}">synthetic record</a></h3>\n'
+    "<pre>Wilhelm Gruneberg 1880 synthetic village record</pre>\n"
+    "</body></html>\n"
+)
+_NO_RESULTS_PAGE = (
+    "<html><body><p>No information found in this category.</p></body></html>\n"
+)
+_INERT_DOC = "Synthetic village note with no extractable family relationships.\n"
+
+
+def _fake_discover_form(session, logger):
+    """The search surface is stubbed so the JSONL round-trips only the
+    requests these tests are about (the POST searches and the document GETs
+    those results unlock); everything below discover_form is production."""
+    return dict(_FORM)
+
+
+def _replay_argv(tmp_path: Path, misses: Path, report: Path, on_miss: str,
+                 record: bool = True) -> list[str]:
+    argv = [
+        "--given", "Wilhelm", "--surname", "Gruneberg",
+        "--contact", "test@example.invalid",
+        "--output-dir", str(tmp_path / "out"),
+        "--cache-dir", str(tmp_path / "cache"),
+        "--max-requests", "500",
+        "--max-docs-per-person", "10",
+        "--max-tree-search-depth", "1",
+        "--max-generations", "2",
+        "--on-miss", on_miss,
+        "--report-json", str(report),
+    ]
+    if record:
+        argv += ["--record-misses", str(misses)]
+    return argv
+
+
+def _run_replay(tmp_path: Path, misses: Path, report: Path, on_miss: str,
+                record: bool = True) -> int:
+    _reexport._CacheOnlyReplaySession._on_miss = on_miss
+    _reexport._CacheOnlyReplaySession._record_misses_path = misses if record else None
+    try:
+        return _reexport.main(
+            _replay_argv(tmp_path, misses, report, on_miss, record))
+    finally:
+        _reexport._CacheOnlyReplaySession._on_miss = "abort"
+        _reexport._CacheOnlyReplaySession._record_misses_path = None
+
+
+def _warm_argv(tmp_path: Path, misses: Path, report: Path) -> list[str]:
+    return [
+        "--misses", str(misses),
+        "--contact", "test@example.invalid",
+        "--cache-dir", str(tmp_path / "cache"),
+        "--delay", "0",
+        "--report-json", str(report),
+    ]
+
+
+def _empty_responder(method: str, url: str, kwargs: dict) -> _StubResponse:
+    """The single-round warm: the search answer is the site's own no-results
+    banner, so the replay discovers no document and needs no second round."""
+    if method == "POST" and url == _FORM["action_url"]:
+        return _StubResponse(url, text=_NO_RESULTS_PAGE)
+    raise AssertionError(f"unexpected warm request: {method} {url}")
+
+
+def _warm_responder(method: str, url: str, kwargs: dict) -> _StubResponse:
+    """Serve the warmed search POST with a results page linking one document,
+    and that document with inert text. The results page is what makes the
+    next replay discover a document GET it could not see while degraded."""
+    if method == "POST" and url == _FORM["action_url"]:
+        return _StubResponse(url, text=_RESULTS_PAGE)
+    if method == "GET" and url == _DOC_URL:
+        return _StubResponse(url, text=_INERT_DOC)
+    raise AssertionError(f"unexpected warm request: {method} {url}")
+
+
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_record_warm_replay_heals_every_recorded_miss_and_is_green_under_abort(
+        monkeypatch, tmp_path):
+    """The end-to-end R150 proof: a degraded replay records its misses, the
+    warmer heals them into the same cache directory, and the next replay is
+    a clean, zero-live-request run that a default ``--on-miss abort`` accepts.
+
+    The warmed search answer is a no-results page, so this round is exactly
+    one warm pass; the second-order case is the next test.
+    """
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover_form)
+
+    # 1. Record on a cold cache. Every request is a search POST; empty404
+    #    completes the degraded replay and writes each payload verbatim.
+    record_misses = tmp_path / "misses-1.jsonl"
+    record_report = tmp_path / "replay-1.json"
+    assert _run_replay(tmp_path, record_misses, record_report,
+                       on_miss="empty404") == 0
+    rows = [json.loads(line) for line in
+            record_misses.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert rows and {row["method"] for row in rows} == {"POST"}
+    recorded_report = _read_json(record_report)
+    assert recorded_report["misses_recorded"] == len(rows) > 0
+    assert recorded_report["degraded"] is True
+
+    # 2. Warm those misses through the real PoliteSession (transport stubbed).
+    calls = _install_transport(monkeypatch, _empty_responder)
+    warm_report = tmp_path / "warm-1.json"
+    assert _warm.main(_warm_argv(tmp_path, record_misses, warm_report)) == 0
+    healed = _read_json(warm_report)
+    assert (healed["already_cached"], healed["healed"],
+            healed["http_error"], healed["network_failed"]) == (0, len(rows), 0, 0)
+    assert len(calls) == len(rows)
+    assert len([p for p in (tmp_path / "cache").rglob("*") if p.is_file()]) == len(rows)
+
+    # A second warm pass is the idempotent no-op the protocol relies on.
+    assert _warm.main(_warm_argv(tmp_path, record_misses,
+                                  tmp_path / "warm-1b.json")) == 0
+    again = _read_json(tmp_path / "warm-1b.json")
+    assert again["healed"] == 0 and again["already_cached"] == len(rows)
+    assert len(calls) == len(rows)
+
+    # 3. Replay against the warmed cache: zero misses, green under abort.
+    final_misses = tmp_path / "misses-2.jsonl"
+    final_report = tmp_path / "replay-2.json"
+    assert _run_replay(tmp_path, final_misses, final_report,
+                       on_miss="abort") == 0
+    clean = _read_json(final_report)
+    assert clean["misses_recorded"] == 0
+    assert clean["cache_misses"] == 0
+    assert clean["cache_hits"] == len(rows)
+    assert clean["aborted"] is False and clean["degraded"] is False
+    assert clean["live_requests"] == 0
+    assert clean["search_log_live_request_lines"] == 0
+    assert [line for line in
+            final_misses.read_text(encoding="utf-8").splitlines() if line.strip()] == []
+
+
+def test_a_healed_search_unlocks_a_second_order_document_miss_and_the_loop_converges(
+        monkeypatch, tmp_path):
+    """Second-order misses are expected: on a degraded replay the search POSTs
+    miss, so the documents behind their results are never discovered. Healing
+    the search answers unlocks one document GET, which the next record round
+    captures; healing that converges the loop (misses 3 -> 1 -> 0)."""
+    monkeypatch.setattr(crawl, "discover_form", _fake_discover_form)
+
+    # Round 1: record the cold-cache search POSTs and heal them.
+    misses_1 = tmp_path / "misses-1.jsonl"
+    assert _run_replay(tmp_path, misses_1, tmp_path / "replay-1.json",
+                       on_miss="empty404") == 0
+    search_rows = [json.loads(line) for line in
+                   misses_1.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert search_rows and all(row["method"] == "POST" for row in search_rows)
+
+    calls = _install_transport(monkeypatch, _warm_responder)
+    assert _warm.main(_warm_argv(tmp_path, misses_1, tmp_path / "warm-1.json")) == 0
+    assert _read_json(tmp_path / "warm-1.json")["healed"] == len(search_rows)
+
+    # Round 2: the searches now hit, the unlocked document GET misses.
+    misses_2 = tmp_path / "misses-2.jsonl"
+    assert _run_replay(tmp_path, misses_2, tmp_path / "replay-2.json",
+                       on_miss="empty404") == 0
+    second_rows = [json.loads(line) for line in
+                   misses_2.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert [(row["method"], row["url"]) for row in second_rows] == [
+        ("GET", _DOC_URL),
+    ]
+    assert _read_json(tmp_path / "replay-2.json")["misses_recorded"] == 1
+
+    # The certificate is sensitive to that second-order miss: an abort replay
+    # before the document is healed stops on it instead of passing.
+    assert _run_replay(tmp_path, tmp_path / "misses-abort.jsonl",
+                       tmp_path / "replay-abort.json", on_miss="abort",
+                       record=False) == 1
+    aborted = _read_json(tmp_path / "replay-abort.json")
+    assert aborted["aborted"] is True
+    assert aborted["cache_misses"] == 1 and aborted["degraded"] is False
+
+    # Warm round 2: heal the document GET (the transport call log grows by one).
+    assert _warm.main(_warm_argv(tmp_path, misses_2, tmp_path / "warm-2.json")) == 0
+    second_warm = _read_json(tmp_path / "warm-2.json")
+    assert (second_warm["healed"], second_warm["already_cached"]) == (1, 0)
+    assert len(calls) == len(search_rows) + 1
+
+    # Round 3: the loop has converged; abort is green with zeros.
+    final_misses = tmp_path / "misses-3.jsonl"
+    assert _run_replay(tmp_path, final_misses, tmp_path / "replay-3.json",
+                       on_miss="abort") == 0
+    final = _read_json(tmp_path / "replay-3.json")
+    assert final["misses_recorded"] == 0
+    assert final["cache_misses"] == 0
+    assert final["cache_hits"] == len(search_rows) + 1
+    assert final["aborted"] is False and final["degraded"] is False
+    assert [line for line in
+            final_misses.read_text(encoding="utf-8").splitlines() if line.strip()] == []
+
+
+# ----------------------------------------------------------------------
+# README pin: the documented protocol cannot drift from the script's flags
+# ----------------------------------------------------------------------
+
+_README_WARM_MARKER = "#### Replay-cache verification: record, warm, replay"
+
+
+def _readme_warm_section() -> str:
+    readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+    assert _README_WARM_MARKER in readme, (
+        "README.md lost the warming-protocol subsection; the record -> warm -> "
+        "replay contract is no longer documented")
+    section = readme.split(_README_WARM_MARKER, 1)[1]
+    return section.split("\n## ", 1)[0]
+
+
+def test_readme_documents_every_warmer_flag_and_the_whole_protocol():
+    """The script's own argparse is the source of truth for its flags (the
+    same pattern tests/test_docs_search_order.py uses for --strategy): adding
+    or renaming one fails here instead of silently leaving README stale."""
+    section = _readme_warm_section()
+    source = (_ROOT / "scripts" / "warm_cache_misses.py").read_text(
+        encoding="utf-8")
+    flags = set(re.findall(r'add_argument\("(--[a-z0-9-]+)"', source))
+    assert flags, "could not read the warmer's flags from its argparse calls"
+    for flag in sorted(flags):
+        assert flag in section, (
+            f"README.md's warming subsection does not document {flag}")
+
+    for required in (
+        "scripts/reexport_cache_only.py",
+        "scripts/warm_cache_misses.py",
+        "--record-misses",
+        "--on-miss abort",
+        "misses_recorded=0",
+        "already_cached", "healed", "http_error", "network_failed",
+        ">=400",
+        "user-consented", "agent-executed",
+        "5-8k requests", "1s pacing",
+        "runtime argument", "never as tracked data",
+        "Second-order misses",
+    ):
+        assert required in section, (
+            f"README.md's warming subsection no longer documents {required!r}")
