@@ -1142,7 +1142,7 @@ def test_runner_writes_its_provenance_json_on_an_aborted_run(tmp_path, capsys):
     # fields (the emigration census refuses a report whose flag contradicts
     # its counts); they are still counts/booleans, never a name or a URL.
     assert set(payload) == {
-        "exit", "cache_hits", "cache_misses", "live_requests",
+        "exit", "cache_hits", "cache_misses", "misses_recorded", "live_requests",
         "search_log_live_request_lines", "search_log", "missed_samples",
         "on_miss", "aborted", "misses_served", "degraded",
     }

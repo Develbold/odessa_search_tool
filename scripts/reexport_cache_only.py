@@ -45,15 +45,26 @@ same requests -- only the named pass differs -- so a "before" replay with the
 switch and an "after" replay without it isolate that pass's effect without
 depending on the operator export's own engine vintage.
 
+``--record-misses PATH`` appends one JSON object per cache miss to PATH, with
+the exact payload ``_serve`` received -- ``method``, ``url``, ``params``,
+``data``. Recording happens under BOTH miss policies: an ``abort`` miss is
+recorded and then raises, an ``empty404`` miss is recorded and then answered
+with the synthetic 404, so an aborted run keeps every miss it reached. The
+file is gitignored operator state (the payloads carry the searched names,
+INV-05) and is the input ``scripts/warm_cache_misses.py`` heals from; the
+in-memory 20-sample stdout list stays for quick diagnosis only. Recording is
+append-only: a miss is never written to the response cache by this runner.
+
 ``--report-json PATH`` writes the run's own provenance as one name-free JSON
-object (exit code, cache hit/miss counts, live-request counts, the search
-log's live-request line count, the log's filename, the miss sample count,
-``misses_served`` and a producer-side ``degraded`` boolean that is true
-exactly when at least one miss was served). It is written on an aborted run
-too, so a consumer never has to scrape stdout; ``scripts/m064_replay_census.py``
-reads it when present and falls back to the printed lines otherwise, and
-``scripts/m062_emigration_census.py`` refuses a report whose ``degraded`` flag
-contradicts the counts it carries. Write it to a gitignored location.
+object (exit code, cache hit/miss counts, ``misses_recorded``, live-request
+counts, the search log's live-request line count, the log's filename, the
+miss sample count, ``misses_served`` and a producer-side ``degraded`` boolean
+that is true exactly when at least one miss was served). It is written on an
+aborted run too, so a consumer never has to scrape stdout;
+``scripts/m064_replay_census.py`` reads it when present and falls back to the
+printed lines otherwise, and ``scripts/m062_emigration_census.py`` refuses a
+report whose ``degraded`` flag contradicts the counts it carries. Write it to
+a gitignored location.
 
 Usage:
   python scripts/reexport_cache_only.py --given <given> --surname <surname> \
@@ -97,6 +108,16 @@ class _NoNetworkSentinel:
         )
 
 
+class MissRecordingError(RuntimeError):
+    """``--record-misses`` could not append a miss to its JSONL.
+
+    The recording request is the point of the run (it feeds the warmer), so
+    an unwritable path stops the replay loudly instead of silently dropping
+    the payload the operator asked to keep. The message names the path and
+    the request method/URL only -- never the POST body (INV-05).
+    """
+
+
 class _CacheOnlyReplaySession(PoliteSession):
     """Serves every request from the on-disk cache; never touches the net.
 
@@ -104,6 +125,12 @@ class _CacheOnlyReplaySession(PoliteSession):
     accounting). Misses either raise (``--on-miss abort``) or return a
     404-like empty response (``--on-miss empty404``) -- a miss is never
     written to the cache, so the operator's warm cache is left untouched.
+
+    When ``record_misses_path`` is set, EVERY miss is appended losslessly to
+    that JSONL as ``{method, url, params, data}`` before the miss policy
+    runs, so an aborted run keeps every miss it reached (M092/S01). The
+    file is gitignored operator state; the payloads carry searched names,
+    which is why no payload ever reaches stdout or the report (INV-05).
     """
 
     def __init__(self, config: CrawlConfig, logger) -> None:
@@ -111,6 +138,40 @@ class _CacheOnlyReplaySession(PoliteSession):
         self.session = _NoNetworkSentinel()  # type: ignore[assignment]
         self.cache_misses = 0
         self.missed_urls: list[str] = []
+        # main() sets the class attribute before the crawl starts; a test may
+        # instead assign the instance attribute directly.
+        self.record_misses_path: Path | None = self._record_misses_path
+        self.misses_recorded = 0
+        self._record_misses_dir_ready = False
+
+    _record_misses_path: Path | None = None
+
+    def _record_miss(self, method: str, url: str, params: dict | None,
+                     data: dict | None) -> None:
+        """Append one miss verbatim; the payloads are recorded as received.
+
+        No normalisation: an absent ``params`` is written as JSON null and an
+        empty dict as ``{}``, so the warmer replays byte-identical inputs and
+        the cache-key derivation matches. The file is opened/closed per miss
+        and flushed by the close, so a crash or abort leaves every already
+        recorded line on disk.
+        """
+        path = self.record_misses_path
+        if path is None:
+            return
+        payload = {"method": method, "url": url, "params": params, "data": data}
+        try:
+            if not self._record_misses_dir_ready:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self._record_misses_dir_ready = True
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+        except OSError as exc:
+            raise MissRecordingError(
+                f"--record-misses could not append to {path} for {method} {url}: "
+                f"{exc.strerror or exc} -- no live request was issued"
+            ) from exc
+        self.misses_recorded += 1
 
     def _serve(self, method: str, url: str, params: dict | None,
                data: dict | None) -> _CachedResponse:
@@ -126,6 +187,9 @@ class _CacheOnlyReplaySession(PoliteSession):
         self.cache_misses += 1
         if len(self.missed_urls) < 20:
             self.missed_urls.append(f"{method} {url}")
+        # Record before the policy branch: the abort policy raises next, and
+        # the miss it stopped on must still be in the operator's JSONL.
+        self._record_miss(method, url, params, data)
         if self._on_miss == "abort":
             raise CacheMissError(
                 f"cache miss on {method} {url} -- the warm cache does not "
@@ -211,6 +275,13 @@ def _build_report(
       ``--on-miss empty404`` replay is therefore marked degraded by its own
       producer, so a consumer cannot mistake completion for a clean replay.
 
+    ``misses_recorded`` counts the misses appended to ``--record-misses``
+    (0 when recording was not requested, ``None`` when the crawl never
+    produced a session). On a completed recorded run it equals
+    ``cache_misses``; on an aborted run it equals the misses reached so far,
+    which is one more than ``misses_served`` (the aborting miss was recorded
+    but not answered).
+
     Counts and reason strings only -- never a URL, a query body or a person
     name (INV-05).
     """
@@ -220,6 +291,7 @@ def _build_report(
         "exit": rc,
         "cache_hits": session.cache_hit_count if session is not None else None,
         "cache_misses": misses,
+        "misses_recorded": session.misses_recorded if session is not None else None,
         "live_requests": 0 if session is not None else None,
         "search_log_live_request_lines": live,
         "search_log": log_name,
@@ -317,6 +389,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report-json", type=Path, default=None,
                         help="write the run's name-free provenance as JSON here "
                              "(written on an aborted run too; gitignored location)")
+    parser.add_argument("--record-misses", type=Path, default=None, metavar="PATH",
+                        help="append every cache miss (method, url, params, data) "
+                             "as one JSON object per line to PATH -- gitignored "
+                             "operator state, the input scripts/warm_cache_misses.py "
+                             "heals from. Off by default; recording is append-only "
+                             "and never writes the response cache.")
     parser.add_argument("--on-miss", choices=["abort", "empty404"], default="abort",
                         help="abort: fail loudly on the first cache miss; "
                              "empty404: complete the run degraded (report misses)")
@@ -325,6 +403,19 @@ def main(argv: list[str] | None = None) -> int:
     argv_cli = _build_cli_argv(args)
 
     _CacheOnlyReplaySession._on_miss = args.on_miss
+    _CacheOnlyReplaySession._record_misses_path = args.record_misses
+    if args.record_misses is not None:
+        # Fail before the crawl if the operator-state path is unusable: a run
+        # whose recording silently could not start would waste the replay and
+        # leave nothing for the warmer to heal.
+        try:
+            args.record_misses.parent.mkdir(parents=True, exist_ok=True)
+            with open(args.record_misses, "a", encoding="utf-8"):
+                pass
+        except OSError as exc:
+            print(f"reexport_cache_only: cannot open --record-misses "
+                  f"{args.record_misses}: {exc.strerror or exc}")
+            return 1
     original = crawl.PoliteSession
     holder: list[_CacheOnlyReplaySession] = []
 
@@ -342,6 +433,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"reexport_cache_only: ABORTED on cache miss: {exc}")
         rc = 1
         aborted = True
+    except MissRecordingError as exc:
+        # Recording was requested and the JSONL could not be written: the
+        # operator state the warmer needs would silently lose a payload, so
+        # the replay stops instead of reporting a run it cannot document.
+        print(f"reexport_cache_only: ABORTED on miss recording: {exc}")
+        rc = 1
+        aborted = True
     finally:
         crawl.PoliteSession = original  # type: ignore[attr-defined]
 
@@ -350,6 +448,9 @@ def main(argv: list[str] | None = None) -> int:
     if session is not None:
         print(f"reexport_cache_only: cache_hits={session.cache_hit_count} "
               f"cache_misses={session.cache_misses} live_requests=0 (sentinel session)")
+        if args.record_misses is not None:
+            # Count only -- the payloads live in the operator-state JSONL.
+            print(f"reexport_cache_only: misses_recorded={session.misses_recorded}")
         for missed in session.missed_urls:
             print(f"reexport_cache_only: MISS {missed}")
 
