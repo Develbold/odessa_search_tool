@@ -10,7 +10,10 @@ deferred per INTENT C5 (owner ruling 2026-12-04) -- no PR filed, no push
 > anchors are snapshots of the v0.4.0 tag. The upstream main has since merged
 > its M077 data-quality, M078 spouse-gate, and M080 identity-disambiguation
 > lines; each request should be re-anchored against the current main before any
-> future filing. The prepared-state deferral (INTENT C5) is unchanged.
+> future filing. The prepared-state deferral (INTENT C5) is unchanged. Amended 2026-12-11: the delivery
+status block below is recorded by the consuming pipeline, and one FR-04
+follow-up issue was filed per owner ruling (#40); the deferral otherwise
+stands.
 
 ## Conventions
 
@@ -34,6 +37,34 @@ replaced a hand-parsed log stream with a persisted, counts-only artifact,
 and the `write_tier_histogram` docstring at :5518-5565 states the
 motivation. The requests below ask for the same treatment for the
 remaining consumers.
+
+## Status — verified at v0.5.1 (tag `a55bfa02dac44d29a757d8f6bfa0ed4167c96eee`)
+
+Re-anchored and verified by the consuming pipeline (2026-12-10) against the
+released tag; the engine test suite was executed at the tag — 5434 passed,
+15 skipped, 2 xfailed, exit 0. Delivery status:
+
+- FR-01 chronicle-format parser — **delivered** (`odessa_tool/parsers_chronicle.py`;
+  commits `3fe3bbf`, `2c81012`, `2033a32`; tests
+  `test_non_bessarabian_chronicle.py`, `test_registers_chronicle.py`).
+- FR-02 child-own-name terminal-subject search — **delivered**
+  (`CrawlConfig.derive_child_search_subjects=True`, `config.py:136`; crawl
+  enqueue `crawl.py:4651-4714`, commit `e304456`; CLI rollback `cli.py:317`).
+- FR-03 married-name search semantics — **delivered**
+  (`CrawlConfig.alternate_surname_search=True`, `config.py:150`;
+  run_crawl-enqueue after hits `crawl.py:6643-6647`; CLI rollback
+  `cli.py:331`; PR #18 merge `1b96b7a`).
+- FR-05 per-document fetch outcome — **delivered** (`session.fetch_outcomes`,
+  `http_client.py:126`; persisted `<base>_fetch_outcomes.json`;
+  commands `cacd4ed`, `422b5e2`, `8b7d400`).
+- FR-06 structured terminal run summary — **delivered**
+  (`RUN_SUMMARY_SUFFIX`/`write_run_summary`,
+  `crawl.py:6010,6155,6965-6988`; commands `99e11cb`, `29321a8`).
+- FR-04 per-category search outcome events — **partial**: the counts-only
+  record `{"category","orders_attempted","hits","kept","outcome"}` plus
+  `<base>_search_outcomes.json` landed (commands `f2384f6`, `4f42863`); the
+  asked `orders` name list is intentionally not recorded (INV-05
+  counts-only). Follow-up issue: #40 (filed 2026-12-11).
 
 ---
 
