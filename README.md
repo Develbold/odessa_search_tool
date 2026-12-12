@@ -1581,6 +1581,35 @@ nothing:
    default `--on-miss abort` replay as the certificate: exit 0, zero live
    requests, zero misses.
 
+**The pinned certificate.** Write the final abort replay's report to
+`odessa_results/M092_certificate/replay_report.json` (the whole directory is
+operator state and gitignored):
+
+```bash
+python scripts/reexport_cache_only.py --given <given> --surname <surname> \
+  --contact <contact> --output-dir odessa_results/M092_certificate \
+  --cache-dir .odessa_cache --on-miss abort \
+  --report-json odessa_results/M092_certificate/replay_report.json
+```
+
+A green certificate proves the warm cache covers this traversal shape: the
+report's `live_requests` and `search_log_live_request_lines` are both 0, it
+neither aborted nor reached (`cache_misses`) nor recorded
+(`misses_recorded`) a miss, and it exited 0. Future replays of the same shape
+are zero-miss, zero-live and take roughly 50 minutes of local CPU/export
+work with no network. `tests/test_m092_zero_miss_certificate.py` asserts that
+contract on the pinned report and loud-skips where the gitignored
+operator state is absent.
+
+**Re-drift after engine changes.** An engine change that alters the
+traversal shape (a new search query, a new derivation, a deeper or wider
+walk) legitimately outruns the warm cache: expect a small miss count on the
+first replay after the change, heal it with one record/warm round, and re-cut
+the certificate. That is re-drift, not a failure -- a certificate is bound to
+the engine vintage that produced it. A miss count that cannot be healed (a
+`>=400` URL stays a permanent miss by the standard filter) is open work for
+`docs/open_tasks.md`, not a reason to weaken this test.
+
 **Consent and pacing.** Warming is a user-consented, agent-executed live
 step: after the operator consents, the agent runs the whole pass. It is a
 one-time cost for the pinned subject -- roughly 5-8k requests at 1s pacing --
@@ -2489,7 +2518,10 @@ The zero-live replay used to verify engine changes is certified with the
 record -> warm -> replay protocol described under **Replay-cache verification:
 record, warm, replay** in [The response cache](#the-response-cache) above; its
 final `--on-miss abort` replay is the certificate that the warm cache covers
-the traversal.
+the traversal. The pinned certificate report lives at
+`odessa_results/M092_certificate/replay_report.json` (gitignored operator
+state); `tests/test_m092_zero_miss_certificate.py` asserts its contract there
+and loud-skips on a fresh clone that holds no certificate.
 
 ## Development
 
