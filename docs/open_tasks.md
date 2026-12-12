@@ -782,13 +782,24 @@ either a small code-confirmed fix or a strict-xfail reproduction plus
 mutation proof filed in this section; no gap surfaced, so nothing was
 filed.
 
-**Triage note for the S06 T01 data-file addition:** the Schimke and Vennried
-surnames entered `odessa_tool/data/name_variants.json` `surname_groups` as
-real load-bearing matching data (canonical spelling first) -- the identity
-fix R030 asked for -- and are referenced in tests only via the module
-constants in `tests/test_crawl_surname_variants.py` (one occurrence per
-line, built into non-row-shaped document text at runtime), so no row shape
-containing them is committed. The authoritative watchlist confirmation is
+**Triage note for the S06 T01 data-file addition:** the `Schimke` /
+`Vennried` group in `odessa_tool/data/name_variants.json` `surname_groups`
+is an INV-05 **alias**, not the corpus spelling. The real second spelling
+was removed from tracked history by the M059/M060 rewrite; the shipped
+alias exists only to keep the variant mechanism and its tests guarded, and
+`Vennried` does not occur in the fetched corpus at all. The operator's real
+spelling pair is supplied at run time by the gitignored
+`.odessa_variants.local.json` override (merged onto the shipped groups by
+`load_variant_table`; first entry canonical), so no real surname enters
+tracked history. The same applies to the M060/S06 umlaut group
+(`Ahlstift` / `Ahldamm`): both shipped entries are synthetic aliases, and
+the operator's real umlaut pair likewise lives only in the local override.
+A crawl without that override splits both real pairs, which is why the
+local file is operator state, not an optional extra. The shipped names are
+referenced in tests only via one-per-line module constants in
+`tests/test_crawl_surname_variants.py`, built into non-row-shaped document
+text at runtime, so no row shape containing them is committed. The
+authoritative watchlist confirmation is
 the scan on the watchlist-bearing main checkout (operator step, the
 documented MEM015 pattern): in worktrees the INV-05 tree scan loud-skips
 because the uncommitted watchlist is absent there.
@@ -12956,3 +12967,39 @@ which assert the still-unmet zero register-backed scatter (section 111);
 they are red before and after this data change and are the parked milestone's
 evidence, not a regression. The gate revalidation record remains owed as the
 next section when M091 is resumed.
+
+## 113. Surname-group aliases vs the operator override: the S06 1848 reattachment was inert until the real spellings were loaded (2026-12-12)
+
+The two shipped `surname_groups` entries added by M001/S06 and M060/S06
+(`Schimke` / `Vennried` and `Ahlstift` / `Ahldamm`) are **INV-05 aliases**,
+not corpus spellings. A scan of the 1,004-document warm replay store and of
+the full 2026-12-11 operator export finds the first spelling of each group
+many times and the second spelling **zero** times; the real second spellings
+were removed from tracked history by the M059/M060 rewrite and live only in
+the gitignored `.odessa_variants.local.json` operator override.
+
+The override existed but carried only one unrelated operator surname group, so
+neither real pair was one identity group at run time. The consequences were
+measurable:
+
+* the R030 pair's real second spelling stayed a separate node (no same-given
+  counterpart exists in this corpus, so the spelling link alone does not
+  force a merge -- correct behaviour, but the alias group had no effect);
+* the S06 1848 infant/adult pair never reattached: the pre-fix replay log
+  carried **6** `action=reattach-family` lines and **0** with
+  `birth=1848 death=1848`.
+
+Adding the two real spelling pairs to `.odessa_variants.local.json` (canonical
+first; the file is gitignored operator state and the merged table is loaded
+by `load_variant_table`) changed the measured shape on the same warm-cache
+replay recipe: **7** reattachments including
+`action=reattach-family reason=death-before-family person=P197 related=P2976
+birth=1848 death=1848`; people 16,725 -> 16,724; relationships 44,210 ->
+44,224; provenance still `exit=0`, `live_requests=0`,
+`search_log_live_request_lines=0`, `degraded=true`, `aborted=false`. The
+same-name collision node count and split-fragment count each fell by one.
+
+The lesson is operational, not code: a shipped variant group that is an
+INV-05 alias is inert on the real corpus, and the operator override is
+load-bearing state, not an optional extra. Section 14's triage note now says
+so explicitly. No real spelling is recorded here.
