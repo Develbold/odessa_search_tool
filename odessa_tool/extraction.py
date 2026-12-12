@@ -55,7 +55,7 @@ from .graph import (
     _describe_conflict,
     _extract_year,
 )
-from .models import DeathContext, RelationCandidate, RelationType
+from .models import DeathContext, RelationCandidate, RelationType, split_person_name
 from .months import MONTH_NAME_RE
 from .normalization import (
     VariantTable,
@@ -3046,15 +3046,12 @@ def split_full_name(raw: str) -> tuple[str, str]:
     """Heuristically split 'Given [Middle] Surname' or 'Surname, Given'
     into (given, surname). Assumes Western given-then-surname ordering
     when no comma is present; wrong for patronymics/compound surnames,
-    which is a documented limitation, not a bug."""
-    raw = raw.strip().rstrip(".")
-    if "," in raw:
-        surname, _, given = raw.partition(",")
-        return given.strip(), surname.strip()
-    words = raw.split()
-    if len(words) == 1:
-        return "", words[0]
-    return " ".join(words[:-1]), words[-1]
+    which is a documented limitation, not a bug.
+
+    Delegates to :func:`models.split_person_name` so the extractor and the
+    graph mint a name from the same split (M005/T001).
+    """
+    return split_person_name(raw)
 
 
 @dataclass

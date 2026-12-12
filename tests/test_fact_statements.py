@@ -104,7 +104,10 @@ def test_constructor_translates_vital_keywords_into_source_less_statements():
     assert person.emigration_destination == "Canada"
     assert person.emigration_year == "1910"
 
-    for field_name in STATEMENT_FIELDS:
+    # The constructor keyword path states the eight vital kinds only; the
+    # appended name kinds have no constructor keyword because a name is
+    # minted from a source row that states it, never copied without one.
+    for field_name in STATEMENT_FIELDS[:8]:
         statements = person.statements_for(field_name)
         assert len(statements) == 1, field_name
         statement = statements[0]
@@ -194,6 +197,8 @@ def test_statement_fields_constant_is_the_derived_set():
         "death_context",
         "emigration_destination",
         "emigration_year",
+        "name",
+        "name_surname",
     )
 
 

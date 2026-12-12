@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 from dataclasses import dataclass, field, replace
 from typing import Literal, Optional
 
@@ -83,6 +84,17 @@ class DeathContext:
 #: folded into it.  Its value is the destination text as the document
 #: wrote it; the matched row is the statement's evidence, exactly like
 #: every other claim.
+#:
+#: ``name`` and ``name_surname`` (M005/T001) are the first non-vital kinds:
+#: a document's own claim about who a person is.  ``name`` carries the
+#: stated given-name text and ``name_surname`` the stated full
+#: "given surname" text; both mint through the same funnel and carry the
+#: same per-statement citation as every vital claim.  They are appended
+#: (never inserted) so every serializer that iterates this tuple in order
+#: keeps the eight vital kinds first, exactly as it read them before.
+#: Names compare by NFC code points, case-sensitive (E1): the funnel
+#: normalizes these two kinds to NFC before dedup and id derivation, so
+#: the encoding a source used never changes a claim's identity.
 STATEMENT_FIELDS: tuple[str, ...] = (
     "birth_year",
     "birth_place",
@@ -92,7 +104,51 @@ STATEMENT_FIELDS: tuple[str, ...] = (
     "death_context",
     "emigration_destination",
     "emigration_year",
+    "name",
+    "name_surname",
 )
+
+#: The appended name kinds (M005/T001).  Only these two statement values are
+#: NFC-normalized by the funnel: names compare by NFC code points,
+#: case-sensitive (E1), while every vital kind keeps its source spelling
+#: byte-for-byte.
+_NAME_STATEMENT_FIELDS: frozenset[str] = frozenset({"name", "name_surname"})
+
+
+def split_person_name(raw: str) -> tuple[str, str]:
+    """Heuristically split 'Given [Middle] Surname' or 'Surname, Given'
+    into (given, surname). Assumes Western given-then-surname ordering
+    when no comma is present; wrong for patronymics/compound surnames,
+    which is a documented limitation, not a bug.
+
+    Lives beside the name statement kinds so the extractor and the graph
+    mint a name from the same split (the graph has only the candidate's
+    composed ``raw_name`` at mint time).
+    """
+    raw = raw.strip().rstrip(".")
+    if "," in raw:
+        surname, _, given = raw.partition(",")
+        return given.strip(), surname.strip()
+    words = raw.split()
+    if len(words) == 1:
+        return "", words[0]
+    return " ".join(words[:-1]), words[-1]
+
+
+def stated_name_parts(raw_name: str) -> tuple[str, str]:
+    """The (given, full stated name) text a mention's source states.
+
+    The full form is the source's two name parts joined as the rest of the
+    engine composes display names; a mention that yields only one part has
+    no complete name and returns two empty strings, so it never mints a
+    half name (M005/T001, N2).  The source's wording rides through
+    unchanged -- :meth:`Person._append_statement` is where names are
+    NFC-normalized (E1), not the caller.
+    """
+    given, surname = split_person_name(raw_name)
+    if not given or not surname:
+        return "", ""
+    return given, f"{given} {surname}"
 
 
 #: Process-wide write tally for the funnel (M065/S01/T04).  The crawl resets
@@ -436,6 +492,37 @@ class Person:
     def emigration_year(self, value: Optional[str]) -> None:
         self._assign_scalar("emigration_year", value)
 
+    @property
+    def name(self) -> Optional[str]:
+        """The given-name text a document stated for this person
+        (M005/T001), or None.
+
+        ``name`` and ``name_surname`` are the first name-backed statement
+        kinds: every stating document keeps its own claim in
+        ``statements``, and this derived read resolves the first one that
+        won.  Names compare by NFC code points, case-sensitive (E1); the
+        statement funnel stores the NFC form, so the source's encoding
+        never changes which claim a read resolves."""
+        return self._derived("name")
+
+    @name.setter
+    def name(self, value: Optional[str]) -> None:
+        self._assign_scalar("name", value)
+
+    @property
+    def name_surname(self) -> Optional[str]:
+        """The full stated "given surname" text a document stated for this
+        person (M005/T001), or None.
+
+        ``name`` carries the given-name part and this field the complete
+        stated name, exactly as the source's cells read (NFC).  Neither is
+        the person's identity: identity stays the opaque stable id (E1)."""
+        return self._derived("name_surname")
+
+    @name_surname.setter
+    def name_surname(self, value: Optional[str]) -> None:
+        self._assign_scalar("name_surname", value)
+
     # -- the one statement funnel ---------------------------------------
 
     def _reindex_statements(self) -> None:
@@ -484,6 +571,11 @@ class Person:
                 f"{field_name!r} is not a statement-backed field; "
                 f"expected one of {STATEMENT_FIELDS}"
             )
+        if field_name in _NAME_STATEMENT_FIELDS and isinstance(value, str):
+            # E1: names compare by NFC code points, case-sensitive.  Two
+            # encodings of the same name (composed / decomposed) are one
+            # claim and one stable id; case differences stay distinct.
+            value = unicodedata.normalize("NFC", value)
         if value is None or value == "":
             raise ValueError(
                 f"a statement must state a value (field {field_name!r})"
