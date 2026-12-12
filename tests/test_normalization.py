@@ -103,6 +103,8 @@ def test_new_given_name_variant_pairs_merge():
         ("Lydia", "Lidia"),
         ("Katharina", "Katharine"),
         ("Juliana", "Juljanna"),
+        ("Salome", "Salomea"),
+        ("Karoline", "Karolina"),
     ]
     for canonical, variant in pairs:
         key_canonical = person_identity_key(canonical, surname, table)
@@ -124,6 +126,31 @@ def test_register_vs_sheet_pauline_paulina_split_resolves():
     key_sheet = person_identity_key("Paulina", "Mustermann", table)
     assert key_register == key_sheet
     assert key_register.given == "pauline"
+
+
+def test_register_vs_sheet_salome_salomea_split_resolves():
+    # The same defect shape as Pauline/Paulina, found on the operator corpus:
+    # one household block lists the child as "Salome", another lists the same
+    # child (same birth date and place) as "Salomea", so the name-only
+    # identity key split one person into two nodes. The curated group must
+    # merge the two spellings. The surname is synthetic (INV-05); only the
+    # given-name pair is under test.
+    table = load_variant_table()
+    key_sheet = person_identity_key("Salome", "Mustermann", table)
+    key_register = person_identity_key("Salomea", "Mustermann", table)
+    assert key_sheet == key_register
+    assert key_sheet.given == "salome"
+
+
+def test_karoline_karolina_split_resolves():
+    # The mother-name half of the same operator-corpus defect: one document
+    # writes "Karoline", another "Karolina", which split the mother into two
+    # identities while her child was also split by the Salome/Salomea
+    # spelling. Synthetic surname only (INV-05).
+    table = load_variant_table()
+    assert person_identity_key("Karoline", "Mustermann", table) == person_identity_key(
+        "Karolina", "Mustermann", table
+    )
 
 
 def test_given_name_variants_do_not_merge_different_names():
