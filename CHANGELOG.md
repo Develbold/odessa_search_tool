@@ -8,13 +8,12 @@ milestone detail.
 
 ### Added
 
-- **Name statement kinds.** A document's own claim about who a relative
-  is is now a first-class, provenance-cited fact: `name` (the stated
-  given name) and `name_surname` (the stated full "given surname" text),
-  minted with row-isolated citations through the one fact-statement
-  funnel and appended after the eight vital kinds, so existing consumers
-  keep their field order. Consumed by odessa_mcp M005
-  (relatives-as-persons).
+- **Name statement facts.** A person's name now travels as its own cited fact:
+  `STATEMENT_FIELDS` gains `name` and `name_surname`, minted from the family-sheet
+  rows that already supply relative birth data. Each name carries a content-derived
+  stable id, deduplicates on `(field, value, document_url)`, and keeps its own
+  source quotation, so a relative's name is no longer only the display string of a
+  relation fact. Names whose citation lacks a document URL or quotation are dropped.
 
 ## 0.5.1 — 2026-12-09
 
