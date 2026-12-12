@@ -777,7 +777,13 @@ def _readme_warm_section() -> str:
 def test_readme_documents_every_warmer_flag_and_the_whole_protocol():
     """The script's own argparse is the source of truth for its flags (the
     same pattern tests/test_docs_search_order.py uses for --strategy): adding
-    or renaming one fails here instead of silently leaving README stale."""
+    or renaming one fails here instead of silently leaving README stale.
+
+    The consent/pacing line is pinned to the recorded execution discipline
+    (MEM1512 / MEM1521): the warm pass is operator-executed, and the agent
+    never issues the warm requests. An earlier README revision licensed an
+    agent-executed pass; that phrasing is superseded and must not return.
+    """
     section = _readme_warm_section()
     source = (_ROOT / "scripts" / "warm_cache_misses.py").read_text(
         encoding="utf-8")
@@ -795,10 +801,19 @@ def test_readme_documents_every_warmer_flag_and_the_whole_protocol():
         "misses_recorded=0",
         "already_cached", "healed", "http_error", "network_failed",
         ">=400",
-        "user-consented", "agent-executed",
+        "user-consented", "operator-executed",
+        "agent never issues the warm requests",
         "5-8k requests", "1s pacing",
         "runtime argument", "never as tracked data",
         "Second-order misses",
     ):
         assert required in section, (
             f"README.md's warming subsection no longer documents {required!r}")
+
+    # The superseded agent-executed license must not come back: only the
+    # operator's warm run may seed .odessa_cache (MEM1512, MEM1521).
+    assert "agent-executed" not in section, (
+        "README.md's warming subsection reintroduced the superseded "
+        "'agent-executed' warm-pass license; the live pass is "
+        "operator-executed and the agent never issues the warm requests."
+    )

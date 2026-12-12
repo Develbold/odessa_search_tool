@@ -1610,13 +1610,14 @@ the engine vintage that produced it. A miss count that cannot be healed (a
 `>=400` URL stays a permanent miss by the standard filter) is open work for
 `docs/open_tasks.md`, not a reason to weaken this test.
 
-**Consent and pacing.** Warming is a user-consented, agent-executed live
-step: after the operator consents, the agent runs the whole pass. It is a
-one-time cost for the pinned subject -- roughly 5-8k requests at 1s pacing --
-and the contact string arrives only as a runtime argument, never as tracked data.
-Second-order misses are expected: a healed search response can unlock
-documents the degraded replay never saw, so several rounds are normal. The
-misses JSONL and both report files are gitignored operator state.
+**Consent and pacing.** Warming is a user-consented, **operator-executed**
+live step: the operator runs the whole pass after consenting to it, and the
+agent never issues the warm requests. It is a one-time cost for the pinned
+subject -- roughly 5-8k requests at 1s pacing -- and the contact string
+arrives only as a runtime argument, never as tracked data. Second-order misses
+are expected: a healed search response can unlock documents the degraded
+replay never saw, so several rounds are normal. The misses JSONL and both
+report files are gitignored operator state.
 
 **Caveats.** Entries written before the request-record format carry no
 searched name or category, so they appear in an unfiltered `cache list`
