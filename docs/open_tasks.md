@@ -13003,3 +13003,60 @@ The lesson is operational, not code: a shipped variant group that is an
 INV-05 alias is inert on the real corpus, and the operator override is
 load-bearing state, not an optional extra. Section 14's triage note now says
 so explicitly. No real spelling is recorded here.
+
+## 114. M092/S03 measured record: the record -> warm -> replay loop on the pinned subject, round 1 of convergence (2026-12-12)
+
+This section records the M092 convergence loop on the pinned review subject.
+It is a live, resumable pass: the counts below are measured, and the rounds
+still owed are listed explicitly so the loop can be picked up cold. Counts,
+class names and field names only -- no names, places, urls or document text
+(INV-05). The recorded-miss JSONL and the per-round reports are gitignored
+operator state under `odessa_results/M092_rounds/`; the pinned certificate,
+when the loop converges, is `odessa_results/M092_certificate/replay_report.json`
+(asserted by `tests/test_m092_zero_miss_certificate.py`).
+
+**Recipe per round.** `scripts/reexport_cache_only.py`, default sentinel
+recipe (tree-search depth 2, 5 generations up, request budget 5,000), fresh
+output directory, `--on-miss empty404 --record-misses --report-json`; warm
+with `scripts/warm_cache_misses.py --delay 1.0` (never faster), uncapped and
+resumable (an already-cached entry costs no request and no delay).
+
+**Round 1 (record).** `cache_hits=34,932`, `cache_misses=5,049`,
+`misses_recorded=5,049`, `misses_served=5,049`, `live_requests=0`,
+`search_log_live_request_lines=0`, `degraded=true`, `aborted=false`; export
+shape 18,841 people / 47,906 relationships; 5,048 requests used; search
+phase ~40 minutes (`13:53` -> `14:33`, export tail still running when this
+line was written). This reproduces the pre-loop miss count measured in
+section 113's recipe lineage (5,049), so the December engine state did not
+drift the traversal before the loop started.
+
+**Warm round 1.** In progress at write time: 5,049 entries queued at the
+default 1.0 s delay; the warmer's 100-heal progress line reads
+`healed=100 already_cached=0 http_error=0 network_failed=0` after ~99 s, i.e.
+~1 request/second and roughly 85 minutes for the full round. The pass is a
+single resumable background process; an interrupted pass resumes from the
+cache for free and heals nothing twice.
+
+**Rounds still owed (pick up here).**
+
+1. Let warm round 1 finish and read `odessa_results/M092_rounds/round1_warm.json`
+   (`already_cached`, `healed`, `http_error`, `network_failed`;
+   `http_error > 0` would be the unhealable-miss trigger below).
+2. Round 2: re-run the record replay into a new gitignored output dir with the
+   same recipe. Second-order misses are expected -- healing the truncated tail
+   unlocks further discovery -- so a nonzero `misses_recorded` is the loop
+   working, not a failure. Record the count, warm it, and repeat until a round
+   reports `misses_recorded=0`.
+3. Final certificate: one `--on-miss abort` replay into
+   `odessa_results/M092_certificate` with `--report-json`; the committed test
+   then asserts `exit=0`, `cache_misses=0`, `misses_recorded=0`,
+   `live_requests=0`, `search_log_live_request_lines=0`, `aborted=false`.
+4. If any warm round reports `http_error > 0`, that URL is a permanent miss by
+   the standard `>=400`-never-cached filter (tombstones stay deferred, section
+   113's milestone decision). Record the count here as open work rather than
+   weakening the certificate; no `http_error` has been observed yet in the
+   measured corpus (live corpus: 4,827 kept + 6,967 empty + 0 error).
+
+Until step 3 runs, the certificate test loud-skips and the loop is
+unconverged; the round 1 miss count is the baseline the later rounds must
+fall from.
