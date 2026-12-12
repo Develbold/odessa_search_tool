@@ -3124,8 +3124,14 @@ def split_full_name(raw: str) -> tuple[str, str]:
     """Heuristically split 'Given [Middle] Surname' or 'Surname, Given'
     into (given, surname). Assumes Western given-then-surname ordering
     when no comma is present; wrong for patronymics/compound surnames,
-    which is a documented limitation, not a bug."""
+    which is a documented limitation, not a bug. A None or blank raw
+    (a family-sheet row can carry an absent spouse cell) is unsplittable
+    and yields ("", ""), the marker callers already skip on."""
+    if not raw:
+        return "", ""
     raw = raw.strip().rstrip(".")
+    if not raw:
+        return "", ""
     if "," in raw:
         surname, _, given = raw.partition(",")
         return given.strip(), surname.strip()

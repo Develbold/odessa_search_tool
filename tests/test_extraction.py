@@ -18,6 +18,12 @@ from .conftest import load_fixture
         ("Friedrich Stumpp", ("Friedrich", "Stumpp")),
         ("Stumpp, Karl", ("Karl", "Stumpp")),
         ("Stumpp", ("", "Stumpp")),
+        # A family-sheet row can carry a spouse cell that is None (the
+        # katzbach replay crash) or whitespace-only; both are unsplittable
+        # and must yield ("", "") so the marriage-pair loop skips them,
+        # rather than crashing on .strip() or on words[-1].
+        (None, ("", "")),
+        ("   ", ("", "")),
     ],
 )
 def test_split_full_name(raw, expected):
