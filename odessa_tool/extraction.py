@@ -58,7 +58,7 @@ from .graph import (
     _describe_conflict,
     _extract_year,
 )
-from .models import DeathContext, RelationCandidate, RelationType
+from .models import DeathContext, RelationCandidate, RelationType, split_person_name
 from .months import MONTH_NAME_RE
 from .normalization import (
     VariantTable,
@@ -3126,19 +3126,12 @@ def split_full_name(raw: str) -> tuple[str, str]:
     when no comma is present; wrong for patronymics/compound surnames,
     which is a documented limitation, not a bug. A None or blank raw
     (a family-sheet row can carry an absent spouse cell) is unsplittable
-    and yields ("", ""), the marker callers already skip on."""
-    if not raw:
-        return "", ""
-    raw = raw.strip().rstrip(".")
-    if not raw:
-        return "", ""
-    if "," in raw:
-        surname, _, given = raw.partition(",")
-        return given.strip(), surname.strip()
-    words = raw.split()
-    if len(words) == 1:
-        return "", words[0]
-    return " ".join(words[:-1]), words[-1]
+    and yields ("", ""), the marker callers already skip on.
+
+    Delegates to :func:`models.split_person_name` so the extractor and the
+    graph mint a name from the same split (M005/T001).
+    """
+    return split_person_name(raw)
 
 
 @dataclass

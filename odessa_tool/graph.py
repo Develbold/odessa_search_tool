@@ -33,6 +33,7 @@ from .models import (
     RelationCandidate,
     Relationship,
     RelationType,
+    stated_name_parts,
 )
 
 Lineage = Literal["self", "ancestor", "descendant", "collateral", "unconnected"]
@@ -1018,6 +1019,64 @@ def _symmetric_endpoint_order(a_id: str, b_id: str) -> tuple[str, str]:
     return (a_id, b_id) if int(a_id[1:]) <= int(b_id[1:]) else (b_id, a_id)
 
 
+def _candidate_name_row(candidate: RelationCandidate, stated_name_surname: str) -> str:
+    """The candidate's row-isolated name text where its own row states every
+    part of the name, else the block snippet (D030).
+
+    A family-sheet row's name cells are columns, so the row spells the name
+    with different spacing and order than the composed ``raw_name``; the
+    test is token membership, not a raw substring.  A row that does not
+    contain every part of the stated name (a spouse-remark mention quoting
+    a different row) is not the row that states the name, so the block
+    snippet is the honest citation instead.
+    """
+    row = candidate.birth_evidence_text
+    row_tokens = set(normalize_name(row).split())
+    name_tokens = normalize_name(stated_name_surname).split()
+    if row and name_tokens and all(token in row_tokens for token in name_tokens):
+        return row
+    return candidate.evidence_snippet
+
+
+def _mint_name_statements(relative: Person, candidate: RelationCandidate) -> None:
+    """Record the name the candidate's own source states as two statements
+    (M005/T001).
+
+    ``name`` carries the given-name text and ``name_surname`` the full
+    stated "given surname" text, both split from the candidate's own raw
+    mention.  Both ride the one :class:`FactStatement` funnel, so the id is
+    the content id of the ``(field, value, document)`` claim, the claim
+    dedups per document, and the evidence is that document's own row
+    (row-isolated where the row states the name, else the block snippet --
+    D030).  A mention whose source states no document, no complete name, or
+    no quotation mints nothing (N2/N4).
+    """
+    if not candidate.document_url:
+        return
+    given_name, full_name = stated_name_parts(candidate.raw_name)
+    if not given_name or not full_name:
+        return
+    evidence_text = _candidate_name_row(candidate, full_name)
+    if not evidence_text:
+        return
+    source = FactSource(candidate.document_url, evidence_text)
+    for field_name, value in (
+        ("name", given_name),
+        ("name_surname", full_name),
+    ):
+        statement = relative._append_statement(
+            field_name,
+            value,
+            document_url=candidate.document_url,
+            evidence=(source,),
+        )
+        # First stated spelling supplies the derived read, exactly like the
+        # vital kinds' first-set winner; every later spelling stays in the
+        # statement store with its own citation.
+        if relative.winner.get(field_name) is None:
+            relative._set_winner(field_name, statement.statement_id)
+
+
 def build_relationship(subject: Person, relative: Person, candidate: RelationCandidate) -> Relationship:
     """Decide edge direction from the candidate's role and build the
     Relationship. Parent-child edges always point parent -> child; sibling
@@ -1033,6 +1092,7 @@ def build_relationship(subject: Person, relative: Person, candidate: RelationCan
     that provenance after a later document has split the same-name group
     further; without it the edge has no record of which person its source
     row described. Non-spouse edges leave the fields None."""
+    _mint_name_statements(relative, candidate)
     evidence = Evidence(
         document_url=candidate.document_url,
         search_name=subject.display_name(),

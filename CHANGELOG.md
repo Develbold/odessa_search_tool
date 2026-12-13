@@ -4,6 +4,18 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
+## 0.6.0 — 2026-12-12
+
+### Added
+
+- **Name statement kinds.** A document's own claim about who a relative
+  is is now a first-class, provenance-cited fact: `name` (the stated
+  given name) and `name_surname` (the stated full "given surname" text),
+  minted with row-isolated citations through the one fact-statement
+  funnel and appended after the eight vital kinds, so existing consumers
+  keep their field order. Consumed by odessa_mcp M005
+  (relatives-as-persons).
+
 ## 0.5.1 — 2026-12-09
 
 ### Fixed

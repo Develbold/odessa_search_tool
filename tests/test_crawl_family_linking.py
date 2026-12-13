@@ -62,6 +62,21 @@ def test_run_crawl_links_both_parents_with_correct_sex(monkeypatch):
     child_names = {graph.get_person(cid).primary_given for cid in fam.child_ids}
     assert child_names == {"Otto", "Emma"}
 
+    # M005/T001: the family-sheet row that produced the spouse candidate
+    # also states that relative's own name, so both name kinds mint with the
+    # row-isolated citation (N4) -- not the whole block's other rows.
+    gottlieb = people_by_given["Gottlieb"]
+    given_claims = gottlieb.statements_for("name")
+    full_claims = gottlieb.statements_for("name_surname")
+    assert [statement.value for statement in given_claims] == ["Gottlieb"]
+    assert [statement.value for statement in full_claims] == ["Gottlieb Tannberg"]
+    for statement in given_claims + full_claims:
+        assert statement.document_url == _DOC_URL
+        assert statement.evidence, "a name claim must cite its source"
+        evidence_text = statement.evidence[0].evidence_text
+        assert evidence_text.startswith("husband:")
+        assert "wife:" not in evidence_text
+
 
 _FAMILY_SHEET_WITH_GRANDPARENTS_TEXT = _FAMILY_SHEET_TEXT + (
     "father:    Tannberg       Karl               1 Mar 1860 Friedenstal           d. 1923 in Friedenstal\n"
