@@ -6262,20 +6262,26 @@ def _write_counts_json(payload: dict, path: Path) -> dict:
 def write_search_outcomes(records: list[dict], path: Path) -> dict:
     """Persist this run's per-category search outcomes as JSON at ``path``.
 
-    ``records`` are the counts-only per-category records
+    ``records`` are the per-category records
     ``site.search_all_categories`` appends to ``session.search_outcomes``:
-    one ``{category, orders_attempted, hits, kept, outcome}`` entry per
-    searched category, with ``outcome`` one of ``kept`` / ``empty`` /
-    ``error``.  This artefact is the durable replacement for hand-parsing the
-    per-order WARNING/INFO log stream when a category silently yielded zero
-    hits or died on a request error.
+    one ``{category, orders, orders_attempted, hits, kept, outcome}`` entry
+    per searched category, with ``outcome`` one of ``kept`` / ``empty`` /
+    ``error``.  ``orders`` is the list of search order strings the caller
+    itself supplied for that category (the exact-name orders plus the
+    proximity form when enabled), so a record with zero attempts carries an
+    empty list, never ``None``.  This artefact is the durable replacement for
+    hand-parsing the per-order WARNING/INFO log stream when a category
+    silently yielded zero hits or died on a request error.
 
-    No person text is recorded anywhere: a category display name, integer
-    counts and an outcome enum only (INV-05-safe, so it is safe to leave on
-    for every run).  Same contract as ``write_tier_histogram``: fixed key
-    order, deterministic bytes (re-running an unchanged crawl reproduces the
-    file byte-for-byte), parent directory created when absent, and the
-    payload returned so the caller can log the counts without re-reading.
+    No row text is recorded anywhere: a category display name, the caller's
+    own search orders, integer counts and an outcome enum only.  The only
+    name values are the orders the caller already supplied as search
+    subjects, never a discovered name, hit title or snippet (INV-05-safe, so
+    it is safe to leave on for every run).  Same contract as
+    ``write_tier_histogram``: fixed key order, deterministic bytes
+    (re-running an unchanged crawl reproduces the file byte-for-byte), parent
+    directory created when absent, and the payload returned so the caller can
+    log the counts without re-reading.
     """
     return _write_counts_json({"categories": records}, path)
 
@@ -7044,10 +7050,11 @@ def run_crawl(
     # histogram.  Before this, a category that yielded nothing was only
     # visible by hand-parsing the per-order WARNING/INFO stream, and a
     # category whose orders all died on request errors was indistinguishable
-    # from a genuinely empty one.  Counts only -- category display name,
-    # integer counts and an outcome enum, never a person or row text -- so it
-    # is INV-05-safe to leave on for every run.  Same failure contract as the
-    # tier histogram: a write error is one WARNING and never fails the crawl.
+    # from a genuinely empty one.  Category display name, the caller's own
+    # search orders, integer counts and an outcome enum, never a hit title,
+    # snippet or row text -- so it is INV-05-safe to leave on for every run.
+    # Same failure contract as the tier histogram: a write error is one
+    # WARNING and never fails the crawl.
     try:
         outcomes_path = (
             config.output_dir / f"{config.export_base_name}{SEARCH_OUTCOMES_SUFFIX}"

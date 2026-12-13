@@ -282,10 +282,15 @@ def search_all_categories(
         if outcomes is not None:
             category_errors = error_kinds[before:] if error_kinds is not None else []
             outcome = "error" if category_errors else ("kept" if kept else "empty")
-            # Counts-only record: category display name, integer counts and
-            # an outcome enum -- no search name, title, snippet or row text.
+            # Category display name, the attempted search orders, integer
+            # counts and an outcome enum -- no hit title, snippet or row
+            # text.  The orders are the caller's own search subjects (FR-04's
+            # name-list), so no discovered name enters the record (INV-05).
+            # A category is only searched when it has at least one order;
+            # ``orders`` is a list either way, never ``None``.
             outcomes.append({
                 "category": category_display,
+                "orders": list(queries),
                 "orders_attempted": len(queries),
                 "hits": total_hits,
                 "kept": len(kept),
