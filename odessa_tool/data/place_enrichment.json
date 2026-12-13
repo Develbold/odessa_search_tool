@@ -1,0 +1,2185 @@
+{
+ "places": [
+  {
+   "canonical": "Neu Arcis",
+   "current_name": "Vyshniaky",
+   "lat": "46.07722222",
+   "long": "29.50055556",
+   "wikipedia": "https://de.wikipedia.org/wiki/Wyschnjaky_%28Bolhrad%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2884313 (Vyshniaky); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Gnadental",
+   "current_name": "Dolynivka",
+   "lat": "45.99444444",
+   "long": "29.52722222",
+   "wikipedia": "https://de.wikipedia.org/wiki/Dolyniwka_%28Bolhrad%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4164991 (Dolynivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alt Arcis",
+   "current_name": "Artsyz",
+   "lat": "45.99444444",
+   "long": "29.43222222",
+   "wikipedia": "https://en.wikipedia.org/wiki/Artsyz",
+   "place_type": "City",
+   "provenance": "Wikidata Q719051 (Artsyz); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kloestitz",
+   "current_name": "Vesela Dolyna",
+   "lat": "46.23333333",
+   "long": "29.31666667",
+   "wikipedia": "https://en.wikipedia.org/wiki/Vesela_Dolyna%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q985537 (Vesela Dolyna); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Lichtental",
+   "current_name": "Svitlodolynske",
+   "lat": "46.09166667",
+   "long": "29.58805556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%B2%D1%96%D1%82%D0%BB%D0%BE%D0%B4%D0%BE%D0%BB%D0%B8%D0%BD%D1%81%D1%8C%D0%BA%D0%B5_%28%D0%91%D1%96%D0%BB%D0%B3%D0%BE%D1%80%D0%BE%D0%B4-%D0%94%D0%BD%D1%96%D1%81%D1%82%D1%80%D0%BE%D0%B2%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4410411 (Svitlodolynske); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alt Posttal",
+   "current_name": "Yaroslavove",
+   "lat": "46.15305556",
+   "long": "29.08583333",
+   "wikipedia": "https://de.wikipedia.org/wiki/Jaroslawowe",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4278484 (Yaroslavove); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hoffnungstal",
+   "current_name": "Nadiia",
+   "lat": "45.79861111",
+   "long": "29.43611111",
+   "wikipedia": "https://de.wikipedia.org/wiki/Nadija_%28Bolhrad%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q594184 (Nadiia); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Friedenstal",
+   "current_name": "Myrnopillia",
+   "lat": "46.05833333",
+   "long": "29.39444444",
+   "wikipedia": "https://de.wikipedia.org/wiki/Myrnopillja_%28Bolhrad%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4295805 (Myrnopillia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Teplitz",
+   "current_name": "Teplytsia",
+   "lat": "45.98138889",
+   "long": "29.35611111",
+   "wikipedia": "https://de.wikipedia.org/wiki/Teplyzja",
+   "place_type": "Village",
+   "provenance": "Wikidata Q3622341 (Teplytsia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Josefsdorf",
+   "current_name": "Plachynda",
+   "lat": "46.46666667",
+   "long": "29.08333333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D0%BB%D0%B0%D1%87%D0%B8%D0%BD%D0%B4%D0%B0_%28%D1%81%D0%B5%D0%BB%D0%BE%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4364767 (Plachynda); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schaba",
+   "current_name": "Shabo",
+   "lat": "46.12694444",
+   "long": "30.385",
+   "wikipedia": "https://en.wikipedia.org/wiki/Shabo%2C_Ukraine",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2120815 (Shabo); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sofiental",
+   "current_name": "Sofiivka",
+   "lat": "46.04916667",
+   "long": "30.28944444",
+   "wikipedia": "https://de.wikipedia.org/wiki/Sofijiwka_%28Bilhorod-Dnistrowskyj%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q986222 (Sofiivka); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Heimthal",
+   "current_name": "Грабовець",
+   "lat": "50.335453",
+   "long": "27.947808",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%93%D1%80%D0%B0%D0%B1%D0%BE%D0%B2%D0%B5%D1%86%D1%8C_%28%D0%BA%D0%BE%D0%BB%D0%BE%D0%BD%D1%96%D1%8F%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q135011967 (Грабовець); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Blumental",
+   "current_name": "Hîrtop",
+   "lat": "46.65166667",
+   "long": "28.68833333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%93%D0%B8%D1%80%D1%82%D0%BE%D0%BF_%28%D0%A7%D0%B8%D0%BC%D1%96%D1%88%D0%BB%D1%96%D0%B9%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q1982503 (Hîrtop); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Glueckstal",
+   "current_name": "Glinoye (Grigoriopol)",
+   "lat": "47.22916667",
+   "long": "29.4125",
+   "wikipedia": "https://en.wikipedia.org/wiki/Hlinaia%2C_Grigoriopol%2C_Transnistria",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2633418 (Glinoye (Grigoriopol)); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schabolat",
+   "current_name": "Bilenke",
+   "lat": "46.05194444",
+   "long": "30.36972222",
+   "wikipedia": "https://en.wikipedia.org/wiki/Bilenke%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4081843 (Bilenke); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Seimental",
+   "current_name": "Semenivka",
+   "lat": "46.27888889",
+   "long": "30.12083333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%B5%D0%BC%D0%B5%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%91%D1%96%D0%BB%D0%B3%D0%BE%D1%80%D0%BE%D0%B4-%D0%94%D0%BD%D1%96%D1%81%D1%82%D1%80%D0%BE%D0%B2%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4415897 (Semenivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wittenberg",
+   "current_name": "Prykordonne",
+   "lat": "46.08333333",
+   "long": "29",
+   "wikipedia": "https://de.wikipedia.org/wiki/Prykordonne_%28Bolhrad%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4278486 (Prykordonne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Antonowka",
+   "provenance": "Wikidata label search for 'Antonowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Scholtoia",
+   "current_name": "Șoltoaia",
+   "lat": "47.46305556",
+   "long": "27.81555556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A8%D0%BE%D0%BB%D1%82%D0%BE%D0%B0%D1%8F",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4526042 (Șoltoaia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Jakobstal",
+   "current_name": "Lazo",
+   "lat": "46.48777778",
+   "long": "29.57638889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9B%D0%B0%D0%B7%D0%BE_%28%D0%A8%D1%82%D0%B5%D1%84%D0%B0%D0%BD-%D0%92%D0%BE%D0%B4%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4253034 (Lazo); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wolwachowka",
+   "current_name": "Pidlisne",
+   "lat": "50.36944444",
+   "long": "28.14777778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D1%96%D0%B4%D0%BB%D1%96%D1%81%D0%BD%D0%B5_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4367738 (Pidlisne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Josephine",
+   "provenance": "Wikidata label search for 'Josephine' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Fuerstenfeld",
+   "current_name": "Cneazevca",
+   "lat": "46.63138889",
+   "long": "28.49222222",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%BD%D1%8F%D0%B7%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9C%D0%BE%D0%BB%D0%B4%D0%BE%D0%B2%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2442757 (Cneazevca); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Cataloi",
+   "current_name": "Cataloi",
+   "lat": "45.095078",
+   "long": "28.731524",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B9",
+   "place_type": "Village",
+   "provenance": "Wikidata Q3623793 (Cataloi); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Demitrowka",
+   "provenance": "Wikidata label search for 'Demitrowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kassel",
+   "current_name": "Velykokomarivka",
+   "lat": "47.08694444",
+   "long": "29.64833333",
+   "wikipedia": "https://en.wikipedia.org/wiki/Velykokomarivka",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4106724 (Velykokomarivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alexandria",
+   "provenance": "Wikidata label search for 'Alexandria' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Plotzk",
+   "current_name": "Plotsk",
+   "lat": "45.87805556",
+   "long": "29.38638889",
+   "wikipedia": "https://de.wikipedia.org/wiki/Plozk",
+   "place_type": "Village",
+   "provenance": "Wikidata Q382847 (Plotsk); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kischinew",
+   "current_name": "Chișinău",
+   "lat": "47.02277778",
+   "long": "28.83527778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Chi%C8%99in%C4%83u",
+   "place_type": "City",
+   "provenance": "Wikidata Q21197 (Chișinău); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Murawa",
+   "current_name": "Muravnia",
+   "lat": "50.48916667",
+   "long": "27.94416667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D1%83%D1%80%D0%B0%D0%B2%D0%BD%D1%8F",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4307673 (Muravnia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Arzis",
+   "current_name": "Artsyz",
+   "lat": "45.99444444",
+   "long": "29.43222222",
+   "wikipedia": "https://en.wikipedia.org/wiki/Artsyz",
+   "place_type": "City",
+   "provenance": "Wikidata Q719051 (Artsyz); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rischkanowka",
+   "current_name": "Rîșcani",
+   "lat": "47.956088",
+   "long": "27.553643",
+   "wikipedia": "https://en.wikipedia.org/wiki/R%C3%AE%C8%99cani",
+   "place_type": "City",
+   "provenance": "Wikidata Q1022131 (Rîșcani); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Posttal",
+   "current_name": "Dolynivka",
+   "lat": "46.03944444",
+   "long": "30.12083333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%94%D0%BE%D0%BB%D0%B8%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%91%D1%96%D0%BB%D0%B3%D0%BE%D1%80%D0%BE%D0%B4-%D0%94%D0%BD%D1%96%D1%81%D1%82%D1%80%D0%BE%D0%B2%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4164992 (Dolynivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Gruntal",
+   "current_name": "Zelena Poliana",
+   "lat": "50.59694444",
+   "long": "28.15888889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%97%D0%B5%D0%BB%D0%B5%D0%BD%D0%B0_%D0%9F%D0%BE%D0%BB%D1%8F%D0%BD%D0%B0_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4190611 (Zelena Poliana); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dubrowka",
+   "provenance": "Wikidata label search for 'Dubrowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wysoki",
+   "current_name": "Vysoke",
+   "lat": "51.24833333",
+   "long": "24.29916667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%92%D0%B8%D1%81%D0%BE%D0%BA%D0%B5_%28%D0%9A%D0%BE%D0%B2%D0%B5%D0%BB%D1%8C%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4129427 (Vysoke); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Helenowka",
+   "provenance": "Wikidata label search for 'Helenowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Fedorowka",
+   "provenance": "Wikidata label search for 'Fedorowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Korntal",
+   "provenance": "Wikidata label search for 'Korntal' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sofiewka",
+   "current_name": "Sofievca",
+   "lat": "46",
+   "long": "28.46666667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%BE%D1%84%D1%96%D1%94%D0%B2%D0%BA%D0%B0_%28%D0%A2%D0%B0%D1%80%D0%B0%D0%BA%D0%BB%D1%96%D0%B9%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2352236 (Sofievca); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sophiefka",
+   "provenance": "Wikidata label search for 'Sophiefka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dombrow",
+   "current_name": "Dibrova",
+   "lat": "50.81194444",
+   "long": "25.49305556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%94%D1%96%D0%B1%D1%80%D0%BE%D0%B2%D0%B0_%28%D0%9F%D1%96%D0%B4%D0%B3%D0%B0%D0%B9%D1%86%D1%96%D0%B2%D1%81%D1%8C%D0%BA%D0%B0_%D1%81%D1%96%D0%BB%D1%8C%D1%81%D1%8C%D0%BA%D0%B0_%D1%82%D0%B5%D1%80%D0%B8%D1%82%D0%BE%D1%80%D1%96%D0%B0%D0%BB%D1%8C%D0%BD%D0%B0_%D0%B3%D1%80%D0%BE%D0%BC%D0%B0%D0%B4%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4161121 (Dibrova); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Elisabethpol",
+   "provenance": "Wikidata label search for 'Elisabethpol' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sernik",
+   "provenance": "Wikidata label search for 'Sernik' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wolka",
+   "provenance": "Wikidata label search for 'Wolka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Johannesdorf",
+   "provenance": "Wikidata label search for 'Johannesdorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ludmilpol",
+   "current_name": "Liudmilpil",
+   "lat": "50.87972222",
+   "long": "24.4475",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9B%D1%8E%D0%B4%D0%BC%D0%B8%D0%BB%D1%8C%D0%BF%D1%96%D0%BB%D1%8C",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4272081 (Liudmilpil); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Cogealia",
+   "current_name": "Lumina",
+   "lat": "44.28333333",
+   "long": "28.56666667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9B%D1%83%D0%BC%D1%96%D0%BD%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q1159853 (Lumina); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nataliendorf",
+   "current_name": "Natalivka",
+   "lat": "50.61666667",
+   "long": "27.59138889",
+   "wikipedia": "https://de.wikipedia.org/wiki/Nataliwka_%28Swjahel%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4314114 (Natalivka); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Protowka",
+   "provenance": "Wikidata label search for 'Protowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dombrowka",
+   "provenance": "Wikidata label search for 'Dombrowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mannsburg",
+   "current_name": "Oleksiivka",
+   "lat": "46.12111111",
+   "long": "30.065",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9E%D0%BB%D0%B5%D0%BA%D1%81%D1%96%D1%97%D0%B2%D0%BA%D0%B0_%28%D0%91%D1%96%D0%BB%D0%B3%D0%BE%D1%80%D0%BE%D0%B4-%D0%94%D0%BD%D1%96%D1%81%D1%82%D1%80%D0%BE%D0%B2%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4061767 (Oleksiivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nikolajewka",
+   "provenance": "Wikidata label search for 'Nikolajewka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tarnowole",
+   "current_name": "Nosachevychi",
+   "lat": "50.9525",
+   "long": "25.3475",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9D%D0%BE%D1%81%D0%B0%D1%87%D0%B5%D0%B2%D0%B8%D1%87%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4327531 (Nosachevychi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Heimtal Parish",
+   "provenance": "Wikidata label search for 'Heimtal Parish' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Krasnaja Retschka",
+   "provenance": "Wikidata label search for 'Krasnaja Retschka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tomaschew",
+   "provenance": "Wikidata label search for 'Tomaschew' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Slabotka",
+   "current_name": "Slobidka",
+   "lat": "46.39722222",
+   "long": "29.08916667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%BB%D0%BE%D0%B1%D1%96%D0%B4%D0%BA%D0%B0_%28%D0%91%D0%BE%D0%BB%D0%B3%D1%80%D0%B0%D0%B4%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4423678 (Slobidka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mariendorf",
+   "provenance": "Wikidata label search for 'Mariendorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Furstendorf",
+   "current_name": "Рождественская",
+   "lat": "45.22",
+   "long": "41.81305556",
+   "wikipedia": "https://ru.wikipedia.org/wiki/%D0%A0%D0%BE%D0%B6%D0%B4%D0%B5%D1%81%D1%82%D0%B2%D0%B5%D0%BD%D1%81%D0%BA%D0%B0%D1%8F_%28%D1%81%D1%82%D0%B0%D0%BD%D0%B8%D1%86%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4396164 (Рождественская); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Fachrie",
+   "current_name": "Făclia",
+   "lat": "44.279435",
+   "long": "28.10279",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A4%D0%B5%D0%BA%D0%BB%D1%96%D1%8F",
+   "place_type": "Village",
+   "provenance": "Wikidata Q12165539 (Făclia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marianka",
+   "provenance": "Wikidata label search for 'Marianka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Caratai",
+   "current_name": "Nisipari",
+   "lat": "44.259642",
+   "long": "28.398399",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9D%D1%96%D1%81%D1%96%D0%BF%D0%B0%D1%80%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q12134750 (Nisipari); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Faustindorf",
+   "current_name": "Volodymyrivka",
+   "lat": "49.72888889",
+   "long": "27.85083333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%92%D0%BE%D0%BB%D0%BE%D0%B4%D0%B8%D0%BC%D0%B8%D1%80%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%A5%D0%BC%D1%96%D0%BB%D1%8C%D0%BD%D0%B8%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4512023 (Volodymyrivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Jerusalimka",
+   "provenance": "Wikidata label search for 'Jerusalimka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Pallas",
+   "current_name": "Palazu Mare",
+   "lat": "44.229018",
+   "long": "28.601141",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D0%B0%D0%BB%D0%B0%D0%B7%D1%83-%D0%9C%D0%B0%D1%80%D0%B5",
+   "place_type": "Neighborhood",
+   "provenance": "Wikidata Q12137490 (Palazu Mare); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Viktorowka",
+   "provenance": "Wikidata label search for 'Viktorowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Glinisch",
+   "current_name": "Uzhova",
+   "lat": "50.90972222",
+   "long": "25.16166667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A3%D0%B6%D0%BE%D0%B2%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4469659 (Uzhova); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Johannesthal",
+   "current_name": "Ivanivka",
+   "lat": "46.90277778",
+   "long": "31.62638889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%86%D0%B2%D0%B0%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9D%D0%B5%D1%87%D0%B0%D1%8F%D0%BD%D1%81%D1%8C%D0%BA%D0%B0_%D1%81%D1%96%D0%BB%D1%8C%D1%81%D1%8C%D0%BA%D0%B0_%D0%B3%D1%80%D0%BE%D0%BC%D0%B0%D0%B4%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4196475 (Ivanivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Fere Champenoise II",
+   "current_name": "Novoselivka",
+   "lat": "45.67744444",
+   "long": "29.26175",
+   "wikipedia": "https://en.wikipedia.org/wiki/Novoselivka%2C_Izmail_Raion%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2612107 (Novoselivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marianowka",
+   "provenance": "Wikidata label search for 'Marianowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nedbajewka",
+   "provenance": "Wikidata label search for 'Nedbajewka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kobadin",
+   "current_name": "Cobadin",
+   "lat": "44.062672",
+   "long": "28.234902",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%BE%D0%B1%D0%B0%D0%B4%D1%96%D0%BD",
+   "place_type": "Village",
+   "provenance": "Wikidata Q868112 (Cobadin); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kischinev",
+   "current_name": "Chișinău",
+   "lat": "47.02277778",
+   "long": "28.83527778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Chi%C8%99in%C4%83u",
+   "place_type": "City",
+   "provenance": "Wikidata Q21197 (Chișinău); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Pitschalowka",
+   "provenance": "Wikidata label search for 'Pitschalowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Olgental",
+   "current_name": "Zabary",
+   "lat": "46.30472222",
+   "long": "29.75277778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%97%D0%B0%D0%B1%D0%B0%D1%80%D0%B8_%28%D0%91%D1%96%D0%BB%D0%B3%D0%BE%D1%80%D0%BE%D0%B4-%D0%94%D0%BD%D1%96%D1%81%D1%82%D1%80%D0%BE%D0%B2%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4182368 (Zabary); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Strembeni",
+   "current_name": "Strîmbeni",
+   "lat": "46.86722222",
+   "long": "28.265",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D1%82%D1%80%D0%B8%D0%BC%D0%B1%D0%B5%D0%BD%D1%8C_%28%D0%9C%D0%BE%D0%BB%D0%B4%D0%BE%D0%B2%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4444429 (Strîmbeni); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marianni",
+   "provenance": "Wikidata label search for 'Marianni' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Horodischtsche",
+   "provenance": "Wikidata label search for 'Horodischtsche' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Karlswalde",
+   "provenance": "Wikidata label search for 'Karlswalde' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tschemtschelli",
+   "provenance": "Wikidata label search for 'Tschemtschelli' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Liski",
+   "current_name": "Liski",
+   "lat": "50.595",
+   "long": "28.35166667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9B%D1%96%D1%81%D0%BA%D0%B8_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4259379 (Liski); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ekaterinowka",
+   "provenance": "Wikidata label search for 'Ekaterinowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hoffmanowka",
+   "current_name": "Гофманівка",
+   "lat": "50.773207",
+   "long": "27.274037",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%93%D0%BE%D1%84%D0%BC%D0%B0%D0%BD%D1%96%D0%B2%D0%BA%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q134571055 (Гофманівка); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Michalin",
+   "provenance": "Wikidata label search for 'Michalin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Apolonia",
+   "provenance": "Wikidata label search for 'Apolonia' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dorofejewka",
+   "current_name": "Дорофіївка",
+   "lat": "50.39282",
+   "long": "27.263",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%94%D0%BE%D1%80%D0%BE%D1%84%D1%96%D1%97%D0%B2%D0%BA%D0%B0_%28%D0%AF%D1%80%D1%83%D0%BD%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q138847375 (Дорофіївка); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Constantinow",
+   "provenance": "Wikidata label search for 'Constantinow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kolatschowka",
+   "current_name": "Kalachivka",
+   "lat": "46.38777778",
+   "long": "28.98916667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%B0%D0%BB%D0%B0%D1%87%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%91%D0%BE%D0%BB%D0%B3%D1%80%D0%B0%D0%B4%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4209131 (Kalachivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bogumilow",
+   "provenance": "Wikidata label search for 'Bogumilow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wandawola",
+   "provenance": "Wikidata label search for 'Wandawola' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nikolaewka",
+   "current_name": "Mykolayivka",
+   "lat": "50.53388889",
+   "long": "27.88222222",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D0%B8%D0%BA%D0%BE%D0%BB%D0%B0%D1%97%D0%B2%D0%BA%D0%B0_%28%D0%91%D1%80%D0%BE%D0%BD%D0%B8%D0%BA%D1%96%D0%B2%D1%81%D1%8C%D0%BA%D0%B0_%D1%81%D1%96%D0%BB%D1%8C%D1%81%D1%8C%D0%BA%D0%B0_%D0%B3%D1%80%D0%BE%D0%BC%D0%B0%D0%B4%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4320319 (Mykolayivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Karolinchen",
+   "provenance": "Wikidata label search for 'Karolinchen' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wasilowka",
+   "current_name": "Vasylivka",
+   "lat": "45.63805556",
+   "long": "28.83361111",
+   "wikipedia": "https://en.wikipedia.org/wiki/Vasylivka%2C_Bolhrad_Raion%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2975341 (Vasylivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Brischtsche I",
+   "current_name": "Bryshche",
+   "lat": "50.84861111",
+   "long": "25.23361111",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%91%D1%80%D0%B8%D1%89%D0%B5",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4096636 (Bryshche); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Elinow",
+   "current_name": "Pryvitne",
+   "lat": "50.60888889",
+   "long": "25.63027778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D1%80%D0%B8%D0%B2%D1%96%D1%82%D0%BD%D0%B5_%28%D0%94%D1%83%D0%B1%D0%B5%D0%BD%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4377817 (Pryvitne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Akkermann",
+   "current_name": "Bilhorod-Dnistrovskyi",
+   "lat": "46.193917",
+   "long": "30.341111",
+   "wikipedia": "https://en.wikipedia.org/wiki/Bilhorod-Dnistrovskyi",
+   "place_type": "City",
+   "provenance": "Wikidata Q672990 (Bilhorod-Dnistrovskyi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Anielowka",
+   "provenance": "Wikidata label search for 'Anielowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Krasna",
+   "current_name": "Krasne",
+   "lat": "46.11777778",
+   "long": "29.24611111",
+   "wikipedia": "https://en.wikipedia.org/wiki/Krasne%2C_Bolhrad_Raion%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4238636 (Krasne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Michalowka",
+   "provenance": "Wikidata label search for 'Michalowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Margaretowka",
+   "provenance": "Wikidata label search for 'Margaretowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marinkow",
+   "provenance": "Wikidata label search for 'Marinkow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Romanow",
+   "current_name": "Romaniv",
+   "lat": "50.15166667",
+   "long": "27.93916667",
+   "wikipedia": "https://en.wikipedia.org/wiki/Romaniv",
+   "place_type": "Town",
+   "provenance": "Wikidata Q2629338 (Romaniv); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bonasowka",
+   "provenance": "Wikidata label search for 'Bonasowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Boguslawka",
+   "provenance": "Wikidata label search for 'Boguslawka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Perespa",
+   "provenance": "Wikidata label search for 'Perespa' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bolarka",
+   "current_name": "Boliarka",
+   "lat": "50.33472222",
+   "long": "28.37722222",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%91%D0%BE%D0%BB%D1%8F%D1%80%D0%BA%D0%B0_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4093037 (Boliarka); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mamuslia",
+   "current_name": "Căscioarele",
+   "lat": "43.85855",
+   "long": "28.10253",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%B5%D1%81%D1%87%D0%BE%D0%B0%D1%80%D0%B5%D0%BB%D0%B5_%28%D0%9A%D0%BE%D0%BD%D1%81%D1%82%D0%B0%D0%BD%D1%86%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q12109705 (Căscioarele); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Popielowka",
+   "provenance": "Wikidata label search for 'Popielowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ludwikow",
+   "provenance": "Wikidata label search for 'Ludwikow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Solodri",
+   "provenance": "Wikidata label search for 'Solodri' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Fundu Sarazika",
+   "current_name": "Sărățica Nouă",
+   "lat": "46.57166667",
+   "long": "28.54694444",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%B5%D1%80%D0%B5%D1%86%D1%96%D0%BA%D0%B0-%D0%9D%D0%BE%D1%83%D0%B5",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2443380 (Sărățica Nouă); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Pulin Huta",
+   "current_name": "Pulyno-Huta",
+   "lat": "50.54111111",
+   "long": "28.16777778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D1%83%D0%BB%D0%B8%D0%BD%D0%BE-%D0%93%D1%83%D1%82%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4383586 (Pulyno-Huta); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Vicentowka",
+   "current_name": "Zavitne",
+   "lat": "50.93638889",
+   "long": "25.49027778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%97%D0%B0%D0%B2%D1%96%D1%82%D0%BD%D0%B5_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4183000 (Zavitne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schadkowka",
+   "provenance": "Wikidata label search for 'Schadkowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Stara Hutta",
+   "current_name": "Stara Huta",
+   "lat": "50.68861111",
+   "long": "27.82388889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D1%82%D0%B0%D1%80%D0%B0_%D0%93%D1%83%D1%82%D0%B0_%28%D0%A7%D0%B8%D0%B6%D1%96%D0%B2%D1%81%D1%8C%D0%BA%D0%B0_%D1%81%D1%96%D0%BB%D1%8C%D1%81%D1%8C%D0%BA%D0%B0_%D0%B3%D1%80%D0%BE%D0%BC%D0%B0%D0%B4%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4439656 (Stara Huta); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Koenigsdorf",
+   "provenance": "Wikidata label search for 'Koenigsdorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Shitomir",
+   "current_name": "Zhytomyr",
+   "lat": "50.25444444",
+   "long": "28.65777778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Zhytomyr",
+   "place_type": "City",
+   "provenance": "Wikidata Q156713 (Zhytomyr); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Antonufka",
+   "provenance": "Wikidata label search for 'Antonufka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nikolaipol",
+   "provenance": "Wikidata label search for 'Nikolaipol' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Jadwinin",
+   "provenance": "Wikidata label search for 'Jadwinin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Holosna",
+   "provenance": "Wikidata label search for 'Holosna' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Proganow",
+   "provenance": "Wikidata label search for 'Proganow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Huschtscha",
+   "current_name": "Гуща",
+   "lat": "50.7782",
+   "long": "25.37228",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%93%D1%83%D1%89%D0%B0_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%29",
+   "place_type": "Neighborhood",
+   "provenance": "Wikidata Q12098663 (Гуща); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kalinow",
+   "provenance": "Wikidata label search for 'Kalinow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alexandrowka",
+   "provenance": "Wikidata label search for 'Alexandrowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alexandrofka",
+   "provenance": "Wikidata label search for 'Alexandrofka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Janowka",
+   "provenance": "Wikidata label search for 'Janowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Karolow",
+   "current_name": "Chervonosilka",
+   "lat": "50.42666667",
+   "long": "27.99638889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A7%D0%B5%D1%80%D0%B2%D0%BE%D0%BD%D0%BE%D1%81%D1%96%D0%BB%D0%BA%D0%B0_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4512373 (Chervonosilka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Beresdawez",
+   "provenance": "Wikidata label search for 'Beresdawez' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Oleskewitsch",
+   "current_name": "Oleshkovichi",
+   "lat": "50.93305556",
+   "long": "25.39",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9E%D0%BB%D0%B5%D1%88%D0%BA%D0%BE%D0%B2%D0%B8%D1%87%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4333721 (Oleshkovichi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dennewitz",
+   "current_name": "Priamobalka",
+   "lat": "45.89194444",
+   "long": "29.30027778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D1%80%D1%8F%D0%BC%D0%BE%D0%B1%D0%B0%D0%BB%D0%BA%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q978840 (Priamobalka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sokolow",
+   "current_name": "Sokoliv",
+   "lat": "50.4925",
+   "long": "28.07555556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%BE%D0%BA%D0%BE%D0%BB%D1%96%D0%B2_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4427266 (Sokoliv); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Viktorowka",
+   "provenance": "Wikidata label search for 'Neu Viktorowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Olganowka",
+   "provenance": "Wikidata label search for 'Olganowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Oleschkewitsch",
+   "current_name": "Oleshkovichi",
+   "lat": "50.93305556",
+   "long": "25.39",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9E%D0%BB%D0%B5%D1%88%D0%BA%D0%BE%D0%B2%D0%B8%D1%87%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4333721 (Oleshkovichi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Emilin",
+   "current_name": "Lynivka",
+   "lat": "51.03138889",
+   "long": "25.13416667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9B%D0%B8%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4262053 (Lynivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sarighiol",
+   "current_name": "Albești",
+   "lat": "43.8",
+   "long": "28.43333333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%90%D0%BB%D0%B1%D0%B5%D1%88%D1%82%D1%8C_%28%D0%9A%D0%BE%D0%BD%D1%81%D1%82%D0%B0%D0%BD%D1%86%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q579707 (Albești); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Annette",
+   "current_name": "Aneta",
+   "lat": "50.57277778",
+   "long": "27.51805556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%90%D0%BD%D0%B5%D1%82%D0%B0_%28%D1%81%D0%B5%D0%BB%D0%BE%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4066176 (Aneta); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schoendorf",
+   "provenance": "Wikidata label search for 'Schoendorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nepoznanitschi",
+   "current_name": "Nepiznanychi",
+   "lat": "50.75722222",
+   "long": "27.93138889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9D%D0%B5%D0%BF%D1%96%D0%B7%D0%BD%D0%B0%D0%BD%D0%B8%D1%87%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4317329 (Nepiznanychi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Gnidow",
+   "provenance": "Wikidata label search for 'Gnidow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wlanuwka",
+   "provenance": "Wikidata label search for 'Wlanuwka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Retowka",
+   "provenance": "Wikidata label search for 'Retowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Niespodzianka",
+   "provenance": "Wikidata label search for 'Niespodzianka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hurodistsche",
+   "provenance": "Wikidata label search for 'Hurodistsche' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nebajufka",
+   "provenance": "Wikidata label search for 'Nebajufka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tschimischli",
+   "current_name": "Cimișlia",
+   "lat": "46.52",
+   "long": "28.78416667",
+   "wikipedia": "https://en.wikipedia.org/wiki/Cimi%C8%99lia",
+   "place_type": "City",
+   "provenance": "Wikidata Q2019719 (Cimișlia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Segensthal",
+   "current_name": "Боголюбівка (Новоград-Волинська міська рада)",
+   "lat": "50.665798",
+   "long": "27.558265",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%91%D0%BE%D0%B3%D0%BE%D0%BB%D1%8E%D0%B1%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9D%D0%BE%D0%B2%D0%BE%D0%B3%D1%80%D0%B0%D0%B4-%D0%92%D0%BE%D0%BB%D0%B8%D0%BD%D1%81%D1%8C%D0%BA%D0%B0_%D0%BC%D1%96%D1%81%D1%8C%D0%BA%D0%B0_%D1%80%D0%B0%D0%B4%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q112080501 (Боголюбівка (Новоград-Волинська міська рада)); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Roschischtsche",
+   "current_name": "Rozhyshche",
+   "lat": "50.91305556",
+   "long": "25.27",
+   "wikipedia": "https://en.wikipedia.org/wiki/Rozhyshche",
+   "place_type": "City",
+   "provenance": "Wikidata Q148896 (Rozhyshche); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Elisabethine",
+   "provenance": "Wikidata label search for 'Elisabethine' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Karlinowka",
+   "provenance": "Wikidata label search for 'Karlinowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Annovka",
+   "current_name": "Miniailivka",
+   "lat": "46.38277778",
+   "long": "29.51805556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D1%96%D0%BD%D1%8F%D0%B9%D0%BB%D1%96%D0%B2%D0%BA%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4290695 (Miniailivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marievka",
+   "provenance": "Wikidata label search for 'Marievka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Woltkuhle",
+   "provenance": "Wikidata label search for 'Woltkuhle' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Cogealac",
+   "current_name": "Cogealac",
+   "lat": "44.557959",
+   "long": "28.558185",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%BE%D0%B4%D0%B6%D0%B0%D0%BB%D0%B0%D0%BA_%28%D1%81%D0%B5%D0%BB%D0%BE%2C_%D0%A0%D1%83%D0%BC%D1%83%D0%BD%D1%96%D1%8F%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q868214 (Cogealac); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alexandrow",
+   "provenance": "Wikidata label search for 'Alexandrow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Annapol",
+   "provenance": "Wikidata label search for 'Annapol' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bronislaw",
+   "provenance": "Wikidata label search for 'Bronislaw' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Teplitz",
+   "provenance": "Wikidata label search for 'Neu Teplitz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nikolajpol",
+   "provenance": "Wikidata label search for 'Nikolajpol' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Zhitomir Town",
+   "current_name": "Zhytomyr",
+   "lat": "50.25444444",
+   "long": "28.65777778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Zhytomyr",
+   "place_type": "City",
+   "provenance": "Wikidata Q156713 (Zhytomyr); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Lipowitz",
+   "provenance": "Wikidata label search for 'Lipowitz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Romanowka Nemmer",
+   "current_name": "Romanivka",
+   "lat": "50.54611111",
+   "long": "25.22805556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A0%D0%BE%D0%BC%D0%B0%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4397290 (Romanivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Chmielnik",
+   "provenance": "Wikidata label search for 'Chmielnik' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Elisawethina",
+   "provenance": "Wikidata label search for 'Elisawethina' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sarata",
+   "current_name": "Sarata",
+   "lat": "46.0232",
+   "long": "29.663146",
+   "wikipedia": "https://en.wikipedia.org/wiki/Sarata",
+   "place_type": "Town",
+   "provenance": "Wikidata Q186644 (Sarata); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Missowka",
+   "current_name": "Misovca",
+   "lat": "46.7725",
+   "long": "29.00611111",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D1%96%D1%81%D0%BE%D0%B2%D0%BA%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4296413 (Misovca); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Josefsdorf",
+   "provenance": "Wikidata label search for 'Neu Josefsdorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tekirghiol",
+   "current_name": "Techirghiol",
+   "lat": "44.0575",
+   "long": "28.59583333",
+   "wikipedia": "https://en.wikipedia.org/wiki/Techirghiol",
+   "place_type": "Town",
+   "provenance": "Wikidata Q912224 (Techirghiol); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kotscholak",
+   "provenance": "Wikidata label search for 'Kotscholak' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kolatschofka",
+   "current_name": "Kalachivka",
+   "lat": "46.38777778",
+   "long": "28.98916667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%B0%D0%BB%D0%B0%D1%87%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%91%D0%BE%D0%BB%D0%B3%D1%80%D0%B0%D0%B4%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4209131 (Kalachivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sapust",
+   "provenance": "Wikidata label search for 'Sapust' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Raditsch",
+   "provenance": "Wikidata label search for 'Raditsch' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Stanislawka",
+   "provenance": "Wikidata label search for 'Stanislawka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Lidowka",
+   "provenance": "Wikidata label search for 'Lidowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Franciszowka",
+   "provenance": "Wikidata label search for 'Franciszowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Romanow I",
+   "provenance": "Wikidata label search for 'Romanow I' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kaluka",
+   "provenance": "Wikidata label search for 'Kaluka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Solodyri",
+   "current_name": "Solodyri",
+   "lat": "50.55083333",
+   "long": "28.34083333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%BE%D0%BB%D0%BE%D0%B4%D0%B8%D1%80%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4428199 (Solodyri); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ostroni",
+   "provenance": "Wikidata label search for 'Ostroni' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mosajuwka",
+   "provenance": "Wikidata label search for 'Mosajuwka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rudke",
+   "provenance": "Wikidata label search for 'Rudke' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Chelinka",
+   "provenance": "Wikidata label search for 'Chelinka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neumannufka",
+   "current_name": "Uzhivka",
+   "lat": "50.61027778",
+   "long": "28.23638889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A3%D0%B6%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%96%D0%B8%D1%82%D0%BE%D0%BC%D0%B8%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4469662 (Uzhivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Krassnajaratzke",
+   "provenance": "Wikidata label search for 'Krassnajaratzke' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Peterstal",
+   "current_name": "Petrodolynske",
+   "lat": "46.43333333",
+   "long": "30.4",
+   "wikipedia": "https://de.wikipedia.org/wiki/Petrodolynske",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4361447 (Petrodolynske); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sangerowka",
+   "current_name": "Novomykhailivka",
+   "lat": "45.83972222",
+   "long": "30.07",
+   "wikipedia": "https://en.wikipedia.org/wiki/Novomykhailivka%2C_Bilhorod-Dnistrovskyi_Raion%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4324538 (Novomykhailivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Saratzica",
+   "current_name": "Matyldivka",
+   "lat": "46.48444444",
+   "long": "29.18",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D0%B0%D1%82%D0%B8%D0%BB%D1%8C%D0%B4%D1%96%D0%B2%D0%BA%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4180962 (Matyldivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rielingshausen",
+   "provenance": "Wikidata label search for 'Rielingshausen' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marzelinhof",
+   "current_name": "Mashcha",
+   "lat": "50.84055556",
+   "long": "26.39416667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D0%B0%D1%89%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4286273 (Mashcha); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Slawuta",
+   "current_name": "Slavuta",
+   "lat": "49.05638889",
+   "long": "27.39361111",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A1%D0%BB%D0%B0%D0%B2%D1%83%D1%82%D0%B0_%28%D1%81%D0%B5%D0%BB%D0%BE%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4422996 (Slavuta); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Miroslawka",
+   "current_name": "Miroslavka",
+   "lat": "51.00027778",
+   "long": "25.18666667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D0%B8%D1%80%D0%BE%D1%81%D0%BB%D0%B0%D0%B2%D0%BA%D0%B0_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4296204 (Miroslavka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Subrowtschina",
+   "provenance": "Wikidata label search for 'Subrowtschina' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alt Viktorowka",
+   "provenance": "Wikidata label search for 'Alt Viktorowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ludmilowka",
+   "provenance": "Wikidata label search for 'Ludmilowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ludwischin",
+   "provenance": "Wikidata label search for 'Ludwischin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sitschinek",
+   "provenance": "Wikidata label search for 'Sitschinek' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Koniaki",
+   "provenance": "Wikidata label search for 'Koniaki' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dobro",
+   "provenance": "Wikidata label search for 'Dobro' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dombowka",
+   "provenance": "Wikidata label search for 'Dombowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mariewka",
+   "current_name": "Marianca de Sus",
+   "lat": "46.64833333",
+   "long": "29.31194444",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9C%D0%B0%D1%80%27%D1%8F%D0%BD%D0%BA%D0%B0-%D0%B4%D0%B5-%D0%A1%D1%83%D1%81",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4108894 (Marianca de Sus); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Baimaklia",
+   "current_name": "Baimaclia",
+   "lat": "46.18722222",
+   "long": "28.38694444",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%91%D0%B0%D0%B9%D0%BC%D0%B0%D0%BA%D0%BB%D1%96%D1%8F_%28%D0%9A%D0%B0%D0%BD%D1%82%D0%B5%D0%BC%D1%96%D1%80%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q1776387 (Baimaclia); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hannowka",
+   "current_name": "Hannivka",
+   "lat": "46.41111111",
+   "long": "29.33805556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%93%D0%B0%D0%BD%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9B%D1%96%D1%81%D0%BD%D0%B5%D0%BD%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%81%D1%82%D0%B0%D1%80%D0%BE%D1%81%D1%82%D0%B8%D0%BD%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D0%BE%D0%BA%D1%80%D1%83%D0%B3%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q627469 (Hannivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Romanowka",
+   "current_name": "Romanivka",
+   "lat": "46.09694444",
+   "long": "29.96833333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A0%D0%BE%D0%BC%D0%B0%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%91%D1%96%D0%BB%D0%B3%D0%BE%D1%80%D0%BE%D0%B4-%D0%94%D0%BD%D1%96%D1%81%D1%82%D1%80%D0%BE%D0%B2%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4397269 (Romanivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Johann",
+   "provenance": "Wikidata label search for 'Johann' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ciucurowa",
+   "current_name": "Ciucurova",
+   "lat": "44.91694444",
+   "long": "28.47777778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Ciucurova",
+   "place_type": "Village",
+   "provenance": "Wikidata Q581363 (Ciucurova); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kodschalak",
+   "current_name": "Krasnoarmiiske",
+   "lat": "45.55083333",
+   "long": "33.50138889",
+   "wikipedia": "https://en.wikipedia.org/wiki/Kodzhalak",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4238282 (Krasnoarmiiske); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Prussia",
+   "provenance": "Wikidata label search for 'Prussia' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tschukurowa",
+   "current_name": "Ciucurova",
+   "lat": "44.912534",
+   "long": "28.481418",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A7%D1%83%D0%BA%D1%83%D1%80%D0%BE%D0%B2%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q12170765 (Ciucurova); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neumanowka",
+   "provenance": "Wikidata label search for 'Neumanowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mietschislawo",
+   "provenance": "Wikidata label search for 'Mietschislawo' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tradolisch",
+   "provenance": "Wikidata label search for 'Tradolisch' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rudno",
+   "provenance": "Wikidata label search for 'Rudno' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Piaskow",
+   "current_name": "Piskiv",
+   "lat": "50.94694444",
+   "long": "26.47916667",
+   "wikipedia": "https://de.wikipedia.org/wiki/Piskiw",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4359696 (Piskiv); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mariendorf I",
+   "provenance": "Wikidata label search for 'Mariendorf I' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marzelindorf",
+   "provenance": "Wikidata label search for 'Marzelindorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nebojuwka",
+   "provenance": "Wikidata label search for 'Nebojuwka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neudorf",
+   "current_name": "Carmanova",
+   "lat": "47.26666667",
+   "long": "29.5",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%B0%D1%80%D0%BC%D0%B0%D0%BD%D0%BE%D0%B2%D0%B5_%28%D0%93%D1%80%D0%B8%D0%B3%D0%BE%D1%80%D1%96%D0%BE%D0%BF%D0%BE%D0%BB%D1%8C%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2392605 (Carmanova); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Czernowitz",
+   "current_name": "Chernivtsi",
+   "lat": "48.29083333",
+   "long": "25.93444444",
+   "wikipedia": "https://en.wikipedia.org/wiki/Chernivtsi",
+   "place_type": "City",
+   "provenance": "Wikidata Q157725 (Chernivtsi); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Luxemburg",
+   "provenance": "Wikidata label search for 'Luxemburg' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Terrapol",
+   "provenance": "Wikidata label search for 'Terrapol' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Friedrichstal",
+   "provenance": "Wikidata label search for 'Friedrichstal' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bratuscheni",
+   "current_name": "Brătușeni",
+   "lat": "48.08333333",
+   "long": "27.4",
+   "wikipedia": "https://en.wikipedia.org/wiki/Br%C4%83tu%C8%99eni",
+   "place_type": "Village",
+   "provenance": "Wikidata Q20858545 (Brătușeni); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Uschowo",
+   "current_name": "Uzhova",
+   "lat": "50.90972222",
+   "long": "25.16166667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A3%D0%B6%D0%BE%D0%B2%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4469659 (Uzhova); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Niespodsianka II",
+   "provenance": "Wikidata label search for 'Niespodsianka II' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ostrowka",
+   "provenance": "Wikidata label search for 'Ostrowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Swobodarka",
+   "provenance": "Wikidata label search for 'Swobodarka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Franzdorf",
+   "provenance": "Wikidata label search for 'Franzdorf' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Anatolia",
+   "provenance": "Wikidata label search for 'Anatolia' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Grabina",
+   "provenance": "Wikidata label search for 'Grabina' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schaduri",
+   "provenance": "Wikidata label search for 'Schaduri' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Czerniachow",
+   "current_name": "Cherniakhiv",
+   "lat": "50.455",
+   "long": "28.66527778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Cherniakhiv%2C_Zhytomyr_Oblast",
+   "place_type": "Town",
+   "provenance": "Wikidata Q872377 (Cherniakhiv); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sapust Uschitz",
+   "current_name": "Zapust",
+   "lat": "50.84611111",
+   "long": "24.75944444",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%97%D0%B0%D0%BF%D1%83%D1%81%D1%82",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4187090 (Zapust); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wischnijakowka",
+   "provenance": "Wikidata label search for 'Wischnijakowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Emilianow",
+   "provenance": "Wikidata label search for 'Emilianow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Poscharek",
+   "current_name": "Pozharki",
+   "lat": "50.96972222",
+   "long": "25.22305556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D0%BE%D0%B6%D0%B0%D1%80%D0%BA%D0%B8",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4368633 (Pozharki); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tarnapol",
+   "current_name": "Ternopil",
+   "lat": "49.56666667",
+   "long": "25.6",
+   "wikipedia": "https://en.wikipedia.org/wiki/Ternopil",
+   "place_type": "City",
+   "provenance": "Wikidata Q156743 (Ternopil); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Victorufka",
+   "provenance": "Wikidata label search for 'Victorufka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Derophiefka",
+   "provenance": "Wikidata label search for 'Derophiefka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "America",
+   "provenance": "Wikidata label search for 'America' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Krim",
+   "provenance": "Wikidata label search for 'Krim' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Karolin",
+   "provenance": "Wikidata label search for 'Karolin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Naslautscha",
+   "current_name": "Naslavcea",
+   "lat": "48.46722222",
+   "long": "27.58444444",
+   "wikipedia": "https://en.wikipedia.org/wiki/Naslavcea",
+   "place_type": "Village",
+   "provenance": "Wikidata Q1973590 (Naslavcea); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sekureni",
+   "provenance": "Wikidata label search for 'Sekureni' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Konstanza",
+   "current_name": "Constanța",
+   "lat": "44.1767161",
+   "long": "28.6507598",
+   "wikipedia": "https://en.wikipedia.org/wiki/Constan%C8%9Ba",
+   "place_type": "City",
+   "provenance": "Wikidata Q79808 (Constanța); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Moldovia",
+   "provenance": "Wikidata label search for 'Moldovia' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dubno",
+   "current_name": "Dubno",
+   "lat": "50.39305556",
+   "long": "25.735",
+   "wikipedia": "https://en.wikipedia.org/wiki/Dubno",
+   "place_type": "City",
+   "provenance": "Wikidata Q932184 (Dubno); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rogowka",
+   "provenance": "Wikidata label search for 'Rogowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Zhitomir Parish",
+   "current_name": "Zhytomyr",
+   "lat": "50.25444444",
+   "long": "28.65777778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Zhytomyr",
+   "place_type": "City",
+   "provenance": "Wikidata Q156713 (Zhytomyr); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Niezpodzianka I",
+   "provenance": "Wikidata label search for 'Niezpodzianka I' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Antonijew",
+   "provenance": "Wikidata label search for 'Antonijew' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Pulganow",
+   "current_name": "Promin",
+   "lat": "50.64611111",
+   "long": "25.27138889",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D1%80%D0%BE%D0%BC%D1%96%D0%BD%D1%8C_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4380632 (Promin); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dubnik",
+   "provenance": "Wikidata label search for 'Dubnik' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Umarowki",
+   "provenance": "Wikidata label search for 'Umarowki' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Chopniow",
+   "current_name": "Khopniv",
+   "lat": "50.97861111",
+   "long": "25.50055556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A5%D0%BE%D0%BF%D0%BD%D1%96%D0%B2",
+   "place_type": "Village",
+   "provenance": "Wikidata Q6673273 (Khopniv); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Gregorowka",
+   "provenance": "Wikidata label search for 'Gregorowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Emiltschin",
+   "current_name": "Yemilchyne",
+   "lat": "50.87083333",
+   "long": "27.80277778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Yemilchyne",
+   "place_type": "Town",
+   "provenance": "Wikidata Q2641633 (Yemilchyne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Huszcza",
+   "current_name": "Гуща",
+   "lat": "50.7782",
+   "long": "25.37228",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%93%D1%83%D1%89%D0%B0_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%29",
+   "place_type": "Neighborhood",
+   "provenance": "Wikidata Q12098663 (Гуща); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kiwiretz",
+   "current_name": "Kivertsi",
+   "lat": "50.83305556",
+   "long": "25.46138889",
+   "wikipedia": "https://en.wikipedia.org/wiki/Kivertsi",
+   "place_type": "City",
+   "provenance": "Wikidata Q148890 (Kivertsi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sasstrow",
+   "provenance": "Wikidata label search for 'Sasstrow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Antonijeff",
+   "provenance": "Wikidata label search for 'Antonijeff' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Josefine Grudek",
+   "provenance": "Wikidata label search for 'Josefine Grudek' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tristin",
+   "provenance": "Wikidata label search for 'Tristin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Korschelowka",
+   "provenance": "Wikidata label search for 'Korschelowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sadombrowo",
+   "provenance": "Wikidata label search for 'Sadombrowo' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nowin",
+   "provenance": "Wikidata label search for 'Nowin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Zadambrowa",
+   "provenance": "Wikidata label search for 'Zadambrowa' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Horadin",
+   "provenance": "Wikidata label search for 'Horadin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Awarufka",
+   "provenance": "Wikidata label search for 'Awarufka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kianka",
+   "provenance": "Wikidata label search for 'Kianka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Borodino",
+   "current_name": "Budzhak",
+   "lat": "46.30055556",
+   "long": "29.24277778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Budzhak%2C_Ukraine",
+   "place_type": "Town",
+   "provenance": "Wikidata Q584935 (Budzhak); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tschemtschelly",
+   "provenance": "Wikidata label search for 'Tschemtschelly' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Helenental",
+   "provenance": "Wikidata label search for 'Helenental' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nowo Nikolajewka",
+   "provenance": "Wikidata label search for 'Nowo Nikolajewka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Zuerichtal Krimm",
+   "current_name": "Zuya",
+   "lat": "45.05416667",
+   "long": "34.315",
+   "wikipedia": "https://en.wikipedia.org/wiki/Zuya%2C_Crimea",
+   "place_type": "Town",
+   "provenance": "Wikidata Q2562216 (Zuya); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Strassburg",
+   "current_name": "Kuchurhan",
+   "lat": "46.72361111",
+   "long": "29.9775",
+   "wikipedia": "https://en.wikipedia.org/wiki/Kuchurhan%2C_Lymanske_settlement_hromada%2C_Rozdilna_Raion%2C_Odesa_Oblast",
+   "place_type": "Village",
+   "provenance": "Wikidata Q1006054 (Kuchurhan); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nikolaevka",
+   "provenance": "Wikidata label search for 'Nikolaevka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Michaelsfeld",
+   "provenance": "Wikidata label search for 'Michaelsfeld' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Lipkani",
+   "current_name": "Lipcani",
+   "lat": "48.26527778",
+   "long": "26.80388889",
+   "wikipedia": "https://en.wikipedia.org/wiki/Lipcani",
+   "place_type": "City",
+   "provenance": "Wikidata Q1827367 (Lipcani); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hulda",
+   "provenance": "Wikidata label search for 'Hulda' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Gruenbach",
+   "provenance": "Wikidata label search for 'Gruenbach' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ecaterinovca",
+   "current_name": "Ecaterinovca",
+   "lat": "46.58333333",
+   "long": "28.75",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%84%D0%BA%D0%B0%D1%82%D0%B5%D1%80%D0%B8%D0%BD%D0%BE%D0%B2%D0%BA%D0%B0_%28%D0%9C%D0%BE%D0%BB%D0%B4%D0%BE%D0%B2%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q1982549 (Ecaterinovca); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hermannstadt",
+   "current_name": "Sibiu",
+   "lat": "45.8",
+   "long": "24.15",
+   "wikipedia": "https://en.wikipedia.org/wiki/Sibiu",
+   "place_type": "City",
+   "provenance": "Wikidata Q83324 (Sibiu); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Hatzfeld",
+   "provenance": "Wikidata label search for 'Hatzfeld' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Belzi",
+   "current_name": "Bălți",
+   "lat": "47.76166667",
+   "long": "27.92888889",
+   "wikipedia": "https://en.wikipedia.org/wiki/B%C4%83l%C8%9Bi",
+   "place_type": "City",
+   "provenance": "Wikidata Q37801 (Bălți); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Frieda",
+   "provenance": "Wikidata label search for 'Frieda' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Pommerania",
+   "provenance": "Wikidata label search for 'Pommerania' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Janufka",
+   "current_name": "Ivanivka",
+   "lat": "50.43944444",
+   "long": "25.06166667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%86%D0%B2%D0%B0%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%91%D0%B5%D1%80%D0%B5%D1%81%D1%82%D0%B5%D1%87%D0%BA%D1%96%D0%B2%D1%81%D1%8C%D0%BA%D0%B0_%D0%BC%D1%96%D1%81%D1%8C%D0%BA%D0%B0_%D0%B3%D1%80%D0%BE%D0%BC%D0%B0%D0%B4%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q92603 (Ivanivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Friedenthal",
+   "provenance": "Wikidata label search for 'Friedenthal' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Slobodka",
+   "provenance": "Wikidata label search for 'Slobodka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Werba",
+   "current_name": "Verba",
+   "lat": "50.935",
+   "long": "24.3525",
+   "wikipedia": "https://de.wikipedia.org/wiki/Werba_%28Wolodymyr%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4107369 (Verba); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Matschulek",
+   "provenance": "Wikidata label search for 'Matschulek' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Lipiani",
+   "provenance": "Wikidata label search for 'Lipiani' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Zadabrowo",
+   "provenance": "Wikidata label search for 'Zadabrowo' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Chotinka",
+   "provenance": "Wikidata label search for 'Chotinka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Barbatschisna",
+   "provenance": "Wikidata label search for 'Barbatschisna' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Alt Dubischtsch",
+   "provenance": "Wikidata label search for 'Alt Dubischtsch' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Barboloza",
+   "provenance": "Wikidata label search for 'Barboloza' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Stenzaretz",
+   "provenance": "Wikidata label search for 'Stenzaretz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wizentow",
+   "provenance": "Wikidata label search for 'Wizentow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bogoschewka",
+   "provenance": "Wikidata label search for 'Bogoschewka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ploschtscha",
+   "provenance": "Wikidata label search for 'Ploschtscha' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Radomle",
+   "provenance": "Wikidata label search for 'Radomle' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bereske",
+   "current_name": "Beresk",
+   "lat": "50.87194444",
+   "long": "24.89944444",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%91%D0%B5%D1%80%D0%B5%D1%81%D1%8C%D0%BA",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4084745 (Beresk); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Jakufka",
+   "provenance": "Wikidata label search for 'Jakufka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Polanka",
+   "current_name": "Polonka (selo)",
+   "lat": "50.69277778",
+   "long": "25.29722222",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9F%D0%BE%D0%BB%D0%BE%D0%BD%D0%BA%D0%B0_%28%D1%81%D0%B5%D0%BB%D0%BE%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4370641 (Polonka (selo)); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Padubitz",
+   "provenance": "Wikidata label search for 'Padubitz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Felocianow",
+   "provenance": "Wikidata label search for 'Felocianow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sataschitz",
+   "provenance": "Wikidata label search for 'Sataschitz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Berestetschko",
+   "current_name": "Berestechko",
+   "lat": "50.35",
+   "long": "25.11666667",
+   "wikipedia": "https://en.wikipedia.org/wiki/Berestechko",
+   "place_type": "City",
+   "provenance": "Wikidata Q819126 (Berestechko); German spelling in Wikidata aliases; village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Felicianoff",
+   "provenance": "Wikidata label search for 'Felicianoff' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Grossliebental",
+   "current_name": "Velykodolynske",
+   "lat": "46.3425",
+   "long": "30.56527778",
+   "wikipedia": "https://en.wikipedia.org/wiki/Velykodolynske",
+   "place_type": "Town",
+   "provenance": "Wikidata Q1026923 (Velykodolynske); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Freudenfeld",
+   "provenance": "Wikidata label search for 'Freudenfeld' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Freudental",
+   "provenance": "Wikidata label search for 'Freudental' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Bajusch",
+   "current_name": "Băiuș",
+   "lat": "46.45138889",
+   "long": "28.48277778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%91%D0%B5%D1%8E%D1%88_%28%D0%9C%D0%BE%D0%BB%D0%B4%D0%BE%D0%B2%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q527832 (Băiuș); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Principera Elena",
+   "provenance": "Wikidata label search for 'Principera Elena' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Katlebuk",
+   "provenance": "Wikidata label search for 'Katlebuk' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mansir",
+   "current_name": "Lisne",
+   "lat": "46.4675",
+   "long": "29.35027778",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9B%D1%96%D1%81%D0%BD%D0%B5_%28%D0%91%D0%BE%D0%BB%D0%B3%D1%80%D0%B0%D0%B4%D1%81%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q387287 (Lisne); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Konstantza",
+   "current_name": "Constanța",
+   "lat": "44.1767161",
+   "long": "28.6507598",
+   "wikipedia": "https://en.wikipedia.org/wiki/Constan%C8%9Ba",
+   "place_type": "City",
+   "provenance": "Wikidata Q79808 (Constanța); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Carali",
+   "provenance": "Wikidata label search for 'Carali' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rumania",
+   "provenance": "Wikidata label search for 'Rumania' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Kalfa",
+   "current_name": "Calfa",
+   "lat": "46.90388889",
+   "long": "29.37305556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9A%D0%B0%D0%BB%D1%84%D0%B0_%28%D0%9C%D0%BE%D0%BB%D0%B4%D0%BE%D0%B2%D0%B0%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2436879 (Calfa); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Palas Mare",
+   "provenance": "Wikidata label search for 'Palas Mare' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Duruitori",
+   "provenance": "Wikidata label search for 'Neu Duruitori' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Kantomir",
+   "provenance": "Wikidata label search for 'Neu Kantomir' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Mandreschti",
+   "provenance": "Wikidata label search for 'Mandreschti' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Grunwald",
+   "provenance": "Wikidata label search for 'Grunwald' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Rozyszcze",
+   "current_name": "Rozhyshche",
+   "lat": "50.91305556",
+   "long": "25.27",
+   "wikipedia": "https://en.wikipedia.org/wiki/Rozhyshche",
+   "place_type": "City",
+   "provenance": "Wikidata Q148896 (Rozhyshche); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Werchcz",
+   "provenance": "Wikidata label search for 'Werchcz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Sapust Kisielin",
+   "current_name": "Kysylyn",
+   "lat": "50.86222222",
+   "long": "24.81555556",
+   "wikipedia": "https://en.wikipedia.org/wiki/Kysylyn",
+   "place_type": "Village",
+   "provenance": "Wikidata Q2065713 (Kysylyn); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Gnidau",
+   "provenance": "Wikidata label search for 'Gnidau' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Nowaja Semlja",
+   "provenance": "Wikidata label search for 'Nowaja Semlja' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Saostro",
+   "provenance": "Wikidata label search for 'Saostro' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wolantschisna",
+   "provenance": "Wikidata label search for 'Wolantschisna' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schurawitz",
+   "current_name": "Zhuravychi",
+   "lat": "50.98416667",
+   "long": "25.71166667",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%96%D1%83%D1%80%D0%B0%D0%B2%D0%B8%D1%87%D1%96",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4181675 (Zhuravychi); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Jaschinowka",
+   "provenance": "Wikidata label search for 'Jaschinowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Klementowka",
+   "provenance": "Wikidata label search for 'Klementowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Romanow L",
+   "provenance": "Wikidata label search for 'Romanow L' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Ekatherinow",
+   "provenance": "Wikidata label search for 'Ekatherinow' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Berditschef",
+   "current_name": "Berdychiv",
+   "lat": "49.89194444",
+   "long": "28.6",
+   "wikipedia": "https://en.wikipedia.org/wiki/Berdychiv",
+   "place_type": "City",
+   "provenance": "Wikidata Q158799 (Berdychiv); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Elinow Bereske",
+   "provenance": "Wikidata label search for 'Elinow Bereske' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Wachowka",
+   "provenance": "Wikidata label search for 'Wachowka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Olganufka",
+   "current_name": "Olhanivka",
+   "lat": "50.89611111",
+   "long": "25.35555556",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9E%D0%BB%D1%8C%D0%B3%D0%B0%D0%BD%D1%96%D0%B2%D0%BA%D0%B0",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4334087 (Olhanivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Dombrow Lokatsch",
+   "provenance": "Wikidata label search for 'Dombrow Lokatsch' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Neu Dubitsch",
+   "provenance": "Wikidata label search for 'Neu Dubitsch' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Magasin",
+   "provenance": "Wikidata label search for 'Magasin' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Niemier",
+   "current_name": "Nemir",
+   "lat": "50.98555556",
+   "long": "24.99833333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%9D%D0%B5%D0%BC%D0%B8%D1%80",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4316929 (Nemir); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Chorochorin",
+   "current_name": "Khorokhoryn",
+   "lat": "50.82777778",
+   "long": "24.94833333",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%A5%D0%BE%D1%80%D0%BE%D1%85%D0%BE%D1%80%D0%B8%D0%BD",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4500083 (Khorokhoryn); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Roshanuz",
+   "provenance": "Wikidata label search for 'Roshanuz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Marianufka",
+   "provenance": "Wikidata label search for 'Marianufka' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Uschytz",
+   "provenance": "Wikidata label search for 'Uschytz' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Chopnio",
+   "provenance": "Wikidata label search for 'Chopnio' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Krucho",
+   "provenance": "Wikidata label search for 'Krucho' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Vennhagen Vennhagen",
+   "provenance": "Wikidata label search for 'Vennhagen Vennhagen' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Tschibeni",
+   "provenance": "Wikidata label search for 'Tschibeni' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  },
+  {
+   "canonical": "Valerianofka",
+   "current_name": "Valerianivka",
+   "lat": "50.8725",
+   "long": "25.2825",
+   "wikipedia": "https://uk.wikipedia.org/wiki/%D0%92%D0%B0%D0%BB%D0%B5%D1%80%27%D1%8F%D0%BD%D1%96%D0%B2%D0%BA%D0%B0_%28%D0%9B%D1%83%D1%86%D1%8C%D0%BA%D0%B8%D0%B9_%D1%80%D0%B0%D0%B9%D0%BE%D0%BD%29",
+   "place_type": "Village",
+   "provenance": "Wikidata Q4102855 (Valerianivka); village_names_review.md (2026-12-08 web-research pass); accessed 2026-12-13"
+  },
+  {
+   "canonical": "Schlanke",
+   "provenance": "Wikidata label search for 'Schlanke' and its documented spellings, no unambiguous match; accessed 2026-12-13"
+  }
+ ]
+}
