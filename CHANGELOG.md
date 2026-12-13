@@ -4,6 +4,44 @@ Notable user-facing changes, newest first. The v0.2.0 and v0.3.0 release
 records are in `docs/open_tasks.md` §90–§91; §92 onward holds the later
 milestone detail.
 
+## 0.7.0 — 2026-12-13
+
+### Added
+
+- **Lossless replay miss recording.** `scripts/reexport_cache_only.py` can
+  now record every cache miss exactly as `_serve` received it
+  (`--record-misses PATH`; default off, appended to a gitignored JSONL).
+  The payload is stored verbatim (`method`, `url`, `params`, `data`) so a
+  warmer re-derives the identical cache key. Recording never writes the
+  response cache and keeps the miss an `--on-miss abort` run stopped on;
+  the JSON report gains a name-free `misses_recorded` count.
+- **Cache warmer.** `scripts/warm_cache_misses.py` heals a recorded misses
+  file through the real `PoliteSession`, inheriting cache-key derivation,
+  the write path and politeness (delay, user agent, retries, cap) instead
+  of reimplementing them. Rounds are idempotent and resumable, `--max-warm`
+  caps only new fetches (`--max-warm 0` is a free scan), HTTP >= 400 is
+  reported as `http_error` and never cached, and the round report is
+  counts-only and name-free.
+- **Record -> warm -> replay verification protocol.** README documents the
+  whole loop, the `odessa_results/M092_certificate` convention and the
+  `--report-json` certificate. A committed skipif-guarded contract test
+  (`tests/test_m092_zero_miss_certificate.py`) asserts a green `--on-miss
+  abort` replay once the operator-generated certificate exists, and
+  loud-skips (never passes) while it is absent.
+
+### Fixed
+
+- **Blank spouse cell in replay.** A family-sheet marriage row can carry an
+  absent spouse cell (`None` or whitespace-only); `split_full_name` now
+  returns `("", "")` for both instead of raising `AttributeError` or
+  `IndexError`, and delegates to the shared `models.split_person_name`
+  split.
+
+### Verification
+
+- Full offline suite from the release tree: 5,715 passed, 3 skipped,
+  2 xfailed.
+
 ## 0.6.0 — 2026-12-12
 
 ### Added
